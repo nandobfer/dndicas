@@ -1,6 +1,5 @@
 import type { generateImage } from "ai"
 import { randomUUID } from "node:crypto"
-import { getIntegrationConfig } from "@/lib/integrations/config"
 import { debugFetch, integrationDebug } from "@/lib/integrations/debug"
 import { recordAiConsumption } from "./consumption"
 import { AiProviderError } from "./errors"
@@ -28,18 +27,26 @@ export function isOpenaiImageModel(id: string): boolean {
 
 const toModel = (id: string, name?: string): AiModelDto => ({ id, name: name ?? id, variants: [], group: null, contextWindow: null, free: false })
 
+/** Chave em uso do chaveiro com troca em falha (401/402/403/429), como as listagens de modelos da biblioteca (DND-79). */
+async function keyFailover() {
+    return (await import("@nandobfer/integracoes/modules/integrations/ia/ai/api-keys")).fetchWithKeyFailover
+}
+
 async function listGeminiImageModels(signal?: AbortSignal): Promise<AiModelDto[]> {
-    const { apiKey } = await getIntegrationConfig("ai_gemini")
-    if (!apiKey) throw new AiProviderError("Gemini sem API key: configure em Integrações › Provedores de IA › Gemini")
-    const { GEMINI_API_URL } = await import("./gemini")
+    const [{ GEMINI_API_URL }, fetchWithKeyFailover] = await Promise.all([import("./gemini"), keyFailover()])
     const models: { name: string; displayName?: string }[] = []
     let pageToken: string | undefined
+    // A chave que respondeu na primeira página segue nas próximas.
+    let keys: NonNullable<Parameters<typeof fetchWithKeyFailover>[3]>["keys"] = undefined
     do {
         const url = `${GEMINI_API_URL}/models?pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`
         let res: Response
         try {
-            res = await debugFetch(integrationDebug("ai_gemini"), "Gemini", url, { headers: { "x-goog-api-key": apiKey }, cache: "no-store", signal })
+            const result = await fetchWithKeyFailover("ai_gemini", "Gemini", (attempt) => debugFetch(integrationDebug("ai_gemini"), "Gemini", url, { headers: { "x-goog-api-key": attempt.apiKey }, cache: "no-store", signal }), { keys })
+            res = result.response
+            keys = [result.key]
         } catch (error) {
+            if (error instanceof AiProviderError) throw error
             throw new AiProviderError(`Não foi possível conectar ao Gemini: ${error instanceof Error ? error.message : String(error)}`)
         }
         if (res.status === 400 || res.status === 401 || res.status === 403) throw new AiProviderError(`O Gemini recusou a API key (HTTP ${res.status})`)
@@ -56,13 +63,12 @@ async function listGeminiImageModels(signal?: AbortSignal): Promise<AiModelDto[]
 }
 
 async function listOpenaiImageModels(signal?: AbortSignal): Promise<AiModelDto[]> {
-    const { apiKey } = await getIntegrationConfig("ai_openai")
-    if (!apiKey) throw new AiProviderError("OpenAI sem API key: configure em Integrações › Provedores de IA › OpenAI")
-    const { OPENAI_API_URL } = await import("./openai")
+    const [{ OPENAI_API_URL }, fetchWithKeyFailover] = await Promise.all([import("./openai"), keyFailover()])
     let res: Response
     try {
-        res = await debugFetch(integrationDebug("ai_openai"), "OpenAI", `${OPENAI_API_URL}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, cache: "no-store", signal })
+        res = (await fetchWithKeyFailover("ai_openai", "OpenAI", (attempt) => debugFetch(integrationDebug("ai_openai"), "OpenAI", `${OPENAI_API_URL}/models`, { headers: { Authorization: `Bearer ${attempt.apiKey}` }, cache: "no-store", signal }))).response
     } catch (error) {
+        if (error instanceof AiProviderError) throw error
         throw new AiProviderError(`Não foi possível conectar à OpenAI: ${error instanceof Error ? error.message : String(error)}`)
     }
     if (res.status === 401 || res.status === 403) throw new AiProviderError(`A OpenAI recusou a API key (HTTP ${res.status})`)
@@ -107,9 +113,10 @@ export interface AiImageResult {
     referencesUsed: number
 }
 
+/** Modelo de imagem e a chave do chaveiro que responde (o consumo é atribuído a ela). */
 async function imageModelFor(request: AiImageRequest) {
-    if (request.provider === "gemini") return (await (await import("./gemini")).createGeminiProvider()).provider.image(request.model)
-    return (await (await import("./openai")).createOpenaiProvider()).provider.image(request.model)
+    const created = request.provider === "gemini" ? await (await import("./gemini")).createGeminiProvider() : await (await import("./openai")).createOpenaiProvider()
+    return { model: created.provider.image(request.model), currentKeyId: created.currentKeyId }
 }
 
 /** Gera UMA imagem. Lança `AiProviderError` com mensagem pt-BR quando o provedor falha. */
@@ -117,10 +124,13 @@ export async function generateAiImage(request: AiImageRequest): Promise<AiImageR
     const startedAt = Date.now()
     const references = request.referenceImages?.length && imageModelSupportsReferences(request.provider, request.model) ? request.referenceImages : []
     let result: Awaited<ReturnType<typeof generateImage>>
+    let currentKeyId: (() => string) | null = null
     try {
         const { generateImage } = await import("ai")
+        const prepared = await imageModelFor(request)
+        currentKeyId = prepared.currentKeyId
         result = await generateImage({
-            model: await imageModelFor(request),
+            model: prepared.model,
             prompt: references.length ? { text: request.prompt, images: references.map((image) => image.data) } : request.prompt,
             n: 1,
             // A OpenAI aceita tamanhos; os demais, proporção.
@@ -145,6 +155,7 @@ export async function generateAiImage(request: AiImageRequest): Promise<AiImageR
             outputTokens: usage?.outputTokens ?? null,
             totalTokens: usage?.totalTokens ?? null,
             costUsd: null,
+            apiKeyId: currentKeyId?.() ?? null,
         })
     }
     return { buffer: Buffer.from(image.uint8Array), mimeType: image.mediaType || "image/png", durationMs: Date.now() - startedAt, referencesUsed: references.length }

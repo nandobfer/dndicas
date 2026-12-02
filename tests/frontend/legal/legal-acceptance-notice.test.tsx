@@ -16,7 +16,7 @@ vi.mock("@/lib/api", () => ({
     apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 }))
 
-import { LegalAcceptanceNotice } from "@/features/legal/components/LegalAcceptanceNotice"
+import { LEGAL_NOTICE_HEIGHT_VAR, LegalAcceptanceNotice } from "@/features/legal/components/LegalAcceptanceNotice"
 
 const vigente = { versao: 2, publicadoEm: "2026-11-01T00:00:00Z", publicadoPor: "u", publicadoPorNome: null, notas: "", termosDeUso: "T", politicaPrivacidade: "P" }
 
@@ -50,6 +50,17 @@ describe("aviso de termos pendentes para quem já tem conta (DND-79, D5)", () =>
         expect(await screen.findByText(/Há termos publicados/)).toBeInTheDocument()
         fireEvent.click(screen.getByRole("button", { name: "Agora não" }))
         await waitFor(() => expect(screen.queryByTestId("legal-acceptance-notice")).toBeNull())
+    })
+
+    it("publica a própria altura para as telas de altura fixa descontarem e a retira ao sumir", async () => {
+        const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 68 } as DOMRect)
+        state.me = { vigente, versaoAceita: null, aceitoEm: null, aceiteNecessario: true }
+        renderNotice()
+        await screen.findByTestId("legal-acceptance-notice")
+        expect(document.documentElement.style.getPropertyValue(LEGAL_NOTICE_HEIGHT_VAR)).toBe("68px")
+        fireEvent.click(screen.getByRole("button", { name: "Agora não" }))
+        await waitFor(() => expect(document.documentElement.style.getPropertyValue(LEGAL_NOTICE_HEIGHT_VAR)).toBe(""))
+        rect.mockRestore()
     })
 
     it("sem aceite pendente ou sem versão publicada, não mostra nada", async () => {

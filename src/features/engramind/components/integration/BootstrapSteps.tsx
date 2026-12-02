@@ -14,15 +14,18 @@ const ICONS: Record<BootstrapStepDto["status"], { icon: typeof Circle; className
     pending: { icon: Circle, className: "text-muted-foreground", label: "Pendente" },
 }
 
-/** Passos da configuração automática (agentes, canais, assinaturas, tokens, webhook e categorias). */
-export function BootstrapSteps({ bootstrap, configured, pending, onRepeat }: { bootstrap: BootstrapDto | null; configured: boolean; pending: boolean; onRepeat: () => void }) {
+/**
+ * Passos da configuração automática (agentes, canais, assinaturas, tokens, webhook e categorias). Somente leitura
+ * (sem permissão de editar a integração): os passos aparecem, sem o botão de repetir.
+ */
+export function BootstrapSteps({ bootstrap, configured, pending, onRepeat, readOnly = false }: { bootstrap: BootstrapDto | null; configured: boolean; pending: boolean; onRepeat: () => void; readOnly?: boolean }) {
     return (
         <Section
             title="Configuração automática"
             testId="engramind-bootstrap"
             description={bootstrap ? `Última execução em ${formatDateTime(bootstrap.ranAt)}. Repetir não duplica nada: o que já existe é reaproveitado.` : "Salvar a conexão cria os agentes, os canais, as assinaturas, os tokens dos agentes e o webhook do dndicas no Engramind."}
             actions={
-                <Button type="button" variant="outline" size="sm" disabled={!configured || pending} onClick={onRepeat}>
+                readOnly ? undefined : <Button type="button" variant="outline" size="sm" disabled={!configured || pending} onClick={onRepeat}>
                     {pending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <RotateCw className="mr-1.5 h-4 w-4" aria-hidden />} Repetir configuração automática
                 </Button>
             }

@@ -7,7 +7,7 @@ import { perfixServer } from "@nandobfer/integracoes/perfix/server"
 import { pusherServer } from "@nandobfer/integracoes/pusher/server"
 import { smtpServer } from "@nandobfer/integracoes/smtp/server"
 import { storageS3Server } from "@nandobfer/integracoes/storage-s3/server"
-import { termosServer } from "@nandobfer/integracoes/termos/server"
+import { termosAiSettingsRoutes, termosServer } from "@nandobfer/integracoes/termos/server"
 import {
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
@@ -57,7 +57,8 @@ export const APP_SCHEDULER_TICK_HOOKS = [{ failureMessage: "[scheduler] Falha no
 
 /** IA: "Provedores de IA", "Agentes" (o teste vem dos agentes do dndicas) e cada provedor fixo. */
 const AI_ADAPTERS: ReadonlyMap<string, IntegrationServerAdapter> = new Map(
-    [...aiServerAdapters({ agentsTester: async (context) => (await import("@/features/ai/server/agents-hub")).testAgentsHub(context) }), ...aiCostServerAdapters()].flatMap((adapter) =>
+    // O hub "Agentes" carrega as rotas da configuração do Redator de termos (`termos-agentes/redator`), da aba dele.
+    [...aiServerAdapters({ hub: { routes: termosAiSettingsRoutes() }, agentsTester: async (context) => (await import("@/features/ai/server/agents-hub")).testAgentsHub(context) }), ...aiCostServerAdapters()].flatMap((adapter) =>
         adapter.id ? [[adapter.id, adapter] as const] : [],
     ),
 )

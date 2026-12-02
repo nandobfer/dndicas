@@ -7,14 +7,25 @@ const mocks = vi.hoisted(() => ({
     openaiFactory: vi.fn(),
     generateImage: vi.fn(),
     recordAiConsumption: vi.fn(async () => undefined),
-    getIntegrationConfig: vi.fn(),
     debugFetch: vi.fn(),
+    keys: [] as { id: string; name: string; apiKey: string }[],
 }));
 
 vi.mock('@/lib/ai/gemini', () => ({ createGeminiProvider: mocks.geminiFactory, GEMINI_API_URL: 'https://gemini.test/v1beta' }));
 vi.mock('@/lib/ai/openai', () => ({ createOpenaiProvider: mocks.openaiFactory, OPENAI_API_URL: 'https://openai.test/v1' }));
 vi.mock('@/lib/ai/consumption', () => ({ recordAiConsumption: mocks.recordAiConsumption }));
-vi.mock('@/lib/integrations/config', () => ({ getIntegrationConfig: mocks.getIntegrationConfig }));
+// Chaveiro (DND-79): as chaves em uso, na ordem; uma que responde 401/403/429 cede a vez à seguinte.
+vi.mock('@nandobfer/integracoes/modules/integrations/ia/ai/api-keys', () => ({
+    fetchWithKeyFailover: vi.fn(async (_id: string, _label: string, call: (key: { id: string; name: string; apiKey: string }) => Promise<Response>, options?: { keys?: { id: string; name: string; apiKey: string }[] }) => {
+        let last: { response: Response; key: { id: string; name: string; apiKey: string } } | null = null;
+        for (const key of options?.keys ?? mocks.keys) {
+            const response = await call(key);
+            last = { response, key };
+            if (![401, 403, 429].includes(response.status)) return last;
+        }
+        return last!;
+    }),
+}));
 vi.mock('@/lib/integrations/debug', () => ({ debugFetch: mocks.debugFetch, integrationDebug: vi.fn(() => false) }));
 vi.mock('ai', () => ({ generateImage: mocks.generateImage }));
 
@@ -41,7 +52,7 @@ describe('lib/ai/image — provedores sob demanda', () => {
         );
         expect(result.buffer).toEqual(Buffer.from([1, 2, 3]));
         expect(result.mimeType).toBe('image/webp');
-        expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ provider: 'gemini', origin: 'teste', model: 'imagen-x', totalTokens: 5 }));
+        expect(mocks.recordAiConsumption).toHaveBeenCalledWith(expect.objectContaining({ provider: 'gemini', origin: 'teste', model: 'imagen-x', totalTokens: 5, apiKeyId: 'key_1' }));
     });
 
     it('gera pela OpenAI carregando só a OpenAI, sem proporção', async () => {
@@ -72,7 +83,8 @@ describe('lib/ai/image — provedores sob demanda', () => {
     });
 
     it('lista os modelos de imagem usando a URL do provedor carregada sob demanda', async () => {
-        mocks.getIntegrationConfig.mockResolvedValue({ apiKey: 'k' });
+        mocks.debugFetch.mockReset();
+        mocks.keys = [{ id: 'key_1', name: 'Principal', apiKey: 'k' }];
         mocks.debugFetch.mockResolvedValueOnce(
             new Response(JSON.stringify({ models: [{ name: 'models/imagen-4.0-generate-001' }, { name: 'models/gemini-2.5-pro' }] }), { status: 200 }),
         );
@@ -82,6 +94,19 @@ describe('lib/ai/image — provedores sob demanda', () => {
         await expect(IMAGE_MODEL_LISTERS.openai()).resolves.toEqual([expect.objectContaining({ id: 'gpt-image-1' })]);
         expect(mocks.debugFetch.mock.calls[0][2]).toMatch(/^https:\/\/gemini\.test\/v1beta\/models\?/);
         expect(mocks.debugFetch.mock.calls[1][2]).toBe('https://openai.test/v1/models');
+    });
+
+    it('com a chave principal recusada, a listagem passa para a próxima chave em uso (failover do chaveiro)', async () => {
+        mocks.debugFetch.mockReset();
+        mocks.keys = [
+            { id: 'key_1', name: 'Principal', apiKey: 'recusada' },
+            { id: 'key_2', name: 'Reserva', apiKey: 'valida' },
+        ];
+        mocks.debugFetch.mockResolvedValueOnce(new Response('{}', { status: 401 }));
+        mocks.debugFetch.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ id: 'gpt-image-1' }] }), { status: 200 }));
+
+        await expect(IMAGE_MODEL_LISTERS.openai()).resolves.toEqual([expect.objectContaining({ id: 'gpt-image-1' })]);
+        expect(mocks.debugFetch.mock.calls.map((call) => call[3].headers.Authorization)).toEqual(['Bearer recusada', 'Bearer valida']);
     });
 
     it('imagens de referência vão no prompt só quando o modelo aceita imagens de entrada', async () => {

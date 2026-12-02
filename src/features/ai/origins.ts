@@ -1,3 +1,5 @@
+import { LEGAL_AI_AGENT } from "@nandobfer/integracoes/termos"
+
 /** Rótulos das origens do consumo de IA (agentes do DnDicas), no painel de consumo de cada provedor. */
 export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "image-generator": "Gerador de imagens",
@@ -22,7 +24,8 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "maddox-opex-npc": "NPCs Opex (narração)",
     "maddox-opex-npc-combat": "NPCs Opex (combate)",
     "maddox-opex-memory-reclassify": "Opex (reclassificação das memórias)",
-    "legal-ai": "Redator de termos",
+    // Redator de termos (módulo Termos): a origem é a chave do agente (`legal-terms-interviewer`).
+    [LEGAL_AI_AGENT.key]: "Redator de termos",
 }
 
 export function aiConsumptionOriginLabel(origin: string): string {

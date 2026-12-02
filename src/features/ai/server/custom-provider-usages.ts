@@ -1,4 +1,5 @@
 import { dbConnect } from "@/lib/db"
+import { LEGAL_AI_AGENT } from "@nandobfer/integracoes/termos"
 import { AiFeatureSetting } from "@/lib/db/models/Ai"
 
 /** Nome e aba de cada configuração de agente do dndicas (`ai_feature_settings.feature`) no hub "Agentes". */
@@ -8,6 +9,7 @@ const AGENT_PAGES: Readonly<Record<string, { label: string; tab: string }>> = {
     "entity-import": { label: "Importador 5etools", tab: "importador-5etools" },
     "opex-agent": { label: "Agente Opex", tab: "agente-opex" },
     maddox: { label: "Agente Maddox", tab: "agente-maddox" },
+    [LEGAL_AI_AGENT.key]: { label: "Redator de termos", tab: "redator-de-termos" },
 }
 
 /** O valor (em qualquer profundidade) cita o provedor? */

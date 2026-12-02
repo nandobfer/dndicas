@@ -1,4 +1,5 @@
 import { stepCountIs, streamText } from "ai"
+import { createStepCostMeter } from "@/lib/ai/step-cost"
 import { randomUUID } from "node:crypto"
 import { DomainError } from "@/lib/api/route"
 import { recordAiConsumption } from "@/lib/ai/consumption"
@@ -64,12 +65,11 @@ export async function* streamEntityUnderstanding(
             ...(ready.reasoning ? { reasoning: ready.reasoning } : {}),
             ...samplingOptions(request),
         })
-        let costUsd: number | null = null
+        const meter = createStepCostMeter(ready)
         for await (const part of result.fullStream) {
             if (part.type === "text-delta" && part.text) yield { type: "text", text: part.text }
             else if (part.type === "finish-step") {
-                const cost = ready.takeStepCost(part.providerMetadata)?.costUsd ?? null
-                if (cost !== null) costUsd = (costUsd ?? 0) + cost
+                meter.add(part.providerMetadata)
             } else if (part.type === "error") {
                 yield { type: "error", message: describeAiError(part.error, request) }
                 return
@@ -83,7 +83,7 @@ export async function* streamEntityUnderstanding(
                     inputTokens: part.totalUsage.inputTokens ?? null,
                     outputTokens: part.totalUsage.outputTokens ?? null,
                     totalTokens: part.totalUsage.totalTokens ?? null,
-                    costUsd,
+                    ...meter.consumption(),
                 })
             }
         }

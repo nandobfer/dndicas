@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AnimatePresence, motion } from "framer-motion"
@@ -15,6 +15,34 @@ import type { ApiResponse } from "@/lib/types/api"
 export const MY_LEGAL_QUERY_KEY = ["legal", "me"] as const
 
 /**
+ * Altura atual do aviso (com o respiro acima dele), publicada no `<html>` para as telas de altura fixa (mesa e
+ * entrevistas do Maddox) descontarem, como a faixa do "Visualizar como"; sem aviso, a variável sai e vale `0px`.
+ */
+export const LEGAL_NOTICE_HEIGHT_VAR = "--legal-notice-height"
+
+function useNoticeHeightVar() {
+    const observer = useRef<ResizeObserver | null>(null)
+    const clear = useCallback(() => {
+        observer.current?.disconnect()
+        observer.current = null
+        document.documentElement.style.removeProperty(LEGAL_NOTICE_HEIGHT_VAR)
+    }, [])
+    useEffect(() => clear, [clear])
+    return useCallback(
+        (element: HTMLDivElement | null) => {
+            clear()
+            if (!element) return
+            const publish = () => document.documentElement.style.setProperty(LEGAL_NOTICE_HEIGHT_VAR, `${Math.round(element.getBoundingClientRect().height)}px`)
+            publish()
+            if (typeof ResizeObserver === "undefined") return
+            observer.current = new ResizeObserver(publish)
+            observer.current.observe(element)
+        },
+        [clear],
+    )
+}
+
+/**
  * Aviso de termos pendentes para quem já tem conta (DND-79, D5): NÃO bloqueia o uso do app. Mostra a versão vigente com
  * os links para os textos e o botão "Ler e aceitar"; "Agora não" esconde o aviso até a próxima visita.
  */
@@ -22,6 +50,7 @@ export function LegalAcceptanceNotice() {
     const { isSignedIn } = useAuth()
     const queryClient = useQueryClient()
     const [dismissed, setDismissed] = useState(false)
+    const heightRef = useNoticeHeightVar()
     const query = useQuery({
         queryKey: MY_LEGAL_QUERY_KEY,
         queryFn: async () => unwrapApi((await api.get<ApiResponse<MyLegalDto>>("/legal/me")).data),
@@ -46,14 +75,11 @@ export function LegalAcceptanceNotice() {
     return (
         <AnimatePresence initial={false}>
             {visible && data?.vigente && (
-                <motion.div
-                    key="legal-notice"
+                <motion.div key="legal-notice" ref={heightRef} initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="px-4 pt-3">
+                <div
                     role="status"
                     data-testid="legal-acceptance-notice"
-                    initial={{ opacity: 0, y: -8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    className="mx-4 mt-3 flex flex-col gap-3 rounded-xl border border-blue-300/20 bg-blue-500/10 px-4 py-3 text-sm text-white/80 backdrop-blur-xl sm:flex-row sm:items-center"
+                    className="flex flex-col gap-3 rounded-xl border border-blue-300/20 bg-blue-500/10 px-4 py-3 text-sm text-white/80 backdrop-blur-xl sm:flex-row sm:items-center"
                 >
                     <FileText className="hidden h-5 w-5 shrink-0 text-blue-200 sm:block" aria-hidden />
                     <p className="flex-1">
@@ -69,6 +95,7 @@ export function LegalAcceptanceNotice() {
                             <X className="h-4 w-4" />
                         </Button>
                     </div>
+                </div>
                 </motion.div>
             )}
         </AnimatePresence>

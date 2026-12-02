@@ -82,6 +82,12 @@ describe("aba Conexão", () => {
         fireEvent.click(screen.getByRole("button", { name: /Repetir configuração automática/ }))
         expect(hooks.bootstrap.mutate).toHaveBeenCalled()
     })
+
+    it("somente leitura: sem salvar e sem repetir a configuração automática (os passos continuam visíveis)", () => {
+        render(<ConnectionTab def={def} data={detail} draft={draftFrom(detail)} setDraft={vi.fn()} dirty={false} pending={false} onUndo={vi.fn()} readOnly canReveal={false} />)
+        expect(screen.getByText("Sem URL pública")).toBeInTheDocument()
+        expect(screen.queryByRole("button", { name: /Repetir configuração automática/ })).toBeNull()
+    })
 })
 
 describe("aba Sincronização", () => {

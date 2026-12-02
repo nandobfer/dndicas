@@ -42,7 +42,7 @@ export function ConnectionTab({ def, data, draft, setDraft, dirty, pending, onUn
                     Engramind indisponível{health.since ? ` desde ${formatDateTime(health.since)}` : ""}: os agentes usam o último contexto em cache{health.lastOkAt ? ` (de ${formatDateTime(health.lastOkAt)})` : ""} ou seguem sem memórias.
                 </p>
             )}
-            <BootstrapSteps bootstrap={bootstrap.data ?? state?.bootstrap ?? null} configured={state?.configured ?? false} pending={bootstrap.isPending} onRepeat={() => bootstrap.mutate()} />
+            <BootstrapSteps bootstrap={bootstrap.data ?? state?.bootstrap ?? null} configured={state?.configured ?? false} pending={bootstrap.isPending} onRepeat={() => bootstrap.mutate()} readOnly={readOnly} />
             {state?.webhookUrl && <p className="text-xs text-muted-foreground">Webhook: <span className="font-mono">{state.webhookUrl}</span></p>}
         </>
     )

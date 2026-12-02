@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { createStepCostMeter } from "@/lib/ai/step-cost"
 import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
@@ -563,7 +564,7 @@ async function generateWithTools(input: ToolGeneration, stream: ReturnType<typeo
     const prepared = await prepareModel({ provider: model.provider, model: model.model, variant: model.variant, sessionKey: `maddox:${input.campaignId}:narrator` })
     let failure: string | null = null
     let stepHasText = false
-    let costUsd: number | null = null
+    const meter = createStepCostMeter(prepared)
     try {
         const result = streamText({
             model: prepared.model,
@@ -601,8 +602,7 @@ async function generateWithTools(input: ToolGeneration, stream: ReturnType<typeo
                     sink.tool(false)
                     break
                 case "finish-step": {
-                    const cost = prepared.takeStepCost(part.providerMetadata)?.costUsd ?? null
-                    if (cost !== null) costUsd = (costUsd ?? 0) + cost
+                    meter.add(part.providerMetadata)
                     break
                 }
                 case "error":
@@ -625,7 +625,7 @@ async function generateWithTools(input: ToolGeneration, stream: ReturnType<typeo
                             inputTokens: num(usage.inputTokens),
                             outputTokens: num(usage.outputTokens),
                             totalTokens: num(usage.totalTokens),
-                            costUsd,
+                            ...meter.consumption(),
                         })
                     }
                     break

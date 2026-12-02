@@ -22,7 +22,6 @@ vi.mock("@/lib/ai/stream", () => ({
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
-vi.mock("@/lib/ai/step-cost", () => ({ stepCostUsd: () => null }))
 vi.mock("@/features/maddox/server/narrator", () => ({
     loadNarrator: vi.fn(async () => ({ settings: (await import("@/features/maddox/schemas")).DEFAULT_MADDOX_SETTINGS, model: { provider: narrator.provider, model: "m", agent: null, variant: null, temperature: null, maxOutputTokens: null } })),
 }))
