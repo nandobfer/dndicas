@@ -66,10 +66,30 @@ async function accessContext(): Promise<AccessContext | Response> {
     }
 }
 
+/** Chaveiro de um provedor (`/api/ai/providers/<provedor>/keys...`), rota que a biblioteca pendura no hub. */
+const KEY_RING_PATH = /\/ai\/providers\/([^/]+)\/keys(?:\/|$)/
+
+/**
+ * As rotas do chaveiro pertencem ao hub "Provedores de IA" na biblioteca, mas mexem nas chaves de UM provedor: a
+ * autorização usa a definição do provedor da URL (os antigos têm chaves próprias, `integrations.ai_<provedor>.*`).
+ * Provedor desconhecido: fica a definição do hub (o handler responde 404).
+ */
+async function keyRingOwner(request: Request, def: IntegrationDefinition): Promise<IntegrationDefinition> {
+    if (def.id !== "ai_providers") return def
+    const match = KEY_RING_PATH.exec(new URL(request.url).pathname)
+    if (!match) return def
+    const { isAiProviderId, getAiProvider } = await import("@nandobfer/integracoes/modules/integrations/ia/ai/providers")
+    const provider = decodeURIComponent(match[1]!)
+    if (!isAiProviderId(provider)) return def
+    const integrationId = getAiProvider(provider).integrationId
+    return (getIntegrationDef(integrationId) as IntegrationDefinition | undefined) ?? ({ id: integrationId, parent: "ai_providers" } as IntegrationDefinition)
+}
+
 /** Quem age na requisição (as permissões são relidas a cada requisição), ou a recusa 401/403/404. */
-export async function authorizeIntegrationRequest(_request: Request, action: IntegrationAction, def: IntegrationDefinition | null) {
+export async function authorizeIntegrationRequest(request: Request, action: IntegrationAction, owner: IntegrationDefinition | null) {
     const context = await accessContext()
     if (context instanceof Response) return context
+    const def = owner ? await keyRingOwner(request, owner) : null
     if (!def) return can(context.effective, CENTRAL_ACCESS_PERMISSION) ? { id: context.userId } : forbidden()
     if (canOnIntegration(context.effective, action, def)) return { id: context.userId }
     return canOnIntegration(context.effective, "view", def) ? forbidden() : notFound()

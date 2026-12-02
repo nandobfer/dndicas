@@ -1,7 +1,7 @@
 import { after } from "next/server"
 import { hostname } from "os"
 import { configureIaServer } from "@nandobfer/integracoes/ia/server"
-import { createIntegrationsServer, type IntegrationsLogger } from "@nandobfer/integracoes/server"
+import { createIntegrationsServer, extendPersistence, type IntegrationsLogger, type IntegrationsPersistence } from "@nandobfer/integracoes/server"
 import { BASE_PATH } from "@/lib/base-path"
 import { secretBox } from "@/lib/crypto/secretBox"
 import { dbConnect } from "@/lib/db"
@@ -14,6 +14,7 @@ import { integrationsRegistry } from "./catalog"
 import type { IntegrationConfigMap } from "./config"
 import { authorizeIntegrationRequest, integrationPermissions } from "./authorize"
 import { legacyEnv } from "./legacy-env"
+import { withLegacyEnvDecrypt, withLegacyEnvKeys } from "./legacy-ai-keys"
 
 /**
  * Central de integrações (`@nandobfer/integracoes`, DND-79) no servidor do dndicas — criada UMA vez por processo, no
@@ -29,13 +30,19 @@ const centralLogger: IntegrationsLogger = {
     debug: (obj, msg) => logger.debug(obj as object, msg),
 }
 
+/** Persistência Mongoose da biblioteca (carregada sob demanda), uma vez por processo. */
+let mongoosePersistence: Promise<IntegrationsPersistence> | null = null
+const basePersistence = () => (mongoosePersistence ??= import("@nandobfer/integracoes/mongoose").then((module) => module.mongoosePersistence()))
+
 export const integrations = createIntegrationsServer<IntegrationConfigMap>({
     registry: integrationsRegistry,
     adapters: APP_SERVER_ADAPTERS,
     connect: async () => {
         await dbConnect()
     },
-    secretBox,
+    // `GOOGLE_API_KEY` do `.env` legado continua valendo para o Gemini sem chaveiro salvo (lida em memória, nunca gravada).
+    secretBox: withLegacyEnvDecrypt(secretBox),
+    persistence: extendPersistence({ configs: { list: async () => withLegacyEnvKeys(await (await basePersistence()).configs.list()) } }, basePersistence),
     audit: (entry) => recordAudit({ userId: entry.userId, entidade: entry.entidade, entidadeId: entry.entidadeId, acao: entry.acao as AcaoAuditoriaTipo, antes: entry.antes, depois: entry.depois }),
     logger: centralLogger,
     realtime: {

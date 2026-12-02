@@ -13,7 +13,9 @@ mantém as fachadas de sempre. Toda configuração que antes vivia no `.env` é 
 > customizados e as fontes de custo usam `integrations.ai.*`; os provedores que já existiam (`LEGACY_AI_PROVIDER_IDS`:
 > OpenCode, OpenCode Go, Gemini, Anthropic, OpenAI, DeepSeek, JEV) mantêm as chaves próprias
 > (`integrations.ai_<provedor>.*`), para uma concessão restrita a um provedor não abrir os outros nem os agentes. As
-> ferramentas do Agente Opex usam o mesmo resolvedor (`permissionFor`). O curinga `*` satisfaz tudo. Consulte [Perfix](./perfix.md).
+> ferramentas do Agente Opex usam o mesmo resolvedor (`permissionFor`). As rotas do chaveiro
+> (`/api/ai/providers/<provedor>/keys...`), que a biblioteca pendura no hub, são autorizadas pela definição do provedor
+> da URL (`keyRingOwner` em `authorize.ts`). O curinga `*` satisfaz tudo. Consulte [Perfix](./perfix.md).
 
 ## Composição (DND-79)
 
@@ -89,7 +91,7 @@ Nenhum segredo é decifrado: as caixas são copiadas como estão.
 | --- | --- | --- |
 | `google-auth-to-auth` | uma vez (marca) | Copia `clientId` e a caixa do `clientSecret` de `google_auth` para `auth` (só campos ausentes) e grava `emailPasswordEnabled`/`googleEnabled` = `true` e a sessão de antes (7300/30 dias). `google_auth` fica no banco |
 | `seed-integrations-from-env` | todo boot | `$setOnInsert` dos valores do `.env` legado (ids novos inclusos), com `LEGACY_DOC_DEFAULTS` |
-| `ai-api-key-to-key-ring` | idempotente (todo boot) | `secretValues.apiKey` → "Chave principal" do chaveiro (`apiKeys`, `activeApiKeyId`); o legado fica. Sem chave no banco, o Gemini importa o `GOOGLE_API_KEY` do `.env` legado (cifrado); sem `INTEGRATIONS_ENCRYPTION_KEY` não grava e avisa no log; segredo limpo (`null`) e chaveiro já configurado são respeitados |
+| `ai-api-key-to-key-ring` | idempotente (todo boot) | `secretValues.apiKey` → "Chave principal" do chaveiro (`apiKeys`, `activeApiKeyId`); o legado fica. Sem chave no banco, o Gemini importa o `GOOGLE_API_KEY` do `.env` legado (cifrado); sem `INTEGRATIONS_ENCRYPTION_KEY` não grava e avisa no log, e a chave do `.env` segue valendo em memória (`src/lib/integrations/legacy-ai-keys.ts`: a leitura das configurações acrescenta uma chave sintética que o cofre do app resolve pelo ambiente; nada é gravado); segredo limpo (`null`) e chaveiro já configurado são respeitados |
 | `perfix-integration-permissions` | uma vez (marca, auditada) | `integrations.google_auth.*` → `integrations.auth.*`, só acrescentando. Nada de IA é concedido (os provedores antigos mantêm as chaves próprias) |
 | `repair-integration-indexes` | todo boot | Índices pelos modelos da biblioteca, mais `api_tokens`, `auth_password_resets`, `auth_invites` e `legal_versions` |
 

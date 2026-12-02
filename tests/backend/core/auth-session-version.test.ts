@@ -167,6 +167,23 @@ describe("duração e renovação da sessão pelo endpoint do next-auth (JWT, re
         expect(expired.body).not.toHaveProperty("user")
     })
 
+    it("tela aberta: a revalidação periódica mantém a sessão viva além do prazo original (2 dias, renovação de 1 dia)", async () => {
+        const { SESSION_REFETCH_INTERVAL_SECONDS } = await import("@/features/auth/session-refresh")
+        authConfig.value = { emailPasswordEnabled: true, googleEnabled: false, sessionMaxAgeDays: 2, sessionUpdateAgeDays: 1 }
+        const t0 = Math.floor(start.getTime() / 1000)
+        let token = await loginToken(t0)
+        // O SessionProvider consulta /api/auth/session a cada intervalo; o navegador guarda o cookie devolvido.
+        for (let elapsed = SESSION_REFETCH_INTERVAL_SECONDS; elapsed <= 3 * DAY; elapsed += SESSION_REFETCH_INTERVAL_SECONDS) {
+            vi.setSystemTime(new Date((t0 + elapsed) * 1000))
+            const read = await readSession(token)
+            expect(read.body, `após ${elapsed / 3600} h`).toHaveProperty("user")
+            token = read.token!
+        }
+        // Já no terceiro dia (além dos 2 dias do login), a sessão segue ativa e foi renovada no último dia.
+        const final = await readSession(token)
+        expect(final.renewedAt).toBeGreaterThan(t0 + 2 * DAY)
+    })
+
     it("renewSessionWindow: token antigo sem a marca usa o iat", () => {
         expect(renewSessionWindow({ iat: 100 }, 150, { maxAgeSeconds: 1000, updateAgeSeconds: 100 })).toBe(100)
         expect(renewSessionWindow({ iat: 100 }, 250, { maxAgeSeconds: 1000, updateAgeSeconds: 100 })).toBe(250)

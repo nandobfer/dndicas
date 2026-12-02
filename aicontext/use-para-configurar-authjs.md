@@ -17,6 +17,8 @@ como fonte autoritativa de usuários. Desde a DND-79, a configuração da autent
   (`sessionMaxAgeDays`/`sessionUpdateAgeDays`, migradas com 7300/30 dias, o comportamento de antes). Na estratégia JWT o
   next-auth v4 reemite o cookie a cada leitura e ignora o `updateAge`: o prazo real fica no token (`sessionRenewedAt`,
   `renewSessionWindow`), renovado no máximo uma vez por intervalo; a sessão expira `maxAge` depois da última renovação.
+  Só `/api/auth/session` devolve o cookie renovado (`getServerSession` nas rotas não grava cookie): o `SessionProvider`
+  revalida a cada `SESSION_REFETCH_INTERVAL_SECONDS` (30 min, `src/features/auth/session-refresh.ts`).
 - Login em múltiplos dispositivos deve ser permitido sem revogar sessões anteriores.
 - Logout manual encerra a sessão atual.
 - **`sessionVersion` (D7):** o usuário tem `sessionVersion` (padrão 0). O login grava a versão no JWT; o callback `jwt`

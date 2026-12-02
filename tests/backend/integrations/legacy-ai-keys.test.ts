@@ -1,0 +1,68 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import type { MongoMemoryServer } from "mongodb-memory-server"
+import { clearDb, startDb, stopDb } from "../engramind/helpers"
+
+vi.mock("@/lib/db", async (importOriginal) => (await import("../engramind/helpers")).libDbMock(importOriginal))
+
+import { Integration } from "@/lib/db/models/Integration"
+import { invalidateStoredIntegrations } from "@/lib/integrations/store"
+import { LEGACY_ENV_KEY_ID, isLegacyEnvBox, withLegacyEnvKeys } from "@/lib/integrations/legacy-ai-keys"
+import "@/lib/integrations/runtime"
+import { createGeminiProvider, listGeminiModels } from "@/lib/ai/gemini"
+
+/**
+ * DND-79 (F3): instalação que usava o Gemini só com `GOOGLE_API_KEY`, sem `INTEGRATIONS_ENCRYPTION_KEY`. O chaveiro da
+ * biblioteca lê o banco; sem cofre a migração não grava a chave. A leitura das configurações acrescenta a chave do
+ * `.env` em memória, e a geração e a listagem continuam funcionando, sem gravar o segredo.
+ */
+
+let mongo: MongoMemoryServer | undefined
+beforeAll(async () => {
+    mongo = await startDb("legacy_ai_keys_test")
+}, 60_000)
+afterAll(async () => stopDb(mongo), 30_000)
+
+const fetchMock = vi.fn()
+
+beforeEach(async () => {
+    await clearDb()
+    vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", "")
+    vi.stubEnv("GOOGLE_API_KEY", "AIza-do-env")
+    invalidateStoredIntegrations()
+    fetchMock.mockReset().mockResolvedValue(new Response(JSON.stringify({ models: [{ name: "models/gemini-2.5-flash", displayName: "Gemini 2.5 Flash", supportedGenerationMethods: ["generateContent"] }] }), { status: 200 }))
+    vi.stubGlobal("fetch", fetchMock)
+})
+
+describe("GOOGLE_API_KEY sem cofre (Gemini)", () => {
+    it("a listagem de modelos usa a chave do .env", async () => {
+        const models = await listGeminiModels()
+        expect(models.map((model) => model.id)).toContain("gemini-2.5-flash")
+        const headers = new Headers(fetchMock.mock.calls[0]![1]?.headers)
+        expect(headers.get("x-goog-api-key")).toBe("AIza-do-env")
+    })
+
+    it("a geração cria o provedor com a chave do .env", async () => {
+        const created = await createGeminiProvider()
+        expect(created.currentKeyId()).toBe(LEGACY_ENV_KEY_ID)
+    })
+
+    it("nada é gravado no banco", async () => {
+        await listGeminiModels()
+        expect(await Integration.collection.findOne({ integrationId: "ai_gemini" })).toBeNull()
+    })
+
+    it("o segredo limpo pelo administrador e o chaveiro salvo desligam o fallback", async () => {
+        await Integration.collection.insertOne({ integrationId: "ai_gemini", publicValues: {}, secretValues: { apiKey: null } } as never)
+        invalidateStoredIntegrations()
+        await expect(createGeminiProvider()).rejects.toThrow(/sem chave de API ativa/)
+        const docs = withLegacyEnvKeys([{ integrationId: "ai_gemini", publicValues: {}, secretValues: {}, apiKeys: [] }])
+        expect(docs[0]!.apiKeys).toEqual([])
+    })
+
+    it("a caixa sintética só leva o nome da variável", () => {
+        const [doc] = withLegacyEnvKeys([])
+        const secret = doc!.apiKeys![0]!.secret
+        expect(isLegacyEnvBox(secret)).toBe(true)
+        expect(JSON.stringify(doc)).not.toContain("AIza-do-env")
+    })
+})
