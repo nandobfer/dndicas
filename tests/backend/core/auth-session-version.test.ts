@@ -184,6 +184,22 @@ describe("duração e renovação da sessão pelo endpoint do next-auth (JWT, re
         expect(final.renewedAt).toBeGreaterThan(t0 + 2 * DAY)
     })
 
+    it("tela aberta com uma consulta perdida por falha de rede: a consulta seguinte ainda renova o cookie", async () => {
+        const { SESSION_REFETCH_INTERVAL_SECONDS } = await import("@/features/auth/session-refresh")
+        authConfig.value = { emailPasswordEnabled: true, googleEnabled: false, sessionMaxAgeDays: 2, sessionUpdateAgeDays: 1 }
+        const t0 = Math.floor(start.getTime() / 1000)
+        let token = await loginToken(t0)
+        const lost = new Set([Math.round((DAY + 3600) / SESSION_REFETCH_INTERVAL_SECONDS)])
+        for (let tick = 1; tick * SESSION_REFETCH_INTERVAL_SECONDS <= 3 * DAY; tick++) {
+            vi.setSystemTime(new Date((t0 + tick * SESSION_REFETCH_INTERVAL_SECONDS) * 1000))
+            if (lost.has(tick)) continue // a consulta não chegou ao servidor; o navegador segue com o cookie de antes
+            const read = await readSession(token)
+            expect(read.body, `tick ${tick}`).toHaveProperty("user")
+            token = read.token!
+        }
+        expect((await readSession(token)).renewedAt).toBeGreaterThan(t0 + 2 * DAY)
+    })
+
     it("renewSessionWindow: token antigo sem a marca usa o iat", () => {
         expect(renewSessionWindow({ iat: 100 }, 150, { maxAgeSeconds: 1000, updateAgeSeconds: 100 })).toBe(100)
         expect(renewSessionWindow({ iat: 100 }, 250, { maxAgeSeconds: 1000, updateAgeSeconds: 100 })).toBe(250)

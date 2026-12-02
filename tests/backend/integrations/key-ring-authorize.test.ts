@@ -7,6 +7,7 @@ vi.mock("@/lib/db", async (importOriginal) => (await import("../engramind/helper
 vi.mock("@/features/perfix/server/access", () => ({ requestAccess: vi.fn(async () => ({ userId: "u1", effective: access.effective })) }))
 
 import { integrations } from "@/lib/integrations/runtime"
+import { aiHandlers } from "@/lib/integrations/ai-handlers"
 import { invalidateStoredIntegrations } from "@/lib/integrations/store"
 
 /**
@@ -27,12 +28,18 @@ beforeEach(async () => {
     invalidateStoredIntegrations()
 })
 
-const { GET, POST } = integrations.nextHandlers("ai")
-const call = (handler: typeof GET, method: "GET" | "POST", path: string[], body?: unknown) =>
+const { GET, POST } = aiHandlers
+type Handler = typeof GET
+/**
+ * Como o Next chama o catch-all: a URL vem como o cliente mandou (`rawPath`, talvez com segmentos codificados) e os
+ * parâmetros já decodificados.
+ */
+const callRaw = (handler: Handler, method: "GET" | "POST", rawPath: string, body?: unknown) =>
     handler(
-        new Request(`http://dndicas.test/api/ai/${path.join("/")}`, { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) }),
-        { params: Promise.resolve({ path }) },
+        new Request(`http://dndicas.test/api/ai/${rawPath}`, { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) }),
+        { params: Promise.resolve({ path: rawPath.split("/").map(decodeURIComponent) }) },
     )
+const call = (handler: Handler, method: "GET" | "POST", path: string[], body?: unknown) => callRaw(handler, method, path.join("/"), body)
 const as = (...keys: string[]) => {
     access.effective = new Set(keys)
 }
@@ -56,5 +63,31 @@ describe("chaveiro dos provedores autorizado pelo provedor da URL", () => {
         expect([403, 404]).toContain((await call(GET, "GET", ["providers", "gemini", "keys"])).status)
         expect([403, 404]).toContain((await call(POST, "POST", ["providers", "gemini", "keys"], { name: "x", secret: "AIza-x" })).status)
         expect((await call(GET, "GET", ["providers", "command-code", "keys"])).status).toBe(200)
+    })
+
+    it("caminho codificado: o dono é o provedor que o roteador resolve, nunca o hub", async () => {
+        as("integrations.access", "integrations.ai.view", "integrations.ai.edit")
+        for (const raw of ["providers/gemini/%6Beys", "%70roviders/gemini/keys", "providers/%67emini/keys", "providers/gemini/keys%2F"]) {
+            expect([403, 404], raw).toContain((await callRaw(POST, "POST", raw, { name: "x", secret: "AIza-x" })).status)
+        }
+        const { Integration } = await import("@/lib/db/models/Integration")
+        expect((await Integration.collection.findOne({ integrationId: "ai_gemini" }))?.apiKeys ?? []).toEqual([])
+
+        as("integrations.access", "integrations.ai_gemini.view", "integrations.ai_gemini.edit")
+        expect((await callRaw(GET, "GET", "providers/%67emini/%6Beys")).status).toBe(200)
+    })
+
+    it("provedor inválido no chaveiro responde 404 sem recorrer à permissão do hub", async () => {
+        as("integrations.access", "integrations.ai.view", "integrations.ai.edit")
+        expect((await call(GET, "GET", ["providers", "nao-existe", "keys"])).status).toBe(404)
+    })
+
+    it("chamada direta ao roteador (sem o catch-all) numa rota do chaveiro é recusada", async () => {
+        as("integrations.access", "integrations.ai.view", "integrations.ai.edit")
+        const direct = integrations.nextHandlers("ai")
+        const response = await direct.POST(new Request("http://dndicas.test/api/ai/providers/gemini/%6Beys", { method: "POST", body: JSON.stringify({ name: "x", secret: "y" }), headers: { "content-type": "application/json" } }), {
+            params: Promise.resolve({ path: ["providers", "gemini", "keys"] }),
+        })
+        expect(response.status).toBe(403)
     })
 })

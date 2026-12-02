@@ -9,8 +9,9 @@ import { aiClientAdapters, type AiHubTab } from "@nandobfer/integracoes/ia/react
 import { internalApiClient } from "@nandobfer/integracoes/internal-api/react"
 import { perfixClient } from "@nandobfer/integracoes/perfix/react"
 import { termosAiAgentTabs, termosClient } from "@nandobfer/integracoes/termos/react"
-import { defineIntegrationClient, IntegrationsCentral, IntegrationsProvider, type IntegrationClientAdapter, type IntegrationsRealtimeClient } from "@nandobfer/integracoes/react"
+import { defineIntegrationClient, extendIntegrationClient, IntegrationsCentral, IntegrationsProvider, type IntegrationClientAdapter, type IntegrationsRealtimeClient } from "@nandobfer/integracoes/react"
 import { api } from "@/lib/api"
+import { withLegacyEnvKeyNotice } from "@/features/integrations/components/LegacyEnvKeyNotice"
 import { INTEGRATIONS_BASE_PATH, integrationsRegistry } from "@/lib/integrations/catalog"
 import { appChannel } from "@/lib/pusher/channel-names"
 import { acquireChannel, getPusherClient, isPusherClientAvailable, releaseChannel } from "@/lib/pusher/client"
@@ -46,7 +47,10 @@ export const AGENT_TABS: readonly AiHubTab[] = [
 /** Partes de cliente: as dos módulos (com as peças do app) e as integrações próprias com o editor padrão. */
 export function appClientAdapters(): readonly IntegrationClientAdapter[] {
     const modules: IntegrationClientAdapter[] = [
-        ...aiClientAdapters({ tabs: AGENT_TABS, useHubEffects: useAiFeatureRealtime }),
+        // O Gemini avisa quando a chave em uso vem do `.env` (GOOGLE_API_KEY, somente leitura).
+        ...aiClientAdapters({ tabs: AGENT_TABS, useHubEffects: useAiFeatureRealtime }).map((adapter) =>
+            adapter.id === "ai_gemini" && adapter.editor ? extendIntegrationClient(adapter, { editor: withLegacyEnvKeyNotice("ai_gemini", adapter.editor) }) : adapter,
+        ),
         authClient(),
         perfixClient({
             texts: {

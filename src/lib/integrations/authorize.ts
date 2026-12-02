@@ -67,29 +67,58 @@ async function accessContext(): Promise<AccessContext | Response> {
 }
 
 /** Chaveiro de um provedor (`/api/ai/providers/<provedor>/keys...`), rota que a biblioteca pendura no hub. */
-const KEY_RING_PATH = /\/ai\/providers\/([^/]+)\/keys(?:\/|$)/
-
 /**
- * As rotas do chaveiro pertencem ao hub "Provedores de IA" na biblioteca, mas mexem nas chaves de UM provedor: a
- * autorização usa a definição do provedor da URL (os antigos têm chaves próprias, `integrations.ai_<provedor>.*`).
- * Provedor desconhecido: fica a definição do hub (o handler responde 404).
+ * Dono das rotas do chaveiro (`providers/<provedor>/keys...` no ponto de montagem `ai`). Elas pertencem ao hub
+ * "Provedores de IA" na biblioteca, mas mexem nas chaves de UM provedor: o catch-all `/api/ai` resolve o provedor a
+ * partir dos MESMOS segmentos (já decodificados) que o roteador usa para escolher o handler e registra o dono aqui,
+ * pela própria `Request`; a autorização usa a definição do provedor (os antigos têm chaves próprias,
+ * `integrations.ai_<provedor>.*`). Nunca há recaída para a permissão do hub.
  */
-async function keyRingOwner(request: Request, def: IntegrationDefinition): Promise<IntegrationDefinition> {
-    if (def.id !== "ai_providers") return def
-    const match = KEY_RING_PATH.exec(new URL(request.url).pathname)
-    if (!match) return def
+const keyRingOwners = new WeakMap<Request, IntegrationDefinition>()
+
+/** É uma operação do chaveiro? (`providers/<provedor>/keys` e abaixo, como o roteador compara os segmentos.) */
+export function isKeyRingPath(segments: readonly string[]): boolean {
+    const path = segments.filter(Boolean)
+    return path.length >= 3 && path[0] === "providers" && path[2] === "keys"
+}
+
+/** Definição do provedor do chaveiro, ou `null` quando o segmento não é um provedor de IA. */
+export async function keyRingOwnerOf(segments: readonly string[]): Promise<IntegrationDefinition | null> {
+    const provider = segments.filter(Boolean)[1]
     const { isAiProviderId, getAiProvider } = await import("@nandobfer/integracoes/modules/integrations/ia/ai/providers")
-    const provider = decodeURIComponent(match[1]!)
-    if (!isAiProviderId(provider)) return def
+    if (!provider || !isAiProviderId(provider)) return null
     const integrationId = getAiProvider(provider).integrationId
     return (getIntegrationDef(integrationId) as IntegrationDefinition | undefined) ?? ({ id: integrationId, parent: "ai_providers" } as IntegrationDefinition)
+}
+
+/** Segmentos decodificados do caminho da requisição depois de `/api/ai` (como o Next entrega ao catch-all). */
+function decodedSegments(request: Request): string[] {
+    const segments = new URL(request.url).pathname.split("/").map((segment) => {
+        try {
+            return decodeURIComponent(segment)
+        } catch {
+            return segment
+        }
+    })
+    const mount = segments.findIndex((segment, index) => segment === "ai" && segments[index - 1] === "api")
+    return mount >= 0 ? segments.slice(mount + 1) : []
+}
+
+export function setKeyRingOwner(request: Request, owner: IntegrationDefinition): void {
+    keyRingOwners.set(request, owner)
 }
 
 /** Quem age na requisição (as permissões são relidas a cada requisição), ou a recusa 401/403/404. */
 export async function authorizeIntegrationRequest(request: Request, action: IntegrationAction, owner: IntegrationDefinition | null) {
     const context = await accessContext()
     if (context instanceof Response) return context
-    const def = owner ? await keyRingOwner(request, owner) : null
+    let def = owner
+    if (owner?.id === "ai_providers") {
+        const keyRingOwner = keyRingOwners.get(request)
+        // Operação do chaveiro sem dono resolvido (não passou pelo catch-all `/api/ai`): recusa, nunca a permissão do hub.
+        if (!keyRingOwner && isKeyRingPath(decodedSegments(request))) return forbidden()
+        def = keyRingOwner ?? owner
+    }
     if (!def) return can(context.effective, CENTRAL_ACCESS_PERMISSION) ? { id: context.userId } : forbidden()
     if (canOnIntegration(context.effective, action, def)) return { id: context.userId }
     return canOnIntegration(context.effective, "view", def) ? forbidden() : notFound()

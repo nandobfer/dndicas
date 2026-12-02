@@ -58,7 +58,7 @@ export const APP_SCHEDULER_TICK_HOOKS = [{ failureMessage: "[scheduler] Falha no
 /** IA: "Provedores de IA", "Agentes" (o teste vem dos agentes do dndicas) e cada provedor fixo. */
 const AI_ADAPTERS: ReadonlyMap<string, IntegrationServerAdapter> = new Map(
     // O hub "Agentes" carrega as rotas da configuração do Redator de termos (`termos-agentes/redator`), da aba dele.
-    [...aiServerAdapters({ hub: { routes: termosAiSettingsRoutes() }, agentsTester: async (context) => (await import("@/features/ai/server/agents-hub")).testAgentsHub(context) }), ...aiCostServerAdapters()].flatMap((adapter) =>
+    [...aiServerAdapters({ hub: { routes: termosAiSettingsRoutes() }, providers: { ai_gemini: { routes: APP_ROUTES.ai_gemini ?? [] } }, agentsTester: async (context) => (await import("@/features/ai/server/agents-hub")).testAgentsHub(context) }), ...aiCostServerAdapters()].flatMap((adapter) =>
         adapter.id ? [[adapter.id, adapter] as const] : [],
     ),
 )

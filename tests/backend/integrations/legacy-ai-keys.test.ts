@@ -3,11 +3,13 @@ import type { MongoMemoryServer } from "mongodb-memory-server"
 import { clearDb, startDb, stopDb } from "../engramind/helpers"
 
 vi.mock("@/lib/db", async (importOriginal) => (await import("../engramind/helpers")).libDbMock(importOriginal))
+const access = vi.hoisted(() => ({ effective: new Set<string>(["integrations.access", "integrations.ai_gemini.view"]) }))
+vi.mock("@/features/perfix/server/access", () => ({ requestAccess: vi.fn(async () => ({ userId: "u1", effective: access.effective })) }))
 
 import { Integration } from "@/lib/db/models/Integration"
 import { invalidateStoredIntegrations } from "@/lib/integrations/store"
 import { LEGACY_ENV_KEY_ID, isLegacyEnvBox, withLegacyEnvKeys } from "@/lib/integrations/legacy-ai-keys"
-import "@/lib/integrations/runtime"
+import { integrations } from "@/lib/integrations/runtime"
 import { createGeminiProvider, listGeminiModels } from "@/lib/ai/gemini"
 
 /**
@@ -64,5 +66,25 @@ describe("GOOGLE_API_KEY sem cofre (Gemini)", () => {
         const secret = doc!.apiKeys![0]!.secret
         expect(isLegacyEnvBox(secret)).toBe(true)
         expect(JSON.stringify(doc)).not.toContain("AIza-do-env")
+    })
+
+    it("o editor sabe que a chave em uso vem do .env (somente leitura), sem receber o valor", async () => {
+        const { GET } = integrations.nextHandlers("integrations")
+        const status = async () => {
+            const response = await GET(new Request("http://dndicas.test/api/integrations/ai_gemini/legacy-env-key"), { params: Promise.resolve({ path: ["ai_gemini", "legacy-env-key"] }) })
+            expect(response.status).toBe(200)
+            const text = await response.text()
+            expect(text).not.toContain("AIza-do-env")
+            return (JSON.parse(text) as { data: { inUse: boolean; envName: string } }).data
+        }
+        expect(await status()).toEqual({ inUse: true, envName: "GOOGLE_API_KEY" })
+        // O chaveiro (lista de chaves) segue sem a chave sintética: ela não é um registro editável.
+        const { aiHandlers } = await import("@/lib/integrations/ai-handlers")
+        const keys = await aiHandlers.GET(new Request("http://dndicas.test/api/ai/providers/gemini/keys"), { params: Promise.resolve({ path: ["providers", "gemini", "keys"] }) })
+        expect((await keys.json()) as { data: unknown[] }).toMatchObject({ data: [] })
+
+        await Integration.collection.insertOne({ integrationId: "ai_gemini", publicValues: {}, secretValues: {}, apiKeys: [] } as never)
+        invalidateStoredIntegrations()
+        expect(await status()).toEqual({ inUse: false, envName: "GOOGLE_API_KEY" })
     })
 })

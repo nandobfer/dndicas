@@ -60,3 +60,14 @@ export function withLegacyEnvDecrypt(box: SecretBox, env: NodeJS.ProcessEnv = pr
         },
     }
 }
+
+/** O provedor está usando a chave do `.env` (sem chaveiro salvo)? Lê o documento gravado, sem a chave sintética. */
+export async function legacyEnvKeyStatus(integrationId: string): Promise<{ inUse: boolean; envName: string | null }> {
+    const envName = LEGACY_AI_KEY_ENV[integrationId] ?? null
+    if (!envName) return { inUse: false, envName: null }
+    const [{ dbConnect }, { Integration }] = await Promise.all([import("@/lib/db"), import("@/lib/db/models/Integration")])
+    await dbConnect()
+    const stored = (await Integration.collection.findOne({ integrationId })) as StoredIntegration | null
+    const effective = withLegacyEnvKeys(stored ? [stored] : []).find((doc) => doc.integrationId === integrationId)
+    return { inUse: effective?.activeApiKeyId === LEGACY_ENV_KEY_ID, envName }
+}
