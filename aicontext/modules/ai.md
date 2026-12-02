@@ -5,8 +5,10 @@
 > `/ia` da biblioteca `@nandobfer/integracoes` (ver [Integrações](./integrations.md)). `src/lib/ai/*` reexporta a
 > biblioteca; `stream.ts` é uma **fachada fina** sobre o `prepareModel` dela que só acrescenta o que ela não tem: a
 > conversa em `messages` e a sessão do OpenCode fixada (`sessionMode: "existing"`, Agente Maddox, #846). O consumo é
-> gravado com a chave que respondeu (`apiKeyId`) e o custo do passo vem de `prepared.takeStepCost(...)` (os loops
-> próprios do Agente Opex, do Maddox e do Entender com IA usam o mesmo). A geração de **imagens** continua no app
+> gravado com a chave que respondeu (`apiKeyId`) e o custo do passo vem de `prepared.takeStepCost(...)`: os loops
+> próprios do Agente Opex, do Maddox e do Entender com IA somam custo e cobrança (OpenCode Go) com
+> `createStepCostMeter` (`src/lib/ai/step-cost.ts`) e gravam `costUsd`, `billing` e `apiKeyId`. As imagens listam os
+> modelos com o failover do chaveiro (`fetchWithKeyFailover`) e gravam a chave que gerou. A geração de **imagens** continua no app
 > (`image.ts`, `listAiImageModels`, rota `/api/ai/providers/[provider]/image-models`). Os agentes do dndicas são abas
 > do hub "Agentes" (`AGENT_TABS` em `src/features/integrations/registry/client.tsx`, com os mesmos `?aba=`) mais o
 > Redator de termos; o teste do hub é `src/features/ai/server/agents-hub.ts`. A configuração de cada agente continua
