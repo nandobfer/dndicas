@@ -1,5 +1,18 @@
 # Módulo: IA — provedores, agentes e memórias
 
+> **DND-79:** provedores (fixos e customizados), chaveiro com rodízio, modelos, favoritos, consumo, custos (PTAX e
+> models.dev) e as telas "Provedores de IA" (`/integracoes/provedores-ia`) e "Agentes" (`/integracoes/ia`) vêm do módulo
+> `/ia` da biblioteca `@nandobfer/integracoes` (ver [Integrações](./integrations.md)). `src/lib/ai/*` reexporta a
+> biblioteca; `stream.ts` é uma **fachada fina** sobre o `prepareModel` dela que só acrescenta o que ela não tem: a
+> conversa em `messages` e a sessão do OpenCode fixada (`sessionMode: "existing"`, Agente Maddox, #846). O consumo é
+> gravado com a chave que respondeu (`apiKeyId`) e o custo do passo vem de `prepared.takeStepCost(...)` (os loops
+> próprios do Agente Opex, do Maddox e do Entender com IA usam o mesmo). A geração de **imagens** continua no app
+> (`image.ts`, `listAiImageModels`, rota `/api/ai/providers/[provider]/image-models`). Os agentes do dndicas são abas
+> do hub "Agentes" (`AGENT_TABS` em `src/features/integrations/registry/client.tsx`, com os mesmos `?aba=`) mais o
+> Redator de termos; o teste do hub é `src/features/ai/server/agents-hub.ts`. A configuração de cada agente continua
+> em `ai_feature_settings` pelo `src/features/ai/server/settings.ts`. Rótulos das origens do consumo:
+> `src/features/ai/origins.ts`. As seções abaixo descrevem o comportamento de cada provedor, que a biblioteca manteve.
+
 Camada de IA copiada do Opex (Vercel AI SDK). Substitui o antigo `src/core/ai/genai.ts`
 (`@google/genai`), que foi **removido junto com o fallback `GENAI_*`**: não há mais fallback.
 

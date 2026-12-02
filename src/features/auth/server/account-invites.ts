@@ -22,9 +22,9 @@ export interface InviteResultDto {
 /** Envia (ou reenvia) o convite de uma conta sem senha. Nunca lança: falha vira `{ enviado: false, motivo }`. */
 export async function inviteAccount(accountId: string, inviter: { userId: string; name?: string | null }): Promise<InviteResultDto> {
     try {
-        const module = await auth()
-        if (!module.isInviteConfigured()) return { enviado: false, motivo: INVITE_NOT_CONFIGURED_MESSAGE }
-        const result = await module.sendInvite({ accountId, invitedBy: inviter.userId, invitedByName: inviter.name ?? null })
+        const authModule = await auth()
+        if (!authModule.isInviteConfigured()) return { enviado: false, motivo: INVITE_NOT_CONFIGURED_MESSAGE }
+        const result = await authModule.sendInvite({ accountId, invitedBy: inviter.userId, invitedByName: inviter.name ?? null })
         return result.sent ? { enviado: true, motivo: null } : { enviado: false, motivo: result.reason }
     } catch (error) {
         logger.error({ errorName: error instanceof Error ? error.name : typeof error, accountId }, "[auth] Falha ao enviar o convite")

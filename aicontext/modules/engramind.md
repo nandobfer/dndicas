@@ -10,10 +10,18 @@ repositório do Engramind (a versão conferida está no topo de `tests/helpers/f
 
 ## Integração (`/integracoes/engramind`)
 
-Campos (`src/lib/integrations/catalog.ts`): `baseUrl`, `publicAppUrl` (vazio usa `NEXT_PUBLIC_APP_URL`) e o
-segredo `appToken` (token **de app** do app `dndicas`, emitido no Opex). O segredo do webhook e os tokens dos 5
-agentes são campos `card` cifrados (`INTEGRATIONS_ENCRYPTION_KEY`), gravados só pela configuração automática e
-nunca exibidos, logados ou auditados.
+Campos (`src/lib/integrations/catalog.ts`, definição `engramindIntegration` da biblioteca `@nandobfer/integracoes`
+desde a DND-79, com as **mesmas chaves** de antes): `baseUrl`, `publicAppUrl` (vazio usa `NEXT_PUBLIC_APP_URL`) e o
+segredo `appToken` (token **de app** do app `dndicas`, emitido no Opex). O segredo do webhook e os tokens dos 7
+agentes (`ENGRAMIND_AGENT_TOKEN_FIELDS`) são campos `managed` cifrados (`INTEGRATIONS_ENCRYPTION_KEY`), gravados só
+pela configuração automática (`writeManagedSecrets`) e nunca exibidos, logados ou auditados.
+
+**DND-79:** só a definição vem da biblioteca. A configuração automática, as pendências, o webhook, a Migração e a
+Visualização continuam no app (`src/features/engramind/server/*`, rotas `/api/engramind/*`); o editor do app
+(`EngramindEditorForm`) entra na central como `defineIntegrationClient({ id: "engramind", editor })`, montado com as
+peças da biblioteca (`DetailHeader`, `IntegrationTabs`, `PublicFieldsCard`, `SecretFieldsCard`). O `engramindServer`
+da biblioteca (bootstrap com lease no estado, pendências e webhook pelo módulo) **não** foi adotado: fica como
+pendência, para não trocar o motor das memórias das campanhas Maddox (única fonte, #853) junto com a central.
 
 Abas (`components/integration/EngramindEditorForm.tsx`, `?aba=`): **Conexão** (salvar dispara a configuração
 automática e mostra os passos; "Repetir configuração automática"; aviso amarelo quando o contexto está

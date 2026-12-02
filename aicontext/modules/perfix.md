@@ -60,6 +60,15 @@ permissão que um administrador retirou).
 
 ## Cadastro e integração
 
+**DND-79:** a integração Perfix é o módulo `/perfix` da biblioteca `@nandobfer/integracoes` (abas Geral, Perfis e
+Escopos), com as injeções em `src/features/perfix/server/module.ts` (catálogo, perfis globais, perfil padrão em
+`perfix_settings`; o dndicas não tem escopos nem grupos). A aba Perfis leva ao editor do dndicas em
+`/integracoes/perfix/perfis` (`RolesPage`/`RolePage`). As permissões das integrações agora vêm de
+`PERMISSION_INTEGRATIONS`: `integrations.auth.*` (era `google_auth`), `integrations.termos.*` e, para a área de IA
+inteira, `integrations.ai.*` (as chaves `integrations.ai_<provedor>.*` saíram; a migração
+`perfix-integration-permissions` acrescentou as novas a quem tinha as antigas). O canal `private-integration-<id>`
+exige a chave `logs` da integração (`integrations.ai.logs` na IA).
+
 A integração **Perfix** tem caminho próprio `/integracoes/perfix`, abas Geral e Perfis, e teste
 de integridade do padrão/contagem de perfis ativos. Não possui secrets nem configuração no `.env`.
 

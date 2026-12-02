@@ -88,7 +88,8 @@ Arquivos:
 - **[organizations.md](./modules/organizations.md)**: CRUD de empresas, filiais e clientes (módulo exemplo)
 - **[dice-roller.md](./modules/dice-roller.md)**: rolagens autoritativas, overrides e visualização 3D dos dados
 - **[search.md](./modules/search.md)**: busca unificada server-side para entidades e menções
-- **[integrations.md](./modules/integrations.md)**: central de integrações (`/integracoes`, acesso por permissão) — configuração no banco em vez do `.env`
+- **[integrations.md](./modules/integrations.md)**: central de integrações (`/integracoes`, acesso por permissão) sobre a biblioteca `@nandobfer/integracoes` — configuração no banco em vez do `.env`
+- **[legal.md](./modules/legal.md)**: termos de uso e política de privacidade (versões, aceite no cadastro e aviso para quem já tem conta, Redator de termos)
 - **[perfix.md](./modules/perfix.md)**: perfis, permissões, hierarquia, perfil padrão e impersonação real de usuários
 - **[opex-feedback.md](./modules/opex-feedback.md)**: acesso automático e dashboard da central de feedback no Opex
 - **[ai.md](./modules/ai.md)**: provedores de IA, agentes (Gerador de imagens, Entender com IA, Importador 5etools) e memórias
