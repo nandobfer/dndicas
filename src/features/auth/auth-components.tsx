@@ -9,6 +9,7 @@ import { Check, Copy, KeyRound, Loader2, LogOut, Trash2, User, UserCircle } from
 import { Button } from "@/core/ui/button"
 import { Input } from "@/core/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/core/ui/card"
+import { Checkbox } from "@/core/ui/checkbox"
 import { GlassImageUploader } from "@/components/ui/glass-image-uploader"
 import { useAuth } from "@/core/hooks/useAuth"
 import { notifyAuthSessionChanged } from "./auth-session-events"
@@ -90,7 +91,7 @@ function signInErrorMessage(code: string | null): string | null {
     return null
 }
 
-export function SignIn({ fallbackRedirectUrl, forceRedirectUrl }: { routing?: string; fallbackRedirectUrl?: string; forceRedirectUrl?: string }) {
+export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAvailable = false }: { routing?: string; fallbackRedirectUrl?: string; forceRedirectUrl?: string; forgotPasswordAvailable?: boolean }) {
     const router = useRouter()
     const searchParams = useSearchParams()
     const [identifier, setIdentifier] = React.useState("")
@@ -127,7 +128,7 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl }: { routing?: st
         void signIn("google", { callbackUrl })
     }
 
-    // O login com Google depende da integração "Autenticação Google" (Integrações).
+    // O login com Google depende da integração "Autenticação" (Integrações).
     const googleEnabled = useGoogleProviderEnabled()
 
     return (
@@ -145,6 +146,11 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl }: { routing?: st
                     <div className="space-y-2">
                         <label htmlFor="password" className="text-sm font-medium text-white/80">Senha</label>
                         <Input id="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required />
+                        {forgotPasswordAvailable && (
+                            <div className="text-right">
+                                <Link href="/forgot-password" className="text-sm text-blue-300 hover:text-blue-200">Esqueci minha senha</Link>
+                            </div>
+                        )}
                     </div>
                     {error && <p className="text-sm text-red-300">{error}</p>}
                     <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90" disabled={isSubmitting}>{isSubmitting ? "Entrando..." : "Entrar"}</Button>
@@ -190,8 +196,10 @@ function useGoogleProviderEnabled(): boolean {
     return enabled
 }
 
-export function SignUp() {
+/** Cadastro. Com versão dos termos publicada (`termsVersion`), a conta só é criada com o aceite dela (DND-79). */
+export function SignUp({ termsVersion = null }: { termsVersion?: number | null }) {
     const router = useRouter()
+    const [acceptedTerms, setAcceptedTerms] = React.useState(false)
     const [username, setUsername] = React.useState("")
     const [email, setEmail] = React.useState("")
     const [name, setName] = React.useState("")
@@ -202,12 +210,16 @@ export function SignUp() {
     async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault()
         setError(null)
+        if (termsVersion && !acceptedTerms) {
+            setError("Para criar a conta, leia e aceite os termos de uso e a política de privacidade.")
+            return
+        }
         setIsSubmitting(true)
 
         const response = await fetch("/api/auth/register", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username, email, name, password }),
+            body: JSON.stringify({ username, email, name, password, acceptedTermsVersion: termsVersion && acceptedTerms ? termsVersion : null }),
         })
 
         if (!response.ok) {
@@ -260,6 +272,17 @@ export function SignUp() {
                         <label htmlFor="signup-password" className="text-sm font-medium text-white/80">Senha</label>
                         <Input id="signup-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" required />
                     </div>
+                    {termsVersion ? (
+                        <div className="flex items-start gap-2">
+                            <Checkbox id="signup-terms" checked={acceptedTerms} onCheckedChange={(value) => setAcceptedTerms(value === true)} className="mt-0.5" />
+                            <label htmlFor="signup-terms" className="text-sm text-white/70">
+                                Li e aceito os{" "}
+                                <Link href="/termos" target="_blank" className="text-blue-300 hover:text-blue-200">termos de uso</Link>
+                                {" "}e a{" "}
+                                <Link href="/privacidade" target="_blank" className="text-blue-300 hover:text-blue-200">política de privacidade</Link>.
+                            </label>
+                        </div>
+                    ) : null}
                     {error && <p className="text-sm text-red-300">{error}</p>}
                     <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90" disabled={isSubmitting}>{isSubmitting ? "Criando..." : "Criar conta"}</Button>
                     <p className="text-center text-sm text-white/50">

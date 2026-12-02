@@ -15,6 +15,7 @@ import { useIsOwlbearCatalogEmbed } from "@/features/owlbear/hooks/use-is-owlbea
 import { isMaddoxGamePath } from "@/features/maddox/game-route"
 import { HeaderViewAs } from "@/features/perfix/components/view-as/HeaderViewAs"
 import { ViewAsBanner } from "@/features/perfix/components/view-as/ViewAsBanner"
+import { LegalAcceptanceNotice } from "@/features/legal/components/LegalAcceptanceNotice"
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     useWarmSearchCache()
@@ -41,6 +42,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             */}
             <div className={cn("relative z-10 flex flex-1 flex-col min-w-0", !isOwlbearCatalogEmbed && "pt-16")}>
                 <ViewAsBanner />
+                {!isOwlbearCatalogEmbed && <LegalAcceptanceNotice />}
                 {/* Page Content */}
                 <motion.main
                     data-dashboard-content

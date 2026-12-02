@@ -124,6 +124,19 @@ export async function deleteUser(id: string, version: number): Promise<void> {
   });
 }
 
+/** Resultado do convite por e-mail (DND-79): `motivo` explica por que não saiu (a conta continua criada). */
+export interface InviteResult {
+  enviado: boolean;
+  motivo: string | null;
+}
+
+/**
+ * Envia (ou reenvia) o convite por e-mail de uma conta que ainda não definiu a senha.
+ */
+export async function inviteUser(id: string): Promise<InviteResult> {
+  return fetchApi<InviteResult>(`${API_BASE}/${id}/invite`, { method: 'POST' });
+}
+
 /**
  * Export user type for external use.
  */

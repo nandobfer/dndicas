@@ -9,7 +9,8 @@ import { RoleChip } from "@/features/perfix/components/permissions/RoleChip"
 
 import * as React from 'react';
 import { motion, AnimatePresence } from "framer-motion"
-import { MoreHorizontal, Pencil, Trash2, Users } from "lucide-react"
+import { Mail, MoreHorizontal, Pencil, Trash2, Users } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "@/core/utils"
 import { useAuth } from "@/core/hooks/useAuth"
 import { GlassCard, GlassCardContent } from "@/components/ui/glass-card"
@@ -22,6 +23,7 @@ import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, Gla
 import { GlassTooltip, GlassTooltipContent, GlassTooltipTrigger } from "@/components/ui/glass-tooltip"
 import { motionConfig } from "@/lib/config/motion-configs"
 import type { UserResponse } from "../types/user.types"
+import { useInviteUser } from "../hooks/useUsers"
 
 export interface UsersTableProps {
     /** List of users to display */
@@ -57,7 +59,13 @@ const columns = [
  */
 export function UsersTable({ users, total, page, limit, isLoading = false, onEdit, onDelete, onPageChange }: UsersTableProps) {
     const { userId, can } = useAuth()
-    const isAdmin = can("users.edit") || can("users.delete")
+    const isAdmin = can("users.edit") || can("users.delete") || can("users.create")
+    const invite = useInviteUser()
+    const sendInvite = (user: UserResponse) =>
+        invite.mutate(user.id, {
+            onSuccess: (result) => (result.enviado ? toast.success(`Convite enviado para ${user.email}`) : toast.error(result.motivo ?? "O convite não foi enviado")),
+            onError: (error) => toast.error(error instanceof Error ? error.message : "Não foi possível enviar o convite"),
+        })
     const totalPages = Math.ceil(total / limit)
 
     // Filter columns based on role
@@ -156,6 +164,12 @@ export function UsersTable({ users, total, page, limit, isLoading = false, onEdi
                                                     </button>
                                                 </GlassDropdownMenuTrigger>
                                                 <GlassDropdownMenuContent align="end">
+                                                    {can("users.create") && user.passwordSetupRequired && user.status === "active" && (
+                                                        <GlassDropdownMenuItem onClick={() => sendInvite(user)} disabled={invite.isPending}>
+                                                            <Mail className="h-4 w-4" />
+                                                            Reenviar convite
+                                                        </GlassDropdownMenuItem>
+                                                    )}
                                                     {can("users.edit") && <GlassDropdownMenuItem onClick={() => onEdit(user)}>
                                                         <Pencil className="h-4 w-4" />
                                                         Editar

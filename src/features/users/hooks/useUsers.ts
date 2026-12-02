@@ -21,6 +21,7 @@ import {
   createUser,
   updateUser,
   deleteUser,
+  inviteUser,
 } from '../api/users';
 
 /**
@@ -136,6 +137,11 @@ export function useUpdateUser() {
  * mutation.mutate(userId);
  * ```
  */
+/** Envia (ou reenvia) o convite por e-mail de uma conta sem senha (DND-79). */
+export function useInviteUser() {
+  return useMutation({ mutationFn: (id: string) => inviteUser(id) });
+}
+
 export function useDeleteUser() {
   const queryClient = useQueryClient();
 
