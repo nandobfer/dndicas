@@ -102,8 +102,10 @@ describe("layout dos universos (serviço)", () => {
     it("o JSON exportado pelo dndicas volta ao Opex sem transformação (mesmo $schema, version e campos)", async () => {
         await saveUniverseLayout(opexConfig(), "user-1")
         const exported = formatUniverseLayoutJson((await getUniverseLayout()).config)
-        expect(JSON.parse(exported)).toEqual(JSON.parse(OPEX_EXPORT))
-        expect(parseUniverseLayoutJson(exported)).toEqual({ ok: true, config: opexConfig() })
+        // @engramind/client 0.14 (DND-79) acrescenta campos novos ao formato, com o padrão: os do Opex continuam iguais.
+        expect(JSON.parse(exported)).toMatchObject(JSON.parse(OPEX_EXPORT))
+        expect(JSON.parse(exported)).toMatchObject({ authorHighlight: "none", authorLinks: true, links: "center", memoryPageSize: 10, relatedMax: 3 })
+        expect(parseUniverseLayoutJson(exported)).toMatchObject({ ok: true, config: opexConfig() })
     })
 
     it("só os campos alterados: os ausentes assumem o padrão", async () => {

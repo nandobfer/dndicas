@@ -39,7 +39,7 @@ vi.mock("@/lib/ai/stream", () => ({
         for (const event of scripted.shift() ?? [{ type: "delta", text: "Olá!" }, { type: "done", finishReason: "stop", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, costUsd: null }, durationMs: 1 }]) yield event
     }),
     generateAiText,
-    prepareModel: vi.fn(async () => ({ model: {}, dispose: async () => undefined })),
+    prepareModel: vi.fn(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })),
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))

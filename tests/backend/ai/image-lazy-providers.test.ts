@@ -26,8 +26,8 @@ const imageResult = { image: { uint8Array: new Uint8Array([1, 2, 3]), mediaType:
 
 describe('lib/ai/image — provedores sob demanda', () => {
     beforeEach(() => {
-        mocks.geminiFactory.mockResolvedValue(providerFor('gemini'));
-        mocks.openaiFactory.mockResolvedValue(providerFor('openai'));
+        mocks.geminiFactory.mockResolvedValue({ provider: providerFor('gemini'), currentKeyId: () => 'key_1' });
+        mocks.openaiFactory.mockResolvedValue({ provider: providerFor('openai'), currentKeyId: () => 'key_1' });
         mocks.generateImage.mockResolvedValue(imageResult);
     });
 

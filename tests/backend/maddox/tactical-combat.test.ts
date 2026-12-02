@@ -108,7 +108,7 @@ vi.mock("@/features/ai/server/settings", () => ({ availability: vi.fn(async () =
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "") }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/lib/ai/stream", () => ({
-    prepareModel: vi.fn(async () => ({ model: {}, dispose: async () => undefined })),
+    prepareModel: vi.fn(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })),
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
     generateAiText: vi.fn(async () => ({ text: validation.verdict })),

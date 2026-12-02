@@ -73,10 +73,17 @@ import { sendMessage } from "@/features/opex-agent/server/runner"
 
 const scope = { kind: "user" as const, actor: { id: "admin-1", name: "Admin", role: "admin" as const } }
 
+
+/** Custo do passo como o `takeStepCost` do modelo preparado pela biblioteca (DND-79): o do OpenCode Go (`costUsd`). */
+const stepCost = (meta: unknown) => {
+    const cost = (meta as { "opencode-go"?: { costUsd?: unknown } } | undefined)?.["opencode-go"]?.costUsd
+    return typeof cost === "number" ? { costUsd: cost, billing: null } : null
+}
+
 describe("Agente Opex — custo do OpenCode Go no consumo", () => {
     beforeEach(() => {
         vi.clearAllMocks()
-        mocks.prepareModel.mockResolvedValue({ model: {}, dispose: async () => undefined })
+        mocks.prepareModel.mockResolvedValue({ model: {}, takeStepCost: stepCost, dispose: async () => undefined })
         mocks.findOneAndUpdate.mockResolvedValue({ nextSeq: 1, status: "idle", lastError: null })
         mocks.messageCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ ...doc, toObject: () => doc }))
         mocks.streamText.mockReturnValue({

@@ -52,7 +52,7 @@ vi.mock("@/lib/ai/stream", () => ({
         yield { type: "done", finishReason: "stop", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, costUsd: null }, durationMs: 1 }
     }),
     generateAiText,
-    prepareModel: vi.fn(async () => ({ model: {}, dispose: async () => undefined })),
+    prepareModel: vi.fn(async () => ({ model: {}, takeStepCost: (meta: unknown) => { const cost = (meta as { "opencode-go"?: { costUsd?: unknown } } | undefined)?.["opencode-go"]?.costUsd; return typeof cost === "number" ? { costUsd: cost, billing: null } : null }, dispose: async () => undefined })),
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
