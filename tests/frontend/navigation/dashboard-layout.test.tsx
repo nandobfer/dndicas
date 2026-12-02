@@ -16,6 +16,8 @@ vi.mock("@/components/ui/glass-background", () => ({ LiquidGlassBackground: () =
 vi.mock("@/components/ui/glass-header", () => ({ GlassHeader: ({ actions }: { actions?: React.ReactNode }) => <header data-testid="glass-header">{actions}</header> }))
 vi.mock("@/features/perfix/components/view-as/HeaderViewAs", () => ({ HeaderViewAs: () => <div data-testid="header-view-as" /> }))
 vi.mock("@/features/perfix/components/view-as/ViewAsBanner", () => ({ ViewAsBanner: () => <div data-testid="view-as-banner" /> }))
+// Aviso de termos pendentes (DND-79): testado no próprio arquivo (legal-acceptance-notice.test.tsx).
+vi.mock("@/features/legal/components/LegalAcceptanceNotice", () => ({ LegalAcceptanceNotice: () => null }))
 vi.mock("@/components/ui/glass-footer", () => ({ GlassFooter: () => <footer data-testid="glass-footer" /> }))
 vi.mock("@/features/dice-roller/components/global-fab-group", () => ({ GlobalFabGroup: () => <div data-testid="fab-group" /> }))
 vi.mock("@/features/dice-roller/components/dice-roll-context", () => ({

@@ -7,6 +7,9 @@ vi.mock("@/lib/db", () => ({ dbConnect: vi.fn().mockResolvedValue(undefined) }))
 vi.mock("@/features/perfix/server/settings", () => ({ signupRoleIds: mocks.signupRoleIds }))
 vi.mock("@/features/users/models/user", () => ({ User: { findOne: mocks.findOne, create: mocks.create } }))
 vi.mock("bcryptjs", () => ({ hash: vi.fn().mockResolvedValue("hash") }))
+vi.mock("@/features/legal/server/service", () => ({ signupLegalDecision: vi.fn(async () => ({ ok: true, versao: null })) }))
+vi.mock("@/lib/integrations/runtime", () => ({}))
+vi.mock("@nandobfer/integracoes/auth/server", () => ({ sendSignupConfirmation: vi.fn(async () => ({ sent: false, reason: "desligada" })) }))
 
 import { POST } from "@/app/api/auth/register/route"
 
