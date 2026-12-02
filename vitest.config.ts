@@ -27,7 +27,7 @@ export default defineConfig({
         forceRerunTriggers: ['**/{vitest,vite}.config.*/**'],
         // A lib da rede de memórias é processada pelo Vite: sem isso o Node carrega o pacote externo e os
         // `vi.mock('@xyflow/react')` dos testes de UI não alcançam o código dele.
-        server: { deps: { inline: ['@engramind/client'] } },
+        server: { deps: { inline: ['@engramind/client', '@nandobfer/integracoes'] } },
         coverage: {
             provider: 'v8',
             reporter: ['text', 'json', 'html'],
