@@ -1,0 +1,122 @@
+"use client"
+
+import { Suspense, useEffect, useState, type ReactNode } from "react"
+import Link from "next/link"
+import { Bot, CalendarClock, Dices, ImagePlus, Languages, Sparkles } from "lucide-react"
+import { authClient } from "@nandobfer/integracoes/auth/react"
+import { cronsClient } from "@nandobfer/integracoes/crons/react"
+import { aiClientAdapters, type AiHubTab } from "@nandobfer/integracoes/ia/react"
+import { internalApiClient } from "@nandobfer/integracoes/internal-api/react"
+import { perfixClient } from "@nandobfer/integracoes/perfix/react"
+import { termosAiAgentTabs, termosClient } from "@nandobfer/integracoes/termos/react"
+import { defineIntegrationClient, IntegrationsCentral, IntegrationsProvider, type IntegrationClientAdapter, type IntegrationsRealtimeClient } from "@nandobfer/integracoes/react"
+import { api } from "@/lib/api"
+import { INTEGRATIONS_BASE_PATH, integrationsRegistry } from "@/lib/integrations/catalog"
+import { appChannel } from "@/lib/pusher/channel-names"
+import { acquireChannel, getPusherClient, isPusherClientAvailable, releaseChannel } from "@/lib/pusher/client"
+import { EmptyState } from "@/components/feedback/EmptyState"
+import { Markdown } from "@/components/ui/opex/markdown"
+import { withBasePath } from "@/lib/base-path"
+import { useAiFeatureRealtime } from "@/features/ai/hooks/useAi"
+import { ImageGeneratorTab } from "@/features/ai/components/agents/ImageGeneratorTab"
+import { EntityUnderstandingTab } from "@/features/ai/components/agents/EntityUnderstandingTab"
+import { EntityImportTab } from "@/features/ai/components/agents/EntityImportTab"
+import { OpexAgentTab } from "@/features/opex-agent/components/settings/OpexAgentTab"
+import { OpexJobsTab } from "@/features/opex-agent/components/jobs/OpexJobsTab"
+import { MaddoxTab } from "@/features/maddox/components/settings/MaddoxTab"
+import { EngramindEditorForm } from "@/features/engramind/components/integration/EngramindEditorForm"
+import { McpServerCard } from "../components/internal-api/McpServerCard"
+
+/**
+ * Partes de cliente das integrações do DnDicas sobre a central `@nandobfer/integracoes` (DND-79): os módulos da
+ * biblioteca com as peças do app (abas dos agentes, card do servidor MCP, jobs do Agente Opex, editor do Engramind) e
+ * o provedor da central, montado nas páginas de Integrações com o axios do projeto e o Pusher do app.
+ */
+
+/** Abas do hub "Agentes" (`/integracoes/ia`): uma por agente do dndicas que usa IA, mais o Redator de termos. */
+export const AGENT_TABS: readonly AiHubTab[] = [
+    { id: "gerador-imagens", label: "Gerador de imagens", icon: ImagePlus, component: ImageGeneratorTab },
+    { id: "entender-com-ia", label: "Entender com IA", icon: Sparkles, component: EntityUnderstandingTab },
+    { id: "importador-5etools", label: "Importador 5etools", icon: Languages, component: EntityImportTab },
+    { id: "agente-opex", label: "Agente Opex", icon: Bot, component: OpexAgentTab },
+    { id: "agente-maddox", label: "Agente Maddox", icon: Dices, component: MaddoxTab },
+    ...termosAiAgentTabs(),
+]
+
+/** Partes de cliente: as dos módulos (com as peças do app) e as integrações próprias com o editor padrão. */
+export function appClientAdapters(): readonly IntegrationClientAdapter[] {
+    const modules: IntegrationClientAdapter[] = [
+        ...aiClientAdapters({ tabs: AGENT_TABS, useHubEffects: useAiFeatureRealtime }),
+        authClient(),
+        perfixClient({
+            texts: {
+                globalRolesHref: `${INTEGRATIONS_BASE_PATH}/perfix/perfis`,
+                signupDescription: "Perfil dado a quem cria a própria conta pela tela de cadastro ou pelo primeiro login com Google.",
+                signupHelper: "Aplica-se ao cadastro pela tela de entrada (Criar conta) e ao primeiro login com Google. Sem perfil padrão, o cadastro fica indisponível.",
+            },
+        }),
+        termosClient({ ai: true }),
+        internalApiClient({ cards: McpServerCard }),
+        cronsClient({ tabs: [{ id: "jobs", label: "Jobs do Agente Opex", icon: CalendarClock, component: OpexJobsTab }] }),
+        defineIntegrationClient({ id: "engramind", editor: EngramindEditorForm }),
+    ]
+    return modules
+}
+
+/** Estado da conexão do Pusher do app, para o indicador de tempo real da central. */
+type ConnectionState = "connected" | "connecting" | "unavailable"
+
+function usePusherConnectionState(): ConnectionState {
+    const [state, setState] = useState<ConnectionState>(() => (isPusherClientAvailable() ? "connecting" : "unavailable"))
+    useEffect(() => {
+        if (!isPusherClientAvailable()) return
+        const connection = getPusherClient().connection
+        const update = () => setState(connection.state === "connected" ? "connected" : connection.state === "unavailable" || connection.state === "failed" ? "unavailable" : "connecting")
+        update()
+        connection.bind("state_change", update)
+        return () => {
+            connection.unbind("state_change", update)
+        }
+    }, [])
+    return state
+}
+
+/** Pusher do app (contagem de referências por canal) para a central. */
+const realtime: IntegrationsRealtimeClient = {
+    isAvailable: isPusherClientAvailable,
+    acquire: (channel) => acquireChannel(channel),
+    release: releaseChannel,
+    useConnectionState: usePusherConnectionState,
+}
+
+const SLOTS = {
+    // Sem HTML cru: o Markdown do app (react-markdown) não interpreta tags.
+    renderMarkdown: (markdown: string) => <Markdown lineAction={null}>{markdown}</Markdown>,
+    notFound: (
+        <EmptyState title="Integração não encontrada" description="Não encontramos o endereço solicitado.">
+            <Link href={INTEGRATIONS_BASE_PATH} className="font-medium text-primary hover:underline">
+                Voltar para Integrações
+            </Link>
+        </EmptyState>
+    ),
+}
+
+const CLIENTS = appClientAdapters()
+
+/** Provedor da central de integrações (páginas de Integrações). */
+export function AppIntegrationsProvider({ children }: { children: ReactNode }) {
+    return (
+        <IntegrationsProvider registry={integrationsRegistry} clients={CLIENTS} api={api} apiBasePath={withBasePath("/api")} realtime={realtime} appChannel={appChannel()} slots={SLOTS}>
+            {children}
+        </IntegrationsProvider>
+    )
+}
+
+/** Lista, detalhe e páginas das integrações (`/integracoes/[[...slug]]`). */
+export function IntegrationsCentralPage({ slug }: { slug: string[] }) {
+    return (
+        <Suspense>
+            <IntegrationsCentral slug={slug} />
+        </Suspense>
+    )
+}

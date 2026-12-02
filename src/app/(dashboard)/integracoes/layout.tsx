@@ -1,5 +1,6 @@
 import { ShieldAlert } from "lucide-react"
 import { pageAccessOrDenied } from "@/features/perfix/server/page-access"
+import { AppIntegrationsProvider } from "@/features/integrations/registry/client"
 
 /** Integrações lêem o banco a cada acesso (nada congelado no build). */
 export const dynamic = "force-dynamic"
@@ -16,5 +17,9 @@ export default async function IntegracoesLayout({ children }: { children: React.
             </div>
         )
     }
-    return <div className="flex w-full min-w-0 flex-col gap-6">{children}</div>
+    return (
+        <AppIntegrationsProvider>
+            <div className="flex w-full min-w-0 flex-col gap-6">{children}</div>
+        </AppIntegrationsProvider>
+    )
 }

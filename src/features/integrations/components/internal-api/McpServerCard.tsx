@@ -14,7 +14,8 @@ import { ErrorState } from "@/components/feedback/ErrorState"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { McpServerOverviewDto } from "../../services/mcp-overview"
-import { cardMotion } from "../detail/draft"
+
+const cardMotion = { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.3, ease: "easeOut" } } as const
 
 const MCP_OVERVIEW_KEY = ["integrations", "internal_api", "mcp"] as const
 

@@ -108,8 +108,8 @@ export interface AiImageResult {
 }
 
 async function imageModelFor(request: AiImageRequest) {
-    if (request.provider === "gemini") return (await (await import("./gemini")).createGeminiProvider()).image(request.model)
-    return (await (await import("./openai")).createOpenaiProvider()).image(request.model)
+    if (request.provider === "gemini") return (await (await import("./gemini")).createGeminiProvider()).provider.image(request.model)
+    return (await (await import("./openai")).createOpenaiProvider()).provider.image(request.model)
 }
 
 /** Gera UMA imagem. Lança `AiProviderError` com mensagem pt-BR quando o provedor falha. */

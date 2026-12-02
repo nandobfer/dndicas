@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto"
 import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
-import { stepCostUsd } from "@/lib/ai/step-cost"
 import { User } from "@/features/users/models/user"
 import {
     MADDOX_MASTER_TIMEOUT_MESSAGE,
@@ -602,7 +601,7 @@ async function generateWithTools(input: ToolGeneration, stream: ReturnType<typeo
                     sink.tool(false)
                     break
                 case "finish-step": {
-                    const cost = stepCostUsd(part.providerMetadata)
+                    const cost = prepared.takeStepCost(part.providerMetadata)?.costUsd ?? null
                     if (cost !== null) costUsd = (costUsd ?? 0) + cost
                     break
                 }

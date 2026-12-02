@@ -1,4 +1,4 @@
-import type { NextAuthOptions } from "next-auth"
+import type { NextAuthOptions, Session } from "next-auth"
 import CredentialsProvider from "next-auth/providers/credentials"
 import GoogleProvider from "next-auth/providers/google"
 import { compare } from "bcryptjs"
@@ -6,7 +6,9 @@ import { dbConnect } from "@/lib/db"
 import { User } from "@/features/users/models/user"
 import { logger } from "@/lib/logger"
 
-const PERSISTENT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 365 * 20
+const DAY_SECONDS = 60 * 60 * 24
+const PERSISTENT_SESSION_MAX_AGE_SECONDS = DAY_SECONDS * 365 * 20
+const SESSION_UPDATE_AGE_SECONDS = DAY_SECONDS * 30
 const USERNAME_SUFFIX_MAX_ATTEMPTS = 50
 /** Código de erro da tela de login quando o cadastro está bloqueado por falta de perfil padrão. */
 export const SIGNUP_UNAVAILABLE_ERROR = "SignupUnavailable"
@@ -58,17 +60,19 @@ export interface GoogleOAuthCredentials {
  * Providers do login. O Google só entra com as credenciais da integração "Autenticação Google"
  * (Integrações, banco → `.env` legado), resolvidas a cada requisição da rota do NextAuth.
  */
-export function buildAuthProviders(google: GoogleOAuthCredentials | null = null) {
-    const providers: NextAuthOptions["providers"] = [
-        CredentialsProvider({
-            name: "Email e senha",
-            credentials: {
-                identifier: { label: "Email ou usuario", type: "text" },
-                password: { label: "Senha", type: "password" },
-            },
-            authorize: authorizeCredentials,
-        }),
-    ]
+export function buildAuthProviders(google: GoogleOAuthCredentials | null = null, emailPassword = true) {
+    const providers: NextAuthOptions["providers"] = emailPassword
+        ? [
+              CredentialsProvider({
+                  name: "Email e senha",
+                  credentials: {
+                      identifier: { label: "Email ou usuario", type: "text" },
+                      password: { label: "Senha", type: "password" },
+                  },
+                  authorize: authorizeCredentials,
+              }),
+          ]
+        : []
 
     if (google?.clientId && google.clientSecret) {
         providers.push(GoogleProvider({
@@ -158,7 +162,7 @@ export const authOptions: NextAuthOptions = {
     session: {
         strategy: "jwt",
         maxAge: PERSISTENT_SESSION_MAX_AGE_SECONDS,
-        updateAge: 60 * 60 * 24 * 30,
+        updateAge: SESSION_UPDATE_AGE_SECONDS,
     },
     pages: {
         signIn: "/sign-in",
@@ -206,10 +210,17 @@ export const authOptions: NextAuthOptions = {
                 token.id = user.id
                 token.username = user.username
                 token.status = user.status
+                token.sessionVersion = await currentSessionVersion(user.id)
+                return token
             }
+            // DND-79: trocar a senha (recuperação, convite) sobe a `sessionVersion` do usuário e encerra os tokens
+            // emitidos antes. Token antigo sem a versão vale como 0 (as sessões abertas antes da DND-79 continuam).
+            if (typeof token.id === "string" && !(await sessionStillValid(token.id, token.sessionVersion))) return {}
             return token
         },
         async session({ session, token }) {
+            // Token encerrado (`jwt` devolveu vazio): sem usuário, a pessoa volta a ser visitante.
+            if (typeof token.id !== "string") return { expires: session.expires } as Session
             if (session.user) {
                 const userId = typeof token.id === "string" ? token.id : null
                 session.user.id = String(token.id)
@@ -233,19 +244,68 @@ export const authOptions: NextAuthOptions = {
     },
 }
 
-/** Credenciais do Google da integração; `null` quando incompletas ou indisponíveis. SOMENTE servidor. */
-export async function getGoogleOAuthCredentials(): Promise<GoogleOAuthCredentials | null> {
+/** Versão das sessões do usuário (0 sem o campo). */
+async function currentSessionVersion(userId: string): Promise<number> {
+    const mongoose = (await import("mongoose")).default
+    if (!mongoose.isObjectIdOrHexString(userId)) return 0
+    await dbConnect()
+    const user = await User.findById(userId).select({ sessionVersion: 1 }).lean()
+    return user?.sessionVersion ?? 0
+}
+
+/** O token ainda vale? A versão gravada nele precisa ser a do usuário (ausente nos dois = 0). */
+export async function sessionStillValid(userId: string, tokenVersion: unknown): Promise<boolean> {
     try {
-        const { getIntegrationConfig } = await import("@/lib/integrations/config")
-        const config = await getIntegrationConfig("google_auth")
-        return config.clientId && config.clientSecret ? { clientId: config.clientId, clientSecret: config.clientSecret } : null
+        return (typeof tokenVersion === "number" ? tokenVersion : 0) === (await currentSessionVersion(userId))
     } catch (error) {
-        console.error("[auth] Configuração do login com Google indisponível", error)
-        return null
+        // Banco fora do ar: não derruba todas as sessões; a leitura seguinte confere de novo.
+        logger.warn({ errorName: error instanceof Error ? error.name : typeof error }, "[auth] Versão da sessão não conferida")
+        return true
     }
 }
 
-/** Opções completas da rota do NextAuth, com os providers resolvidos na hora. */
+/** Configuração da integração Autenticação resolvida para o NextAuth. */
+export interface AuthIntegrationSettings {
+    google: GoogleOAuthCredentials | null
+    emailPassword: boolean
+    maxAgeSeconds: number
+    updateAgeSeconds: number
+}
+
+/**
+ * Integração Autenticação (`auth`, DND-79; antes "Autenticação Google"): Google, métodos de entrada e duração da
+ * sessão. Indisponível (banco fora do ar), cai no comportamento de antes: e-mail e senha, sem Google, sessão
+ * persistente. SOMENTE servidor.
+ */
+export async function getAuthIntegrationSettings(): Promise<AuthIntegrationSettings> {
+    try {
+        const [{ getIntegrationConfig }, { effectiveSignInMethods }] = await Promise.all([import("@/lib/integrations/config"), import("@nandobfer/integracoes/auth")])
+        const config = await getIntegrationConfig("auth")
+        const googleConfigured = Boolean(config.clientId && config.clientSecret)
+        const methods = effectiveSignInMethods({ emailPasswordEnabled: config.emailPasswordEnabled, googleEnabled: config.googleEnabled, googleConfigured })
+        return {
+            google: methods.google && config.clientId && config.clientSecret ? { clientId: config.clientId, clientSecret: config.clientSecret } : null,
+            emailPassword: methods.emailPassword,
+            maxAgeSeconds: Math.round(config.sessionMaxAgeDays * DAY_SECONDS),
+            updateAgeSeconds: Math.round(config.sessionUpdateAgeDays * DAY_SECONDS),
+        }
+    } catch (error) {
+        logger.error({ errorName: error instanceof Error ? error.name : typeof error }, "[auth] Configuração da Autenticação indisponível")
+        return { google: null, emailPassword: true, maxAgeSeconds: PERSISTENT_SESSION_MAX_AGE_SECONDS, updateAgeSeconds: SESSION_UPDATE_AGE_SECONDS }
+    }
+}
+
+/** Credenciais do Google da integração; `null` quando desligado, incompleto ou indisponível. SOMENTE servidor. */
+export async function getGoogleOAuthCredentials(): Promise<GoogleOAuthCredentials | null> {
+    return (await getAuthIntegrationSettings()).google
+}
+
+/** Opções completas da rota do NextAuth, com os providers e a sessão resolvidos na hora. */
 export async function buildAuthOptions(): Promise<NextAuthOptions> {
-    return { ...authOptions, providers: buildAuthProviders(await getGoogleOAuthCredentials()) }
+    const settings = await getAuthIntegrationSettings()
+    return {
+        ...authOptions,
+        session: { strategy: "jwt", maxAge: settings.maxAgeSeconds, updateAge: settings.updateAgeSeconds },
+        providers: buildAuthProviders(settings.google, settings.emailPassword),
+    }
 }

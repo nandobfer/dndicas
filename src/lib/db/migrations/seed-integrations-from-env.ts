@@ -1,6 +1,8 @@
+import { LEGACY_DOC_DEFAULTS } from '@nandobfer/integracoes'
+import { resolvePublicField } from '@nandobfer/integracoes/server'
 import { Integration } from '../models/Integration'
 import { INTEGRATIONS } from '@/lib/integrations/catalog'
-import { resolvePublicField } from '@/lib/integrations/config'
+import '@/lib/integrations/runtime'
 import { encryptSecret, isSecretBoxConfigured, type EncryptedSecret } from '@/lib/crypto/secretBox'
 import { logger } from '@/lib/logger'
 import { readLegacyEnv } from '@/lib/integrations/legacy-env'
@@ -10,11 +12,6 @@ const BOOTSTRAP_AUDIT_USER = 'system:migration'
 
 function readEnv(names: readonly string[] | undefined): string | undefined {
   return readLegacyEnv(names)
-}
-
-function envFlag(names: readonly string[] | undefined): boolean {
-  const value = readEnv(names)?.toLowerCase()
-  return value === 'true' || value === '1'
 }
 
 /**
@@ -27,6 +24,9 @@ function envFlag(names: readonly string[] | undefined): boolean {
  * - segredo ausente no documento é preenchido a partir do `.env` somente quando a chave de
  *   criptografia existe — sem ela, o segredo continua vindo do `.env` pelo fallback do
  *   resolvedor e a migração apenas avisa.
+ *
+ * DND-79: os campos vêm do catálogo sobre a biblioteca `@nandobfer/integracoes` (ids novos inclusos); `environment` e
+ * `debugMode` são gravados com os valores legados (`LEGACY_DOC_DEFAULTS`), que a central não lê mais.
  *
  * Usa o driver direto (`Integration.collection`) para não passar pelo `auditPlugin`, que
  * reescreveria `updatedBy/updatedAt` em todo boot.
@@ -61,8 +61,7 @@ export async function seedIntegrationsFromEnv(): Promise<void> {
       {
         $setOnInsert: {
           integrationId: def.id,
-          environment: def.defaultEnvironment,
-          debugMode: envFlag(def.debugEnv),
+          ...LEGACY_DOC_DEFAULTS,
           publicValues,
           secretValues,
           createdBy: BOOTSTRAP_AUDIT_USER,

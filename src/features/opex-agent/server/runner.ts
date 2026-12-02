@@ -3,7 +3,6 @@ import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions, type PreparedModel } from "@/lib/ai/stream"
-import { stepCostUsd } from "@/lib/ai/step-cost"
 import { loggerFor } from "@/lib/logger"
 import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
 import { appDocsInstructions } from "../app-docs"
@@ -323,7 +322,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
                     aborted = true
                     break
                 case "finish-step": {
-                    const cost = stepCostUsd(part.providerMetadata)
+                    const cost = prepared.takeStepCost(part.providerMetadata)?.costUsd ?? null
                     if (cost !== null) costUsd = (costUsd ?? 0) + cost
                     break
                 }

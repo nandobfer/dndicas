@@ -1,5 +1,5 @@
 import { defineCatalog, type PermissionBranchDef } from "@nandobfer/perfix"
-import { INTEGRATION_IDS, getIntegrationDef } from "@/lib/integrations/catalog"
+import { PERMISSION_INTEGRATIONS } from "@/lib/integrations/catalog"
 
 export const PERMISSION_TREE = [
     { id: "painel", label: "Painel", children: [{ key: "admin.access", label: "Acesso administrativo", sensitive: true }] },
@@ -25,7 +25,8 @@ export const PERMISSION_TREE = [
     { id: "referencias", label: "Referências", children: [{ key: "mentions.review", label: "Revisar pendências", sensitive: true }] },
     { id: "integracoes", label: "Integrações", children: [
         { key: "integrations.access", label: "Acessar central" },
-        ...INTEGRATION_IDS.map(id => ({ id: `integration_${id}`, label: getIntegrationDef(id).name, viewKey: `integrations.${id}.view`, children:
+        // A área de IA inteira (hubs, provedores e fontes de custo) usa as chaves `integrations.ai.*` (DND-79).
+        ...PERMISSION_INTEGRATIONS.map(({ id, name }) => ({ id: `integration_${id}`, label: id === "ai" ? "Inteligência artificial (provedores e agentes)" : name, viewKey: `integrations.${id}.view`, children:
             ["view", "edit", "test", "logs", "explore"].map((action, index) => ({ key: `integrations.${id}.${action}`, label: ["Visualizar", "Configurar", "Testar", "Consultar logs", "Explorar"][index]!, sensitive: action !== "view" })),
         })),
     ] },

@@ -19,7 +19,8 @@ export async function register() {
         logger.error({ err: error }, "[boot] Falha ao conectar no banco ou rodar as migrações; nova tentativa no primeiro acesso")
     }
 
-    const { startCronScheduler } = await import("@/features/integrations/scheduler/cron-scheduler")
+    // Central de integrações (`@nandobfer/integracoes`, DND-79) e o agendador dela.
+    const { startCronScheduler } = await import("@/lib/integrations/scheduler")
     startCronScheduler()
 
     // DND-75: preparações de combate do Maddox que o reinício deixou sem job (a fila vive só na memória) voltam à fila.

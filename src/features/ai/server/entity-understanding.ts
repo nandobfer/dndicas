@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto"
 import { DomainError } from "@/lib/api/route"
 import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions } from "@/lib/ai/stream"
-import { stepCostUsd } from "@/lib/ai/step-cost"
 import { loggerFor } from "@/lib/logger"
 import {
     buildEntityUnderstandingHistory,
@@ -69,7 +68,7 @@ export async function* streamEntityUnderstanding(
         for await (const part of result.fullStream) {
             if (part.type === "text-delta" && part.text) yield { type: "text", text: part.text }
             else if (part.type === "finish-step") {
-                const cost = stepCostUsd(part.providerMetadata)
+                const cost = ready.takeStepCost(part.providerMetadata)?.costUsd ?? null
                 if (cost !== null) costUsd = (costUsd ?? 0) + cost
             } else if (part.type === "error") {
                 yield { type: "error", message: describeAiError(part.error, request) }

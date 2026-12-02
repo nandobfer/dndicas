@@ -1,5 +1,5 @@
 import { ENGRAMIND_CATEGORY_LIST } from "../constants"
-import { fail, warnResult, type TesterContext, type TesterResult } from "@/features/integrations/testers/types"
+import { fail, warnResult, type TesterContext, type TesterResult } from "@nandobfer/integracoes/server"
 import { assertAppToken } from "./bootstrap"
 import { clientFor, engramindConnection, webhookUrlOf } from "./client"
 import { ENGRAMIND_STATE_ID, EngramindState } from "./models"

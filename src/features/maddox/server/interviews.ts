@@ -4,7 +4,6 @@ import type { ModelMessage } from "ai"
 import { AcaoAuditoria, dbConnect, recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
-import { stepCostUsd } from "@/lib/ai/step-cost"
 import { User } from "@/features/users/models/user"
 import {
     MADDOX_CAMPAIGN_AUDIT_ENTITY,
@@ -381,7 +380,7 @@ async function* streamWithInterviewTools(
         for await (const part of result.fullStream) {
             if (part.type === "start-step") stepHasText = false
             else if (part.type === "finish-step") {
-                const cost = stepCostUsd(part.providerMetadata)
+                const cost = prepared.takeStepCost(part.providerMetadata)?.costUsd ?? null
                 if (cost !== null) costUsd = (costUsd ?? 0) + cost
             }
             else if (part.type === "text-delta" && part.text) {

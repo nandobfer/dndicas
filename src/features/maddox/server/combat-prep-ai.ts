@@ -135,12 +135,11 @@ export async function catalogGeneration(input: CatalogGeneration): Promise<strin
             closeCatalogRun(runId)
         }
     }
-    const [{ generateText, stepCountIs }, { prepareModel, samplingOptions, describeAiError }, { buildCatalogAiTools }, { recordAiConsumption }, { stepCostUsd }] = await Promise.all([
+    const [{ generateText, stepCountIs }, { prepareModel, samplingOptions, describeAiError }, { buildCatalogAiTools }, { recordAiConsumption }] = await Promise.all([
         import("ai"),
         import("@/lib/ai/stream"),
         import("./catalog-tools"),
         import("@/lib/ai/consumption"),
-        import("@/lib/ai/step-cost"),
     ])
     const prepared = await prepareModel({ provider: model.provider, model: model.model, variant: model.variant, sessionKey: input.sessionKey ?? `maddox:${String(input.campaign._id)}:combat-prep` })
     try {
@@ -163,7 +162,7 @@ export async function catalogGeneration(input: CatalogGeneration): Promise<strin
         })
         let costUsd: number | null = null
         for (const step of result.steps) {
-            const cost = stepCostUsd(step.providerMetadata)
+            const cost = prepared.takeStepCost(step.providerMetadata)?.costUsd ?? null
             if (cost !== null) costUsd = (costUsd ?? 0) + cost
         }
         const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null)

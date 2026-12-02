@@ -22,5 +22,7 @@ declare module "next-auth/jwt" {
         id?: string
         username?: string | null
         status?: UserStatus
+        /** Versão das sessões do usuário quando o token foi emitido (DND-79). */
+        sessionVersion?: number
     }
 }

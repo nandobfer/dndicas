@@ -1,0 +1,30 @@
+/** Rótulos das origens do consumo de IA (agentes do DnDicas), no painel de consumo de cada provedor. */
+export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
+    "image-generator": "Gerador de imagens",
+    "entity-understanding": "Entender com IA",
+    "entity-import": "Importador 5etools",
+    "memory-curator": "Curador de memórias (migração para o Engramind)",
+    "opex-agent": "Agente Opex",
+    "opex-anonymous-agent": "Agente Opex (visitantes)",
+    "opex-title": "Agente Opex (títulos)",
+    "maddox-interview": "Agente Maddox (entrevistas)",
+    "maddox-narration": "Agente Maddox (narração)",
+    "maddox-validation": "Agente Maddox (validação de ações)",
+    "maddox-combat-prep": "Agente Maddox (preparação do combate)",
+    "maddox-combat-adjust": "Agente Maddox (ajustes no combate)",
+    "maddox-sneak-attack": "Agente Maddox (ataque furtivo)",
+    "maddox-sheet-restore": "Agente Maddox (fichas no reinício da campanha)",
+    "maddox-scene-image": "Agente Maddox (imagens nas cenas)",
+    "maddox-character-portrait": "Agente Maddox (retratos dos personagens)",
+    "maddox-opex-interview": "Personagens Opex (entrevistas)",
+    "maddox-opex-turn": "Personagens Opex (mesa)",
+    "maddox-opex-combat": "Personagens Opex (combate)",
+    "maddox-opex-npc": "NPCs Opex (narração)",
+    "maddox-opex-npc-combat": "NPCs Opex (combate)",
+    "maddox-opex-memory-reclassify": "Opex (reclassificação das memórias)",
+    "legal-ai": "Redator de termos",
+}
+
+export function aiConsumptionOriginLabel(origin: string): string {
+    return AI_CONSUMPTION_ORIGIN_LABELS[origin] ?? origin
+}
