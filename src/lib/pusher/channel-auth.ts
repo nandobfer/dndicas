@@ -11,7 +11,7 @@
  * Canais públicos do DnDicas (fichas, Owlbear, geração) não passam por aqui.
  */
 
-import { isIntegrationId } from "@/lib/integrations/catalog"
+import { AI_PERMISSIONS, getIntegrationDef, isIntegrationId } from "@/lib/integrations/catalog"
 import { appChannel, MADDOX_CAMPAIGN_PRESENCE_PREFIX, MADDOX_USER_CHANNEL_PREFIX, OPEX_CHANNEL_PREFIX } from "./channel-names"
 
 export interface ChannelViewer {
@@ -50,6 +50,12 @@ export function parseChannel(channel: string): ParsedChannel {
     return { kind: "unknown" }
 }
 
+/** Chave do Perfix que libera os logs da integração (`null`: canal de integração desconhecida). */
+function integrationLogsPermission(id: string): string | null {
+    if (id.startsWith("ai_custom_")) return AI_PERMISSIONS.logs
+    return isIntegrationId(id) ? getIntegrationDef(id).permissions.logs : null
+}
+
 /** Autoriza a assinatura do canal conforme quem está vendo (sessão validada pelo servidor). */
 export function isChannelAuthorized(channel: string, viewer: ChannelViewer): boolean {
     const parsed = parseChannel(channel)
@@ -58,8 +64,9 @@ export function isChannelAuthorized(channel: string, viewer: ChannelViewer): boo
         case "app":
             return canAdmin
         case "integration":
-            // Stream de depuração: mesma permissão da rota de logs da integração.
-            return isIntegrationId(parsed.integrationId) && (viewer.user?.permissions.some(key => key === "*" || key === `integrations.${parsed.integrationId}.logs`) ?? false)
+            // Stream de depuração: mesma permissão da rota de logs da integração (a área de IA usa `integrations.ai.logs`,
+            // inclusive os provedores customizados `ai_custom_<slug>`, DND-79).
+            return integrationLogsPermission(parsed.integrationId) !== null && (viewer.user?.permissions.some(key => key === "*" || key === integrationLogsPermission(parsed.integrationId)) ?? false)
         case "opex-user":
             return viewer.user?.id === parsed.userId
         case "maddox-user":

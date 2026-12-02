@@ -2,10 +2,12 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
-import type { IntegrationDetailDto } from "@/features/integrations/types"
+import type { IntegrationDefinition, IntegrationDetailDto } from "@nandobfer/integracoes"
+import { FULL_CAPABILITIES } from "@nandobfer/integracoes"
+import { getIntegrationDef } from "@/lib/integrations/catalog"
 
 /**
- * Quem liga o Engramind na aplicação: o ramo `engramind` do `IntegrationEditor` (as abas da integração) e as
+ * Quem liga o Engramind na aplicação: o editor da integração na central `@nandobfer/integracoes` (DND-79, as abas) e as
  * páginas `/memorias` e `/memorias/canais/[channel]` (configurado, permissão de configurar e os nomes das
  * campanhas para os rótulos dos canais repassados).
  */
@@ -15,10 +17,6 @@ const connection = vi.hoisted(() => ({ value: null as unknown }))
 const campaignNames = vi.hoisted(() => vi.fn(async () => [{ id: "6650f1a2b3c4d5e6f7a8b9c0", name: "Águas de Prata" }]))
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-vi.mock("@/features/integrations/hooks/useIntegrations", () => ({
-    useUpdateIntegration: () => ({ mutateAsync: vi.fn(), isPending: false }),
-    integrationErrorMessage: (_error: unknown, fallback: string) => fallback,
-}))
 vi.mock("@/features/engramind/hooks/useEngramind", () => ({
     useEngramindRealtime: () => undefined,
     useEngramindBootstrap: () => ({ mutate: vi.fn(), isPending: false }),
@@ -47,7 +45,12 @@ vi.mock("@/features/engramind/components/page/MemoriasPage", () => ({
     ),
 }))
 
-const { IntegrationEditor } = await import("@/features/integrations/components/detail/IntegrationEditor")
+const { EngramindEditorForm } = await import("@/features/engramind/components/integration/EngramindEditorForm")
+const { draftFrom, IntegrationsProvider } = await import("@nandobfer/integracoes/react")
+const { integrationsRegistry } = await import("@/lib/integrations/catalog")
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query")
+const noApi = { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() }
+const def = getIntegrationDef("engramind") as unknown as IntegrationDefinition
 const MemoriasRoute = (await import("@/app/(dashboard)/memorias/page")).default
 const ChannelRoute = (await import("@/app/(dashboard)/memorias/canais/[channel]/page")).default
 
@@ -55,8 +58,7 @@ const detail: IntegrationDetailDto = {
     id: "engramind",
     name: "Engramind",
     description: "",
-    environment: "externo",
-    debugMode: false,
+    definition: def,
     publicValues: { baseUrl: "https://engramind.test", publicAppUrl: "" },
     secrets: { appToken: { configured: true, source: "db", unreadable: false } },
     encryptionKeyConfigured: true,
@@ -73,9 +75,15 @@ beforeEach(() => {
     layout.reads = 0
 })
 
-describe("IntegrationEditor com a integração Engramind", () => {
+describe("editor da integração Engramind na central", () => {
     it("mostra o formulário do Engramind com as abas Conexão, Migração, Sincronização e Visualização", () => {
-        render(<IntegrationEditor id="engramind" data={detail} />)
+        render(
+            <QueryClientProvider client={new QueryClient()}>
+            <IntegrationsProvider registry={integrationsRegistry} clients={[]} api={noApi as never} apiBasePath="/api">
+                <EngramindEditorForm def={def} data={detail} draft={draftFrom(detail)} setDraft={vi.fn()} dirty={false} pending={false} onSave={vi.fn()} onUndo={vi.fn()} readOnly={false} capabilities={FULL_CAPABILITIES} />
+            </IntegrationsProvider>
+            </QueryClientProvider>,
+        )
         for (const name of ["Conexão", "Migração", "Sincronização", "Visualização"]) expect(screen.getByRole("tab", { name: new RegExp(name) })).toBeInTheDocument()
         expect(screen.getByText("conteúdo da aba Conexão")).toBeInTheDocument()
     })

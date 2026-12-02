@@ -1,77 +1,95 @@
 import { describe, expect, it } from "vitest"
+import { isIntegrationTestable } from "@nandobfer/integracoes/server"
 import {
+    AI_INTEGRATION_IDS,
+    AI_PERMISSIONS,
     DEFAULT_CRON_JOBS,
-    ENGRAMIND_CAMPAIGN_SYNC_JOB_ID, MADDOX_COMBAT_PREP_RECOVERY_JOB_ID, MADDOX_SESSIONS_CLEANUP_JOB_ID,
+    ENGRAMIND_AGENT_TOKEN_FIELDS,
+    ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     HEALTH_CHECK_JOB_ID,
     INTEGRATION_IDS,
     INTEGRATIONS,
+    MADDOX_COMBAT_PREP_RECOVERY_JOB_ID,
+    MADDOX_SESSIONS_CLEANUP_JOB_ID,
     OPEX_FILES_CLEANUP_JOB_ID,
+    PERMISSION_INTEGRATIONS,
     UMAMI_DEFAULT_WEBSITE_ID,
     getIntegrationDef,
     integrationPath,
-    isIntegrationInDevelopment,
+    integrationsRegistry,
 } from "@/lib/integrations/catalog"
+import { APP_SERVER_ADAPTERS } from "@/features/integrations/registry/server"
+import "@/lib/integrations/runtime"
 
-describe("catálogo das integrações do DnDicas", () => {
-    it("tem uma definição por id, sem repetição, e só os ids do DnDicas", () => {
+/** Ids da central antes da DND-79 (catálogo próprio da DND-1). */
+const LEGACY_IDS = ["google_auth", "perfix", "opex", "pusher", "internal_api", "crons", "ai", "ai_opencode", "ai_opencode_go", "ai_gemini", "ai_anthropic", "ai_openai", "ai_deepseek", "ai_jev", "smtp", "storage_s3", "analytics_umami", "translation", "engramind"]
+
+describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (DND-79)", () => {
+    it("tem uma definição por id, sem repetição, e mantém todos os ids antigos (menos google_auth, que virou auth)", () => {
         expect(INTEGRATIONS.map((def) => def.id)).toEqual([...INTEGRATION_IDS])
         expect(new Set(INTEGRATION_IDS).size).toBe(INTEGRATION_IDS.length)
-        expect(INTEGRATION_IDS).toEqual(
-            expect.arrayContaining(["google_auth", "pusher", "internal_api", "crons", "ai", "smtp", "storage_s3", "analytics_umami", "translation"]),
-        )
-        for (const removed of ["github", "orcamentos", "builder_machine"]) expect(INTEGRATION_IDS).not.toContain(removed)
+        for (const id of LEGACY_IDS.filter((id) => id !== "google_auth")) expect(INTEGRATION_IDS).toContain(id)
+        expect(INTEGRATION_IDS).not.toContain("google_auth")
+        expect(INTEGRATION_IDS).toEqual(expect.arrayContaining(["auth", "termos", "ai_providers", "ai_command_code", "ai_vercel_gateway", "fx_ptax", "models_dev"]))
+        for (const removed of ["github", "gotenberg", "tema", "exa", "landing", "planos", "guias", "pagamentos"]) expect(INTEGRATION_IDS).not.toContain(removed)
     })
 
-    it("oferece a integração Tarefas Opex configurável sem variáveis legadas", () => {
-        expect(isIntegrationInDevelopment("opex")).toBe(false)
-        expect(isIntegrationInDevelopment("pusher")).toBe(false)
-        const def = getIntegrationDef("opex")
-        expect(def.name).toBe("Tarefas Opex")
-        expect(def.secretFields).toEqual(expect.arrayContaining([expect.objectContaining({ key: "clientToken", required: true })]))
-        expect([...def.publicFields, ...def.secretFields].flatMap((field) => field.env ?? [])).toEqual([])
-    })
-
-    it("a integração Perfix é interna, sem campos e com página própria", () => {
-        const perfix = getIntegrationDef("perfix")
-        expect(perfix.name).toBe("Perfix")
-        expect(perfix.publicFields).toEqual([])
-        expect(perfix.secretFields).toEqual([])
-        expect(integrationPath("perfix")).toBe("/integracoes/perfix")
-    })
-
-    it("os provedores de IA ficam dentro do hub e têm a página própria", () => {
-        for (const id of ["ai_opencode", "ai_opencode_go", "ai_gemini", "ai_anthropic", "ai_openai", "ai_deepseek", "ai_jev"] as const) {
-            expect(getIntegrationDef(id).parent).toBe("ai")
+    it("nenhuma integração fica sem teste de conexão", () => {
+        const adapters = new Map(APP_SERVER_ADAPTERS.filter((adapter) => adapter.id).map((adapter) => [adapter.id, adapter]))
+        for (const def of INTEGRATIONS) {
+            if (!isIntegrationTestable(def as never)) continue
+            expect(adapters.get(def.id)?.tester, def.id).toBeTypeOf("function")
         }
-        expect(integrationPath("ai_gemini")).toBe("/integracoes/ia/gemini")
-        expect(integrationPath("ai_opencode_go")).toBe("/integracoes/ia/opencode-go")
-        const go = getIntegrationDef("ai_opencode_go")
-        expect(go.name).toBe("OpenCode Go")
-        expect(go.streamsDebugOverPusher).toBe(true)
-        expect(go.secretFields.map((field) => [field.key, field.required, field.env])).toEqual([["apiKey", true, undefined]])
-        expect(integrationPath("pusher")).toBe("/integracoes/pusher")
     })
 
-    it("só as integrações que viviam no .env declaram variáveis legadas para a migração", () => {
+    it("os links antigos levam às páginas novas (google_auth → auth; ia/<provedor> → provedores-ia/<provedor>)", () => {
+        expect(integrationsRegistry.match(["google_auth"])).toEqual({ kind: "redirect", to: integrationPath("auth") })
+        const legacyProvider = integrationsRegistry.match(["ia", "gemini"])
+        expect(legacyProvider).toEqual({ kind: "redirect", to: integrationPath("ai_gemini") })
+        expect(integrationPath("ai")).toBe("/integracoes/ia")
+    })
+
+    it("permissões: as próprias (`integrations.<id>.*`) e, na área de IA inteira, as da IA (`integrations.ai.*`)", () => {
+        expect(getIntegrationDef("pusher").permissions.view).toBe("integrations.pusher.view")
+        expect(getIntegrationDef("auth").permissions.edit).toBe("integrations.auth.edit")
+        expect(getIntegrationDef("termos").permissions.view).toBe("integrations.termos.view")
+        for (const id of AI_INTEGRATION_IDS) expect(getIntegrationDef(id).permissions).toEqual(AI_PERMISSIONS)
+        expect(PERMISSION_INTEGRATIONS.map((def) => def.id)).toContain("ai")
+        expect(PERMISSION_INTEGRATIONS.map((def) => def.id)).not.toContain("ai_gemini")
+    })
+
+    it("Tarefas Opex, Tradução e Analytics continuam com os campos de antes", () => {
+        const opex = getIntegrationDef("opex")
+        expect(opex.name).toBe("Tarefas Opex")
+        expect(opex.secretFields).toEqual(expect.arrayContaining([expect.objectContaining({ key: "clientToken", required: true })]))
+        expect([...opex.publicFields, ...opex.secretFields].flatMap((field) => field.env ?? [])).toEqual([])
+        const umami = getIntegrationDef("analytics_umami")
+        expect(umami.publicFields.find((field) => field.key === "websiteId")?.defaultValue).toBe(UMAMI_DEFAULT_WEBSITE_ID)
+        expect(getIntegrationDef("translation").secretFields.map((field) => field.key)).toEqual(["googleApiKey", "libretranslateApiKey"])
+    })
+
+    it("as chaves dos campos das integrações comuns são as gravadas antes (sem migração de documentos)", () => {
+        const keys = (id: (typeof INTEGRATION_IDS)[number]) => [...getIntegrationDef(id).publicFields.map((f) => f.key), ...getIntegrationDef(id).secretFields.map((f) => f.key)]
+        expect(keys("pusher")).toEqual(expect.arrayContaining(["mode", "appId", "key", "cluster", "url", "clientKey", "clientCluster", "clientUrl", "secret"]))
+        expect(keys("smtp")).toEqual(expect.arrayContaining(["host", "port", "user", "from", "password"]))
+        expect(keys("storage_s3")).toEqual(expect.arrayContaining(["endpoint", "publicEndpoint", "region", "bucket", "signedUrlExpiresSeconds", "accessKey", "secretKey"]))
+        expect(keys("engramind")).toEqual(expect.arrayContaining(["baseUrl", "publicAppUrl", "appToken", "webhookSecret", ...ENGRAMIND_AGENT_TOKEN_FIELDS.map((field) => field.key)]))
+        expect(keys("auth")).toEqual(expect.arrayContaining(["clientId", "clientSecret", "googleEnabled", "emailPasswordEnabled", "sessionMaxAgeDays", "sessionUpdateAgeDays"]))
+        expect(keys("ai_opencode")).toEqual(expect.arrayContaining(["baseUrl", "directory", "password"]))
+    })
+
+    it("as variáveis legadas do .env continuam lidas pelas integrações que viviam nele", () => {
         const envOf = (id: (typeof INTEGRATION_IDS)[number]) => {
             const def = getIntegrationDef(id)
             return [...def.publicFields, ...def.secretFields].flatMap((field) => field.env ?? [])
         }
-        expect(envOf("google_auth")).toEqual(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"])
-        expect(envOf("ai_gemini")).toEqual(["GOOGLE_API_KEY"])
-        expect(envOf("ai_anthropic")).toEqual([])
-        expect(envOf("analytics_umami")).toEqual([])
         expect(envOf("storage_s3")).toEqual(expect.arrayContaining(["S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY"]))
         expect(envOf("smtp")).toEqual(expect.arrayContaining(["SMTP_HOST", "SMTP_PASS"]))
+        expect(envOf("pusher")).toEqual(expect.arrayContaining(["PUSHER_APP_ID", "PUSHER_APP_SECRET"]))
+        expect(envOf("analytics_umami")).toEqual([])
     })
 
-    it("o Umami nasce com o script e o website que estavam fixos no layout", () => {
-        const umami = getIntegrationDef("analytics_umami")
-        expect(umami.publicFields.find((field) => field.key === "websiteId")?.defaultValue).toBe(UMAMI_DEFAULT_WEBSITE_ID)
-        expect(umami.publicFields.find((field) => field.key === "active")?.defaultValue).toBe(true)
-    })
-
-    it("as rotinas padrão são a verificação de status (5 min), a limpeza do Agente Opex, a sincronização das memórias das campanhas com o Engramind (15 min) e a das sessões do Maddox (60 min) e a retomada das preparações de combate do Maddox (1 min)", () => {
+    it("as rotinas padrão são a verificação de status (5 min), a limpeza do Agente Opex, a sincronização das memórias das campanhas com o Engramind (15 min), a das sessões do Maddox (60 min) e a retomada das preparações de combate (1 min)", () => {
         expect(DEFAULT_CRON_JOBS.map((job) => [job.id, job.schedule])).toEqual([
             [HEALTH_CHECK_JOB_ID, { type: "interval", minutes: 5 }],
             [OPEX_FILES_CLEANUP_JOB_ID, { type: "interval", minutes: 60 }],
