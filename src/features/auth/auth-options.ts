@@ -211,11 +211,21 @@ export const authOptions: NextAuthOptions = {
                 token.username = user.username
                 token.status = user.status
                 token.sessionVersion = await currentSessionVersion(user.id)
+                token.sessionRenewedAt = nowSeconds()
                 return token
             }
             // DND-79: trocar a senha (recuperação, convite) sobe a `sessionVersion` do usuário e encerra os tokens
             // emitidos antes. Token antigo sem a versão vale como 0 (as sessões abertas antes da DND-79 continuam).
             if (typeof token.id === "string" && !(await sessionStillValid(token.id, token.sessionVersion))) return {}
+            // Duração e renovação da integração Autenticação. Na estratégia JWT, o next-auth v4 reemite o cookie a cada
+            // leitura e ignora o `updateAge`: o prazo real fica no token (`sessionRenewedAt`), renovado no máximo uma vez
+            // por intervalo de renovação, e a sessão expira `maxAge` depois da última renovação.
+            if (typeof token.id === "string") {
+                const { maxAgeSeconds, updateAgeSeconds } = await getAuthIntegrationSettings()
+                const renewal = renewSessionWindow(token, nowSeconds(), { maxAgeSeconds, updateAgeSeconds })
+                if (renewal === "expired") return {}
+                token.sessionRenewedAt = renewal
+            }
             return token
         },
         async session({ session, token }) {
@@ -242,6 +252,19 @@ export const authOptions: NextAuthOptions = {
             return session
         },
     },
+}
+
+const nowSeconds = () => Math.floor(Date.now() / 1000)
+
+/**
+ * Janela da sessão JWT: `"expired"` quando passou `maxAge` desde a última renovação; senão, o novo instante de
+ * renovação (o mesmo de antes até completar o intervalo de renovação). Token sem a marca (emitido antes da DND-79) usa
+ * o `iat` do próprio token.
+ */
+export function renewSessionWindow(token: { sessionRenewedAt?: unknown; iat?: unknown }, now: number, window: { maxAgeSeconds: number; updateAgeSeconds: number }): number | "expired" {
+    const renewedAt = typeof token.sessionRenewedAt === "number" ? token.sessionRenewedAt : typeof token.iat === "number" ? token.iat : now
+    if (now - renewedAt > window.maxAgeSeconds) return "expired"
+    return now - renewedAt >= window.updateAgeSeconds ? now : renewedAt
 }
 
 /** Versão das sessões do usuário (0 sem o campo). */

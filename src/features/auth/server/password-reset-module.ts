@@ -42,6 +42,19 @@ export const userAccounts: PasswordResetAccounts & { findById(id: string): Promi
     },
 }
 
+/**
+ * Primeira senha pelo convite: só grava enquanto a conta ainda está no primeiro acesso (`passwordSetupRequired: true`,
+ * no mesmo filtro atômico da gravação). Se a pessoa já definiu a senha (por exemplo, pelo "Esqueci minha senha"), um
+ * convite antigo não a substitui: devolve `null` e a biblioteca responde "convite inválido".
+ */
+export async function setInitialPassword(id: string, password: string): Promise<{ hadPassword: boolean } | null> {
+    if (!mongoose.isObjectIdOrHexString(id)) return null
+    await dbConnect()
+    const passwordHash = await hash(password, BCRYPT_ROUNDS)
+    const result = await User.updateOne({ _id: id, ...activeUser, passwordSetupRequired: true }, { $set: { passwordHash, passwordSetupRequired: false } })
+    return result.matchedCount > 0 ? { hadPassword: false } : null
+}
+
 /** Só em desenvolvimento, sem `NEXT_PUBLIC_APP_URL`, o link aponta para o servidor local. */
 const LOCAL_ORIGIN = "http://localhost:4005"
 

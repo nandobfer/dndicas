@@ -14,7 +14,9 @@ como fonte autoritativa de usuários. Desde a DND-79, a configuração da autent
 - Login usa email ou username + senha.
 - Login Google usa o provider oficial `next-auth/providers/google` e vincula/cria usuário local por email.
 - Sessões devem ser persistentes e não devem expirar por inatividade no fluxo normal. A duração vem da integração
-  (`sessionMaxAgeDays`/`sessionUpdateAgeDays`, migradas com 7300/30 dias, o comportamento de antes).
+  (`sessionMaxAgeDays`/`sessionUpdateAgeDays`, migradas com 7300/30 dias, o comportamento de antes). Na estratégia JWT o
+  next-auth v4 reemite o cookie a cada leitura e ignora o `updateAge`: o prazo real fica no token (`sessionRenewedAt`,
+  `renewSessionWindow`), renovado no máximo uma vez por intervalo; a sessão expira `maxAge` depois da última renovação.
 - Login em múltiplos dispositivos deve ser permitido sem revogar sessões anteriores.
 - Logout manual encerra a sessão atual.
 - **`sessionVersion` (D7):** o usuário tem `sessionVersion` (padrão 0). O login grava a versão no JWT; o callback `jwt`
@@ -31,6 +33,8 @@ como fonte autoritativa de usuários. Desde a DND-79, a configuração da autent
   de cadastro vêm do módulo, com as peças Glass do app (`src/features/auth/components/password-reset-slots.tsx`) e as
   rotas públicas `/api/integrations/auth/*`. A conta é o usuário do dndicas: `src/features/auth/server/password-reset-module.ts`
   (bcrypt em `passwordHash`, `passwordSetupRequired: false`, `$inc sessionVersion`) e `account-emails-module.ts`.
+  O convite só define a **primeira** senha (`setInitialPassword`, filtro atômico `passwordSetupRequired: true`): um
+  convite antigo não substitui a senha que a pessoa já definiu pela recuperação.
   Os links usam `NEXT_PUBLIC_APP_URL`; em produção sem ela, os três ficam indisponíveis (log avisa).
 - O link "Esqueci minha senha" no `/sign-in` só aparece com a recuperação disponível.
 - Conta criada em `/users` nasce com `passwordSetupRequired` e recebe o convite por e-mail; a tela mostra o motivo

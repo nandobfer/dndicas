@@ -9,6 +9,8 @@ import {
     HEALTH_CHECK_JOB_ID,
     INTEGRATION_IDS,
     INTEGRATIONS,
+    LEGACY_AI_PROVIDER_IDS,
+    integrationPermissionKeys,
     MADDOX_COMBAT_PREP_RECOVERY_JOB_ID,
     MADDOX_SESSIONS_CLEANUP_JOB_ID,
     OPEX_FILES_CLEANUP_JOB_ID,
@@ -49,13 +51,17 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
         expect(integrationPath("ai")).toBe("/integracoes/ia")
     })
 
-    it("permissões: as próprias (`integrations.<id>.*`) e, na área de IA inteira, as da IA (`integrations.ai.*`)", () => {
+    it("permissões: as próprias (`integrations.<id>.*`), inclusive nos provedores antigos; hubs, provedores novos e custos usam as da IA (`integrations.ai.*`)", () => {
         expect(getIntegrationDef("pusher").permissions.view).toBe("integrations.pusher.view")
         expect(getIntegrationDef("auth").permissions.edit).toBe("integrations.auth.edit")
         expect(getIntegrationDef("termos").permissions.view).toBe("integrations.termos.view")
-        for (const id of AI_INTEGRATION_IDS) expect(getIntegrationDef(id).permissions).toEqual(AI_PERMISSIONS)
-        expect(PERMISSION_INTEGRATIONS.map((def) => def.id)).toContain("ai")
-        expect(PERMISSION_INTEGRATIONS.map((def) => def.id)).not.toContain("ai_gemini")
+        for (const id of AI_INTEGRATION_IDS) {
+            const legacy = (LEGACY_AI_PROVIDER_IDS as readonly string[]).includes(id)
+            expect(getIntegrationDef(id).permissions, id).toEqual(legacy ? integrationPermissionKeys(id) : AI_PERMISSIONS)
+        }
+        expect(getIntegrationDef("ai_gemini").permissions.edit).toBe("integrations.ai_gemini.edit")
+        expect(PERMISSION_INTEGRATIONS.map((def) => def.id)).toEqual(expect.arrayContaining(["ai", ...LEGACY_AI_PROVIDER_IDS]))
+        expect(PERMISSION_INTEGRATIONS.map((def) => def.id)).not.toContain("ai_command_code")
     })
 
     it("Tarefas Opex, Tradução e Analytics continuam com os campos de antes", () => {

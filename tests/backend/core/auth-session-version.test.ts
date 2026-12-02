@@ -15,7 +15,7 @@ vi.mock("@/features/users/models/user", () => ({
                 },
             }),
         })),
-        findOne: vi.fn(),
+        findOne: vi.fn(() => ({ lean: async () => ({ name: "Herói", username: "hero", email: "hero@example.com", status: "active" }) })),
     },
 }))
 vi.mock("@/lib/integrations/config", () => ({
@@ -25,7 +25,11 @@ vi.mock("@/lib/integrations/config", () => ({
     }),
 }))
 
-import { authOptions, buildAuthOptions, sessionStillValid } from "@/features/auth/auth-options"
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
+import { encode } from "next-auth/jwt"
+import { afterEach } from "vitest"
+import { authOptions, buildAuthOptions, renewSessionWindow, sessionStillValid } from "@/features/auth/auth-options"
 
 const USER_ID = "6650f1a2b3c4d5e6f7a8b9c0"
 const jwt = authOptions.callbacks!.jwt!
@@ -91,5 +95,81 @@ describe("integração Autenticação no next-auth", () => {
         const options = await buildAuthOptions()
         expect(options.providers.map((provider) => provider.id)).toEqual(["credentials"])
         expect(options.session?.maxAge).toBe(60 * 60 * 24 * 365 * 20)
+    })
+})
+
+describe("duração e renovação da sessão pelo endpoint do next-auth (JWT, relógio controlado)", () => {
+    const SECRET = "segredo-de-teste-da-sessao"
+    const DAY = 86_400
+    const COOKIE = "next-auth.session-token"
+    const start = new Date("2026-01-01T00:00:00Z")
+
+    beforeEach(() => {
+        vi.stubEnv("NEXTAUTH_SECRET", SECRET)
+        vi.stubEnv("NEXTAUTH_URL", "http://localhost:4005")
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(start)
+        users.sessionVersion = 0
+        users.fail = false
+        authConfig.fail = false
+        authConfig.value = { emailPasswordEnabled: true, googleEnabled: false, sessionMaxAgeDays: 30, sessionUpdateAgeDays: 7 }
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.unstubAllEnvs()
+    })
+
+    // O handler interno do next-auth v4 (o mesmo que responde `/api/auth/session`); o pacote não exporta "./core".
+    const authHandler = async () => {
+        const core = (await import(join(dirname(createRequire(import.meta.url).resolve("next-auth")), "core/index.js"))) as { AuthHandler: (params: unknown) => Promise<{ body?: unknown; cookies?: { name: string; value: string }[] }> }
+        return core.AuthHandler
+    }
+
+    async function readSession(token: string) {
+        const AuthHandler = await authHandler()
+        const options = { ...(await buildAuthOptions()), secret: SECRET }
+        const response = await AuthHandler({ req: { action: "session", method: "GET", cookies: { [COOKIE]: token }, headers: {}, origin: "http://localhost:4005" }, options })
+        const cookie = response.cookies?.find((item) => item.name === COOKIE && item.value)
+        const decoded = cookie ? ((await (await import("next-auth/jwt")).decode({ token: cookie.value, secret: SECRET })) as Record<string, unknown> | null) : null
+        return { body: response.body as { user?: unknown } | Record<string, never>, token: cookie?.value ?? null, renewedAt: decoded?.sessionRenewedAt as number | undefined }
+    }
+
+    const loginToken = (renewedAt: number) => encode({ secret: SECRET, token: { id: "6650f1a2b3c4d5e6f7a8b9c0", sessionVersion: 0, sessionRenewedAt: renewedAt } })
+
+    it("dentro do intervalo de renovação a leitura não renova; depois dele, renova", async () => {
+        const t0 = Math.floor(start.getTime() / 1000)
+        let token = await loginToken(t0)
+
+        vi.setSystemTime(new Date(start.getTime() + 60_000))
+        let read = await readSession(token)
+        expect(read.body.user).toBeDefined()
+        expect(read.renewedAt).toBe(t0)
+
+        vi.setSystemTime(new Date(start.getTime() + 8 * DAY * 1000))
+        token = read.token!
+        read = await readSession(token)
+        expect(read.renewedAt).toBe(t0 + 8 * DAY)
+    })
+
+    it("expira maxAge depois da última renovação, mesmo com o cookie reemitido a cada leitura", async () => {
+        const t0 = Math.floor(start.getTime() / 1000)
+        let token = await loginToken(t0)
+        // Leituras diárias até o dia 6 (abaixo do intervalo de 7): nenhuma renova, mas o cookie é reemitido em todas.
+        for (let day = 1; day <= 6; day++) {
+            vi.setSystemTime(new Date(start.getTime() + day * DAY * 1000))
+            const read = await readSession(token)
+            expect(read.renewedAt, `dia ${day}`).toBe(t0)
+            token = read.token!
+        }
+        // O cookie reemitido no dia 6 ainda seria aceito pelo next-auth (exp no dia 36), mas a sessão venceu no dia 30.
+        vi.setSystemTime(new Date(start.getTime() + 31 * DAY * 1000))
+        const expired = await readSession(token)
+        expect(expired.body).not.toHaveProperty("user")
+    })
+
+    it("renewSessionWindow: token antigo sem a marca usa o iat", () => {
+        expect(renewSessionWindow({ iat: 100 }, 150, { maxAgeSeconds: 1000, updateAgeSeconds: 100 })).toBe(100)
+        expect(renewSessionWindow({ iat: 100 }, 250, { maxAgeSeconds: 1000, updateAgeSeconds: 100 })).toBe(250)
+        expect(renewSessionWindow({ iat: 100 }, 1200, { maxAgeSeconds: 1000, updateAgeSeconds: 100 })).toBe("expired")
     })
 })

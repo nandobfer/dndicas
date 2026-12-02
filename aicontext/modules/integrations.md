@@ -9,8 +9,11 @@ mantém as fachadas de sempre. Toda configuração que antes vivia no `.env` é 
 > **Acesso:** `integrations.access` na navegação do header (**Administração › Integrações**) e na lista; cada ação numa
 > integração exige a chave dela, `integrations.<id>.{view,edit,test,logs,explore}` (sem `view`, o detalhe responde
 > **404**). Revelar um segredo exige `edit` (auditado como `REVELAR_SEGREDO`, sem o valor); rodar uma rotina agora exige
-> `admin.access`. A área de IA inteira (Provedores de IA, Agentes, cada provedor, os customizados e as fontes de custo)
-> usa `integrations.ai.*`. O curinga `*` satisfaz tudo. Consulte [Perfix](./perfix.md).
+> `admin.access`. Os hubs de IA (Provedores de IA, Agentes), os provedores novos (Command Code, Vercel AI Gateway), os
+> customizados e as fontes de custo usam `integrations.ai.*`; os provedores que já existiam (`LEGACY_AI_PROVIDER_IDS`:
+> OpenCode, OpenCode Go, Gemini, Anthropic, OpenAI, DeepSeek, JEV) mantêm as chaves próprias
+> (`integrations.ai_<provedor>.*`), para uma concessão restrita a um provedor não abrir os outros nem os agentes. As
+> ferramentas do Agente Opex usam o mesmo resolvedor (`permissionFor`). O curinga `*` satisfaz tudo. Consulte [Perfix](./perfix.md).
 
 ## Composição (DND-79)
 
@@ -86,8 +89,8 @@ Nenhum segredo é decifrado: as caixas são copiadas como estão.
 | --- | --- | --- |
 | `google-auth-to-auth` | uma vez (marca) | Copia `clientId` e a caixa do `clientSecret` de `google_auth` para `auth` (só campos ausentes) e grava `emailPasswordEnabled`/`googleEnabled` = `true` e a sessão de antes (7300/30 dias). `google_auth` fica no banco |
 | `seed-integrations-from-env` | todo boot | `$setOnInsert` dos valores do `.env` legado (ids novos inclusos), com `LEGACY_DOC_DEFAULTS` |
-| `ai-api-key-to-key-ring` | idempotente | `secretValues.apiKey` → "Chave principal" do chaveiro (`apiKeys`, `activeApiKeyId`); o legado fica |
-| `perfix-integration-permissions` | uma vez (marca, auditada) | `integrations.google_auth.*` → `integrations.auth.*` e `integrations.ai_<provedor>.*` → `integrations.ai.*`, só acrescentando |
+| `ai-api-key-to-key-ring` | idempotente (todo boot) | `secretValues.apiKey` → "Chave principal" do chaveiro (`apiKeys`, `activeApiKeyId`); o legado fica. Sem chave no banco, o Gemini importa o `GOOGLE_API_KEY` do `.env` legado (cifrado); sem `INTEGRATIONS_ENCRYPTION_KEY` não grava e avisa no log; segredo limpo (`null`) e chaveiro já configurado são respeitados |
+| `perfix-integration-permissions` | uma vez (marca, auditada) | `integrations.google_auth.*` → `integrations.auth.*`, só acrescentando. Nada de IA é concedido (os provedores antigos mantêm as chaves próprias) |
 | `repair-integration-indexes` | todo boot | Índices pelos modelos da biblioteca, mais `api_tokens`, `auth_password_resets`, `auth_invites` e `legal_versions` |
 
 ## Rotinas (Crons)

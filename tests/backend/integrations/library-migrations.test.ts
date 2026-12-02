@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import mongoose from "mongoose"
 import type { MongoMemoryServer } from "mongodb-memory-server"
 import { clearDb, startDb, stopDb } from "../engramind/helpers"
+
+vi.mock("@/lib/db", async (importOriginal) => (await import("../engramind/helpers")).libDbMock(importOriginal))
 import { encryptSecret } from "@/lib/crypto/secretBox"
 import { Integration } from "@/lib/db/models/Integration"
 import { AccessAudit, AccessRole } from "@/features/perfix/server/models"
@@ -94,6 +96,46 @@ describe("M3 ai-api-key-to-key-ring", () => {
     })
 })
 
+describe("M3 — Gemini pelo GOOGLE_API_KEY legado", () => {
+    it("sem chave no banco, a variável vira a chave principal (cifrada) e o chaveiro resolve a chave real", async () => {
+        vi.stubEnv("GOOGLE_API_KEY", "AIza-legado")
+        expect(await migrateAiApiKeysToKeyRing()).toBe(1)
+        const doc = await raw("ai_gemini")
+        expect(doc?.apiKeys).toHaveLength(1)
+        expect(doc?.apiKeys[0].secret).toEqual(expect.objectContaining({ v: 1 }))
+        expect(JSON.stringify(doc)).not.toContain("AIza-legado")
+        expect(doc?.activeApiKeyId).toBe(doc?.apiKeys[0].id)
+
+        // Caminho real: o chaveiro da biblioteca decifra e devolve a chave do .env.
+        await import("@/lib/integrations/runtime")
+        const { invalidateStoredIntegrations } = await import("@/lib/integrations/store")
+        invalidateStoredIntegrations()
+        const { getPrimaryAiProviderKey } = await import("@nandobfer/integracoes/modules/integrations/ia/ai/api-keys")
+        expect((await getPrimaryAiProviderKey("ai_gemini"))?.apiKey).toBe("AIza-legado")
+        // Idempotente.
+        expect(await migrateAiApiKeysToKeyRing()).toBe(0)
+    })
+
+    it("respeita o segredo limpo pelo administrador e o chaveiro já configurado", async () => {
+        vi.stubEnv("GOOGLE_API_KEY", "AIza-legado")
+        await Integration.collection.insertOne({ integrationId: "ai_gemini", publicValues: {}, secretValues: { apiKey: null } } as never)
+        expect(await migrateAiApiKeysToKeyRing()).toBe(0)
+        expect((await raw("ai_gemini"))?.apiKeys).toBeUndefined()
+        await Integration.collection.updateOne({ integrationId: "ai_gemini" }, { $set: { apiKeys: [] }, $unset: { "secretValues.apiKey": "" } })
+        expect(await migrateAiApiKeysToKeyRing()).toBe(0)
+        expect((await raw("ai_gemini"))?.apiKeys).toEqual([])
+    })
+
+    it("sem INTEGRATIONS_ENCRYPTION_KEY não grava nada (o log avisa) e importa no boot seguinte com a chave", async () => {
+        vi.stubEnv("GOOGLE_API_KEY", "AIza-legado")
+        vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", "")
+        expect(await migrateAiApiKeysToKeyRing()).toBe(0)
+        expect(await raw("ai_gemini")).toBeNull()
+        vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", KEY)
+        expect(await migrateAiApiKeysToKeyRing()).toBe(1)
+    })
+})
+
 describe("M4 perfix-integration-permissions", () => {
     const role = (slug: string, permissoes: string[]) => AccessRole.create({ slug, nome: slug, descricao: "", cor: "#fff", permissoes, ativo: true, version: 1 })
 
@@ -106,7 +148,8 @@ describe("M4 perfix-integration-permissions", () => {
 
         expect(granted).toEqual([String(suporte._id)])
         const after = await AccessRole.findById(suporte._id).lean()
-        expect(after?.permissoes).toEqual(expect.arrayContaining(["integrations.google_auth.view", "integrations.auth.view", "integrations.auth.edit", "integrations.ai.view"]))
+        expect(after?.permissoes).toEqual(expect.arrayContaining(["integrations.google_auth.view", "integrations.auth.view", "integrations.auth.edit", "integrations.ai_gemini.view"]))
+        expect(after?.permissoes).not.toContain("integrations.ai.view")
         expect(after?.permissoes).not.toContain("integrations.termos.view")
         expect((await AccessRole.findById(admin._id).lean())?.permissoes).toEqual(["*"])
         expect((await AccessRole.findById(comum._id).lean())?.permissoes).toEqual(["maddox.play"])
@@ -116,5 +159,19 @@ describe("M4 perfix-integration-permissions", () => {
         await AccessRole.updateOne({ _id: suporte._id }, { $pull: { permissoes: "integrations.auth.edit" } })
         expect(await migratePerfixIntegrationPermissions()).toEqual([])
         expect((await AccessRole.findById(suporte._id).lean())?.permissoes).not.toContain("integrations.auth.edit")
+    })
+
+    it("concessão restrita a um provedor de IA continua restrita: edita o Gemini, mas não os outros provedores nem os agentes", async () => {
+        const { getIntegrationDef } = await import("@/lib/integrations/catalog")
+        const { canOnIntegration } = await import("@/lib/integrations/authorize")
+        const gemini = await role("gemini", ["integrations.access", "integrations.ai_gemini.view", "integrations.ai_gemini.edit"])
+
+        expect(await migratePerfixIntegrationPermissions()).toEqual([])
+        const permissoes = new Set((await AccessRole.findById(gemini._id).lean())!.permissoes)
+        expect(permissoes).toEqual(new Set(["integrations.access", "integrations.ai_gemini.view", "integrations.ai_gemini.edit"]))
+
+        const canEdit = (id: string) => canOnIntegration(permissoes, "edit", getIntegrationDef(id) as never)
+        expect(canEdit("ai_gemini")).toBe(true)
+        for (const id of ["ai_openai", "ai_anthropic", "ai_command_code", "ai_providers", "ai"]) expect(canEdit(id), id).toBe(false)
     })
 })

@@ -57,9 +57,11 @@ describe("autorização da central de integrações pelo Perfix (DND-79)", () =>
         expect(permissionFor("run", def("crons"))).toBe("admin.access")
     })
 
-    it("as chaves integrations.ai.* valem para os hubs, os provedores, os customizados e as fontes de custo", async () => {
+    it("as chaves integrations.ai.* valem para os hubs, os provedores novos, os customizados e as fontes de custo", async () => {
         as("integrations.ai.view", "integrations.ai.edit")
-        for (const id of ["ai_providers", "ai", "ai_gemini", "ai_command_code", "fx_ptax"] as const) {
+        // Provedores antigos mantêm as chaves próprias: a área de IA não os abre.
+        expect(((await authorizeIntegrationRequest(request, "edit", def("ai_gemini"))) as Response).status).toBe(404)
+        for (const id of ["ai_providers", "ai", "ai_command_code", "fx_ptax"] as const) {
             expect(await authorizeIntegrationRequest(request, "edit", def(id))).toEqual({ id: "u1" })
         }
         const custom = { id: "ai_custom_meu", parent: "ai_providers" } as never

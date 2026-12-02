@@ -64,10 +64,11 @@ permissão que um administrador retirou).
 Escopos), com as injeções em `src/features/perfix/server/module.ts` (catálogo, perfis globais, perfil padrão em
 `perfix_settings`; o dndicas não tem escopos nem grupos). A aba Perfis leva ao editor do dndicas em
 `/integracoes/perfix/perfis` (`RolesPage`/`RolePage`). As permissões das integrações agora vêm de
-`PERMISSION_INTEGRATIONS`: `integrations.auth.*` (era `google_auth`), `integrations.termos.*` e, para a área de IA
-inteira, `integrations.ai.*` (as chaves `integrations.ai_<provedor>.*` saíram; a migração
-`perfix-integration-permissions` acrescentou as novas a quem tinha as antigas). O canal `private-integration-<id>`
-exige a chave `logs` da integração (`integrations.ai.logs` na IA).
+`PERMISSION_INTEGRATIONS`: `integrations.auth.*` (era `google_auth`; a migração `perfix-integration-permissions`
+acrescentou a nova a quem tinha a antiga), `integrations.termos.*`, as chaves próprias dos provedores de IA que já
+existiam (`integrations.ai_<provedor>.*`, mantidas para a concessão restrita a um provedor continuar restrita) e
+`integrations.ai.*` para os hubs, os provedores novos, os customizados e as fontes de custo. O canal
+`private-integration-<id>` exige a chave `logs` da integração.
 
 A integração **Perfix** tem caminho próprio `/integracoes/perfix`, abas Geral e Perfis, e teste
 de integridade do padrão/contagem de perfis ativos. Não possui secrets nem configuração no `.env`.

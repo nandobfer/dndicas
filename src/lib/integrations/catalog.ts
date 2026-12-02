@@ -109,8 +109,15 @@ export function integrationPermissionKeys(id: string): Required<IntegrationPermi
     }
 }
 
-/** A IA inteira usa as chaves de antes da DND-79 (`integrations.ai.*`). */
+/** Os hubs, os provedores novos, os customizados e as fontes de custo usam as chaves da IA (`integrations.ai.*`). */
 export const AI_PERMISSIONS = integrationPermissionKeys("ai")
+
+/**
+ * Provedores que já existiam antes da DND-79: mantêm as chaves próprias (`integrations.ai_<provedor>.*`), para uma
+ * concessão restrita a um provedor continuar restrita a ele (sem ganhar os outros provedores nem os agentes).
+ */
+export const LEGACY_AI_PROVIDER_IDS = ["ai_opencode", "ai_opencode_go", "ai_gemini", "ai_anthropic", "ai_openai", "ai_deepseek", "ai_jev"] as const satisfies readonly AiIntegrationId[]
+const isLegacyAiProviderId = (id: string) => (LEGACY_AI_PROVIDER_IDS as readonly string[]).includes(id)
 
 /** Definição de uma integração do app: o contrato da biblioteca com o id e as chaves do Perfix tipados. */
 export interface IntegrationDef extends Omit<IntegrationDefinition, "id" | "parent" | "permissions"> {
@@ -390,9 +397,9 @@ const APP_DEFINITIONS: readonly IntegrationDefinition[] = [
     termosIntegration(),
 ]
 
-/** Chaves do Perfix: as da IA para a área de IA; as próprias (`integrations.<id>.*`) para as demais. */
+/** Chaves do Perfix: as próprias (`integrations.<id>.*`), exceto na área de IA nova (hubs, provedores novos, custos), que usa as da IA. */
 function withPermissions(def: IntegrationDefinition): IntegrationDef {
-    const permissions = isAiIntegrationId(def.id) ? AI_PERMISSIONS : integrationPermissionKeys(def.id)
+    const permissions = isAiIntegrationId(def.id) && !isLegacyAiProviderId(def.id) ? AI_PERMISSIONS : integrationPermissionKeys(def.id)
     return extendDefinition(def, { permissions }) as unknown as IntegrationDef
 }
 
@@ -415,7 +422,7 @@ export function getIntegrationDef(id: string): IntegrationDef | undefined {
     return BY_ID.get(id)
 }
 
-/** Integrações com chaves próprias no Perfix (as filhas e as fontes de custo usam as da IA). */
+/** Integrações com chaves próprias no Perfix (os provedores antigos inclusos; os novos, os customizados e as fontes de custo usam as da IA). */
 export const PERMISSION_INTEGRATIONS: readonly IntegrationDef[] = INTEGRATIONS.filter((def) => def.permissions.view === `integrations.${def.id}.view`)
 
 /** Caminho da página da integração (`/integracoes/<caminho próprio ou id>`). */

@@ -3,7 +3,14 @@ import { buildIntegrationUpdateSchema, isCardManagedField, type IntegrationUpdat
 import { INTEGRATION_IDS, getIntegrationDef, type IntegrationId } from "@/lib/integrations/catalog"
 import { getIntegrationConfig } from "@/lib/integrations/config"
 import { AcaoAuditoria, recordAudit } from "@/lib/db"
+import { permissionFor } from "@/lib/integrations/authorize"
 import { defineTool, OpexToolError } from "./define"
+
+/** A mesma chave que a central exige para a ação (`integrations.ai.*` nos provedores novos e nos hubs de IA, DND-79). */
+function integrationPermissionKey(action: "view" | "edit" | "test", id: IntegrationId): string {
+    const def = getIntegrationDef(id as string)
+    return (def && permissionFor(action, def as never)) || `integrations.${id}.${action}`
+}
 
 /** Serviço da central `@nandobfer/integracoes` (DND-79), carregado com o runtime do app. */
 async function central() {
@@ -60,7 +67,7 @@ export const integrationTools = [
         name: "get_integration",
         group: "integrations",
         minRole: "admin",
-        permissionFor: ({ id }) => `integrations.${id}.view`,
+        permissionFor: ({ id }) => integrationPermissionKey("view", id),
         label: "Ler integração",
         risk: "read",
         description: "Configuração de uma integração: valores públicos, quais segredos estão definidos (nunca o valor), saúde e a definição dos campos (chaves e tipos para update_integration).",
@@ -71,7 +78,7 @@ export const integrationTools = [
         name: "update_integration",
         group: "integrations",
         minRole: "admin",
-        permissionFor: ({ id }) => `integrations.${id}.edit`,
+        permissionFor: ({ id }) => integrationPermissionKey("edit", id),
         label: "Configurar integração",
         risk: "destructive",
         description:
@@ -102,7 +109,7 @@ export const integrationTools = [
         name: "test_integration",
         group: "integrations",
         minRole: "admin",
-        permissionFor: ({ id }) => `integrations.${id}.test`,
+        permissionFor: ({ id }) => integrationPermissionKey("test", id),
         label: "Testar integração",
         risk: "read",
         description: "Executa o teste de conexão da integração e devolve o resultado com o log do teste.",

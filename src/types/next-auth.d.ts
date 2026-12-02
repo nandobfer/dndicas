@@ -24,5 +24,7 @@ declare module "next-auth/jwt" {
         status?: UserStatus
         /** Versão das sessões do usuário quando o token foi emitido (DND-79). */
         sessionVersion?: number
+        /** Última renovação da sessão (segundos): o prazo e o intervalo de renovação contam a partir dela (DND-79). */
+        sessionRenewedAt?: number
     }
 }

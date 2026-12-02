@@ -49,6 +49,28 @@ describe("contas da recuperação de senha e do convite", () => {
         expect((await User.findById(user._id).lean())?.sessionVersion).toBe(1)
     })
 
+    it("convite emitido antes da recuperação não substitui a senha já definida", async () => {
+        vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://dndicas.test")
+        const invite = inviteModuleOptions()!
+        const user = await newUser()
+        // A pessoa recebeu o convite, mas definiu a senha antes pelo "Esqueci minha senha".
+        await userAccounts.setPassword(String(user._id), "senha-da-recuperacao", { endSessions: true })
+
+        expect(await invite.accounts.setPassword(String(user._id), "senha-do-convite", { endSessions: false })).toBeNull()
+        const saved = await User.findById(user._id).select("+passwordHash").lean()
+        expect(await compare("senha-da-recuperacao", saved!.passwordHash!)).toBe(true)
+        expect(saved?.sessionVersion).toBe(1)
+    })
+
+    it("o convite define a primeira senha e conclui o primeiro acesso", async () => {
+        vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://dndicas.test")
+        const user = await newUser()
+        expect(await inviteModuleOptions()!.accounts.setPassword(String(user._id), "primeira-senha", { endSessions: false })).toEqual({ hadPassword: false })
+        const saved = await User.findById(user._id).select("+passwordHash").lean()
+        expect(await compare("primeira-senha", saved!.passwordHash!)).toBe(true)
+        expect(saved?.passwordSetupRequired).toBe(false)
+    })
+
     it("conta inativa ou excluída não troca a senha", async () => {
         const inactive = await newUser({ status: "inactive" })
         expect(await userAccounts.setPassword(String(inactive._id), "nova-senha-1", { endSessions: true })).toBeNull()

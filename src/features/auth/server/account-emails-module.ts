@@ -1,6 +1,6 @@
 import type { AuthEmailsOptions, InviteOptions, SignupEmailOptions } from "@nandobfer/integracoes/auth/server"
 import { logger } from "@/lib/logger"
-import { APP_NAME, PASSWORD_MIN_LENGTH, appPublicOrigin, userAccounts } from "./password-reset-module"
+import { APP_NAME, PASSWORD_MIN_LENGTH, appPublicOrigin, setInitialPassword, userAccounts } from "./password-reset-module"
 
 /**
  * Injeções do dndicas no "Convite por e-mail" e na "Confirmação de cadastro" do módulo `@nandobfer/integracoes/auth`
@@ -25,7 +25,8 @@ export function inviteModuleOptions(): InviteOptions | null {
     const base = origin("invite")
     if (!base) return null
     return {
-        accounts: { findById: userAccounts.findById, setPassword: userAccounts.setPassword },
+        // O convite só define a PRIMEIRA senha: senha já definida (ex.: pela recuperação) não é substituída.
+        accounts: { findById: userAccounts.findById, setPassword: (id, password) => setInitialPassword(id, password) },
         inviteUrl: (token) => `${base}${ACCEPT_INVITE_PATH}?token=${encodeURIComponent(token)}`,
         passwordMinLength: PASSWORD_MIN_LENGTH,
         auditEntity: "Usuario",

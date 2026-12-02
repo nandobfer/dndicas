@@ -3,21 +3,18 @@ import { AccessAudit, AccessRole } from "@/features/perfix/server/models"
 
 const MARK_ID = "perfix-integration-permissions"
 const ACTIONS = ["view", "edit", "test", "logs", "explore"] as const
-/** Provedores de IA que tinham chaves próprias antes da DND-79 (agora valem as `integrations.ai.*`). */
-const LEGACY_AI_IDS = ["ai_opencode", "ai_opencode_go", "ai_gemini", "ai_anthropic", "ai_openai", "ai_deepseek", "ai_jev"] as const
 
-/** Chave antiga → chave nova (`integrations.<id antigo>.<ação>` → `integrations.<id novo>.<ação>`). */
-export const PERMISSION_RENAMES: ReadonlyMap<string, string> = new Map([
-    ...ACTIONS.map((action) => [`integrations.google_auth.${action}`, `integrations.auth.${action}`] as const),
-    ...LEGACY_AI_IDS.flatMap((id) => ACTIONS.map((action) => [`integrations.${id}.${action}`, `integrations.ai.${action}`] as const)),
-])
+/** Chave antiga → chave nova (`integrations.google_auth.<ação>` → `integrations.auth.<ação>`). */
+export const PERMISSION_RENAMES: ReadonlyMap<string, string> = new Map(ACTIONS.map((action) => [`integrations.google_auth.${action}`, `integrations.auth.${action}`] as const))
 
 /**
- * DND-79: as permissões das integrações que mudaram de id na biblioteca `@nandobfer/integracoes` passam para as chaves
- * novas, sem tirar acesso de ninguém: a "Autenticação Google" (`integrations.google_auth.*`) vira a "Autenticação"
- * (`integrations.auth.*`) e cada provedor de IA (`integrations.ai_<provedor>.*`) passa a usar as chaves da IA
- * (`integrations.ai.*`). Só ACRESCENTA (`$addToSet`). Termos e privacidade não são concedidos: ficam com o
- * administrador (`*`). Roda UMA vez (marca em `migration_marks`), com auditoria.
+ * DND-79: a "Autenticação Google" (`integrations.google_auth.*`) virou a "Autenticação" da biblioteca
+ * `@nandobfer/integracoes` (`integrations.auth.*`); quem tinha a antiga recebe a nova, sem tirar nada (`$addToSet`).
+ *
+ * Os provedores de IA antigos continuam com as próprias chaves (`integrations.ai_<provedor>.*`, ver
+ * `LEGACY_AI_PROVIDER_IDS` no catálogo), então nada de IA é concedido aqui: uma concessão restrita a um provedor não
+ * vira acesso aos outros nem aos agentes (`integrations.ai.*`). Termos e privacidade ficam com o administrador (`*`).
+ * Roda UMA vez (marca em `migration_marks`), com auditoria.
  */
 export async function migratePerfixIntegrationPermissions(): Promise<string[]> {
     const marks = mongoose.connection.collection<{ _id: string; at: Date }>("migration_marks")
