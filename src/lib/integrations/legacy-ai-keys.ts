@@ -61,13 +61,31 @@ export function withLegacyEnvDecrypt(box: SecretBox, env: NodeJS.ProcessEnv = pr
     }
 }
 
+export interface LegacyEnvKeyStatus {
+    inUse: boolean
+    envName: string | null
+    /** O chaveiro pode gravar uma chave para substituir a do `.env`? (exige `INTEGRATIONS_ENCRYPTION_KEY`) */
+    canReplace: boolean
+}
+
 /** O provedor está usando a chave do `.env` (sem chaveiro salvo)? Lê o documento gravado, sem a chave sintética. */
-export async function legacyEnvKeyStatus(integrationId: string): Promise<{ inUse: boolean; envName: string | null }> {
+export async function legacyEnvKeyStatus(integrationId: string): Promise<LegacyEnvKeyStatus> {
+    const { isSecretBoxConfigured } = await import("@/lib/crypto/secretBox")
+    const canReplace = isSecretBoxConfigured()
     const envName = LEGACY_AI_KEY_ENV[integrationId] ?? null
-    if (!envName) return { inUse: false, envName: null }
+    if (!envName) return { inUse: false, envName: null, canReplace }
     const [{ dbConnect }, { Integration }] = await Promise.all([import("@/lib/db"), import("@/lib/db/models/Integration")])
     await dbConnect()
     const stored = (await Integration.collection.findOne({ integrationId })) as StoredIntegration | null
     const effective = withLegacyEnvKeys(stored ? [stored] : []).find((doc) => doc.integrationId === integrationId)
-    return { inUse: effective?.activeApiKeyId === LEGACY_ENV_KEY_ID, envName }
+    return { inUse: effective?.activeApiKeyId === LEGACY_ENV_KEY_ID, envName, canReplace }
+}
+
+/**
+ * Linha da chave do `.env` no chaveiro (`GET .../keys`): principal e em uso, para o card não dizer "Não configurado"
+ * enquanto ela responde. Não é um registro: as ações nela são recusadas (`ai-handlers.ts`). Nunca leva o segredo.
+ */
+export function legacyEnvKeyRow(envName: string) {
+    const at = new Date(0).toISOString()
+    return { id: LEGACY_ENV_KEY_ID, name: `Chave do .env (${envName}) — somente leitura`, active: true, primary: true, billing: { mode: "usage" as const }, billingNotices: [], createdAt: at, updatedAt: at }
 }

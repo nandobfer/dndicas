@@ -77,14 +77,42 @@ describe("GOOGLE_API_KEY sem cofre (Gemini)", () => {
             expect(text).not.toContain("AIza-do-env")
             return (JSON.parse(text) as { data: { inUse: boolean; envName: string } }).data
         }
-        expect(await status()).toEqual({ inUse: true, envName: "GOOGLE_API_KEY" })
-        // O chaveiro (lista de chaves) segue sem a chave sintética: ela não é um registro editável.
-        const { aiHandlers } = await import("@/lib/integrations/ai-handlers")
-        const keys = await aiHandlers.GET(new Request("http://dndicas.test/api/ai/providers/gemini/keys"), { params: Promise.resolve({ path: ["providers", "gemini", "keys"] }) })
-        expect((await keys.json()) as { data: unknown[] }).toMatchObject({ data: [] })
+        // Sem cofre: não dá para cadastrar chave nova (o aviso diz o pré-requisito).
+        expect(await status()).toEqual({ inUse: true, envName: "GOOGLE_API_KEY", canReplace: false })
+        vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", Buffer.alloc(32, 3).toString("base64"))
+        expect(await status()).toMatchObject({ inUse: true, canReplace: true })
+        vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", "")
 
         await Integration.collection.insertOne({ integrationId: "ai_gemini", publicValues: {}, secretValues: {}, apiKeys: [] } as never)
         invalidateStoredIntegrations()
-        expect(await status()).toEqual({ inUse: false, envName: "GOOGLE_API_KEY" })
+        expect(await status()).toEqual({ inUse: false, envName: "GOOGLE_API_KEY", canReplace: false })
+    })
+
+    it("o chaveiro mostra a chave do .env como principal em uso (não \"Não configurado\") e recusa ações nela", async () => {
+        const { GET, PATCH, DELETE } = await import("@/app/api/ai/[...path]/route")
+        access.effective = new Set(["integrations.access", "integrations.ai_gemini.view", "integrations.ai_gemini.edit"])
+        const keys = await GET(new Request("http://dndicas.test/api/ai/providers/gemini/keys"), { params: Promise.resolve({ path: ["providers", "gemini", "keys"] }) })
+        expect(keys.status).toBe(200)
+        const text = await keys.text()
+        expect(text).not.toContain("AIza-do-env")
+        expect(JSON.parse(text)).toMatchObject({ data: [{ id: LEGACY_ENV_KEY_ID, primary: true, active: true, name: expect.stringContaining("somente leitura") }] })
+
+        const rename = await PATCH(new Request(`http://dndicas.test/api/ai/providers/gemini/keys/${LEGACY_ENV_KEY_ID}`, { method: "PATCH", body: JSON.stringify({ name: "x" }), headers: { "content-type": "application/json" } }), {
+            params: Promise.resolve({ path: ["providers", "gemini", "keys", LEGACY_ENV_KEY_ID] }),
+        })
+        expect(rename.status).toBe(409)
+        const remove = await DELETE(new Request(`http://dndicas.test/api/ai/providers/gemini/keys/${LEGACY_ENV_KEY_ID}`, { method: "DELETE" }), {
+            params: Promise.resolve({ path: ["providers", "gemini", "keys", LEGACY_ENV_KEY_ID] }),
+        })
+        expect(remove.status).toBe(409)
+        // Sem permissão de editar o Gemini, a recusa é de autorização, não o 409.
+        access.effective = new Set(["integrations.access", "integrations.ai_gemini.view"])
+        const denied = await DELETE(new Request(`http://dndicas.test/api/ai/providers/gemini/keys/${LEGACY_ENV_KEY_ID}`, { method: "DELETE" }), {
+            params: Promise.resolve({ path: ["providers", "gemini", "keys", LEGACY_ENV_KEY_ID] }),
+        })
+        expect(denied.status).toBe(403)
+        access.effective = new Set(["integrations.access", "integrations.ai_gemini.view"])
+        // A configuração efetiva usa a mesma chave.
+        expect((await createGeminiProvider()).currentKeyId()).toBe(LEGACY_ENV_KEY_ID)
     })
 })

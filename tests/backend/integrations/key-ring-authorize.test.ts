@@ -7,7 +7,8 @@ vi.mock("@/lib/db", async (importOriginal) => (await import("../engramind/helper
 vi.mock("@/features/perfix/server/access", () => ({ requestAccess: vi.fn(async () => ({ userId: "u1", effective: access.effective })) }))
 
 import { integrations } from "@/lib/integrations/runtime"
-import { aiHandlers } from "@/lib/integrations/ai-handlers"
+// O catch-all público (o export da rota), que é o que liga a correção em produção.
+import { GET as routeGET, POST as routePOST } from "@/app/api/ai/[...path]/route"
 import { invalidateStoredIntegrations } from "@/lib/integrations/store"
 
 /**
@@ -28,7 +29,8 @@ beforeEach(async () => {
     invalidateStoredIntegrations()
 })
 
-const { GET, POST } = aiHandlers
+const GET = routeGET
+const POST = routePOST
 type Handler = typeof GET
 /**
  * Como o Next chama o catch-all: a URL vem como o cliente mandou (`rawPath`, talvez com segmentos codificados) e os
