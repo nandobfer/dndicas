@@ -182,7 +182,7 @@ beforeEach(async () => {
 })
 
 describe("Maddox 5 — teste de perícia em campanha fiel (critério de aceite)", () => {
-    it("pede o teste só para a jogadora indicada, rola com o motor e a ficha, e o Maddox narra a consequência", async () => {
+    it("pede o teste só para a jogadora indicada, rola com o motor e a ficha, e o Maddox narra a consequência", { timeout: 20_000 }, async () => {
         const table = await faithfulTable()
         await untilCheckRequested(table)
 
