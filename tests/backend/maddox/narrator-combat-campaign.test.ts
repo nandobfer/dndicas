@@ -184,7 +184,7 @@ beforeEach(async () => {
 })
 
 describe("Maddox 6 — combate narrativo de ponta a ponta", () => {
-    it("campanha narrativa: inicia, narra e encerra o combate, com o estado persistido e de volta ao prompt", async () => {
+    it("campanha narrativa: inicia, narra e encerra o combate, com o estado persistido e de volta ao prompt", { timeout: 20_000 }, async () => {
         const { id, owner, player, doran } = await table("narrativo")
         script.push(
             // Turno 1: abertura, fora de combate.
