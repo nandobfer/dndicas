@@ -1,30 +1,11 @@
 /** Constantes das features de IA (módulo puro). */
 
-import type { AiProviderId } from "@/lib/ai/providers"
-
-/** Abas da página "Provedores de IA". `provedores` é a padrão (omitida da URL). */
-export const AI_TABS = ["provedores", "gerador-imagens", "entender-com-ia", "importador-5etools", "agente-opex", "agente-maddox"] as const
-export type AiTab = (typeof AI_TABS)[number]
-
 /**
- * Abas da página de um provedor de IA (`/integracoes/ia/opencode`). `configuracao` é a padrão
- * (omitida da URL). Gemini, Anthropic, OpenAI e DeepSeek não têm consumo próprio medido aqui, então não
- * têm a aba Consumo. O OpenCode Go informa o custo de cada geração e tem a aba.
+ * Abas do hub "Agentes" (`/integracoes/ia`). DND-79: `provedores` virou a página "Provedores de IA" da biblioteca
+ * (`/integracoes/provedores-ia`); o `?aba=` dos agentes é o mesmo de antes.
  */
-export const AI_PROVIDER_TABS = ["configuracao", "modelos", "consumo"] as const
-export type AiProviderTab = (typeof AI_PROVIDER_TABS)[number]
-
-/** Abas mostradas em cada provedor. [`configuracao`, `modelos`] ou com `consumo`. */
-export const AI_PROVIDER_TAB_IDS: Record<AiProviderId, readonly AiProviderTab[]> = {
-    opencode: ["configuracao", "modelos", "consumo"],
-    "opencode-go": ["configuracao", "modelos", "consumo"],
-    gemini: ["configuracao", "modelos"],
-    anthropic: ["configuracao", "modelos"],
-    openai: ["configuracao", "modelos"],
-    deepseek: ["configuracao", "modelos"],
-    jev: ["configuracao", "modelos", "consumo"],
-}
-
+export const AI_TABS = ["gerador-imagens", "entender-com-ia", "importador-5etools", "agente-opex", "agente-maddox"] as const
+export type AiTab = (typeof AI_TABS)[number]
 /** Agentes (features) do app que usam IA — uma configuração salva por feature em `ai_feature_settings`. */
 export const IMAGE_GENERATOR_FEATURE = "image-generator"
 export const ENTITY_UNDERSTANDING_FEATURE = "entity-understanding"

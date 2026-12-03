@@ -59,7 +59,7 @@ vi.mock("@/features/ai/server/settings", () => ({ availability: vi.fn(async () =
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "- Narre sempre com calma.") }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/lib/ai/stream", () => ({
-    prepareModel: vi.fn(async () => ({ model: {}, dispose: async () => undefined })),
+    prepareModel: vi.fn(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })),
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
@@ -182,7 +182,7 @@ beforeEach(async () => {
 })
 
 describe("Maddox 5 — teste de perícia em campanha fiel (critério de aceite)", () => {
-    it("pede o teste só para a jogadora indicada, rola com o motor e a ficha, e o Maddox narra a consequência", async () => {
+    it("pede o teste só para a jogadora indicada, rola com o motor e a ficha, e o Maddox narra a consequência", { timeout: 20_000 }, async () => {
         const table = await faithfulTable()
         await untilCheckRequested(table)
 

@@ -3,6 +3,7 @@
 @import "@xyflow/react/dist/style.css";
 @import "react-day-picker/style.css";
 @source "../../node_modules/@engramind/client/dist";
+@source "../../node_modules/@nandobfer/integracoes/dist";
 
 :root {
   --chart-1: #8000ff;

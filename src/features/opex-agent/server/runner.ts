@@ -1,9 +1,9 @@
 import { isLoopFinished, streamText, type ModelMessage } from "ai"
+import { createStepCostMeter, type StepCostMeter } from "@/lib/ai/step-cost"
 import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions, type PreparedModel } from "@/lib/ai/stream"
-import { stepCostUsd } from "@/lib/ai/step-cost"
 import { loggerFor } from "@/lib/logger"
 import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
 import { appDocsInstructions } from "../app-docs"
@@ -241,7 +241,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
     let errorMessage: string | null = null
     let aborted = false
     let usage: OpexUsageDto | null = null
-    let costUsd: number | null = null
+    let meter: StepCostMeter | null = null
     let responseMessages: unknown[] | null = null
     const toolNames: string[] = []
 
@@ -261,6 +261,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
             },
         })
         prepared = await prepareModel({ provider: main.provider!, model: main.model!, variant: main.variant, sessionKey: `opex:${sessionId}` })
+        meter = createStepCostMeter(prepared)
         const result = streamText({
             model: prepared.model,
             instructions: instructionsFor(settings, scope, await memoryBlock("opex", roleOf(scope)), { docs: tools.some((tool) => tool.group === "docs") }),
@@ -323,8 +324,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
                     aborted = true
                     break
                 case "finish-step": {
-                    const cost = stepCostUsd(part.providerMetadata)
-                    if (cost !== null) costUsd = (costUsd ?? 0) + cost
+                    meter?.add(part.providerMetadata)
                     break
                 }
                 case "finish":
@@ -344,7 +344,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
         await prepared?.dispose().catch(() => undefined)
     }
 
-    await finishTurn(args, { startedAt, errorMessage, aborted, usage, costUsd, responseMessages, toolNames })
+    await finishTurn(args, { startedAt, errorMessage, aborted, usage, cost: meter?.consumption() ?? null, responseMessages, toolNames })
 }
 
 interface TurnOutcome {
@@ -352,8 +352,8 @@ interface TurnOutcome {
     errorMessage: string | null
     aborted: boolean
     usage: OpexUsageDto | null
-    /** Custo em USD informado pelo provedor (OpenCode Go), somado entre os passos. */
-    costUsd: number | null
+    /** Custo em USD e cobrança informados pelo provedor (OpenCode Go), somados entre os passos, e a chave que respondeu. */
+    cost: ReturnType<StepCostMeter["consumption"]> | null
     responseMessages: unknown[] | null
     toolNames: string[]
 }
@@ -408,7 +408,9 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
             subject: sessionId,
             model: settings.main.model,
             ...outcome.usage,
-            costUsd: outcome.costUsd,
+            costUsd: outcome.cost?.costUsd ?? null,
+            billing: outcome.cost?.billing ?? null,
+            apiKeyId: outcome.cost?.apiKeyId ?? null,
         })
     }
     if (status !== "interrupted" || text) {

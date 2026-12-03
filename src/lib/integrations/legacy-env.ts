@@ -48,6 +48,17 @@ export function readLegacyEnvVar(name: string, env: Env = process.env): string |
     return value(env, name) ?? DERIVED[name]?.(env)
 }
 
+/**
+ * Ambiente visto pela central de integrações (`env` do `createIntegrationsServer`): as variáveis do processo e, sem
+ * elas, as derivadas do formato antigo do Pusher. Lido a cada acesso (o `.env` pode mudar nos testes).
+ */
+export function legacyEnv(env: Env = process.env): Env {
+    return new Proxy({} as Env, {
+        get: (_target, name) => (typeof name === "string" ? readLegacyEnvVar(name, env) : undefined),
+        has: (_target, name) => typeof name === "string" && readLegacyEnvVar(name, env) !== undefined,
+    })
+}
+
 /** Primeira variável preenchida, em ordem de preferência. */
 export function readLegacyEnv(names: readonly string[] | undefined, env: Env = process.env): string | undefined {
     for (const name of names ?? []) {

@@ -1,0 +1,31 @@
+import { aiAgentsTester, type AiAgentCheck } from "@nandobfer/integracoes/ia/agents/server"
+import type { TesterContext } from "@nandobfer/integracoes/server"
+
+/**
+ * Teste do hub "Agentes" (`/integracoes/ia`, DND-79): a disponibilidade de cada agente do dndicas que usa IA (provedor e
+ * modelo escolhidos, provedor configurado e conectado), mais o Redator de termos do módulo Termos.
+ */
+async function agentChecks(): Promise<readonly AiAgentCheck[]> {
+    const [settings, maddox, opex, termos] = await Promise.all([import("./settings"), import("@/features/maddox/server/settings"), import("@/features/opex-agent/server/settings"), import("@nandobfer/integracoes/termos/server")])
+    const [image, understanding, entityImport, maddoxSettings, opexSettings] = await Promise.all([
+        settings.loadImageGeneratorSettings(),
+        settings.loadEntityUnderstandingSettings(),
+        settings.loadEntityImportSettings(),
+        maddox.loadMaddoxSettings(),
+        opex.loadOpexSettings(),
+    ])
+    const own: AiAgentCheck[] = [
+        { label: "Gerador de imagens", enabled: image.settings.enabled, availability: await settings.availabilityOfImageGenerator(image.settings) },
+        { label: "Entender com IA", enabled: understanding.settings.enabled, availability: await settings.availabilityOfEntityUnderstanding(understanding.settings) },
+        { label: "Importador 5etools", enabled: entityImport.settings.enabled, availability: await settings.availabilityOfEntityImport(entityImport.settings) },
+        { label: "Agente Opex", enabled: opexSettings.settings.enabled, availability: await opex.opexAvailability(opexSettings.settings) },
+        { label: "Agente Maddox", enabled: maddoxSettings.settings.enabled, availability: await maddox.maddoxAvailability(maddoxSettings.settings) },
+    ]
+    return [...own, ...(await termos.termosAiAgentChecks()())]
+}
+
+const tester = aiAgentsTester(agentChecks)
+
+export function testAgentsHub(context: TesterContext) {
+    return tester(context)
+}

@@ -1,5 +1,5 @@
 import { opexConnection, opexAdminSession } from "./config"
-import type { IntegrationTester } from "@/features/integrations/testers/types"
+import type { IntegrationTester } from "@nandobfer/integracoes/server"
 
 export const testOpex: IntegrationTester = async ({ emit }) => {
     emit("step", "Validando a sessão do cliente no Opex")

@@ -62,7 +62,7 @@ export function OpexInterviewPage({ campaignId, memberId }: { campaignId: string
     const done = interview?.status === "done"
 
     return (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex h-[calc(100dvh_-_6rem_-_var(--view-as-banner-height,0px))] min-h-[480px] flex-col gap-3 lg:h-[calc(100dvh_-_7rem_-_var(--view-as-banner-height,0px))] lg:min-h-[640px]" data-testid="opex-interview-page">
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex h-[calc(100dvh_-_6rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))] min-h-[480px] flex-col gap-3 lg:h-[calc(100dvh_-_7rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))] lg:min-h-[640px]" data-testid="opex-interview-page">
             <CampaignChatHeader
                 campaignId={campaignId}
                 color={color}

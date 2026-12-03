@@ -17,12 +17,11 @@ const getCatalogEntity = vi.fn(async () => ({ name: "Adaga", description: "Arma 
 vi.mock("ai", () => ({ generateText, stepCountIs: (count: number) => ({ count }), dynamicTool: (def: Record<string, unknown>) => def }))
 vi.mock("@/lib/ai/stream", () => ({
     generateAiText,
-    prepareModel: vi.fn(async () => ({ model: "modelo", providerOptions: {}, reasoning: null, dispose: async () => undefined })),
+    prepareModel: vi.fn(async () => ({ model: "modelo", providerOptions: {}, reasoning: null, takeStepCost: () => null, dispose: async () => undefined })),
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
-vi.mock("@/lib/ai/step-cost", () => ({ stepCostUsd: () => null }))
 vi.mock("@/features/maddox/server/narrator", () => ({
     loadNarrator: vi.fn(async () => ({ settings: (await import("@/features/maddox/schemas")).DEFAULT_MADDOX_SETTINGS, model: { provider: narrator.provider, model: "m", agent: null, variant: null, temperature: null, maxOutputTokens: null } })),
 }))

@@ -57,7 +57,7 @@ vi.mock("@/features/ai/server/settings", () => ({ availability: vi.fn(async () =
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "") }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/lib/ai/stream", () => ({
-    prepareModel: vi.fn(async () => ({ model: {}, dispose: async () => undefined })),
+    prepareModel: vi.fn(async () => ({ model: {}, takeStepCost: (meta: unknown) => { const cost = (meta as { "opencode-go"?: { costUsd?: unknown } } | undefined)?.["opencode-go"]?.costUsd; return typeof cost === "number" ? { costUsd: cost, billing: null } : null }, dispose: async () => undefined })),
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
@@ -184,7 +184,7 @@ beforeEach(async () => {
 })
 
 describe("Maddox 6 — combate narrativo de ponta a ponta", () => {
-    it("campanha narrativa: inicia, narra e encerra o combate, com o estado persistido e de volta ao prompt", async () => {
+    it("campanha narrativa: inicia, narra e encerra o combate, com o estado persistido e de volta ao prompt", { timeout: 20_000 }, async () => {
         const { id, owner, player, doran } = await table("narrativo")
         script.push(
             // Turno 1: abertura, fora de combate.

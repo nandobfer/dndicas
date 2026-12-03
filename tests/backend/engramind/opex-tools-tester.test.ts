@@ -25,7 +25,7 @@ beforeEach(async () => {
 
 const ctx = { sessionId: "s1", actorId: "admin-1", scope: {} as never }
 const run = (name: string, input: unknown) => findOpexTool(name)!.execute(input as never, ctx)
-const tester = () => testEngramind({ emit: vi.fn(), signal: new AbortController().signal })
+const tester = () => testEngramind({ emit: vi.fn(), signal: new AbortController().signal } as never)
 
 describe("ferramentas de memória do Agente Opex", () => {
     it("são só de administradores e usam o token do agente dndicas/opex", async () => {

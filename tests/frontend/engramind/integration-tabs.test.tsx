@@ -3,7 +3,7 @@ import React from "react"
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { getIntegrationDef } from "@/lib/integrations/catalog"
-import type { IntegrationDetailDto } from "@/features/integrations/types"
+import type { IntegrationDefinition, IntegrationDetailDto } from "@nandobfer/integracoes"
 import type { CampaignSyncDto, EngramindConnectionDto, MigrationItemDto } from "@/features/engramind/types"
 
 const hooks = vi.hoisted(() => ({
@@ -24,16 +24,15 @@ vi.mock("@/features/engramind/hooks/useEngramind", () => ({
 const { ConnectionTab } = await import("@/features/engramind/components/integration/ConnectionTab")
 const { SyncTab } = await import("@/features/engramind/components/integration/SyncTab")
 const { ReviewItem } = await import("@/features/engramind/components/integration/migration/ReviewItem")
-const { draftFrom } = await import("@/features/integrations/components/detail/draft")
+const { draftFrom } = await import("@nandobfer/integracoes/react")
 
-const def = getIntegrationDef("engramind")
+const def = getIntegrationDef("engramind") as unknown as IntegrationDefinition
 const secret = (configured: boolean) => ({ configured, source: configured ? ("db" as const) : ("none" as const), unreadable: false })
 const detail: IntegrationDetailDto = {
     id: "engramind",
     name: "Engramind",
     description: "",
-    environment: "externo",
-    debugMode: false,
+    definition: def,
     publicValues: { baseUrl: "https://engramind.test", publicAppUrl: "" },
     secrets: { appToken: secret(true) },
     encryptionKeyConfigured: true,
@@ -66,7 +65,7 @@ beforeEach(() => {
 
 describe("aba Conexão", () => {
     it("só o token do app é campo privado editável; tokens dos agentes e segredo do webhook nunca aparecem", () => {
-        render(<ConnectionTab def={def} data={detail} draft={draftFrom(detail)} setDraft={vi.fn()} dirty={false} pending={false} onUndo={vi.fn()} />)
+        render(<ConnectionTab def={def} data={detail} draft={draftFrom(detail)} setDraft={vi.fn()} dirty={false} pending={false} onUndo={vi.fn()} readOnly={false} canReveal />)
         expect(screen.getByText("Token do app")).toBeInTheDocument()
         expect(screen.queryByText(/Token do agente/)).toBeNull()
         expect(screen.queryByText("Segredo do webhook")).toBeNull()
@@ -75,13 +74,19 @@ describe("aba Conexão", () => {
     })
 
     it("mostra os passos da configuração automática, o aviso de indisponibilidade e repete com o botão", () => {
-        render(<ConnectionTab def={def} data={detail} draft={draftFrom(detail)} setDraft={vi.fn()} dirty={false} pending={false} onUndo={vi.fn()} />)
+        render(<ConnectionTab def={def} data={detail} draft={draftFrom(detail)} setDraft={vi.fn()} dirty={false} pending={false} onUndo={vi.fn()} readOnly={false} canReveal />)
         expect(screen.getByText("Sem URL pública")).toBeInTheDocument()
         expect(screen.getByLabelText("Com aviso")).toBeInTheDocument()
         expect(screen.getByLabelText("Pendente")).toBeInTheDocument()
         expect(screen.getByRole("status")).toHaveTextContent("Engramind indisponível")
         fireEvent.click(screen.getByRole("button", { name: /Repetir configuração automática/ }))
         expect(hooks.bootstrap.mutate).toHaveBeenCalled()
+    })
+
+    it("somente leitura: sem salvar e sem repetir a configuração automática (os passos continuam visíveis)", () => {
+        render(<ConnectionTab def={def} data={detail} draft={draftFrom(detail)} setDraft={vi.fn()} dirty={false} pending={false} onUndo={vi.fn()} readOnly canReveal={false} />)
+        expect(screen.getByText("Sem URL pública")).toBeInTheDocument()
+        expect(screen.queryByRole("button", { name: /Repetir configuração automática/ })).toBeNull()
     })
 })
 

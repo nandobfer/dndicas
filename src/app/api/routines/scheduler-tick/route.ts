@@ -9,7 +9,7 @@
  */
 
 import { NextResponse, type NextRequest } from "next/server"
-import { registerBuiltInJobs, runSchedulerTick } from "@/features/integrations/scheduler/cron-scheduler"
+import { registerBuiltInJobs, runSchedulerTick } from "@/lib/integrations/scheduler"
 import { verifySchedulerTickToken } from "@/features/routines/utils/cron-auth"
 import { logger } from "@/lib/logger"
 

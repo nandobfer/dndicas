@@ -49,7 +49,7 @@ vi.mock("@/lib/ai/stream", () => ({
         }
         return { text: consolidations.shift() ?? JSON.stringify({ name: "Brunna Pedraforte", profile: { identidade: "Clériga anã" }, sheet: null }), usage: null, durationMs: 1 }
     }),
-    prepareModel: vi.fn(async () => ({ model: {}, dispose: async () => undefined })),
+    prepareModel: vi.fn(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })),
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))

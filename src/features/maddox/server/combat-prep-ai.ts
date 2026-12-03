@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { createStepCostMeter } from "@/lib/ai/step-cost"
 import type { MaddoxRigorLevel } from "../constants"
 import {
     MADDOX_CATALOG_TOOL_NAMES,
@@ -135,12 +136,11 @@ export async function catalogGeneration(input: CatalogGeneration): Promise<strin
             closeCatalogRun(runId)
         }
     }
-    const [{ generateText, stepCountIs }, { prepareModel, samplingOptions, describeAiError }, { buildCatalogAiTools }, { recordAiConsumption }, { stepCostUsd }] = await Promise.all([
+    const [{ generateText, stepCountIs }, { prepareModel, samplingOptions, describeAiError }, { buildCatalogAiTools }, { recordAiConsumption }] = await Promise.all([
         import("ai"),
         import("@/lib/ai/stream"),
         import("./catalog-tools"),
         import("@/lib/ai/consumption"),
-        import("@/lib/ai/step-cost"),
     ])
     const prepared = await prepareModel({ provider: model.provider, model: model.model, variant: model.variant, sessionKey: input.sessionKey ?? `maddox:${String(input.campaign._id)}:combat-prep` })
     try {
@@ -161,10 +161,9 @@ export async function catalogGeneration(input: CatalogGeneration): Promise<strin
             ...(prepared.reasoning ? { reasoning: prepared.reasoning } : {}),
             ...samplingOptions({ provider: model.provider, variant: model.variant, temperature: model.temperature, maxOutputTokens: model.maxOutputTokens }),
         })
-        let costUsd: number | null = null
+        const meter = createStepCostMeter(prepared)
         for (const step of result.steps) {
-            const cost = stepCostUsd(step.providerMetadata)
-            if (cost !== null) costUsd = (costUsd ?? 0) + cost
+            meter.add(step.providerMetadata)
         }
         const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null)
         await recordAiConsumption({
@@ -176,7 +175,7 @@ export async function catalogGeneration(input: CatalogGeneration): Promise<strin
             inputTokens: num(result.totalUsage.inputTokens),
             outputTokens: num(result.totalUsage.outputTokens),
             totalTokens: num(result.totalUsage.totalTokens),
-            costUsd,
+            ...meter.consumption(),
         })
         const last = [...result.steps].reverse().find((step) => step.text.trim())
         return last?.text ?? result.text

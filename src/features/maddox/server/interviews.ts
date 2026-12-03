@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto"
+import { createStepCostMeter } from "@/lib/ai/step-cost"
 import { Types } from "mongoose"
 import type { ModelMessage } from "ai"
 import { AcaoAuditoria, dbConnect, recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
-import { stepCostUsd } from "@/lib/ai/step-cost"
 import { User } from "@/features/users/models/user"
 import {
     MADDOX_CAMPAIGN_AUDIT_ENTITY,
@@ -377,12 +377,11 @@ async function* streamWithInterviewTools(
         })
         let written = ""
         let stepHasText = false
-        let costUsd: number | null = null
+        const meter = createStepCostMeter(prepared)
         for await (const part of result.fullStream) {
             if (part.type === "start-step") stepHasText = false
             else if (part.type === "finish-step") {
-                const cost = stepCostUsd(part.providerMetadata)
-                if (cost !== null) costUsd = (costUsd ?? 0) + cost
+                meter.add(part.providerMetadata)
             }
             else if (part.type === "text-delta" && part.text) {
                 if (!stepHasText && written && !written.endsWith("\n")) {
@@ -408,7 +407,7 @@ async function* streamWithInterviewTools(
                         inputTokens: num(usage?.inputTokens),
                         outputTokens: num(usage?.outputTokens),
                         totalTokens: num(usage?.totalTokens),
-                        costUsd,
+                        ...meter.consumption(),
                     }).catch((error: unknown) => log.warn({ err: error instanceof Error ? error.message : String(error) }, "[maddox] não foi possível registrar o consumo da entrevista"))
                 }
             }

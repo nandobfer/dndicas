@@ -1,4 +1,5 @@
 "use client";
+import { toast } from "sonner";
 
 import * as React from 'react';
 import { useUsers, useInfiniteUsers, useCreateUser, useUpdateUser, useDeleteUser } from './useUsers';
@@ -97,7 +98,11 @@ export function useUsersPage() {
                 data: formData as UpdateUserInput
             });
         } else {
-            await createMutation.mutateAsync(formData as CreateUserInput);
+            const created = await createMutation.mutateAsync(formData as CreateUserInput);
+            // DND-79: a conta nasce sem senha e recebe o convite por e-mail; sem envio, a tela diz o motivo.
+            const convite = (created as { convite?: { enviado: boolean; motivo: string | null } }).convite;
+            if (convite?.enviado) toast.success(`Convite enviado para ${created.email}`);
+            else if (convite) toast.warning(`Usuário criado, mas o convite não foi enviado: ${convite.motivo ?? "motivo desconhecido"}. Use "Reenviar convite".`);
         }
         setIsFormOpen(false);
         setSelectedUser(null);

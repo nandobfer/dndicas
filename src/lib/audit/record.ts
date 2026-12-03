@@ -15,6 +15,18 @@ export type AcaoAuditoriaTipo =
     | "IMPORTAR"
     | "OPT_OUT"
     | "EXECUTAR"
+    // Central de integrações e módulos da biblioteca `@nandobfer/integracoes` (DND-79).
+    | "REVELAR_SEGREDO"
+    | "SOLICITAR_REDEFINICAO_SENHA"
+    | "REDEFINIR_SENHA"
+    | "ENVIAR_CONVITE"
+    | "ACEITAR_CONVITE"
+    | "ENVIAR_CONFIRMACAO_CADASTRO"
+    | "PUBLICAR"
+    | "ACEITAR"
+    | "DESCARTAR"
+    | "RESTAURAR"
+    | "DESFAZER_IA"
 
 export interface RecordAuditInput {
     userId: string
@@ -62,4 +74,15 @@ export const AcaoAuditoria = {
     IMPORTAR: "IMPORTAR",
     OPT_OUT: "OPT_OUT",
     EXECUTAR: "EXECUTAR",
+    REVELAR_SEGREDO: "REVELAR_SEGREDO",
+    SOLICITAR_REDEFINICAO_SENHA: "SOLICITAR_REDEFINICAO_SENHA",
+    REDEFINIR_SENHA: "REDEFINIR_SENHA",
+    ENVIAR_CONVITE: "ENVIAR_CONVITE",
+    ACEITAR_CONVITE: "ACEITAR_CONVITE",
+    ENVIAR_CONFIRMACAO_CADASTRO: "ENVIAR_CONFIRMACAO_CADASTRO",
+    PUBLICAR: "PUBLICAR",
+    ACEITAR: "ACEITAR",
+    DESCARTAR: "DESCARTAR",
+    RESTAURAR: "RESTAURAR",
+    DESFAZER_IA: "DESFAZER_IA",
 } as const satisfies Record<string, AcaoAuditoriaTipo>

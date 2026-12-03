@@ -32,6 +32,11 @@ export interface IUser extends Document {
     /** User role for authorization */
     roles: string[]
     accessVersion: number
+    /** Versão das sessões (DND-79): incrementar encerra os JWTs emitidos antes (ex.: troca de senha). */
+    sessionVersion: number
+    /** Versão dos termos de uso aceita e quando (DND-79, módulo Termos). */
+    termsAcceptedVersion?: number | null
+    termsAcceptedAt?: Date | null
     /** User status (active/inactive for soft delete) */
     status: UserStatus
     /** SHA-256 hash of the permanent MCP token */
@@ -111,6 +116,9 @@ const UserSchema = new Schema<IUser>(
         },
         roles: { type: [String], default: [], index: true },
         accessVersion: { type: Number, default: 0 },
+        sessionVersion: { type: Number, default: 0 },
+        termsAcceptedVersion: { type: Number, default: null },
+        termsAcceptedAt: { type: Date, default: null },
         status: {
             type: String,
             enum: {

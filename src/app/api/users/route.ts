@@ -7,6 +7,7 @@ import { authorityTransaction, auditAccess, denied, roleRows } from "@/features/
 import { getDefaultRoleId } from "@/features/perfix/server/settings"
 import { catalog } from "@/features/perfix/catalog"
 import { DomainError } from "@/lib/api/route"
+import { inviteAccount } from "@/features/auth/server/account-invites"
 export const GET = protectedRoute(["users.view"], async request => {
     const filters = userFiltersSchema.parse(Object.fromEntries(request.nextUrl.searchParams))
     const query: Record<string, unknown> = { deleted: { $ne: true } }
@@ -21,7 +22,7 @@ export const GET = protectedRoute(["users.view"], async request => {
 })
 export const POST = protectedRoute(["users.create"], async (request, _params, access) => {
     const data = createUserSchema.parse(await request.json())
-    return authorityTransaction(access, ["users.create"], async (current, session) => {
+    const created = await authorityTransaction(access, ["users.create"], async (current, session) => {
         const roleIds = data.roleIds ?? [await getDefaultRoleId(session)]
         const rows = await roleRows(session)
         const assignment = evaluateRoleAssignment({ catalog, callerCargos: current.roles, requested: roleIds, current: [], loaded: rows })
@@ -32,4 +33,7 @@ export const POST = protectedRoute(["users.create"], async (request, _params, ac
         await auditAccess(current, "user.create", String(user!._id), null, profile, session)
         return serializeUser(user!, rows)
     })
+    // DND-79: a conta nasce sem senha; o convite por e-mail (módulo Autenticação) leva à definição da senha. A falha de
+    // envio não desfaz a conta: a tela mostra o motivo e oferece "Reenviar convite".
+    return { ...created, convite: await inviteAccount(created.id, { userId: access.realUserId, name: access.name }) }
 })

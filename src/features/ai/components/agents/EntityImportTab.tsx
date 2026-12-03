@@ -46,7 +46,7 @@ export function EntityImportTab({ onDirtyChange }: { onDirtyChange: (dirty: bool
 
     const changeProvider = (next: AiProviderId) => {
         if (next === provider || !isAiTextProviderId(next)) return
-        form.setValue("provider", next, { shouldDirty: true, shouldValidate: true })
+        form.setValue("provider", next as EntityImportSettings["provider"], { shouldDirty: true, shouldValidate: true })
         form.setValue("model", null, { shouldDirty: true, shouldValidate: true })
         form.setValue("variant", null, { shouldDirty: true })
         form.setValue("agent", null, { shouldDirty: true })

@@ -71,6 +71,21 @@ describe("ferramentas do Agente Opex por papel", () => {
             expect(toolPermittedFor(findOpexTool("get_integration")!, pusherEditor, { id: "pusher" })).toBe(false)
         })
 
+        it("as chaves das ferramentas são as da central (DND-79): integrations.ai.* nos hubs e provedores novos, as próprias nos provedores antigos", () => {
+            const aiAdmin = scopeWith(["admin.access", "integrations.access", "integrations.ai.view", "integrations.ai.edit", "integrations.ai.test"])
+            for (const tool of ["get_integration", "update_integration", "test_integration"]) {
+                expect(toolPermittedFor(findOpexTool(tool)!, aiAdmin, { id: "ai_command_code" }), tool).toBe(true)
+                expect(toolPermittedFor(findOpexTool(tool)!, aiAdmin, { id: "ai_providers" }), tool).toBe(true)
+                // Concessão da área de IA não abre os provedores antigos (chaves próprias) nem outras integrações.
+                expect(toolPermittedFor(findOpexTool(tool)!, aiAdmin, { id: "ai_gemini" }), tool).toBe(false)
+                expect(toolPermittedFor(findOpexTool(tool)!, aiAdmin, { id: "smtp" }), tool).toBe(false)
+            }
+            const geminiEditor = scopeWith(["admin.access", "integrations.access", "integrations.ai_gemini.view", "integrations.ai_gemini.edit"])
+            expect(toolPermittedFor(findOpexTool("update_integration")!, geminiEditor, { id: "ai_gemini" })).toBe(true)
+            expect(toolPermittedFor(findOpexTool("update_integration")!, geminiEditor, { id: "ai_openai" })).toBe(false)
+            expect(toolPermittedFor(findOpexTool("update_integration")!, geminiEditor, { id: "ai" })).toBe(false)
+        })
+
         it("o coringa libera tudo; visitantes não recebem nada administrativo", () => {
             const root = scopeWith(["*"])
             expect(enabledOpexTools([], "admin", root).map((tool) => tool.name)).toEqual(enabledOpexTools([], "admin").map((tool) => tool.name))

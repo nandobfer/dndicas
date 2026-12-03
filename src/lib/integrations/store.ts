@@ -1,67 +1,22 @@
-import { dbConnect } from "@/lib/db"
-import { Integration } from "@/lib/db/models/Integration"
-import type { EncryptedSecret } from "@/lib/crypto/secretBox"
-import type { IntegrationEnvironment, PublicFieldValue } from "./catalog"
+import type { StoredIntegration } from "@nandobfer/integracoes/server"
 
 /**
- * Acesso ao Mongo das configurações de integração, isolado do resolvedor para que os testes
- * possam substituí-lo (o setup do Vitest faz mock deste módulo e todos os consumidores caem
- * no fallback do `.env`, sem tentar conectar ao banco).
+ * Leitura crua das configurações gravadas (`integration_configs`) — SOMENTE servidor. Fachada sobre a central
+ * `@nandobfer/integracoes` (DND-79), que guarda o cache de 30 s por processo; a primeira chamada liga a central.
  */
 
-export interface StoredIntegration {
-    integrationId: string
-    environment: IntegrationEnvironment
-    debugMode: boolean
-    swaggerUrl?: string | null
-    publicValues: Record<string, PublicFieldValue>
-    secretValues: Record<string, EncryptedSecret | null>
-    updatedAt?: Date
-    updatedBy?: string
+export { INTEGRATION_CACHE_TTL_MS, invalidateStoredIntegrations, type StoredApiKey, type StoredIntegration } from "@nandobfer/integracoes/server"
+
+async function lib() {
+    await import("./runtime")
+    return import("@nandobfer/integracoes/server")
 }
 
-/**
- * Tempo máximo que uma instância pode usar uma configuração velha. Quem salva invalida o
- * cache da própria instância na hora; as demais instâncias convergem dentro deste prazo.
- */
-export const INTEGRATION_CACHE_TTL_MS = 30_000
-
-let cache: { at: number; docs: Map<string, StoredIntegration> } | null = null
-let inflight: Promise<Map<string, StoredIntegration>> | null = null
-let generation = 0
-
-async function fetchAll(): Promise<Map<string, StoredIntegration>> {
-    await dbConnect()
-    const docs = (await Integration.find({}).lean()) as unknown as StoredIntegration[]
-    return new Map(docs.map((doc) => [doc.integrationId, doc]))
-}
-
+/** Todas as configurações gravadas, por id (com o cache da central). */
 export async function loadStoredIntegrations(): Promise<Map<string, StoredIntegration>> {
-    // Durante o `next build` não há banco: o layout raiz e afins usam o `.env`.
-    if (process.env.NEXT_PHASE === "phase-production-build") return new Map()
-    if (cache && Date.now() - cache.at < INTEGRATION_CACHE_TTL_MS) return cache.docs
-    if (!inflight) {
-        const startedAt = generation
-        inflight = fetchAll()
-            .then((docs) => {
-                // Uma gravação no meio da leitura invalida o resultado: não vira cache velho por 30 s.
-                if (startedAt === generation) cache = { at: Date.now(), docs }
-                return docs
-            })
-            .finally(() => {
-                inflight = null
-            })
-    }
-    return inflight
+    return (await lib()).loadStoredIntegrations()
 }
 
 export async function loadStoredIntegration(id: string): Promise<StoredIntegration | null> {
-    const docs = await loadStoredIntegrations()
-    return docs.get(id) ?? null
-}
-
-export function invalidateStoredIntegrations(): void {
-    cache = null
-    generation++
-    inflight = null
+    return (await lib()).loadStoredIntegration(id)
 }

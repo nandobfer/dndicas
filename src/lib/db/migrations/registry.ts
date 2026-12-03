@@ -8,7 +8,10 @@ import { migratePerfix } from "./migrate-perfix"
 import { grantMaddoxPlay } from "./grant-maddox-play"
 import { grantMaddoxOpex } from "./grant-maddox-opex"
 import { grantMemories } from "./grant-memories"
+import { migrateGoogleAuthToAuth } from "./google-auth-to-auth"
 import { seedIntegrationsFromEnv } from "./seed-integrations-from-env"
+import { migrateAiApiKeysToKeyRing } from "./ai-api-key-to-key-ring"
+import { migratePerfixIntegrationPermissions } from "./perfix-integration-permissions"
 import { repairIntegrationIndexes } from "./repair-integration-indexes"
 import { ensureAiUsageIndexes } from "./ensure-ai-usage-indexes"
 import { ensureAiConsumptionIndexes } from "./ensure-ai-consumption-indexes"
@@ -25,7 +28,11 @@ registerMigrations(
     { name: "grant-maddox-play", run: () => grantMaddoxPlay() },
     { name: "grant-maddox-opex", run: () => grantMaddoxOpex() },
     { name: "grant-memories", run: () => grantMemories() },
+    // DND-79: pontes para a biblioteca `@nandobfer/integracoes` (antes do seed, para o banco vencer o `.env`).
+    { name: "google-auth-to-auth", run: async () => void (await migrateGoogleAuthToAuth()) },
     { name: "seed-integrations-from-env", run: () => seedIntegrationsFromEnv() },
+    { name: "ai-api-key-to-key-ring", run: async () => void (await migrateAiApiKeysToKeyRing()) },
+    { name: "perfix-integration-permissions", run: async () => void (await migratePerfixIntegrationPermissions()) },
     { name: "repair-integration-indexes", run: () => repairIntegrationIndexes() },
     { name: "ensure-ai-usage-indexes", run: () => ensureAiUsageIndexes() },
     { name: "ensure-ai-consumption-indexes", run: () => ensureAiConsumptionIndexes() },

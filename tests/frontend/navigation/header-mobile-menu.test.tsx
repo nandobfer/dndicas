@@ -64,7 +64,11 @@ describe("HeaderMobileMenu", () => {
         fireEvent.click(screen.getByRole("button", { name: "Abrir menu" }))
         // O Radix só passa a ouvir o toque fora no ciclo seguinte à abertura.
         await new Promise((done) => setTimeout(done, 0))
-        fireEvent.pointerDown(screen.getByTestId("header-mobile-menu-backdrop"))
+        // Um toque é pointerdown + click: desde o radix-ui 1.8 (DND-79), o diálogo modal só fecha no click que segue o
+        // pointerdown de fora (o pointerdown sozinho não basta).
+        const backdrop = screen.getByTestId("header-mobile-menu-backdrop")
+        fireEvent.pointerDown(backdrop)
+        fireEvent.click(backdrop)
         await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
     })
 

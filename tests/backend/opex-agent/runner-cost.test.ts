@@ -73,10 +73,17 @@ import { sendMessage } from "@/features/opex-agent/server/runner"
 
 const scope = { kind: "user" as const, actor: { id: "admin-1", name: "Admin", role: "admin" as const } }
 
+
+/** Custo do passo como o `takeStepCost` do modelo preparado pela biblioteca (DND-79): custo e cobrança do OpenCode Go. */
+const stepCost = (meta: unknown) => {
+    const go = (meta as { "opencode-go"?: { costUsd?: unknown; allowance?: number } } | undefined)?.["opencode-go"]
+    return typeof go?.costUsd === "number" ? { costUsd: go.costUsd, billing: { source: "go", allowanceUsd: go.allowance ?? null, listCostUsd: null } } : null
+}
+
 describe("Agente Opex — custo do OpenCode Go no consumo", () => {
     beforeEach(() => {
         vi.clearAllMocks()
-        mocks.prepareModel.mockResolvedValue({ model: {}, dispose: async () => undefined })
+        mocks.prepareModel.mockResolvedValue({ model: {}, apiKeyId: "key_go", takeStepCost: stepCost, dispose: async () => undefined })
         mocks.findOneAndUpdate.mockResolvedValue({ nextSeq: 1, status: "idle", lastError: null })
         mocks.messageCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ ...doc, toObject: () => doc }))
         mocks.streamText.mockReturnValue({
@@ -100,6 +107,8 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
         const record = (mocks.recordAiConsumption.mock.calls[0] as unknown as [{ costUsd: number }])[0]
         expect(record).toMatchObject({ provider: "opencode-go", origin: "opex-agent", subject: sessionId, totalTokens: 15 })
         expect(record.costUsd).toBeCloseTo(0.005, 10)
+        // A chave do chaveiro que respondeu e a cobrança somada dos passos (filtro por chave e cota do Go na aba Consumo).
+        expect(record).toMatchObject({ apiKeyId: "key_go", billing: { source: "go", allowanceUsd: 0.004 } })
     })
 
     it("sem custo informado pelo provedor, o consumo fica sem custo (null, nunca 0)", async () => {

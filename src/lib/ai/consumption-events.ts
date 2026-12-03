@@ -1,7 +1,2 @@
-/**
- * Nomes de eventos do consumo de IA (módulo PURO, sem dependências de servidor) — usado tanto pelo
- * publicador (servidor) quanto pelos hooks de cliente, que não podem alcançar Mongoose/Pusher.
- */
-
-/** Evento em `private-app` quando uma linha de consumo do OpenCode é registrada. */
-export const AI_CONSUMPTION_UPDATED_EVENT = "ai-consumption-updated"
+/** Provedor/peça de IA do módulo `/ia` da biblioteca `@nandobfer/integracoes` (DND-79): chaveiro, debug e consumo da central. */
+export * from "@nandobfer/integracoes/modules/integrations/ia/ai/consumption-events"

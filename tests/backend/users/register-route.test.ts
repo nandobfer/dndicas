@@ -13,6 +13,17 @@ vi.mock("bcryptjs", () => ({ hash }))
 vi.mock("@/lib/logger", () => ({ logger: { error: loggerError, warn: vi.fn(), info: vi.fn() } }))
 vi.mock("@/features/users/models/user", () => ({ User: { findOne, create } }))
 vi.mock("@/features/perfix/server/settings", () => ({ signupRoleIds }))
+/** DND-79: termos (só com versão publicada) e confirmação de cadastro pelo módulo Autenticação. */
+const legal = vi.hoisted(() => ({ current: null as number | null }))
+const sendSignupConfirmation = vi.hoisted(() => vi.fn())
+vi.mock("@/features/legal/server/service", () => ({
+    signupLegalDecision: vi.fn(async (accepted: number | null | undefined) => {
+        if (!legal.current) return { ok: true, versao: null }
+        return accepted === legal.current ? { ok: true, versao: legal.current } : { ok: false, code: "LEGAL_ACCEPT_REQUIRED", message: "Para criar a conta, leia e aceite os termos de uso e a política de privacidade." }
+    }),
+}))
+vi.mock("@/lib/integrations/runtime", () => ({}))
+vi.mock("@nandobfer/integracoes/auth/server", () => ({ sendSignupConfirmation }))
 
 const { POST } = await import("@/app/api/auth/register/route")
 
@@ -43,6 +54,8 @@ describe("POST /api/auth/register", () => {
         hash.mockReset().mockResolvedValue("hash-bcrypt")
         signupRoleIds.mockReset().mockResolvedValue(["role-user"])
         loggerError.mockReset()
+        legal.current = null
+        sendSignupConfirmation.mockReset().mockResolvedValue({ sent: true })
     })
 
     it("cria a conta e devolve 201", async () => {
@@ -120,5 +133,37 @@ describe("POST /api/auth/register", () => {
         expect(response.status).toBe(500)
         await expect(response.json()).resolves.toEqual({ error: "Erro ao criar conta" })
         expect(JSON.stringify(loggerError.mock.calls)).not.toContain("conexão caiu")
+    })
+
+    it("sem versão dos termos publicada, o cadastro segue aberto sem aceite (D5)", async () => {
+        const response = await register()
+        expect(response.status).toBe(201)
+        expect(create.mock.calls[0]![0]).not.toHaveProperty("termsAcceptedVersion")
+    })
+
+    it("com versão publicada, recusa o cadastro sem o aceite dela e não toca no banco", async () => {
+        legal.current = 3
+        for (const body of [payload, { ...payload, acceptedTermsVersion: 2 }]) {
+            const response = await register(body)
+            expect(response.status).toBe(400)
+            await expect(response.json()).resolves.toMatchObject({ code: "LEGAL_ACCEPT_REQUIRED" })
+        }
+        expect(create).not.toHaveBeenCalled()
+    })
+
+    it("com o aceite da versão vigente, grava a versão e quando foi aceita", async () => {
+        legal.current = 3
+        const response = await register({ ...payload, acceptedTermsVersion: 3 })
+        expect(response.status).toBe(201)
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ termsAcceptedVersion: 3, termsAcceptedAt: expect.any(Date) }))
+    })
+
+    it("envia a confirmação de cadastro; a falha do envio não desfaz a conta", async () => {
+        await register()
+        expect(sendSignupConfirmation).toHaveBeenCalledWith({ accountId: "user-new", name: payload.username, email: payload.email })
+        sendSignupConfirmation.mockRejectedValue(new Error("SMTP fora"))
+        expect((await register()).status).toBe(201)
+        sendSignupConfirmation.mockResolvedValue({ sent: false, reason: "desligada" })
+        expect((await register()).status).toBe(201)
     })
 })

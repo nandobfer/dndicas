@@ -1,10 +1,10 @@
 import type { Types } from 'mongoose'
-import { CronJobState } from '@/lib/db/models/CronJobState'
-import { Integration } from '@/lib/db/models/Integration'
-import { IntegrationLog } from '@/lib/db/models/IntegrationLog'
-import { IntegrationStatus } from '@/lib/db/models/IntegrationStatus'
+import { nextRunAt, scheduleSignature, validateSchedule } from '@nandobfer/integracoes'
+import { AuthInvite, AuthPasswordReset } from '@nandobfer/integracoes/auth/server'
+import { ApiToken } from '@nandobfer/integracoes/mongoose'
+import { CronJobState, Integration, IntegrationLog, IntegrationStatus } from '@/lib/db/models/Integration'
 import type { CronJobConfig } from '@/lib/integrations/catalog'
-import { nextRunAt, scheduleSignature, validateSchedule } from '@/lib/integrations/schedule'
+import { LegalVersion } from '@/features/legal/server/legal-store'
 import { logger } from '@/lib/logger'
 
 /**
@@ -14,7 +14,8 @@ import { logger } from '@/lib/logger'
  *    criados pelo autoIndex do Mongoose — os models são compilados pelo `instrumentation.ts`
  *    antes da conexão, com `bufferCommands: false`. Sem o índice único, o agendador antigo
  *    inseria um estado de rotina novo a cada tick. Aqui os índices são criados explicitamente.
- * 2. Antes disso, remove os duplicados (o índice único não seria criado com eles), mantendo
+ * 2. DND-79: os modelos vêm da biblioteca `@nandobfer/integracoes` (mesmas coleções), mais os dos módulos novos.
+ * 3. Antes disso, remove os duplicados (o índice único não seria criado com eles), mantendo
  *    um documento por chave, e recalcula o `nextRunAt` das rotinas a partir da configuração.
  */
 
@@ -83,10 +84,16 @@ export async function repairIntegrationIndexes(now: Date = new Date()): Promise<
         ['integration_statuses', IntegrationStatus],
         ['integration_logs', IntegrationLog],
         ['integration_configs', Integration],
+        // DND-79: coleções dos módulos da biblioteca `@nandobfer/integracoes` (tokens da API interna, recuperação de
+        // senha, convites e termos).
+        ['api_tokens', ApiToken],
+        ['auth_password_resets', AuthPasswordReset],
+        ['auth_invites', AuthInvite],
+        ['legal_versions', LegalVersion],
     ] as const
     for (const [collection, model] of models) {
         try {
-            await model.createIndexes()
+            await (model as { createIndexes(): Promise<unknown> }).createIndexes()
         } catch (err) {
             logger.error({ err, collection }, '[migration] Falha ao criar os índices das integrações')
         }
