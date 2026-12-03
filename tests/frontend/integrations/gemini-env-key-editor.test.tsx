@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import type { IntegrationDefinition, IntegrationDetailDto } from "@nandobfer/integracoes"
 import { FULL_CAPABILITIES } from "@nandobfer/integracoes"
 
@@ -73,6 +73,25 @@ describe("editor do Gemini com a chave do .env em uso", () => {
         expect(screen.queryByText(/fica "Não configurado"/)).toBeNull()
         const notice = await screen.findByTestId("legacy-env-key-notice")
         expect(within(notice).getByText(/somente leitura/)).toBeInTheDocument()
+    })
+
+    it("a linha da chave do .env não oferece ações (renomear, remover, substituir o segredo, tirar de uso)", async () => {
+        renderGeminiEditor()
+        await screen.findByText(/Chave do \.env \(GOOGLE_API_KEY\)/)
+        await waitFor(() => expect(screen.queryByRole("button", { name: /Substituir o segredo de Chave do \.env/ })).toBeNull())
+        for (const name of [/Renomear Chave do \.env/, /Remover Chave do \.env/, /Tirar a chave Chave do \.env/, /Plano de cobrança de Chave do \.env/]) {
+            expect(screen.queryByRole("button", { name })).toBeNull()
+        }
+        // As chaves gravadas continuam com as ações normais.
+        expect(screen.getByRole("button", { name: "Adicionar chave" })).toBeInTheDocument()
+    })
+
+    it("uma chave gravada (sem a do .env) mantém as ações", async () => {
+        server.keys = [{ ...legacyEnvKeyRow("GOOGLE_API_KEY"), id: "key_1", name: "Principal" }]
+        server.status = { inUse: false, envName: "GOOGLE_API_KEY", canReplace: true }
+        renderGeminiEditor()
+        expect(await screen.findByRole("button", { name: "Substituir o segredo de Principal" })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: "Renomear Principal" })).toBeInTheDocument()
     })
 
     it("sem cofre, o aviso diz o pré-requisito e não manda cadastrar", async () => {

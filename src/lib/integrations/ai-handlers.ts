@@ -15,9 +15,15 @@ type Handler = (request: Request, context: Context) => Promise<Response>
 
 const base = integrations.nextHandlers("ai")
 const notFound = () => Response.json({ success: false, error: "Provedor de IA não encontrado", code: "AI_PROVIDER_NOT_FOUND" }, { status: 404 })
-const readOnlyKey = (envName: string | null) =>
+const readOnlyKey = ({ envName, canReplace }: { envName: string | null; canReplace: boolean }) =>
     Response.json(
-        { success: false, error: `A chave do .env (${envName ?? "variável de ambiente"}) é somente leitura: ela só muda no servidor. Cadastre uma chave para substituí-la.`, code: "AI_ENV_KEY_READ_ONLY" },
+        {
+            success: false,
+            error: `A chave do .env (${envName ?? "variável de ambiente"}) é somente leitura: ela só muda no servidor. ${
+                canReplace ? "Cadastre uma chave para substituí-la." : "Para cadastrar chaves no chaveiro, configure antes INTEGRATIONS_ENCRYPTION_KEY no servidor e reinicie o app."
+            }`,
+            code: "AI_ENV_KEY_READ_ONLY",
+        },
         { status: 409 },
     )
 
@@ -35,12 +41,15 @@ function withKeyRingOwner(handler: Handler, method: string): Handler {
         if (path.length > 3 && path[3] === LEGACY_ENV_KEY_ID) {
             const actor = await authorizeIntegrationRequest(request, method === "GET" ? "view" : "edit", owner)
             if (actor instanceof Response) return actor
-            return readOnlyKey(status.envName)
+            return readOnlyKey(status)
         }
         const response = await forward()
         if (method !== "GET" || path.length !== 3 || !response.ok) return response
         const body = (await response.json()) as { data?: unknown[] }
-        return Response.json({ ...body, data: [legacyEnvKeyRow(status.envName!), ...(body.data ?? [])] }, { status: response.status })
+        // A lista vem da mesma leitura do chaveiro que a biblioteca fez: se ela já traz chave gravada (a primeira acabou
+        // de ser salva entre as duas leituras), a do `.env` não entra mais — nunca duas principais.
+        const keys = body.data ?? []
+        return Response.json({ ...body, data: keys.length ? keys : [legacyEnvKeyRow(status.envName!)] }, { status: response.status })
     }
 }
 

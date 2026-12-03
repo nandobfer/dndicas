@@ -105,6 +105,10 @@ describe("GOOGLE_API_KEY sem cofre (Gemini)", () => {
             params: Promise.resolve({ path: ["providers", "gemini", "keys", LEGACY_ENV_KEY_ID] }),
         })
         expect(remove.status).toBe(409)
+        // Sem cofre, a recusa diz o pré-requisito em vez de mandar cadastrar outra chave.
+        const message = ((await remove.json()) as { error: string }).error
+        expect(message).toContain("INTEGRATIONS_ENCRYPTION_KEY")
+        expect(message).not.toContain("Cadastre uma chave")
         // Sem permissão de editar o Gemini, a recusa é de autorização, não o 409.
         access.effective = new Set(["integrations.access", "integrations.ai_gemini.view"])
         const denied = await DELETE(new Request(`http://dndicas.test/api/ai/providers/gemini/keys/${LEGACY_ENV_KEY_ID}`, { method: "DELETE" }), {
@@ -114,5 +118,29 @@ describe("GOOGLE_API_KEY sem cofre (Gemini)", () => {
         access.effective = new Set(["integrations.access", "integrations.ai_gemini.view"])
         // A configuração efetiva usa a mesma chave.
         expect((await createGeminiProvider()).currentKeyId()).toBe(LEGACY_ENV_KEY_ID)
+    })
+
+    it("transição para a primeira chave gravada: nunca duas principais na mesma lista", async () => {
+        const { GET } = await import("@/app/api/ai/[...path]/route")
+        const legacy = await import("@/lib/integrations/legacy-ai-keys")
+        access.effective = new Set(["integrations.access", "integrations.ai_gemini.view"])
+        // A outra aba grava a primeira chave entre a consulta do fallback e a leitura do chaveiro pela biblioteca.
+        const at = new Date()
+        const original = legacy.legacyEnvKeyStatus
+        const statusSpy = vi.spyOn(legacy, "legacyEnvKeyStatus").mockImplementation(async (integrationId) => {
+            const status = await original(integrationId)
+            await Integration.collection.updateOne(
+                { integrationId: "ai_gemini" },
+                { $set: { apiKeys: [{ id: "key_1", name: "Primeira", secret: { v: 1, iv: "a", tag: "b", ct: "c" }, createdAt: at, updatedAt: at, createdBy: "u1" }], activeApiKeyId: "key_1", selectedApiKeyIds: ["key_1"], publicValues: {}, secretValues: {} } },
+                { upsert: true },
+            )
+            invalidateStoredIntegrations()
+            return status
+        })
+        const response = await GET(new Request("http://dndicas.test/api/ai/providers/gemini/keys"), { params: Promise.resolve({ path: ["providers", "gemini", "keys"] }) })
+        statusSpy.mockRestore()
+        const { data } = (await response.json()) as { data: { id: string; primary: boolean }[] }
+        expect(data.map((key) => key.id)).toEqual(["key_1"])
+        expect(data.filter((key) => key.primary)).toHaveLength(1)
     })
 })

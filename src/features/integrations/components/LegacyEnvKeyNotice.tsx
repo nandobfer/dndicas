@@ -1,11 +1,12 @@
 "use client"
 
-import type { ComponentType } from "react"
+import { useEffect, useRef, type ComponentType } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { KeyRound } from "lucide-react"
 import type { IntegrationEditorFormProps } from "@nandobfer/integracoes/react"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
+import { LEGACY_ENV_KEY_ROW_PREFIX } from "@/lib/integrations/legacy-env-key-row"
 
 export interface LegacyEnvKeyStatus {
     inUse: boolean
@@ -47,14 +48,48 @@ export function LegacyEnvKeyNotice({ integrationId }: { integrationId: string })
     )
 }
 
-/** Editor do provedor com o aviso da chave do `.env` acima. */
+/**
+ * Linha da chave do `.env` em "Chaves de API" sem ações: o card da biblioteca não tem modo somente leitura por linha,
+ * então os controles dessa linha (renomear, remover, substituir o segredo, tirar de uso) saem da tela e do teclado
+ * (`hidden` + `inert`, atributos que o React não controla). O servidor continua recusando qualquer ação nela.
+ */
+function lockLegacyEnvKeyRows(root: HTMLElement): void {
+    for (const title of root.querySelectorAll<HTMLElement>('[data-slot="item-title"]')) {
+        if (!title.textContent?.trim().startsWith(LEGACY_ENV_KEY_ROW_PREFIX)) continue
+        const row = title.closest("li")
+        if (!row) continue
+        row.dataset.legacyEnvKey = "true"
+        const controls = [row.querySelector<HTMLElement>('[data-slot="item-actions"]'), ...Array.from(row.children).filter((child): child is HTMLElement => child instanceof HTMLButtonElement)]
+        for (const control of controls) {
+            if (!control || control.hidden) continue
+            control.hidden = true
+            control.setAttribute("inert", "")
+        }
+    }
+}
+
+function useLockedLegacyEnvKeyRows() {
+    const ref = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        const root = ref.current
+        if (!root) return
+        lockLegacyEnvKeyRows(root)
+        const observer = new MutationObserver(() => lockLegacyEnvKeyRows(root))
+        observer.observe(root, { childList: true, subtree: true, characterData: true })
+        return () => observer.disconnect()
+    }, [])
+    return ref
+}
+
+/** Editor do provedor com o aviso da chave do `.env` acima e a linha dela no chaveiro sem ações. */
 export function withLegacyEnvKeyNotice(integrationId: string, Editor: ComponentType<IntegrationEditorFormProps>): ComponentType<IntegrationEditorFormProps> {
     function EditorWithLegacyEnvKeyNotice(props: IntegrationEditorFormProps) {
+        const ref = useLockedLegacyEnvKeyRows()
         return (
-            <>
+            <div ref={ref}>
                 <LegacyEnvKeyNotice integrationId={integrationId} />
                 <Editor {...props} />
-            </>
+            </div>
         )
     }
     return EditorWithLegacyEnvKeyNotice
