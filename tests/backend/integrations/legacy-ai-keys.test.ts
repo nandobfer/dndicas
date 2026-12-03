@@ -9,6 +9,7 @@ vi.mock("@/features/perfix/server/access", () => ({ requestAccess: vi.fn(async (
 import { Integration } from "@/lib/db/models/Integration"
 import { invalidateStoredIntegrations } from "@/lib/integrations/store"
 import { LEGACY_ENV_KEY_ID, isLegacyEnvBox, withLegacyEnvKeys } from "@/lib/integrations/legacy-ai-keys"
+import { LEGACY_ENV_KEY_ROW_NOTICE } from "@/lib/integrations/legacy-env-key-row"
 import { integrations } from "@/lib/integrations/runtime"
 import { createGeminiProvider, listGeminiModels } from "@/lib/ai/gemini"
 
@@ -95,7 +96,7 @@ describe("GOOGLE_API_KEY sem cofre (Gemini)", () => {
         expect(keys.status).toBe(200)
         const text = await keys.text()
         expect(text).not.toContain("AIza-do-env")
-        expect(JSON.parse(text)).toMatchObject({ data: [{ id: LEGACY_ENV_KEY_ID, primary: true, active: true, name: expect.stringContaining("somente leitura") }] })
+        expect(JSON.parse(text)).toMatchObject({ data: [{ id: LEGACY_ENV_KEY_ID, primary: true, active: true, name: expect.stringContaining("somente leitura"), billingNotices: [LEGACY_ENV_KEY_ROW_NOTICE] }] })
 
         const rename = await PATCH(new Request(`http://dndicas.test/api/ai/providers/gemini/keys/${LEGACY_ENV_KEY_ID}`, { method: "PATCH", body: JSON.stringify({ name: "x" }), headers: { "content-type": "application/json" } }), {
             params: Promise.resolve({ path: ["providers", "gemini", "keys", LEGACY_ENV_KEY_ID] }),

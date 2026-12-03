@@ -1,5 +1,5 @@
 import type { EncryptedSecret, SecretBox, StoredIntegration } from "@nandobfer/integracoes/server"
-import { LEGACY_ENV_KEY_ROW_PREFIX } from "./legacy-env-key-row"
+import { LEGACY_ENV_KEY_ROW_NOTICE, LEGACY_ENV_KEY_ROW_PREFIX } from "./legacy-env-key-row"
 
 /**
  * Chaves de IA do `.env` legado lidas em memória (DND-79). Antes da biblioteca, o Gemini lia `GOOGLE_API_KEY` direto do
@@ -89,5 +89,5 @@ export async function legacyEnvKeyStatus(integrationId: string): Promise<LegacyE
 
 export function legacyEnvKeyRow(envName: string) {
     const at = new Date(0).toISOString()
-    return { id: LEGACY_ENV_KEY_ID, name: `${LEGACY_ENV_KEY_ROW_PREFIX}${envName}) — somente leitura`, active: true, primary: true, billing: { mode: "usage" as const }, billingNotices: [], createdAt: at, updatedAt: at }
+    return { id: LEGACY_ENV_KEY_ID, name: `${LEGACY_ENV_KEY_ROW_PREFIX}${envName}) — somente leitura`, active: true, primary: true, billing: { mode: "usage" as const }, billingNotices: [LEGACY_ENV_KEY_ROW_NOTICE], createdAt: at, updatedAt: at }
 }

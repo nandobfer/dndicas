@@ -6,7 +6,7 @@ import { KeyRound } from "lucide-react"
 import type { IntegrationEditorFormProps } from "@nandobfer/integracoes/react"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
-import { LEGACY_ENV_KEY_ROW_PREFIX } from "@/lib/integrations/legacy-env-key-row"
+import { LEGACY_ENV_KEY_ROW_NOTICE } from "@/lib/integrations/legacy-env-key-row"
 
 export interface LegacyEnvKeyStatus {
     inUse: boolean
@@ -54,9 +54,10 @@ export function LegacyEnvKeyNotice({ integrationId }: { integrationId: string })
  * (`hidden` + `inert`, atributos que o React não controla). O servidor continua recusando qualquer ação nela.
  */
 function lockLegacyEnvKeyRows(root: HTMLElement): void {
-    for (const title of root.querySelectorAll<HTMLElement>('[data-slot="item-title"]')) {
-        if (!title.textContent?.trim().startsWith(LEGACY_ENV_KEY_ROW_PREFIX)) continue
-        const row = title.closest("li")
+    // A linha sintética é reconhecida pelo aviso que só ela carrega (o nome das chaves gravadas é livre).
+    for (const notice of root.querySelectorAll<HTMLElement>('[data-slot="billing-notice"]')) {
+        if (notice.textContent?.trim() !== LEGACY_ENV_KEY_ROW_NOTICE) continue
+        const row = notice.closest("li")
         if (!row) continue
         row.dataset.legacyEnvKey = "true"
         const controls = [row.querySelector<HTMLElement>('[data-slot="item-actions"]'), ...Array.from(row.children).filter((child): child is HTMLElement => child instanceof HTMLButtonElement)]

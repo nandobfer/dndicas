@@ -86,8 +86,18 @@ describe("editor do Gemini com a chave do .env em uso", () => {
         expect(screen.getByRole("button", { name: "Adicionar chave" })).toBeInTheDocument()
     })
 
+    it("chave gravada com nome igual ao da linha do .env mantém as ações", async () => {
+        const gravada = { ...legacyEnvKeyRow("GOOGLE_API_KEY"), id: "key_2", name: "Chave do .env (produção)", primary: true, billingNotices: [] }
+        server.keys = [gravada]
+        server.status = { inUse: false, envName: "GOOGLE_API_KEY", canReplace: true }
+        renderGeminiEditor()
+        expect(await screen.findByRole("button", { name: "Substituir o segredo de Chave do .env (produção)" })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: "Renomear Chave do .env (produção)" })).toBeInTheDocument()
+        expect(screen.getByRole("button", { name: "Remover Chave do .env (produção)" })).toBeInTheDocument()
+    })
+
     it("uma chave gravada (sem a do .env) mantém as ações", async () => {
-        server.keys = [{ ...legacyEnvKeyRow("GOOGLE_API_KEY"), id: "key_1", name: "Principal" }]
+        server.keys = [{ ...legacyEnvKeyRow("GOOGLE_API_KEY"), id: "key_1", name: "Principal", billingNotices: [] }]
         server.status = { inUse: false, envName: "GOOGLE_API_KEY", canReplace: true }
         renderGeminiEditor()
         expect(await screen.findByRole("button", { name: "Substituir o segredo de Principal" })).toBeInTheDocument()
