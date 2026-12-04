@@ -69,7 +69,7 @@ export function EntityUnderstandingTab({ onDirtyChange }: { onDirtyChange: (dirt
                     target="main"
                     providers={providers}
                     title="Provedor e modelo"
-                    description="Provedores que executam as ferramentas de busca no catálogo (Gemini, Anthropic, OpenAI e DeepSeek)."
+                    description="O modelo executa as ferramentas de busca no catálogo: escolha um que use ferramentas."
                 />
                 <InstructionsCard
                     form={form}

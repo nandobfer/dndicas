@@ -13,12 +13,24 @@ import {
     OPEX_ANONYMOUS_TURNS_PER_HOUR_DEFAULT,
     OPEX_ANONYMOUS_TURNS_PER_HOUR_MAX,
     OPEX_MESSAGE_MAX,
-    OPEX_PROVIDER_IDS,
+    opexProviderRestriction,
+    type OpexProviderId,
     OPEX_TITLE_MAX,
 } from "./constants"
+import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
+import { getAiProvider } from "@/lib/ai/providers"
+
+/**
+ * Provedor do Agente Opex e do "Entender com IA" (DND-81): qualquer provedor de texto do registro (fixos e customizados),
+ * menos os de `OPEX_PROVIDER_RESTRICTIONS`, recusados com o motivo.
+ */
+export const opexProviderIdSchema = aiTextProviderIdWith("Provedor inválido").superRefine((value, ctx) => {
+    const restriction = opexProviderRestriction(value)
+    if (restriction) ctx.addIssue({ code: "custom", message: `${getAiProvider(value).name}: ${restriction}` })
+}) as unknown as z.ZodType<OpexProviderId, OpexProviderId>
 
 const providerFields = {
-    provider: z.enum(OPEX_PROVIDER_IDS).nullable(),
+    provider: opexProviderIdSchema.nullable(),
     model: z.string().trim().max(200).nullable(),
     variant: z.string().trim().max(50).nullable(),
 }

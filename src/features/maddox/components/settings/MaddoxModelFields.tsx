@@ -6,11 +6,11 @@ import { Field } from "@/components/ui/opex/field"
 import { FieldTrigger } from "@/components/ui/opex/field-trigger"
 import { FORM_GRID_WIDE } from "@/components/ui/opex/form-grid"
 import { Input } from "@/components/ui/opex/input"
-import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/opex/select"
 import { apiErrorMessage } from "@/lib/api"
-import { AI_TEXT_PROVIDER_IDS, getAiProvider, type AiModelDto, type AiProviderStatusDto, type AiTextProviderId } from "@/lib/ai/providers"
+import { getAiProvider, type AiModelDto, type AiProviderStatusDto, type AiTextProviderId } from "@/lib/ai/providers"
+import { TextProviderTabs } from "@/features/ai/components/agents/TextProviderTabs"
 import { useAiAgents, useAiModels } from "@/features/ai/hooks/useAi"
 import type { MaddoxRigorModelTarget, MaddoxSettings } from "../../schemas"
 
@@ -33,12 +33,12 @@ interface MaddoxModelFieldsProps {
     allowSameAsMain?: boolean
     /** Temperatura e máximo de tokens: só na seleção padrão do Maddox. */
     withSampling?: boolean
-    /** Aviso quando nenhum provedor de texto está conectado (no lugar das opções). */
+    /** Aviso quando nenhum provedor de texto está conectado (junto da lista). */
     showDisconnectedNotice?: boolean
 }
 
 /**
- * Provedor (todos os de texto conectados, inclusive o OpenCode), modelo, variante e agente do OpenCode — os
+ * Provedor (a lista completa de texto, inclusive o OpenCode e os customizados), modelo, variante e agente do OpenCode — os
  * mesmos campos na seleção padrão do cartão e em cada bloco por rigor. Trocar o provedor limpa o resto.
  */
 export function MaddoxModelFields({ form, prefix, idPrefix, providers, allowSameAsMain = false, withSampling = false, showDisconnectedNotice = false }: MaddoxModelFieldsProps) {
@@ -50,7 +50,6 @@ export function MaddoxModelFields({ form, prefix, idPrefix, providers, allowSame
     const def = provider ? getAiProvider(provider) : null
     const agents = useAiAgents(def?.supportsAgent === true)
     const model = models.data?.find((item) => item.id === modelId)
-    const anyConnected = providers.some((item) => (AI_TEXT_PROVIDER_IDS as readonly string[]).includes(item.id) && item.connected)
     const id = (field: string) => `${idPrefix}-${field}`
 
     const changeProvider = (next: string) => {
@@ -65,24 +64,14 @@ export function MaddoxModelFields({ form, prefix, idPrefix, providers, allowSame
     return (
         <>
             <Field id={id("provider")} label="Provedor" error={errors?.provider?.message}>
-                {!anyConnected && showDisconnectedNotice ? (
-                    <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado: configure e teste OpenCode, Gemini, Anthropic, OpenAI ou DeepSeek na aba Provedores.</p>
-                ) : (
-                    <OptionTabs<string>
-                        id={id("provider")}
-                        options={[
-                            ...(allowSameAsMain ? [{ value: SAME_AS_MAIN, label: "Mesmo do Maddox" }] : []),
-                            ...AI_TEXT_PROVIDER_IDS.map((providerId) => {
-                                const status = providers.find((item) => item.id === providerId)
-                                const name = getAiProvider(providerId).name
-                                return { value: providerId, label: name, disabled: !status?.connected, title: status?.connected ? undefined : `${name}: não conectado` }
-                            }),
-                        ]}
-                        value={provider ?? (allowSameAsMain ? SAME_AS_MAIN : "")}
-                        onChange={changeProvider}
-                        className="w-full flex-wrap"
-                    />
-                )}
+                <TextProviderTabs
+                    id={id("provider")}
+                    providers={providers}
+                    leadingOptions={allowSameAsMain ? [{ value: SAME_AS_MAIN, label: "Mesmo do Maddox" }] : []}
+                    value={provider ?? (allowSameAsMain ? SAME_AS_MAIN : null)}
+                    onChange={changeProvider}
+                    emptyText={showDisconnectedNotice ? "Nenhum provedor conectado: configure e teste um provedor na aba Provedores." : undefined}
+                />
                 {provider === "opencode" && <p className="text-xs text-muted-foreground">Com o OpenCode, o Maddox mantém sessões próprias no servidor (seção OpenCode).</p>}
             </Field>
 

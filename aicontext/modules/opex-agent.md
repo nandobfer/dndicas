@@ -61,8 +61,11 @@ As entidades citadas usam a menção `<span data-type="mention" ...>` e aparecem
 
 ## Configuração (aba "Agente Opex" de `/integracoes/ia`)
 
-Geral (ativo, agente principal e subagente de título — Gemini, Anthropic, OpenAI, DeepSeek ou OpenCode Go
-(arquivos do chat no OpenCode Go e no DeepSeek vão como texto ou referência, nunca como conteúdo binário),
+Geral (ativo, agente principal e subagente de título — a **lista completa** de provedores de texto, igual à dos
+demais agentes (`textProviderOptions`, DND-81): fixos e customizados OpenAI compatible. A única restrição é o
+**OpenCode**, que aparece desabilitado com o motivo e é recusado pelo schema (`OPEX_PROVIDER_RESTRICTIONS` em
+`constants.ts`): a sessão do OpenCode não executa as ferramentas do app. Arquivos do chat só vão como conteúdo
+binário no Gemini, na Anthropic e na OpenAI; nos demais provedores vão como texto ou referência),
 instruções, arquivos e **Visitantes sem login**: atender, mensagens/hora por visitante e por IP,
 validade das sessões), Ferramentas (seleção e confirmação por ferramenta, com quem pode usar) e
 Memórias (`opex-global`, `opex-admin`, `opex-user`). Salva em `ai_feature_settings`

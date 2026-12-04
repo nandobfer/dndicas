@@ -13,7 +13,7 @@ Oferecer o chat `Entender com IA` em previews de entidades do catálogo, inician
 - `src/features/entity-understanding/services/entity-understanding-html.ts`: sanitização e validação de HTML/mensagens.
 - `src/features/entity-understanding/services/entity-understanding-storage.ts`: persistência client-side da sessão no `localStorage` por entidade.
 - `src/features/entity-understanding/services/entity-understanding-tools.ts`: ferramentas server-side de catálogo (`searchCatalogEntities`, `getCatalogEntity`) no formato da Vercel AI SDK.
-- `src/features/ai/server/entity-understanding.ts`: agente **Entender com IA** — provedor, modelo, instruções, rodadas de ferramenta e memórias configurados em Integrações › Provedores de IA › Entender com IA (`ai_feature_settings`, feature `entity-understanding`).
+- `src/features/ai/server/entity-understanding.ts`: agente **Entender com IA** — provedor, modelo, instruções, rodadas de ferramenta e memórias configurados em Integrações › Provedores de IA › Entender com IA (`ai_feature_settings`, feature `entity-understanding`). O seletor mostra a lista completa de provedores de texto (DND-81), com o **OpenCode desabilitado** pelo mesmo motivo do Agente Opex (`OPEX_PROVIDER_RESTRICTIONS`: não executa as ferramentas do app).
 
 ## Fluxo
 

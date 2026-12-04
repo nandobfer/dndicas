@@ -26,11 +26,13 @@ vi.mock("@/lib/db", () => ({
     AcaoAuditoria: { CRIAR: "CRIAR", ATUALIZAR: "ATUALIZAR", EXCLUIR: "EXCLUIR", ATRIBUIR: "ATRIBUIR" },
 }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels }))
+/** Configuração salva de um caso (DND-81); sem ela, a configuração fixa abaixo. */
+const savedSettings = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
 vi.mock("@/features/maddox/server/settings", async () => {
     const { DEFAULT_MADDOX_SETTINGS } = await import("@/features/maddox/schemas")
     const settings = { ...DEFAULT_MADDOX_SETTINGS, enabled: true, main: { ...DEFAULT_MADDOX_SETTINGS.main, provider: "gemini" as const, model: "gemini-pro" }, avatar: { url: "https://cdn/maddox.png", persona: "" } }
     return {
-        loadMaddoxSettings: vi.fn(async () => ({ settings, isDefault: false, updatedAt: null })),
+        loadMaddoxSettings: vi.fn(async () => ({ settings: savedSettings.current ?? settings, isDefault: false, updatedAt: null })),
         maddoxAvailability: vi.fn(async () => ({ available: true, reason: null })),
     }
 })
@@ -148,6 +150,31 @@ beforeEach(async () => {
     saveOpexCharacterMemories.mockClear()
     opexGate.hold = null
     memoryBlocks.guidance = ""
+    savedSettings.current = null
+})
+
+describe("DND-81 — Personagem Opex com provedor customizado salvo", () => {
+    it("a decisão do Opex usa o provedor, o modelo e a variante do cartão Personagem Opex, não os do narrador", async () => {
+        const { DEFAULT_MADDOX_SETTINGS, maddoxSettingsSchema } = await import("@/features/maddox/schemas")
+        // Como `loadMaddoxSettings` relê o salvo: pelo schema da configuração (o salvamento está coberto em settings.test.ts).
+        savedSettings.current = maddoxSettingsSchema.parse({
+            ...DEFAULT_MADDOX_SETTINGS,
+            enabled: true,
+            main: { ...DEFAULT_MADDOX_SETTINGS.main, provider: "gemini", model: "gemini-pro" },
+            opexCharacter: { provider: "custom-kado", model: "kado-large", agent: null, variant: "high" },
+            avatar: { url: "https://cdn/maddox.png", persona: "" },
+        }) as unknown as Record<string, unknown>
+        const { id, owner } = await table()
+        await addReadyOpex(id, owner, "Tork", 10)
+        await game.startCampaign(id, owner)
+        await settle(id)
+        opexReplies.push(declare(id, { acao: "declarar", texto: "Ergo o escudo." }))
+        await game.submitGameAction(id, { kind: "declaration", content: "Interrogo o goblin." }, owner)
+        await settle(id)
+
+        expect(opexCalls.length).toBeGreaterThan(0)
+        expect(opexCalls[0]).toMatchObject({ provider: "custom-kado", model: "kado-large", variant: "high" })
+    })
 })
 
 describe("orientações do dono e quem é humano (DND-57)", () => {

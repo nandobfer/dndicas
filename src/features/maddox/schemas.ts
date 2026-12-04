@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { AI_TEXT_PROVIDER_IDS } from "@/lib/ai/providers"
+import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
 import { IMAGE_ASPECT_RATIOS } from "@/features/ai/constants"
 import {
     DEFAULT_MADDOX_INSTRUCTIONS,
@@ -33,7 +33,8 @@ import {
 } from "./constants"
 
 const providerFields = {
-    provider: z.enum(AI_TEXT_PROVIDER_IDS, { error: "Provedor inválido" }).nullable(),
+    /** Qualquer provedor de texto do registro: fixos e customizados OpenAI compatible (DND-81). */
+    provider: aiTextProviderIdWith("Provedor inválido").nullable(),
     model: z.string().trim().max(200, "O nome do modelo é longo demais (até 200 caracteres)").nullable(),
     /** Agente do OpenCode (os demais provedores gravam `null`). */
     agent: z.string().trim().max(100, "O nome do agente do OpenCode é longo demais (até 100 caracteres)").nullable(),

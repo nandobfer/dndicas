@@ -131,6 +131,26 @@ num provedor fixo.
 Servidor: `src/features/ai/server/{settings,image-generator,entity-understanding,entity-import,memory-block}.ts`.
 A rota genérica `/api/core/ai` (sem consumidor) foi removida.
 
+### Seletores de provedor de texto (DND-81)
+
+Todo seletor de provedor de texto (Importador 5etools, Curador do Engramind, Entender com IA, Agente Opex principal e
+título, Agente Maddox narrador/entrevistador/blocos por rigor e Personagem Opex) monta as opções só com
+`textProviderOptions(providers, restrictions?)` (`src/features/ai/provider-options.ts`) sobre `useAiProviderStatuses`:
+os fixos que geram texto, na ordem do catálogo da biblioteca, e depois os customizados OpenAI compatible; o JEV nunca
+entra (não gera texto). Não crie lista fixa de provedores em tela nem `z.enum` nos schemas: valide com
+`aiTextProviderIdWith` da biblioteca. A única restrição por agente é o **OpenCode** no Agente Opex e no Entender com
+IA (`OPEX_PROVIDER_RESTRICTIONS`): aparece desabilitado com o motivo e o schema o recusa com a mesma mensagem.
+
+Os cartões renderizam o seletor por `TextProviderTabs` (`src/features/ai/components/agents/`): a lista fica sempre
+visível; sem provedor selecionável conectado (ex.: só o OpenCode, no Opex), o aviso aparece junto da lista; um
+provedor customizado salvo e já excluído aparece como "Provedor removido" (desabilitado e marcado) com o aviso para
+trocar só aquela seleção (a indisponibilidade do agente, quando houver, fica no aviso de disponibilidade da aba). O
+grupo continua alcançável pelo teclado: com a opção marcada desabilitada, o `OptionTabs` usa a primeira habilitada
+como ponto de entrada do Tab — o mesmo tratamento do `AiProviderTabs` da biblioteca, que não aceita o motivo das restrições por agente.
+Paridade, aviso e provedor removido: `tests/frontend/ai/provider-selectors-parity.test.tsx`; geração com o provedor
+salvo: `tests/backend/ai/provider-generation.test.ts` (Opex e Entender com IA) e os casos DND-81 de
+`tests/backend/maddox/narrator-campaign.test.ts` e `opex-table.test.ts`.
+
 ## Memórias
 
 Desde a DND-21 as memórias dos agentes ficam no **Engramind** (ver `engramind.md`). Cada lista antiga de

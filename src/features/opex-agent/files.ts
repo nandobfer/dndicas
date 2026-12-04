@@ -35,12 +35,14 @@ export function opexFileKind(mediaType: string | null | undefined, name: string)
 /** Como cada provedor recebe cada tipo: parte de arquivo (`content`), texto inline ou só referência. */
 export type OpexFileDelivery = "content" | "inline-text" | "reference"
 
-const PROVIDER_KINDS: Record<OpexProviderId, ReadonlySet<OpexFileKind>> = {
+/**
+ * Tipos que cada provedor lê como parte do pedido. Provedor sem entrada (DeepSeek, OpenCode Go, Command Code, Vercel AI
+ * Gateway e os customizados, DND-81) recebe o texto inline e o resto só como referência.
+ */
+const PROVIDER_KINDS: Partial<Record<OpexProviderId, ReadonlySet<OpexFileKind>>> = {
     gemini: new Set(["image", "pdf", "audio", "video"]),
     anthropic: new Set(["image", "pdf"]),
     openai: new Set(["image", "pdf"]),
-    deepseek: new Set(),
-    "opencode-go": new Set(),
 }
 
 /**
@@ -49,7 +51,7 @@ const PROVIDER_KINDS: Record<OpexProviderId, ReadonlySet<OpexFileKind>> = {
  */
 export function opexFileDelivery(provider: OpexProviderId, kind: OpexFileKind, size = 0): OpexFileDelivery {
     if (kind === "text") return size > OPEX_FILE_TEXT_MAX_BYTES ? "reference" : "inline-text"
-    if (!PROVIDER_KINDS[provider].has(kind)) return "reference"
+    if (!PROVIDER_KINDS[provider]?.has(kind)) return "reference"
     return size > OPEX_FILE_CONTENT_MAX_BYTES ? "reference" : "content"
 }
 

@@ -25,9 +25,11 @@ vi.mock("@/lib/db", () => ({
 }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn(async () => undefined) }))
 vi.mock("@/features/maddox/server/game-presence", () => ({ onlineUserIds: vi.fn(async () => null) }))
+/** Configuração salva de um caso (DND-81); sem ela, a configuração fixa abaixo. */
+const savedSettings = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
 vi.mock("@/features/maddox/server/settings", () => ({
     loadMaddoxSettings: vi.fn(async () => ({
-        settings: {
+        settings: savedSettings.current ?? {
             enabled: true,
             main: { provider: "gemini", model: "gemini-test", agent: null, variant: null, temperature: null, maxOutputTokens: null },
             instructions: "Você é Maddox, o mestre.",
@@ -146,6 +148,23 @@ beforeEach(async () => {
     ])
     calls.length = 0
     script.length = 0
+    savedSettings.current = null
+})
+
+describe("DND-81 — narrador com provedor customizado salvo", () => {
+    it("a narração chega ao adaptador com o provedor, o modelo e a variante salvos", async () => {
+        const { DEFAULT_MADDOX_SETTINGS, maddoxSettingsSchema } = await import("@/features/maddox/schemas")
+        // Como `loadMaddoxSettings` relê o salvo: pelo schema da configuração (o salvamento está coberto em settings.test.ts).
+        savedSettings.current = maddoxSettingsSchema.parse({
+            ...DEFAULT_MADDOX_SETTINGS,
+            enabled: true,
+            main: { provider: "custom-kado", model: "kado-large", agent: null, variant: "high", temperature: 0.6, maxOutputTokens: 2048 },
+        }) as unknown as Record<string, unknown>
+        const { id, owner } = await narrativeTable()
+        await game.startCampaign(id, owner)
+        await waitForCampaignIdle(id)
+        expect(prepareModel.mock.calls.at(-1)![0]).toMatchObject({ provider: "custom-kado", model: "kado-large", variant: "high", consumption: { origin: "maddox-narration" } })
+    })
 })
 
 describe("DND-80 — usuário final das gerações do Maddox", () => {
