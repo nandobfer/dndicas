@@ -71,8 +71,8 @@ importers:
         specifier: ^1.29.0
         version: 1.29.0(zod@4.4.3)
       '@nandobfer/integracoes':
-        specifier: github:nandobfer/integracoes#v0.24.0
-        version: https://codeload.github.com/nandobfer/integracoes/tar.gz/7ea41fdf09d730a7d185586b01c76dc0356fdc83(179a360aabe7a007dd2da527a3fbfabd)
+        specifier: github:nandobfer/integracoes#v0.25.3
+        version: https://codeload.github.com/nandobfer/integracoes/tar.gz/a3b8bf8c5c2b2b2c7b4b2747922e76c8d40d35cf(179a360aabe7a007dd2da527a3fbfabd)
       '@nandobfer/perfix':
         specifier: github:nandobfer/Perfix#2ceef0948fcbc99f6943589048b365665912def8
         version: https://codeload.github.com/nandobfer/Perfix/tar.gz/2ceef0948fcbc99f6943589048b365665912def8(react@19.2.3)
@@ -1266,9 +1266,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/7ea41fdf09d730a7d185586b01c76dc0356fdc83':
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/nandobfer/integracoes/tar.gz/7ea41fdf09d730a7d185586b01c76dc0356fdc83}
-    version: 0.24.0
+  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/a3b8bf8c5c2b2b2c7b4b2747922e76c8d40d35cf':
+    resolution: {gitHosted: true, tarball: https://codeload.github.com/nandobfer/integracoes/tar.gz/a3b8bf8c5c2b2b2c7b4b2747922e76c8d40d35cf}
+    version: 0.25.3
     engines: {node: '>=20'}
     peerDependencies:
       '@ai-sdk/anthropic': '>=4.0.82'
@@ -7426,7 +7426,7 @@ snapshots:
   '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.4':
     optional: true
 
-  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/7ea41fdf09d730a7d185586b01c76dc0356fdc83(179a360aabe7a007dd2da527a3fbfabd)':
+  '@nandobfer/integracoes@https://codeload.github.com/nandobfer/integracoes/tar.gz/a3b8bf8c5c2b2b2c7b4b2747922e76c8d40d35cf(179a360aabe7a007dd2da527a3fbfabd)':
     dependencies:
       class-variance-authority: 0.7.1
       clsx: 2.1.1

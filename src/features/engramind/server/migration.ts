@@ -244,6 +244,7 @@ async function askCurator(input: CuratorRunInput, instructions: string, prompt: 
     })
     const read = async () => {
         let text = ""
+        // Rotina sem usuário final (DND-80): sem `endUser`, vale o id de sistema do gancho `endUserId`.
         for await (const event of streamAi({
             provider: input.provider as AiProviderId,
             model: input.model,

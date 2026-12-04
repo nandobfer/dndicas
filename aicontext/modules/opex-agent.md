@@ -37,6 +37,9 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
 - Limite de mensagens dos visitantes por hora, por visitante, por IP e um teto somando todos os visitantes (configuráveis; 429 em pt-BR). O IP é o `x-real-ip` do proxy ou o último item do `x-forwarded-for` (o primeiro é forjável); sem IP, os pedidos dividem um balde único.
   Contadores em memória do processo (`server/rate-limit.ts`): o DnDicas roda numa única instância.
 - O hub dos turnos ao vivo fica em `globalThis` pelo mesmo motivo (`server/hub.ts`).
+- Usuário final das gerações (DND-80, provedor customizado com o identificador ligado): o turno e o subagente de
+  título (`refreshSessionTitle(..., endUser)`) enviam o id do usuário logado ou, para o visitante, `anon:<id do cookie>`
+  (`turnEndUser` em `server/runner.ts`, sobre `aiEndUser`). Ver [IA](./ai.md#provedor-customizado-corpo-da-requisição-e-usuário-final-dnd-80).
 
 ## Ferramentas (`server/tools/*`)
 

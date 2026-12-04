@@ -17,6 +17,8 @@ export interface RestRecoveryInput {
     sheetText: string
     reads: CatalogReadLog
     jobId: string
+    /** Usuário final (DND-80): o dono da campanha (preparação coletiva do descanso). */
+    endUser: string | null
 }
 
 const SOURCE_FIELD = '"source":{"ref":"Tipo:id da entidade lida","quote":"trecho exato do texto dela que diz como recupera"}'
@@ -47,6 +49,7 @@ export async function reviewRestRecovery(input: RestRecoveryInput): Promise<unkn
             jobId: input.jobId,
             maxSteps: MADDOX_REST_PREP_MAX_STEPS,
             sessionKey: `maddox:${String(input.campaign._id)}:rest-prep`,
+            endUser: input.endUser,
         }),
     )
     return parseJsonObject(text)

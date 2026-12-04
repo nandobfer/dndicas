@@ -3,6 +3,7 @@ import { loggerFor } from "@/lib/logger"
 import { MADDOX_MILESTONE_TRIGGER_LABELS, MADDOX_RIGOR_LEVEL_DEFS, type MaddoxMilestoneTrigger } from "../constants"
 import { MaddoxCampaignModel, MaddoxCombatModel, type IMaddoxCampaign } from "../models"
 import { groupLevel, partyOf, progressionModeOf, setPendingMilestone, type PartyMember } from "./level-ups"
+import { maddoxEndUser } from "./ai-end-user"
 
 /**
  * Decisão "marco atingido?" (DND-56, modo Marco): roda só em acontecimentos-chave (fim de combate, missão concluída,
@@ -18,7 +19,7 @@ export interface MilestoneDecision {
     via: "jev" | "narrator"
 }
 
-type CampaignDoc = Pick<IMaddoxCampaign, "_id" | "name" | "rigor" | "setting" | "startingLevel" | "progression" | "chapters">
+type CampaignDoc = Pick<IMaddoxCampaign, "_id" | "name" | "rigor" | "setting" | "startingLevel" | "progression" | "chapters" | "ownerId">
 
 const partyLine = (member: PartyMember) => `- ${member.characterName}${member.kind === "opex" ? " (Personagem Opex)" : ""}${member.className ? `, ${member.className}` : ""}, nível ${member.level ?? "?"}`
 
@@ -57,7 +58,7 @@ export async function evaluateLevelMilestone(campaign: CampaignDoc, trigger: Mad
     if (progressionModeOf(campaign) !== "marco") return null
     const { facts, party, level } = await milestoneFacts(campaign, trigger, detail)
     if (!party.length || level >= 20) return null
-    const input = { campaignId: String(campaign._id), campaignName: campaign.name, rigor: campaign.rigor, facts }
+    const input = { campaignId: String(campaign._id), campaignName: campaign.name, rigor: campaign.rigor, facts, endUser: maddoxEndUser(campaign) }
     const ai = await import("./level-up-ai")
     const { loadMaddoxSettings } = await import("./settings")
     const { settings } = await loadMaddoxSettings()

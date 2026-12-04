@@ -63,6 +63,20 @@ describe("lib/ai/stream sobre @nandobfer/integracoes", () => {
         expect(prepared.takeStepCost({ opencode: { cost: 0.1 } })).toMatchObject({ costUsd: 0.1 })
     })
 
+    it("DND-80: repassa o usuário final e a origem do consumo ao prepareModel da biblioteca (sem endUser, vai null)", async () => {
+        await prepareModel({ provider: "custom-kado", model: "kado", sessionKey: "maddox:c1:narrator", endUser: "6a00000000000000000000aa", consumption: { origin: "maddox-narration", subject: "c1" } })
+        expect(mocks.libPrepareModel).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "custom-kado", endUser: "6a00000000000000000000aa", consumption: { origin: "maddox-narration", subject: "c1" } }))
+        await collect(streamAi({ provider: "custom-kado", model: "kado", instructions: "", prompt: "oi", endUser: "6a00000000000000000000bb" }))
+        expect(mocks.libPrepareModel).toHaveBeenLastCalledWith(expect.objectContaining({ endUser: "6a00000000000000000000bb" }))
+        await prepareModel({ provider: "openai", model: "gpt" })
+        expect(mocks.libPrepareModel).toHaveBeenLastCalledWith(expect.objectContaining({ endUser: null }))
+    })
+
+    it("DND-80: OpenCode com sessão fixada não passa pela biblioteca (o usuário final não se aplica)", async () => {
+        await prepareModel({ provider: "opencode", model: "anthropic/claude", opencodeSessionId: "ses_1", endUser: "6a00000000000000000000aa" })
+        expect(mocks.libPrepareModel).not.toHaveBeenCalled()
+    })
+
     it("o JEV não gera texto", async () => {
         const events = await collect(streamAi({ provider: "jev", model: "jev", instructions: "", prompt: "x" }))
         expect(events).toEqual([{ type: "error", message: "O JEV decide de forma estruturada e não gera texto" }])

@@ -29,6 +29,8 @@ export interface ValidateDeclarationInput {
      * lacunas.
      */
     combat?: string | null
+    /** Usuário final (DND-80): quem declarou; no Personagem Opex, o dono da campanha (`maddoxEndUser`). */
+    endUser: string | null
 }
 
 const verdictSchema = z.object({ valid: z.boolean(), reason: z.string().optional().default("") })
@@ -99,6 +101,7 @@ async function viaNarrator(input: ValidateDeclarationInput, signal: AbortSignal)
         prompt: `Ação declarada por ${input.character?.name ?? "o personagem"}: ${input.content}`,
         title: `Maddox · validação · ${input.campaign.name}`,
         consumption: { origin: MADDOX_VALIDATION_CONSUMPTION_ORIGIN, subject: String(input.campaign._id) },
+        endUser: input.endUser,
         signal,
     })
     const verdict = verdictSchema.parse(parseJsonObject(text))

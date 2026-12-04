@@ -5,6 +5,7 @@ import { MADDOX_OPEX_GENERATION_TIMEOUT_MS, MADDOX_OPEX_NPC_COMBAT_CONSUMPTION_O
 import { resolveOpexCharacterModel, type MaddoxResolvedModel } from "../model-resolution"
 import type { IMaddoxCampaign, IMaddoxCampaignMember, IMaddoxCharacter, IMaddoxNpc } from "../models"
 import type { MaddoxSettings } from "../schemas"
+import { maddoxEndUser } from "./ai-end-user"
 import { parseJsonObject } from "./interview-prompt"
 import {
     buildOpexNpcInstructions,
@@ -152,6 +153,8 @@ export interface OpexDecisionInput<T> {
     actorLabel?: string
     /** Sinal do job da fila (reinício da campanha, DND-50): interrompe a decisão sem nova tentativa. */
     signal?: AbortSignal | null
+    /** Usuário final (DND-80): o dono da campanha, que responde pelo Personagem e pelo NPC Opex (`maddoxEndUser`). */
+    endUser: string | null
 }
 
 /** Decisão do Opex: JSON validado, com uma nova tentativa. Falha das duas = erro com o motivo (pt-BR). */
@@ -173,6 +176,7 @@ export async function decideOpex<T>(input: OpexDecisionInput<T>): Promise<T> {
                         prompt: input.prompt,
                         title: input.title,
                         consumption: { origin: input.origin, subject: input.subject },
+                        endUser: input.endUser,
                         signal,
                     }),
                 input.timeoutMs ?? MADDOX_OPEX_GENERATION_TIMEOUT_MS,
@@ -194,7 +198,7 @@ export async function decideOpex<T>(input: OpexDecisionInput<T>): Promise<T> {
 // ── NPC Opex (DND-27) ───────────────────────────────────────────────────────
 
 type NpcForPrompt = Pick<IMaddoxNpc, "_id" | "name" | "publicDescription">
-type CampaignForPrompt = Pick<IMaddoxCampaign, "_id" | "name" | "rigor" | "setting" | "openingSituation" | "state">
+type CampaignForPrompt = Pick<IMaddoxCampaign, "_id" | "name" | "rigor" | "setting" | "openingSituation" | "state" | "ownerId">
 
 /**
  * Contexto do agente do NPC Opex: instruções da seção Personagem Opex, memórias dos 2 canais (global dos NPCs Opex e o
@@ -235,6 +239,7 @@ async function decideAsNpc<T extends { memorias: { titulo: string; texto: string
         timeoutMs: MADDOX_OPEX_NPC_TIMEOUT_MS,
         attempts: input.attempts,
         actorLabel: "NPC Opex",
+        endUser: maddoxEndUser(campaign),
     })
     const memories = opexMemoriesOf(decision)
     if (memories.length) {

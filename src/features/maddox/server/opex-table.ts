@@ -32,6 +32,7 @@ import {
     type OpexCombatPlan,
 } from "./opex-prompt"
 import { runOpexOnce } from "./opex-runtime"
+import { maddoxEndUser } from "./ai-end-user"
 
 /**
  * Personagens Opex na mesa (DND-26) — SOMENTE servidor.
@@ -176,6 +177,7 @@ async function runOpexTurn(campaignId: Types.ObjectId, memberId: Types.ObjectId,
                 origin: MADDOX_OPEX_TURN_CONSUMPTION_ORIGIN,
                 subject: String(campaignId),
                 signal: maddoxJobSignal(String(campaignId), jobId),
+                endUser: maddoxEndUser(campaign),
             })
             const text = action.texto.trim().slice(0, 4_000)
             if (action.acao === "perguntar" && text && questions < MADDOX_OPEX_QUESTIONS_MAX) {
@@ -189,7 +191,7 @@ async function runOpexTurn(campaignId: Types.ObjectId, memberId: Types.ObjectId,
             let kind: "declaration" | "pass" = action.acao === "declarar" && text ? "declaration" : "pass"
             if (kind === "declaration" && MADDOX_DECLARATION_VALIDATION_RIGORS.includes(campaign.rigor)) {
                 const { validateDeclaration } = await import("./action-validation")
-                const verdict = await validateDeclaration({ campaign, character, content: text })
+                const verdict = await validateDeclaration({ campaign, character, content: text, endUser: maddoxEndUser(campaign) })
                 if (!verdict.valid) {
                     if (invalidCount < MADDOX_OPEX_INVALID_RETRIES) {
                         invalidCount++
@@ -330,6 +332,7 @@ async function runOpexCombatTurn(campaign: CampaignDoc, member: MemberDoc, chara
                 title: `Personagem Opex · combate · ${campaign.name}`,
                 origin: MADDOX_OPEX_COMBAT_CONSUMPTION_ORIGIN,
                 subject: String(campaignId),
+                endUser: maddoxEndUser(campaign),
             })
             previousError = null
             for (const choice of plan.acoes) {
@@ -439,6 +442,7 @@ async function autoReactions(campaign: CampaignDoc, opex: Map<string, MemberDoc>
                 title: `Personagem Opex · reação · ${campaign.name}`,
                 origin: MADDOX_OPEX_COMBAT_CONSUMPTION_ORIGIN,
                 subject: String(campaign._id),
+                endUser: maddoxEndUser(campaign),
             })
             choice = reaction.options.some((option) => option.id === answer.escolha) ? answer.escolha : "none"
         } catch (error) {

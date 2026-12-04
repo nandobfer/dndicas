@@ -27,8 +27,11 @@ export function interpretSpellSwap(raw: unknown, traits: SpellSwapInput["traits"
 
 const keyOf = (input: SpellSwapInput) => `${input.classId}:${input.subclassId ?? "-"}:${createHash("sha1").update(input.traits.map((trait) => `${trait.id}|${trait.text}`).join("\n")).digest("hex").slice(0, 16)}`
 
-/** Resolve a troca pelo grau da campanha (fora de campanha, o modelo do Fiel ao D&D). */
-export function spellSwapResolver(rigor: MaddoxRigorLevel = "fiel-dnd"): SpellSwapResolver {
+/**
+ * Resolve a troca pelo grau da campanha (fora de campanha, o modelo do Fiel ao D&D). `endUser` (DND-80): quem abriu o
+ * wizard; no Personagem Opex, o dono da campanha.
+ */
+export function spellSwapResolver(rigor: MaddoxRigorLevel, endUser: string | null): SpellSwapResolver {
     return async (input) => {
         const { MaddoxSpellSwapRuleModel } = await import("../models/maddox-spell-swap-rule")
         const key = keyOf(input)
@@ -36,7 +39,7 @@ export function spellSwapResolver(rigor: MaddoxRigorLevel = "fiel-dnd"): SpellSw
         if (cached) return { allowed: cached.allowed, source: cached.source }
         try {
             const { askSpellSwap } = await import("./level-up-ai")
-            const decision = interpretSpellSwap(await askSpellSwap({ className: input.className, rigor, traits: input.traits }), input.traits)
+            const decision = interpretSpellSwap(await askSpellSwap({ className: input.className, rigor, traits: input.traits, endUser }), input.traits)
             await MaddoxSpellSwapRuleModel.updateOne({ key }, { $setOnInsert: { key, allowed: decision.allowed, source: decision.source } }, { upsert: true }).catch(() => undefined)
             return decision
         } catch (error) {

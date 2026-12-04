@@ -127,6 +127,7 @@ export const generateOpexMemoryCategories: OpexMemoryClassifier = async (campaig
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS)
     try {
+        // Migração no boot, sem usuário final (DND-80): sem `endUser`, vale o id de sistema do gancho `endUserId`.
         const { text } = await generateAiText({
             provider: model.provider,
             model: model.model,

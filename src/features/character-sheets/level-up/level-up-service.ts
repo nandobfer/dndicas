@@ -36,10 +36,11 @@ async function assertOwner(sheetId: string, actor: SheetLevelUpActor) {
     return ctx
 }
 
-async function swapResolver(campaignId: string | null) {
-    const [{ spellSwapResolver }, { MaddoxCampaignModel }] = await Promise.all([import("@/features/maddox/server/spell-swap"), import("@/features/maddox/models")])
+/** Decisão da troca de magia: o usuário final (DND-80) é quem abriu o wizard (o dono da ficha). */
+async function swapResolver(campaignId: string | null, userId: string) {
+    const [{ spellSwapResolver }, { MaddoxCampaignModel }, { aiEndUserOf }] = await Promise.all([import("@/features/maddox/server/spell-swap"), import("@/features/maddox/models"), import("@/lib/ai/end-user")])
     const campaign = campaignId ? await MaddoxCampaignModel.findById(campaignId).select("rigor").lean<{ rigor: "equilibrado" | "rigoroso" | "fiel-dnd" }>() : null
-    return spellSwapResolver(campaign?.rigor ?? "fiel-dnd")
+    return spellSwapResolver(campaign?.rigor ?? "fiel-dnd", aiEndUserOf(userId))
 }
 
 export async function getSheetLevelUp(sheetId: string, actor: SheetLevelUpActor, subclassId: string | null, statusOnly = false): Promise<SheetLevelUpState> {
@@ -51,7 +52,7 @@ export async function getSheetLevelUp(sheetId: string, actor: SheetLevelUpActor,
     if (statusOnly) return { options: null, campaign, unavailable: null }
     const { buildLevelUpOptions } = await import("./level-up-options")
     try {
-        const options = await buildLevelUpOptions(sheetId, { subclassId, resolveSpellSwap: await swapResolver(campaign?.campaignId ?? null) }, ctx)
+        const options = await buildLevelUpOptions(sheetId, { subclassId, resolveSpellSwap: await swapResolver(campaign?.campaignId ?? null, actor.userId) }, ctx)
         return { options, campaign, unavailable: null }
     } catch (error) {
         if (error instanceof LevelUpError && error.status === 422) return { options: null, campaign, unavailable: error.message }
@@ -69,7 +70,7 @@ export async function applySheetLevelUp(sheetId: string, actor: SheetLevelUpActo
         if (gate.step && gate.step.toLevel !== choices.targetLevel) throw new LevelUpError(`A subida pendente é para o nível ${gate.step.toLevel}.`, 409)
     }
     const { applyLevelUp } = await import("./level-up-apply")
-    const result = await applyLevelUp(sheetId, choices, { userId, by: gate?.step?.kind === "opex" ? "owner" : "player", ...(gate ? { context: { campaign: String(gate.campaignId) } } : {}) }, { resolveSpellSwap: await swapResolver(gate ? String(gate.campaignId) : null) })
+    const result = await applyLevelUp(sheetId, choices, { userId, by: gate?.step?.kind === "opex" ? "owner" : "player", ...(gate ? { context: { campaign: String(gate.campaignId) } } : {}) }, { resolveSpellSwap: await swapResolver(gate ? String(gate.campaignId) : null, userId) })
     if (gate?.step) {
         const { completeLevelUpStep } = await import("@/features/maddox/server/level-ups")
         await completeLevelUpStep(gate.campaignId, gate.step._id, result.gains, userId)

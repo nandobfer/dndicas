@@ -10,6 +10,7 @@ import { MADDOX_CAMPAIGN_AUDIT_ENTITY, MADDOX_COMBAT_OFFLINE_GRACE_MS, MADDOX_CO
 import { MADDOX_ABILITY_LABELS } from "../check-modifier"
 import { adjustDamage, attackMode, attackOutcome, autoCritical, conditionDisplayLabel, criticalExpression, deathSave, exhaustionPenalty, formatDiceExpression, hasCondition, hiddenCondition, isHiddenCondition, parseDiceExpression, rollMatchesMode, saveMode } from "../combat-rules"
 import { findCombatOption, weaponItemId, type CombatOption } from "../combat-options"
+import { maddoxEndUser } from "./ai-end-user"
 import type { CombatActionStep, IMaddoxCombatAction, IMaddoxCombatRoll, TacticalCharacterState } from "../combat-types"
 import type { MaddoxCombatActionInput, MaddoxEndCombatTurnInput } from "../combat-schemas"
 import type { MaddoxGameStateDto } from "../game-types"
@@ -134,7 +135,7 @@ export async function submitCombatAction(campaignId: string, input: MaddoxCombat
             const { validateDeclaration } = await import("./action-validation")
             const conditions = actor.state.conditions.map((condition) => condition.key).join(", ") || "nenhuma"
             const combatText = [`- Gasta: ${option.economy === "bonus" ? "Ação bônus" : "Ação"}${option.uncertain ? ` (usando ${option.label})` : ""}`, `- Condições: ${conditions}`, `- Ficha: ${view.sheet.option.level}º nível, CA ${view.sheet.armorClass}, PV ${view.sheet.hp.hp}/${view.sheet.hp.hpMax}`].join("\n")
-            const verdict = await validateDeclaration({ campaign, character, content: freeText, combat: combatText })
+            const verdict = await validateDeclaration({ campaign, character, content: freeText, combat: combatText, endUser: maddoxEndUser(campaign, userId) })
             if (!verdict.valid) throw new DomainError(409, verdict.reason, "ACTION_INVALID")
         }
     }
@@ -324,14 +325,14 @@ export async function submitCombatAction(campaignId: string, input: MaddoxCombat
  * DND-49: ataque que acertou sem vantagem nem desvantagem — o furtivo vale com um aliado consciente a até 1,5 m do alvo
  * (JEV com a chave ligada; senão, geração curta do narrador). Falha da conferência = vale (o jogo não trava; fica no log).
  */
-async function sneakAllyCondition(campaign: CampaignDoc, combat: TacticalCombat, actor: Extract<CombatActor, { kind: "character" }>, target: CombatActor): Promise<boolean> {
+async function sneakAllyCondition(campaign: CampaignDoc, combat: TacticalCombat, actor: Extract<CombatActor, { kind: "character" }>, target: CombatActor, actorUserId: string | null): Promise<boolean> {
     try {
         const allies = combat.tactical.characters.filter((state) => state.actorKey !== actor.key && !state.left && !state.dead && !state.hpZero).map((state) => state.name)
         const allyCombatants = combat.combatants.filter((item) => item.side === "aliado" && item.tactical && !item.tactical.defeated).map((item) => item.name)
         const recent = await MaddoxCampaignMessageModel.find({ campaignId: campaign._id, kind: "declaration", combatTurn: true }).sort({ _id: -1 }).limit(6).select("content").lean<{ content: string }[]>()
         const situation = [campaign.state?.situation?.trim() ?? "", ...recent.reverse().map((item) => item.content)].filter(Boolean).join("\n\n")
         const { checkSneakAttackCondition } = await import("./combat-prep-ai")
-        const verdict = await checkSneakAttackCondition({ campaign, characterName: actor.name, targetName: target.name, allies: [...allies, ...allyCombatants], situation })
+        const verdict = await checkSneakAttackCondition({ campaign, characterName: actor.name, targetName: target.name, allies: [...allies, ...allyCombatants], situation, endUser: maddoxEndUser(campaign, actorUserId) })
         return verdict.ok
     } catch (error) {
         log.warn({ err: error instanceof Error ? error.message : String(error), campaignId: String(campaign._id) }, "[maddox] conferência do ataque furtivo indisponível; o ataque furtivo foi oferecido")
@@ -466,7 +467,7 @@ async function rollClaimedStep(
         // DND-49: furtivo perguntado depois do acerto — uma vez por turno, nunca com desvantagem; com vantagem vale direto,
         // sem ela, com um aliado a até 1,5 m do alvo.
         if (hit && action.sneakRider && !actor.state.economy.sneakAttackUsed && !computed.disadvantage && action.steps[index + 1]?.kind === "damage") {
-            sneakOffer = computed.advantage || (await sneakAllyCondition(campaign, combat, actor, target))
+            sneakOffer = computed.advantage || (await sneakAllyCondition(campaign, combat, actor, target, message.userId ?? null))
         }
         // DND-49 — Maestria Derrubar: o alvo atingido faz salvaguarda de Constituição (o servidor rola UMA vez, aqui).
         if (hit && mastery?.key === "topple" && target.kind === "combatant" && !hasCondition(target.state, "prone")) {

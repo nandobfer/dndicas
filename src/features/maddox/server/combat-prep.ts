@@ -21,6 +21,7 @@ import { describeSheetChange } from "./combat-sheet-writes"
 import { coinsText, type SheetCoins } from "../coin-rules"
 import { addedOptionDeps, changedPartLabels, optionDeps, overlaySize, prepFingerprint, pruneOverlay, sheetChangePart, type PrepCacheDecision, type PrepFingerprint, type PrepSheetSnapshot } from "../combat-prep-cache"
 import { snapshotOf } from "./combat-prep-cache"
+import { maddoxEndUser } from "./ai-end-user"
 
 /**
  * Preparação da mesa de combate (DND-41) — SOMENTE servidor. Ao abrir o combate tático, cada personagem (inclusive os
@@ -795,6 +796,7 @@ async function runCombatPrep(campaignId: Types.ObjectId, prepId: Types.ObjectId,
             const raw = await untilAborted(
                 ai.reviewCombatSheet({
                     campaign,
+                    endUser: maddoxEndUser(campaign),
                     characterName: claimed.characterName,
                     sheetText: context.sheetText,
                     optionsText: context.optionsText,
@@ -899,7 +901,7 @@ async function checkDownedCharacter(campaign: IMaddoxCampaign, prep: PrepDoc, st
             .map((message) => (message.kind === "narration" ? `Maddox: ${message.content}` : `${message.characterName ?? "Personagem"}: ${message.content}`))
             .join("\n\n")
         const { reviewDownedCharacter } = await import("./combat-prep-ai")
-        const decision = downedDecisionSchema.parse(await reviewDownedCharacter({ campaign, characterName: character.name, currentState: character.currentState ?? "", recent }))
+        const decision = downedDecisionSchema.parse(await reviewDownedCharacter({ campaign, characterName: character.name, currentState: character.currentState ?? "", recent, endUser: maddoxEndUser(campaign) }))
         const { changeCharacterHitPoints, postStillDown } = await import("./hit-points")
         if (decision.decisao === "aplicar" && decision.operacao) {
             const result = await changeCharacterHitPoints({ campaignId: campaign._id, characterName: character.name, operation: decision.operacao, dice: decision.dados ?? null, value: decision.valor ?? null, reason: decision.motivo, turnNumber: prep.turnNumber, origin: "combat-open" })

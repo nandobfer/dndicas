@@ -10,14 +10,15 @@ process.env.AUTH_SECRET ||= "segredo-de-teste-do-maddox"
 
 const narrator = { provider: "openai" as string }
 const generateText = vi.fn()
-const generateAiText = vi.fn(async () => ({ text: '{"sheetChanges":[]}', usage: null, durationMs: 1 }))
+const generateAiText = vi.fn<(request?: Record<string, unknown>) => Promise<{ text: string; usage: null; durationMs: number }>>(async () => ({ text: '{"sheetChanges":[]}', usage: null, durationMs: 1 }))
+const prepareModel = vi.fn<(request?: Record<string, unknown>) => Promise<Record<string, unknown>>>(async () => ({ model: "modelo", providerOptions: {}, reasoning: null, takeStepCost: () => null, dispose: async () => undefined }))
 const ensureMaddoxMcp = vi.fn(async () => undefined)
 const getCatalogEntity = vi.fn(async () => ({ name: "Adaga", description: "Arma simples. Dano 1d4 perfurante." }))
 
 vi.mock("ai", () => ({ generateText, stepCountIs: (count: number) => ({ count }), dynamicTool: (def: Record<string, unknown>) => def }))
 vi.mock("@/lib/ai/stream", () => ({
     generateAiText,
-    prepareModel: vi.fn(async () => ({ model: "modelo", providerOptions: {}, reasoning: null, takeStepCost: () => null, dispose: async () => undefined })),
+    prepareModel,
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
@@ -34,7 +35,7 @@ const { createCatalogReadLog } = await import("@/features/maddox/server/catalog-
 const { verifyMaddoxCatalogToken } = await import("@/features/maddox/server/master-turn-token")
 
 const campaign = { _id: "6a0000000000000000000001", name: "Mesa", rigor: "fiel-dnd" as const }
-const input = (reads = createCatalogReadLog()) => ({ campaign, characterName: "Nala", sheetText: "## Ficha", optionsText: "- opção", sneakAttack: "1d6", reads, jobId: "job-1" })
+const input = (reads = createCatalogReadLog()) => ({ campaign, characterName: "Nala", sheetText: "## Ficha", optionsText: "- opção", sneakAttack: "1d6", reads, jobId: "job-1", endUser: "6a00000000000000000000aa" })
 
 beforeEach(() => {
     narrator.provider = "openai"
@@ -65,6 +66,8 @@ describe("DND-49 — preparação com as ferramentas de catálogo", () => {
         expect(request.stopWhen.count).toBeGreaterThan(1)
         expect(reads.refs).toEqual(["Item:69af29565ba7ae07cb540466"])
         expect(generateAiText).not.toHaveBeenCalled()
+        // DND-80: o usuário final (o dono, na preparação) chega à preparação do modelo, com a origem do consumo.
+        expect(prepareModel.mock.calls.at(-1)![0]).toMatchObject({ endUser: "6a00000000000000000000aa", consumption: { origin: "maddox-combat-prep" } })
     })
 
     it("AI SDK: a consulta que falha conta como falha no registro (o que dependia dela é recusado)", async () => {
@@ -87,6 +90,7 @@ describe("DND-49 — preparação com as ferramentas de catálogo", () => {
         expect(ensureMaddoxMcp).toHaveBeenCalledTimes(1)
         const request = (generateAiText.mock.calls[0] as unknown as [{ instructions: string; provider: string }])[0]
         expect(request.provider).toBe("opencode")
+        expect((generateAiText.mock.calls[0] as unknown as [{ endUser: string }])[0].endUser).toBe("6a00000000000000000000aa")
         expect(request.instructions).toContain("dndicas-maddox")
         expect(request.instructions).toContain("Se a regra que o jogador cita bate com o catálogo, aceite com a fonte")
         const token = /`turno` exatamente com este valor: `([^`]+)`/.exec(request.instructions)![1]

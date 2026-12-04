@@ -347,7 +347,7 @@ type InterviewStreamEvent = { type: "delta"; text: string } | { type: "error"; m
  * ferramentas sai separado por parágrafo.
  */
 async function* streamWithInterviewTools(
-    request: { provider: InterviewerModel["provider"]; model: string; variant: string | null; temperature: number | null; maxOutputTokens: number | null; instructions: string; messages: ModelMessage[]; sessionKey: string; consumption: { origin: string; subject: string } },
+    request: { provider: InterviewerModel["provider"]; model: string; variant: string | null; temperature: number | null; maxOutputTokens: number | null; instructions: string; messages: ModelMessage[]; sessionKey: string; consumption: { origin: string; subject: string }; endUser: string | null },
     context: { interviewId: Types.ObjectId; lockToken: string },
     kind: MaddoxScriptKind,
 ): AsyncGenerator<InterviewStreamEvent> {
@@ -359,7 +359,7 @@ async function* streamWithInterviewTools(
     ])
     let prepared: Awaited<ReturnType<typeof prepareModel>>
     try {
-        prepared = await prepareModel({ provider: request.provider, model: request.model, variant: request.variant, sessionKey: request.sessionKey })
+        prepared = await prepareModel({ provider: request.provider, model: request.model, variant: request.variant, sessionKey: request.sessionKey, endUser: request.endUser, consumption: request.consumption })
     } catch (error) {
         yield { type: "error", message: describeAiError(error, request) }
         return
@@ -475,6 +475,8 @@ export async function runTurn(turn: PreparedTurn, emit: (line: MaddoxInterviewSt
             sessionKey: `maddox-interview:${String(interview._id)}`,
             title: `Maddox · entrevista · ${turn.subject.campaign.name}`,
             consumption: { origin: MADDOX_INTERVIEW_CONSUMPTION_ORIGIN, subject: String(turn.subject.campaign._id) },
+            // DND-80: o usuário entrevistado (dono no cenário, membro no personagem).
+            endUser: (await import("./ai-end-user")).maddoxEndUser(turn.subject.campaign, turn.userId),
         }
         const source = withTools && !viaMcp ? streamWithInterviewTools(request, { interviewId: interview._id, lockToken: token }, kind) : streamAi(request)
         for await (const event of source) {

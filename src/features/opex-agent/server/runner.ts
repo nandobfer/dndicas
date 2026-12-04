@@ -4,6 +4,7 @@ import { Types } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions, type PreparedModel } from "@/lib/ai/stream"
+import { aiEndUser } from "@/lib/ai/end-user"
 import { loggerFor } from "@/lib/logger"
 import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
 import { appDocsInstructions } from "../app-docs"
@@ -233,8 +234,14 @@ function parseModelMessages(json: string): unknown[] {
     }
 }
 
+/** Usuário final do turno (DND-80): o usuário logado ou o visitante anônimo do cookie (`anon:<id>`). */
+function turnEndUser(scope: OpexServerScope): string | null {
+    return scope.kind === "user" ? aiEndUser({ kind: "user", userId: scope.actor.id }) : aiEndUser({ kind: "anonymous", anonymousId: scope.anonymousId })
+}
+
 async function executeTurn(args: TurnArgs): Promise<void> {
     const { sessionId, assistantId, controller, settings, scope } = args
+    const endUser = turnEndUser(scope)
     const startedAt = Date.now()
     const main = settings.main
     let prepared: PreparedModel | null = null
@@ -260,7 +267,14 @@ async function executeTurn(args: TurnArgs): Promise<void> {
                 if (!toolPermittedFor(tool, toolContext.scope, input)) throw new OpexToolError("Esta ação não está disponível para o seu perfil.")
             },
         })
-        prepared = await prepareModel({ provider: main.provider!, model: main.model!, variant: main.variant, sessionKey: `opex:${sessionId}` })
+        prepared = await prepareModel({
+            provider: main.provider!,
+            model: main.model!,
+            variant: main.variant,
+            sessionKey: `opex:${sessionId}`,
+            endUser,
+            consumption: { origin: scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : OPEX_CONSUMPTION_ORIGIN, subject: sessionId },
+        })
         meter = createStepCostMeter(prepared)
         const result = streamText({
             model: prepared.model,
@@ -414,7 +428,7 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
         })
     }
     if (status !== "interrupted" || text) {
-        await refreshSessionTitle(sessionId, settings, { userText: args.userText, assistantText: text, tools: outcome.toolNames }).catch((titleError: unknown) =>
+        await refreshSessionTitle(sessionId, settings, { userText: args.userText, assistantText: text, tools: outcome.toolNames }, turnEndUser(args.scope)).catch((titleError: unknown) =>
             log.warn({ err: titleError, sessionId }, "[opex] falha no subagente de título"),
         )
     }

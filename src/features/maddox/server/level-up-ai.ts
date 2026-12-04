@@ -13,6 +13,8 @@ export interface MilestoneAiInput {
     rigor: MaddoxRigorLevel
     /** Fatos montados pelo servidor (cenário, grupo, gatilho e o que aconteceu desde a última subida). */
     facts: Record<string, string>
+    /** Usuário final (DND-80): o dono da campanha (decisão coletiva). */
+    endUser: string | null
 }
 
 async function withTimeout<T>(ms: number, label: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -82,6 +84,7 @@ export async function askMilestoneNarrator(input: MilestoneAiInput): Promise<unk
             prompt,
             title: `Maddox · marco de nível · ${input.campaignName}`,
             consumption: { origin: MADDOX_LEVEL_MILESTONE_CONSUMPTION_ORIGIN, subject: input.campaignId },
+            endUser: input.endUser,
             signal,
         }),
     )
@@ -92,6 +95,8 @@ export interface SpellSwapAiInput {
     className: string
     rigor: MaddoxRigorLevel
     traits: { id: string; label: string; text: string }[]
+    /** Usuário final (DND-80): quem abriu o wizard; no Personagem Opex, o dono da campanha. */
+    endUser: string | null
 }
 
 /** Decisão do Maddox: a classe permite trocar 1 magia conhecida ao subir de nível? `{ permite, ref, trecho }`. */
@@ -114,6 +119,7 @@ export async function askSpellSwap(input: SpellSwapAiInput): Promise<unknown> {
             prompt,
             title: `Maddox · troca de magia · ${input.className}`,
             consumption: { origin: MADDOX_SPELL_SWAP_CONSUMPTION_ORIGIN, subject: input.className },
+            endUser: input.endUser,
             signal,
         }),
     )

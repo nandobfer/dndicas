@@ -39,7 +39,7 @@ const ATTEMPTS = 2
 
 type InterviewDoc = IMaddoxInterview
 
-async function consolidate<T>(instructions: string, transcript: string, schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } }, interviewer: Awaited<ReturnType<typeof loadInterviewer>>["model"], subject: string): Promise<T> {
+async function consolidate<T>(instructions: string, transcript: string, schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } }, interviewer: Awaited<ReturnType<typeof loadInterviewer>>["model"], subject: string, endUser: string | null): Promise<T> {
     const { generateAiText } = await import("@/lib/ai/stream")
     let lastError = ""
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
@@ -53,6 +53,7 @@ async function consolidate<T>(instructions: string, transcript: string, schema: 
                 prompt: `Conversa da entrevista:\n\n${transcript}\n\nResponda só com o JSON.`,
                 title: "Maddox · consolidação da entrevista",
                 consumption: { origin: MADDOX_INTERVIEW_CONSUMPTION_ORIGIN, subject },
+                endUser,
             })
             const parsed = schema.safeParse(parseJsonObject(text))
             if (parsed.success) return parsed.data
@@ -229,8 +230,9 @@ export async function completeInterview(campaignId: string, kind: MaddoxScriptKi
         const transcript = transcriptText(locked.messages.filter((message) => !message.error))
         const withSheet = kind === "character" && MADDOX_SHEET_RIGORS.includes(subject.campaign.rigor)
         const instructions = buildConsolidationInstructions(context, withSheet, withSheet && Boolean(submittedAbilityCard(locked.messages)))
-        if (kind === "scenario") await completeScenario(subject, locked, token, await consolidate(instructions, transcript, scenarioConsolidationSchema, model, campaignId), userId)
-        else await completeCharacter(subject, locked, token, await consolidate(instructions, transcript, characterConsolidationSchema, model, campaignId), userId)
+        const endUser = (await import("./ai-end-user")).maddoxEndUser(subject.campaign, userId)
+        if (kind === "scenario") await completeScenario(subject, locked, token, await consolidate(instructions, transcript, scenarioConsolidationSchema, model, campaignId, endUser), userId)
+        else await completeCharacter(subject, locked, token, await consolidate(instructions, transcript, characterConsolidationSchema, model, campaignId, endUser), userId)
     } catch (error) {
         await releaseInterviewLock(locked._id, token).catch(() => undefined)
         throw error

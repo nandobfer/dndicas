@@ -79,10 +79,12 @@ export interface CatalogGeneration {
     maxSteps: number
     /** Chave da sessão do provedor (padrão: a da preparação do combate). */
     sessionKey?: string
+    /** Usuário final (DND-80, `maddoxEndUser`): o dono na preparação; quem pediu, no ajuste. */
+    endUser: string | null
 }
 
 /** Geração curta do narrador, sem ferramentas (condição do ataque furtivo, checagem de quem está a 0 PV). */
-async function narratorText(campaign: PrepCampaign, instructions: string, prompt: string, title: string, origin: string, signal: AbortSignal): Promise<string> {
+async function narratorText(campaign: PrepCampaign, instructions: string, prompt: string, title: string, origin: string, signal: AbortSignal, endUser: string | null): Promise<string> {
     const [{ loadNarrator }, { generateAiText }] = await Promise.all([import("./narrator"), import("@/lib/ai/stream")])
     const { model } = await loadNarrator(campaign.rigor)
     const { text } = await generateAiText({
@@ -94,6 +96,7 @@ async function narratorText(campaign: PrepCampaign, instructions: string, prompt
         prompt,
         title,
         consumption: { origin, subject: String(campaign._id) },
+        endUser,
         signal,
     })
     return text
@@ -129,6 +132,7 @@ export async function catalogGeneration(input: CatalogGeneration): Promise<strin
                 prompt: input.prompt,
                 title: input.title,
                 consumption: { origin: input.origin, subject: String(input.campaign._id) },
+                endUser: input.endUser,
                 signal: input.signal,
             })
             return text
@@ -142,7 +146,7 @@ export async function catalogGeneration(input: CatalogGeneration): Promise<strin
         import("./catalog-tools"),
         import("@/lib/ai/consumption"),
     ])
-    const prepared = await prepareModel({ provider: model.provider, model: model.model, variant: model.variant, sessionKey: input.sessionKey ?? `maddox:${String(input.campaign._id)}:combat-prep` })
+    const prepared = await prepareModel({ provider: model.provider, model: model.model, variant: model.variant, sessionKey: input.sessionKey ?? `maddox:${String(input.campaign._id)}:combat-prep`, endUser: input.endUser, consumption: { origin: input.origin, subject: String(input.campaign._id) } })
     try {
         const tools = await buildCatalogAiTools({
             onResult: (_tool, output) => recordCatalogToolResult(input.reads, output),
@@ -206,6 +210,8 @@ export interface ReviewSheetInput {
      * (`parts`, com a chave entre colchetes); `kept` são os ajustes guardados que continuam valendo.
      */
     scope?: { parts: string[]; kept: string }
+    /** Usuário final (DND-80, `maddoxEndUser`): o dono na preparação; quem pediu, no ajuste. */
+    endUser: string | null
 }
 
 /** DND-78: bloco da preparação parcial (só o que mudou; o servidor recusa o resto). */
@@ -258,7 +264,7 @@ export async function reviewCombatSheet(input: ReviewSheetInput): Promise<unknow
         ...questionBlock(input.question),
     ].join("\n\n")
     const text = await withTimeout(MADDOX_COMBAT_PREP_TIMEOUT_MS, "a preparação da ficha", (signal) =>
-        catalogGeneration({ campaign: input.campaign, instructions, prompt, title: `Maddox · preparação do combate · ${input.campaign.name}`, origin: MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_PREP_MAX_STEPS }),
+        catalogGeneration({ campaign: input.campaign, instructions, prompt, title: `Maddox · preparação do combate · ${input.campaign.name}`, origin: MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_PREP_MAX_STEPS, endUser: input.endUser }),
     )
     return parseJsonObject(text)
 }
@@ -302,7 +308,7 @@ export async function reviewAdjustment(input: ReviewAdjustmentInput): Promise<un
         `## Pedido do jogador\n${input.request}`,
     ].join("\n\n")
     const text = await withTimeout(MADDOX_COMBAT_ADJUST_TIMEOUT_MS, "o pedido de ajuste", (signal) =>
-        catalogGeneration({ campaign: input.campaign, instructions, prompt, title: `Maddox · ajuste no combate · ${input.campaign.name}`, origin: MADDOX_COMBAT_ADJUST_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_ADJUST_MAX_STEPS }),
+        catalogGeneration({ campaign: input.campaign, instructions, prompt, title: `Maddox · ajuste no combate · ${input.campaign.name}`, origin: MADDOX_COMBAT_ADJUST_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_ADJUST_MAX_STEPS, endUser: input.endUser }),
     )
     return parseJsonObject(text)
 }
@@ -314,6 +320,8 @@ export interface DownedCharacterInput {
     currentState: string
     /** Narração e declarações recentes. */
     recent: string
+    /** Usuário final (DND-80): o dono da campanha (geração coletiva). */
+    endUser: string | null
 }
 
 /**
@@ -330,7 +338,7 @@ export async function reviewDownedCharacter(input: DownedCharacterInput): Promis
         'Responda SOMENTE com um objeto JSON: {"decisao":"manter"|"aplicar","operacao":"curar|definir|estabilizar|acordar" (quando aplicar),"dados":"2d4+2" (curar com dados, opcional),"valor":n (curar fixo ou definir, opcional),"motivo":"o que na história justifica, curto (os jogadores leem)"}.',
     ].join("\n\n")
     const prompt = [`Personagem: ${input.characterName}`, `## Condição atual na história\n${input.currentState.trim() || "(sem registro)"}`, `## Acontecimentos recentes\n${input.recent.trim() || "(nenhum)"}`].join("\n\n")
-    const text = await withTimeout(MADDOX_COMBAT_DOWNED_CHECK_TIMEOUT_MS, "a checagem de quem está a 0 PV", (signal) => narratorText(input.campaign, instructions, prompt, `Maddox · PV antes do combate · ${input.campaign.name}`, MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal))
+    const text = await withTimeout(MADDOX_COMBAT_DOWNED_CHECK_TIMEOUT_MS, "a checagem de quem está a 0 PV", (signal) => narratorText(input.campaign, instructions, prompt, `Maddox · PV antes do combate · ${input.campaign.name}`, MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal, input.endUser))
     return parseJsonObject(text)
 }
 
@@ -368,6 +376,8 @@ export interface SneakAttackCheckInput {
     allies: string[]
     /** Situação da cena e o "Movimento e posição" recente. */
     situation: string
+    /** Usuário final (DND-80): o jogador que atacou. */
+    endUser: string | null
 }
 
 /** Sem vantagem nem desvantagem: há aliado a até 1,5 m do alvo? JEV com a chave ligada; senão, geração curta do narrador. */
@@ -402,7 +412,7 @@ export async function checkSneakAttackCondition(input: SneakAttackCheckInput): P
         'Decida pela situação e pelas posições descritas. Responda SOMENTE com um objeto JSON: {"ok": true|false, "reason": "quando não valer, explique em uma frase em português do Brasil, falando com o jogador"}.',
     ].join("\n\n")
     const prompt = [`Atacante: ${input.characterName}`, `Alvo: ${input.targetName}`, `Aliados no combate: ${input.allies.join(", ") || "(nenhum)"}`, `## Situação e posições\n${input.situation || "(não registrada)"}`].join("\n")
-    const text = await withTimeout(MADDOX_SNEAK_ATTACK_CHECK_TIMEOUT_MS, "a conferência do ataque furtivo", (signal) => narratorText(input.campaign, instructions, prompt, `Maddox · ataque furtivo · ${input.campaign.name}`, MADDOX_SNEAK_ATTACK_CONSUMPTION_ORIGIN, signal))
+    const text = await withTimeout(MADDOX_SNEAK_ATTACK_CHECK_TIMEOUT_MS, "a conferência do ataque furtivo", (signal) => narratorText(input.campaign, instructions, prompt, `Maddox · ataque furtivo · ${input.campaign.name}`, MADDOX_SNEAK_ATTACK_CONSUMPTION_ORIGIN, signal, input.endUser))
     const parsed = parseJsonObject(text) as { ok?: unknown; reason?: unknown }
     if (parsed.ok === false) return { ok: false, reason: typeof parsed.reason === "string" && parsed.reason.trim() ? parsed.reason.trim().slice(0, 400) : fallback }
     return { ok: true, reason: "" }

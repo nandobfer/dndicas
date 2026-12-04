@@ -104,6 +104,10 @@ describe("Agente Opex — custo do OpenCode Go no consumo", () => {
         await vi.waitFor(() => expect(mocks.recordAiConsumption).toHaveBeenCalledTimes(1))
 
         expect(mocks.prepareModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "opencode-go", model: "deepseek-v4.1-flash", sessionKey: `opex:${sessionId}` }))
+        // DND-80: o usuário final é o usuário logado, no turno e no subagente de título.
+        expect(mocks.prepareModel).toHaveBeenCalledWith(expect.objectContaining({ endUser: "admin-1", consumption: { origin: "opex-agent", subject: sessionId } }))
+        const { refreshSessionTitle } = await import("@/features/opex-agent/server/titler")
+        await vi.waitFor(() => expect(refreshSessionTitle).toHaveBeenCalledWith(sessionId, expect.anything(), expect.anything(), "admin-1"))
         const record = (mocks.recordAiConsumption.mock.calls[0] as unknown as [{ costUsd: number }])[0]
         expect(record).toMatchObject({ provider: "opencode-go", origin: "opex-agent", subject: sessionId, totalTokens: 15 })
         expect(record.costUsd).toBeCloseTo(0.005, 10)

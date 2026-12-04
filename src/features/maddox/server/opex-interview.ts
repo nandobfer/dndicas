@@ -25,6 +25,7 @@ import { isOpexMember, loadOpexAsOwner } from "./opex-members"
 import { decideOpex, loadOpexModel, opexPromptContext } from "./opex-player"
 import { buildOpexInstructions, opexAbilityScoresSchema, opexAbilityScoresTask, opexHitPointsSchema, opexHitPointsTask, opexInterviewReplySchema, opexInterviewReplyTask } from "./opex-prompt"
 import { isOpexRunning, runOpexOnce } from "./opex-runtime"
+import { maddoxEndUser } from "./ai-end-user"
 
 /**
  * Entrevista do Personagem Opex (DND-26) — SOMENTE servidor.
@@ -118,7 +119,7 @@ async function decide(state: Loaded, pending: Exclude<Pending, "proposal" | "non
     const { settings, model } = await loadOpexModel(campaign.rigor)
     const instructions = buildOpexInstructions(await opexPromptContext(campaign, member, character, settings))
     const transcript = transcriptOf(state.doc)
-    const base = { model, instructions, title: `Personagem Opex · entrevista · ${campaign.name}`, origin: MADDOX_OPEX_INTERVIEW_CONSUMPTION_ORIGIN, subject: String(campaign._id) }
+    const base = { model, instructions, title: `Personagem Opex · entrevista · ${campaign.name}`, origin: MADDOX_OPEX_INTERVIEW_CONSUMPTION_ORIGIN, subject: String(campaign._id), endUser: maddoxEndUser(campaign) }
     const userId = member.userId
     if (pending === "ability-scores") {
         const card = pendingAbilityCard(state.doc)

@@ -572,7 +572,8 @@ export async function requestManualSceneImage(campaignId: string, userId: string
     void enqueueMaddoxJob(campaignId, "descrição da imagem da cena", async () => {
         try {
             const { describeCurrentScene, lastTurnContext } = await import("./scene-image-describer")
-            const described = await describeCurrentScene(campaign._id, await lastTurnContext(campaign._id, narration))
+            const { maddoxEndUser } = await import("./ai-end-user")
+            const described = await describeCurrentScene(campaign._id, await lastTurnContext(campaign._id, narration), maddoxEndUser(campaign, userId))
             await MaddoxSceneImageModel.updateOne(
                 { _id: image._id, status: "pending" },
                 {
