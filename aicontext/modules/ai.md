@@ -144,7 +144,9 @@ IA (`OPEX_PROVIDER_RESTRICTIONS`): aparece desabilitado com o motivo e o schema 
 Os cartões renderizam o seletor por `TextProviderTabs` (`src/features/ai/components/agents/`): a lista fica sempre
 visível; sem provedor selecionável conectado (ex.: só o OpenCode, no Opex), o aviso aparece junto da lista; um
 provedor customizado salvo e já excluído aparece como "Provedor removido" (desabilitado e marcado) com o aviso para
-trocar — o mesmo tratamento do `AiProviderTabs` da biblioteca, que não aceita o motivo das restrições por agente.
+trocar só aquela seleção (a indisponibilidade do agente, quando houver, fica no aviso de disponibilidade da aba). O
+grupo continua alcançável pelo teclado: com a opção marcada desabilitada, o `OptionTabs` usa a primeira habilitada
+como ponto de entrada do Tab — o mesmo tratamento do `AiProviderTabs` da biblioteca, que não aceita o motivo das restrições por agente.
 Paridade, aviso e provedor removido: `tests/frontend/ai/provider-selectors-parity.test.tsx`; geração com o provedor
 salvo: `tests/backend/ai/provider-generation.test.ts` (Opex e Entender com IA) e os casos DND-81 de
 `tests/backend/maddox/narrator-campaign.test.ts` e `opex-table.test.ts`.

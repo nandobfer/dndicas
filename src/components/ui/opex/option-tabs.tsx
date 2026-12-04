@@ -69,6 +69,10 @@ export function OptionTabs<T extends string>({
     }
 
     const selectedIndex = options.findIndex((option) => option.value === value)
+    // Ponto de entrada da tabulação: a opção marcada, ou a primeira habilitada quando a marcada está desabilitada (ex.:
+    // "Provedor removido") ou não há marcada — senão o grupo inteiro sai da ordem de tabulação.
+    const selectedEnabled = enabled.some((item) => item.index === selectedIndex)
+    const entryIndex = selectedEnabled ? selectedIndex : (enabled[0]?.index ?? -1)
 
     return (
         <div
@@ -82,8 +86,8 @@ export function OptionTabs<T extends string>({
             {options.map((option, index) => {
                 const isActive = option.value === value
                 const isDisabled = disabled || option.disabled
-                // Roving tabindex: só a opção marcada (ou a primeira) entra na ordem de tabulação.
-                const focusable = selectedIndex >= 0 ? isActive : index === 0
+                // Roving tabindex: só o ponto de entrada entra na ordem de tabulação.
+                const focusable = index === entryIndex
                 const button = (
                     <button
                         key={option.value}

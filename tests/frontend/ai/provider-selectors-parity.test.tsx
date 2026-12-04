@@ -171,8 +171,29 @@ describe("provedor customizado salvo e depois excluído", () => {
         const removed = radioOf("Provedor removido")
         expect(removed.disabled).toBe(true)
         expect(removed.getAttribute("aria-checked")).toBe("true")
-        expect(screen.getByRole("alert").textContent).toMatch(/O provedor salvo foi excluído: escolha outro provedor/)
+        const alert = screen.getByRole("alert").textContent ?? ""
+        expect(alert).toMatch(/O provedor salvo nesta seleção foi excluído: escolha outro provedor/)
+        // O aviso fala só da seleção: a disponibilidade do agente fica no aviso da aba, pelo estado real.
+        expect(alert).not.toMatch(/indisponível/)
         expect(labels()).toEqual([...EXPECTED.slice(0, -1), "Provedor removido"])
+    })
+
+    it.each(cases)("$name continua alcançável e trocável pelo teclado (Tab e setas)", async ({ render }) => {
+        integrations = ALL_INTEGRATIONS.filter((item) => item.id !== "ai_custom_kado")
+        render("custom-kado")
+        const entries = radios().filter((radio) => radio.tabIndex === 0)
+        expect(entries).toHaveLength(1)
+        const entry = entries[0]!
+        // Ponto de entrada: a primeira opção habilitada ("Mesmo do…" quando houver; senão o OpenCode ou o Gemini).
+        expect(entry.disabled).toBe(false)
+        expect(entry).toBe(radios().find((radio) => !radio.disabled))
+        entry.focus()
+        expect(document.activeElement).toBe(entry)
+        fireEvent.keyDown(entry, { key: "End" })
+        // A última habilitada é o Vercel AI Gateway (o "Provedor removido" é pulado).
+        await waitFor(() => expect(radioOf("Vercel AI Gateway").getAttribute("aria-checked")).toBe("true"))
+        expect(screen.getByTestId("selected").textContent).toBe("vercel-gateway")
+        expect(screen.queryByText("Provedor removido")).toBeNull()
     })
 
     it("Entender com IA marca \"Provedor removido\"", async () => {
@@ -180,7 +201,7 @@ describe("provedor customizado salvo e depois excluído", () => {
         understandingQuery.data.settings.main.provider = "custom-kado" as never
         renderWithQueryClient(<EntityUnderstandingTab onDirtyChange={vi.fn()} />)
         await waitFor(() => expect(radioOf("Provedor removido")).toBeTruthy())
-        expect(screen.getByRole("alert").textContent).toMatch(/O provedor salvo foi excluído/)
+        expect(screen.getByRole("alert").textContent).toMatch(/O provedor salvo nesta seleção foi excluído/)
     })
 
     it("provedor salvo que ainda existe não é marcado como removido", () => {
