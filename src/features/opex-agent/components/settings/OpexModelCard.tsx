@@ -13,7 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { apiErrorMessage } from "@/lib/api"
 import { getAiProvider, type AiModelDto, type AiProviderStatusDto } from "@/lib/ai/providers"
 import { useAiModels } from "@/features/ai/hooks/useAi"
-import { isOpexProviderId, OPEX_PROVIDER_IDS, type OpexProviderId } from "../../constants"
+import { anyTextProviderConnected, textProviderOptions } from "@/features/ai/provider-options"
+import { OPEX_PROVIDER_RESTRICTIONS, type OpexProviderId } from "../../constants"
 import type { OpexAgentSettings } from "../../schemas"
 
 const DEFAULT_OPTION = "__default__"
@@ -28,7 +29,10 @@ interface OpexModelCardProps {
     description: string
 }
 
-/** Provedor (só os conectados e com ferramentas), modelo, variante e, no principal, a amostragem. */
+/**
+ * Provedor (a lista completa de texto, com os restritos do agente desabilitados e o motivo), modelo, variante e, no
+ * principal, a amostragem.
+ */
 export function OpexModelCard({ form, target, providers, title, description }: OpexModelCardProps) {
     const errors = form.formState.errors[target]
     const provider = useWatch({ control: form.control, name: `${target}.provider` })
@@ -36,8 +40,7 @@ export function OpexModelCard({ form, target, providers, title, description }: O
     const models = useAiModels(provider)
     const model = models.data?.find((item) => item.id === modelId)
     const def = provider ? getAiProvider(provider) : null
-    const options = providers.filter((item) => isOpexProviderId(item.id))
-    const anyConnected = options.some((item) => item.connected)
+    const anyConnected = anyTextProviderConnected(providers, OPEX_PROVIDER_RESTRICTIONS)
     const id = (field: string) => `opex-${target}-${field}`
 
     const changeProvider = (next: string) => {
@@ -57,23 +60,20 @@ export function OpexModelCard({ form, target, providers, title, description }: O
             <CardContent className="space-y-5 p-6 pt-0">
                 <Field id={id("provider")} label="Provedor" error={errors?.provider?.message}>
                     {!anyConnected && target === "main" ? (
-                        <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado: configure e teste Gemini, Anthropic, OpenAI ou DeepSeek na aba Provedores.</p>
+                        <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado que execute as ferramentas do app: configure e teste um provedor na aba Provedores.</p>
                     ) : (
                         <OptionTabs<string>
                             id={id("provider")}
                             options={[
                                 ...(target === "title" ? [{ value: SAME_AS_MAIN, label: "Mesmo do agente" }] : []),
-                                ...OPEX_PROVIDER_IDS.map((providerId) => {
-                                    const status = options.find((item) => item.id === providerId)
-                                    return { value: providerId, label: getAiProvider(providerId).name, disabled: !status?.connected, title: status?.connected ? undefined : `${getAiProvider(providerId).name}: não conectado` }
-                                }),
+                                ...textProviderOptions(providers, OPEX_PROVIDER_RESTRICTIONS),
                             ]}
                             value={provider ?? (target === "title" ? SAME_AS_MAIN : "")}
                             onChange={changeProvider}
                             className="w-full flex-wrap"
                         />
                     )}
-                    <p className="text-xs text-muted-foreground">O OpenCode não aparece: ele não aceita as ferramentas do app.</p>
+                    <p className="text-xs text-muted-foreground">O OpenCode fica desabilitado: ele {OPEX_PROVIDER_RESTRICTIONS.opencode}.</p>
                 </Field>
 
                 <AnimatePresence initial={false}>

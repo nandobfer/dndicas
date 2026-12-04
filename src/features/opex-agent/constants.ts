@@ -1,17 +1,32 @@
 /** Constantes do "Agente Opex" (módulo puro: tela e servidor). */
 
+import { isAiTextProviderId, type AiTextProviderId } from "@/lib/ai/providers"
+import type { ProviderRestrictions } from "@/features/ai/provider-options"
+
 /** Configuração salva em `ai_feature_settings` (`feature: "opex-agent"`). */
 export const OPEX_FEATURE = "opex-agent"
 
 /** Aba de `/integracoes/ia` com a configuração do agente. */
 export const OPEX_AI_TAB = "agente-opex" as const
 
-/** Provedores do agente: só os que aceitam ferramentas definidas pelo app (o OpenCode de sessão não aceita; o OpenCode Go aceita). */
-export const OPEX_PROVIDER_IDS = ["gemini", "anthropic", "openai", "deepseek", "opencode-go"] as const
-export type OpexProviderId = (typeof OPEX_PROVIDER_IDS)[number]
+/**
+ * Provedores de texto que os agentes com ferramentas do app (Agente Opex e "Entender com IA") NÃO aceitam, com o motivo
+ * (DND-81). É a única restrição: a lista do seletor é a completa (`textProviderOptions`), com estes desabilitados, e
+ * o schema recusa o provedor com o mesmo motivo. O OpenCode de sessão roda o próprio agente e ignora as ferramentas
+ * definidas pelo app (o Maddox só o usa pelo MCP próprio); o OpenCode Go é só inferência e aceita.
+ */
+export const OPEX_PROVIDER_RESTRICTIONS = {
+    opencode: "não executa as ferramentas do app neste agente",
+} as const satisfies ProviderRestrictions
+
+export type OpexProviderId = Exclude<AiTextProviderId, keyof typeof OPEX_PROVIDER_RESTRICTIONS>
+
+export function opexProviderRestriction(value: string): string | null {
+    return (OPEX_PROVIDER_RESTRICTIONS as Record<string, string>)[value] ?? null
+}
 
 export function isOpexProviderId(value: string): value is OpexProviderId {
-    return (OPEX_PROVIDER_IDS as readonly string[]).includes(value)
+    return isAiTextProviderId(value) && opexProviderRestriction(value) === null
 }
 
 /**

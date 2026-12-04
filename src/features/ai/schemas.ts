@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { AI_IMAGE_PROVIDER_IDS, AI_TEXT_PROVIDER_IDS } from "@/lib/ai/providers"
+import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
+import { AI_IMAGE_PROVIDER_IDS } from "@/lib/ai/providers"
 import {
     DEFAULT_ENTITY_IMPORT_INSTRUCTIONS,
     DEFAULT_ENTITY_UNDERSTANDING_INSTRUCTIONS,
@@ -81,7 +82,8 @@ export const DEFAULT_ENTITY_UNDERSTANDING_SETTINGS: EntityUnderstandingSettings 
 export const entityImportSettingsSchema = z
     .object({
         enabled: z.boolean(),
-        provider: z.enum(AI_TEXT_PROVIDER_IDS).nullable(),
+        /** Qualquer provedor de texto do registro, inclusive os customizados (DND-81). */
+        provider: aiTextProviderIdWith("Provedor inválido").nullable(),
         model: z.string().trim().max(200).nullable(),
         agent: z.string().trim().max(100).nullable(),
         variant: z.string().trim().max(50).nullable(),

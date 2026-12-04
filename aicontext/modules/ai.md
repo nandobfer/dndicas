@@ -131,6 +131,17 @@ num provedor fixo.
 Servidor: `src/features/ai/server/{settings,image-generator,entity-understanding,entity-import,memory-block}.ts`.
 A rota genérica `/api/core/ai` (sem consumidor) foi removida.
 
+### Seletores de provedor de texto (DND-81)
+
+Todo seletor de provedor de texto (Importador 5etools, Curador do Engramind, Entender com IA, Agente Opex principal e
+título, Agente Maddox narrador/entrevistador/blocos por rigor e Personagem Opex) monta as opções só com
+`textProviderOptions(providers, restrictions?)` (`src/features/ai/provider-options.ts`) sobre `useAiProviderStatuses`:
+os fixos que geram texto, na ordem do catálogo da biblioteca, e depois os customizados OpenAI compatible; o JEV nunca
+entra (não gera texto). Não crie lista fixa de provedores em tela nem `z.enum` nos schemas: valide com
+`aiTextProviderIdWith` da biblioteca. A única restrição por agente é o **OpenCode** no Agente Opex e no Entender com
+IA (`OPEX_PROVIDER_RESTRICTIONS`): aparece desabilitado com o motivo e o schema o recusa com a mesma mensagem. A
+paridade é coberta por `tests/frontend/ai/provider-selectors-parity.test.tsx`.
+
 ## Memórias
 
 Desde a DND-21 as memórias dos agentes ficam no **Engramind** (ver `engramind.md`). Cada lista antiga de

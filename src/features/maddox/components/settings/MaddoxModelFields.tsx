@@ -10,7 +10,8 @@ import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/opex/select"
 import { apiErrorMessage } from "@/lib/api"
-import { AI_TEXT_PROVIDER_IDS, getAiProvider, type AiModelDto, type AiProviderStatusDto, type AiTextProviderId } from "@/lib/ai/providers"
+import { getAiProvider, type AiModelDto, type AiProviderStatusDto, type AiTextProviderId } from "@/lib/ai/providers"
+import { anyTextProviderConnected, textProviderOptions } from "@/features/ai/provider-options"
 import { useAiAgents, useAiModels } from "@/features/ai/hooks/useAi"
 import type { MaddoxRigorModelTarget, MaddoxSettings } from "../../schemas"
 
@@ -38,7 +39,7 @@ interface MaddoxModelFieldsProps {
 }
 
 /**
- * Provedor (todos os de texto conectados, inclusive o OpenCode), modelo, variante e agente do OpenCode — os
+ * Provedor (a lista completa de texto, inclusive o OpenCode e os customizados), modelo, variante e agente do OpenCode — os
  * mesmos campos na seleção padrão do cartão e em cada bloco por rigor. Trocar o provedor limpa o resto.
  */
 export function MaddoxModelFields({ form, prefix, idPrefix, providers, allowSameAsMain = false, withSampling = false, showDisconnectedNotice = false }: MaddoxModelFieldsProps) {
@@ -50,7 +51,7 @@ export function MaddoxModelFields({ form, prefix, idPrefix, providers, allowSame
     const def = provider ? getAiProvider(provider) : null
     const agents = useAiAgents(def?.supportsAgent === true)
     const model = models.data?.find((item) => item.id === modelId)
-    const anyConnected = providers.some((item) => (AI_TEXT_PROVIDER_IDS as readonly string[]).includes(item.id) && item.connected)
+    const anyConnected = anyTextProviderConnected(providers)
     const id = (field: string) => `${idPrefix}-${field}`
 
     const changeProvider = (next: string) => {
@@ -66,17 +67,13 @@ export function MaddoxModelFields({ form, prefix, idPrefix, providers, allowSame
         <>
             <Field id={id("provider")} label="Provedor" error={errors?.provider?.message}>
                 {!anyConnected && showDisconnectedNotice ? (
-                    <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado: configure e teste OpenCode, Gemini, Anthropic, OpenAI ou DeepSeek na aba Provedores.</p>
+                    <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado: configure e teste um provedor na aba Provedores.</p>
                 ) : (
                     <OptionTabs<string>
                         id={id("provider")}
                         options={[
                             ...(allowSameAsMain ? [{ value: SAME_AS_MAIN, label: "Mesmo do Maddox" }] : []),
-                            ...AI_TEXT_PROVIDER_IDS.map((providerId) => {
-                                const status = providers.find((item) => item.id === providerId)
-                                const name = getAiProvider(providerId).name
-                                return { value: providerId, label: name, disabled: !status?.connected, title: status?.connected ? undefined : `${name}: não conectado` }
-                            }),
+                            ...textProviderOptions(providers),
                         ]}
                         value={provider ?? (allowSameAsMain ? SAME_AS_MAIN : "")}
                         onChange={changeProvider}

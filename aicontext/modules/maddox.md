@@ -65,7 +65,9 @@ usados, o botão fica desabilitado. Cada bloco tem "Remover".
   campanha recebe o modelo resolvido e é realinhada se o bloco mudar.
 - O aviso de disponibilidade da aba reflete só o padrão do narrador.
 
-**Provedores:** todos os de texto, **inclusive o OpenCode** (com seleção de agente). O OpenCode não aceita
+**Provedores:** a lista completa de texto (`textProviderOptions`, DND-81), **inclusive o OpenCode** (com seleção de
+agente) e os customizados OpenAI compatible, em todos os cartões (narrador, entrevistador, Personagem Opex e blocos por
+rigor); o schema valida pelo registro (`aiTextProviderIdWith`), sem lista fixa. O OpenCode não aceita
 as ferramentas do app pela AI SDK: no narrador (Maddox 4) elas chegam ao agente pelo **MCP do Maddox**
 (`/api/maddox/mcp`, seção "Narrador (Maddox 4)"). A seção OpenCode ganhou a **URL do MCP do Maddox** (`opencode.mcpUrl`,
 vazia = `NEXT_PUBLIC_APP_URL`/`AUTH_URL` + `/api/maddox/mcp`) e o card **"MCP do Maddox"** (situação no OpenCode,
@@ -500,7 +502,8 @@ retorno avisa o modelo (`truncated` com os campos cortados) para ele consolidar 
 | `update_character_state` | `character.currentState` (o perfil da entrevista não muda) |
 | `suggest_actions` | Sugestões de ação por personagem no job, gravadas com a narração (`message.actionOptions`). Veja "Sugestões de ação (DND-30)" |
 
-**Provedores.** Gemini, Anthropic, OpenAI, DeepSeek e OpenCode Go: `streamText` com as ferramentas (até 12 passos,
+**Provedores.** Todos os de texto exceto o OpenCode (Gemini, Anthropic, OpenAI, DeepSeek, OpenCode Go, Command Code,
+Vercel AI Gateway e customizados): `streamText` com as ferramentas (até 12 passos,
 `MADDOX_NARRATOR_MAX_STEPS`; no OpenCode Go a chave de conversa é `maddox:<campanha>:narrator`). **OpenCode:** sessão `narrator` da campanha (`ensureMaddoxSession`), sem ferramentas na chamada;
 antes de narrar, `ensureMaddoxMcp` confere no OpenCode (`mcp.list`, no diretório das sessões) o MCP **`dndicas-maddox`** e, se
 faltar, adiciona (`mcp.add`, remoto, sem OAuth) e conecta; sem conexão = 409 `MADDOX_UNAVAILABLE` (o turno fica com falha e é

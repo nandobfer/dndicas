@@ -11,6 +11,7 @@ import { apiErrorMessage } from "@/lib/api"
 import { FORM_GRID_WIDE } from "@/components/ui/opex/form-grid"
 import { getAiProvider, type AiModelDto, type AiProviderId, type AiProviderStatusDto } from "@/lib/ai/providers"
 import { useAiAgents, useAiModels } from "../../hooks/useAi"
+import { anyTextProviderConnected, textProviderOptions } from "../../provider-options"
 
 const DEFAULT_OPTION = "__default__"
 
@@ -42,7 +43,6 @@ export function ProviderModelCard<T extends ProviderModelFields>({ form, provide
     const models = useAiModels(provider)
     const agents = useAiAgents(def?.supportsAgent === true)
     const model = models.data?.find((item) => item.id === modelId)
-    const connected = providers.filter((item) => item.connected)
 
     return (
         <Card>
@@ -53,12 +53,12 @@ export function ProviderModelCard<T extends ProviderModelFields>({ form, provide
             <CardContent className="space-y-5 p-6 pt-0">
                 {!fixedProvider && (
                     <Field id="ai-provider" label="Provedor" error={errors.provider?.message}>
-                        {connected.length === 0 ? (
+                        {!anyTextProviderConnected(providers) ? (
                             <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado: configure e teste um provedor na aba Provedores.</p>
                         ) : (
                             <OptionTabs<AiProviderId>
                                 id="ai-provider"
-                                options={providers.map((item) => ({ value: item.id, label: item.name, disabled: !item.connected, title: item.connected ? item.name : `${item.name}: não conectado` }))}
+                                options={textProviderOptions(providers)}
                                 value={provider ?? ("" as AiProviderId)}
                                 onChange={(next) => onProviderChange?.(next)}
                                 className="w-full flex-wrap"

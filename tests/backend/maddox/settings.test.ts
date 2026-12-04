@@ -6,8 +6,15 @@ const statuses = vi.fn(async () => [
     { id: "opencode", configured: true, connected: true },
     { id: "gemini", configured: true, connected: true },
     { id: "anthropic", configured: true, connected: false },
+    { id: "custom-kado", configured: true, connected: true },
 ])
-const listAiModels = vi.fn(async (provider: string) => (provider === "opencode" ? [{ id: "anthropic/claude", name: "Claude", variants: ["high"] }] : [{ id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", variants: [] }]))
+const listAiModels = vi.fn(async (provider: string) =>
+    provider === "opencode"
+        ? [{ id: "anthropic/claude", name: "Claude", variants: ["high"] }]
+        : provider === "custom-kado"
+          ? [{ id: "kado-large", name: "Kado Large", variants: ["high"] }]
+          : [{ id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", variants: [] }],
+)
 const listAiAgents = vi.fn(async () => [{ id: "build", name: "build" }])
 
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(async () => undefined), recordAudit, AcaoAuditoria: { CRIAR: "CRIAR", ATUALIZAR: "ATUALIZAR", EXCLUIR: "EXCLUIR" } }))
@@ -65,6 +72,30 @@ describe("configuração do Agente Maddox", () => {
         expect(reloaded.settings.jev["question-or-action"]).toBe(true)
         expect(reloaded.settings.jev["requires-check"]).toBe(false)
         expect(reloaded.availability.available).toBe(true)
+    })
+
+    it("provedor customizado (OpenAI compatible) no Maddox, no entrevistador, no Personagem Opex e por rigor: valida, salva e relê (DND-81)", async () => {
+        const custom = { provider: "custom-kado", model: "kado-large", agent: null, variant: "high" } as const
+        const settings = configured({
+            main: { ...custom, temperature: 0.5, maxOutputTokens: 2048 },
+            interviewer: custom,
+            opexCharacter: custom,
+            rigorModels: { main: [{ rigor: "rigoroso", ...custom }], interviewer: [], opexCharacter: [{ rigor: "narrativo", ...custom }] },
+        } as Partial<Settings>)
+        expect(maddoxSettingsSchema.safeParse(settings).success).toBe(true)
+        await saveMaddoxSettings(settings, "admin-1")
+        const reloaded = await getMaddoxSettings()
+        expect(reloaded.settings.main).toEqual({ ...custom, temperature: 0.5, maxOutputTokens: 2048 })
+        expect(reloaded.settings.interviewer).toEqual(custom)
+        expect(reloaded.settings.opexCharacter).toEqual(custom)
+        expect(reloaded.settings.rigorModels.opexCharacter).toEqual([{ rigor: "narrativo", ...custom }])
+        expect(reloaded.availability.available).toBe(true)
+    })
+
+    it("provedor inexistente é recusado no campo provider (DND-81)", () => {
+        const result = maddoxSettingsSchema.safeParse(configured({ opexCharacter: { provider: "inexistente", model: "x", agent: null, variant: null } } as never))
+        expect(result.success).toBe(false)
+        if (!result.success) expect(result.error.issues.find((issue) => issue.path.join(".") === "opexCharacter.provider")?.message).toBe("Provedor inválido")
     })
 
     it("audita a criação e depois a atualização", async () => {
