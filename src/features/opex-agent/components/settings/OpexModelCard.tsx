@@ -7,13 +7,12 @@ import { Field } from "@/components/ui/opex/field"
 import { FieldTrigger } from "@/components/ui/opex/field-trigger"
 import { FORM_GRID_WIDE } from "@/components/ui/opex/form-grid"
 import { Input } from "@/components/ui/opex/input"
-import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/opex/select"
 import { apiErrorMessage } from "@/lib/api"
 import { getAiProvider, type AiModelDto, type AiProviderStatusDto } from "@/lib/ai/providers"
 import { useAiModels } from "@/features/ai/hooks/useAi"
-import { anyTextProviderConnected, textProviderOptions } from "@/features/ai/provider-options"
+import { TextProviderTabs } from "@/features/ai/components/agents/TextProviderTabs"
 import { OPEX_PROVIDER_RESTRICTIONS, type OpexProviderId } from "../../constants"
 import type { OpexAgentSettings } from "../../schemas"
 
@@ -40,7 +39,6 @@ export function OpexModelCard({ form, target, providers, title, description }: O
     const models = useAiModels(provider)
     const model = models.data?.find((item) => item.id === modelId)
     const def = provider ? getAiProvider(provider) : null
-    const anyConnected = anyTextProviderConnected(providers, OPEX_PROVIDER_RESTRICTIONS)
     const id = (field: string) => `opex-${target}-${field}`
 
     const changeProvider = (next: string) => {
@@ -59,20 +57,15 @@ export function OpexModelCard({ form, target, providers, title, description }: O
             </CardHeader>
             <CardContent className="space-y-5 p-6 pt-0">
                 <Field id={id("provider")} label="Provedor" error={errors?.provider?.message}>
-                    {!anyConnected && target === "main" ? (
-                        <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado que execute as ferramentas do app: configure e teste um provedor na aba Provedores.</p>
-                    ) : (
-                        <OptionTabs<string>
-                            id={id("provider")}
-                            options={[
-                                ...(target === "title" ? [{ value: SAME_AS_MAIN, label: "Mesmo do agente" }] : []),
-                                ...textProviderOptions(providers, OPEX_PROVIDER_RESTRICTIONS),
-                            ]}
-                            value={provider ?? (target === "title" ? SAME_AS_MAIN : "")}
-                            onChange={changeProvider}
-                            className="w-full flex-wrap"
-                        />
-                    )}
+                    <TextProviderTabs
+                        id={id("provider")}
+                        providers={providers}
+                        restrictions={OPEX_PROVIDER_RESTRICTIONS}
+                        leadingOptions={target === "title" ? [{ value: SAME_AS_MAIN, label: "Mesmo do agente" }] : []}
+                        value={provider ?? (target === "title" ? SAME_AS_MAIN : null)}
+                        onChange={changeProvider}
+                        emptyText="Nenhum provedor conectado que execute as ferramentas do app: configure e teste um provedor na aba Provedores."
+                    />
                     <p className="text-xs text-muted-foreground">O OpenCode fica desabilitado: ele {OPEX_PROVIDER_RESTRICTIONS.opencode}.</p>
                 </Field>
 

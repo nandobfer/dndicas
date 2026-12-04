@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { useForm, useWatch, type UseFormReturn } from "react-hook-form"
 import { renderWithQueryClient } from "../test-utils"
@@ -15,7 +15,7 @@ import type { MaddoxModelPrefix } from "@/features/maddox/components/settings/Ma
  */
 
 const healthy = (id: string, name = id) => ({ id, name, configured: true, health: { status: "ok" } })
-const integrations = [
+const ALL_INTEGRATIONS = [
     healthy("ai_opencode"),
     healthy("ai_gemini"),
     healthy("ai_command_code"),
@@ -23,6 +23,7 @@ const integrations = [
     healthy("ai_jev"),
     healthy("ai_custom_kado", "Kado"),
 ]
+let integrations = ALL_INTEGRATIONS
 
 /** Mesmo objeto a cada render: a aba reinicia o formulário quando `data` muda. */
 const understandingQuery = {
@@ -60,9 +61,9 @@ function Watched({ form, name }: { form: UseFormReturn<never>; name: string }) {
     return <output data-testid="selected">{String(value ?? "")}</output>
 }
 
-function ImporterHarness() {
+function ImporterHarness({ initial = null }: { initial?: string | null }) {
     const { providers } = useAiProviderStatuses()
-    const form = useForm<ProviderModelFields>({ defaultValues: { provider: null, model: null, agent: null, variant: null } })
+    const form = useForm<ProviderModelFields>({ defaultValues: { provider: initial as never, model: null, agent: null, variant: null } })
     return (
         <>
             <ProviderModelCard form={form} providers={providers} onProviderChange={(next) => form.setValue("provider", next)} />
@@ -71,9 +72,11 @@ function ImporterHarness() {
     )
 }
 
-function OpexHarness({ target }: { target: "main" | "title" }) {
+function OpexHarness({ target, initial = null }: { target: "main" | "title"; initial?: string | null }) {
     const { providers } = useAiProviderStatuses()
-    const form = useForm<OpexAgentSettings>({ defaultValues: structuredClone(DEFAULT_OPEX_AGENT_SETTINGS) })
+    const defaults = structuredClone(DEFAULT_OPEX_AGENT_SETTINGS)
+    defaults[target].provider = initial as never
+    const form = useForm<OpexAgentSettings>({ defaultValues: defaults })
     return (
         <>
             <OpexModelCard form={form} target={target} providers={providers} title="Cartão" description="Teste" />
@@ -82,14 +85,16 @@ function OpexHarness({ target }: { target: "main" | "title" }) {
     )
 }
 
-function MaddoxHarness({ prefix }: { prefix: MaddoxModelPrefix }) {
+function MaddoxHarness({ prefix, initial = null }: { prefix: MaddoxModelPrefix; initial?: string | null }) {
     const { providers } = useAiProviderStatuses(true)
     const defaults = structuredClone(DEFAULT_MADDOX_SETTINGS)
     defaults.rigorModels.main = [{ rigor: "rigoroso", provider: null, model: null, agent: null, variant: null }]
+    if (prefix === "rigorModels.main.0") defaults.rigorModels.main[0]!.provider = initial as never
+    else if (prefix === "main" || prefix === "interviewer" || prefix === "opexCharacter") defaults[prefix].provider = initial as never
     const form = useForm<MaddoxSettings>({ defaultValues: defaults })
     return (
         <>
-            <MaddoxModelFields form={form} prefix={prefix} idPrefix="t" providers={providers} allowSameAsMain={prefix !== "main"} />
+            <MaddoxModelFields form={form} prefix={prefix} idPrefix="t" providers={providers} allowSameAsMain={prefix !== "main"} showDisconnectedNotice={prefix === "main"} />
             <Watched form={form as never} name={`${prefix}.provider`} />
         </>
     )
@@ -99,15 +104,21 @@ const radios = () => within(screen.getAllByRole("radiogroup")[0]!).getAllByRole(
 const labels = () => radios().map((radio) => radio.textContent ?? "").filter((label) => !SAME_AS.test(label))
 const radioOf = (label: string) => radios().find((radio) => radio.textContent === label)!
 
-const cases: Array<{ name: string; render: () => unknown; restricted: boolean }> = [
-    { name: "Importador 5etools (referência)", render: () => renderWithQueryClient(<ImporterHarness />), restricted: false },
-    { name: "Agente Opex: principal", render: () => renderWithQueryClient(<OpexHarness target="main" />), restricted: true },
-    { name: "Agente Opex: título e resumo", render: () => renderWithQueryClient(<OpexHarness target="title" />), restricted: true },
-    { name: "Agente Maddox: narrador", render: () => renderWithQueryClient(<MaddoxHarness prefix="main" />), restricted: false },
-    { name: "Agente Maddox: entrevistador", render: () => renderWithQueryClient(<MaddoxHarness prefix="interviewer" />), restricted: false },
-    { name: "Personagem Opex", render: () => renderWithQueryClient(<MaddoxHarness prefix="opexCharacter" />), restricted: false },
-    { name: "Agente Maddox: bloco por rigor", render: () => renderWithQueryClient(<MaddoxHarness prefix="rigorModels.main.0" />), restricted: false },
+type Case = { name: string; render: (initial?: string | null) => unknown; restricted: boolean; notice: boolean }
+const cases: Case[] = [
+    { name: "Importador 5etools (referência)", render: (initial) => renderWithQueryClient(<ImporterHarness initial={initial} />), restricted: false, notice: true },
+    { name: "Agente Opex: principal", render: (initial) => renderWithQueryClient(<OpexHarness target="main" initial={initial} />), restricted: true, notice: true },
+    { name: "Agente Opex: título e resumo", render: (initial) => renderWithQueryClient(<OpexHarness target="title" initial={initial} />), restricted: true, notice: false },
+    { name: "Agente Maddox: narrador", render: (initial) => renderWithQueryClient(<MaddoxHarness prefix="main" initial={initial} />), restricted: false, notice: true },
+    { name: "Agente Maddox: entrevistador", render: (initial) => renderWithQueryClient(<MaddoxHarness prefix="interviewer" initial={initial} />), restricted: false, notice: false },
+    { name: "Personagem Opex", render: (initial) => renderWithQueryClient(<MaddoxHarness prefix="opexCharacter" initial={initial} />), restricted: false, notice: false },
+    { name: "Agente Maddox: bloco por rigor", render: (initial) => renderWithQueryClient(<MaddoxHarness prefix="rigorModels.main.0" initial={initial} />), restricted: false, notice: false },
 ]
+
+beforeEach(() => {
+    integrations = ALL_INTEGRATIONS
+    understandingQuery.data.settings = structuredClone(DEFAULT_ENTITY_UNDERSTANDING_SETTINGS)
+})
 
 describe("seletores de provedor de texto: mesma lista em todos os agentes (DND-81)", () => {
     it.each(cases)("$name mostra a lista completa e permite escolher o provedor customizado", async ({ render, restricted }) => {
@@ -130,3 +141,58 @@ describe("seletores de provedor de texto: mesma lista em todos os agentes (DND-8
         expect(screen.getByText(/O OpenCode fica desabilitado: ele não executa as ferramentas do app neste agente/)).toBeTruthy()
     })
 })
+
+describe("só o OpenCode conectado", () => {
+    const NOTICE = /Nenhum provedor conectado/
+
+    it.each(cases)("$name mantém a lista visível (com o aviso onde houver)", ({ render, restricted, notice }) => {
+        integrations = [healthy("ai_opencode")]
+        render()
+        expect(labels()).toEqual(EXPECTED.slice(0, -1))
+        expect(radioOf("OpenCode").disabled).toBe(restricted)
+        expect(Boolean(screen.queryByText(NOTICE))).toBe(notice && restricted)
+    })
+
+    it("Entender com IA mostra o aviso junto da lista, com o OpenCode desabilitado pelo motivo", async () => {
+        integrations = [healthy("ai_opencode")]
+        renderWithQueryClient(<EntityUnderstandingTab onDirtyChange={vi.fn()} />)
+        await waitFor(() => expect(screen.getAllByRole("radiogroup").length).toBeGreaterThan(0))
+        expect(screen.getByText(/Nenhum provedor conectado que execute as ferramentas do app/)).toBeTruthy()
+        expect(labels()).toEqual(EXPECTED.slice(0, -1))
+        expect(radioOf("OpenCode").disabled).toBe(true)
+        expect(radioOf("OpenCode").title).toBe("OpenCode: não executa as ferramentas do app neste agente")
+    })
+})
+
+describe("provedor customizado salvo e depois excluído", () => {
+    it.each(cases)("$name marca \"Provedor removido\" e pede para trocar", ({ render }) => {
+        integrations = ALL_INTEGRATIONS.filter((item) => item.id !== "ai_custom_kado")
+        render("custom-kado")
+        const removed = radioOf("Provedor removido")
+        expect(removed.disabled).toBe(true)
+        expect(removed.getAttribute("aria-checked")).toBe("true")
+        expect(screen.getByRole("alert").textContent).toMatch(/O provedor salvo foi excluído: escolha outro provedor/)
+        expect(labels()).toEqual([...EXPECTED.slice(0, -1), "Provedor removido"])
+    })
+
+    it("Entender com IA marca \"Provedor removido\"", async () => {
+        integrations = ALL_INTEGRATIONS.filter((item) => item.id !== "ai_custom_kado")
+        understandingQuery.data.settings.main.provider = "custom-kado" as never
+        renderWithQueryClient(<EntityUnderstandingTab onDirtyChange={vi.fn()} />)
+        await waitFor(() => expect(radioOf("Provedor removido")).toBeTruthy())
+        expect(screen.getByRole("alert").textContent).toMatch(/O provedor salvo foi excluído/)
+    })
+
+    it("provedor salvo que ainda existe não é marcado como removido", () => {
+        assertKeptSelection(cases)
+    })
+})
+
+function assertKeptSelection(list: Case[]) {
+    for (const item of list) {
+        const { unmount } = item.render("custom-kado") as { unmount: () => void }
+        expect(screen.queryByText("Provedor removido")).toBeNull()
+        expect(radioOf("Kado").getAttribute("aria-checked")).toBe("true")
+        unmount()
+    }
+}

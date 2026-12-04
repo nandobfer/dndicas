@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { toProviderStatuses } from "@/features/ai/hooks/useAi"
-import { anyTextProviderConnected, textProviderOptions } from "@/features/ai/provider-options"
+import { anyTextProviderConnected, isRemovedTextProvider, textProviderOptions } from "@/features/ai/provider-options"
 import { OPEX_PROVIDER_RESTRICTIONS } from "@/features/opex-agent/constants"
 
 const healthy = (id: string, name = id) => ({ id, name, configured: true, health: { status: "ok" } })
@@ -24,5 +24,13 @@ describe("textProviderOptions (fonte única dos seletores de provedor de texto, 
         expect(options.find((option) => option.value === "opencode")).toEqual({ value: "opencode", label: "OpenCode", disabled: true, title: "OpenCode: não executa as ferramentas do app neste agente" })
         expect(anyTextProviderConnected(toProviderStatuses([healthy("ai_opencode")] as never), OPEX_PROVIDER_RESTRICTIONS)).toBe(false)
         expect(anyTextProviderConnected(toProviderStatuses([healthy("ai_opencode")] as never))).toBe(true)
+    })
+
+    it("provedor customizado salvo e excluído é reconhecido; sem a lista carregada, não", () => {
+        const statuses = toProviderStatuses(integrations as never)
+        expect(isRemovedTextProvider(statuses, "custom-velho")).toBe(true)
+        expect(isRemovedTextProvider(statuses, "custom-kado")).toBe(false)
+        expect(isRemovedTextProvider(statuses, "gemini")).toBe(false)
+        expect(isRemovedTextProvider([], "custom-velho")).toBe(false)
     })
 })

@@ -1,4 +1,4 @@
-import { getAiProvider, isAiProviderId, type AiProviderId, type AiProviderStatusDto } from "@/lib/ai/providers"
+import { getAiProvider, isAiProviderId, isCustomAiProviderId, type AiProviderId, type AiProviderStatusDto } from "@/lib/ai/providers"
 
 /**
  * Seletores de provedor de texto (DND-81, módulo PURO): a única fonte das opções de provedor das features e agentes de
@@ -28,6 +28,14 @@ export function textProviderOptions(providers: readonly AiProviderStatusDto[], r
         if (restriction) return { value: item.id, label: item.name, disabled: true, title: `${item.name}: ${restriction}` }
         return { value: item.id, label: item.name, disabled: !item.connected, title: item.connected ? item.name : `${item.name}: não conectado` }
     })
+}
+
+/**
+ * O valor salvo é um provedor customizado que já foi excluído? Mesma regra do `AiProviderTabs` da biblioteca (OPE-230,
+ * D4): sem a lista carregada não dá para dizer que foi excluído.
+ */
+export function isRemovedTextProvider(providers: readonly AiProviderStatusDto[], value: string | null | undefined): value is AiProviderId {
+    return Boolean(value && isCustomAiProviderId(value) && providers.length > 0 && !providers.some((item) => item.id === value))
 }
 
 /** Há algum provedor de texto conectado e permitido? */

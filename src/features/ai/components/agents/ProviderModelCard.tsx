@@ -4,14 +4,13 @@ import { Controller, useWatch, type UseFormReturn } from "react-hook-form"
 import { GlassCard as Card, GlassCardContent as CardContent, GlassCardDescription as CardDescription, GlassCardHeader as CardHeader, GlassCardTitle as CardTitle } from "@/components/ui/glass-card"
 import { Field } from "@/components/ui/opex/field"
 import { FieldTrigger } from "@/components/ui/opex/field-trigger"
-import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/opex/select"
 import { apiErrorMessage } from "@/lib/api"
 import { FORM_GRID_WIDE } from "@/components/ui/opex/form-grid"
 import { getAiProvider, type AiModelDto, type AiProviderId, type AiProviderStatusDto } from "@/lib/ai/providers"
 import { useAiAgents, useAiModels } from "../../hooks/useAi"
-import { anyTextProviderConnected, textProviderOptions } from "../../provider-options"
+import { TextProviderTabs } from "./TextProviderTabs"
 
 const DEFAULT_OPTION = "__default__"
 
@@ -53,17 +52,13 @@ export function ProviderModelCard<T extends ProviderModelFields>({ form, provide
             <CardContent className="space-y-5 p-6 pt-0">
                 {!fixedProvider && (
                     <Field id="ai-provider" label="Provedor" error={errors.provider?.message}>
-                        {!anyTextProviderConnected(providers) ? (
-                            <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor conectado: configure e teste um provedor na aba Provedores.</p>
-                        ) : (
-                            <OptionTabs<AiProviderId>
-                                id="ai-provider"
-                                options={textProviderOptions(providers)}
-                                value={provider ?? ("" as AiProviderId)}
-                                onChange={(next) => onProviderChange?.(next)}
-                                className="w-full flex-wrap"
-                            />
-                        )}
+                        <TextProviderTabs
+                            id="ai-provider"
+                            providers={providers}
+                            value={provider}
+                            onChange={(next) => onProviderChange?.(next as AiProviderId)}
+                            emptyText="Nenhum provedor conectado: configure e teste um provedor na aba Provedores."
+                        />
                     </Field>
                 )}
 
