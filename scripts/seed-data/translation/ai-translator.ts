@@ -10,7 +10,7 @@
  */
 
 /** Import tardio: a camada de IA (SDKs dos provedores) só carrega quando a primeira tradução roda. */
-async function generateEntityImportText(prompt: string, options: { subject?: string | null }): Promise<string> {
+async function generateEntityImportText(prompt: string, options: { subject?: string | null; endUser?: string | null }): Promise<string> {
     const service = await import('../../../src/features/ai/server/entity-import');
     return service.generateEntityImportText(prompt, options);
 }
@@ -52,6 +52,16 @@ export class AiTranslator extends BaseTranslator {
     readonly name = 'IA (Importador 5etools)';
 
     private rateLimitRpm = 0;
+    /**
+     * Usuário final das traduções (DND-80): o id do usuário do app que pediu a geração (`aiEndUserOf`). O script de seed
+     * não informa: a tradução cai no id de sistema (gancho `endUserId`).
+     */
+    private readonly endUser: string | null;
+
+    constructor(options: { endUser?: string | null } = {}) {
+        super();
+        this.endUser = options.endUser ?? null;
+    }
     private rateLimitRpd = 0;
 
     /** Timestamps (ms) of each AI request made this session, for RPM tracking */
@@ -143,7 +153,7 @@ ${descriptionHtml}`;
 
         try {
             this.recordRequest();
-            return await generateEntityImportText(prompt, { subject: 'seed-script' });
+            return await generateEntityImportText(prompt, { subject: 'seed-script', endUser: this.endUser });
         } catch (err) {
             const isRateLimit =
                 err instanceof Error &&
@@ -158,7 +168,7 @@ ${descriptionHtml}`;
                 const retrySeconds = retryMatch ? parseInt(retryMatch[1], 10) + 5 : 65;
                 await this.sleep(retrySeconds * 1000, `429 from API — retry in ${retrySeconds}s`);
                 this.recordRequest();
-                return await generateEntityImportText(prompt, { subject: 'seed-script' });
+                return await generateEntityImportText(prompt, { subject: 'seed-script', endUser: this.endUser });
             }
 
             throw err;

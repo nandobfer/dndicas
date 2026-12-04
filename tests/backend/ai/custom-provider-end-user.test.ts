@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
  * DND-80: provedor customizado (Kado, OpenAI compatible) com o identificador do usuário final ligado. O caminho é o real:
  * a fachada `@/lib/ai/stream` → `prepareModel` da biblioteca → `fetch` simulado. Só o cadastro (Mongo) é trocado por
  * um dublê. O corpo enviado leva o SHA-256 do id do usuário do app (`aiEndUser`); sem usuário, o id fixo de sistema
- * pelo gancho do app (`appIaServerHooks`). Nunca há rede.
+ * pelo gancho que o runtime do app registra (`src/lib/integrations/runtime.ts`). Nunca há rede.
  */
 
 const store = vi.hoisted(() => ({ docs: [] as Record<string, unknown>[] }))
@@ -20,12 +20,12 @@ vi.mock("@nandobfer/integracoes/modules/integrations/ia/custom/model", () => ({
 
 const { defineIntegration } = await import("@nandobfer/integracoes")
 const { createTestRuntime } = await import("@nandobfer/integracoes/testing")
-const { configureIaServer } = await import("@nandobfer/integracoes/ia/server")
 const { invalidateCustomProviders, customProviderDefinition } = await Promise.all([
     import("@nandobfer/integracoes/modules/integrations/ia/custom/server"),
     import("@nandobfer/integracoes/modules/integrations/ia/custom/pure"),
 ]).then(([server, pure]) => ({ invalidateCustomProviders: server.invalidateCustomProviders, customProviderDefinition: pure.customProviderDefinition }))
-const { appIaServerHooks } = await import("@/lib/integrations/ia-hooks")
+// O registro real do gancho: o runtime da central (o mesmo módulo que o app carrega no boot) chama `configureIaServer`.
+await import("@/lib/integrations/runtime")
 const { AI_SYSTEM_END_USER, aiEndUser, aiEndUserOf } = await import("@/lib/ai/end-user")
 const { prepareModel } = await import("@/lib/ai/stream")
 const { generateText } = await import("ai")
@@ -59,13 +59,11 @@ beforeEach(() => {
     store.docs = [{ slug: SLUG, name: "Kado", baseUrl: "https://api.kado.so/v1", manualModels: [{ id: "kado" }], endUserId: { enabled: true, field: "safety_identifier" }, fallbackEndUserId: "reserva-do-provedor", createdAt: now, updatedAt: now }]
     createTestRuntime({ integrations: [hub, customProviderDefinition({ slug: SLUG, name: "Kado", baseUrl: "https://api.kado.so/v1" })] })
     invalidateCustomProviders()
-    configureIaServer(appIaServerHooks)
     fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => completion())
 })
 
 afterEach(() => {
     vi.restoreAllMocks()
-    configureIaServer({})
 })
 
 describe("DND-80 — safety_identifier do Kado pelo usuário do app", () => {

@@ -7,6 +7,7 @@ import type { GeneratedSpellCandidate } from "../../../src/features/entity-gener
 const translatorMocks = vi.hoisted(() => ({
     configure: vi.fn(),
     translateItem: vi.fn(),
+    created: vi.fn(),
 }))
 
 vi.mock("node:fs/promises", () => ({
@@ -64,6 +65,9 @@ vi.mock("../../../src/features/entity-generation/server/entity-generation-image-
 
 vi.mock("../../../scripts/seed-data/translation/ai-translator", () => ({
     AiTranslator: class {
+        constructor(options?: unknown) {
+            translatorMocks.created(options)
+        }
         configure(config: unknown) {
             translatorMocks.configure(config)
         }
@@ -122,6 +126,8 @@ describe("spell AI generation service", () => {
         const result = await generateSpellCandidates("spell-1", "user-1", onProgress)
 
         expect(translatorMocks.configure).toHaveBeenCalledWith({ rpm: 0, rpd: 0 })
+        // DND-80: o administrador que pediu a geração é o usuário final das traduções (não o id de sistema).
+        expect(translatorMocks.created).toHaveBeenCalledWith({ endUser: "user-1" })
         expect(result.candidates[0]).toEqual(expect.objectContaining({
             originalName: "magic missile",
             circle: 1,

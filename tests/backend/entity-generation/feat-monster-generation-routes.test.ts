@@ -6,7 +6,7 @@ describe("entity generation feat and monster routes", () => {
     it("generates feat candidates through Pusher", async () => {
         const publishProgress = vi.fn().mockResolvedValue(undefined)
         const publishFailure = vi.fn().mockResolvedValue(undefined)
-        const generateFeatCandidates = vi.fn(async (_id: string, onProgress: (progress: { current: number; total: number; message: string }) => Promise<void>) => {
+        const generateFeatCandidates = vi.fn(async (_id: string, _userId: string, onProgress: (progress: { current: number; total: number; message: string }) => Promise<void>) => {
             await onProgress({ current: 1, total: 1, message: "Gerando talento Actor" })
             return { current: { _id: "feat-1" }, candidates: [{ candidateId: "actor:xphb" }] }
         })
@@ -27,7 +27,8 @@ describe("entity generation feat and monster routes", () => {
         const payload = await readJson<{ candidates: Array<{ candidateId: string }> }>(response)
 
         expect(response.status).toBe(200)
-        expect(generateFeatCandidates).toHaveBeenCalledWith("feat-1", expect.any(Function))
+        // DND-80: o administrador autenticado chega ao serviço (usuário final das traduções).
+        expect(generateFeatCandidates).toHaveBeenCalledWith("feat-1", "user-1", expect.any(Function))
         expect(publishProgress).toHaveBeenCalledWith("run-feat", { current: 0, total: 1, message: "Buscando fonte de dados..." })
         expect(publishProgress).toHaveBeenCalledWith("run-feat", { current: 1, total: 1, message: "Gerando talento Actor" })
         expect(publishFailure).not.toHaveBeenCalled()

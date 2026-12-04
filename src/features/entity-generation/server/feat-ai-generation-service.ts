@@ -7,6 +7,7 @@ import { Feat } from "@/features/feats/models/feat"
 import type { CreateFeatInput, Feat as FeatType } from "@/features/feats/types/feats.types"
 import type { FeatCategory } from "@/features/feats/lib/feat-categories"
 import { AiTranslator } from "../../../../scripts/seed-data/translation/ai-translator"
+import { aiEndUserOf } from "@/lib/ai/end-user"
 import type { EntityGenerationProgress, GeneratedFeatCandidate } from "../types/entity-generation.types"
 
 interface FiveEToolsAbilityChoice {
@@ -104,8 +105,9 @@ function normalize(value: string | undefined): string {
     return (value ?? "").trim().toLowerCase()
 }
 
-function createTranslator(): AiTranslator {
-    const translator = new AiTranslator()
+/** O usuário que pediu a geração é o usuário final das traduções (DND-80). */
+function createTranslator(userId: string): AiTranslator {
+    const translator = new AiTranslator({ endUser: aiEndUserOf(userId) })
     translator.configure({ rpm: 0, rpd: 0 })
     return translator
 }
@@ -258,6 +260,7 @@ async function buildCandidate(feat: FiveEToolsFeat, translator: AiTranslator, co
 
 export async function generateFeatCandidates(
     featId: string,
+    userId: string,
     onProgress?: (progress: EntityGenerationProgress) => void | Promise<void>,
 ): Promise<{ current: FeatType; candidates: GeneratedFeatCandidate[] }> {
     await dbConnect()
@@ -274,7 +277,7 @@ export async function generateFeatCandidates(
         return { current, candidates: [] }
     }
 
-    const translator = createTranslator()
+    const translator = createTranslator(userId)
     const candidates: GeneratedFeatCandidate[] = []
     for (const match of matches) {
         const candidate = await buildCandidate(match, translator, counter)

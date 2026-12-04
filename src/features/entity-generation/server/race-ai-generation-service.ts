@@ -10,6 +10,7 @@ import { logUpdate } from "@/features/users/api/audit-service"
 import type { CreateSpellInput, SpellSchool, SpellComponent, AttributeType, CastingTime } from "@/features/spells/types/spells.types"
 import type { Race, RaceTrait, RaceVariation, SizeCategory } from "@/features/races/types/races.types"
 import { AiTranslator } from "../../../../scripts/seed-data/translation/ai-translator"
+import { aiEndUserOf } from "@/lib/ai/end-user"
 import { resolveCandidateImage } from "./entity-generation-image-service"
 import type {
     AdditionalSpellGroup,
@@ -212,8 +213,9 @@ function getRaceImage(fluff: FluffGenerationRaceEntry | undefined): string {
     return ""
 }
 
-function createTranslator(): AiTranslator {
-    const translator = new AiTranslator()
+/** O usuário que pediu a geração é o usuário final das traduções (DND-80). */
+function createTranslator(userId: string): AiTranslator {
+    const translator = new AiTranslator({ endUser: aiEndUserOf(userId) })
     translator.configure({ rpm: 0, rpd: 0 })
     return translator
 }
@@ -553,7 +555,7 @@ export async function generateRaceCandidates(
         return sum + countTranslationUnits(race, subraces)
     }, 0)
     const counter: TranslationCounter = { current: 0, total: Math.max(total, 1), onProgress }
-    const translator = createTranslator()
+    const translator = createTranslator(userId)
     const candidates: GeneratedRaceCandidate[] = []
 
     for (const race of matches) {

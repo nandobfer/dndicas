@@ -68,8 +68,12 @@ extras, texto nem cabeçalhos do provedor (`describeAiError` delega à bibliotec
 - Toda geração em nome de um usuário passa `endUser` em `streamAi`/`generateAiText`/`prepareModel`
   (`src/lib/ai/stream.ts` repassa `endUser` e `consumption` ao `prepareModel` da biblioteca). No Maddox, use
   `maddoxEndUser(campaign, actorUserId)` (ver [Maddox](./maddox.md#usuário-final-das-gerações-dnd-80)).
-- **Gerações sem usuário** (migração e curador do Engramind, reclassificação no boot, tradutor do seed, teste de
-  agentes da biblioteca, Entender com IA sem login): ficam sem `endUser` e o gancho `endUserId` de
+- Importador 5etools pela tela "Gerar com IA" (magias, monstros, raças e talentos): o `AiTranslator` recebe o
+  administrador da rota (`new AiTranslator({ endUser })`) e o repete em toda tentativa. Curador e compactação da
+  migração do Engramind: o administrador que rodou a etapa; o curador aceita provedores customizados
+  (`aiTextProviderIdWith` da biblioteca em `curatorRunSchema`).
+- **Gerações sem usuário** (reclassificação no boot, tradutor do script de seed, teste de agentes da biblioteca,
+  Entender com IA sem login): ficam sem `endUser` e o gancho `endUserId` de
   `configureIaServer` (`appIaServerHooks` em `src/lib/integrations/ia-hooks.ts`, registrado pelo `runtime.ts`) devolve o
   id fixo **`dndicas:system`** (`AI_SYSTEM_END_USER`). O id de reserva por provedor da biblioteca não é usado.
 - O `endUser` e os parâmetros extras nunca entram em log, auditoria, consumo, evento de tempo real nem mensagem de erro.

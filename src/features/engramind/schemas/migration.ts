@@ -1,10 +1,11 @@
 import { z } from "zod"
-import { AI_TEXT_PROVIDER_IDS } from "@/lib/ai/providers"
+import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
 
 /** Contratos da aba "Migração" (DND-21): os mesmos schemas na tela e nas rotas. */
 
 export const curatorRunSchema = z.object({
-    provider: z.enum(AI_TEXT_PROVIDER_IDS, { error: "Escolha um provedor de texto configurado" }),
+    /** Provedores de texto fixos ou customizados (`custom-<slug>`, ex.: Kado, DND-80). */
+    provider: aiTextProviderIdWith("Escolha um provedor de texto configurado"),
     model: z.string().trim().min(1, "Escolha o modelo").max(200),
     variant: z.string().trim().max(50).nullish(),
     agent: z.string().trim().max(100).nullish(),
