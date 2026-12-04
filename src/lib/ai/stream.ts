@@ -43,7 +43,11 @@ export interface AiStreamRequest extends Omit<LibAiStreamRequest, "session" | "p
 
 const log = loggerFor({ module: "ai" })
 
-type PrepareRequest = Pick<AiStreamRequest, "provider" | "model" | "variant" | "agent" | "title" | "opencodeSessionId" | "sessionKey" | "signal">
+/**
+ * `endUser` (DND-80): o id cru do usuário final (`aiEndUser`, em `./end-user`); a biblioteca envia o SHA-256 dele aos
+ * provedores customizados com o identificador ligado. `consumption.origin` vai junto para o gancho `endUserId`.
+ */
+type PrepareRequest = Pick<AiStreamRequest, "provider" | "model" | "variant" | "agent" | "title" | "opencodeSessionId" | "sessionKey" | "signal" | "endUser" | "consumption">
 
 /** Modelo da AI SDK pronto para o provedor (exportado para os loops de ferramentas do Agente Opex e do Maddox). */
 export async function prepareModel(request: PrepareRequest): Promise<PreparedModel> {
@@ -67,7 +71,17 @@ export async function prepareModel(request: PrepareRequest): Promise<PreparedMod
     }
     if (request.provider === "jev") throw new AiProviderError("O JEV decide de forma estruturada e não gera texto")
     const { prepareModel: libPrepareModel } = await import("@nandobfer/integracoes/modules/integrations/ia/ai/stream")
-    return libPrepareModel({ provider: request.provider, model: request.model, variant: request.variant, agent: request.agent, title: request.title, session: request.sessionKey ?? null, signal: request.signal })
+    return libPrepareModel({
+        provider: request.provider,
+        model: request.model,
+        variant: request.variant,
+        agent: request.agent,
+        title: request.title,
+        session: request.sessionKey ?? null,
+        signal: request.signal,
+        endUser: request.endUser ?? null,
+        ...(request.consumption ? { consumption: request.consumption } : {}),
+    })
 }
 
 /** Temperatura e máximo de tokens só nos provedores com amostragem. */

@@ -11,6 +11,7 @@ import { isPusherServerConfigured, pusher } from "@/lib/pusher/server"
 import { publishAppEvent } from "@/lib/pusher/channels"
 import { APP_SCHEDULER_TICK_HOOKS, APP_SERVER_ADAPTERS } from "@/features/integrations/registry/server"
 import { integrationsRegistry } from "./catalog"
+import { appIaServerHooks } from "./ia-hooks"
 import type { IntegrationConfigMap } from "./config"
 import { authorizeIntegrationRequest, integrationPermissions } from "./authorize"
 import { legacyEnv } from "./legacy-env"
@@ -66,9 +67,7 @@ export const integrations = createIntegrationsServer<IntegrationConfigMap>({
     env: legacyEnv(),
 })
 
-/** Onde cada provedor customizado é usado (confirmação da exclusão): os agentes do app que o escolheram. */
-configureIaServer({
-    customProviderUsages: async (providerId) => (await import("@/features/ai/server/custom-provider-usages")).customProviderUsages(providerId),
-})
+/** Ganchos do `/ia`: usos dos provedores customizados e o usuário final das gerações sem `endUser` (DND-80). */
+configureIaServer(appIaServerHooks)
 
 export type { IntegrationConfigMap }

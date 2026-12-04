@@ -1435,7 +1435,7 @@ export const MADDOX_OPEX_NPC_TOOLS: readonly MaddoxMasterTool[] = [
                 linkJobOpexNpcConsult(campaignId, jobId, slot, npcId)
                 let result: OpexNpcConsultResult
                 try {
-                    const campaign = await MaddoxCampaignModel.findById(context.campaignId).select("name rigor setting openingSituation state").lean<IMaddoxCampaign>()
+                    const campaign = await MaddoxCampaignModel.findById(context.campaignId).select("name rigor setting openingSituation state ownerId").lean<IMaddoxCampaign>()
                     if (!campaign) throw new Error("Campanha não encontrada.")
                     const { decideOpexNpcScene } = await import("./opex-player")
                     const decision = await decideOpexNpcScene(campaign, npc, { situation: clip(input.situacao, MADDOX_TOOL_TEXT_MAX), question: input.pergunta ? clip(input.pergunta, MADDOX_TOOL_TEXT_MAX) : null })

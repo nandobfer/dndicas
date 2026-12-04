@@ -2682,6 +2682,34 @@ reescreve, permissões), `narrator-prompt.test.ts`, `journal.test.ts`, `game-rou
 `submitTalk`) e, na tela, `master-talk-button.test.tsx`, `maddox-game.test.tsx`, `maddox-dnd25-combat.test.tsx` e
 `maddox-campaign-story-card.test.tsx`.
 
+## Usuário final das gerações (DND-80)
+
+Com um provedor customizado com o identificador do usuário final ligado (ex.: Kado), cada geração do Maddox envia o
+SHA-256 de um usuário do app (regra geral em [IA](./ai.md#provedor-customizado-corpo-da-requisição-e-usuário-final-dnd-80)).
+O valor é montado só por `maddoxEndUser(campaign, actorUserId?)` (`server/ai-end-user.ts`): o ator real, senão o
+`ownerId` da campanha. Um Personagem Opex (`opex:<memberId>`) sempre vira o dono.
+
+| Geração | Usuário final |
+| --- | --- |
+| Narração e continuação (`narrator.ts`, AI SDK e OpenCode) | dono da campanha |
+| Pergunta, conversa com o mestre, lembrete (`aiMaddoxMaster.answer`) | autor da mensagem (`question.userId`) |
+| Trocas do descanso (`restExchange`) | `requesterUserId` |
+| Entrevistas de cenário/personagem e consolidação | o entrevistado (`turn.userId` / `userId`) |
+| Validação da ação livre (`validateDeclaration`) | quem declarou (`game.ts`, `tactical-actions.ts`); Opex = dono |
+| Furtivo sem vantagem (`checkSneakAttackCondition`) | autor da ação de combate |
+| Pedido de ajuste da mesa (`reviewAdjustment`) | quem pediu (`requestedBy`) |
+| Preparação da mesa, 0 PV antes do combate, descanso (`rest-prep-ai`) | dono |
+| Marco de nível (`askMilestoneNarrator`) | dono |
+| Troca de magia (`askSpellSwap`) | quem abriu o wizard; no Personagem Opex, o dono |
+| Imagem da cena pedida (`describeCurrentScene`) | quem pediu (o dono) |
+| Restauração da ficha no reinício | dono |
+| Personagem Opex e NPC Opex (`decideOpex`, `decideOpexNpc*`) | dono |
+
+Os inputs dessas funções têm `endUser: string | null` **obrigatório**: um caminho novo não compila sem decidir o
+usuário. Gerações sem usuário (ex.: reclassificação das memórias Opex no boot) ficam sem `endUser` e caem no id de
+sistema. Testes: `tests/backend/maddox/ai-end-user.test.ts` e o bloco "DND-80" de `narrator-campaign.test.ts` e
+`interviews.test.ts`.
+
 ## Testes
 
 Descanso e exaustão (DND-58): `tests/backend/maddox/rest-rules.test.ts` (tabela, dados de vida, trecho do catálogo, exaustão, teste

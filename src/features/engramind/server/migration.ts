@@ -22,6 +22,7 @@ import {
     type CuratorSourceItem,
 } from "../memory-curator"
 import type { CuratorRunInput, MigrationBulkInput, MigrationItemPatch } from "../schemas/migration"
+import { aiEndUserOf } from "@/lib/ai/end-user"
 import type { MemoryMigrationDto, MigrationImportReportDto, MigrationItemDto, MigrationStepDto } from "../types"
 import { createCategory, invalidateCategoryCache } from "./categories"
 import { engramindAgentClient, engramindAppClient } from "./client"
@@ -232,7 +233,8 @@ export async function downloadBackup(): Promise<{ filename: string; body: string
 
 const sourceOf = (item: IMigrationItem): CuratorSourceItem => ({ id: item.sourceId, list: item.list, texto: item.texto, resumo: item.resumo, createdAt: new Date(item.createdAt).toISOString() })
 
-async function askCurator(input: CuratorRunInput, instructions: string, prompt: string, subject: string, timeoutMs: number): Promise<string> {
+/** `endUser` (DND-80): o administrador que rodou a etapa (`aiEndUserOf(actorId)`). */
+async function askCurator(input: CuratorRunInput, instructions: string, prompt: string, subject: string, timeoutMs: number, endUser: string | null): Promise<string> {
     const { streamAi } = await import("@/lib/ai/stream")
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -254,6 +256,7 @@ async function askCurator(input: CuratorRunInput, instructions: string, prompt: 
             title: `Curador de memórias · ${subject}`,
             signal: controller.signal,
             consumption: { origin: CURATOR_CONSUMPTION_ORIGIN, subject },
+            endUser,
         })) {
             if (event.type === "delta") text += event.text
             if (event.type === "error") throw new Error(event.message)
@@ -299,7 +302,7 @@ export async function runCurator(input: CuratorRunInput, actorId: string): Promi
                 const chunk = sources.slice(start, start + CURATOR_CHUNK)
                 chunks++
                 try {
-                    const answers = parseCuratorAnswer(await askCurator(input, instructions, buildCuratorPrompt(chunk[0]!.list, chunk, summaries, channel), chunk[0]!.list, curatorTimeoutMs))
+                    const answers = parseCuratorAnswer(await askCurator(input, instructions, buildCuratorPrompt(chunk[0]!.list, chunk, summaries, channel), chunk[0]!.list, curatorTimeoutMs, aiEndUserOf(actorId)))
                     for (const [id, decision] of applyCuratorRules(chunk, answers, rules)) decisions.set(id, decision)
                 } catch (error) {
                     // Bloco que falha: a decisão e a revisão anteriores ficam; a memória ainda sem decisão vai
@@ -343,7 +346,7 @@ export async function compactCombination(combinationKey: string, actorId: string
         const current = await loadState()
         const items = current.items.filter((item) => !item.imported && item.channel && combo.channels.includes(item.channel) && included(item))
         const sources = items.map((item) => ({ ...sourceOf(item), texto: finalOf(item).texto }))
-        const answers = parseCuratorAnswer(await askCurator(curator, buildCompactInstructions(combo.budget), buildCuratorPrompt("compactacao", sources, [], combo.channels.join(", ")), `compactar ${combo.key}`, curatorTimeoutMs))
+        const answers = parseCuratorAnswer(await askCurator(curator, buildCompactInstructions(combo.budget), buildCuratorPrompt("compactacao", sources, [], combo.channels.join(", ")), `compactar ${combo.key}`, curatorTimeoutMs, aiEndUserOf(actorId)))
         const decisions = applyCuratorRules(sources, answers, { categories: settings.categories, textMax: settings.textMax })
         const latest = await loadState()
         const next = latest.items.map((item) => {

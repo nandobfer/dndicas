@@ -393,6 +393,16 @@ describe("menções do catálogo", () => {
         expect(streamCalls.at(-1)!.instructions).toContain("{{Tipo:Nome oficial em português}}")
     })
 
+    it("DND-80: o usuário final é o entrevistado (o dono no cenário, o membro no personagem)", async () => {
+        const campaignId = await newCampaign()
+        await finishScenario(campaignId)
+        const scenario = streamCalls.find((call) => (call as { endUser?: string }).endUser === ids.owner)
+        expect(scenario).toBeDefined()
+        scripted.push(reply("Olá! Como se chama o seu personagem?"))
+        await run((await interviews.startInterview(campaignId, "character", ids.ana)).turn!)
+        expect((streamCalls.at(-1) as { endUser?: string }).endUser).toBe(ids.ana)
+    })
+
     it("personagem com o mesmo nome de um monstro do catálogo nunca vira menção (caso da prévia)", async () => {
         const campaignId = await newCampaign()
         await finishScenario(campaignId)

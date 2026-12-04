@@ -10,7 +10,11 @@ import { memoryBlock } from "./memory-block"
  * scripts de seed) no provedor e modelo configurados em Integrações › Provedores de IA. Sem
  * configuração não há fallback: lança `AiProviderError` com o motivo.
  */
-export async function generateEntityImportText(prompt: string, options: { subject?: string | null; signal?: AbortSignal } = {}): Promise<string> {
+/**
+ * `endUser` (DND-80): o usuário do app que pediu a tradução; o script de seed não tem usuário e cai no id de sistema
+ * (gancho `endUserId` em `src/lib/integrations/runtime.ts`).
+ */
+export async function generateEntityImportText(prompt: string, options: { subject?: string | null; signal?: AbortSignal; endUser?: string | null } = {}): Promise<string> {
     const { settings } = await loadEntityImportSettings()
     const availability = await availabilityOfEntityImport(settings)
     if (!availability.available || !settings.provider || !settings.model) {
@@ -29,6 +33,7 @@ export async function generateEntityImportText(prompt: string, options: { subjec
         title: "Importador 5etools",
         signal: options.signal,
         consumption: { origin: ENTITY_IMPORT_CONSUMPTION_ORIGIN, subject: options.subject ?? null },
+        endUser: options.endUser ?? null,
     })
     return text
 }

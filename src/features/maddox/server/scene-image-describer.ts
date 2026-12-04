@@ -139,7 +139,8 @@ export function lastTurnBlock(turn: SceneTurnContext): string {
     return parts.join("\n\n")
 }
 
-export async function describeCurrentScene(campaignId: Types.ObjectId, turn: SceneTurnContext): Promise<DescribedScene> {
+/** `endUser` (DND-80): quem pediu a imagem (`maddoxEndUser`). */
+export async function describeCurrentScene(campaignId: Types.ObjectId, turn: SceneTurnContext, endUser: string | null): Promise<DescribedScene> {
     const lastNarration = turn.lastNarration
     const [campaign, appearances, npcs] = await Promise.all([
         MaddoxCampaignModel.findById(campaignId).select("name rigor setting state").lean<Pick<IMaddoxCampaign, "name" | "rigor" | "setting" | "state">>(),
@@ -186,6 +187,7 @@ export async function describeCurrentScene(campaignId: Types.ObjectId, turn: Sce
                     prompt: lastTurnBlock(turn),
                     title: `Maddox · imagem da cena · ${campaign?.name ?? ""}`,
                     consumption: { origin: MADDOX_SCENE_IMAGE_CONSUMPTION_ORIGIN, subject: String(campaignId) },
+                    endUser,
                     signal: controller.signal,
                 }),
                 timeout,

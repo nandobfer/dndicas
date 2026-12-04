@@ -38,7 +38,7 @@
         "@google-cloud/translate": "^9.3.0",
         "@hookform/resolvers": "^5.9.1",
         "@modelcontextprotocol/sdk": "^1.29.0",
-        "@nandobfer/integracoes": "github:nandobfer/integracoes#v0.24.0",
+        "@nandobfer/integracoes": "github:nandobfer/integracoes#v0.25.3",
         "@nandobfer/perfix": "github:nandobfer/Perfix#2ceef0948fcbc99f6943589048b365665912def8",
         "@opencode/client": "2.0.24",
         "@owlbear-rodeo/sdk": "^3.1.0",

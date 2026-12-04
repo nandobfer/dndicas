@@ -16,6 +16,8 @@ export interface SheetRestoreReviewInput {
     referenceText: string
     /** Resultado da entrevista do personagem (perfil e escolhas), em texto. */
     interviewText: string
+    /** Usuário final (DND-80): o dono da campanha (ajuste coletivo do reinício). */
+    endUser: string | null
 }
 
 const INSTRUCTIONS = [
@@ -47,6 +49,7 @@ export async function reviewSheetRestore(input: SheetRestoreReviewInput, signal?
             prompt,
             title: `Maddox · fichas no reinício · ${input.campaign.name}`,
             consumption: { origin: MADDOX_SHEET_RESTORE_CONSUMPTION_ORIGIN, subject: String(input.campaign._id) },
+            endUser: input.endUser,
             signal: combined,
         })
         return text

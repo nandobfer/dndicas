@@ -7,9 +7,10 @@ import type { FakeEngramind } from "../../helpers/fake-engramind"
 vi.mock("@/lib/db", async (importOriginal) => (await import("./helpers")).libDbMock(importOriginal))
 vi.mock("@/lib/audit/record", () => ({ recordAudit: vi.fn(async () => undefined), AcaoAuditoria: { CRIAR: "CRIAR", ATUALIZAR: "ATUALIZAR", EXECUTAR: "EXECUTAR", IMPORTAR: "IMPORTAR", EXCLUIR: "EXCLUIR" } }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn(async () => undefined) }))
-const curator = vi.hoisted(() => ({ answer: (prompt: string): string => prompt, fail: null as null | ((prompt: string) => boolean), hang: false }))
+const curator = vi.hoisted(() => ({ answer: (prompt: string): string => prompt, fail: null as null | ((prompt: string) => boolean), hang: false, requests: [] as Record<string, unknown>[] }))
 vi.mock("@/lib/ai/stream", () => ({
     streamAi: async function* (request: { prompt: string; signal?: AbortSignal }) {
+        curator.requests.push(request as unknown as Record<string, unknown>)
         if (curator.hang) await new Promise((_, reject) => request.signal?.addEventListener("abort", () => reject(new Error("abortado"))))
         if (curator.fail?.(request.prompt)) {
             yield { type: "error", message: "Provedor fora do ar" }
@@ -85,6 +86,21 @@ describe("migração das listas para o Engramind", () => {
         expect(await legacy().find({}).toArray()).toEqual(before)
         const file = await migration.downloadBackup()
         expect(JSON.parse(file.body)).toMatchObject({ total: 4, colecao: "agent_memories" })
+    })
+
+    it("DND-80: o curador aceita um provedor customizado (Kado) e o administrador que rodou é o usuário final", async () => {
+        const { curatorRunSchema } = await import("@/features/engramind/schemas/migration")
+        expect(curatorRunSchema.safeParse({ provider: "custom-kado", model: "kado" }).success).toBe(true)
+        expect(curatorRunSchema.safeParse({ provider: "jev", model: "x" }).success).toBe(false)
+        await seedLegacy()
+        curator.answer = defaultAnswer
+        curator.requests.length = 0
+        await migration.generateBackup("admin-1")
+        await migration.runCurator(curatorRunSchema.parse({ provider: "custom-kado", model: "kado" }), "6a00000000000000000000AA")
+        await migration.waitMigrationIdle()
+        expect((await migration.getMigration()).steps.triage.status).toBe("done")
+        expect(curator.requests.length).toBeGreaterThan(0)
+        expect(curator.requests.every((request) => request.provider === "custom-kado" && request.endUser === "6a00000000000000000000aa")).toBe(true)
     })
 
     it("curador classifica 100% (destino = canal da lista); orçamento por combinação de turno", async () => {

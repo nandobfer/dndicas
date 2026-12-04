@@ -10,6 +10,7 @@ import type { MaddoxCombatAdjustmentInput } from "../combat-schemas"
 import { MaddoxCampaignModel, MaddoxCombatPrepModel, type IMaddoxCampaign, type IMaddoxCombatPrep } from "../models"
 import { interpretPrep, loadPrepSheet, mergeOverlay, optionLine, applyInterpretation, orderedChanges, trackCombatPrepWork, CATALOG_REFUSAL_PREFIX } from "./combat-prep"
 import { createCatalogReadLog } from "./catalog-reads"
+import { maddoxEndUser } from "./ai-end-user"
 import { isOpexUserId } from "./opex-members"
 
 /**
@@ -96,7 +97,7 @@ async function runAdjustment(campaignId: Types.ObjectId, prepId: Types.ObjectId,
             .join("\n")
         const all = view ? [...view.options.action, ...view.options.bonus] : []
         const reads = createCatalogReadLog()
-        const review = (mustConsult: boolean) => ai.reviewAdjustment({ campaign, characterName: prep.characterName, sheetText: context.sheetText, optionsText: all.map(optionLine).join("\n") || context.optionsText, sneakAttack: context.sneakAttack, optionText, request: adjustment.text, previous, reads, jobId, ...(mustConsult ? { mustConsult } : {}) })
+        const review = (mustConsult: boolean) => ai.reviewAdjustment({ campaign, characterName: prep.characterName, sheetText: context.sheetText, optionsText: all.map(optionLine).join("\n") || context.optionsText, sneakAttack: context.sneakAttack, optionText, request: adjustment.text, previous, reads, jobId, endUser: maddoxEndUser(campaign, requestedBy), ...(mustConsult ? { mustConsult } : {}) })
         let response = combatAdjustResponseSchema.parse(await review(false))
         // DND-49 (revisão, F1): recusa sem nenhuma leitura do catálogo não vale — uma nova tentativa exigindo a consulta;
         // se de novo não consultar, o pedido fica "não examinado" (o jogador pode pedir de novo), nunca recusado de memória.

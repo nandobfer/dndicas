@@ -16,6 +16,7 @@ const calls: { instructions: string; userText: string; toolNames: string[] }[] =
 /** Roteiro por geração (na ordem em que o narrador é chamado). */
 const script: Step[][] = []
 const failNext = { value: false }
+const prepareModel = vi.hoisted(() => vi.fn<(request: Record<string, unknown>) => Promise<Record<string, unknown>>>(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })))
 
 vi.mock("@/lib/db", () => ({
     dbConnect: vi.fn(async () => undefined),
@@ -43,7 +44,7 @@ vi.mock("@/features/ai/server/settings", () => ({ availability: vi.fn(async () =
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "- Narre sempre com calma.") }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/lib/ai/stream", () => ({
-    prepareModel: vi.fn(async () => ({ model: {}, takeStepCost: () => null, dispose: async () => undefined })),
+    prepareModel,
     samplingOptions: () => ({}),
     describeAiError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }))
@@ -145,6 +146,26 @@ beforeEach(async () => {
     ])
     calls.length = 0
     script.length = 0
+})
+
+describe("DND-80 — usuário final das gerações do Maddox", () => {
+    it("narração usa o dono da campanha; a pergunta usa quem perguntou; a pergunta de um Personagem Opex usa o dono", async () => {
+        const { id, owner, player } = await narrativeTable()
+        await game.startCampaign(id, owner)
+        await waitForCampaignIdle(id)
+        expect(prepareModel.mock.calls.at(-1)![0]).toMatchObject({ endUser: owner, consumption: { origin: "maddox-narration" } })
+
+        const { aiMaddoxMaster } = await import("@/features/maddox/server/narrator")
+        const sink = { delta: () => undefined, tool: () => undefined }
+        const ask = async (userId: string) => {
+            const question = await MaddoxCampaignMessageModel.create({ campaignId: new mongoose.Types.ObjectId(id), turnNumber: 1, phase: "players", kind: "question", userId, characterName: "Doran", content: "Há guardas?" })
+            script.push([{ text: "Dois guardas." }])
+            await aiMaddoxMaster.answer({ campaignId: id, jobId: `job-${String(question._id)}`, turnNumber: 1, questionId: String(question._id), characterName: "Doran", question: "Há guardas?" }, sink)
+            return prepareModel.mock.calls.at(-1)![0]
+        }
+        expect(await ask(player)).toMatchObject({ endUser: player })
+        expect(await ask(`opex:${String(new mongoose.Types.ObjectId())}`)).toMatchObject({ endUser: owner })
+    })
 })
 
 describe("Maddox 4 — campanha narrativa de ponta a ponta", () => {

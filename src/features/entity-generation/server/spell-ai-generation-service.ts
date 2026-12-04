@@ -6,6 +6,7 @@ import { Spell } from "@/features/spells/models/spell"
 import { updateSpell } from "@/features/spells/api/spells-service"
 import type { AttributeType, CastingTime, CreateSpellInput, DiceType, Spell as SpellType, SpellComponent, SpellSchool } from "@/features/spells/types/spells.types"
 import { AiTranslator } from "../../../../scripts/seed-data/translation/ai-translator"
+import { aiEndUserOf } from "@/lib/ai/end-user"
 import { resolveCandidateImage } from "./entity-generation-image-service"
 import type {
     EntityGenerationProgress,
@@ -84,8 +85,9 @@ async function loadSpellsData(): Promise<FiveEToolsGenerationSpell[]> {
     return data.spell ?? []
 }
 
-function createTranslator(): AiTranslator {
-    const translator = new AiTranslator()
+/** O usuário que pediu a geração é o usuário final das traduções (DND-80). */
+function createTranslator(userId: string): AiTranslator {
+    const translator = new AiTranslator({ endUser: aiEndUserOf(userId) })
     translator.configure({ rpm: 0, rpd: 0 })
     return translator
 }
@@ -281,7 +283,7 @@ export async function generateSpellCandidates(
         return { current, candidates: [] }
     }
 
-    const translator = createTranslator()
+    const translator = createTranslator(userId)
     const candidates: GeneratedSpellCandidate[] = []
     for (const match of matches) {
         candidates.push(await buildCandidate(match, translator, counter, userId))

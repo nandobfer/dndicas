@@ -34,6 +34,19 @@ describe('AiTranslator invalid JSON recovery', () => {
         expect(mocks.generateText.mock.calls[1][0]).toContain('previous response was invalid JSON');
     });
 
+    it('DND-80: o usuário da geração vai em toda tentativa (inclusive na repetição); o seed fica sem usuário', async () => {
+        mocks.generateText
+            .mockResolvedValueOnce('inválido')
+            .mockResolvedValueOnce('{ "name": "Lobo", "description": "<p>Um lobo.</p>" }')
+            .mockResolvedValueOnce('{ "name": "Lobo", "description": "<p>Um lobo.</p>" }');
+
+        await new AiTranslator({ endUser: 'user-1' }).translateItem('Wolf', '<p>A wolf.</p>');
+        expect(mocks.generateText.mock.calls.map((call) => (call[1] as { endUser?: string | null }).endUser)).toEqual(['user-1', 'user-1']);
+
+        await new AiTranslator().translateItem('Wolf', '<p>A wolf.</p>');
+        expect((mocks.generateText.mock.calls[2][1] as { endUser?: string | null }).endUser).toBeNull();
+    });
+
     it('parses JSON inside markdown fences', async () => {
         mocks.generateText.mockResolvedValueOnce('```json\n{ "name": "Lobo", "description": "<p>Um lobo.</p>" }\n```');
 

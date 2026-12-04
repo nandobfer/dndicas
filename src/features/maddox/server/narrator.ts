@@ -218,7 +218,7 @@ async function consultTacticalOpexNpc(campaignId: Types.ObjectId, jobId: string,
     if (!npc?.opex?.active || npc.status === "dead") return
     const { addDraftOpexNpcFailure, setJobOpexNpcConsult } = await import("./game-live")
     try {
-        const campaign = await MaddoxCampaignModel.findById(campaignId).select("name rigor setting openingSituation state").lean<IMaddoxCampaign>()
+        const campaign = await MaddoxCampaignModel.findById(campaignId).select("name rigor setting openingSituation state ownerId").lean<IMaddoxCampaign>()
         if (!campaign) return
         const stats = actor.state.stats
         const describe = (action: (typeof stats.actions)[number]) => {
@@ -342,6 +342,11 @@ interface GenerateArgs {
     excludeIds: Set<string>
     title: string
     signal?: AbortSignal
+    /**
+     * Quem enviou o pedido que esta geração responde (pergunta, conversa, lembrete, trocas do descanso). Ausente =
+     * geração coletiva (narração): o usuário final é o dono da campanha (DND-80, `maddoxEndUser`).
+     */
+    actorUserId?: string | null
 }
 
 /**
@@ -387,6 +392,8 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
     const [context, memories] = await Promise.all([loadContext(campaignId), agentMemories()])
     // O modelo depende do rigor da campanha (DND-32): bloco do nível ou a seleção padrão.
     const { settings, model } = await loadNarrator(context.campaign.rigor)
+    const { maddoxEndUser } = await import("./ai-end-user")
+    const endUser = maddoxEndUser(context.campaign, args.actorUserId)
     const transcript = narratorTranscript(
         context.messages
             .filter((message) => !args.excludeIds.has(String(message._id)) && !message.error && message.kind !== "reminder" && message.kind !== "master-fix" && message.kind !== "rewind")
@@ -500,6 +507,7 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
             opencodeSessionId: sessionId,
             title: args.title,
             consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: args.campaignId },
+            endUser,
             signal: args.signal,
         })) {
             if (event.type === "delta") stream.push(event.text)
@@ -508,7 +516,7 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
         }
     } else {
         failure = await generateWithTools(
-            { model, instructions: buildNarratorInstructions(promptContext, { kind: "ai-sdk" }), userText, campaignId, turnNumber: args.turnNumber, jobId: args.jobId, checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest, signal: args.signal },
+            { model, instructions: buildNarratorInstructions(promptContext, { kind: "ai-sdk" }), userText, campaignId, turnNumber: args.turnNumber, jobId: args.jobId, checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest, signal: args.signal, endUser },
             stream,
             sink,
         )
@@ -550,6 +558,7 @@ interface ToolGeneration {
     progression: string[]
     rest: boolean
     signal?: AbortSignal
+    endUser: string | null
 }
 
 /** Laço de ferramentas na AI SDK. Devolve a mensagem de falha (`null` = ok). */
@@ -561,7 +570,7 @@ async function generateWithTools(input: ToolGeneration, stream: ReturnType<typeo
         import("@/lib/ai/consumption"),
     ])
     const { model } = input
-    const prepared = await prepareModel({ provider: model.provider, model: model.model, variant: model.variant, sessionKey: `maddox:${input.campaignId}:narrator` })
+    const prepared = await prepareModel({ provider: model.provider, model: model.model, variant: model.variant, sessionKey: `maddox:${input.campaignId}:narrator`, endUser: input.endUser, consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: String(input.campaignId) } })
     let failure: string | null = null
     let stepHasText = false
     const meter = createStepCostMeter(prepared)
@@ -717,6 +726,7 @@ export const aiMaddoxMaster: MaddoxMaster = {
                     turnNumber: context.turnNumber,
                     task: { kind: "answer", turnNumber: context.turnNumber, characterName: context.characterName, question: context.question, declarations: declarationsOf(actions), thread: thread.map(({ role, characterName, content }) => ({ role, characterName, content })), sheetFix, combatFix, checkFix, checks, ...(context.reminderId ? { reminderRef: context.reminderId.slice(-6) } : {}), ...(context.talk ? { talk: true } : {}) },
                     excludeIds: new Set([context.questionId, ...thread.map((entry) => entry.id), ...actions.map((action) => String(action._id))]),
+                    actorUserId: question?.userId ?? null,
                     title: context.talk ? `Maddox · conversa · turno ${context.turnNumber}` : context.reminderId ? `Maddox · lembrete · turno ${context.turnNumber}` : `Maddox · pergunta · turno ${context.turnNumber}`,
                     signal: context.signal,
                 },
@@ -744,6 +754,7 @@ export const aiMaddoxMaster: MaddoxMaster = {
                 task: { kind: "rest-exchange", turnNumber: context.turnNumber, characterName: context.characterName, restType: context.restType, request: context.request, thread: context.thread.map(({ role, characterName, content }) => ({ role, characterName, content })), sheetFix: true },
                 excludeIds: new Set([context.requestId, ...context.thread.map((entry) => entry.id)]),
                 title: `Maddox · trocas do descanso · turno ${context.turnNumber}`,
+                actorUserId: context.requesterUserId,
                 signal: context.signal,
             },
             sink,

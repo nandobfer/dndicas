@@ -18,6 +18,7 @@ const input = {
     campaign: { _id: new Types.ObjectId(), name: "Brumas", rigor: "fiel-dnd" as const, setting: "Reinos.", state: { scene: "", location: "", situation: "Emboscada.", pendingDecision: "", updatedTurn: null, updatedAt: null } },
     character: { name: "Lyra", profile: { capacidades: "Arqueira, sem magia." }, currentState: "" },
     content: "Lanço uma bola de fogo.",
+    endUser: "6a00000000000000000000aa",
 }
 
 beforeEach(() => {
@@ -33,6 +34,8 @@ describe("validação da ação livre ao declarar", () => {
         expect(String(request.instructions)).toContain("Arqueira, sem magia.")
         expect(String(request.prompt)).toContain("Lanço uma bola de fogo.")
         expect(request).toMatchObject({ consumption: { origin: "maddox-validation" } })
+        // DND-80: o usuário final é quem declarou (o id vai à lib, que envia só o hash).
+        expect(request.endUser).toBe("6a00000000000000000000aa")
         expect(askJevSystemOne).not.toHaveBeenCalled()
         // DND-32: o modelo do narrador é o do rigor da campanha.
         expect(loadNarrator).toHaveBeenLastCalledWith("fiel-dnd")

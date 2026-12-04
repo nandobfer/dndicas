@@ -41,6 +41,7 @@ import { MaddoxCampaignMemberModel, MaddoxCampaignMessageModel, MaddoxCampaignMo
 import { assertMemberCanPlay, isMemberReadyToPlay } from "./campaigns"
 import { beginLive, emitRestRolled, enqueueMaddoxJob, isAbortedMaddoxJob, isActiveMaddoxJob, jobDraftRest, maddoxJobMeta, maddoxJobSignal, setDraftRest, type MaddoxDraftRest } from "./game-live"
 import type { MaddoxToolContext } from "./master-tools"
+import { maddoxEndUser } from "./ai-end-user"
 
 /**
  * Descanso curto e longo conduzidos pelo Maddox (DND-58) — SOMENTE servidor.
@@ -304,7 +305,7 @@ async function runRestPrep(campaignId: Types.ObjectId, messageId: Types.ObjectId
         try {
             const [{ createCatalogReadLog }, { reviewRestRecovery }, { interpretRestPrep }] = await Promise.all([import("./catalog-reads"), import("./rest-prep-ai"), import("./rest-interpret")])
             const reads = createCatalogReadLog()
-            const raw = await reviewRestRecovery({ campaign, characterName: entry.name, restType: message.rest.type, sheetText: restSheetText(sheet), reads, jobId })
+            const raw = await reviewRestRecovery({ campaign, characterName: entry.name, restType: message.rest.type, sheetText: restSheetText(sheet), reads, jobId, endUser: maddoxEndUser(campaign) })
             decisions = interpretRestPrep(raw, { type: message.rest.type, charges: sheet.resourceCharges, classRefs: classRefsOf(sheet) }, reads)
         } catch (error) {
             if (isAbortedMaddoxJob(jobId) || !isActiveMaddoxJob(String(campaignId), jobId)) return
@@ -806,7 +807,7 @@ async function runOpexRest(campaignId: Types.ObjectId, messageId: Types.ObjectId
         const instructions = buildOpexInstructions(await opexPromptContext(campaign, member, character, settings))
         const sheet = await loadRestSheet(entry.sheetId)
         const pool = sheet ? hitDicePool(sheet) : null
-        const base = { model, instructions, title: `Personagem Opex · descanso · ${campaign.name}`, origin: MADDOX_OPEX_REST_CONSUMPTION_ORIGIN, subject: String(campaign._id), signal }
+        const base = { model, instructions, title: `Personagem Opex · descanso · ${campaign.name}`, origin: MADDOX_OPEX_REST_CONSUMPTION_ORIGIN, subject: String(campaign._id), signal, endUser: maddoxEndUser(campaign) }
         const decision = await decideOpex({
             ...base,
             schema: opexRestDecisionSchema,

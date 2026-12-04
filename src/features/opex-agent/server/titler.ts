@@ -34,7 +34,8 @@ function buildPrompt(current: { title: string; summary: string; titleSource: str
  * principal). Falha nunca afeta o turno; no primeiro turno, sem resposta válida, o título vira o
  * começo da mensagem do usuário.
  */
-export async function refreshSessionTitle(sessionId: string, settings: OpexAgentSettings, turn: TitleTurn): Promise<void> {
+/** `endUser` (DND-80): o mesmo usuário final do turno (usuário logado ou `anon:<id>`). */
+export async function refreshSessionTitle(sessionId: string, settings: OpexAgentSettings, turn: TitleTurn, endUser: string | null): Promise<void> {
     const session = await OpexSession.findById(sessionId).lean()
     if (!session) return
     const model = settings.title.provider && settings.title.model ? settings.title : settings.main
@@ -48,6 +49,7 @@ export async function refreshSessionTitle(sessionId: string, settings: OpexAgent
             instructions: settings.titleInstructions,
             prompt: buildPrompt(session, turn),
             consumption: { origin: OPEX_TITLE_CONSUMPTION_ORIGIN, subject: sessionId },
+            endUser,
         })) {
             if (event.type === "delta") text += event.text
             if (event.type === "error") error = event.message

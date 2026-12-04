@@ -11,6 +11,7 @@ import type { AttributeType } from "@/features/character-sheets/types/character-
 import type { MaddoxGameStateDto } from "../game-types"
 import { completeLevelUpStep, currentSteps, hasLevels } from "./level-ups"
 import { isOpexRunning, runOpexOnce } from "./opex-runtime"
+import { maddoxEndUser } from "./ai-end-user"
 
 /**
  * Subida de nível do Personagem Opex (DND-56) — SOMENTE servidor. As escolhas que o wizard mostraria (PV, subclasse,
@@ -151,8 +152,8 @@ export async function runOpexLevelUp(campaignId: Types.ObjectId, stepId: Types.O
         const { settings, model } = await loadOpexModel(campaign.rigor)
         const instructions = prompts.buildOpexInstructions(await opexPromptContext(campaign, member, character, settings))
         const sheetId = String(character.sheetId)
-        const resolveSpellSwap = spellSwapResolver(campaign.rigor)
-        const base = { model, instructions, origin: MADDOX_LEVEL_UP_CONSUMPTION_ORIGIN, subject: String(campaignId), title: `Personagem Opex · subida de nível · ${campaign.name}` }
+        const resolveSpellSwap = spellSwapResolver(campaign.rigor, maddoxEndUser(campaign))
+        const base = { model, instructions, origin: MADDOX_LEVEL_UP_CONSUMPTION_ORIGIN, subject: String(campaignId), title: `Personagem Opex · subida de nível · ${campaign.name}`, endUser: maddoxEndUser(campaign) }
         let options = await buildLevelUpOptions(sheetId, { resolveSpellSwap })
         if (options.targetLevel !== step.toLevel) throw new OpexLevelUpFailure(MADDOX_LEVEL_UP_OPEX_FAILURE.levelMismatch(options.currentLevel, step.toLevel))
         let subclassId: string | null = null

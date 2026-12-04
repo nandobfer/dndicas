@@ -6,6 +6,7 @@ import { loggerFor } from "@/lib/logger"
 import { maddoxUserChannel } from "@/lib/pusher/channel-names"
 import { publishToChannels } from "@/lib/pusher/channels"
 import { User } from "@/features/users/models/user"
+import { maddoxEndUser } from "./ai-end-user"
 import {
     MADDOX_ANSWER_FAILED_MESSAGE,
     MADDOX_CAMPAIGN_AUDIT_ENTITY,
@@ -817,7 +818,7 @@ export async function submitGameAction(campaignId: string, input: MaddoxGameActi
         // Já declarou (ou clique duplo): responde ALREADY_DECLARED sem pagar uma validação por IA que seria descartada.
         await assertNotDeclared(campaign, member)
         const { validateDeclaration } = await import("./action-validation")
-        const verdict = await validateDeclaration({ campaign, character, content: input.content })
+        const verdict = await validateDeclaration({ campaign, character, content: input.content, endUser: maddoxEndUser(campaign, userId) })
         if (!verdict.valid) throw new DomainError(409, verdict.reason, "ACTION_INVALID")
     }
 

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto"
 import { DomainError } from "@/lib/api/route"
 import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions } from "@/lib/ai/stream"
+import { aiEndUserOf } from "@/lib/ai/end-user"
 import { loggerFor } from "@/lib/logger"
 import {
     buildEntityUnderstandingHistory,
@@ -48,7 +49,8 @@ export async function* streamEntityUnderstanding(
     try {
         // Conversa = usuário + entidade: o OpenCode Go reaproveita o cache de prompt entre as perguntas.
         const sessionKey = options.userId ? `entity-understanding:${options.userId}:${input.entityType}:${input.entityId}` : null
-        ready = await prepareModel({ ...request, title: "Entender com IA", sessionKey })
+        // DND-80: o usuário logado é o usuário final; sem login, a geração cai no id de sistema (gancho `endUserId`).
+        ready = await prepareModel({ ...request, title: "Entender com IA", sessionKey, endUser: aiEndUserOf(options.userId), consumption: { origin: ENTITY_UNDERSTANDING_CONSUMPTION_ORIGIN, subject: `${input.entityType}:${input.entityId}` } })
     } catch (error) {
         yield { type: "error", message: describeAiError(error, request) }
         return

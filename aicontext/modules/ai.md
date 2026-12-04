@@ -44,6 +44,40 @@ sessões do OpenCode para os agentes de sessão longa (Agente Maddox).
 não paga as SDKs. Os testes mockam esses módulos pelo caminho (`vi.mock('@/lib/ai/gemini')`), que vale
 também para o import dinâmico.
 
+## Provedor customizado: corpo da requisição e usuário final (DND-80)
+
+Desde a biblioteca **0.25.x** (`github:nandobfer/integracoes#v0.25.3`), o provedor customizado (OpenAI compatible,
+cadastrado em Integrações › Provedores de IA) tem a seção **"Corpo da requisição"**:
+
+- **Parâmetros extras**: objeto JSON (até 8 KB) mesclado no corpo de toda geração.
+- **Identificador do usuário final** (`endUserId: { enabled, field }`, campo padrão `safety_identifier`): ligado, toda
+  geração leva `[field]: sha256(id)` em hex. **Quem faz o hash é a biblioteca**; o dndicas só informa o id cru.
+
+Uso principal: o **Kado** (`https://api.kado.so/v1`, modelo `kado`), que recusa chamadas sem um `safety_identifier`
+estável por usuário final e conta os limites por ele. Desligado (e sem extras), nada muda; os provedores nativos não
+mudam. Os erros desse provedor chegam como "<provedor> recusou a geração (HTTP <status>).", sem corpo, identificador,
+extras, texto nem cabeçalhos do provedor (`describeAiError` delega à biblioteca).
+
+**Regra do dndicas: o usuário final é o usuário do app** (diferente do Opex, onde é a instância):
+
+- Ponto único do id cru: `aiEndUser` / `aiEndUserOf` em `src/lib/ai/end-user.ts` (módulo puro). Usuário = `User._id`
+  sem espaços e em minúsculas (o mesmo usuário gera sempre o mesmo valor, em qualquer campanha, sessão ou reinício);
+  visitante anônimo do Agente Opex = `anon:<id do cookie>` (caixa preservada). Vazio, `system` e ids sintéticos
+  `opex:` viram `null`. Nunca crie ids artificiais por agente, feature ou sessão: os Termos do Kado proíbem multiplicar
+  a cota.
+- Toda geração em nome de um usuário passa `endUser` em `streamAi`/`generateAiText`/`prepareModel`
+  (`src/lib/ai/stream.ts` repassa `endUser` e `consumption` ao `prepareModel` da biblioteca). No Maddox, use
+  `maddoxEndUser(campaign, actorUserId)` (ver [Maddox](./maddox.md#usuário-final-das-gerações-dnd-80)).
+- Importador 5etools pela tela "Gerar com IA" (magias, monstros, raças e talentos): o `AiTranslator` recebe o
+  administrador da rota (`new AiTranslator({ endUser })`) e o repete em toda tentativa. Curador e compactação da
+  migração do Engramind: o administrador que rodou a etapa; o curador aceita provedores customizados
+  (`aiTextProviderIdWith` da biblioteca em `curatorRunSchema`).
+- **Gerações sem usuário** (reclassificação no boot, tradutor do script de seed, teste de agentes da biblioteca,
+  Entender com IA sem login): ficam sem `endUser` e o gancho `endUserId` de
+  `configureIaServer` (`appIaServerHooks` em `src/lib/integrations/ia-hooks.ts`, registrado pelo `runtime.ts`) devolve o
+  id fixo **`dndicas:system`** (`AI_SYSTEM_END_USER`). O id de reserva por provedor da biblioteca não é usado.
+- O `endUser` e os parâmetros extras nunca entram em log, auditoria, consumo, evento de tempo real nem mensagem de erro.
+
 ## OpenCode Go (`opencode-go`, DND-39)
 
 Gateway de inferência da assinatura OpenCode Go do dono. É um provedor direto por API key, separado do `opencode` de
