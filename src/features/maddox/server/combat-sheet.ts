@@ -218,8 +218,8 @@ export async function writeSheetHitPoints(sheetId: string, value: { hp: number; 
     const set: Record<string, number> = { hpCurrent: Math.max(0, Math.round(value.hp)), hpTemp: Math.max(0, Math.round(value.tempHp)) }
     if (value.deathSaves) Object.assign(set, { deathSavesSuccess: value.deathSaves.success, deathSavesFailure: value.deathSaves.failure })
     if (applyKey) {
-        // Pelo driver: a marca não faz parte do schema da ficha (o Mongoose a descartaria).
-        const result = await CharacterSheet.collection.updateOne({ _id: new Types.ObjectId(sheetId), maddoxHpWrites: { $ne: applyKey } }, { $set: set, $push: { maddoxHpWrites: { $each: [applyKey], $slice: -SHEET_HP_WRITE_KEYS_MAX } } } as never)
+        // Pelo Mongoose (o `updatedAt` da ficha avança com os PV, como nas demais escritas).
+        const result = await CharacterSheet.updateOne({ _id: new Types.ObjectId(sheetId), maddoxHpWrites: { $ne: applyKey } }, { $set: set, $push: { maddoxHpWrites: { $each: [applyKey], $slice: -SHEET_HP_WRITE_KEYS_MAX } } } as never)
         if (!result.modifiedCount) return false
     } else await CharacterSheet.updateOne({ _id: new Types.ObjectId(sheetId) }, { $set: set })
     await publishPatched(sheetId)

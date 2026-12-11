@@ -2748,7 +2748,8 @@ pelo MCP `dndicas-campanhas` (`/api/mcp/maddox`, contrato em `mcp.md`, guia de u
   a cópia de trabalho do combate tático ganha a chave `commitKey`, que `commitTacticalWorkspace` grava no combate
   (`workspaceCommit`, na mesma escrita condicional por `rev`): a retomada com a mesma cópia não grava o combate de novo —
   sem `COMBAT_CHANGED` e sem reaplicar dano; cada ficha leva a chave `<commitKey>:<actorKey>` em `maddoxHpWrites` na mesma
-  escrita dos PV (`writeSheetHitPoints` com `applyKey`), e a retomada só grava as fichas que faltaram — uma edição de PV
+  escrita dos PV (`writeSheetHitPoints` com `applyKey`; campo do schema da ficha com `select: false`, gravado pelo
+  Mongoose para o `updatedAt` avançar), e a retomada só grava as fichas que faltaram — uma edição de PV
   feita entre a falha e a retomada é preservada — e segue com as mensagens),
   as demais no fim do job (`completeJobHarnessTasks`, marca em `run-context.ts`).
   Com o lease válido, envio e releitura exigem o Maddox disponível (`MADDOX_UNAVAILABLE`); se o processo

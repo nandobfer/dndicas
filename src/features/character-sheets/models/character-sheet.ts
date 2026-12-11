@@ -45,6 +45,11 @@ export interface ICharacterSheet extends Document {
     hitDiceUsed: number
     deathSavesSuccess: number
     deathSavesFailure: number
+    /**
+     * Marca interna (DND-28): chaves das escritas de PV do combate tático do Maddox já aplicadas a esta ficha. A retomada de
+     * uma narração aceita do terminal não regrava os PV de uma escrita já aplicada. Não aparece na tela nem na API.
+     */
+    maddoxHpWrites?: string[]
     exhaustion: number
     armorClassOverride: number | null
     armorClassBonuses: ArmorClassBonus[]
@@ -154,6 +159,7 @@ const CharacterSheetSchema = new Schema<ICharacterSheet>(
         hitDiceUsed: { type: Number, default: 0, min: 0 },
         deathSavesSuccess: { type: Number, default: 0, min: 0, max: 3 },
         deathSavesFailure: { type: Number, default: 0, min: 0, max: 3 },
+        maddoxHpWrites: { type: [String], default: undefined, select: false },
         exhaustion: { type: Number, default: 0, min: 0, max: 6 },
         armorClassOverride: { type: Number, default: null },
         // DND-66: bônus de CA nomeados (validados por `armorClassBonusSchema` em quem grava).

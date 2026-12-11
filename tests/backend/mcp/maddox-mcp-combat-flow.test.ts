@@ -195,6 +195,7 @@ describe("vez do adversário narrada pelo terminal", () => {
         }
         expect(attacked.error).toBeUndefined()
         const narrationsBefore = await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "narration" })
+        const beforeDamage = new Date()
 
         const insert = vi.spyOn(MaddoxCampaignMessageModel, "insertMany").mockRejectedValueOnce(new Error("banco fora do ar"))
         await out("submit_narration", { campaignId: id, taskId: task!.taskId, content: "O goblin crava a faca no ombro de Kael." })
@@ -203,15 +204,21 @@ describe("vez do adversário narrada pelo terminal", () => {
         // O combate e os PV foram gravados antes da falha; a narração e os cards, não.
         expect((await CharacterSheet.collection.findOne({ _id: sheetId }))!.hpCurrent).toBe(14)
         expect(await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "narration" })).toBe(narrationsBefore)
+        // A primeira aplicação do dano avança a data de modificação da ficha (listagem por última atualização).
+        expect(new Date((await CharacterSheet.collection.findOne({ _id: sheetId }))!.updatedAt).getTime()).toBeGreaterThanOrEqual(beforeDamage.getTime())
         // Antes da retomada, o dono ajusta os PV da ficha pela web: a retomada não pode apagar a edição.
+        await new Promise((resolve) => setTimeout(resolve, 5))
         await CharacterSheet.updateOne({ _id: sheetId }, { $set: { hpCurrent: 18 } })
+        const editedAt = new Date((await CharacterSheet.collection.findOne({ _id: sheetId }))!.updatedAt).getTime()
 
         await new Promise((resolve) => setTimeout(resolve, 5))
         await (await import("@/features/maddox/server/game")).getGameState(id, owner)
         await settleCampaign(id)
         expect((await MaddoxCampaignMessageModel.find({ campaignId: id, kind: "narration" }).lean()).filter((item) => item.content.includes("crava a faca"))).toHaveLength(1)
         expect(await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "combat-action" })).toBe(1)
-        expect((await CharacterSheet.collection.findOne({ _id: sheetId }))!.hpCurrent).toBe(18)
+        const afterRetake = (await CharacterSheet.collection.findOne({ _id: sheetId }))!
+        expect(afterRetake.hpCurrent).toBe(18)
+        expect(new Date(afterRetake.updatedAt).getTime()).toBe(editedAt)
         // Nenhuma tarefa nova para o bloco do goblin: o resultado aceito foi reaproveitado.
         expect(await MaddoxHarnessTaskModel.countDocuments({ campaignId: id, status: { $in: ["pending", "leased"] } })).toBe(0)
         const campaign = (await MaddoxCampaignModel.findById(id).lean())!
