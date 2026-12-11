@@ -2741,7 +2741,8 @@ pelo MCP `dndicas-campanhas` (`/api/mcp/maddox`, contrato em `mcp.md`, guia de u
   valendo, outro terminal recebe `MASTER_TASK_TAKEN`; vencido, volta a `pending` e o antigo recebe `TASK_EXPIRED`).
   Encerradas somem por TTL (7 dias) em `finishedAt`. O envio de uma tarefa de job fica `accepted` (com o resultado) e
   só vira `done` depois de gravado: a narração logo após o `insertMany` do turno do mestre (`confirmHarnessNarration`;
-  falha na gravação a deixa `accepted`), as demais no fim do job (`completeJobHarnessTasks`, marca em `run-context.ts`).
+  falha na gravação a deixa `accepted` e a retomada a reaproveita pela identidade estável `slot` — turno, rodada e
+  `turn.startedAt`, que muda numa volta de turno ou reinício —, mesmo com as instruções recompostas), as demais no fim do job (`completeJobHarnessTasks`, marca em `run-context.ts`).
   Com o lease válido, envio e releitura exigem o Maddox disponível (`MADDOX_UNAVAILABLE`); se o processo
   cair antes, a retomada com as mesmas instruções e o mesmo texto reaproveita o resultado aceito sem nova tarefa.
   Julgamento do terminal nunca entra em cache global de regra (troca de magia: `onSource`). O resultado passa pelo mesmo pós-processamento

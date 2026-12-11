@@ -338,6 +338,8 @@ describe("tarefa do mestre pelo terminal", () => {
         await game.startCampaign(id, owner)
         await openTask(id)
         const task = (await out("get_master_task", { campaignId: id })) as { taskId: string }
+        // O mestre grava a cena na própria tarefa: na retomada, as instruções são recompostas com ela (outro texto).
+        expect((await out("update_campaign_state", { campaignId: id, taskId: task.taskId, scene: "Farol aceso", location: "Cais", situation: "Luz no farol" })).error).toBeUndefined()
         const insert = vi.spyOn(MaddoxCampaignMessageModel, "insertMany").mockRejectedValueOnce(new Error("banco fora do ar"))
         expect(await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "O farol pisca uma vez." })).toMatchObject({ ok: true })
         await waitForCampaignIdle(id)

@@ -68,6 +68,8 @@ export interface HarnessTaskSpec {
      * servidor (`HarnessRevertedError`), sem tirar o mestre do terminal.
      */
     maxWaitMs?: number | null
+    /** Identidade estável da narração na mesa (ver `IMaddoxHarnessTask.slot`): a retomada reaproveita por ela. */
+    slot?: string | null
 }
 
 type SeatDoc = Pick<IMaddoxCampaign, "_id" | "ownerId" | "masterEngine" | "masterSeat">
@@ -113,6 +115,7 @@ export async function runHarnessTask(campaignId: string, spec: HarnessTaskSpec):
         prompt: spec.prompt,
         output: spec.output,
         jsonHint: spec.jsonHint ?? null,
+        slot: spec.slot ?? null,
         tools: { flags: spec.flags ?? {}, catalogRunId: spec.catalogRunId ?? null, narrator: Boolean(spec.flags) },
         status: "pending",
     })
@@ -325,7 +328,10 @@ export async function submitHarnessTask(campaignId: string, taskId: string, text
  * job atual (`jobId`) e é devolvido. `null` = nada a reaproveitar.
  */
 async function reuseAcceptedResult(campaignId: Types.ObjectId, spec: HarnessTaskSpec): Promise<string | null> {
-    const candidates = await MaddoxHarnessTaskModel.find({ campaignId, status: "accepted", kind: spec.kind, turnNumber: spec.turnNumber, prompt: spec.prompt, instructions: spec.instructions })
+    // Narração: pela identidade estável na mesa (as instruções são recompostas com o estado que o próprio mestre gravou na
+    // tarefa). Demais tarefas: pelas mesmas instruções e texto.
+    const match = spec.slot ? { kind: { $in: NARRATION_KINDS }, slot: spec.slot } : { kind: spec.kind, turnNumber: spec.turnNumber, prompt: spec.prompt, instructions: spec.instructions }
+    const candidates = await MaddoxHarnessTaskModel.find({ campaignId, status: "accepted", ...match })
         .sort({ createdAt: -1 })
         .select("_id jobId result")
         .lean<{ _id: Types.ObjectId; jobId: string | null; result: string | null }[]>()

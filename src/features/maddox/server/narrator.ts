@@ -544,6 +544,14 @@ async function harnessGeneration(args: GenerateArgs, promptContext: NarratorProm
     const instructions = buildNarratorInstructions(promptContext, { kind: "harness", server: MADDOX_CAMPAIGN_MCP_SERVER_NAME, campaignId: args.campaignId, submitTool, ...flags })
     const talk = args.task.kind === "answer" && Boolean(args.task.talk)
     const snapshot = snapshotJobDrafts(args.campaignId, args.jobId)
+    // Identidade estável da narração na mesa: turno, rodada e início do turno (uma volta de turno ou reinício abre outro
+    // início). A retomada de uma narração aceita e não gravada a encontra por ela.
+    let slot: string | null = null
+    if (narrating) {
+        const turn = (await MaddoxCampaignModel.findById(args.campaignId).select("turn.startedAt").lean<{ turn?: { startedAt?: Date | null } }>())?.turn
+        const round = args.task.kind === "continuation" ? args.task.round : 0
+        slot = `${args.turnNumber}:${round}:${turn?.startedAt ? new Date(turn.startedAt).getTime() : 0}`
+    }
     sink.tool(true)
     try {
         const text = await runHarnessTask(args.campaignId, {
@@ -556,6 +564,7 @@ async function harnessGeneration(args: GenerateArgs, promptContext: NarratorProm
             catalogRunId: jobCatalogRunId(args.jobId),
             jobId: args.jobId,
             turnNumber: args.turnNumber,
+            slot,
             signal: args.signal ?? null,
             validate: (value) => {
                 if (!value.trim() && !talk) return "o texto não pode ficar vazio."

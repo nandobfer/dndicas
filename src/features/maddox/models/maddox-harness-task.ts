@@ -28,6 +28,12 @@ export interface IMaddoxHarnessTask {
     output: "markdown" | "json"
     /** Formato esperado do JSON (texto para o harness). */
     jsonHint: string | null
+    /**
+     * Identidade estável da narração na mesa (turno, rodada e início do turno): a retomada de uma narração aceita e não
+     * gravada a encontra por ela, mesmo com as instruções recompostas. Uma volta de turno ou um reinício abre outro
+     * início de turno e, portanto, outra identidade. `null` nas demais tarefas.
+     */
+    slot: string | null
     /** Ferramentas do narrador habilitadas nesta tarefa (flags do `buildMaddoxAiTools`) e o registro de leituras do catálogo. */
     tools: { flags: Record<string, unknown>; catalogRunId: string | null; narrator: boolean }
     status: MaddoxHarnessTaskStatus
@@ -53,6 +59,7 @@ const MaddoxHarnessTaskSchema = new Schema<IMaddoxHarnessTask>(
         prompt: { type: String, default: "" },
         output: { type: String, enum: ["markdown", "json"], default: "markdown" },
         jsonHint: { type: String, default: null },
+        slot: { type: String, default: null },
         tools: { type: Schema.Types.Mixed, default: () => ({ flags: {}, catalogRunId: null, narrator: false }) },
         status: { type: String, enum: MADDOX_HARNESS_TASK_STATUSES, default: "pending" },
         leasedAt: { type: Date, default: null },
