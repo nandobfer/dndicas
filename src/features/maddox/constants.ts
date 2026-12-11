@@ -476,7 +476,8 @@ export const MADDOX_HARNESS_TEXT_MAX = 20_000
 /** Tipos de tarefa do mestre entregues ao terminal. */
 export const MADDOX_HARNESS_TASK_KINDS = ["narration", "continuation", "answer", "rest-exchange", "combat-prep", "combat-adjust", "combat-downed", "rest-prep", "milestone", "spell-swap", "sheet-restore"] as const
 export type MaddoxHarnessTaskKind = (typeof MADDOX_HARNESS_TASK_KINDS)[number]
-export const MADDOX_HARNESS_TASK_STATUSES = ["pending", "leased", "done", "reverted", "expired"] as const
+/** `accepted` = resultado enviado pelo terminal e ainda não gravado pelo job (recuperável na retomada). */
+export const MADDOX_HARNESS_TASK_STATUSES = ["pending", "leased", "accepted", "done", "reverted", "expired"] as const
 export type MaddoxHarnessTaskStatus = (typeof MADDOX_HARNESS_TASK_STATUSES)[number]
 /** Rótulos das tarefas do mestre (guia e mesa). */
 export const MADDOX_HARNESS_TASK_LABELS: Record<MaddoxHarnessTaskKind, string> = {

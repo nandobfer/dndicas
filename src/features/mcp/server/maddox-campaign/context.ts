@@ -88,9 +88,19 @@ export function registerCampaignTool<Shape extends z.ZodRawShape>(server: McpSer
 
 /** Guarda singleplayer + sinal do terminal (presença e prazo da reversão). */
 export async function touchCampaign(context: CampaignMcpContext, campaignId: string): Promise<void> {
-    const [{ assertSingleplayerOwner, touchMasterSeat }, { markMcpPresence }] = await Promise.all([import("@/features/maddox/server/harness-seat"), import("@/features/maddox/server/mcp-presence")])
+    const [{ assertSingleplayerOwner, touchMasterSeat }, { markMcpPresence }, { enforceHarnessDeadline }] = await Promise.all([
+        import("@/features/maddox/server/harness-seat"),
+        import("@/features/maddox/server/mcp-presence"),
+        import("@/features/maddox/server/harness-tasks"),
+    ])
     await assertSingleplayerOwner(campaignId, context.auth.userId)
-    markMcpPresence(campaignId, context.auth.userId)
+    // O prazo da reversão é conferido ANTES de renovar o sinal: a primeira chamada depois dos 10 minutos não segura a tarefa.
+    await enforceHarnessDeadline(campaignId)
+    if (markMcpPresence(campaignId, context.auth.userId)) {
+        // Entrou agora pelo terminal: a mesa web atualiza a presença (contador e situação do assento).
+        const [{ publishGameChanged }, { Types }] = await Promise.all([import("@/features/maddox/server/game"), import("mongoose")])
+        await publishGameChanged(new Types.ObjectId(campaignId))
+    }
     await touchMasterSeat(campaignId, context.auth.userId)
 }
 

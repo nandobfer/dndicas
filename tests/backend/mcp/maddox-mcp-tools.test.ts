@@ -58,6 +58,20 @@ vi.mock("@/features/maddox/server/interviews", async (importOriginal) => {
         }),
     }
 })
+const tactical = vi.hoisted(() => ({ calls: [] as { fn: string; args: unknown[] }[] }))
+const fakeState = vi.hoisted(() => (campaignId: string) => ({ campaignId, name: "Brumas", rigor: "fiel-dnd", status: "active", master: undefined, turn: { number: 3, phase: "players", pendingChecks: [], pendingCombat: [], combatActor: null }, me: { memberId: "m1", isOwner: true, ready: true, eligible: true, declared: false }, participants: [], npcs: [], combat: null, messages: [], hasMore: false }))
+vi.mock("@/features/maddox/server/tactical-actions", () => ({
+    submitCombatAction: vi.fn(async (...args: unknown[]) => (tactical.calls.push({ fn: "submitCombatAction", args }), fakeState(String(args[0])))),
+    rollCombatAction: vi.fn(async (...args: unknown[]) => (tactical.calls.push({ fn: "rollCombatAction", args }), { roll: { total: 17 }, state: fakeState(String(args[0])) })),
+    endCombatTurn: vi.fn(async (...args: unknown[]) => (tactical.calls.push({ fn: "endCombatTurn", args }), fakeState(String(args[0])))),
+}))
+const swap = vi.hoisted(() => ({ source: "harness" as "harness" | "server" }))
+vi.mock("@/features/maddox/server/level-up-ai", () => ({
+    askSpellSwap: vi.fn(async (input: { onSource?: (source: "server" | "harness") => void }) => {
+        input.onSource?.(swap.source)
+        return { permite: false }
+    }),
+}))
 vi.mock("@/features/mcp/server/mcp-auth-service", async (importOriginal) => {
     const original = await importOriginal<typeof import("@/features/mcp/server/mcp-auth-service")>()
     return {
@@ -139,6 +153,53 @@ describe("Personagem Opex pelo terminal", () => {
     it("exige a permissão maddox.opex", async () => {
         const created = await campaigns.createCampaign({ name: "Brumas", rigor: "narrativo" }, owner, { engine: "harness" })
         expect((await out(OWNER, "add_opex_character", { campaignId: created.id, interviewMode: "autonomous" })).error).toMatchObject({ code: "FORBIDDEN" })
+    })
+})
+
+describe("combate tático pelo terminal (contrato dos argumentos)", () => {
+    it("combat_action, roll_combat_action e end_combat_turn repassam os argumentos validados ao motor do servidor", async () => {
+        const created = await campaigns.createCampaign({ name: "Brumas", rigor: "fiel-dnd" }, owner, { engine: "harness" })
+        tactical.calls.length = 0
+        const action = await out(OWNER, "combat_action", { campaignId: created.id, economy: "action", optionId: "attack:arco-longo", targets: ["goblin-1"] })
+        expect(action.error).toBeUndefined()
+        expect((await out(OWNER, "roll_combat_action", { campaignId: created.id, actionId: "a1" })) as { roll: { total: number } }).toMatchObject({ roll: { total: 17 } })
+        await out(OWNER, "end_combat_turn", { campaignId: created.id, movimento: "recua 6 m" })
+        expect(tactical.calls).toEqual([
+            { fn: "submitCombatAction", args: [created.id, { economy: "action", optionId: "attack:arco-longo", targets: ["goblin-1"] }, owner] },
+            { fn: "rollCombatAction", args: [created.id, "a1", owner] },
+            { fn: "endCombatTurn", args: [created.id, { movimento: "recua 6 m" }, owner] },
+        ])
+        // Economia inválida: recusada na validação, sem chegar ao motor.
+        const invalid = await rpcCall(route.POST, OWNER, "tools/call", { name: "combat_action", arguments: { campaignId: created.id, economy: "reaction", optionId: "x" } })
+        expect(invalid.body.result?.isError ?? Boolean(invalid.body.error)).toBe(true)
+        expect(tactical.calls).toHaveLength(3)
+    })
+})
+
+describe("troca de magia decidida pelo terminal", () => {
+    it("o julgamento do terminal não entra no cache global da classe; o do servidor entra", async () => {
+        const { spellSwapResolver } = await import("@/features/maddox/server/spell-swap")
+        const { MaddoxSpellSwapRuleModel } = await import("@/features/maddox/models/maddox-spell-swap-rule")
+        await MaddoxSpellSwapRuleModel.deleteMany({})
+        const input = { classId: "bardo", subclassId: null, className: "Bardo", traits: [{ id: "t1", label: "Conjuração", text: "Ao ganhar um nível, você pode substituir uma magia." }] }
+        swap.source = "harness"
+        await spellSwapResolver("fiel-dnd", owner, { _id: "c1", name: "Mesa", rigor: "fiel-dnd" })(input as never)
+        expect(await MaddoxSpellSwapRuleModel.countDocuments({})).toBe(0)
+        swap.source = "server"
+        await spellSwapResolver("fiel-dnd", owner, null)(input as never)
+        expect(await MaddoxSpellSwapRuleModel.countDocuments({})).toBe(1)
+    })
+})
+
+describe("espera sem perder a publicação", () => {
+    it("inscrição antes da leitura: a mudança publicada logo depois acorda a espera", async () => {
+        const { subscribeCampaignChange, notifyCampaignWaiters } = await import("@/features/maddox/server/game-waiters")
+        const change = subscribeCampaignChange("c-espera", 5)
+        notifyCampaignWaiters("c-espera")
+        expect(await change.promise).toBe(true)
+        const idle = subscribeCampaignChange("c-espera", 5)
+        idle.cancel()
+        expect(await idle.promise).toBe(false)
     })
 })
 

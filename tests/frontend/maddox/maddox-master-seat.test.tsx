@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest"
 import { render, screen } from "@testing-library/react"
 import { MasterRevertNotice, MasterSeatBadge } from "@/features/maddox/components/game/MasterSeatBadge"
-import { masterBannerText, masterRevertNotice, masterSeatLabel } from "@/features/maddox/game-view"
-import type { MaddoxGameStateDto } from "@/features/maddox/game-types"
+import { masterBannerText, masterRevertNotice, masterSeatLabel, seatStatus, turnProgress } from "@/features/maddox/game-view"
+import type { MaddoxGameParticipantDto, MaddoxGameStateDto } from "@/features/maddox/game-types"
 
 /** DND-28: selo do mestre no terminal, faixa de espera e aviso de volta ao Maddox do servidor. */
 
@@ -23,6 +23,15 @@ describe("mestre no terminal (web)", () => {
         expect(container.textContent).toBe("")
         expect(masterSeatLabel(undefined)).toBeNull()
         expect(masterBannerText({ turn, master: server })).toContain("o Maddox está narrando")
+    })
+
+    it("quem joga pelo terminal conta como presente na situação do assento e no contador, mesmo fora do Pusher", () => {
+        const owner = { memberId: "m1", userId: "u1", name: "Ana", characterName: "Lyra", portraitUrl: null, role: "owner", ready: true, eligible: true, declared: false, presence: "terminal" } as MaddoxGameParticipantDto
+        const playersTurn = { status: "active", turn: { ...turn, phase: "players" } } as Pick<MaddoxGameStateDto, "status" | "turn">
+        const pusher = { available: true, online: new Set<string>() }
+        expect(seatStatus(owner, playersTurn, pusher)).toBe("waiting")
+        expect(turnProgress({ participants: [owner] }, pusher)).toEqual({ declared: 0, total: 1 })
+        expect(seatStatus({ ...owner, presence: null }, playersTurn, pusher)).toBe("offline")
     })
 
     it("aviso de reversão recente aparece; antigo ou com o terminal de volta, não", () => {

@@ -105,6 +105,8 @@ export interface SpellSwapAiInput {
     endUser: string | null
     /** DND-28: campanha da subida (com o mestre no terminal, a decisão em segundo plano vai à tarefa do mestre). */
     campaign?: { _id: unknown; name: string; rigor: MaddoxRigorLevel } | null
+    /** DND-28: quem decidiu (`harness` = o terminal: a decisão não entra no cache global da regra). */
+    onSource?: (source: "server" | "harness") => void
 }
 
 /** Decisão do Maddox: a classe permite trocar 1 magia conhecida ao subir de nível? `{ permite, ref, trecho }`. */
@@ -136,6 +138,6 @@ export async function askSpellSwap(input: SpellSwapAiInput): Promise<unknown> {
         return text
     }
     // DND-28: dentro de uma campanha narrada pelo terminal (em segundo plano), a decisão vai à tarefa do mestre.
-    const text = input.campaign ? await (await import("./combat-prep-ai")).masterJudgement({ campaign: input.campaign, kind: "spell-swap", title, instructions, prompt, maxWaitMs: MADDOX_SPELL_SWAP_TIMEOUT_MS * 3 }, server) : await server()
+    const text = input.campaign ? await (await import("./combat-prep-ai")).masterJudgement({ campaign: input.campaign, kind: "spell-swap", title, instructions, prompt, maxWaitMs: MADDOX_SPELL_SWAP_TIMEOUT_MS * 3, onSource: input.onSource }, server) : await server()
     return parseJsonObject(text)
 }

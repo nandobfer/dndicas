@@ -89,7 +89,7 @@ export interface CatalogGeneration {
  * Fora disso (ou na reversão), `server` gera como sempre.
  */
 export async function masterJudgement(
-    input: { campaign: PrepCampaign; kind: import("../constants").MaddoxHarnessTaskKind; title: string; instructions: string; prompt: string; reads?: CatalogReadLog | null; maxWaitMs?: number | null },
+    input: { campaign: PrepCampaign; kind: import("../constants").MaddoxHarnessTaskKind; title: string; instructions: string; prompt: string; reads?: CatalogReadLog | null; maxWaitMs?: number | null; onSource?: (source: "server" | "harness") => void },
     server: () => Promise<string>,
 ): Promise<string> {
     const [{ maddoxGenerate, jsonResultProblem }, { parseJsonObject }] = await Promise.all([import("./harness-generate"), import("./interview-prompt")])
@@ -108,6 +108,7 @@ export async function masterJudgement(
                 catalogRunId: runId,
                 validate: (text) => jsonResultProblem(text, parseJsonObject),
                 maxWaitMs: input.maxWaitMs ?? null,
+                onSource: input.onSource,
             },
             server,
         )

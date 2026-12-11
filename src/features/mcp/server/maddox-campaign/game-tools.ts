@@ -22,11 +22,17 @@ export function registerGameTools(server: McpServer, context: CampaignMcpContext
         },
         async ({ campaignId, waitSeconds }) => {
             const { checkTurn, getGameState } = await game()
+            // Inscreve antes de ler: uma publicação entre a leitura e a espera acorda a espera (sem perder a narração).
+            const { subscribeCampaignChange } = await import("@/features/maddox/server/game-waiters")
+            const change = subscribeCampaignChange(campaignId, waitSeconds ?? 0)
             let state = await checkTurn(campaignId, userId)
-            if (waitSeconds && !actionableFor(state)) {
-                const { waitForCampaignChange } = await import("@/features/maddox/server/game-waiters")
-                if (await waitForCampaignChange(campaignId, waitSeconds)) state = await getGameState(campaignId, userId)
+            if (!waitSeconds || actionableFor(state)) {
+                change.cancel()
+                return compactGameState(state, userId)
             }
+            await change.promise
+            // Relê sempre no fim da espera (mudança ou prazo).
+            state = await getGameState(campaignId, userId)
             return compactGameState(state, userId)
         },
     )

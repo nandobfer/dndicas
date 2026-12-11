@@ -19,6 +19,10 @@ vi.mock("@/lib/db", () => ({
     AcaoAuditoria: { CRIAR: "CRIAR", ATUALIZAR: "ATUALIZAR", EXCLUIR: "EXCLUIR", ATRIBUIR: "ATRIBUIR" },
 }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn(async () => undefined) }))
+// O motor de dados conecta pelo `dbConnect` do core: no teste, a conexão já é a do MongoDB em memória.
+vi.mock("@/core/database/db", () => ({ default: vi.fn(async () => undefined) }))
+// Tetos encurtados: a dica dos testes (JEV desligado) e a geração do servidor depois da reversão (stream que trava).
+vi.mock("@/features/maddox/constants", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/maddox/constants")>()), MADDOX_CHECK_HINT_TIMEOUT_MS: 80, MADDOX_MASTER_GENERATION_TIMEOUT_MS: 1_500 }))
 vi.mock("@/features/maddox/server/game-presence", () => ({ onlineUserIds: vi.fn(async () => null) }))
 vi.mock("@/features/maddox/server/settings", () => ({
     loadMaddoxSettings: vi.fn(async () => ({
@@ -46,6 +50,8 @@ vi.mock("ai", () => ({
         const text = script.shift() ?? "O mundo segue."
         return {
             fullStream: (async function* () {
+                // Provedor que trava e ignora o abort: só a rejeição independente do teto libera a fila.
+                if (text === "__hang__") await new Promise<never>(() => undefined)
                 yield { type: "start-step" }
                 yield { type: "text-delta", text }
                 yield { type: "finish", finishReason: "stop", totalUsage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }
@@ -70,6 +76,7 @@ vi.mock("@/features/mcp/server/mcp-auth-service", async (importOriginal) => {
 const { campaignMemoriesStore } = await import("../../helpers/campaign-memories-mock")
 const route = await import("@/app/api/mcp/maddox/route")
 const { MaddoxCampaignMemberModel, MaddoxCampaignMessageModel, MaddoxCampaignModel, MaddoxCharacterModel, MaddoxHarnessTaskModel, MaddoxNpcModel } = await import("@/features/maddox/models")
+const { CharacterSheet } = await import("@/features/character-sheets/models/character-sheet")
 const campaigns = await import("@/features/maddox/server/campaigns")
 const game = await import("@/features/maddox/server/game")
 const { waitForCampaignIdle } = await import("@/features/maddox/server/game-live")
@@ -84,11 +91,12 @@ const TOKEN = "dndicas_mcp_mestre00000000000000000000000000001234"
 const call = (name: string, args: Record<string, unknown> = {}) => rpcCall(route.POST, TOKEN, "tools/call", { name, arguments: args })
 const out = async (name: string, args: Record<string, unknown> = {}) => toolOutput((await call(name, args)).body)
 
-async function harnessTable(): Promise<string> {
-    const created = await campaigns.createCampaign({ name: "Brumas do Norte", rigor: "narrativo" }, owner, { engine: "harness" })
+async function harnessTable(rigor: "narrativo" | "equilibrado" = "narrativo"): Promise<string> {
+    const created = await campaigns.createCampaign({ name: "Brumas do Norte", rigor }, owner, { engine: "harness" })
     await MaddoxCampaignModel.updateOne({ _id: created.id }, { $set: { "scenarioInterview.status": "done", setting: "## Universo\nUm porto envolto em névoa.", openingSituation: "O farol do porto se apagou." } })
     const member = await MaddoxCampaignMemberModel.findOne({ campaignId: created.id, userId: owner }).lean()
-    const character = await MaddoxCharacterModel.create({ campaignId: created.id, memberId: member!._id, userId: owner, name: "Lyra", profile: { capacidades: "Arqueira." }, interview: { status: "done", scriptVersion: 0 } })
+    const sheet = rigor === "narrativo" ? null : await CharacterSheet.create({ slug: `lyra-${owner}`, userId: owner, username: "Lyra", name: "Lyra", level: 1, dexterity: 16 })
+    const character = await MaddoxCharacterModel.create({ campaignId: created.id, memberId: member!._id, userId: owner, name: "Lyra", profile: { capacidades: "Arqueira." }, sheetId: sheet?._id ?? null, interview: { status: "done", scriptVersion: 0 } })
     await MaddoxCampaignMemberModel.updateOne({ _id: member!._id }, { $set: { characterId: character._id } })
     return created.id
 }
@@ -128,6 +136,7 @@ beforeEach(async () => {
         MaddoxCampaignMessageModel.deleteMany({}),
         MaddoxNpcModel.deleteMany({}),
         MaddoxHarnessTaskModel.deleteMany({}),
+        CharacterSheet.deleteMany({}),
     ])
     owner = await seedUser("dono")
     auth.users.clear()
@@ -159,9 +168,13 @@ describe("tarefa do mestre pelo terminal", () => {
 
         const saved = await out("save_npc", { campaignId: id, taskId: task.taskId, name: "Bartolomeu", publicDescription: "Faroleiro idoso.", masterNotes: "Apagou o farol.", visibility: "players" })
         expect(saved.error).toBeUndefined()
+        // Mutação do mestre pelo terminal na trilha CampanhaMaddox (a origem MCP entra pelo recordAudit).
+        const { recordAudit } = await import("@/lib/db")
+        expect(vi.mocked(recordAudit).mock.calls.map(([entry]) => entry)).toContainEqual(expect.objectContaining({ entidade: "CampanhaMaddox", entidadeId: id, depois: expect.objectContaining({ mestre: "terminal", acao: "save_npc", tarefa: expect.any(String) }) }))
 
         const sent = await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "A névoa cobre o cais. **Bartolomeu** acena. O que vocês fazem?" })
         expect(sent).toMatchObject({ ok: true, kind: "narration" })
+        expect(vi.mocked(recordAudit).mock.calls.map(([entry]) => entry)).toContainEqual(expect.objectContaining({ depois: expect.objectContaining({ acao: "envio (narration)" }) }))
         await waitForCampaignIdle(id)
 
         expect((await narrations(id)).map((item) => item.content)).toEqual([expect.stringContaining("Bartolomeu")])
@@ -218,6 +231,93 @@ describe("tarefa do mestre pelo terminal", () => {
 
         const state = await game.getGameState(id, owner)
         expect(state.master).toMatchObject({ engine: "server", revertedAt: expect.any(String) })
+    })
+
+    it("teste pelo terminal: o mestre pede request_check, o jogador rola com roll_check e a continuação vira tarefa", async () => {
+        const id = await harnessTable("equilibrado")
+        await game.startCampaign(id, owner)
+        await openTask(id)
+        const opening = (await out("get_master_task", { campaignId: id })) as { taskId: string; tools: string[] }
+        expect(opening.tools).toContain("request_check")
+        const requested = await out("request_check", { campaignId: id, taskId: opening.taskId, personagem: "Lyra", tipo: "pericia", pericia: "Furtividade", cd: 12, motivo: "Esgueirar-se pelo cais" })
+        expect(requested.error).toBeUndefined()
+        await out("submit_narration", { campaignId: id, taskId: opening.taskId, content: "Lyra tenta passar pelos guardas sem ser vista." })
+        await waitForCampaignIdle(id)
+
+        const pending = (await out("list_pending_checks", { campaignId: id })) as { checks: { checkId: string }[] }
+        expect(pending.checks).toHaveLength(1)
+        const rolled = (await out("roll_check", { campaignId: id, checkId: pending.checks[0]!.checkId })) as { roll: { total: number } }
+        expect(typeof rolled.roll.total).toBe("number")
+
+        await openTask(id)
+        const continuation = (await out("get_master_task", { campaignId: id })) as { taskId: string; kind: string }
+        expect(continuation.kind).toBe("continuation")
+        await out("submit_narration", { campaignId: id, taskId: continuation.taskId, content: "Os guardas não notam Lyra. O que você faz?" })
+        await waitForCampaignIdle(id)
+        expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.phase).toBe("players")
+    })
+
+    it("a primeira chamada depois do prazo reverte antes de renovar o sinal; o envio antigo recebe TASK_EXPIRED", async () => {
+        const id = await harnessTable()
+        await game.startCampaign(id, owner)
+        await openTask(id)
+        const task = (await out("get_master_task", { campaignId: id })) as { taskId: string }
+        const past = new Date(Date.now() - 11 * 60 * 1000)
+        await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "masterSeat.lastSeenAt": past } })
+        await MaddoxHarnessTaskModel.collection.updateOne({ taskId: task.taskId }, { $set: { createdAt: past } })
+        script.push("O servidor narra.")
+
+        await out("get_game", { campaignId: id })
+        await waitForCampaignIdle(id)
+        expect((await MaddoxCampaignModel.findById(id).lean())?.masterEngine).toBe("server")
+        expect((await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "Tarde demais." })).error).toMatchObject({ code: "TASK_EXPIRED" })
+        expect((await out("get_master_task", { campaignId: id })).error).toMatchObject({ code: "MASTER_ENGINE_SERVER" })
+    })
+
+    it("a reversão é condicional ao sinal observado: um sinal novo mantém a tarefa no terminal", async () => {
+        const id = await harnessTable()
+        await game.startCampaign(id, owner)
+        await openTask(id)
+        const { revertToServer } = await import("@/features/maddox/server/harness-tasks")
+        expect(await revertToServer(id, "idle", new Date(0))).toBe(false)
+        expect((await MaddoxCampaignModel.findById(id).lean())?.masterEngine).toBe("harness")
+        expect(await MaddoxHarnessTaskModel.countDocuments({ campaignId: id, status: "pending" })).toBe(1)
+    })
+
+    it("depois da reversão, um provedor que trava e ignora o abort não segura a fila: o teto do servidor encerra o job", async () => {
+        const id = await harnessTable()
+        await game.startCampaign(id, owner)
+        const task = await openTask(id)
+        const past = new Date(Date.now() - 11 * 60 * 1000)
+        await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "masterSeat.lastSeenAt": past } })
+        await MaddoxHarnessTaskModel.collection.updateOne({ _id: task._id }, { $set: { createdAt: past } })
+        script.push("__hang__")
+        await recoverHarnessTasks()
+        const started = Date.now()
+        await waitForCampaignIdle(id)
+        expect(Date.now() - started).toBeLessThan(5_000)
+        expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.failedAt).toBeTruthy()
+    })
+
+    it("resultado aceito e não gravado (job perdido) é reaproveitado na retomada, sem nova tarefa", async () => {
+        const id = await harnessTable()
+        const { runHarnessTask } = await import("@/features/maddox/server/harness-tasks")
+        await MaddoxHarnessTaskModel.create({ campaignId: id, assigneeUserId: owner, kind: "narration", jobId: "job-perdido", turnNumber: 1, instructions: "I", prompt: "P", status: "accepted", result: "Narração já aceita." })
+        const text = await runHarnessTask(id, { kind: "narration", title: "t", instructions: "I", prompt: "P", output: "markdown", jobId: null, turnNumber: 1 })
+        expect(text).toBe("Narração já aceita.")
+        expect(await MaddoxHarnessTaskModel.countDocuments({ campaignId: id })).toBe(1)
+        expect((await MaddoxHarnessTaskModel.findOne({ campaignId: id }).lean())?.status).toBe("done")
+    })
+
+    it("envio de narração de um job fica accepted até o job gravar e então vira done", async () => {
+        const id = await harnessTable()
+        await game.startCampaign(id, owner)
+        await openTask(id)
+        const task = (await out("get_master_task", { campaignId: id })) as { taskId: string }
+        await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "A névoa se abre." })
+        await waitForCampaignIdle(id)
+        const doc = await MaddoxHarnessTaskModel.findOne({ campaignId: id }).lean()
+        expect(doc).toMatchObject({ status: "done", result: "A névoa se abre." })
     })
 
     it("tarefa órfã (sem job vivo, reinício) expira na recuperação; rodar de novo não muda nada", async () => {

@@ -164,6 +164,18 @@ describe("create_campaign pelo terminal", () => {
         expect(new Date(doc!.masterSeat.lastSeenAt).getTime()).toBeGreaterThan(Date.now() - 5_000)
     })
 
+    it("start_campaign com o Maddox indisponível: 409 MADDOX_UNAVAILABLE e a campanha segue no lobby", async () => {
+        const created = toolOutput((await call(OWNER_TOKEN, "create_campaign", { name: "Brumas", rigor: "narrativo" })).body) as { id: string }
+        await MaddoxCampaignModel.updateOne({ _id: created.id }, { $set: { "scenarioInterview.status": "done" } })
+        const member = await MaddoxCampaignMemberModel.findOne({ campaignId: created.id, userId: owner }).lean()
+        const character = await MaddoxCharacterModel.create({ campaignId: created.id, memberId: member!._id, userId: owner, name: "Lyra", interview: { status: "done", scriptVersion: 0 } })
+        await MaddoxCampaignMemberModel.updateOne({ _id: member!._id }, { $set: { characterId: character._id } })
+        const { maddoxAvailability } = await import("@/features/maddox/server/settings")
+        vi.mocked(maddoxAvailability).mockResolvedValueOnce({ available: false, reason: "O Agente Maddox está desligado." })
+        expect(toolOutput((await call(OWNER_TOKEN, "start_campaign", { campaignId: created.id })).body).error).toMatchObject({ code: "MADDOX_UNAVAILABLE" })
+        expect((await MaddoxCampaignModel.findById(created.id).lean())?.status).toBe("lobby")
+    })
+
     it("ferramenta do mestre numa campanha com o Maddox do servidor: MASTER_ENGINE_SERVER", async () => {
         const created = await campaigns.createCampaign({ name: "Mesa web", rigor: "narrativo" }, owner)
         const result = toolOutput((await call(OWNER_TOKEN, "get_master_task", { campaignId: created.id })).body)

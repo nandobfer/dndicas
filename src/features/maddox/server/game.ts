@@ -779,6 +779,11 @@ export async function startCampaign(campaignId: string, userId: string): Promise
         throw new DomainError(409, "Esta campanha já foi iniciada.", "CAMPAIGN_ALREADY_STARTED")
     }
     await assertMemberCanPlay(campaignId, userId)
+    // DND-28: o Maddox precisa estar disponível antes de qualquer escrita (a abertura — e a reversão do terminal — dependem
+    // dele). Vale para a web e para o MCP.
+    const { loadMaddoxSettings, maddoxAvailability } = await import("./settings")
+    const availability = await maddoxAvailability((await loadMaddoxSettings()).settings, campaign.rigor)
+    if (!availability.available) throw new DomainError(409, availability.reason ?? 'O "Agente Maddox" não está disponível. Fale com um administrador.', "MADDOX_UNAVAILABLE")
     // Depois de um reinício (DND-50): a limpeza, as memórias da partida anterior e os ajustes de ficha precisam ter terminado.
     if (campaign.reset) {
         const [{ assertResetSettled }, { assertSheetsSettled }] = await Promise.all([import("./campaign-reset"), import("./sheet-restore")])

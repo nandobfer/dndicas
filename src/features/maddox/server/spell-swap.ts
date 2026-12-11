@@ -40,7 +40,10 @@ export function spellSwapResolver(rigor: MaddoxRigorLevel, endUser: string | nul
         if (cached) return { allowed: cached.allowed, source: cached.source }
         try {
             const { askSpellSwap } = await import("./level-up-ai")
-            const decision = interpretSpellSwap(await askSpellSwap({ className: input.className, rigor, traits: input.traits, endUser, campaign }), input.traits)
+            let fromHarness = false
+            const decision = interpretSpellSwap(await askSpellSwap({ className: input.className, rigor, traits: input.traits, endUser, campaign, onSource: (source) => (fromHarness = source === "harness") }), input.traits)
+            // DND-28: o julgamento do mestre de uma campanha pelo terminal vale só nesta subida: o cache é regra global da classe.
+            if (fromHarness) return decision
             await MaddoxSpellSwapRuleModel.updateOne({ key }, { $setOnInsert: { key, allowed: decision.allowed, source: decision.source } }, { upsert: true }).catch(() => undefined)
             return decision
         } catch (error) {

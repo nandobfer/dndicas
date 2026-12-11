@@ -21,8 +21,12 @@ const state: PresenceState = (globalRef.__maddoxMcpPresence ??= { entries: new M
 
 const keyOf = (campaignId: string, userId: string) => `${campaignId}:${userId}`
 
-/** Marca o usuário presente na campanha pelo terminal. Quando a presença vence, a mesa é reavaliada. */
-export function markMcpPresence(campaignId: string, userId: string, now = Date.now()): void {
+/**
+ * Marca o usuário presente na campanha pelo terminal. Quando a presença vence, a mesa é reavaliada e avisada. Devolve
+ * `true` quando ele não estava presente (entrou agora).
+ */
+export function markMcpPresence(campaignId: string, userId: string, now = Date.now()): boolean {
+    const entered = !isMcpPresent(campaignId, userId, now)
     let users = state.entries.get(campaignId)
     if (!users) {
         users = new Map()
@@ -38,6 +42,7 @@ export function markMcpPresence(campaignId: string, userId: string, now = Date.n
     }, MADDOX_MCP_PRESENCE_TTL_MS + 1_000)
     timer.unref?.()
     state.timers.set(key, timer)
+    return entered
 }
 
 export function isMcpPresent(campaignId: string, userId: string, now = Date.now()): boolean {
@@ -70,9 +75,11 @@ async function onPresenceExpired(campaignId: string): Promise<void> {
         const { Types } = await import("mongoose")
         if (!Types.ObjectId.isValid(campaignId)) return
         const id = new Types.ObjectId(campaignId)
-        const [{ evaluateTurn }, { evaluateCombatAbsence }] = await Promise.all([import("./game"), import("./tactical-actions")])
+        const [{ evaluateTurn, publishGameChanged }, { evaluateCombatAbsence }] = await Promise.all([import("./game"), import("./tactical-actions")])
         await evaluateCombatAbsence(id)
         await evaluateTurn(id)
+        // A mesa web tira o ícone do terminal e recalcula o contador.
+        await publishGameChanged(id)
     } catch (error) {
         log.warn({ campaignId, err: error instanceof Error ? error.message : String(error) }, "[maddox] falha ao reavaliar a mesa depois que a presença do terminal venceu")
     }

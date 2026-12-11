@@ -33,6 +33,8 @@ export interface MaddoxGenerateSpec {
     turnNumber?: number
     validate?: (text: string) => string | null
     maxWaitMs?: number | null
+    /** Quem gerou o resultado: `harness` = o terminal (fora de caches globais de regra) ou `server`. */
+    onSource?: (source: "server" | "harness") => void
 }
 
 /** A geração deste contexto pode ir ao terminal: campanha `harness`, em segundo plano e fora de uma chamada do MCP. */
@@ -58,10 +60,14 @@ export function jsonResultProblem(text: string, parse: (text: string) => unknown
 }
 
 export async function maddoxGenerate(spec: MaddoxGenerateSpec, serverRun: () => Promise<string>): Promise<string> {
+    const server = () => {
+        spec.onSource?.("server")
+        return serverRun()
+    }
     const eligible = await harnessEligible(spec.campaignId)
-    if (!eligible) return serverRun()
+    if (!eligible) return server()
     try {
-        return await runHarnessTask(spec.campaignId, {
+        const text = await runHarnessTask(spec.campaignId, {
             kind: spec.kind,
             title: spec.title,
             instructions: spec.instructions,
@@ -75,9 +81,11 @@ export async function maddoxGenerate(spec: MaddoxGenerateSpec, serverRun: () => 
             validate: spec.validate,
             maxWaitMs: spec.maxWaitMs ?? null,
         })
+        spec.onSource?.("harness")
+        return text
     } catch (error) {
         if (!(error instanceof HarnessRevertedError)) throw error
         log.info({ campaignId: spec.campaignId, kind: spec.kind }, "[maddox] tarefa do terminal sem resultado: o Maddox do servidor gera")
-        return serverRun()
+        return server()
     }
 }

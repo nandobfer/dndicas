@@ -2739,13 +2739,22 @@ pelo MCP `dndicas-campanhas` (`/api/mcp/maddox`, contrato em `mcp.md`, guia de u
   do mesmo builder; o `NarratorToolMode` `harness` pede `campaignId` + `taskId` em toda chamada) e espera o resolvedor
   em memória. Lease de `MADDOX_HARNESS_LEASE_MS` (2 min) no `taskId` (UUID novo a cada arrendamento; com lease
   valendo, outro terminal recebe `MASTER_TASK_TAKEN`; vencido, volta a `pending` e o antigo recebe `TASK_EXPIRED`).
-  Encerradas somem por TTL (7 dias) em `finishedAt`. O resultado passa pelo mesmo pós-processamento
+  Encerradas somem por TTL (7 dias) em `finishedAt`. O envio de uma tarefa de job fica `accepted` (com o resultado) até
+  o job terminar de gravá-lo (`completeJobHarnessTasks`, marca em `run-context.ts`) e então vira `done`; se o processo
+  cair antes, a retomada com as mesmas instruções e o mesmo texto reaproveita o resultado aceito sem nova tarefa.
+  Julgamento do terminal nunca entra em cache global de regra (troca de magia: `onSource`). O resultado passa pelo mesmo pós-processamento
   (`dropRewrittenParagraphs`, `linkCatalogMentions`, schemas Zod e interpretação determinística). JSON inválido volta
   como `INVALID_RESULT` e a tarefa continua aberta.
 - **Reversão** (D6): prazo = `max(masterSeat.lastSeenAt, tarefa.createdAt) + MADDOX_HARNESS_IDLE_MS` (10 min), conferido
-  a cada 15 s pela espera e pela recuperação. Vencido, `revertToServer` (auditada) volta a campanha a `server`, solta
+  a cada 15 s pela espera e pela recuperação e, no MCP, ANTES de renovar o sinal (`enforceHarnessDeadline`: a primeira
+  chamada depois do prazo não segura a tarefa). A reversão é condicional ao `lastSeenAt` observado (um sinal novo no
+  meio mantém o terminal). Depois dela, o envio da tarefa antiga recebe `TASK_EXPIRED` (o lease decide antes do motor).
+  Vencido, `revertToServer` (auditada) volta a campanha a `server`, solta
   as tarefas abertas e a geração cai no Maddox do servidor **no mesmo job**, com os rascunhos do job restaurados pelo
-  snapshot (`snapshotJobDrafts`/`restoreJobDrafts` em `game-live.ts`) e o teto de duração de sempre. A espera do
+  snapshot (`snapshotJobDrafts`/`restoreJobDrafts` em `game-live.ts`) e o teto de duração de sempre, com rejeição
+  independente do provedor (`withGenerationTimeout`). `startCampaign` (web e MCP) exige o Maddox disponível antes de
+  qualquer escrita (409 `MADDOX_UNAVAILABLE`). As mutações do mestre pelo terminal (ferramentas que gravam e cada envio)
+  são auditadas em `CampanhaMaddox` com `mestre: "terminal"`, a tarefa e a origem MCP. A espera do
   terminal não usa `withGenerationTimeout` (`masterTimeoutMs`). Auxiliares têm teto próprio (`maxWaitMs`): passado,
   só aquela geração cai no servidor. O reinício da campanha aborta o job e expira a tarefa.
 - **Recuperação** (`server/harness-recovery.ts`, idempotente) nos três pontos da regra: boot (`instrumentation.ts`),
@@ -2757,7 +2766,8 @@ pelo MCP `dndicas-campanhas` (`/api/mcp/maddox`, contrato em `mcp.md`, guia de u
   `server/game-waiters.ts` acorda `waitSeconds` (≤ 60 s) em `publishGameChanged`, `notifyCampaignChanged`,
   `notifyInterviewChanged` e nas tarefas criadas ou concluídas.
 - **Web**: `MaddoxGameStateDto.master { engine, ownerName, awaitingSince, task, revertedAt }`, participante com
-  `presence: "terminal"`; selo `MasterSeatBadge`, faixa "aguardando o mestre (terminal de <dono>)", aviso de reversão
+  `presence: "terminal"` (somado ao Pusher em `seatStatus`/`turnProgress`; a mesa é avisada quando a presença entra ou
+  vence); selo `MasterSeatBadge`, faixa "aguardando o mestre (terminal de <dono>)", aviso de reversão
   (30 min) e ícone de terminal no `SeatRow`; `InvitePanel`/convite mostram o motivo singleplayer. O detalhe da campanha
   traz `masterEngine` e `masterRevertedAt`.
 - **Testes**: `tests/backend/mcp/maddox-mcp-*.test.ts` e `tests/frontend/maddox/maddox-master-seat.test.tsx`.

@@ -495,13 +495,21 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
 
     // DND-28: com o mestre no terminal, a mesma tarefa (instruções e texto) vai ao harness do dono; sem resultado (a
     // campanha voltou ao servidor), o Maddox do servidor gera aqui mesmo, com o teto de duração de sempre.
-    let signal = args.signal
     let finished: string | null = null
     if (args.engine === "harness") {
         finished = await harnessGeneration(args, promptContext, userText, flags, sink)
-        if (finished === null) signal = AbortSignal.any([...(args.signal ? [args.signal] : []), AbortSignal.timeout(MADDOX_MASTER_GENERATION_TIMEOUT_MS)])
+        if (finished === null) {
+            // Volta ao servidor: o teto de duração de sempre, com rejeição independente do provedor (um stream que ignore o
+            // abort não segura a fila da campanha).
+            const { withGenerationTimeout } = await import("./game")
+            finished = await withGenerationTimeout(
+                (timeoutSignal) => serverGeneration({ args, model, settings, context, promptContext, userText, flags, endUser, signal: AbortSignal.any([...(args.signal ? [args.signal] : []), timeoutSignal]) }, sink),
+                args.signal ?? null,
+                MADDOX_MASTER_GENERATION_TIMEOUT_MS,
+            )
+        }
     }
-    if (finished === null) finished = await serverGeneration({ args, model, settings, context, promptContext, userText, flags, endUser, signal }, sink)
+    if (finished === null) finished = await serverGeneration({ args, model, settings, context, promptContext, userText, flags, endUser, signal: args.signal }, sink)
     if (!finished) {
         // DND-74: na conversa com o mestre, o pedido resolvido por correção dispensa o texto (quem chama confere a correção).
         if (args.task.kind === "answer" && args.task.talk) return ""

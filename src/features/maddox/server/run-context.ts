@@ -35,6 +35,13 @@ export function runInMcpCall<T>(userId: string, work: () => T): T {
     return background.exit(() => mcpCall.run({ userId }, work))
 }
 
+const harnessJobs: Set<string> = ((globalThis as unknown as { __maddoxHarnessJobs?: Set<string> }).__maddoxHarnessJobs ??= new Set())
+
+/** O job recebeu um resultado do terminal (o fim dele conclui as tarefas aceitas). */
+export const markHarnessJob = (jobId: string) => void harnessJobs.add(jobId)
+/** Consome a marca do job (`true` = ele recebeu resultado do terminal). */
+export const takeHarnessJob = (jobId: string) => harnessJobs.delete(jobId)
+
 export function backgroundContext(): MaddoxRunContext | null {
     return background.getStore() ?? null
 }

@@ -4,7 +4,7 @@ import type { DiceRollResponse } from "@/features/dice-roller/types"
 import type { MaddoxGameStreamLine, MaddoxLiveGenerationDto, MaddoxLiveRollDto } from "../game-types"
 import { MADDOX_JOB_ABORT_GRACE_MS } from "../constants"
 import type { TacticalDraftCombatant } from "./tactical-combat"
-import { runInBackground } from "./run-context"
+import { runInBackground, takeHarnessJob } from "./run-context"
 
 /**
  * Barramento em memória da mesa do Maddox (Maddox 4) — SOMENTE servidor, em `globalThis` (o app roda num processo
@@ -271,6 +271,8 @@ export function enqueueMaddoxJob(campaignId: string, label: string, run: (job: M
             // O job que segue rodando depois da interrupção não derruba o processo com uma rejeição solta.
             work.catch(() => undefined)
             const outcome = await Promise.race([work, whenAborted(controller.signal)])
+            // DND-28: o job gravou o que o terminal enviou: os resultados aceitos dele viram concluídos.
+            if (takeHarnessJob(jobId) && outcome !== "aborted") await import("./harness-tasks").then(({ completeJobHarnessTasks }) => completeJobHarnessTasks(campaignId, jobId))
             if (outcome === "aborted") {
                 // A vaga só é liberada quando o job interrompido termina (o que ele gravar no meio sai na limpeza que vem
                 // depois na fila), com uma folga curta de teto para um job que ignore o sinal.

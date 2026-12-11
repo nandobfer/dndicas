@@ -25,22 +25,25 @@ export const MADDOX_SEAT_LABELS: Record<MaddoxSeatStatus, string> = {
  * concluiu a entrevista está preparando o personagem. Os Personagens Opex não mostram situação na lateral (DND-45):
  * a vez deles aparece no chat (`opexActingView`).
  */
+/** Presente na mesa: pelo canal da web (Pusher) ou pelo terminal (MCP, DND-28) — a mesma união que o servidor usa. */
+const isOnline = (participant: Pick<MaddoxGameParticipantDto, "userId" | "presence">, presence: { online: ReadonlySet<string> }) => participant.presence === "terminal" || presence.online.has(participant.userId)
+
 export function seatStatus(participant: MaddoxGameParticipantDto, state: Pick<MaddoxGameStateDto, "status" | "turn">, presence: { available: boolean; online: ReadonlySet<string> }): MaddoxSeatStatus {
     if (!participant.ready) return "preparing"
     if (state.status === "active" && state.turn.phase === "master" && state.turn.awaitingChecks && [...state.turn.pendingChecks, ...(state.turn.pendingCombat ?? [])].some((check) => check.memberId === participant.memberId)) return "rolling"
     if (state.status !== "active" || state.turn.phase !== "players") return "watching"
     if (!participant.eligible) return "next-turn"
     // Descanso aberto (DND-58): quem ainda tem parte a concluir aparece "Descansando" (offline conclui sozinho).
-    if (!participant.opex && participant.characterName && state.turn.restWaiting?.some((item) => item.characterName === participant.characterName) && (!presence.available || presence.online.has(participant.userId))) return "resting"
+    if (!participant.opex && participant.characterName && state.turn.restWaiting?.some((item) => item.characterName === participant.characterName) && (!presence.available || isOnline(participant, presence))) return "resting"
     if (participant.declared) return "declared"
-    if (presence.available && !participant.opex && !presence.online.has(participant.userId)) return "offline"
+    if (presence.available && !participant.opex && !isOnline(participant, presence)) return "offline"
     return "waiting"
 }
 
 /** Quantos elegíveis presentes já declararam (faixa "aguardando X de N"). */
 export function turnProgress(state: Pick<MaddoxGameStateDto, "participants">, presence: { available: boolean; online: ReadonlySet<string> }) {
     // Os Personagens Opex (DND-26) agem depois dos humanos: não entram na contagem da faixa.
-    const required = state.participants.filter((participant) => !participant.opex && participant.eligible && (participant.declared || !presence.available || presence.online.has(participant.userId)))
+    const required = state.participants.filter((participant) => !participant.opex && participant.eligible && (participant.declared || !presence.available || isOnline(participant, presence)))
     return { declared: required.filter((participant) => participant.declared).length, total: required.length }
 }
 

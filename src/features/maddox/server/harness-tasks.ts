@@ -3,9 +3,10 @@ import { Types } from "mongoose"
 import { AcaoAuditoria, recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
-import { MADDOX_CAMPAIGN_AUDIT_ENTITY, MADDOX_HARNESS_IDLE_MS, MADDOX_HARNESS_LEASE_MS, MADDOX_HARNESS_POLL_MS, MADDOX_HARNESS_TASK_LABELS, MADDOX_HARNESS_TEXT_MAX, type MaddoxHarnessTaskKind } from "../constants"
+import { MADDOX_CAMPAIGN_AUDIT_ENTITY, MADDOX_HARNESS_IDLE_MS, MADDOX_HARNESS_LEASE_MS, MADDOX_HARNESS_POLL_MS, MADDOX_HARNESS_TASK_LABELS, type MaddoxHarnessTaskKind } from "../constants"
 import { MaddoxCampaignModel, MaddoxHarnessTaskModel, type IMaddoxCampaign, type IMaddoxHarnessTask } from "../models"
 import { notifyCampaignWaiters } from "./game-waiters"
+import { markHarnessJob } from "./run-context"
 
 /**
  * Tarefas do mestre pelo terminal (DND-28) — SOMENTE servidor. Numa campanha `masterEngine: "harness"`, uma geração do
@@ -77,7 +78,7 @@ export function harnessDeadline(seat: SeatDoc["masterSeat"], createdAt: Date): n
     return Math.max(lastSeen, new Date(createdAt).getTime()) + MADDOX_HARNESS_IDLE_MS
 }
 
-const finish = (status: "done" | "reverted" | "expired", extra: Record<string, unknown> = {}) => ({ $set: { status, taskId: null, leaseUntil: null, finishedAt: new Date(), ...extra } })
+const finish = (status: "accepted" | "done" | "reverted" | "expired", extra: Record<string, unknown> = {}) => ({ $set: { status, taskId: null, leaseUntil: null, finishedAt: new Date(), ...extra } })
 
 async function publish(campaignId: string): Promise<void> {
     notifyCampaignWaiters(campaignId)
@@ -97,6 +98,10 @@ export async function runHarnessTask(campaignId: string, spec: HarnessTaskSpec):
     const campaign = await MaddoxCampaignModel.findById(campaignId).select("ownerId masterEngine masterSeat").lean<SeatDoc>()
     if (!campaign || campaign.masterEngine !== "harness") throw new HarnessRevertedError("A campanha não está com o mestre no terminal.")
     if (spec.signal?.aborted) throw new HarnessAbortedError()
+    // Resultado já aceito para exatamente esta tarefa (mesmas instruções e texto) cujo job não chegou a gravá-lo
+    // (reinício do processo ou falha depois do envio): a retomada usa o mesmo resultado, sem pedir de novo ao terminal.
+    const reused = await reuseAcceptedResult(campaign._id, spec)
+    if (reused !== null) return reused
     const doc = await MaddoxHarnessTaskModel.create({
         campaignId: campaign._id,
         assigneeUserId: campaign.masterSeat?.userId ?? campaign.ownerId,
@@ -130,8 +135,8 @@ export async function runHarnessTask(campaignId: string, spec: HarnessTaskSpec):
                     return
                 }
                 if (Date.now() > harnessDeadline(current.masterSeat, doc.createdAt)) {
-                    await revertToServer(campaignId, "idle")
-                    reject(new HarnessRevertedError())
+                    // Condicional ao sinal observado: um sinal novo do terminal no meio mantém a tarefa com ele.
+                    if (await revertToServer(campaignId, "idle", current.masterSeat?.lastSeenAt ?? null)) reject(new HarnessRevertedError())
                     return
                 }
                 if (spec.maxWaitMs && Date.now() - new Date(doc.createdAt).getTime() > spec.maxWaitMs) {
@@ -176,10 +181,19 @@ async function settle(id: string, status: "reverted" | "expired", outcome: "reve
 /**
  * Volta a campanha ao Maddox do servidor (prazo vencido, `reason = "idle"`) e solta todas as tarefas abertas dela: cada
  * job em espera gera pelo servidor. Auditada. Idempotente: só a primeira chamada grava.
+ *
+ * `observedLastSeen` (o sinal do terminal lido quando o prazo foi conferido): a reversão só acontece se o sinal ainda for
+ * esse — uma chamada do terminal no meio renova o prazo e a tarefa continua com ele (`false`).
  */
-export async function revertToServer(campaignId: string, reason: string): Promise<boolean> {
+export async function revertToServer(campaignId: string, reason: string, observedLastSeen?: Date | null): Promise<boolean> {
     const now = new Date()
-    const reverted = await MaddoxCampaignModel.updateOne({ _id: campaignId, masterEngine: "harness" }, { $set: { masterEngine: "server", "masterSeat.revertedAt": now, "masterSeat.revertReason": reason } })
+    const seatFilter = observedLastSeen === undefined ? {} : { "masterSeat.lastSeenAt": observedLastSeen }
+    const reverted = await MaddoxCampaignModel.updateOne({ _id: campaignId, masterEngine: "harness", ...seatFilter }, { $set: { masterEngine: "server", "masterSeat.revertedAt": now, "masterSeat.revertReason": reason } })
+    if (reverted.modifiedCount === 0) {
+        // O sinal mudou e a campanha segue no terminal: nada a soltar.
+        const current = await MaddoxCampaignModel.findById(campaignId).select("masterEngine").lean<{ masterEngine?: string | null }>()
+        if (current?.masterEngine === "harness") return false
+    }
     const open = await MaddoxHarnessTaskModel.find({ campaignId: new Types.ObjectId(campaignId), status: { $in: ["pending", "leased"] } }).select("_id").lean<{ _id: Types.ObjectId }[]>()
     for (const task of open) await settle(String(task._id), "reverted")
     if (reverted.modifiedCount === 0) return false
@@ -188,6 +202,22 @@ export async function revertToServer(campaignId: string, reason: string): Promis
     await recordAudit({ userId: "system", entidade: MADDOX_CAMPAIGN_AUDIT_ENTITY, entidadeId: campaignId, acao: AcaoAuditoria.ATUALIZAR, antes: { masterEngine: "harness" }, depois: { masterEngine: "server", reason, owner: campaign?.ownerId ?? null } })
     await publish(campaignId)
     return true
+}
+
+/**
+ * Antes de renovar o sinal do terminal (DND-28): se uma tarefa aberta já passou do prazo, a reversão acontece agora — a
+ * primeira chamada depois do prazo não devolve a tarefa ao terminal. Devolve `true` quando reverteu.
+ */
+export async function enforceHarnessDeadline(campaignId: string, now = Date.now()): Promise<boolean> {
+    const campaign = await MaddoxCampaignModel.findById(campaignId).select("ownerId masterEngine masterSeat").lean<SeatDoc>()
+    if (campaign?.masterEngine !== "harness") return false
+    const open = await MaddoxHarnessTaskModel.find({ campaignId: campaign._id, status: { $in: ["pending", "leased"] } })
+        .sort({ createdAt: 1 })
+        .select("_id createdAt")
+        .lean<{ _id: Types.ObjectId; createdAt: Date }[]>()
+    const live = open.find((task) => waiters.has(String(task._id)))
+    if (!live || now <= harnessDeadline(campaign.masterSeat, live.createdAt)) return false
+    return revertToServer(campaignId, "idle", campaign.masterSeat?.lastSeenAt ?? null)
 }
 
 /** Tarefas com lease vencido voltam a ficar livres (o `taskId` antigo deixa de valer). */
@@ -278,12 +308,47 @@ export async function submitHarnessTask(campaignId: string, taskId: string, text
     }
     const problem = waiter.validate?.(text) ?? null
     if (problem) throw new DomainError(422, `Resultado recusado: ${problem} A tarefa continua aberta: corrija e envie de novo.`, "INVALID_RESULT")
-    const saved = await MaddoxHarnessTaskModel.updateOne({ _id: doc._id, taskId, status: "leased" }, finish("done", { result: text.slice(0, MADDOX_HARNESS_TEXT_MAX * 2) }))
+    // Tarefa de um job: o resultado fica `accepted` (recuperável) até o job terminar de gravá-lo (`completeJobHarnessTasks`);
+    // sem job (execução avulsa), já vale como concluído.
+    const status = doc.jobId ? "accepted" : "done"
+    if (doc.jobId) markHarnessJob(doc.jobId)
+    const saved = await MaddoxHarnessTaskModel.updateOne({ _id: doc._id, taskId, status: "leased" }, finish(status, { result: text }))
     if (saved.modifiedCount === 0) throw expired()
     waiters.delete(String(doc._id))
     waiter.resolve(text)
     notifyCampaignWaiters(campaignId)
     return doc
+}
+
+/**
+ * Resultado `accepted` com as mesmas instruções e o mesmo texto, de um job que não está mais vivo: passa a pertencer ao
+ * job atual (`jobId`) e é devolvido. `null` = nada a reaproveitar.
+ */
+async function reuseAcceptedResult(campaignId: Types.ObjectId, spec: HarnessTaskSpec): Promise<string | null> {
+    const candidates = await MaddoxHarnessTaskModel.find({ campaignId, status: "accepted", kind: spec.kind, turnNumber: spec.turnNumber, prompt: spec.prompt, instructions: spec.instructions })
+        .sort({ createdAt: -1 })
+        .select("_id jobId result")
+        .lean<{ _id: Types.ObjectId; jobId: string | null; result: string | null }[]>()
+    const { isActiveMaddoxJob } = await import("./game-live")
+    for (const candidate of candidates) {
+        if (candidate.result === null || (candidate.jobId && isActiveMaddoxJob(String(campaignId), candidate.jobId))) continue
+        const claimed = await MaddoxHarnessTaskModel.updateOne({ _id: candidate._id, status: "accepted", jobId: candidate.jobId }, { $set: { jobId: spec.jobId } })
+        if (claimed.modifiedCount === 0) continue
+        if (spec.jobId) markHarnessJob(spec.jobId)
+        else await MaddoxHarnessTaskModel.updateOne({ _id: candidate._id }, { $set: { status: "done" } })
+        log.info({ campaignId: String(campaignId), task: String(candidate._id), kind: spec.kind }, "[maddox] resultado já aceito do terminal reaproveitado na retomada")
+        return candidate.result
+    }
+    return null
+}
+
+/** O job terminou de gravar: os resultados aceitos dele viram concluídos. Nunca lança. */
+export async function completeJobHarnessTasks(campaignId: string, jobId: string): Promise<void> {
+    try {
+        await MaddoxHarnessTaskModel.updateMany({ campaignId: new Types.ObjectId(campaignId), jobId, status: "accepted" }, { $set: { status: "done" } })
+    } catch (error) {
+        log.warn({ campaignId, err: error instanceof Error ? error.message : String(error) }, "[maddox] falha ao concluir as tarefas do terminal do job")
+    }
 }
 
 /** Há resolvedor vivo para a tarefa (job em espera neste processo). */

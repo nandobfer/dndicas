@@ -26,6 +26,44 @@ export function clampWaitSeconds(value: number | null | undefined): number {
 }
 
 /**
+ * Inscreve-se na próxima mudança ANTES de ler o estado (sem janela entre a leitura e a espera): `promise` resolve `true`
+ * na mudança e `false` no fim do prazo; `cancel` desfaz a inscrição.
+ */
+export function subscribeCampaignChange(campaignId: string, seconds: number): { promise: Promise<boolean>; cancel: () => void } {
+    const wait = clampWaitSeconds(seconds)
+    if (!wait) return { promise: Promise.resolve(false), cancel: () => undefined }
+    let done!: (value: boolean) => void
+    const promise = new Promise<boolean>((resolve) => (done = resolve))
+    const remove = () => {
+        clearTimeout(timer)
+        waiters.get(campaignId)?.delete(wake)
+        if (waiters.get(campaignId)?.size === 0) waiters.delete(campaignId)
+    }
+    const wake = () => {
+        remove()
+        done(true)
+    }
+    const timer = setTimeout(() => {
+        remove()
+        done(false)
+    }, wait * 1000)
+    timer.unref?.()
+    let set = waiters.get(campaignId)
+    if (!set) {
+        set = new Set()
+        waiters.set(campaignId, set)
+    }
+    set.add(wake)
+    return {
+        promise,
+        cancel: () => {
+            remove()
+            done(false)
+        },
+    }
+}
+
+/**
  * Espera a próxima mudança da campanha ou o fim do prazo. `ready` (opcional) é conferido antes: já pronto, não espera.
  * Devolve `true` quando acordou por uma mudança.
  */

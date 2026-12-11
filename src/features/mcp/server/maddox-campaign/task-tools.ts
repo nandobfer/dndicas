@@ -60,6 +60,12 @@ function taskView(task: IMaddoxHarnessTask) {
     }
 }
 
+/** Auditoria `CampanhaMaddox` de uma mutação do mestre pelo terminal (a origem MCP entra pelo `recordAudit`). */
+async function auditMaster(context: CampaignMcpContext, campaignId: string, task: Pick<IMaddoxHarnessTask, "kind" | "turnNumber" | "_id">, action: string, extra: Record<string, unknown>): Promise<void> {
+    const [{ AcaoAuditoria, recordAudit }, { MADDOX_CAMPAIGN_AUDIT_ENTITY }] = await Promise.all([import("@/lib/db"), import("@/features/maddox/constants")])
+    await recordAudit({ userId: context.auth.userId, entidade: MADDOX_CAMPAIGN_AUDIT_ENTITY, entidadeId: campaignId, acao: AcaoAuditoria.ATUALIZAR, depois: { mestre: "terminal", acao: action, tarefa: String(task._id), tipo: task.kind, turno: task.turnNumber, ...extra } })
+}
+
 export function registerTaskTools(server: McpServer, context: CampaignMcpContext): void {
     const tasks = () => import("@/features/maddox/server/harness-tasks")
 
@@ -73,16 +79,25 @@ export function registerTaskTools(server: McpServer, context: CampaignMcpContext
             input: { campaignId: campaignIdField, taskId: taskIdField.optional(), waitSeconds: waitSecondsField },
         },
         async ({ campaignId, taskId, waitSeconds }) => {
-            await assertHarness(campaignId)
             const service = await tasks()
+            // Reler a própria tarefa: o lease decide (`TASK_EXPIRED` depois de uma reversão).
             if (taskId) return taskView(await service.touchHarnessTask(campaignId, taskId))
+            await assertHarness(campaignId)
             let task = await service.leaseNextHarnessTask(campaignId)
             if (!task && waitSeconds) {
-                const { waitForCampaignChange } = await import("@/features/maddox/server/game-waiters")
+                const { subscribeCampaignChange } = await import("@/features/maddox/server/game-waiters")
                 const deadline = Date.now() + waitSeconds * 1000
                 while (!task && Date.now() < deadline) {
                     const left = Math.ceil((deadline - Date.now()) / 1000)
-                    if (left <= 0 || !(await waitForCampaignChange(campaignId, left))) break
+                    if (left <= 0) break
+                    // Inscreve antes de reler: uma tarefa criada entre a leitura e a espera não se perde.
+                    const change = subscribeCampaignChange(campaignId, left)
+                    task = await service.leaseNextHarnessTask(campaignId)
+                    if (task) {
+                        change.cancel()
+                        break
+                    }
+                    if (!(await change.promise)) break
                     task = await service.leaseNextHarnessTask(campaignId)
                 }
             }
@@ -94,8 +109,9 @@ export function registerTaskTools(server: McpServer, context: CampaignMcpContext
     const content = z.string().max(MADDOX_HARNESS_TEXT_MAX).describe("O texto final (Markdown; cite entidades do catálogo como nas instruções)")
     const submit = (name: string, via: "narration" | "answer" | "result", description: string, schema: z.ZodString) =>
         registerCampaignTool(server, context, name, { description, input: { campaignId: campaignIdField, taskId: taskIdField, content: schema } }, async ({ campaignId, taskId, content: text }) => {
-            await assertHarness(campaignId)
+            // Só o lease decide: depois de uma reversão, o envio da tarefa antiga recebe `TASK_EXPIRED`.
             const task = await (await tasks()).submitHarnessTask(campaignId, taskId, text, via)
+            await auditMaster(context, campaignId, task, `envio (${via})`, { chars: text.length })
             return { ok: true, kind: task.kind, next: "O servidor grava e segue a mesa pelo mesmo fluxo do Maddox. Acompanhe com get_game ou pegue a próxima tarefa com get_master_task." }
         })
     submit("submit_narration", "narration", "Envia a narração da tarefa (`narration`/`continuation`): ela é gravada na mesa, aparece para todos (web e terminal) e o turno segue pelo mesmo fluxo do Maddox do servidor (testes pedidos viram cards; sem testes, abre o turno dos jogadores ou a vez do combate).", content.min(1))
@@ -117,14 +133,17 @@ function registerNarratorTool(server: McpServer, context: CampaignMcpContext, to
             readOnly: tool.readOnly,
         },
         async ({ campaignId, taskId, ...input }) => {
-            await assertHarness(campaignId)
             const task = await (await import("@/features/maddox/server/harness-tasks")).touchHarnessTask(campaignId, String(taskId))
+            await assertHarness(campaignId)
             if (!task.tools?.narrator || !narratorToolEnabled(tool.name, (task.tools.flags ?? {}) as MaddoxNarratorToolOptions))
                 throw new DomainError(409, `A ferramenta \`${tool.name}\` não vale nesta tarefa (${MADDOX_HARNESS_TASK_LABELS[task.kind]}). Use só as listadas em \`tools\` de get_master_task.`, "TOOL_NOT_AVAILABLE")
             const { isActiveMaddoxJob } = await import("@/features/maddox/server/game-live")
             if (!task.jobId || !isActiveMaddoxJob(campaignId, task.jobId)) throw new DomainError(409, "Esta tarefa do mestre não vale mais. Chame get_master_task.", "TASK_EXPIRED")
             const { runMaddoxTool } = await import("@/features/maddox/server/master-tools")
-            return runMaddoxTool(tool, { campaignId: new Types.ObjectId(campaignId), turnNumber: task.turnNumber, jobId: task.jobId }, input)
+            const output = await runMaddoxTool(tool, { campaignId: new Types.ObjectId(campaignId), turnNumber: task.turnNumber, jobId: task.jobId }, input)
+            // Mutações do mestre pelo terminal entram na trilha da campanha (com `via: "mcp"` e o token mascarado).
+            if (!tool.readOnly) await auditMaster(context, campaignId, task, tool.name, { input })
+            return output
         },
     )
 }
@@ -140,8 +159,8 @@ function registerCatalogTool(server: McpServer, context: CampaignMcpContext, too
             readOnly: true,
         },
         async ({ campaignId, taskId, ...input }) => {
-            await assertHarness(campaignId)
             const task = await (await import("@/features/maddox/server/harness-tasks")).touchHarnessTask(campaignId, String(taskId))
+            await assertHarness(campaignId)
             const [{ runCatalogTool }, { catalogRunLog, recordCatalogToolResult }] = await Promise.all([import("@/features/maddox/server/catalog-tools"), import("@/features/maddox/server/catalog-reads")])
             const runLog = task.tools?.catalogRunId ? catalogRunLog(task.tools.catalogRunId) : null
             try {
