@@ -69,6 +69,11 @@ export interface TacticalWorkspace {
     turnNumber: number
     round: number
     lines: string[]
+    /**
+     * DND-28: chave estável desta cópia, atribuída quando ela vai junto ao resultado aceito do terminal. A gravação do
+     * combate a registra (`workspaceCommit`); a retomada com a mesma cópia não grava o combate de novo.
+     */
+    commitKey?: string
 }
 
 const fold = (value: string) => normalizeCatalogName(value)
@@ -699,7 +704,13 @@ export async function commitTacticalWorkspace(campaignId: Types.ObjectId, jobId:
         const hp = workspace.sheets[state.actorKey]
         if (hp && !state.dead) state.hpZero = hp.hp <= 0
     }
-    await saveTactical(workspace.combat)
+    // DND-28: a mesma cópia já gravada (narração aceita do terminal retomada depois de falhar ao gravar as mensagens) não
+    // reaplica o combate: segue com as fichas (valores absolutos) e devolve os mesmos cards.
+    const key = workspace.commitKey ?? null
+    const { MaddoxCombatModel } = await import("../models")
+    const already = key ? (await MaddoxCombatModel.findById(workspace.combat._id).select("workspaceCommit").lean<{ workspaceCommit?: string | null }>())?.workspaceCommit === key : false
+    if (already) log.info({ campaignId: String(campaignId), turnNumber: workspace.turnNumber }, "[maddox] vez dos adversários já gravada: retomada só das mensagens")
+    else await saveTactical(workspace.combat, key ? { workspaceCommit: key } : {})
     const { writeSheetHitPoints } = await import("./combat-sheet")
     for (const state of workspace.combat.tactical.characters) {
         const hp = workspace.sheets[state.actorKey]

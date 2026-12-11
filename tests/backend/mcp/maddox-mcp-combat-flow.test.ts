@@ -10,13 +10,22 @@ import { rpcCall, seedUser, toolOutput } from "./maddox-mcp-helpers"
  */
 
 const auth = vi.hoisted(() => ({ users: new Map<string, { userId: string; permissions: string[] }>() }))
-const dice = vi.hoisted(() => ({ players: [] as number[][] }))
-const scripted = (queue: number[][]) => {
+const dice = vi.hoisted(() => ({ players: [] as number[][], server: [] as number[][] }))
+function scripted(queue: number[][]) {
     const values = queue.shift() ?? []
     let index = 0
     return (min: number, max: number) => values[index++] ?? Math.floor((min + max - 1) / 2)
 }
 
+const { MaddoxHarnessTaskModel } = await import("@/features/maddox/models")
+
+// Dados do servidor (adversários) roteirizados; sem roteiro, o valor do meio.
+vi.mock("@/features/dice-roller/server/dice-engine", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/features/dice-roller/server/dice-engine")>()
+    return { ...actual, rollDice: (input: Parameters<typeof actual.rollDice>[0], options: Parameters<typeof actual.rollDice>[1] = {}) => actual.rollDice(input, { ...options, randomInt: options.randomInt ?? scripted(dice.server) }) }
+})
+// Retomada do turno do mestre sem espera (a falha de gravação é retomada na próxima leitura da mesa).
+vi.mock("@/features/maddox/constants", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/maddox/constants")>()), MADDOX_MASTER_RETRY_MS: 1 }))
 vi.mock("@/features/maddox/server/combat-prep-ai", async () => (await import("../../helpers/combat-prep-mock")).combatPrepAiModule)
 vi.mock("@/features/dice-roller/server/dice-roll-service", () => ({
     rollGeneralDice: async (input: never) => {
@@ -150,10 +159,64 @@ afterAll(async () => {
 beforeEach(async () => {
     campaignMemoriesStore.reset()
     dice.players.length = 0
+    dice.server.length = 0
     await Promise.all(Object.values(mongoose.connection.collections).map((collection) => collection.deleteMany({})))
     const owner = await seedUser("kael")
     auth.users.clear()
     auth.users.set(TOKEN, { userId: owner, permissions: ["maddox.play"] })
+})
+
+describe("vez do adversário narrada pelo terminal", () => {
+    it("falha ao gravar as mensagens depois do combate gravado: a retomada não reaplica o dano, grava os cards uma vez e o turno avança", async () => {
+        const owner = auth.users.get(TOKEN)!.userId
+        const { id, kaelKey } = await soloScene(owner)
+        await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { masterEngine: "harness", masterSeat: { userId: owner, takenAt: new Date(), lastSeenAt: new Date(), revertedAt: null, revertReason: null } } })
+        const sheetId = (await MaddoxCharacterModel.findOne({ campaignId: id }).lean())!.sheetId!
+
+        expect((await out("end_combat_turn", { campaignId: id })).error).toBeUndefined()
+        // A mesa não assenta enquanto o job espera o terminal: as tarefas são lidas por espera, sem settleCampaign.
+        const nextTask = async (previous?: string) => {
+            for (let attempt = 0; attempt < 200; attempt++) {
+                const found = (await out("get_master_task", { campaignId: id })) as { taskId?: string; tools?: string[] }
+                if (found.taskId && found.taskId !== previous) return found as { taskId: string; tools: string[] }
+                await new Promise((resolve) => setTimeout(resolve, 20))
+            }
+            throw new Error("sem tarefa do mestre")
+        }
+        // A narração do bloco do Kael vem antes; o bloco do goblin é o que aceita `monster_action`.
+        let task = await nextTask()
+        // Goblin acerta (d20 18) e causa 1d4+2 = 6.
+        dice.server.push([18], [4])
+        let attacked = await out("monster_action", { campaignId: id, taskId: task.taskId, combatente: "Goblin", acao: "Faca", alvos: ["Kael"] })
+        if (attacked.error) {
+            await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "Kael recua para a porta." })
+            task = await nextTask(task.taskId)
+            attacked = await out("monster_action", { campaignId: id, taskId: task.taskId, combatente: "Goblin", acao: "Faca", alvos: ["Kael"] })
+        }
+        expect(attacked.error).toBeUndefined()
+        const narrationsBefore = await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "narration" })
+
+        const insert = vi.spyOn(MaddoxCampaignMessageModel, "insertMany").mockRejectedValueOnce(new Error("banco fora do ar"))
+        await out("submit_narration", { campaignId: id, taskId: task!.taskId, content: "O goblin crava a faca no ombro de Kael." })
+        await settleCampaign(id)
+        insert.mockRestore()
+        // O combate e os PV foram gravados antes da falha; a narração e os cards, não.
+        expect((await CharacterSheet.collection.findOne({ _id: sheetId }))!.hpCurrent).toBe(14)
+        expect(await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "narration" })).toBe(narrationsBefore)
+
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        await (await import("@/features/maddox/server/game")).getGameState(id, owner)
+        await settleCampaign(id)
+        expect((await MaddoxCampaignMessageModel.find({ campaignId: id, kind: "narration" }).lean()).filter((item) => item.content.includes("crava a faca"))).toHaveLength(1)
+        expect(await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "combat-action" })).toBe(1)
+        expect((await CharacterSheet.collection.findOne({ _id: sheetId }))!.hpCurrent).toBe(14)
+        // Nenhuma tarefa nova para o bloco do goblin: o resultado aceito foi reaproveitado.
+        expect(await MaddoxHarnessTaskModel.countDocuments({ campaignId: id, status: { $in: ["pending", "leased"] } })).toBe(0)
+        const campaign = (await MaddoxCampaignModel.findById(id).lean())!
+        expect(campaign.turn?.failedAt ?? null).toBeNull()
+        expect(campaign.turn?.combatActor?.actorKey).toBe(kaelKey)
+        expect((await MaddoxCombatModel.findOne({ campaignId: id }).lean())!.tactical!.round).toBe(2)
+    })
 })
 
 describe("combate tático pelo terminal (motor real)", () => {

@@ -397,6 +397,9 @@ export function snapshotJobDrafts(campaignId: string, jobId: string): MaddoxJobD
 export function serializeJobDrafts(campaignId: string, jobId: string): Record<string, unknown> | null {
     const snapshot = snapshotJobDrafts(campaignId, jobId)
     if (!snapshot) return null
+    // A cópia de trabalho do combate ganha uma chave estável (o mesmo objeto do job): a gravação a registra no combate e a
+    // retomada com a mesma cópia não reaplica o dano.
+    if (snapshot.workspace && typeof snapshot.workspace === "object") (snapshot.workspace as { commitKey?: string }).commitKey ??= randomUUID()
     return {
         checks: snapshot.checks,
         combat: snapshot.combat,

@@ -85,10 +85,10 @@ export async function findActiveTactical(campaignId: Types.ObjectId): Promise<Ta
 }
 
 /** Grava o estado tático (troca condicional pela versão `rev`): outro clique ou outra gravação no meio = 409. */
-export async function saveTactical(combat: TacticalCombat): Promise<TacticalCombat> {
+export async function saveTactical(combat: TacticalCombat, extra: Record<string, unknown> = {}): Promise<TacticalCombat> {
     const saved = await MaddoxCombatModel.findOneAndUpdate(
         { _id: combat._id, rev: combat.rev ?? 0, status: "active" },
-        { $set: { tactical: combat.tactical, combatants: combat.combatants }, $inc: { rev: 1 } },
+        { $set: { tactical: combat.tactical, combatants: combat.combatants, ...extra }, $inc: { rev: 1 } },
         { returnDocument: "after" },
     ).lean<IMaddoxCombat>()
     if (!saved || !isTactical(saved)) throw new DomainError(409, "O combate mudou enquanto você agia. Tente de novo.", "COMBAT_CHANGED")

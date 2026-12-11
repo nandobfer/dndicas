@@ -89,6 +89,11 @@ export interface IMaddoxCombat {
     tactical: TacticalCombatState | null
     /** Versão do estado tático: cada gravação é condicional a ela (clique duplo, corridas). */
     rev: number
+    /**
+     * DND-28: chave da última cópia de trabalho do combate tático gravada (`commitTacticalWorkspace`). Gravada junto com o
+     * combate: a retomada de uma narração aceita do terminal que já gravou o combate não reaplica o dano.
+     */
+    workspaceCommit?: string | null
     endedAt: Date | null
     createdAt: Date
     updatedAt: Date
@@ -179,6 +184,7 @@ const MaddoxCombatSchema = new Schema<IMaddoxCombat>(
         mode: { type: String, enum: ["narrative", "tactical"], default: "narrative" },
         tactical: { type: Schema.Types.Mixed, default: null },
         rev: { type: Number, default: 0 },
+        workspaceCommit: { type: String, default: null },
         endedAt: { type: Date, default: null },
     },
     // `minimize: false`: o estado tático guarda objetos vazios de propósito (flags, economia).
