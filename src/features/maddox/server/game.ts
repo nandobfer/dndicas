@@ -228,6 +228,8 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                 { ordered: true },
             )
             const message = inserted.find((item) => item.kind === "narration")
+            // DND-28: a narração aceita do terminal só vira concluída depois de gravada (senão a retomada a reaproveita).
+            if (master.engine === "harness") await (await import("./harness-tasks")).confirmHarnessNarration(String(campaignId), jobId)
             if (combatModule && round === 0) await combatModule.countCombatNarration(campaignId, [...(combatBefore ? [combatBefore._id] : []), ...combat.touched])
             live.end({ messageId: String(message!._id), error: null })
             const restMessage = inserted.find((item) => item.kind === "rest")

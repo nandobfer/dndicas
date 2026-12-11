@@ -22,7 +22,7 @@ vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn(async () => u
 // O motor de dados conecta pelo `dbConnect` do core: no teste, a conexão já é a do MongoDB em memória.
 vi.mock("@/core/database/db", () => ({ default: vi.fn(async () => undefined) }))
 // Tetos encurtados: a dica dos testes (JEV desligado) e a geração do servidor depois da reversão (stream que trava).
-vi.mock("@/features/maddox/constants", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/maddox/constants")>()), MADDOX_CHECK_HINT_TIMEOUT_MS: 80, MADDOX_MASTER_GENERATION_TIMEOUT_MS: 1_500 }))
+vi.mock("@/features/maddox/constants", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/maddox/constants")>()), MADDOX_CHECK_HINT_TIMEOUT_MS: 80, MADDOX_MASTER_GENERATION_TIMEOUT_MS: 1_500, MADDOX_MASTER_RETRY_MS: 1 }))
 vi.mock("@/features/maddox/server/game-presence", () => ({ onlineUserIds: vi.fn(async () => null) }))
 vi.mock("@/features/maddox/server/settings", () => ({
     loadMaddoxSettings: vi.fn(async () => ({
@@ -297,6 +297,62 @@ describe("tarefa do mestre pelo terminal", () => {
         await waitForCampaignIdle(id)
         expect(Date.now() - started).toBeLessThan(5_000)
         expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.failedAt).toBeTruthy()
+    })
+
+    it("a rotina de recuperação não reverte se o terminal gravou um sinal novo entre a leitura e a reversão", async () => {
+        const id = await harnessTable()
+        await game.startCampaign(id, owner)
+        const task = await openTask(id)
+        const past = new Date(Date.now() - 11 * 60 * 1000)
+        await MaddoxHarnessTaskModel.collection.updateOne({ _id: task._id }, { $set: { createdAt: past } })
+        // A rotina lê o sinal antigo…
+        const stale = { ...(await MaddoxCampaignModel.findById(id).select("ownerId masterEngine masterSeat").lean())!, masterSeat: { userId: owner, lastSeenAt: past } }
+        const find = vi.spyOn(MaddoxCampaignModel, "find").mockImplementationOnce((() => ({ select: () => ({ lean: async () => [stale] }) })) as never)
+        // …mas o terminal acabou de gravar um sinal novo (o do banco é o de agora).
+        await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "masterSeat.lastSeenAt": new Date() } })
+        expect(await recoverHarnessTasks()).toMatchObject({ reverted: 0 })
+        find.mockRestore()
+        expect((await MaddoxCampaignModel.findById(id).lean())?.masterEngine).toBe("harness")
+        expect(await MaddoxHarnessTaskModel.countDocuments({ campaignId: id, status: "pending" })).toBe(1)
+    })
+
+    it("com o lease válido e o Maddox desabilitado, o envio e a releitura devolvem MADDOX_UNAVAILABLE e a tarefa segue aberta", async () => {
+        const id = await harnessTable()
+        await game.startCampaign(id, owner)
+        await openTask(id)
+        const task = (await out("get_master_task", { campaignId: id })) as { taskId: string }
+        const { maddoxAvailability } = await import("@/features/maddox/server/settings")
+        vi.mocked(maddoxAvailability).mockResolvedValueOnce({ available: false, reason: "O Agente Maddox está desligado." })
+        expect((await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "Texto." })).error).toMatchObject({ code: "MADDOX_UNAVAILABLE" })
+        vi.mocked(maddoxAvailability).mockResolvedValueOnce({ available: false, reason: "O Agente Maddox está desligado." })
+        expect((await out("get_master_task", { campaignId: id, taskId: task.taskId })).error).toMatchObject({ code: "MADDOX_UNAVAILABLE" })
+        expect((await MaddoxHarnessTaskModel.findOne({ taskId: task.taskId }).lean())?.status).toBe("leased")
+        // Lease inválido continua TASK_EXPIRED (o lease decide antes da disponibilidade).
+        expect((await out("submit_narration", { campaignId: id, taskId: "00000000-0000-0000-0000-000000000000", content: "x" })).error).toMatchObject({ code: "TASK_EXPIRED" })
+        await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "A névoa sobe." })
+        await waitForCampaignIdle(id)
+    })
+
+    it("narração aceita cuja gravação falhou é reaproveitada na retomada: aparece uma única vez, sem novo envio", async () => {
+        const id = await harnessTable()
+        await game.startCampaign(id, owner)
+        await openTask(id)
+        const task = (await out("get_master_task", { campaignId: id })) as { taskId: string }
+        const insert = vi.spyOn(MaddoxCampaignMessageModel, "insertMany").mockRejectedValueOnce(new Error("banco fora do ar"))
+        expect(await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "O farol pisca uma vez." })).toMatchObject({ ok: true })
+        await waitForCampaignIdle(id)
+        insert.mockRestore()
+        expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.failedAt).toBeTruthy()
+        expect((await MaddoxHarnessTaskModel.findOne({ campaignId: id }).lean())?.status).toBe("accepted")
+
+        // Retomada pela leitura da mesa: o mesmo resultado volta, sem tarefa nova para o terminal.
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        await game.getGameState(id, owner)
+        await waitForCampaignIdle(id)
+        expect((await narrations(id)).map((item) => item.content)).toEqual([expect.stringContaining("O farol pisca uma vez.")])
+        expect(await MaddoxHarnessTaskModel.countDocuments({ campaignId: id })).toBe(1)
+        expect((await MaddoxHarnessTaskModel.findOne({ campaignId: id }).lean())?.status).toBe("done")
+        expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.phase).toBe("players")
     })
 
     it("resultado aceito e não gravado (job perdido) é reaproveitado na retomada, sem nova tarefa", async () => {

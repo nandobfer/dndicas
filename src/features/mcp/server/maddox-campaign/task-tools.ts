@@ -81,7 +81,12 @@ export function registerTaskTools(server: McpServer, context: CampaignMcpContext
         async ({ campaignId, taskId, waitSeconds }) => {
             const service = await tasks()
             // Reler a própria tarefa: o lease decide (`TASK_EXPIRED` depois de uma reversão).
-            if (taskId) return taskView(await service.touchHarnessTask(campaignId, taskId))
+            if (taskId) {
+                const own = await service.touchHarnessTask(campaignId, taskId)
+                // Lease válido: a tarefa só segue com o Maddox disponível (`MADDOX_UNAVAILABLE`).
+                await assertHarness(campaignId)
+                return taskView(own)
+            }
             await assertHarness(campaignId)
             let task = await service.leaseNextHarnessTask(campaignId)
             if (!task && waitSeconds) {
@@ -109,8 +114,12 @@ export function registerTaskTools(server: McpServer, context: CampaignMcpContext
     const content = z.string().max(MADDOX_HARNESS_TEXT_MAX).describe("O texto final (Markdown; cite entidades do catálogo como nas instruções)")
     const submit = (name: string, via: "narration" | "answer" | "result", description: string, schema: z.ZodString) =>
         registerCampaignTool(server, context, name, { description, input: { campaignId: campaignIdField, taskId: taskIdField, content: schema } }, async ({ campaignId, taskId, content: text }) => {
-            // Só o lease decide: depois de uma reversão, o envio da tarefa antiga recebe `TASK_EXPIRED`.
-            const task = await (await tasks()).submitHarnessTask(campaignId, taskId, text, via)
+            // Primeiro o lease (depois de uma reversão, o envio da tarefa antiga recebe `TASK_EXPIRED`); com a tarefa válida,
+            // o Maddox precisa estar disponível antes de aceitar o resultado (`MADDOX_UNAVAILABLE`).
+            const service = await tasks()
+            await service.touchHarnessTask(campaignId, taskId)
+            await assertHarness(campaignId)
+            const task = await service.submitHarnessTask(campaignId, taskId, text, via)
             await auditMaster(context, campaignId, task, `envio (${via})`, { chars: text.length })
             return { ok: true, kind: task.kind, next: "O servidor grava e segue a mesa pelo mesmo fluxo do Maddox. Acompanhe com get_game ou pegue a próxima tarefa com get_master_task." }
         })

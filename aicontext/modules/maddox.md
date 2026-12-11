@@ -2739,8 +2739,10 @@ pelo MCP `dndicas-campanhas` (`/api/mcp/maddox`, contrato em `mcp.md`, guia de u
   do mesmo builder; o `NarratorToolMode` `harness` pede `campaignId` + `taskId` em toda chamada) e espera o resolvedor
   em memória. Lease de `MADDOX_HARNESS_LEASE_MS` (2 min) no `taskId` (UUID novo a cada arrendamento; com lease
   valendo, outro terminal recebe `MASTER_TASK_TAKEN`; vencido, volta a `pending` e o antigo recebe `TASK_EXPIRED`).
-  Encerradas somem por TTL (7 dias) em `finishedAt`. O envio de uma tarefa de job fica `accepted` (com o resultado) até
-  o job terminar de gravá-lo (`completeJobHarnessTasks`, marca em `run-context.ts`) e então vira `done`; se o processo
+  Encerradas somem por TTL (7 dias) em `finishedAt`. O envio de uma tarefa de job fica `accepted` (com o resultado) e
+  só vira `done` depois de gravado: a narração logo após o `insertMany` do turno do mestre (`confirmHarnessNarration`;
+  falha na gravação a deixa `accepted`), as demais no fim do job (`completeJobHarnessTasks`, marca em `run-context.ts`).
+  Com o lease válido, envio e releitura exigem o Maddox disponível (`MADDOX_UNAVAILABLE`); se o processo
   cair antes, a retomada com as mesmas instruções e o mesmo texto reaproveita o resultado aceito sem nova tarefa.
   Julgamento do terminal nunca entra em cache global de regra (troca de magia: `onSource`). O resultado passa pelo mesmo pós-processamento
   (`dropRewrittenParagraphs`, `linkCatalogMentions`, schemas Zod e interpretação determinística). JSON inválido volta

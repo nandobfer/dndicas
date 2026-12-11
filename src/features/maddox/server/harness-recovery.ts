@@ -46,7 +46,8 @@ async function recoverTasks(tasks: readonly TaskDoc[]): Promise<{ expired: numbe
             .lean<Pick<IMaddoxCampaign, "_id" | "ownerId" | "masterEngine" | "masterSeat">[]>()
         for (const campaign of campaigns) {
             const oldest = live.filter((task) => String(task.campaignId) === String(campaign._id)).sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())[0]
-            if (oldest && now > harnessDeadline(campaign.masterSeat, oldest.createdAt) && (await revertToServer(String(campaign._id), "idle"))) reverted += 1
+            // Condicional ao sinal lido aqui: uma chamada do terminal gravada no meio mantém a tarefa com ele.
+            if (oldest && now > harnessDeadline(campaign.masterSeat, oldest.createdAt) && (await revertToServer(String(campaign._id), "idle", campaign.masterSeat?.lastSeenAt ?? null))) reverted += 1
         }
     }
     return { expired, released, reverted }

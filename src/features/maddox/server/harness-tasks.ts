@@ -185,9 +185,9 @@ async function settle(id: string, status: "reverted" | "expired", outcome: "reve
  * `observedLastSeen` (o sinal do terminal lido quando o prazo foi conferido): a reversão só acontece se o sinal ainda for
  * esse — uma chamada do terminal no meio renova o prazo e a tarefa continua com ele (`false`).
  */
-export async function revertToServer(campaignId: string, reason: string, observedLastSeen?: Date | null): Promise<boolean> {
+export async function revertToServer(campaignId: string, reason: string, observedLastSeen: Date | null): Promise<boolean> {
     const now = new Date()
-    const seatFilter = observedLastSeen === undefined ? {} : { "masterSeat.lastSeenAt": observedLastSeen }
+    const seatFilter = { "masterSeat.lastSeenAt": observedLastSeen }
     const reverted = await MaddoxCampaignModel.updateOne({ _id: campaignId, masterEngine: "harness", ...seatFilter }, { $set: { masterEngine: "server", "masterSeat.revertedAt": now, "masterSeat.revertReason": reason } })
     if (reverted.modifiedCount === 0) {
         // O sinal mudou e a campanha segue no terminal: nada a soltar.
@@ -342,10 +342,29 @@ async function reuseAcceptedResult(campaignId: Types.ObjectId, spec: HarnessTask
     return null
 }
 
-/** O job terminou de gravar: os resultados aceitos dele viram concluídos. Nunca lança. */
+/**
+ * Narrações só viram concluídas quando a mensagem é gravada na mesa (`confirmHarnessNarration`), nunca pelo fim do job: o
+ * turno do mestre trata a falha da gravação e o job termina normalmente.
+ */
+const NARRATION_KINDS: MaddoxHarnessTaskKind[] = ["narration", "continuation"]
+
+/** O job terminou: os resultados aceitos dele (exceto narrações) viram concluídos. Nunca lança. */
 export async function completeJobHarnessTasks(campaignId: string, jobId: string): Promise<void> {
     try {
-        await MaddoxHarnessTaskModel.updateMany({ campaignId: new Types.ObjectId(campaignId), jobId, status: "accepted" }, { $set: { status: "done" } })
+        await MaddoxHarnessTaskModel.updateMany({ campaignId: new Types.ObjectId(campaignId), jobId, status: "accepted", kind: { $nin: NARRATION_KINDS } }, { $set: { status: "done" } })
+    } catch (error) {
+        log.warn({ campaignId, err: error instanceof Error ? error.message : String(error) }, "[maddox] falha ao concluir as tarefas do terminal do job")
+    }
+}
+
+/**
+ * A narração aceita do terminal foi gravada na mesa (logo depois do `insertMany` do turno do mestre): só então ela vira
+ * concluída. Se a gravação falhar, continua `accepted` e a retomada a reaproveita (mesmas instruções e texto), sem
+ * pedir outra ao terminal. Nunca lança.
+ */
+export async function confirmHarnessNarration(campaignId: string, jobId: string): Promise<void> {
+    try {
+        await MaddoxHarnessTaskModel.updateMany({ campaignId: new Types.ObjectId(campaignId), jobId, status: "accepted", kind: { $in: NARRATION_KINDS } }, { $set: { status: "done" } })
     } catch (error) {
         log.warn({ campaignId, err: error instanceof Error ? error.message : String(error) }, "[maddox] falha ao concluir as tarefas do terminal do job")
     }
