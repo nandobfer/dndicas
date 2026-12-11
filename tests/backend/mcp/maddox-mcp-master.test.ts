@@ -357,6 +357,32 @@ describe("tarefa do mestre pelo terminal", () => {
         expect((await MaddoxCampaignModel.findById(id).lean())?.turn?.phase).toBe("players")
     })
 
+    it("retomada de narração aceita com teste pedido: o card volta uma única vez e a mesa aguarda a rolagem", async () => {
+        const id = await harnessTable("equilibrado")
+        await game.startCampaign(id, owner)
+        await openTask(id)
+        const task = (await out("get_master_task", { campaignId: id })) as { taskId: string }
+        expect((await out("update_campaign_state", { campaignId: id, taskId: task.taskId, scene: "Cais vigiado", location: "Cais", situation: "Guardas na ronda" })).error).toBeUndefined()
+        expect((await out("request_check", { campaignId: id, taskId: task.taskId, personagem: "Lyra", tipo: "pericia", pericia: "Furtividade", cd: 12, motivo: "Passar pelos guardas" })).error).toBeUndefined()
+        const insert = vi.spyOn(MaddoxCampaignMessageModel, "insertMany").mockRejectedValueOnce(new Error("banco fora do ar"))
+        await out("submit_narration", { campaignId: id, taskId: task.taskId, content: "Lyra se esgueira rente ao muro." })
+        await waitForCampaignIdle(id)
+        insert.mockRestore()
+        expect(await MaddoxCampaignMessageModel.countDocuments({ campaignId: id, kind: "check" })).toBe(0)
+
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        await game.getGameState(id, owner)
+        await waitForCampaignIdle(id)
+        expect((await narrations(id)).map((item) => item.content)).toEqual([expect.stringContaining("esgueira rente ao muro")])
+        const checks = await MaddoxCampaignMessageModel.find({ campaignId: id, kind: "check" }).lean<{ check: { status: string; skill: string } }[]>()
+        expect(checks).toHaveLength(1)
+        expect(checks[0]!.check).toMatchObject({ status: "pending", skill: "Furtividade" })
+        const campaign = (await MaddoxCampaignModel.findById(id).lean())!
+        expect(campaign.turn).toMatchObject({ phase: "master", awaitingChecks: true })
+        expect(await MaddoxHarnessTaskModel.countDocuments({ campaignId: id })).toBe(1)
+        expect(((await out("list_pending_checks", { campaignId: id })) as { checks: unknown[] }).checks).toHaveLength(1)
+    })
+
     it("resultado aceito e não gravado (job perdido) é reaproveitado na retomada, sem nova tarefa", async () => {
         const id = await harnessTable()
         const { runHarnessTask } = await import("@/features/maddox/server/harness-tasks")

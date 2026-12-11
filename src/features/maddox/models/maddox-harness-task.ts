@@ -34,6 +34,11 @@ export interface IMaddoxHarnessTask {
      * início de turno e, portanto, outra identidade. `null` nas demais tarefas.
      */
     slot: string | null
+    /**
+     * Rascunhos do job no momento do envio (testes pedidos, combate, sugestões…): a retomada de um resultado aceito e não
+     * gravado os devolve ao job novo, para a narração sair com os mesmos cards.
+     */
+    drafts: Record<string, unknown> | null
     /** Ferramentas do narrador habilitadas nesta tarefa (flags do `buildMaddoxAiTools`) e o registro de leituras do catálogo. */
     tools: { flags: Record<string, unknown>; catalogRunId: string | null; narrator: boolean }
     status: MaddoxHarnessTaskStatus
@@ -60,6 +65,7 @@ const MaddoxHarnessTaskSchema = new Schema<IMaddoxHarnessTask>(
         output: { type: String, enum: ["markdown", "json"], default: "markdown" },
         jsonHint: { type: String, default: null },
         slot: { type: String, default: null },
+        drafts: { type: Schema.Types.Mixed, default: null },
         tools: { type: Schema.Types.Mixed, default: () => ({ flags: {}, catalogRunId: null, narrator: false }) },
         status: { type: String, enum: MADDOX_HARNESS_TASK_STATUSES, default: "pending" },
         leasedAt: { type: Date, default: null },

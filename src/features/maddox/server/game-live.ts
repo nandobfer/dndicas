@@ -389,6 +389,46 @@ export function snapshotJobDrafts(campaignId: string, jobId: string): MaddoxJobD
     }
 }
 
+/**
+ * DND-28: rascunhos que a geração do mestre produziu pelas ferramentas (testes, combate, imagem, sugestões, retratos,
+ * falhas de NPC Opex, progressão, descanso e a cópia de trabalho do combate tático), num objeto simples para gravar junto ao
+ * resultado aceito do terminal. As lembranças e as consultas aos NPCs Opex são preparadas antes da geração e ficam fora.
+ */
+export function serializeJobDrafts(campaignId: string, jobId: string): Record<string, unknown> | null {
+    const snapshot = snapshotJobDrafts(campaignId, jobId)
+    if (!snapshot) return null
+    return {
+        checks: snapshot.checks,
+        combat: snapshot.combat,
+        sceneImage: snapshot.sceneImage,
+        actionOptions: snapshot.actionOptions,
+        npcPortraits: snapshot.npcPortraits,
+        workspace: snapshot.workspace,
+        opexNpcFailures: snapshot.opexNpcFailures,
+        progression: snapshot.progression,
+        rest: snapshot.rest,
+    }
+}
+
+/** DND-28: devolve ao job da retomada os rascunhos gravados com o resultado aceito (`serializeJobDrafts`). */
+export function applyJobDrafts(campaignId: string, jobId: string, drafts: Record<string, unknown>): void {
+    const job = hubs.get(campaignId)?.jobs.get(jobId)
+    if (!job) return
+    const current = snapshotJobDrafts(campaignId, jobId)!
+    restoreJobDrafts(campaignId, jobId, {
+        ...current,
+        checks: (drafts.checks as MaddoxDraftCheck[] | undefined) ?? current.checks,
+        combat: (drafts.combat as MaddoxDraftCombatEvent[] | undefined) ?? current.combat,
+        sceneImage: (drafts.sceneImage as MaddoxDraftSceneImage | null | undefined) ?? current.sceneImage,
+        actionOptions: (drafts.actionOptions as MaddoxDraftActionOptions[] | undefined) ?? current.actionOptions,
+        npcPortraits: (drafts.npcPortraits as string[] | undefined) ?? current.npcPortraits,
+        workspace: drafts.workspace ?? current.workspace,
+        opexNpcFailures: (drafts.opexNpcFailures as MaddoxDraftOpexNpcFailure[] | undefined) ?? current.opexNpcFailures,
+        progression: (drafts.progression as MaddoxDraftProgression | undefined) ?? current.progression,
+        rest: (drafts.rest as MaddoxDraftRest | null | undefined) ?? current.rest,
+    })
+}
+
 export function restoreJobDrafts(campaignId: string, jobId: string, snapshot: MaddoxJobDraftSnapshot): void {
     const job = hubs.get(campaignId)?.jobs.get(jobId)
     if (!job) return

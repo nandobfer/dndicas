@@ -315,7 +315,9 @@ export async function submitHarnessTask(campaignId: string, taskId: string, text
     // sem job (execução avulsa), já vale como concluído.
     const status = doc.jobId ? "accepted" : "done"
     if (doc.jobId) markHarnessJob(doc.jobId)
-    const saved = await MaddoxHarnessTaskModel.updateOne({ _id: doc._id, taskId, status: "leased" }, finish(status, { result: text }))
+    // Os rascunhos que o mestre produziu na tarefa (testes, combate…) vão junto: a retomada os devolve ao job novo.
+    const drafts = doc.jobId ? (await import("./game-live")).serializeJobDrafts(campaignId, doc.jobId) : null
+    const saved = await MaddoxHarnessTaskModel.updateOne({ _id: doc._id, taskId, status: "leased" }, finish(status, { result: text, drafts }))
     if (saved.modifiedCount === 0) throw expired()
     waiters.delete(String(doc._id))
     waiter.resolve(text)
@@ -333,15 +335,18 @@ async function reuseAcceptedResult(campaignId: Types.ObjectId, spec: HarnessTask
     const match = spec.slot ? { kind: { $in: NARRATION_KINDS }, slot: spec.slot } : { kind: spec.kind, turnNumber: spec.turnNumber, prompt: spec.prompt, instructions: spec.instructions }
     const candidates = await MaddoxHarnessTaskModel.find({ campaignId, status: "accepted", ...match })
         .sort({ createdAt: -1 })
-        .select("_id jobId result")
-        .lean<{ _id: Types.ObjectId; jobId: string | null; result: string | null }[]>()
-    const { isActiveMaddoxJob } = await import("./game-live")
+        .select("_id jobId result drafts")
+        .lean<{ _id: Types.ObjectId; jobId: string | null; result: string | null; drafts?: Record<string, unknown> | null }[]>()
+    const { isActiveMaddoxJob, applyJobDrafts } = await import("./game-live")
     for (const candidate of candidates) {
         if (candidate.result === null || (candidate.jobId && isActiveMaddoxJob(String(campaignId), candidate.jobId))) continue
         const claimed = await MaddoxHarnessTaskModel.updateOne({ _id: candidate._id, status: "accepted", jobId: candidate.jobId }, { $set: { jobId: spec.jobId } })
         if (claimed.modifiedCount === 0) continue
-        if (spec.jobId) markHarnessJob(spec.jobId)
-        else await MaddoxHarnessTaskModel.updateOne({ _id: candidate._id }, { $set: { status: "done" } })
+        if (spec.jobId) {
+            markHarnessJob(spec.jobId)
+            // Os testes, o combate e os demais rascunhos do envio voltam ao job: a narração sai com os mesmos cards.
+            if (candidate.drafts) applyJobDrafts(String(campaignId), spec.jobId, candidate.drafts)
+        } else await MaddoxHarnessTaskModel.updateOne({ _id: candidate._id }, { $set: { status: "done" } })
         log.info({ campaignId: String(campaignId), task: String(candidate._id), kind: spec.kind }, "[maddox] resultado já aceito do terminal reaproveitado na retomada")
         return candidate.result
     }
