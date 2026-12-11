@@ -6,6 +6,7 @@ import {
     MADDOX_DEFAULT_DENSITY,
     MADDOX_DENSITY_LEVELS,
     MADDOX_LEVEL_UP_STATUSES,
+    MADDOX_MASTER_ENGINES,
     MADDOX_PROGRESSION_MODES,
     MADDOX_RIGOR_LEVELS,
     MADDOX_SCENARIO_STATUSES,
@@ -15,6 +16,7 @@ import {
     type MaddoxCombatDifficultyLevel,
     type MaddoxDensityLevel,
     type MaddoxLevelUpStatus,
+    type MaddoxMasterEngine,
     type MaddoxMilestoneTrigger,
     type MaddoxProgressionMode,
     type MaddoxRigorLevel,
@@ -161,8 +163,23 @@ export interface IMaddoxCampaign {
     startedAt: Date | null
     /** Link de convite (Maddox 1). `select: false`: só o dono o recebe; gerar outro invalida o anterior. */
     invite: { token: string | null; rotatedAt: Date | null }
+    /**
+     * Motor do mestre (DND-28). `harness` = a IA do terminal do dono narra (campanha singleplayer, pelo MCP
+     * `dndicas-campanhas`); ausente = `server`.
+     */
+    masterEngine?: MaddoxMasterEngine | null
+    /** Assento do mestre pelo terminal: quem assumiu, o último sinal do terminal e a última reversão. */
+    masterSeat?: IMaddoxMasterSeat | null
     createdAt: Date
     updatedAt: Date
+}
+
+export interface IMaddoxMasterSeat {
+    userId: string
+    takenAt: Date
+    lastSeenAt: Date | null
+    revertedAt: Date | null
+    revertReason: string | null
 }
 
 export interface IMaddoxLevelDeclaration {
@@ -361,6 +378,20 @@ const MaddoxCampaignSchema = new Schema<IMaddoxCampaign>(
         invite: {
             token: { type: String, default: null, select: false },
             rotatedAt: { type: Date, default: null },
+        },
+        masterEngine: { type: String, enum: MADDOX_MASTER_ENGINES, default: "server" },
+        masterSeat: {
+            type: new Schema(
+                {
+                    userId: { type: String, required: true },
+                    takenAt: { type: Date, required: true },
+                    lastSeenAt: { type: Date, default: null },
+                    revertedAt: { type: Date, default: null },
+                    revertReason: { type: String, default: null },
+                },
+                { _id: false },
+            ),
+            default: null,
         },
     },
     { collection: "maddox_campaigns", timestamps: true, versionKey: false },

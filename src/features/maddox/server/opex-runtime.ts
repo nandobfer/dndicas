@@ -1,4 +1,5 @@
 import { loggerFor } from "@/lib/logger"
+import { runInBackground } from "./run-context"
 
 /**
  * Execuções vivas dos Personagens Opex neste processo (DND-26): instância única, então um registro em `globalThis`
@@ -28,7 +29,8 @@ export function runOpexOnce(key: string, task: () => Promise<void>): Promise<voi
         runtime.again.add(key)
         return current
     }
-    const run = (async () => {
+    // DND-28: execução em segundo plano (uma geração do mestre dentro dela pode esperar o terminal).
+    const run = runInBackground({ jobId: null, campaignId: null }, async () => {
         try {
             do {
                 runtime.again.delete(key)
@@ -40,7 +42,7 @@ export function runOpexOnce(key: string, task: () => Promise<void>): Promise<voi
             runtime.running.delete(key)
             runtime.again.delete(key)
         }
-    })()
+    })
     runtime.running.set(key, run)
     return run
 }

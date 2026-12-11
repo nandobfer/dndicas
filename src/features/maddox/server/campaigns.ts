@@ -221,6 +221,8 @@ async function buildDtos(campaigns: CampaignDoc[], userId: string): Promise<(Omi
             progression: MADDOX_SHEET_RIGORS.includes(campaign.rigor) ? (campaign.progression?.mode ?? MADDOX_PROGRESSION_DEFAULT) : null,
             startingStage: campaign.startingStage ?? "",
             worldCatalog: worldCatalogOf(campaign.worldCatalog),
+            masterEngine: campaign.masterEngine ?? "server",
+            masterRevertedAt: iso(campaign.masterSeat?.revertedAt),
             scenarioStatus: campaign.scenarioInterview?.status ?? "pending",
             createdAt: new Date(campaign.createdAt).toISOString(),
             updatedAt: new Date(campaign.updatedAt).toISOString(),
@@ -281,6 +283,7 @@ export async function getCampaignDetail(campaignId: string, userId: string): Pro
         ...dto!,
         myMemberId: dto!.myMemberId ?? "",
         inviteOpen: inviteOpen(campaign.status),
+        masterRevertedAt: iso(campaign.masterSeat?.revertedAt),
         setting: campaign.setting ?? "",
         openingSituation: campaign.openingSituation ?? "",
         rigorLocked: rigorLocked(campaign),
@@ -303,8 +306,11 @@ async function resetDetail(campaign: CampaignDoc, userId: string): Promise<Pick<
 
 // ── Criação e edição ───────────────────────────────────────────────────────────
 
-/** Cria a campanha no lobby com o dono como primeiro membro. Exige o Agente Maddox disponível (409). */
-export async function createCampaign(input: CreateMaddoxCampaignInput, userId: string): Promise<MaddoxCampaignDetailDto> {
+/**
+ * Cria a campanha no lobby com o dono como primeiro membro. Exige o Agente Maddox disponível (409). `engine: "harness"`
+ * (DND-28, criada pelo MCP): nasce com o mestre no terminal do dono, singleplayer e sem convite.
+ */
+export async function createCampaign(input: CreateMaddoxCampaignInput, userId: string, options: { engine?: "server" | "harness" } = {}): Promise<MaddoxCampaignDetailDto> {
     // Sob demanda: a configuração puxa a camada de IA (memória do projeto: imports pesados lazy).
     const { loadMaddoxSettings, maddoxAvailability } = await import("./settings")
     await dbConnect()
@@ -313,10 +319,11 @@ export async function createCampaign(input: CreateMaddoxCampaignInput, userId: s
     const availability = await maddoxAvailability(settings, input.rigor)
     if (!availability.available) throw new DomainError(409, availability.reason ?? 'O "Agente Maddox" não está disponível. Fale com um administrador.', "MADDOX_UNAVAILABLE")
 
+    const harness = options.engine === "harness"
     // DND-56: modo de progressão e nível inicial só nos graus com ficha (o modo não muda depois).
     const withSheet = MADDOX_SHEET_RIGORS.includes(input.rigor)
     const progression = withSheet ? { mode: input.progression ?? MADDOX_PROGRESSION_DEFAULT, declared: [], pendingMilestone: null } : null
-    const campaign = await MaddoxCampaignModel.create({ name: input.name, ownerId: userId, rigor: input.rigor, progression, startingLevel: withSheet ? (input.startingLevel ?? null) : null, showCheckDc: input.showCheckDc ?? false, sceneImages: input.sceneImages ?? true, hidePlayerActions: input.hidePlayerActions ?? false, showEnemyHp: input.showEnemyHp ?? false, showAllyHp: input.showAllyHp ?? false, density: input.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty: input.combatDifficulty ?? MADDOX_COMBAT_DIFFICULTY_DEFAULT, status: "lobby", invite: { token: newToken(), rotatedAt: new Date() } })
+    const campaign = await MaddoxCampaignModel.create({ name: input.name, ownerId: userId, rigor: input.rigor, progression, startingLevel: withSheet ? (input.startingLevel ?? null) : null, showCheckDc: input.showCheckDc ?? false, sceneImages: input.sceneImages ?? true, hidePlayerActions: input.hidePlayerActions ?? false, showEnemyHp: input.showEnemyHp ?? false, showAllyHp: input.showAllyHp ?? false, density: input.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty: input.combatDifficulty ?? MADDOX_COMBAT_DIFFICULTY_DEFAULT, status: "lobby", ...(harness ? { invite: { token: null, rotatedAt: null }, masterEngine: "harness", masterSeat: (await import("./harness-seat")).harnessSeat(userId) } : { invite: { token: newToken(), rotatedAt: new Date() } }) })
     try {
         await MaddoxCampaignMemberModel.create({ campaignId: campaign._id, userId, role: "owner", status: "joined", invitedBy: null, joinedAt: new Date() })
     } catch (error) {
@@ -324,7 +331,7 @@ export async function createCampaign(input: CreateMaddoxCampaignInput, userId: s
         await MaddoxCampaignModel.deleteOne({ _id: campaign._id }).catch(() => undefined)
         throw error
     }
-    await recordAudit({ userId, entidade: MADDOX_CAMPAIGN_AUDIT_ENTITY, entidadeId: String(campaign._id), acao: AcaoAuditoria.CRIAR, depois: { name: input.name, rigor: input.rigor, progression: progression?.mode ?? null, startingLevel: withSheet ? (input.startingLevel ?? null) : null, showCheckDc: input.showCheckDc ?? false, sceneImages: input.sceneImages ?? true, hidePlayerActions: input.hidePlayerActions ?? false, showEnemyHp: input.showEnemyHp ?? false, showAllyHp: input.showAllyHp ?? false, density: input.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty: input.combatDifficulty ?? MADDOX_COMBAT_DIFFICULTY_DEFAULT, status: "lobby" } })
+    await recordAudit({ userId, entidade: MADDOX_CAMPAIGN_AUDIT_ENTITY, entidadeId: String(campaign._id), acao: AcaoAuditoria.CRIAR, depois: { name: input.name, rigor: input.rigor, progression: progression?.mode ?? null, startingLevel: withSheet ? (input.startingLevel ?? null) : null, showCheckDc: input.showCheckDc ?? false, sceneImages: input.sceneImages ?? true, hidePlayerActions: input.hidePlayerActions ?? false, showEnemyHp: input.showEnemyHp ?? false, showAllyHp: input.showAllyHp ?? false, density: input.density ?? MADDOX_DEFAULT_DENSITY, combatDifficulty: input.combatDifficulty ?? MADDOX_COMBAT_DIFFICULTY_DEFAULT, status: "lobby", ...(harness ? { masterEngine: "harness" } : {}) } })
     await notifyCampaignChanged(String(campaign._id), [userId])
     // Rede de memórias da campanha no Engramind (categorias + canais), sem segurar a criação.
     void import("@/features/engramind/server/campaign-channels")
@@ -381,6 +388,7 @@ export async function updateCampaign(campaignId: string, input: UpdateMaddoxCamp
 /** Link atual (só o dono). Campanha sem token ganha um na primeira consulta. */
 export async function getInviteLink(campaignId: string, userId: string): Promise<MaddoxInviteLinkDto> {
     const { campaign } = await loadAsOwner(campaignId, userId)
+    ;(await import("./harness-seat")).assertAcceptsHumans(campaign)
     const withToken = await MaddoxCampaignModel.findById(campaign._id).select("+invite.token invite.rotatedAt").lean<CampaignDoc>()
     if (withToken?.invite?.token) return { token: withToken.invite.token, rotatedAt: iso(withToken.invite.rotatedAt) }
     return rotate(campaign._id, userId, false)
@@ -389,6 +397,7 @@ export async function getInviteLink(campaignId: string, userId: string): Promise
 /** Gera outro link: o anterior deixa de funcionar na hora. */
 export async function rotateInvite(campaignId: string, userId: string): Promise<MaddoxInviteLinkDto> {
     const { campaign } = await loadAsOwner(campaignId, userId)
+    ;(await import("./harness-seat")).assertAcceptsHumans(campaign)
     return rotate(campaign._id, userId, true)
 }
 
@@ -421,7 +430,8 @@ export async function previewInvite(token: string, userId: string): Promise<Madd
         ownerName: users.get(campaign.ownerId)?.name ?? "Usuário",
         memberCount: members.length,
         alreadyMember: members.includes(userId),
-        inviteOpen: inviteOpen(campaign.status),
+        inviteOpen: inviteOpen(campaign.status) && campaign.masterEngine !== "harness",
+        singleplayer: campaign.masterEngine === "harness",
     }
 }
 
@@ -436,6 +446,8 @@ export async function joinByInvite(token: string, userId: string): Promise<{ cam
     const campaignId = String(campaign._id)
     const existing = await MaddoxCampaignMemberModel.findOne({ campaignId: campaign._id, userId }).lean<MemberDoc>()
     if (existing?.status === "joined") return { campaignId }
+    // DND-28: campanha jogada pelo terminal é singleplayer.
+    ;(await import("./harness-seat")).assertAcceptsHumans(campaign)
     if (existing?.status === "removed") throw new DomainError(403, "Você foi removido desta campanha pelo dono e não pode entrar de novo pelo link.", "MEMBER_REMOVED")
 
     if (existing) {

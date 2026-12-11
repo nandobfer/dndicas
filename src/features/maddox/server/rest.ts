@@ -515,12 +515,13 @@ export async function runRestExchange(campaignId: Types.ObjectId, jobId: string,
         const live = beginLive(String(campaignId), { kind: "answer", turnNumber: request.turnNumber, replyToId: String(requestId) })
         try {
             const { getMaddoxMaster } = await import("./game-master")
-            const master = await getMaddoxMaster()
+            const master = await getMaddoxMaster(String(campaignId))
             const controller = new AbortController()
             const outer = maddoxJobSignal(String(campaignId), jobId)
             const abort = () => controller.abort()
             outer?.addEventListener("abort", abort, { once: true })
-            const timer = setTimeout(() => controller.abort(), MADDOX_MASTER_GENERATION_TIMEOUT_MS)
+            // DND-28: com o mestre no terminal, vale o prazo da reversão (sem o teto de duração do servidor).
+            const timer = master.engine === "harness" ? null : setTimeout(() => controller.abort(), MADDOX_MASTER_GENERATION_TIMEOUT_MS)
             // As ferramentas da ficha do "Pergunte ao mestre", presas ao personagem do descanso (o dono que responde pelo
             // Personagem Opex não ganha acesso a outra ficha) e à lista das trocas.
             const [runs, { MADDOX_REST_EXCHANGE_CHANGE_TYPES }] = await Promise.all([import("./question-runs"), import("../rest-schemas")])
@@ -558,7 +559,7 @@ export async function runRestExchange(campaignId: Types.ObjectId, jobId: string,
                 )
                 if (controller.signal.aborted && !outer?.aborted) throw new Error(MADDOX_MASTER_TIMEOUT_MESSAGE)
             } finally {
-                clearTimeout(timer)
+                if (timer) clearTimeout(timer)
                 outer?.removeEventListener("abort", abort)
                 runs.closeQuestionRun(jobId)
             }

@@ -1,5 +1,6 @@
 import { logAction } from "@/features/perfix/server/audit"
 import { loggerFor } from "@/lib/logger"
+import { currentAuditOrigin } from "@/lib/db/audit-origin"
 
 export type AcaoAuditoriaTipo =
     | "LOGIN"
@@ -45,9 +46,12 @@ export interface RecordAuditInput {
  */
 export async function recordAudit(input: RecordAuditInput): Promise<void> {
     try {
+        // DND-28: a mutação feita por uma ferramenta do MCP leva a origem (`via: "mcp"` e o token mascarado).
+        const origin = currentAuditOrigin()
+        const depois = origin ? { ...(input.depois ?? {}), via: origin.via, ...(origin.token ? { token: origin.token } : {}) } : input.depois
         await logAction(input.acao, input.entidade, input.entidadeId, input.userId, {
             ...(input.antes !== undefined ? { antes: input.antes } : {}),
-            ...(input.depois !== undefined ? { depois: input.depois } : {}),
+            ...(depois !== undefined ? { depois } : {}),
             ...(input.ipAddress ? { ipAddress: input.ipAddress } : {}),
             ...(input.userAgent ? { userAgent: input.userAgent } : {}),
         })

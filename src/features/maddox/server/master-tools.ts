@@ -1809,6 +1809,40 @@ export async function runMaddoxTool(tool: MaddoxMasterTool, context: MaddoxToolC
 /** Ferramenta dos testes (Maddox 5): só oferecida à AI SDK nas narrações dos graus com ficha. */
 export const MADDOX_CHECK_TOOL_NAME = "request_check"
 
+/** Flags das ferramentas do narrador numa geração (o que a tarefa permite). */
+export interface MaddoxNarratorToolOptions {
+    checks?: boolean
+    combat?: boolean
+    tactical?: boolean
+    sceneImages?: boolean
+    actionOptions?: boolean
+    opexNpcs?: boolean
+    sheetFix?: boolean
+    combatFix?: boolean
+    checkFix?: boolean
+    progression?: readonly string[]
+    rest?: boolean
+}
+
+/**
+ * A ferramenta do narrador vale nesta geração? Mesmo filtro da AI SDK e do terminal (DND-28: no MCP das campanhas, a
+ * ferramenta fora da tarefa é recusada com `TOOL_NOT_AVAILABLE`).
+ */
+export function narratorToolEnabled(name: string, options: MaddoxNarratorToolOptions): boolean {
+    if ((Object.values(MADDOX_PROGRESSION_TOOL_NAMES) as string[]).includes(name) && !(options.progression ?? []).includes(name)) return false
+    if (name === MADDOX_CHECK_TOOL_NAME && !options.checks) return false
+    if (name === MADDOX_REST_TOOL_NAME && !options.rest) return false
+    if ((MADDOX_COMBAT_TOOL_NAMES as readonly string[]).includes(name) && !options.combat) return false
+    if ((MADDOX_TACTICAL_TOOL_NAMES as readonly string[]).includes(name) && !options.tactical) return false
+    if (name === MADDOX_SCENE_IMAGE_TOOL_NAME && !options.sceneImages) return false
+    if (name === MADDOX_ACTION_OPTIONS_TOOL_NAME && !options.actionOptions) return false
+    if (name === MADDOX_OPEX_NPC_CONSULT_TOOL_NAME && !options.opexNpcs) return false
+    if ((MADDOX_SHEET_FIX_TOOL_NAMES as readonly string[]).includes(name) && !options.sheetFix) return false
+    if ((MADDOX_COMBAT_FIX_TOOL_NAMES as readonly string[]).includes(name) && !options.combatFix) return false
+    if ((Object.values(MADDOX_CHECK_FIX_TOOL_NAMES) as string[]).includes(name) && !options.checkFix) return false
+    return true
+}
+
 /**
  * Ferramentas no formato da AI SDK (a SDK `ai` entra sob demanda). `checks: false` tira o `request_check`; `combat: false`
  * tira as do combate (Maddox 6); `tactical: false` tira as da vez dos adversários (Maddox 7); `sceneImages: false` tira a da
@@ -1818,19 +1852,8 @@ export const MADDOX_CHECK_TOOL_NAME = "request_check"
 export async function buildMaddoxAiTools(context: MaddoxToolContext, options: { checks?: boolean; combat?: boolean; tactical?: boolean; sceneImages?: boolean; actionOptions?: boolean; opexNpcs?: boolean; sheetFix?: boolean; combatFix?: boolean; checkFix?: boolean; progression?: string[]; rest?: boolean } = {}): Promise<ToolSet> {
     const { dynamicTool } = await import("ai")
     const tools: ToolSet = {}
-    const progressionNames = Object.values(MADDOX_PROGRESSION_TOOL_NAMES) as string[]
     for (const def of MADDOX_NARRATOR_TOOLS) {
-        if (progressionNames.includes(def.name) && !(options.progression ?? []).includes(def.name)) continue
-        if (def.name === MADDOX_CHECK_TOOL_NAME && !options.checks) continue
-        if (def.name === MADDOX_REST_TOOL_NAME && !options.rest) continue
-        if ((MADDOX_COMBAT_TOOL_NAMES as readonly string[]).includes(def.name) && !options.combat) continue
-        if ((MADDOX_TACTICAL_TOOL_NAMES as readonly string[]).includes(def.name) && !options.tactical) continue
-        if (def.name === MADDOX_SCENE_IMAGE_TOOL_NAME && !options.sceneImages) continue
-        if (def.name === MADDOX_ACTION_OPTIONS_TOOL_NAME && !options.actionOptions) continue
-        if (def.name === MADDOX_OPEX_NPC_CONSULT_TOOL_NAME && !options.opexNpcs) continue
-        if ((MADDOX_SHEET_FIX_TOOL_NAMES as readonly string[]).includes(def.name) && !options.sheetFix) continue
-        if ((MADDOX_COMBAT_FIX_TOOL_NAMES as readonly string[]).includes(def.name) && !options.combatFix) continue
-        if ((Object.values(MADDOX_CHECK_FIX_TOOL_NAMES) as string[]).includes(def.name) && !options.checkFix) continue
+        if (!narratorToolEnabled(def.name, options)) continue
         tools[def.name] = dynamicTool({
             description: def.description,
             inputSchema: def.input,

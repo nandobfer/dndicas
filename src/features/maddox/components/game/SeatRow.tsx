@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react"
 import { motion } from "framer-motion"
-import { Crown, Shield, Skull, Swords } from "lucide-react"
+import { Crown, Shield, Skull, Swords, Terminal } from "lucide-react"
 import { cn } from "@/core/utils"
 import { GlassTooltipProvider, SimpleGlassTooltip } from "@/components/ui/glass-tooltip"
 import { CalcTooltip } from "@/features/character-sheets/components/calc-tooltip"
@@ -89,6 +89,7 @@ export function SeatRow({ participant = null, seat = null, slot = null, isMe = f
                                 {participant.name}
                                 {isMe ? " · você" : ""}
                             </span>
+                            {participant.presence === "terminal" && <Terminal className="h-3 w-3 shrink-0 text-white/70" aria-label="No terminal" data-testid="seat-terminal" />}
                         </p>
                     )}
                 </div>

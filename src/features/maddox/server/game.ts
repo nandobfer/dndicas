@@ -47,9 +47,10 @@ import { checkSucceeded, keptD20 } from "../check-modifier"
 import { readCheckEffectEntries } from "../check-effects"
 import { isHiddenPlayerAction, type PlayerActionsViewer } from "../player-actions-visibility"
 import { assertMemberCanPlay, isMemberReadyToPlay, loadMembership } from "./campaigns"
-import { getMaddoxMaster, type MaddoxMasterDeclaration } from "./game-master"
+import { getMaddoxMaster, type MaddoxMaster, type MaddoxMasterDeclaration } from "./game-master"
 import { beginLive, enqueueMaddoxJob, hasPendingReview, isActiveMaddoxJob, isCampaignBusy, jobReminders, maddoxJobSignal, takeDraftActionOptions, takeDraftChecks, takeDraftCombat, takeDraftImages, takeDraftOpexNpcFailures, takeDraftRest } from "./game-live"
 import { onlineUserIds } from "./game-presence"
+import { notifyCampaignWaiters } from "./game-waiters"
 import { isOpexMember, isOpexUserId, realUserIds } from "./opex-members"
 import { hasLevels } from "./progression-mode"
 
@@ -111,6 +112,8 @@ export const readyMemberIds = async (campaignId: Types.ObjectId) => (await joine
 
 /** Avisa todos os membros ativos (e quem mais for indicado) que a mesa mudou. Nunca lança. */
 export async function publishGameChanged(campaignId: Types.ObjectId, extraUserIds: string[] = []) {
+    // DND-28: quem espera pelo MCP (`get_game`/`get_master_task` com `waitSeconds`) acorda.
+    notifyCampaignWaiters(String(campaignId))
     try {
         await MaddoxCampaignModel.updateOne({ _id: campaignId }, { $set: { updatedAt: new Date() } }, { timestamps: false })
         const campaign = await MaddoxCampaignModel.findById(campaignId).select("turn").lean<Pick<CampaignDoc, "turn">>()
@@ -184,9 +187,9 @@ async function runMasterTurn(campaignId: Types.ObjectId, token: string, turnNumb
                 combatHint = await combatBoundaryHint(campaign, declarations, combatBefore ? { title: combatBefore.title } : null)
             }
             live = beginLive(String(campaignId), { kind: "narration", turnNumber, replyToId: null }, jobId)
-            const master = await getMaddoxMaster()
+            const master = await getMaddoxMaster(String(campaignId))
             const sink = live
-            const content = await withGenerationTimeout((signal) => master.narrate({ campaignId: String(campaignId), jobId, turnNumber, round, declarations, combatHint, signal }, sink), maddoxJobSignal(String(campaignId), jobId))
+            const content = await withGenerationTimeout((signal) => master.narrate({ campaignId: String(campaignId), jobId, turnNumber, round, declarations, combatHint, signal }, sink), maddoxJobSignal(String(campaignId), jobId), masterTimeoutMs(master))
             // Reinício da campanha (DND-50) durante a geração: o job deixou de valer e nada desta narração é gravado.
             if (!isActiveMaddoxJob(String(campaignId), jobId)) throw new GenerationInterruptedError()
             // Os testes pedidos nesta geração só viram mensagens agora, logo abaixo da narração (ordem dos `_id`).
@@ -559,15 +562,16 @@ const segmentFilter = (round: number) => (round === 0 ? { segment: { $in: [0, nu
  * Teto de duração de uma geração do mestre: passado `MADDOX_MASTER_GENERATION_TIMEOUT_MS`, aborta o provedor (sinal) e
  * rejeita mesmo que a geração não respeite o sinal — o job termina, a fila anda e o pulso da trava para.
  */
-async function withGenerationTimeout<T>(run: (signal: AbortSignal) => Promise<T>, jobSignal: AbortSignal | null = null): Promise<T> {
+export async function withGenerationTimeout<T>(run: (signal: AbortSignal) => Promise<T>, jobSignal: AbortSignal | null = null, timeoutMs: number | null = MADDOX_MASTER_GENERATION_TIMEOUT_MS): Promise<T> {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | null = null
     let onJobAbort: (() => void) | null = null
     const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-            controller.abort()
-            reject(new Error(MADDOX_MASTER_TIMEOUT_MESSAGE))
-        }, MADDOX_MASTER_GENERATION_TIMEOUT_MS)
+        if (timeoutMs !== null)
+            timer = setTimeout(() => {
+                controller.abort()
+                reject(new Error(MADDOX_MASTER_TIMEOUT_MESSAGE))
+            }, timeoutMs)
         // Reinício da campanha (DND-50): o job foi interrompido; a geração para na hora, mesmo que ignore o sinal.
         if (jobSignal) {
             onJobAbort = () => {
@@ -585,6 +589,12 @@ async function withGenerationTimeout<T>(run: (signal: AbortSignal) => Promise<T>
         if (jobSignal && onJobAbort) jobSignal.removeEventListener("abort", onJobAbort)
     }
 }
+
+/**
+ * DND-28: com o mestre no terminal, a espera não tem o teto de duração do servidor (vale o prazo da reversão; se a campanha
+ * voltar ao servidor, a geração dele tem o teto de sempre).
+ */
+export const masterTimeoutMs = (master: Pick<MaddoxMaster, "engine">): number | null => (master.engine === "harness" ? null : MADDOX_MASTER_GENERATION_TIMEOUT_MS)
 
 /** A geração foi interrompida pelo reinício da campanha (DND-50): nada dela é gravado. */
 class GenerationInterruptedError extends Error {
@@ -857,8 +867,8 @@ export async function answerQuestion(campaignId: Types.ObjectId, jobId: string, 
     let content = ""
     let error: string | null = null
     try {
-        const master = await getMaddoxMaster()
-        content = await withGenerationTimeout((signal) => master.answer({ campaignId: String(campaignId), jobId, turnNumber, questionId: String(questionId), characterName, question, reminderId: options.reminder ? String(questionId) : null, talk: Boolean(options.talk), signal }, live), maddoxJobSignal(String(campaignId), jobId))
+        const master = await getMaddoxMaster(String(campaignId))
+        content = await withGenerationTimeout((signal) => master.answer({ campaignId: String(campaignId), jobId, turnNumber, questionId: String(questionId), characterName, question, reminderId: options.reminder ? String(questionId) : null, talk: Boolean(options.talk), signal }, live), maddoxJobSignal(String(campaignId), jobId), masterTimeoutMs(master))
         if (!isActiveMaddoxJob(String(campaignId), jobId)) throw new GenerationInterruptedError()
     } catch (failure) {
         // Reinício da campanha (DND-50): a resposta não é gravada (a pergunta também some na limpeza).
@@ -1245,6 +1255,8 @@ export async function getGameState(campaignId: string, userId: string): Promise<
     // DND-75: preparação da mesa de combate presa (deploy ou reinício) volta à fila na leitura, no máximo a cada 15 s. Sem
     // esperar (como as demais retomadas): a leitura também roda dentro de jobs da fila serial da campanha.
     if (campaign.status === "active") void import("./combat-prep-recovery").then(({ recoverCampaignCombatPreps }) => recoverCampaignCombatPreps(campaign._id))
+    // DND-28: tarefas do mestre pelo terminal sem job (reinício) expiram; prazo vencido volta ao servidor (no máximo a cada 15 s).
+    void import("./harness-recovery").then(({ recoverCampaignHarnessTasks }) => recoverCampaignHarnessTasks(campaign._id)).catch(() => undefined)
     // Descanso aberto (DND-58): preparações presas (reinício do processo) voltam à fila; a faixa mostra quem falta.
     const restModule = await import("./rest")
     const restWaiting = campaign.status === "active" ? await restModule.restWaiting(campaign._id) : []
@@ -1340,6 +1352,10 @@ export async function getGameState(campaignId: string, userId: string): Promise<
             })(),
         }))
         .sort((a, b) => (a.role === "owner" ? 0 : a.opex ? 2 : 1) - (b.role === "owner" ? 0 : b.opex ? 2 : 1))
+    // DND-28: quem está com a mesa aberta pelo terminal (MCP das campanhas).
+    const { isMcpPresent } = await import("./mcp-presence")
+    for (const participant of participants) if (!participant.opex && isMcpPresent(String(campaign._id), participant.userId)) participant.presence = "terminal"
+    const master = await masterSeatDto(campaign, users)
     const mine = participants.find((participant) => participant.memberId === String(loaded.member._id))
     const opexActor = opexActorDto(campaign, members, combatActor, loaded.member.role === "owner")
     // Volta a um turno (DND-44): a faixa vai a todos; o botão "Turnos" só ao dono.
@@ -1379,6 +1395,7 @@ export async function getGameState(campaignId: string, userId: string): Promise<
             })),
             opexActor,
         },
+        master,
         showCheckDc: Boolean(campaign.showCheckDc),
         npcs: npcs.map((npc) => ({ id: String(npc._id), name: npc.name, portraitUrl: npc.portraitUrl ?? null, status: npc.status ?? "active", portraitGenerating: portraitsGenerating.has(String(npc._id)), ...(npc.opex?.active ? { opex: true } : {}) })),
         canManageOpexNpcs: await (await import("./opex-npcs")).canManageOpexNpcsAs(campaign.ownerId, userId),
@@ -1398,6 +1415,24 @@ export async function getGameState(campaignId: string, userId: string): Promise<
         },
         messages: page.messages,
         hasMore: page.hasMore,
+    }
+}
+
+/** DND-28: o mestre da mesa (servidor ou o terminal do dono), a tarefa que ele tem aberta e a última reversão. */
+async function masterSeatDto(campaign: CampaignDoc, users: Map<string, string>): Promise<MaddoxGameStateDto["master"]> {
+    const engine = campaign.masterEngine === "harness" ? "harness" : "server"
+    let ownerName = users.get(campaign.ownerId) ?? null
+    if (!ownerName && Types.ObjectId.isValid(campaign.ownerId)) {
+        const owner = await User.findById(campaign.ownerId).select("name username").lean<{ name?: string; username?: string }>()
+        ownerName = owner?.name?.trim() || owner?.username || null
+    }
+    const open = engine === "harness" ? await (await import("./harness-tasks")).hasOpenHarnessTask(String(campaign._id)) : null
+    return {
+        engine,
+        ownerName: ownerName ?? "Usuário",
+        awaitingSince: open ? new Date(open.createdAt).toISOString() : null,
+        task: open?.kind ?? null,
+        revertedAt: campaign.masterSeat?.revertedAt ? new Date(campaign.masterSeat.revertedAt).toISOString() : null,
     }
 }
 

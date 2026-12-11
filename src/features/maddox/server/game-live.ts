@@ -4,6 +4,7 @@ import type { DiceRollResponse } from "@/features/dice-roller/types"
 import type { MaddoxGameStreamLine, MaddoxLiveGenerationDto, MaddoxLiveRollDto } from "../game-types"
 import { MADDOX_JOB_ABORT_GRACE_MS } from "../constants"
 import type { TacticalDraftCombatant } from "./tactical-combat"
+import { runInBackground } from "./run-context"
 
 /**
  * Barramento em memória da mesa do Maddox (Maddox 4) — SOMENTE servidor, em `globalThis` (o app roda num processo
@@ -265,7 +266,8 @@ export function enqueueMaddoxJob(campaignId: string, label: string, run: (job: M
         const controller = new AbortController()
         hub.jobs.set(jobId, { controller, meta, checks: [], combat: [], sceneImage: null, actionOptions: [], npcPortraits: [], workspace: null, liveId: null, reminders: [], opexNpcConsults: new Map(), opexNpcFailures: [], progression: emptyDraftProgression(), rest: null })
         try {
-            const work = run({ jobId, signal: controller.signal })
+            // DND-28: o job é "segundo plano" (pode esperar o mestre do terminal), mesmo enfileirado por uma ferramenta do MCP.
+            const work = runInBackground({ jobId, campaignId }, () => run({ jobId, signal: controller.signal }))
             // O job que segue rodando depois da interrupção não derruba o processo com uma rejeição solta.
             work.catch(() => undefined)
             const outcome = await Promise.race([work, whenAborted(controller.signal)])
@@ -346,6 +348,61 @@ export function cancelCampaignJobs(campaignId: string): number {
     hub.live.clear()
     prune(campaignId)
     return affected
+}
+
+/** Rascunhos de um job guardados antes de o mestre do terminal mexer neles (DND-28). */
+export interface MaddoxJobDraftSnapshot {
+    checks: MaddoxDraftCheck[]
+    combat: MaddoxDraftCombatEvent[]
+    sceneImage: MaddoxDraftSceneImage | null
+    actionOptions: MaddoxDraftActionOptions[]
+    npcPortraits: string[]
+    workspace: unknown
+    reminders: MaddoxDraftReminder[]
+    opexNpcConsults: Map<string, unknown>
+    opexNpcFailures: MaddoxDraftOpexNpcFailure[]
+    progression: MaddoxDraftProgression
+    rest: MaddoxDraftRest | null
+}
+
+/**
+ * DND-28: cópia dos rascunhos do job antes de a tarefa ir ao terminal. Se a campanha voltar ao Maddox do servidor no meio,
+ * `restoreJobDrafts` desfaz o que o harness pediu pelas ferramentas (testes, combate, sugestões…) antes de o servidor gerar.
+ */
+export function snapshotJobDrafts(campaignId: string, jobId: string): MaddoxJobDraftSnapshot | null {
+    const job = hubs.get(campaignId)?.jobs.get(jobId)
+    if (!job) return null
+    return {
+        checks: [...job.checks],
+        combat: [...job.combat],
+        sceneImage: job.sceneImage,
+        actionOptions: [...job.actionOptions],
+        npcPortraits: [...job.npcPortraits],
+        workspace: job.workspace,
+        reminders: job.reminders.map((item) => ({ ...item })),
+        opexNpcConsults: new Map(job.opexNpcConsults),
+        opexNpcFailures: [...job.opexNpcFailures],
+        progression: { ...job.progression, evaluated: [...job.progression.evaluated], evaluatedCombats: [...job.progression.evaluatedCombats], grants: [...job.progression.grants], claimedLevelUps: [...job.progression.claimedLevelUps] },
+        rest: job.rest,
+    }
+}
+
+export function restoreJobDrafts(campaignId: string, jobId: string, snapshot: MaddoxJobDraftSnapshot): void {
+    const job = hubs.get(campaignId)?.jobs.get(jobId)
+    if (!job) return
+    job.checks = [...snapshot.checks]
+    job.combat = [...snapshot.combat]
+    job.sceneImage = snapshot.sceneImage
+    job.actionOptions = [...snapshot.actionOptions]
+    job.npcPortraits = [...snapshot.npcPortraits]
+    // A cópia de trabalho do combate tático nasce na primeira ferramenta dos adversários: a do harness é descartada e o
+    // servidor a recarrega do banco.
+    job.workspace = snapshot.workspace
+    job.reminders = snapshot.reminders.map((item) => ({ ...item }))
+    job.opexNpcConsults = new Map(snapshot.opexNpcConsults)
+    job.opexNpcFailures = [...snapshot.opexNpcFailures]
+    job.progression = snapshot.progression
+    job.rest = snapshot.rest
 }
 
 /** Tipo e rodada do job em andamento (`null` = job sem metadados ou que já terminou). */

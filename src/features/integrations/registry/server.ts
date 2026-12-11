@@ -12,6 +12,7 @@ import {
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
     MADDOX_COMBAT_PREP_RECOVERY_JOB_ID,
+    MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID,
     MADDOX_SESSIONS_CLEANUP_JOB_ID,
     OPEX_FILES_CLEANUP_JOB_ID,
     isAiIntegrationId,
@@ -40,6 +41,7 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     },
     [MADDOX_SESSIONS_CLEANUP_JOB_ID]: async () => (await import("@/features/maddox/server/opencode-sessions")).processPendingMaddoxSessionDeletions(),
     [MADDOX_COMBAT_PREP_RECOVERY_JOB_ID]: async () => (await import("@/features/maddox/server/combat-prep-recovery")).runCombatPrepRecovery(),
+    [MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID]: async () => (await import("@/features/maddox/server/harness-recovery")).runHarnessTaskRecovery(),
     [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID]: async () => (await import("@/features/engramind/server/campaign-sync")).syncCampaignMemories("system:cron"),
 }
 

@@ -1,5 +1,5 @@
 import type { WorldCatalog } from "./world-catalog"
-import type { MaddoxCampaignStatus, MaddoxCombatDifficultyLevel, MaddoxCharacterPortraitStatus, MaddoxDensityLevel, MaddoxInterviewStatus, MaddoxMemberKind, MaddoxMemberRole, MaddoxOpexInterviewMode, MaddoxProgressionMode, MaddoxRigorLevel, MaddoxScenarioStatus, MaddoxTurnPhase } from "./constants"
+import type { MaddoxCampaignStatus, MaddoxCombatDifficultyLevel, MaddoxCharacterPortraitStatus, MaddoxDensityLevel, MaddoxInterviewStatus, MaddoxMasterEngine, MaddoxMemberKind, MaddoxMemberRole, MaddoxOpexInterviewMode, MaddoxProgressionMode, MaddoxRigorLevel, MaddoxScenarioStatus, MaddoxTurnPhase } from "./constants"
 
 /** DTOs das Campanhas Maddox (Maddox 1). */
 
@@ -107,6 +107,10 @@ export interface MaddoxCampaignListItemDto {
     startingStage: string
     /** Povos e classes do mundo (Maddox 8, Fiel ao D&D); listas vazias = todo o catálogo. */
     worldCatalog: WorldCatalog
+    /** Motor do mestre (DND-28): `harness` = a IA do terminal do dono narra (campanha singleplayer). */
+    masterEngine?: MaddoxMasterEngine
+    /** Última volta ao Maddox do servidor por ausência do terminal (ISO); `null` = nunca. */
+    masterRevertedAt?: string | null
     createdAt: string
     updatedAt: string
 }
@@ -154,4 +158,6 @@ export interface MaddoxInvitePreviewDto {
     /** Já sou membro ativo: a tela leva direto para a campanha. */
     alreadyMember: boolean
     inviteOpen: boolean
+    /** DND-28: campanha jogada pelo terminal (singleplayer): não aceita outros humanos. */
+    singleplayer?: boolean
 }

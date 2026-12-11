@@ -35,24 +35,28 @@ const INSTRUCTIONS = [
 
 /** Pede ao Maddox a lista de alterações. Devolve o objeto JSON da resposta (validado por quem chama). */
 export async function reviewSheetRestore(input: SheetRestoreReviewInput, signal?: AbortSignal): Promise<unknown> {
-    const [{ loadNarrator }, { generateAiText }, { parseJsonObject }, { withTimeout }] = await Promise.all([import("./narrator"), import("@/lib/ai/stream"), import("./interview-prompt"), import("./combat-prep-ai")])
+    const [{ loadNarrator }, { generateAiText }, { parseJsonObject }, { withTimeout, masterJudgement }] = await Promise.all([import("./narrator"), import("@/lib/ai/stream"), import("./interview-prompt"), import("./combat-prep-ai")])
     const { model } = await loadNarrator(input.campaign.rigor)
     const prompt = [`# Personagem: ${input.characterName}`, "## Resultado da entrevista", input.interviewText, "## FICHA ATUAL", input.currentText, "## FICHA DE REFERÊNCIA (fim da entrevista)", input.referenceText].join("\n\n")
-    const text = await withTimeout(MADDOX_SHEET_RESTORE_TIMEOUT_MS, "o ajuste da ficha", async (timeoutSignal) => {
-        const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
-        const { text } = await generateAiText({
-            provider: model.provider,
-            model: model.model,
-            agent: model.agent,
-            variant: model.variant,
-            instructions: INSTRUCTIONS,
-            prompt,
-            title: `Maddox · fichas no reinício · ${input.campaign.name}`,
-            consumption: { origin: MADDOX_SHEET_RESTORE_CONSUMPTION_ORIGIN, subject: String(input.campaign._id) },
-            endUser: input.endUser,
-            signal: combined,
-        })
-        return text
-    })
+    const title = `Maddox · fichas no reinício · ${input.campaign.name}`
+    // DND-28: na campanha narrada pelo terminal, o ajuste vai à tarefa do mestre (cai no servidor na reversão).
+    const text = await masterJudgement({ campaign: input.campaign, kind: "sheet-restore", title: `${title} · ${input.characterName}`, instructions: INSTRUCTIONS, prompt, maxWaitMs: MADDOX_SHEET_RESTORE_TIMEOUT_MS * 2 }, () =>
+        withTimeout(MADDOX_SHEET_RESTORE_TIMEOUT_MS, "o ajuste da ficha", async (timeoutSignal) => {
+            const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+            const { text } = await generateAiText({
+                provider: model.provider,
+                model: model.model,
+                agent: model.agent,
+                variant: model.variant,
+                instructions: INSTRUCTIONS,
+                prompt,
+                title,
+                consumption: { origin: MADDOX_SHEET_RESTORE_CONSUMPTION_ORIGIN, subject: String(input.campaign._id) },
+                endUser: input.endUser,
+                signal: combined,
+            })
+            return text
+        }),
+    )
     return parseJsonObject(text)
 }

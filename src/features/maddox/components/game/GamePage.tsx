@@ -52,6 +52,7 @@ import { rewindBannerText } from "../../rewind-plan"
 import { restBannerText } from "../../rest-view"
 import { useMaddoxRest } from "../../hooks/useMaddoxRest"
 import { CampaignChatHeader } from "../CampaignChatHeader"
+import { MasterRevertNotice, MasterSeatBadge } from "./MasterSeatBadge"
 import { JournalSearchDialog } from "../journal/JournalSearchDialog"
 import { JournalWindowButton } from "../journal/JournalWindow"
 
@@ -240,6 +241,7 @@ function GameTable({ state, presence, stream }: { state: MaddoxGameStateDto; pre
                     <>
                         <RigorChip rigor={state.rigor} />
                         <RarityChip color={color}>Turno {state.turn.number}</RarityChip>
+                        <MasterSeatBadge master={state.master} color={color} />
                         {state.me.isOwner && state.me.rewind && <TurnsMenu campaignId={state.campaignId} control={state.me.rewind} turn={state.turn} />}
                         {state.combat && (
                             <RarityChip color={COMBAT_COLOR}>
@@ -280,6 +282,7 @@ function GameTable({ state, presence, stream }: { state: MaddoxGameStateDto; pre
                             {rewindBannerText(state.turn.rewind)}
                         </p>
                     )}
+                    <MasterRevertNotice master={state.master} />
                     {levelUps.banner}
                     {state.me.isOwner && state.turn.opexActor?.failed && <OpexFailureBanner actor={state.turn.opexActor} retrying={opexActions.retry.isPending} skipping={opexActions.skip.isPending} onRetry={() => opexActions.retry.mutate(state.turn.opexActor!.memberId)} onSkip={() => opexActions.skip.mutate(state.turn.opexActor!.memberId)} />}
                     </>

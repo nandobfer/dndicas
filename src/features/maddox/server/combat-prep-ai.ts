@@ -83,6 +83,39 @@ export interface CatalogGeneration {
     endUser: string | null
 }
 
+/**
+ * DND-28: julgamento do mestre que pode ir ao terminal (campanha `harness`, em segundo plano). As mesmas instruções e o
+ * mesmo texto viram a tarefa; as consultas do terminal ao catálogo entram em `reads` (mesma fonte das alterações de regra).
+ * Fora disso (ou na reversão), `server` gera como sempre.
+ */
+export async function masterJudgement(
+    input: { campaign: PrepCampaign; kind: import("../constants").MaddoxHarnessTaskKind; title: string; instructions: string; prompt: string; reads?: CatalogReadLog | null; maxWaitMs?: number | null },
+    server: () => Promise<string>,
+): Promise<string> {
+    const [{ maddoxGenerate, jsonResultProblem }, { parseJsonObject }] = await Promise.all([import("./harness-generate"), import("./interview-prompt")])
+    const runId = input.reads ? randomUUID() : null
+    if (runId && input.reads) openCatalogRun(runId, input.reads)
+    try {
+        return await maddoxGenerate(
+            {
+                campaignId: String(input.campaign._id),
+                kind: input.kind,
+                title: input.title,
+                instructions: input.instructions,
+                prompt: input.prompt,
+                output: "json",
+                jsonHint: "Responda SOMENTE com o objeto JSON descrito nas instruções.",
+                catalogRunId: runId,
+                validate: (text) => jsonResultProblem(text, parseJsonObject),
+                maxWaitMs: input.maxWaitMs ?? null,
+            },
+            server,
+        )
+    } finally {
+        if (runId) closeCatalogRun(runId)
+    }
+}
+
 /** Geração curta do narrador, sem ferramentas (condição do ataque furtivo, checagem de quem está a 0 PV). */
 async function narratorText(campaign: PrepCampaign, instructions: string, prompt: string, title: string, origin: string, signal: AbortSignal, endUser: string | null): Promise<string> {
     const [{ loadNarrator }, { generateAiText }] = await Promise.all([import("./narrator"), import("@/lib/ai/stream")])
@@ -263,8 +296,11 @@ export async function reviewCombatSheet(input: ReviewSheetInput): Promise<unknow
         ...scopeBlock(input.scope),
         ...questionBlock(input.question),
     ].join("\n\n")
-    const text = await withTimeout(MADDOX_COMBAT_PREP_TIMEOUT_MS, "a preparação da ficha", (signal) =>
-        catalogGeneration({ campaign: input.campaign, instructions, prompt, title: `Maddox · preparação do combate · ${input.campaign.name}`, origin: MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_PREP_MAX_STEPS, endUser: input.endUser }),
+    const title = `Maddox · preparação do combate · ${input.campaign.name}`
+    const text = await masterJudgement({ campaign: input.campaign, kind: "combat-prep", title: `${title} · ${input.characterName}`, instructions, prompt, reads: input.reads, maxWaitMs: MADDOX_COMBAT_PREP_TIMEOUT_MS }, () =>
+        withTimeout(MADDOX_COMBAT_PREP_TIMEOUT_MS, "a preparação da ficha", (signal) =>
+            catalogGeneration({ campaign: input.campaign, instructions, prompt, title, origin: MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_PREP_MAX_STEPS, endUser: input.endUser }),
+        ),
     )
     return parseJsonObject(text)
 }
@@ -307,8 +343,11 @@ export async function reviewAdjustment(input: ReviewAdjustmentInput): Promise<un
         ...(input.previous ? ["## Pedidos anteriores nesta preparação", input.previous] : []),
         `## Pedido do jogador\n${input.request}`,
     ].join("\n\n")
-    const text = await withTimeout(MADDOX_COMBAT_ADJUST_TIMEOUT_MS, "o pedido de ajuste", (signal) =>
-        catalogGeneration({ campaign: input.campaign, instructions, prompt, title: `Maddox · ajuste no combate · ${input.campaign.name}`, origin: MADDOX_COMBAT_ADJUST_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_ADJUST_MAX_STEPS, endUser: input.endUser }),
+    const title = `Maddox · ajuste no combate · ${input.campaign.name}`
+    const text = await masterJudgement({ campaign: input.campaign, kind: "combat-adjust", title: `${title} · ${input.characterName}`, instructions, prompt, reads: input.reads, maxWaitMs: MADDOX_COMBAT_ADJUST_TIMEOUT_MS }, () =>
+        withTimeout(MADDOX_COMBAT_ADJUST_TIMEOUT_MS, "o pedido de ajuste", (signal) =>
+            catalogGeneration({ campaign: input.campaign, instructions, prompt, title, origin: MADDOX_COMBAT_ADJUST_CONSUMPTION_ORIGIN, signal, reads: input.reads, jobId: input.jobId, maxSteps: MADDOX_COMBAT_ADJUST_MAX_STEPS, endUser: input.endUser }),
+        ),
     )
     return parseJsonObject(text)
 }
@@ -338,7 +377,10 @@ export async function reviewDownedCharacter(input: DownedCharacterInput): Promis
         'Responda SOMENTE com um objeto JSON: {"decisao":"manter"|"aplicar","operacao":"curar|definir|estabilizar|acordar" (quando aplicar),"dados":"2d4+2" (curar com dados, opcional),"valor":n (curar fixo ou definir, opcional),"motivo":"o que na história justifica, curto (os jogadores leem)"}.',
     ].join("\n\n")
     const prompt = [`Personagem: ${input.characterName}`, `## Condição atual na história\n${input.currentState.trim() || "(sem registro)"}`, `## Acontecimentos recentes\n${input.recent.trim() || "(nenhum)"}`].join("\n\n")
-    const text = await withTimeout(MADDOX_COMBAT_DOWNED_CHECK_TIMEOUT_MS, "a checagem de quem está a 0 PV", (signal) => narratorText(input.campaign, instructions, prompt, `Maddox · PV antes do combate · ${input.campaign.name}`, MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal, input.endUser))
+    const title = `Maddox · PV antes do combate · ${input.campaign.name}`
+    const text = await masterJudgement({ campaign: input.campaign, kind: "combat-downed", title: `${title} · ${input.characterName}`, instructions, prompt, maxWaitMs: MADDOX_COMBAT_DOWNED_CHECK_TIMEOUT_MS * 3 }, () =>
+        withTimeout(MADDOX_COMBAT_DOWNED_CHECK_TIMEOUT_MS, "a checagem de quem está a 0 PV", (signal) => narratorText(input.campaign, instructions, prompt, title, MADDOX_COMBAT_PREP_CONSUMPTION_ORIGIN, signal, input.endUser)),
+    )
     return parseJsonObject(text)
 }
 

@@ -367,14 +367,48 @@ function memoriesBlock(memories: readonly NarratorMemory[]): string | null {
     return parts.join("\n")
 }
 
-export type NarratorToolMode = { kind: "ai-sdk" } | { kind: "mcp"; server: string; turnToken: string; checks?: boolean; combat?: boolean; tactical?: boolean; sceneImages?: boolean; actionOptions?: boolean; opexNpcs?: boolean; sheetFix?: boolean; combatFix?: boolean; checkFix?: boolean; progression?: readonly string[]; rest?: boolean }
+/** Ferramentas habilitadas numa geração do narrador (as mesmas flags do `buildMaddoxAiTools`). */
+export interface NarratorToolFlags {
+    checks?: boolean
+    combat?: boolean
+    tactical?: boolean
+    sceneImages?: boolean
+    actionOptions?: boolean
+    opexNpcs?: boolean
+    sheetFix?: boolean
+    combatFix?: boolean
+    checkFix?: boolean
+    progression?: readonly string[]
+    rest?: boolean
+}
 
-/** Bloco das ferramentas: na AI SDK elas vêm na chamada; no OpenCode, pelo MCP com o token de turno. */
+export type NarratorToolMode =
+    | { kind: "ai-sdk" }
+    | ({ kind: "mcp"; server: string; turnToken: string } & NarratorToolFlags)
+    /** DND-28: o mestre é a IA do terminal do dono, pelo MCP das campanhas (`campaignId` + `taskId` em toda chamada). */
+    | ({ kind: "harness"; server: string; campaignId: string; submitTool: string } & NarratorToolFlags)
+
+/** Lista das ferramentas do narrador habilitadas nesta geração (texto das instruções). */
+function narratorToolList(mode: NarratorToolFlags): string {
+    return `get_campaign_state, update_campaign_state, list_npcs, get_npc, save_npc, search_memories, save_memory, update_character_state, update_character_hit_points, update_character_exhaustion, add_armor_class_bonus, remove_armor_class_bonus, ${MADDOX_CHECK_EFFECT_TOOL_NAMES.apply}, ${MADDOX_CHECK_EFFECT_TOOL_NAMES.end}, update_character_coins, resolve_reminder${mode.checks ? ", request_check" : ""}${mode.rest ? ", start_rest" : ""}${mode.combat ? ", get_combat, start_combat, update_combat, end_combat" : ""}${mode.tactical ? ", monster_action, apply_effect, request_damage_roll, offer_reaction" : ""}${mode.sceneImages ? ", request_scene_image" : ""}${mode.actionOptions ? ", suggest_actions" : ""}, promover_npc_opex, desfazer_npc_opex, gravar_memoria_npc_opex${mode.opexNpcs ? ", consultar_npc_opex" : ""}${mode.sheetFix ? `, ${MADDOX_SHEET_FIX_TOOL_NAMES.join(", ")}` : ""}${mode.combatFix ? `, ${MADDOX_COMBAT_FIX_TOOL_NAMES.join(", ")}` : ""}${mode.checkFix ? `, ${Object.values(MADDOX_CHECK_FIX_TOOL_NAMES).join(", ")}` : ""}${mode.progression?.length ? `, ${mode.progression.join(", ")}` : ""}, ${MADDOX_CATALOG_TOOL_NAMES.search}, ${MADDOX_CATALOG_TOOL_NAMES.get}`
+}
+
+/** Bloco das ferramentas: na AI SDK elas vêm na chamada; no OpenCode, pelo MCP com o token de turno; no terminal (DND-28), pelo MCP das campanhas. */
 function toolsBlock(mode: NarratorToolMode): string | null {
     if (mode.kind === "ai-sdk") return null
+    if (mode.kind === "harness") {
+        return [
+            "## Ferramentas desta tarefa (você é o mestre, pelo terminal)",
+            `- As ferramentas de anotações da campanha estão no servidor MCP \`${mode.server}\` (${narratorToolList(mode)}).`,
+            `- Em TODA chamada a essas ferramentas, envie \`campaignId\` = \`${mode.campaignId}\` e \`taskId\` = o identificador desta tarefa recebido em \`get_master_task\`. Cada chamada renova o lease da tarefa; ficar mais de 2 minutos sem chamar nada solta a tarefa (pegue-a de novo com \`get_master_task\`).`,
+            `- Rolagens, testes, dano e regras do combate são do servidor: você só pede pelas ferramentas e usa o resultado que elas devolvem. Nunca invente o resultado de um dado.`,
+            `- Escreva o texto final e envie-o UMA vez com \`${mode.submitTool}\` (mesmo \`campaignId\` e \`taskId\`). Ele é o que os jogadores leem.`,
+            "- Não use outras ferramentas (arquivos, terminal, web) para a campanha: ela vive só nessas anotações.",
+        ].join("\n")
+    }
     return [
         "## Ferramentas desta narração",
-        `- As ferramentas de anotações da campanha estão no servidor MCP \`${mode.server}\` (get_campaign_state, update_campaign_state, list_npcs, get_npc, save_npc, search_memories, save_memory, update_character_state, update_character_hit_points, update_character_exhaustion, add_armor_class_bonus, remove_armor_class_bonus, ${MADDOX_CHECK_EFFECT_TOOL_NAMES.apply}, ${MADDOX_CHECK_EFFECT_TOOL_NAMES.end}, update_character_coins, resolve_reminder${mode.checks ? ", request_check" : ""}${mode.rest ? ", start_rest" : ""}${mode.combat ? ", get_combat, start_combat, update_combat, end_combat" : ""}${mode.tactical ? ", monster_action, apply_effect, request_damage_roll, offer_reaction" : ""}${mode.sceneImages ? ", request_scene_image" : ""}${mode.actionOptions ? ", suggest_actions" : ""}, promover_npc_opex, desfazer_npc_opex, gravar_memoria_npc_opex${mode.opexNpcs ? ", consultar_npc_opex" : ""}${mode.sheetFix ? `, ${MADDOX_SHEET_FIX_TOOL_NAMES.join(", ")}` : ""}${mode.combatFix ? `, ${MADDOX_COMBAT_FIX_TOOL_NAMES.join(", ")}` : ""}${mode.checkFix ? `, ${Object.values(MADDOX_CHECK_FIX_TOOL_NAMES).join(", ")}` : ""}${mode.progression?.length ? `, ${mode.progression.join(", ")}` : ""}, ${MADDOX_CATALOG_TOOL_NAMES.search}, ${MADDOX_CATALOG_TOOL_NAMES.get}).`,
+        `- As ferramentas de anotações da campanha estão no servidor MCP \`${mode.server}\` (${narratorToolList(mode)}).`,
         `- Em TODA chamada a essas ferramentas, envie o campo \`turno\` exatamente com este valor: \`${mode.turnToken}\`.`,
         "- Não use outras ferramentas (arquivos, terminal, web): a campanha vive só nessas anotações.",
     ].join("\n")

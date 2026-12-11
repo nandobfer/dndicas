@@ -12,6 +12,7 @@ import {
     LEGACY_AI_PROVIDER_IDS,
     integrationPermissionKeys,
     MADDOX_COMBAT_PREP_RECOVERY_JOB_ID,
+    MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID,
     MADDOX_SESSIONS_CLEANUP_JOB_ID,
     OPEX_FILES_CLEANUP_JOB_ID,
     PERMISSION_INTEGRATIONS,
@@ -95,13 +96,15 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
         expect(envOf("analytics_umami")).toEqual([])
     })
 
-    it("as rotinas padrão são a verificação de status (5 min), a limpeza do Agente Opex, a sincronização das memórias das campanhas com o Engramind (15 min), a das sessões do Maddox (60 min) e a retomada das preparações de combate (1 min)", () => {
+    it("as rotinas padrão são a verificação de status (5 min), a limpeza do Agente Opex, a sincronização das memórias das campanhas com o Engramind (15 min), a das sessões do Maddox (60 min) e a retomada das preparações de combate e das tarefas do mestre pelo terminal (1 min)", () => {
         expect(DEFAULT_CRON_JOBS.map((job) => [job.id, job.schedule])).toEqual([
             [HEALTH_CHECK_JOB_ID, { type: "interval", minutes: 5 }],
             [OPEX_FILES_CLEANUP_JOB_ID, { type: "interval", minutes: 60 }],
             [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID, { type: "interval", minutes: 15 }],
             [MADDOX_SESSIONS_CLEANUP_JOB_ID, { type: "interval", minutes: 60 }],
             [MADDOX_COMBAT_PREP_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
+            [MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
         ])
+        expect(DEFAULT_CRON_JOBS.find((job) => job.id === MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID)?.enabled).toBe(true)
     })
 })

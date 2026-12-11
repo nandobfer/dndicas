@@ -29,9 +29,10 @@ const keyOf = (input: SpellSwapInput) => `${input.classId}:${input.subclassId ??
 
 /**
  * Resolve a troca pelo grau da campanha (fora de campanha, o modelo do Fiel ao D&D). `endUser` (DND-80): quem abriu o
- * wizard; no Personagem Opex, o dono da campanha.
+ * wizard; no Personagem Opex, o dono da campanha. `campaign` (DND-28): com o mestre no terminal, a decisão em segundo
+ * plano vai à tarefa do mestre.
  */
-export function spellSwapResolver(rigor: MaddoxRigorLevel, endUser: string | null): SpellSwapResolver {
+export function spellSwapResolver(rigor: MaddoxRigorLevel, endUser: string | null, campaign: { _id: unknown; name: string; rigor: MaddoxRigorLevel } | null = null): SpellSwapResolver {
     return async (input) => {
         const { MaddoxSpellSwapRuleModel } = await import("../models/maddox-spell-swap-rule")
         const key = keyOf(input)
@@ -39,7 +40,7 @@ export function spellSwapResolver(rigor: MaddoxRigorLevel, endUser: string | nul
         if (cached) return { allowed: cached.allowed, source: cached.source }
         try {
             const { askSpellSwap } = await import("./level-up-ai")
-            const decision = interpretSpellSwap(await askSpellSwap({ className: input.className, rigor, traits: input.traits, endUser }), input.traits)
+            const decision = interpretSpellSwap(await askSpellSwap({ className: input.className, rigor, traits: input.traits, endUser, campaign }), input.traits)
             await MaddoxSpellSwapRuleModel.updateOne({ key }, { $setOnInsert: { key, allowed: decision.allowed, source: decision.source } }, { upsert: true }).catch(() => undefined)
             return decision
         } catch (error) {

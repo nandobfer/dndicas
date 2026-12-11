@@ -9,6 +9,16 @@ const log = loggerFor({ module: "maddox", feature: "game-presence" })
  * chama trata TODOS os elegíveis como presentes, para nunca fechar o turno antes da hora.
  */
 export async function onlineUserIds(campaignId: string): Promise<Set<string> | null> {
+    const pusher = await pusherOnlineUserIds(campaignId)
+    if (!pusher) return null
+    // DND-28: quem joga pelo terminal (MCP das campanhas) também está com a mesa "aberta".
+    const { mcpPresentUserIds } = await import("./mcp-presence")
+    for (const userId of mcpPresentUserIds(campaignId)) pusher.add(userId)
+    return pusher
+}
+
+/** Presença pelo canal do Pusher (web). `null` = desconhecida. */
+export async function pusherOnlineUserIds(campaignId: string): Promise<Set<string> | null> {
     try {
         const { getRawPusherServer, isPusherServerConfigured } = await import("@/lib/pusher/server")
         if (!(await isPusherServerConfigured())) {

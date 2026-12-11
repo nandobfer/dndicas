@@ -103,9 +103,11 @@ export function opexActingView(state: Pick<MaddoxGameStateDto, "status" | "turn"
 export const opexActingLabel = (name: string) => `${name} está agindo…`
 
 /** Faixa do turno do mestre: narrando, esperando os testes (Maddox 5) ou, depois de uma falha, a espera da nova tentativa. */
-export function masterBannerText(state: Pick<MaddoxGameStateDto, "turn"> & { me?: Pick<MaddoxGameStateDto["me"], "memberId"> }): string {
+export function masterBannerText(state: Pick<MaddoxGameStateDto, "turn" | "master"> & { me?: Pick<MaddoxGameStateDto["me"], "memberId"> }): string {
     // Volta a um turno em andamento (DND-44): a trava é do dono, não do Maddox.
     if (state.turn.rewinding) return "O dono está voltando a mesa a outro turno…"
+    // DND-28: o mestre é a IA do terminal do dono e a tarefa dele está aberta.
+    if (state.master?.engine === "harness" && state.master.awaitingSince) return `${MADDOX_TURN_PHASE_LABELS.master} — ${awaitingHarnessText(state.master)}`
     if (state.turn.awaitingChecks) {
         // Combate tático: as rolagens e reações pendentes contam junto com os testes.
         const waits = [...state.turn.pendingChecks.map((check) => ({ memberId: check.memberId, characterName: check.characterName })), ...(state.turn.pendingCombat ?? []).map((item) => ({ memberId: item.memberId, characterName: item.characterName }))]
@@ -121,6 +123,24 @@ export function masterBannerText(state: Pick<MaddoxGameStateDto, "turn"> & { me?
         return `${MADDOX_TURN_PHASE_LABELS.master} — aguardando o teste de ${listNames(others) || "um jogador"}`
     }
     return state.turn.failed ? `${MADDOX_TURN_PHASE_LABELS.master} — o Maddox teve um problema; tentando de novo em instantes…` : `${MADDOX_TURN_PHASE_LABELS.master} — o Maddox está narrando…`
+}
+
+/** DND-28: "aguardando o mestre (terminal de Fulano)…". */
+export const awaitingHarnessText = (master: Pick<NonNullable<MaddoxGameStateDto["master"]>, "ownerName">) => `aguardando o mestre (terminal de ${master.ownerName})…`
+
+/** DND-28: selo do mestre quando ele é a IA do terminal do dono; `null` = o Maddox do servidor. */
+export function masterSeatLabel(master: MaddoxGameStateDto["master"] | undefined): string | null {
+    return master?.engine === "harness" ? `Mestre: IA de ${master.ownerName} (terminal)` : null
+}
+
+/** Aviso de reversão visível por este tempo depois de o Maddox do servidor assumir. */
+export const MASTER_REVERT_NOTICE_MS = 30 * 60 * 1000
+
+/** DND-28: aviso de que o terminal ficou sem responder e o Maddox do servidor assumiu (recente e ainda no servidor). */
+export function masterRevertNotice(master: MaddoxGameStateDto["master"] | undefined, now = Date.now()): string | null {
+    if (!master || master.engine !== "server" || !master.revertedAt) return null
+    if (now - new Date(master.revertedAt).getTime() > MASTER_REVERT_NOTICE_MS) return null
+    return `O terminal de ${master.ownerName} ficou 10 minutos sem responder: o Maddox do servidor assumiu a narração. Para voltar, o dono usa take_master_seat no terminal.`
 }
 
 /** `a` é um id de mensagem mais novo que `b` (ObjectIds em hex crescem no tempo; tamanho maior = mais novo). */
