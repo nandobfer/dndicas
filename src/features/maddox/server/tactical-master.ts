@@ -705,7 +705,8 @@ export async function commitTacticalWorkspace(campaignId: Types.ObjectId, jobId:
         if (hp && !state.dead) state.hpZero = hp.hp <= 0
     }
     // DND-28: a mesma cópia já gravada (narração aceita do terminal retomada depois de falhar ao gravar as mensagens) não
-    // reaplica o combate: segue com as fichas (valores absolutos) e devolve os mesmos cards.
+    // reaplica o combate nem regrava as fichas já gravadas (cada ficha leva a chave na mesma escrita dos PV: uma edição feita
+    // depois é preservada); grava só o que faltou e devolve os mesmos cards.
     const key = workspace.commitKey ?? null
     const { MaddoxCombatModel } = await import("../models")
     const already = key ? (await MaddoxCombatModel.findById(workspace.combat._id).select("workspaceCommit").lean<{ workspaceCommit?: string | null }>())?.workspaceCommit === key : false
@@ -715,7 +716,7 @@ export async function commitTacticalWorkspace(campaignId: Types.ObjectId, jobId:
     for (const state of workspace.combat.tactical.characters) {
         const hp = workspace.sheets[state.actorKey]
         if (!hp?.changed || !state.sheetId) continue
-        await writeSheetHitPoints(state.sheetId, { hp: hp.hp, tempHp: hp.tempHp, deathSaves: hp.deathSaves })
+        await writeSheetHitPoints(state.sheetId, { hp: hp.hp, tempHp: hp.tempHp, deathSaves: hp.deathSaves }, key ? `${key}:${state.actorKey}` : null)
     }
     if (workspace.combat.tactical.characters.some((state) => state.dead)) {
         const { markDeadCharacters } = await import("./tactical-actions")
