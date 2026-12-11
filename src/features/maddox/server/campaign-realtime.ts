@@ -1,6 +1,7 @@
 import { maddoxUserChannel } from "@/lib/pusher/channel-names"
 import { publishToChannels } from "@/lib/pusher/channels"
 import { MADDOX_CAMPAIGN_CHANGED_EVENT, MADDOX_INTERVIEW_CHANGED_EVENT, MADDOX_OPEX_USER_PREFIX, type MaddoxScriptKind } from "../constants"
+import { notifyCampaignWaiters } from "./game-waiters"
 
 /**
  * Avisa, no canal de cada usuário (`private-maddox-u-{userId}`), que a campanha mudou. Payload mínimo:
@@ -9,6 +10,7 @@ import { MADDOX_CAMPAIGN_CHANGED_EVENT, MADDOX_INTERVIEW_CHANGED_EVENT, MADDOX_O
  * também deixariam de receber).
  */
 export async function notifyCampaignChanged(campaignId: string, userIds: string[]): Promise<void> {
+    notifyCampaignWaiters(campaignId)
     const channels = [...new Set(userIds.filter((id) => Boolean(id) && !id.startsWith(MADDOX_OPEX_USER_PREFIX)))].map(maddoxUserChannel)
     await publishToChannels(channels, MADDOX_CAMPAIGN_CHANGED_EVENT, { campaignId })
 }
@@ -18,6 +20,8 @@ export async function notifyCampaignChanged(campaignId: string, userIds: string[
  * avisa o dono da campanha, que a acompanha (e aprova as respostas no modo ao vivo). Nunca lança.
  */
 export async function notifyInterviewChanged(campaignId: string, kind: MaddoxScriptKind, userId: string, extra: { memberId?: string } = {}): Promise<void> {
+    // DND-28: quem espera pelo MCP (`get_interview` com `waitSeconds`) acorda.
+    notifyCampaignWaiters(campaignId)
     let target = userId
     let memberId = extra.memberId
     if (userId.startsWith(MADDOX_OPEX_USER_PREFIX)) {

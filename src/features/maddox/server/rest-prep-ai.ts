@@ -24,7 +24,7 @@ export interface RestRecoveryInput {
 const SOURCE_FIELD = '"source":{"ref":"Tipo:id da entidade lida","quote":"trecho exato do texto dela que diz como recupera"}'
 
 export async function reviewRestRecovery(input: RestRecoveryInput): Promise<unknown> {
-    const [{ catalogGeneration, withTimeout }, { rigorBlock, parseJsonObject }] = await Promise.all([import("./combat-prep-ai"), import("./interview-prompt")])
+    const [{ catalogGeneration, withTimeout, masterJudgement }, { rigorBlock, parseJsonObject }] = await Promise.all([import("./combat-prep-ai"), import("./interview-prompt")])
     const rest = MADDOX_REST_TYPE_LABELS[input.restType].toLowerCase()
     const instructions = [
         "Você é o Maddox, mestre de D&D, preparando a ficha de um personagem no fim de um descanso. Você NÃO narra: só decide, pela regra do catálogo do DnDicas, o que se recupera.",
@@ -37,20 +37,24 @@ export async function reviewRestRecovery(input: RestRecoveryInput): Promise<unkn
         `{"cargas":[{"chargeId":"id da lista","recupera":"todas"|"nenhuma"|n (quantas voltam),${SOURCE_FIELD} (obrigatório quando volta),"motivo":"curto, quando não volta"}],"espacosNoCurto":${input.restType === "short" ? `{"recupera":true|false,${SOURCE_FIELD},"motivo":"…"}|null` : "null"}}`,
     ].join("\n\n")
     const prompt = [`# ${MADDOX_REST_TYPE_LABELS[input.restType]} concluído — ${input.characterName}`, `Decida o que se recupera neste ${rest}.`, input.sheetText].join("\n\n")
-    const text = await withTimeout(MADDOX_REST_PREP_TIMEOUT_MS, "a preparação da ficha no descanso", (signal) =>
-        catalogGeneration({
-            campaign: input.campaign,
-            instructions,
-            prompt,
-            title: `Maddox · descanso · ${input.campaign.name}`,
-            origin: MADDOX_REST_PREP_CONSUMPTION_ORIGIN,
-            signal,
-            reads: input.reads,
-            jobId: input.jobId,
-            maxSteps: MADDOX_REST_PREP_MAX_STEPS,
-            sessionKey: `maddox:${String(input.campaign._id)}:rest-prep`,
-            endUser: input.endUser,
-        }),
+    const title = `Maddox · descanso · ${input.campaign.name}`
+    // DND-28: na campanha narrada pelo terminal, o julgamento vai à tarefa do mestre (as leituras do catálogo entram em `reads`).
+    const text = await masterJudgement({ campaign: input.campaign, kind: "rest-prep", title: `${title} · ${input.characterName}`, instructions, prompt, reads: input.reads, maxWaitMs: MADDOX_REST_PREP_TIMEOUT_MS }, () =>
+        withTimeout(MADDOX_REST_PREP_TIMEOUT_MS, "a preparação da ficha no descanso", (signal) =>
+            catalogGeneration({
+                campaign: input.campaign,
+                instructions,
+                prompt,
+                title,
+                origin: MADDOX_REST_PREP_CONSUMPTION_ORIGIN,
+                signal,
+                reads: input.reads,
+                jobId: input.jobId,
+                maxSteps: MADDOX_REST_PREP_MAX_STEPS,
+                sessionKey: `maddox:${String(input.campaign._id)}:rest-prep`,
+                endUser: input.endUser,
+            }),
+        ),
     )
     return parseJsonObject(text)
 }

@@ -2713,6 +2713,77 @@ usuário. Gerações sem usuário (ex.: reclassificação das memórias Opex no 
 sistema. Testes: `tests/backend/maddox/ai-end-user.test.ts` e o bloco "DND-80" de `narrator-campaign.test.ts` e
 `interviews.test.ts`.
 
+## Mestre pelo terminal (DND-28)
+
+Uma campanha **singleplayer** pode ter como mestre a IA do terminal do dono (harness como OpenCode ou Claude Code),
+pelo MCP `dndicas-campanhas` (`/api/mcp/maddox`, contrato em `mcp.md`, guia de uso em `maddox-terminal.md`).
+
+- **Motor**: `MaddoxCampaign.masterEngine: "server" | "harness"` (padrão `server`) e `masterSeat { userId, takenAt,
+  lastSeenAt, revertedAt, revertReason }`. `create_campaign` pelo MCP nasce `harness` sem token de convite;
+  `take_master_seat` (`server/harness-seat.ts`) exige o dono como único humano e o Agente Maddox disponível, é
+  auditado. Em `harness`, `getInviteLink`, `rotateInvite` e `joinByInvite` recusam com 409 `HARNESS_SINGLEPLAYER`
+  (`assertAcceptsHumans`); a reversão não reabre o convite.
+- **O harness é só o mestre**. Viram tarefa: `narrate`/`answer`/`restExchange` (`harnessMaddoxMaster` em
+  `narrator.ts`, mesmas preparações do servidor via `narratorMaster(engine)`; `getMaddoxMaster(campaignId)` escolhe
+  pelo motor) e as auxiliares de julgamento do mestre pela costura `maddoxGenerate` (`server/harness-generate.ts`,
+  usada por `masterJudgement` em `combat-prep-ai.ts`): preparação, ajuste e PV caído do combate, preparação do
+  descanso, marco de nível, troca de magias e ajuste de ficha no reinício. **Ficam no servidor**: entrevistas e
+  consolidação, Personagens Opex (decisão, entrevista, subida de nível), NPCs Opex, JEV, imagens e os vereditos
+  síncronos dentro da ação do jogador (`validateDeclaration`, `screenAdjustment`, `checkSneakAttackCondition`), que
+  travariam a mesa se esperassem o mesmo harness. A pergunta de um Personagem Opex (dentro do job dele) vira tarefa
+  `answer`.
+- **Quando uma geração pode ir ao terminal** (`server/run-context.ts`): só em segundo plano — job da fila
+  (`enqueueMaddoxJob` roda em `runInBackground`) ou `runOpexOnce` — e nunca dentro de uma chamada do MCP
+  (`runInMcpCall`; o job enfileirado por uma ferramenta sai desse contexto). Fora disso, `serverRun()`.
+- **Tarefas** (`maddox_harness_tasks`, `server/harness-tasks.ts`): `runHarnessTask` grava a tarefa (instruções e texto
+  do mesmo builder; o `NarratorToolMode` `harness` pede `campaignId` + `taskId` em toda chamada) e espera o resolvedor
+  em memória. Lease de `MADDOX_HARNESS_LEASE_MS` (2 min) no `taskId` (UUID novo a cada arrendamento; com lease
+  valendo, outro terminal recebe `MASTER_TASK_TAKEN`; vencido, volta a `pending` e o antigo recebe `TASK_EXPIRED`).
+  Encerradas somem por TTL (7 dias) em `finishedAt`. O envio de uma tarefa de job fica `accepted` (com o resultado) e
+  só vira `done` depois de gravado: a narração logo após o `insertMany` do turno do mestre (`confirmHarnessNarration`;
+  falha na gravação a deixa `accepted` e a retomada a reaproveita pela identidade estável `slot` — turno, rodada e
+  `turn.startedAt`, que muda numa volta de turno ou reinício —, mesmo com as instruções recompostas; os rascunhos do job
+  no envio — testes pedidos, combate, sugestões, imagem, progressão, descanso — são gravados em `drafts`
+  (`serializeJobDrafts`) e devolvidos ao job da retomada (`applyJobDrafts`), para a narração sair com os mesmos cards;
+  a cópia de trabalho do combate tático ganha a chave `commitKey`, que `commitTacticalWorkspace` grava no combate
+  (`workspaceCommit`, na mesma escrita condicional por `rev`): a retomada com a mesma cópia não grava o combate de novo —
+  sem `COMBAT_CHANGED` e sem reaplicar dano; cada ficha leva a chave `<commitKey>:<actorKey>` em `maddoxHpWrites` na mesma
+  escrita dos PV (`writeSheetHitPoints` com `applyKey`; campo do schema da ficha com `select: false`, gravado pelo
+  Mongoose para o `updatedAt` avançar), e a retomada só grava as fichas que faltaram — uma edição de PV
+  feita entre a falha e a retomada é preservada — e segue com as mensagens),
+  as demais no fim do job (`completeJobHarnessTasks`, marca em `run-context.ts`).
+  Com o lease válido, envio e releitura exigem o Maddox disponível (`MADDOX_UNAVAILABLE`); se o processo
+  cair antes, a retomada com as mesmas instruções e o mesmo texto reaproveita o resultado aceito sem nova tarefa.
+  Julgamento do terminal nunca entra em cache global de regra (troca de magia: `onSource`). O resultado passa pelo mesmo pós-processamento
+  (`dropRewrittenParagraphs`, `linkCatalogMentions`, schemas Zod e interpretação determinística). JSON inválido volta
+  como `INVALID_RESULT` e a tarefa continua aberta.
+- **Reversão** (D6): prazo = `max(masterSeat.lastSeenAt, tarefa.createdAt) + MADDOX_HARNESS_IDLE_MS` (10 min), conferido
+  a cada 15 s pela espera e pela recuperação e, no MCP, ANTES de renovar o sinal (`enforceHarnessDeadline`: a primeira
+  chamada depois do prazo não segura a tarefa). A reversão é condicional ao `lastSeenAt` observado (um sinal novo no
+  meio mantém o terminal). Depois dela, o envio da tarefa antiga recebe `TASK_EXPIRED` (o lease decide antes do motor).
+  Vencido, `revertToServer` (auditada) volta a campanha a `server`, solta
+  as tarefas abertas e a geração cai no Maddox do servidor **no mesmo job**, com os rascunhos do job restaurados pelo
+  snapshot (`snapshotJobDrafts`/`restoreJobDrafts` em `game-live.ts`) e o teto de duração de sempre, com rejeição
+  independente do provedor (`withGenerationTimeout`). `startCampaign` (web e MCP) exige o Maddox disponível antes de
+  qualquer escrita (409 `MADDOX_UNAVAILABLE`). As mutações do mestre pelo terminal (ferramentas que gravam e cada envio)
+  são auditadas em `CampanhaMaddox` com `mestre: "terminal"`, a tarefa e a origem MCP. A espera do
+  terminal não usa `withGenerationTimeout` (`masterTimeoutMs`). Auxiliares têm teto próprio (`maxWaitMs`): passado,
+  só aquela geração cai no servidor. O reinício da campanha aborta o job e expira a tarefa.
+- **Recuperação** (`server/harness-recovery.ts`, idempotente) nos três pontos da regra: boot (`instrumentation.ts`),
+  leitura da mesa (`getGameState`, no máximo a cada 15 s) e rotina interna `maddox-harness-tasks`
+  (`MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID`, 1 min, ligada). Tarefa sem resolvedor = `expired` (a retomada do turno ou da
+  preparação recria); lease vencido = livre; prazo vencido = reversão.
+- **Presença e espera**: `server/mcp-presence.ts` (TTL 5 min por chamada) entra em `onlineUserIds()` junto do Pusher —
+  sem ela, quem joga só pelo terminal seria ausente no combate e no descanso; ao vencer, a mesa é reavaliada.
+  `server/game-waiters.ts` acorda `waitSeconds` (≤ 60 s) em `publishGameChanged`, `notifyCampaignChanged`,
+  `notifyInterviewChanged` e nas tarefas criadas ou concluídas.
+- **Web**: `MaddoxGameStateDto.master { engine, ownerName, awaitingSince, task, revertedAt }`, participante com
+  `presence: "terminal"` (somado ao Pusher em `seatStatus`/`turnProgress`; a mesa é avisada quando a presença entra ou
+  vence); selo `MasterSeatBadge`, faixa "aguardando o mestre (terminal de <dono>)", aviso de reversão
+  (30 min) e ícone de terminal no `SeatRow`; `InvitePanel`/convite mostram o motivo singleplayer. O detalhe da campanha
+  traz `masterEngine` e `masterRevertedAt`.
+- **Testes**: `tests/backend/mcp/maddox-mcp-*.test.ts` e `tests/frontend/maddox/maddox-master-seat.test.tsx`.
+
 ## Testes
 
 Descanso e exaustão (DND-58): `tests/backend/maddox/rest-rules.test.ts` (tabela, dados de vida, trecho do catálogo, exaustão, teste

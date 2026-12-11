@@ -1,4 +1,4 @@
-export { MaddoxCampaignModel, type IMaddoxCampaign, type IMaddoxChapter, type IMaddoxLevelDeclaration, type IMaddoxLevelUp, type IMaddoxPendingMilestone, type MaddoxCampaignReset, type MaddoxRewindOp } from "./maddox-campaign"
+export { MaddoxCampaignModel, type IMaddoxCampaign, type IMaddoxChapter, type IMaddoxLevelDeclaration, type IMaddoxLevelUp, type IMaddoxMasterSeat, type IMaddoxPendingMilestone, type MaddoxCampaignReset, type MaddoxRewindOp } from "./maddox-campaign"
 export { MaddoxCampaignMemberModel, type IMaddoxCampaignMember, type IMaddoxOpexMember } from "./maddox-campaign-member"
 export { MaddoxCharacterModel, type IMaddoxCharacter } from "./maddox-character"
 export { MaddoxNpcModel, type IMaddoxNpc, type IMaddoxNpcOpex } from "./maddox-npc"
@@ -13,4 +13,5 @@ export { MaddoxCombatPrepModel, type IMaddoxCombatPrep } from "./maddox-combat-p
 export { MaddoxCombatPrepCacheModel, type IMaddoxCombatPrepCache } from "./maddox-combat-prep-cache"
 export { MaddoxCampaignSnapshotModel, type IMaddoxCampaignSnapshot, type IMaddoxSheetSnapshot, type MaddoxMemoryChannelRef } from "./maddox-campaign-snapshot"
 export { MaddoxMemoryRepairModel, type IMaddoxMemoryRepair } from "./maddox-memory-repair"
+export { MaddoxHarnessTaskModel, type IMaddoxHarnessTask } from "./maddox-harness-task"
 export { INCLUDE_DISCARDED, type IMaddoxDiscardMark } from "./discard-filter"

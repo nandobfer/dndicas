@@ -5,6 +5,7 @@ import { DomainError } from "@/lib/api/route"
 import { loggerFor } from "@/lib/logger"
 import { User } from "@/features/users/models/user"
 import {
+    MADDOX_MASTER_GENERATION_TIMEOUT_MS,
     MADDOX_MASTER_TIMEOUT_MESSAGE,
     MADDOX_MCP_SERVER_NAME,
     MADDOX_NARRATION_CONSUMPTION_ORIGIN,
@@ -342,6 +343,8 @@ interface GenerateArgs {
     excludeIds: Set<string>
     title: string
     signal?: AbortSignal
+    /** DND-28: `harness` = a geração vai ao terminal do dono (cai no servidor se a campanha voltar a ele). */
+    engine?: "server" | "harness"
     /**
      * Quem enviou o pedido que esta geração responde (pergunta, conversa, lembrete, trocas do descanso). Ausente =
      * geração coletiva (narração): o usuário final é o dono da campanha (DND-80, `maddoxEndUser`).
@@ -469,8 +472,6 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
         .join("\n\n")
     const promptContext: NarratorPromptContext = { instructions: settings.instructions, agentMemories: memories, ...context.prompt }
     if (progressionMode) promptContext.progression = { mode: progressionMode, level: levels.groupLevel(await levels.partyOf(campaignId), context.campaign) }
-    const stream = liveText(sink)
-    let failure: string | null = null
     // Testes só nas narrações do turno do mestre dos graus com ficha (respostas a perguntas nunca pedem teste).
     const checks = usesChecks(context.campaign.rigor) && narrating
     // Combate narrativo (Maddox 6): ferramentas só nas narrações dos graus com combate registrado.
@@ -490,7 +491,121 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
     const checkFix = task.kind === "answer" && Boolean(task.checkFix)
     // DND-58: o descanso só é iniciado nas narrações dos graus com ficha.
     const rest = narrating && MADDOX_SHEET_RIGORS.includes(context.campaign.rigor)
+    const flags = { checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest }
 
+    // DND-28: com o mestre no terminal, a mesma tarefa (instruções e texto) vai ao harness do dono; sem resultado (a
+    // campanha voltou ao servidor), o Maddox do servidor gera aqui mesmo, com o teto de duração de sempre.
+    let finished: string | null = null
+    if (args.engine === "harness") {
+        finished = await harnessGeneration(args, promptContext, userText, flags, sink)
+        if (finished === null) {
+            // Volta ao servidor: o teto de duração de sempre, com rejeição independente do provedor (um stream que ignore o
+            // abort não segura a fila da campanha).
+            const { withGenerationTimeout } = await import("./game")
+            finished = await withGenerationTimeout(
+                (timeoutSignal) => serverGeneration({ args, model, settings, context, promptContext, userText, flags, endUser, signal: AbortSignal.any([...(args.signal ? [args.signal] : []), timeoutSignal]) }, sink),
+                args.signal ?? null,
+                MADDOX_MASTER_GENERATION_TIMEOUT_MS,
+            )
+        }
+    }
+    if (finished === null) finished = await serverGeneration({ args, model, settings, context, promptContext, userText, flags, endUser, signal: args.signal }, sink)
+    if (!finished) {
+        // DND-74: na conversa com o mestre, o pedido resolvido por correção dispensa o texto (quem chama confere a correção).
+        if (args.task.kind === "answer" && args.task.talk) return ""
+        throw new Error("O Maddox não respondeu.")
+    }
+    // Defesa da gravação (DND-52): a primeira versão de um trecho reescrito depois das ferramentas não chega ao diário.
+    const { text: raw, dropped } = dropRewrittenParagraphs(finished)
+    if (dropped) log.warn({ campaignId: args.campaignId, turnNumber: args.turnNumber, kind: args.task.kind, dropped }, "[maddox] narração reescrita depois das ferramentas: primeira versão descartada")
+    const [{ linkCatalogMentions }, { campaignReservedNames }] = await Promise.all([import("./catalog-mentions"), import("./interviews")])
+    const reserved = [...(await campaignReservedNames(context.campaign)), ...context.npcNames]
+    return linkCatalogMentions(raw, { reserved })
+}
+
+type GenerationFlags = { checks: boolean; combat: boolean; tactical: boolean; sceneImages: boolean; actionOptions: boolean; opexNpcs: boolean; sheetFix: boolean; combatFix: boolean; checkFix: boolean; progression: string[]; rest: boolean }
+
+const HARNESS_TASK_KIND: Record<NarratorTask["kind"], import("../constants").MaddoxHarnessTaskKind> = { narration: "narration", continuation: "continuation", answer: "answer", "rest-exchange": "rest-exchange" }
+
+/**
+ * DND-28: a geração vira tarefa do terminal (mesmas instruções, com o bloco de ferramentas do MCP das campanhas). Devolve o
+ * texto enviado pelo harness, ou `null` quando a campanha voltou ao Maddox do servidor (os rascunhos do job voltam ao que
+ * eram antes da tarefa: o servidor gera do zero).
+ */
+async function harnessGeneration(args: GenerateArgs, promptContext: NarratorPromptContext, userText: string, flags: GenerationFlags, sink: MaddoxMasterSink): Promise<string | null> {
+    const [{ runHarnessTask, HarnessRevertedError, HARNESS_SUBMIT_TOOL }, { snapshotJobDrafts, restoreJobDrafts }, { jobCatalogRunId }, { MADDOX_CAMPAIGN_MCP_SERVER_NAME, MADDOX_HARNESS_TEXT_MAX }] = await Promise.all([
+        import("./harness-tasks"),
+        import("./game-live"),
+        import("./question-runs"),
+        import("../constants"),
+    ])
+    const narrating = args.task.kind === "narration" || args.task.kind === "continuation"
+    const submitTool = narrating ? HARNESS_SUBMIT_TOOL.narration : HARNESS_SUBMIT_TOOL.answer
+    const instructions = buildNarratorInstructions(promptContext, { kind: "harness", server: MADDOX_CAMPAIGN_MCP_SERVER_NAME, campaignId: args.campaignId, submitTool, ...flags })
+    const talk = args.task.kind === "answer" && Boolean(args.task.talk)
+    const snapshot = snapshotJobDrafts(args.campaignId, args.jobId)
+    // Identidade estável da narração na mesa: turno, rodada e início do turno (uma volta de turno ou reinício abre outro
+    // início). A retomada de uma narração aceita e não gravada a encontra por ela.
+    let slot: string | null = null
+    if (narrating) {
+        const turn = (await MaddoxCampaignModel.findById(args.campaignId).select("turn.startedAt").lean<{ turn?: { startedAt?: Date | null } }>())?.turn
+        const round = args.task.kind === "continuation" ? args.task.round : 0
+        slot = `${args.turnNumber}:${round}:${turn?.startedAt ? new Date(turn.startedAt).getTime() : 0}`
+    }
+    sink.tool(true)
+    try {
+        const text = await runHarnessTask(args.campaignId, {
+            kind: HARNESS_TASK_KIND[args.task.kind],
+            title: args.title,
+            instructions,
+            prompt: userText,
+            output: "markdown",
+            flags,
+            catalogRunId: jobCatalogRunId(args.jobId),
+            jobId: args.jobId,
+            turnNumber: args.turnNumber,
+            slot,
+            signal: args.signal ?? null,
+            validate: (value) => {
+                if (!value.trim() && !talk) return "o texto não pode ficar vazio."
+                if (value.length > MADDOX_HARNESS_TEXT_MAX) return `o texto passou de ${MADDOX_HARNESS_TEXT_MAX.toLocaleString("pt-BR")} caracteres.`
+                return null
+            },
+        })
+        // O texto chega inteiro (sem deltas): a marcação do catálogo nunca aparece crua ao vivo.
+        const markup = createMarkupFilter()
+        const visible = markup.push(text) + markup.flush()
+        sink.tool(false)
+        if (visible) sink.delta(visible)
+        return text.trim()
+    } catch (error) {
+        sink.tool(false)
+        if (!(error instanceof HarnessRevertedError)) throw error
+        if (snapshot) restoreJobDrafts(args.campaignId, args.jobId, snapshot)
+        log.warn({ campaignId: args.campaignId, turnNumber: args.turnNumber, kind: args.task.kind }, "[maddox] o mestre do terminal não respondeu: o Maddox do servidor gera")
+        return null
+    }
+}
+
+interface ServerGeneration {
+    args: GenerateArgs
+    model: NarratorModel
+    settings: MaddoxSettings
+    context: LoadedContext
+    promptContext: NarratorPromptContext
+    userText: string
+    flags: GenerationFlags
+    endUser: string | null
+    signal?: AbortSignal
+}
+
+/** Geração pelo Maddox do servidor (OpenCode pelo MCP do turno ou AI SDK com as ferramentas). Devolve o texto final. */
+async function serverGeneration(input: ServerGeneration, sink: MaddoxMasterSink): Promise<string> {
+    const { args, model, settings, context, promptContext, userText, endUser, signal } = input
+    const { checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest } = input.flags
+    const campaignId = new Types.ObjectId(args.campaignId)
+    const stream = liveText(sink)
+    let failure: string | null = null
     if (model.provider === "opencode") {
         const [{ ensureMaddoxMcp }, { ensureMaddoxSession }, { createMaddoxTurnToken }, { streamAi }] = await Promise.all([import("./opencode-mcp"), import("./opencode-sessions"), import("./master-turn-token"), import("@/lib/ai/stream")])
         await ensureMaddoxMcp(settings)
@@ -508,7 +623,7 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
             title: args.title,
             consumption: { origin: MADDOX_NARRATION_CONSUMPTION_ORIGIN, subject: args.campaignId },
             endUser,
-            signal: args.signal,
+            signal,
         })) {
             if (event.type === "delta") stream.push(event.text)
             else if (event.type === "tool") sink.tool(event.state === "running")
@@ -516,27 +631,17 @@ async function generate(args: GenerateArgs, sink: MaddoxMasterSink): Promise<str
         }
     } else {
         failure = await generateWithTools(
-            { model, instructions: buildNarratorInstructions(promptContext, { kind: "ai-sdk" }), userText, campaignId, turnNumber: args.turnNumber, jobId: args.jobId, checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest, signal: args.signal, endUser },
+            { model, instructions: buildNarratorInstructions(promptContext, { kind: "ai-sdk" }), userText, campaignId, turnNumber: args.turnNumber, jobId: args.jobId, checks, combat, tactical, sceneImages, actionOptions, opexNpcs, sheetFix, combatFix, checkFix, progression, rest, signal, endUser },
             stream,
             sink,
         )
     }
     // Abortada pelo teto de duração: o texto parcial nunca vira narração gravada.
-    if (args.signal?.aborted) throw new Error(MADDOX_MASTER_TIMEOUT_MESSAGE)
+    if (signal?.aborted) throw new Error(MADDOX_MASTER_TIMEOUT_MESSAGE)
     sink.tool(false)
     const finished = stream.finish().trim()
     if (failure) throw new Error(failure)
-    if (!finished) {
-        // DND-74: na conversa com o mestre, o pedido resolvido por correção dispensa o texto (quem chama confere a correção).
-        if (args.task.kind === "answer" && args.task.talk) return ""
-        throw new Error("O Maddox não respondeu.")
-    }
-    // Defesa da gravação (DND-52): a primeira versão de um trecho reescrito depois das ferramentas não chega ao diário.
-    const { text: raw, dropped } = dropRewrittenParagraphs(finished)
-    if (dropped) log.warn({ campaignId: args.campaignId, turnNumber: args.turnNumber, kind: args.task.kind, dropped }, "[maddox] narração reescrita depois das ferramentas: primeira versão descartada")
-    const [{ linkCatalogMentions }, { campaignReservedNames }] = await Promise.all([import("./catalog-mentions"), import("./interviews")])
-    const reserved = [...(await campaignReservedNames(context.campaign)), ...context.npcNames]
-    return linkCatalogMentions(raw, { reserved })
+    return finished
 }
 
 interface ToolGeneration {
@@ -652,7 +757,14 @@ async function generateWithTools(input: ToolGeneration, stream: ReturnType<typeo
 const declarationsOf = (actions: readonly IMaddoxCampaignMessage[]): NarratorDeclaration[] =>
     actions.map((action) => ({ characterName: action.characterName ?? "Personagem", kind: action.kind === "pass" ? "pass" : "declaration", content: action.content, skipped: Boolean(action.skippedBy) }))
 
-export const aiMaddoxMaster: MaddoxMaster = {
+/**
+ * O mestre com as mesmas preparações (tarefa tática, consulta ao NPC Opex, conversa da pergunta, progressão) para os dois
+ * motores: `server` gera pelo Maddox do servidor; `harness` (DND-28) entrega a geração ao terminal do dono e cai no
+ * servidor se a campanha voltar a ele.
+ */
+function narratorMaster(engine: "server" | "harness"): MaddoxMaster {
+    return {
+    engine,
     async narrate(context: MaddoxNarrationContext, sink) {
         const campaignId = new Types.ObjectId(context.campaignId)
         const round = context.round ?? 0
@@ -682,6 +794,7 @@ export const aiMaddoxMaster: MaddoxMaster = {
                 excludeIds: new Set([...previous.map((item) => String(item._id)), ...checks.map((item) => String(item._id)), ...waitDocs.map((item) => String(item._id))]),
                 title: round > 0 ? `Maddox · narração · turno ${context.turnNumber} · testes ${round}` : `Maddox · narração · turno ${context.turnNumber}`,
                 signal: context.signal,
+                engine,
             },
             sink,
         )
@@ -729,6 +842,7 @@ export const aiMaddoxMaster: MaddoxMaster = {
                     actorUserId: question?.userId ?? null,
                     title: context.talk ? `Maddox · conversa · turno ${context.turnNumber}` : context.reminderId ? `Maddox · lembrete · turno ${context.turnNumber}` : `Maddox · pergunta · turno ${context.turnNumber}`,
                     signal: context.signal,
+                    engine,
                 },
                 sink,
             )
@@ -756,8 +870,14 @@ export const aiMaddoxMaster: MaddoxMaster = {
                 title: `Maddox · trocas do descanso · turno ${context.turnNumber}`,
                 actorUserId: context.requesterUserId,
                 signal: context.signal,
+                engine,
             },
             sink,
         )
     },
+    }
 }
+
+export const aiMaddoxMaster: MaddoxMaster = narratorMaster("server")
+/** DND-28: o mestre é a IA do terminal do dono (campanha `masterEngine: "harness"`). */
+export const harnessMaddoxMaster: MaddoxMaster = narratorMaster("harness")

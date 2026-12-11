@@ -27,4 +27,9 @@ export async function register() {
     void import("@/features/maddox/server/combat-prep-recovery")
         .then(({ recoverCombatPreps }) => recoverCombatPreps())
         .catch((error: unknown) => logger.error({ err: error }, "[boot] Falha ao retomar as preparações de combate do Maddox"))
+
+    // DND-28: tarefas do mestre pelo terminal que o reinício deixou sem job expiram (a retomada do turno as recria).
+    void import("@/features/maddox/server/harness-recovery")
+        .then(({ recoverHarnessTasks }) => recoverHarnessTasks())
+        .catch((error: unknown) => logger.error({ err: error }, "[boot] Falha ao recuperar as tarefas do mestre pelo terminal"))
 }

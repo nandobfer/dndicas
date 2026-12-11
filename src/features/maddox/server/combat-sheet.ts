@@ -203,13 +203,27 @@ export async function publishPatched(sheetId: string) {
     }
 }
 
-/** Grava PV, PV temporários e (opcional) os testes contra a morte. */
-export async function writeSheetHitPoints(sheetId: string, value: { hp: number; tempHp: number; deathSaves?: DeathSaves }): Promise<void> {
+/** Chaves de escrita idempotente guardadas por ficha (as mais recentes). */
+const SHEET_HP_WRITE_KEYS_MAX = 20
+
+/**
+ * Grava PV, PV temporários e (opcional) os testes contra a morte.
+ *
+ * DND-28: com `applyKey`, a escrita é idempotente — a chave entra na ficha (`maddoxHpWrites`) na MESMA escrita dos PV, e uma
+ * ficha que já tem a chave não é regravada (a retomada de uma narração aceita não apaga uma edição feita depois).
+ * Devolve se gravou.
+ */
+export async function writeSheetHitPoints(sheetId: string, value: { hp: number; tempHp: number; deathSaves?: DeathSaves }, applyKey?: string | null): Promise<boolean> {
     const { CharacterSheet } = await import("@/features/character-sheets/models/character-sheet")
     const set: Record<string, number> = { hpCurrent: Math.max(0, Math.round(value.hp)), hpTemp: Math.max(0, Math.round(value.tempHp)) }
     if (value.deathSaves) Object.assign(set, { deathSavesSuccess: value.deathSaves.success, deathSavesFailure: value.deathSaves.failure })
-    await CharacterSheet.updateOne({ _id: new Types.ObjectId(sheetId) }, { $set: set })
+    if (applyKey) {
+        // Pelo Mongoose (o `updatedAt` da ficha avança com os PV, como nas demais escritas).
+        const result = await CharacterSheet.updateOne({ _id: new Types.ObjectId(sheetId), maddoxHpWrites: { $ne: applyKey } }, { $set: set, $push: { maddoxHpWrites: { $each: [applyKey], $slice: -SHEET_HP_WRITE_KEYS_MAX } } } as never)
+        if (!result.modifiedCount) return false
+    } else await CharacterSheet.updateOne({ _id: new Types.ObjectId(sheetId) }, { $set: set })
     await publishPatched(sheetId)
+    return true
 }
 
 /** Gasta um espaço do círculo `level` (troca condicional pelo valor lido: dois cliques não gastam dois). */

@@ -152,7 +152,7 @@ export async function runOpexLevelUp(campaignId: Types.ObjectId, stepId: Types.O
         const { settings, model } = await loadOpexModel(campaign.rigor)
         const instructions = prompts.buildOpexInstructions(await opexPromptContext(campaign, member, character, settings))
         const sheetId = String(character.sheetId)
-        const resolveSpellSwap = spellSwapResolver(campaign.rigor, maddoxEndUser(campaign))
+        const resolveSpellSwap = spellSwapResolver(campaign.rigor, maddoxEndUser(campaign), campaign)
         const base = { model, instructions, origin: MADDOX_LEVEL_UP_CONSUMPTION_ORIGIN, subject: String(campaignId), title: `Personagem Opex · subida de nível · ${campaign.name}`, endUser: maddoxEndUser(campaign) }
         let options = await buildLevelUpOptions(sheetId, { resolveSpellSwap })
         if (options.targetLevel !== step.toLevel) throw new OpexLevelUpFailure(MADDOX_LEVEL_UP_OPEX_FAILURE.levelMismatch(options.currentLevel, step.toLevel))

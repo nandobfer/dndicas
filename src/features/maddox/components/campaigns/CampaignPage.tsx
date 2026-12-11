@@ -298,7 +298,7 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
                 </Card>
 
                 {isOwner ? (
-                    <InvitePanel campaignId={campaign.id} open={campaign.inviteOpen} />
+                    <InvitePanel campaignId={campaign.id} open={campaign.inviteOpen} singleplayer={campaign.masterEngine === "harness"} />
                 ) : (
                     <Card>
                         <CardHeader>

@@ -449,6 +449,51 @@ export const MADDOX_MCP_PATH = "/api/maddox/mcp"
 /** Validade do token de turno que o OpenCode envia às ferramentas do MCP. */
 export const MADDOX_TURN_TOKEN_TTL_MS = 20 * 60 * 1000
 
+// ── Maddox pelo terminal (DND-28) ─────────────────────────────────────────────
+
+/** MCP das campanhas pelo terminal: o dono joga sozinho e a IA do harness é o mestre (token pessoal `dndicas_mcp_*`). */
+export const MADDOX_CAMPAIGN_MCP_SERVER_NAME = "dndicas-campanhas"
+export const MADDOX_CAMPAIGN_MCP_PATH = "/api/mcp/maddox"
+/** Motor da campanha: `server` = o Maddox do servidor; `harness` = a IA do terminal do dono é o mestre. */
+export const MADDOX_MASTER_ENGINES = ["server", "harness"] as const
+export type MaddoxMasterEngine = (typeof MADDOX_MASTER_ENGINES)[number]
+/** Sem nenhuma chamada do terminal por este tempo com uma tarefa do mestre aberta, a campanha volta ao Maddox do servidor. */
+export const MADDOX_HARNESS_IDLE_MS = 10 * 60 * 1000
+/** Lease curto de uma tarefa do mestre: renovado a cada chamada com o `taskId`; vencido, a tarefa volta a ficar livre. */
+export const MADDOX_HARNESS_LEASE_MS = 2 * 60 * 1000
+/** Intervalo com que a tarefa aberta confere o prazo da reversão. */
+export const MADDOX_HARNESS_POLL_MS = 15 * 1000
+/** Tarefas encerradas (concluídas, revertidas ou expiradas) somem do banco depois disto (índice TTL). */
+export const MADDOX_HARNESS_TASK_TTL_S = 7 * 24 * 60 * 60
+/** Presença de quem joga pelo terminal: cada chamada sobre a campanha vale por este tempo. */
+export const MADDOX_MCP_PRESENCE_TTL_MS = 5 * 60 * 1000
+/** Espera máxima (`waitSeconds`) das ferramentas que aguardam uma mudança da mesa. */
+export const MADDOX_MCP_WAIT_MAX_S = 60
+/** Campanha jogada pelo terminal: não aceita outros humanos (convite e entrada). */
+export const MADDOX_HARNESS_SINGLEPLAYER_MESSAGE = "Esta campanha é jogada pelo terminal: só o dono e Personagens Opex participam."
+/** Teto do texto entregue pelo harness como narração ou resposta. */
+export const MADDOX_HARNESS_TEXT_MAX = 20_000
+/** Tipos de tarefa do mestre entregues ao terminal. */
+export const MADDOX_HARNESS_TASK_KINDS = ["narration", "continuation", "answer", "rest-exchange", "combat-prep", "combat-adjust", "combat-downed", "rest-prep", "milestone", "spell-swap", "sheet-restore"] as const
+export type MaddoxHarnessTaskKind = (typeof MADDOX_HARNESS_TASK_KINDS)[number]
+/** `accepted` = resultado enviado pelo terminal e ainda não gravado pelo job (recuperável na retomada). */
+export const MADDOX_HARNESS_TASK_STATUSES = ["pending", "leased", "accepted", "done", "reverted", "expired"] as const
+export type MaddoxHarnessTaskStatus = (typeof MADDOX_HARNESS_TASK_STATUSES)[number]
+/** Rótulos das tarefas do mestre (guia e mesa). */
+export const MADDOX_HARNESS_TASK_LABELS: Record<MaddoxHarnessTaskKind, string> = {
+    narration: "Narrar o turno",
+    continuation: "Continuar a narração (resultado dos testes/combate)",
+    answer: "Responder à conversa com o mestre",
+    "rest-exchange": "Avaliar as trocas pedidas depois do descanso",
+    "combat-prep": "Preparar a ficha para o combate tático",
+    "combat-adjust": "Avaliar o ajuste pedido para o combate",
+    "combat-downed": "Avaliar o personagem caído",
+    "rest-prep": "Preparar a recuperação do descanso",
+    milestone: "Avaliar o marco de nível",
+    "spell-swap": "Avaliar a troca de magias",
+    "sheet-restore": "Ajustar a ficha depois do reinício",
+}
+
 /** Resposta gravada quando a geração da resposta a uma pergunta falha. */
 export const MADDOX_ANSWER_FAILED_MESSAGE = "O Maddox não conseguiu responder agora. Pergunte de novo."
 

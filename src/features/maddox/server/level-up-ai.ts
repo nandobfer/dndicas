@@ -74,20 +74,26 @@ export async function askMilestoneNarrator(input: MilestoneAiInput): Promise<unk
     const prompt = Object.entries(input.facts)
         .map(([key, value]) => `## ${key}\n${value || "(nada)"}`)
         .join("\n\n")
-    const { text } = await withTimeout(MADDOX_LEVEL_MILESTONE_TIMEOUT_MS, "a decisão do marco de nível", (signal) =>
-        generateAiText({
-            provider: model.provider,
-            model: model.model,
-            agent: model.agent,
-            variant: model.variant,
-            instructions,
-            prompt,
-            title: `Maddox · marco de nível · ${input.campaignName}`,
-            consumption: { origin: MADDOX_LEVEL_MILESTONE_CONSUMPTION_ORIGIN, subject: input.campaignId },
-            endUser: input.endUser,
-            signal,
-        }),
-    )
+    const title = `Maddox · marco de nível · ${input.campaignName}`
+    // DND-28: na campanha narrada pelo terminal (em segundo plano), a decisão vai à tarefa do mestre.
+    const { masterJudgement } = await import("./combat-prep-ai")
+    const text = await masterJudgement({ campaign: { _id: input.campaignId, name: input.campaignName, rigor: input.rigor }, kind: "milestone", title, instructions, prompt, maxWaitMs: MADDOX_LEVEL_MILESTONE_TIMEOUT_MS * 3 }, async () => {
+        const { text } = await withTimeout(MADDOX_LEVEL_MILESTONE_TIMEOUT_MS, "a decisão do marco de nível", (signal) =>
+            generateAiText({
+                provider: model.provider,
+                model: model.model,
+                agent: model.agent,
+                variant: model.variant,
+                instructions,
+                prompt,
+                title,
+                consumption: { origin: MADDOX_LEVEL_MILESTONE_CONSUMPTION_ORIGIN, subject: input.campaignId },
+                endUser: input.endUser,
+                signal,
+            }),
+        )
+        return text
+    })
     return parseJsonObject(text)
 }
 
@@ -97,6 +103,10 @@ export interface SpellSwapAiInput {
     traits: { id: string; label: string; text: string }[]
     /** Usuário final (DND-80): quem abriu o wizard; no Personagem Opex, o dono da campanha. */
     endUser: string | null
+    /** DND-28: campanha da subida (com o mestre no terminal, a decisão em segundo plano vai à tarefa do mestre). */
+    campaign?: { _id: unknown; name: string; rigor: MaddoxRigorLevel } | null
+    /** DND-28: quem decidiu (`harness` = o terminal: a decisão não entra no cache global da regra). */
+    onSource?: (source: "server" | "harness") => void
 }
 
 /** Decisão do Maddox: a classe permite trocar 1 magia conhecida ao subir de nível? `{ permite, ref, trecho }`. */
@@ -109,19 +119,25 @@ export async function askSpellSwap(input: SpellSwapAiInput): Promise<unknown> {
         'Responda SOMENTE com um objeto JSON: {"permite": true|false, "ref": "id do traço que sustenta", "trecho": "trecho copiado literalmente do texto do traço"}.',
     ].join("\n\n")
     const prompt = [`Classe: ${input.className}`, ...input.traits.map((trait) => `## ${trait.label} (id ${trait.id})\n${trait.text}`)].join("\n\n")
-    const { text } = await withTimeout(MADDOX_SPELL_SWAP_TIMEOUT_MS, "a decisão da troca de magia", (signal) =>
-        generateAiText({
-            provider: model.provider,
-            model: model.model,
-            agent: model.agent,
-            variant: model.variant,
-            instructions,
-            prompt,
-            title: `Maddox · troca de magia · ${input.className}`,
-            consumption: { origin: MADDOX_SPELL_SWAP_CONSUMPTION_ORIGIN, subject: input.className },
-            endUser: input.endUser,
-            signal,
-        }),
-    )
+    const title = `Maddox · troca de magia · ${input.className}`
+    const server = async () => {
+        const { text } = await withTimeout(MADDOX_SPELL_SWAP_TIMEOUT_MS, "a decisão da troca de magia", (signal) =>
+            generateAiText({
+                provider: model.provider,
+                model: model.model,
+                agent: model.agent,
+                variant: model.variant,
+                instructions,
+                prompt,
+                title,
+                consumption: { origin: MADDOX_SPELL_SWAP_CONSUMPTION_ORIGIN, subject: input.className },
+                endUser: input.endUser,
+                signal,
+            }),
+        )
+        return text
+    }
+    // DND-28: dentro de uma campanha narrada pelo terminal (em segundo plano), a decisão vai à tarefa do mestre.
+    const text = input.campaign ? await (await import("./combat-prep-ai")).masterJudgement({ campaign: input.campaign, kind: "spell-swap", title, instructions, prompt, maxWaitMs: MADDOX_SPELL_SWAP_TIMEOUT_MS * 3, onSource: input.onSource }, server) : await server()
     return parseJsonObject(text)
 }

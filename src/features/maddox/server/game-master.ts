@@ -68,6 +68,8 @@ export interface MaddoxRestExchangeContext {
 }
 
 export interface MaddoxMaster {
+    /** DND-28: `harness` = a IA do terminal do dono narra (sem o teto de duração do servidor: vale o prazo da reversão). */
+    engine?: "server" | "harness"
     /** Narração do turno do mestre (Markdown, com as menções do catálogo resolvidas). Lança em caso de falha. */
     narrate(context: MaddoxNarrationContext, sink: MaddoxMasterSink): Promise<string>
     /** Resposta a uma pergunta feita no turno dos jogadores; não muda o turno. Lança em caso de falha. */
@@ -76,7 +78,14 @@ export interface MaddoxMaster {
     restExchange(context: MaddoxRestExchangeContext, sink: MaddoxMasterSink): Promise<string>
 }
 
-export async function getMaddoxMaster(): Promise<MaddoxMaster> {
-    const { aiMaddoxMaster } = await import("./narrator")
-    return aiMaddoxMaster
+/**
+ * O mestre do job que começa agora (DND-28): pelo motor da campanha. `masterEngine: "harness"` = a IA do terminal do dono
+ * (a geração vira tarefa do MCP das campanhas); senão, o Maddox do servidor. Sem campanha, o do servidor.
+ */
+export async function getMaddoxMaster(campaignId?: string | null): Promise<MaddoxMaster> {
+    const { aiMaddoxMaster, harnessMaddoxMaster } = await import("./narrator")
+    if (!campaignId) return aiMaddoxMaster
+    const { MaddoxCampaignModel } = await import("../models")
+    const campaign = await MaddoxCampaignModel.findById(campaignId).select("masterEngine").lean<{ masterEngine?: string | null }>()
+    return campaign?.masterEngine === "harness" ? harnessMaddoxMaster : aiMaddoxMaster
 }

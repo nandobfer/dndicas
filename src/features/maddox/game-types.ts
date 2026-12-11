@@ -498,6 +498,20 @@ export interface MaddoxGameParticipantDto {
      * pediu "Repreparar ficha": o próximo combate prepara a ficha inteira). Ausente sem cache.
      */
     prepCache?: { characterId: string; preparedAt: string; invalidated: boolean } | null
+    /** DND-28: com a mesa aberta pelo terminal (MCP das campanhas); a presença da web vem do canal do Pusher. */
+    presence?: "terminal" | null
+}
+
+/** DND-28: quem narra a mesa — o Maddox do servidor ou a IA do terminal do dono. */
+export interface MaddoxGameMasterDto {
+    engine: "server" | "harness"
+    ownerName: string
+    /** Desde quando a mesa espera o mestre do terminal (tarefa aberta); `null` = nada aberto. */
+    awaitingSince: string | null
+    /** Tipo da tarefa aberta (`narration`, `answer`…). */
+    task: string | null
+    /** Última volta ao Maddox do servidor por ausência do terminal (ISO). */
+    revertedAt: string | null
 }
 
 export interface MaddoxGameStateDto {
@@ -537,6 +551,8 @@ export interface MaddoxGameStateDto {
         /** DND-59: o mestre está respondendo uma pergunta ou corrigindo um lembrete; o Rolar dos cards de ação espera. */
         masterReviewing?: boolean
     }
+    /** DND-28: o mestre da mesa (ausente em respostas antigas = o Maddox do servidor). */
+    master?: MaddoxGameMasterDto
     /** Mostra a CD dos testes aos jogadores. */
     showCheckDc: boolean
     /** NPCs que os jogadores conhecem. */

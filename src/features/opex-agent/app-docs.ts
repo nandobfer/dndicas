@@ -24,6 +24,7 @@ export const APP_DOC_AUDIENCE: Readonly<Record<string, AppDocAudience>> = {
     "modules/opex-feedback.md": "all",
     "modules/items.md": "all",
     "modules/mcp.md": "all",
+    "modules/maddox-terminal.md": "all",
     "modules/monsters.md": "all",
     "modules/opex-agent.md": "all",
     "modules/owlbear.md": "all",

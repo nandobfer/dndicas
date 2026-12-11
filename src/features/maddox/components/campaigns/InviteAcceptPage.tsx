@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { EmptyState } from "@/components/feedback/EmptyState"
 import { apiErrorMessage } from "@/lib/api"
-import { MADDOX_RIGOR_LEVEL_DEFS } from "../../constants"
+import { MADDOX_HARNESS_SINGLEPLAYER_MESSAGE, MADDOX_RIGOR_LEVEL_DEFS } from "../../constants"
 import { useJoinMaddoxCampaign, useMaddoxInvitePreview } from "../../hooks/useMaddoxCampaigns"
 import { RigorChip, StatusChip, rigorColor } from "./campaign-visuals"
 
@@ -49,7 +49,7 @@ export function InviteAcceptPage({ token }: { token: string }) {
                 <Button onClick={open}>Você já participa: abrir campanha</Button>
             ) : !invite.inviteOpen ? (
                 <p role="alert" className="text-sm text-amber-300">
-                    Esta campanha não aceita novos jogadores.
+                    {invite.singleplayer ? MADDOX_HARNESS_SINGLEPLAYER_MESSAGE : "Esta campanha não aceita novos jogadores."}
                 </p>
             ) : (
                 <>
