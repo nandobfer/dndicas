@@ -72,7 +72,7 @@ O Lambersond adiciona cada dado à cena antes de chamar `onSpawned`. Se a criaç
 
 `visual/adapters.ts` serializa apenas tema e criação, guarda referências de meshes por grupo e usa `removal.style = none` para controlar a retirada. Confere a face real ao repousar e reorienta divergências antes do callback. `placement.ts` procura uma posição livre próxima quando grupos isolados se sobrepõem. O `ResizeObserver` preserva as paredes durante a trajetória pré-calculada e reencaixa os corpos no repouso. Rever esses internals ao atualizar o fork.
 
-`/dados/laboratorio` é público, usa `requestDiceRoll` com a sessão de visitante, e carrega os candidatos isolados do pool. O modo Comparar distribui a mesma resposta aos três motores. Ver `docs/dice-roller/benchmark-dnd-90.md`.
+`/dados/laboratorio` é público, usa `requestDiceRoll` com a sessão de visitante, e carrega os candidatos isolados do pool. O modo Comparar distribui a mesma resposta aos três motores. A rota fica em `src/app/dados/`, fora de `(dashboard)`, e por isso tem `layout.tsx` próprio com `<ViewAsBanner />` (exigido por `tests/frontend/perfix/view-as-banner-placement.test.tsx` para toda rota fora do dashboard). Ver `docs/dice-roller/benchmark-dnd-90.md`.
 
 ### Indicador de preparação e início da animação (DND-48)
 O indicador `dice-loading-ellipsis` só aparece na preparação do motor ou na espera da resposta, sem cobrir a animação. Com `stageVisibility="roll"` e `stageHideDelayMs`, o painel espera todas as conclusões antes de programar a saída. `onStageHidden(result)` avisa ao fim da saída (`AnimatePresence onExitComplete`); os cards de combate do Maddox esperam esse aviso para liberar o passo.
