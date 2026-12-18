@@ -8,6 +8,7 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
     // Só a primeira escrita da fila espera aqui. As demais aguardam a mesma cadeia.
     let resume: (() => void) | undefined
     let tail = Promise.resolve(),
+        resumeRevision = revision,
         paused = false,
         stopped = false,
         conflict = false,
@@ -20,6 +21,12 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
                 await new Promise<void>((resolve) => { resume = resolve })
             }
             if (stopped || conflict) throw new Error("Edição interrompida.")
+            // O evento pode chegar antes do X-Revision do PATCH anterior. Só agora a fila já processou essa resposta.
+            if (write && resumeRevision > revision) {
+                conflict = true
+                report("Outra pessoa alterou a ficha. Guarde seu rascunho e reabra para continuar.")
+                throw new Error("Conflito de edição.")
+            }
             const headers = new Headers(init.headers)
             if (write) headers.set("If-Match", String(revision))
             const response = await fetch(input, { ...init, headers })
@@ -95,9 +102,8 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
             stopped = false
         },
         pause: (value: boolean, latestRevision = revision) => {
-            if (paused && !value && (pending || controls.size) && latestRevision > revision) {
-                conflict = true
-                report("Outra pessoa alterou a ficha. Guarde seu rascunho e reabra para continuar.")
+            if (paused && !value && (pending || controls.size)) {
+                resumeRevision = Math.max(resumeRevision, latestRevision)
             }
             paused = value
             if (!paused) {

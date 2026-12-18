@@ -222,6 +222,37 @@ it("serializa edições do mestre, mantém a revisão e recusa novos envios depo
     expect(fetch.mock.calls[1][1].headers.get("If-Match")).toBe("2")
     expect(report).toHaveBeenCalledWith("Reabra a ficha")
 })
+it.each([2, 3])("aguarda o PATCH em voo quando a lista retoma antes dele na revisão %i", async (cardRevision) => {
+    const first = Promise.withResolvers<Response>()
+    const fetch = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(
+        Response.json({ data: { hpCurrent: 9 } }, { headers: { "X-Revision": "3" } }),
+    )
+    vi.stubGlobal("fetch", fetch)
+    const report = vi.fn()
+    const client = campaignSheetClient(campaign, "x", 1, report, vi.fn())
+    const patch = (hpCurrent: number) => client.config.transport!("url", { method: "PATCH", body: JSON.stringify({ hpCurrent }) })
+    const pending = patch(8)
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    const results = Promise.allSettled([pending, patch(9)])
+    client.pause(true)
+    client.pause(false, cardRevision)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(report).not.toHaveBeenCalled()
+    first.resolve(Response.json({ data: { hpCurrent: 8 } }, { headers: { "X-Revision": "2" } }))
+    const [saved, next] = await results
+    expect(saved.status).toBe("fulfilled")
+    if (cardRevision === 2) {
+        expect(next.status).toBe("fulfilled")
+        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(fetch.mock.calls[1][1].headers.get("If-Match")).toBe("2")
+        expect(fetch.mock.calls[1][1].body).toBe('{"hpCurrent":9}')
+        expect(report).not.toHaveBeenCalled()
+    } else {
+        expect(next.status).toBe("rejected")
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(report).toHaveBeenCalledWith(expect.stringContaining("Outra pessoa"))
+    }
+})
 it("descarta uma resposta atrasada depois de fechar a ficha", async () => {
     const response = Promise.withResolvers<Response>()
     const fetch = vi.fn(() => response.promise)
