@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { getPusherBrowserConfig } from "@/core/realtime/pusher-browser-config"
@@ -13,15 +13,9 @@ import {
     type CharacterSheetCollectionName,
     type CharacterSheetPatchedEventPayload,
 } from "../realtime/character-sheet-pusher"
-import type {
-    CharacterAttack,
-    CharacterFeat,
-    CharacterItem,
-    CharacterSheet,
-    CharacterSpell,
-    CharacterTrait,
-} from "../types/character-sheet.types"
-import { sheetsKeys } from "../api/character-sheets-queries"
+import type { CharacterAttack, CharacterFeat, CharacterItem, CharacterSheet, CharacterSpell, CharacterTrait } from "../types/character-sheet.types"
+import { sheetKeysFor } from "../api/character-sheets-queries"
+import { useSheetConfig } from "../api/character-sheet-client-config"
 
 type CollectionRecordMap = {
     items: CharacterItem
@@ -57,6 +51,8 @@ function removeCollectionRecord<TRecord extends { _id: string }>(current: TRecor
  */
 export function useCharacterSheetRealtime({ sheetId, currentSlug, navigateOnSlugChange = true }: UseCharacterSheetRealtimeOptions) {
     const queryClient = useQueryClient()
+    const { scope } = useSheetConfig()
+    const { sheetsKeys } = useMemo(() => sheetKeysFor(scope), [scope])
     const router = useRouter()
 
     useEffect(() => {
@@ -83,8 +79,8 @@ export function useCharacterSheetRealtime({ sheetId, currentSlug, navigateOnSlug
         }
 
         const applyCollectionChange = <TCollection extends CharacterSheetCollectionName>(
-            queryKey: ReturnType<typeof sheetsKeys[TCollection]>,
-            payload: CharacterSheetCollectionChangedEventPayload<TCollection, CollectionRecordMap[TCollection]>
+            queryKey: ReturnType<(typeof sheetsKeys)[TCollection]>,
+            payload: CharacterSheetCollectionChangedEventPayload<TCollection, CollectionRecordMap[TCollection]>,
         ) => {
             if (payload.originId && payload.originId === originId) return
 
@@ -93,14 +89,14 @@ export function useCharacterSheetRealtime({ sheetId, currentSlug, navigateOnSlug
                 case "updated":
                     if (payload.record) {
                         queryClient.setQueryData<CollectionRecordMap[TCollection][]>(queryKey, (current) =>
-                            upsertCollectionRecord(current, payload.record as CollectionRecordMap[TCollection])
+                            upsertCollectionRecord(current, payload.record as CollectionRecordMap[TCollection]),
                         )
                     }
                     break
                 case "deleted":
                     if (payload.recordId) {
                         queryClient.setQueryData<CollectionRecordMap[TCollection][]>(queryKey, (current) =>
-                            removeCollectionRecord(current, payload.recordId!)
+                            removeCollectionRecord(current, payload.recordId!),
                         )
                     }
                     break
@@ -127,21 +123,36 @@ export function useCharacterSheetRealtime({ sheetId, currentSlug, navigateOnSlug
                 })
             })
             nextChannel.bind(CHARACTER_SHEET_PUSHER_EVENTS.sheetPatched, handleSheetPatched)
-            nextChannel.bind(CHARACTER_SHEET_PUSHER_EVENTS.itemsChanged, (payload: CharacterSheetCollectionChangedEventPayload<"items", CharacterItem>) => {
-                applyCollectionChange(sheetsKeys.items(sheetId), payload)
-            })
-            nextChannel.bind(CHARACTER_SHEET_PUSHER_EVENTS.spellsChanged, (payload: CharacterSheetCollectionChangedEventPayload<"spells", CharacterSpell>) => {
-                applyCollectionChange(sheetsKeys.spells(sheetId), payload)
-            })
-            nextChannel.bind(CHARACTER_SHEET_PUSHER_EVENTS.attacksChanged, (payload: CharacterSheetCollectionChangedEventPayload<"attacks", CharacterAttack>) => {
-                applyCollectionChange(sheetsKeys.attacks(sheetId), payload)
-            })
-            nextChannel.bind(CHARACTER_SHEET_PUSHER_EVENTS.traitsChanged, (payload: CharacterSheetCollectionChangedEventPayload<"traits", CharacterTrait>) => {
-                applyCollectionChange(sheetsKeys.traits(sheetId), payload)
-            })
-            nextChannel.bind(CHARACTER_SHEET_PUSHER_EVENTS.featsChanged, (payload: CharacterSheetCollectionChangedEventPayload<"feats", CharacterFeat>) => {
-                applyCollectionChange(sheetsKeys.feats(sheetId), payload)
-            })
+            nextChannel.bind(
+                CHARACTER_SHEET_PUSHER_EVENTS.itemsChanged,
+                (payload: CharacterSheetCollectionChangedEventPayload<"items", CharacterItem>) => {
+                    applyCollectionChange(sheetsKeys.items(sheetId), payload)
+                },
+            )
+            nextChannel.bind(
+                CHARACTER_SHEET_PUSHER_EVENTS.spellsChanged,
+                (payload: CharacterSheetCollectionChangedEventPayload<"spells", CharacterSpell>) => {
+                    applyCollectionChange(sheetsKeys.spells(sheetId), payload)
+                },
+            )
+            nextChannel.bind(
+                CHARACTER_SHEET_PUSHER_EVENTS.attacksChanged,
+                (payload: CharacterSheetCollectionChangedEventPayload<"attacks", CharacterAttack>) => {
+                    applyCollectionChange(sheetsKeys.attacks(sheetId), payload)
+                },
+            )
+            nextChannel.bind(
+                CHARACTER_SHEET_PUSHER_EVENTS.traitsChanged,
+                (payload: CharacterSheetCollectionChangedEventPayload<"traits", CharacterTrait>) => {
+                    applyCollectionChange(sheetsKeys.traits(sheetId), payload)
+                },
+            )
+            nextChannel.bind(
+                CHARACTER_SHEET_PUSHER_EVENTS.featsChanged,
+                (payload: CharacterSheetCollectionChangedEventPayload<"feats", CharacterFeat>) => {
+                    applyCollectionChange(sheetsKeys.feats(sheetId), payload)
+                },
+            )
         }
 
         void (async () => {
@@ -188,5 +199,5 @@ export function useCharacterSheetRealtime({ sheetId, currentSlug, navigateOnSlug
             channel.unbind(CHARACTER_SHEET_PUSHER_EVENTS.featsChanged)
             pusher.unsubscribe(channelName)
         }
-    }, [currentSlug, navigateOnSlugChange, queryClient, router, sheetId])
+    }, [currentSlug, navigateOnSlugChange, queryClient, router, sheetId, sheetsKeys])
 }

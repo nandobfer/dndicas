@@ -3,6 +3,7 @@
 import { useEffect, useCallback } from "react"
 import { useForm } from "react-hook-form"
 import { usePatchSheet } from "../api/character-sheets-queries"
+import { useSheetConfig } from "../api/character-sheet-client-config"
 import type { CharacterSheet, PatchSheetBody } from "../types/character-sheet.types"
 
 interface UseSheetAutoSaveOptions {
@@ -11,19 +12,31 @@ interface UseSheetAutoSaveOptions {
     onFieldPatch?: (field: keyof PatchSheetBody, value: unknown, updated?: CharacterSheet) => void
 }
 
-
 export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSaveOptions) {
     const { mutate: patch, isPending } = usePatchSheet(sheet?._id, sheet?.slug)
 
     const form = useForm<PatchSheetBody>({
-        defaultValues: sheet as PatchSheetBody
+        defaultValues: sheet as PatchSheetBody,
     })
 
     const { reset, setValue } = form
+    const { draft } = useSheetConfig()
+    const dirty = form.formState.isDirty
+    useEffect(() => {
+        draft?.(dirty)
+    }, [draft, dirty])
 
     // Sync external value changes
     useEffect(() => {
         if (sheet) {
+            if (draft && dirty) {
+                const pending = Object.entries(form.getValues()).some(
+                    ([key, value]) =>
+                        form.getFieldState(key as keyof PatchSheetBody).isDirty &&
+                        JSON.stringify(value) !== JSON.stringify(sheet[key as keyof CharacterSheet]),
+                )
+                if (pending) return
+            }
             reset(sheet as PatchSheetBody)
         }
     }, [reset, sheet])
@@ -36,7 +49,7 @@ export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSa
         (field: keyof PatchSheetBody, value: unknown) => {
             setValue(field, value as PatchSheetBody[typeof field], { shouldDirty: true, shouldTouch: true })
         },
-        [setValue]
+        [setValue],
     )
 
     /**
@@ -63,7 +76,7 @@ export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSa
                 })
             }
         },
-        [options, patch, setValue, sheet]
+        [options, patch, setValue, sheet],
     )
 
     /**
@@ -96,7 +109,7 @@ export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSa
                 })
             }
         },
-        [options, patch, setValue, sheet]
+        [options, patch, setValue, sheet],
     )
 
     return {
@@ -104,6 +117,6 @@ export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSa
         setFieldLocally,
         patchField,
         patchFields,
-        isSaving: isPending
+        isSaving: isPending,
     }
 }

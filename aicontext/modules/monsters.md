@@ -1,5 +1,7 @@
 # Monsters Module (Monstros + Meus NPCs)
 
+**DND-85:** `components/instances.tsx` fornece seletor com hook de origem injetado, definição de PV, linha expansível, ajustes e confirmação para Owlbear e Campanhas. `NpcPreview.instance` omite o link da entidade; `NpcFormModal.upload` permite manter a imagem em rascunho e desliga IA nesse contexto. O catálogo e os NPCs pessoais são apenas origens para instâncias de campanhas humanas. O `HpDicePanel` aceita `rollRequest`: a animação apresenta a rolagem já gravada na criação da instância.
+
 **Feature**: Catálogo de Monstros D&D 5e + NPCs do usuário  
 **Entity Types**: Monstro, NPC  
 **Color Theme**: Artifact/Red  

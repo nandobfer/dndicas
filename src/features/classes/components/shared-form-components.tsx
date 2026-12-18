@@ -175,6 +175,7 @@ function SpellCircleAccordion({ circle, spells, onRemove }: { circle: number; sp
 }
 
 interface ImageAndDescriptionSectionProps<T extends FieldValues> {
+    upload?: (file: File) => Promise<string>
     control: Control<T>
     isSubmitting: boolean
     errors: FieldErrors<T>
@@ -187,6 +188,7 @@ interface ImageAndDescriptionSectionProps<T extends FieldValues> {
 }
 
 export function ImageAndDescriptionSection<T extends FieldValues>({
+    upload,
     control,
     isSubmitting,
     errors,
@@ -209,6 +211,7 @@ export function ImageAndDescriptionSection<T extends FieldValues>({
                     control={control}
                     render={({ field }) => (
                         <GlassImageUploader
+                            upload={upload} enableAI={!upload}
                             value={field.value || ""}
                             onChange={field.onChange}
                             onRemove={() => field.onChange("")}

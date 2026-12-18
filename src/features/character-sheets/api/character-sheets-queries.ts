@@ -2,35 +2,8 @@
 
 import type { InfiniteData } from "@tanstack/react-query"
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import {
-    fetchSheets,
-    fetchSheet,
-    fetchSheetBySlug,
-    createSheet,
-    createAssistedSheet,
-    patchSheet,
-    deleteSheet,
-    fetchSheetLevelUp,
-    postSheetLevelUp,
-    fetchItems,
-    addItem,
-    patchItem,
-    removeItem,
-    fetchSpells,
-    addSpell,
-    patchSpell,
-    removeSpell,
-    fetchTraits,
-    addTrait,
-    removeTrait,
-    fetchFeats,
-    addFeat,
-    removeFeat,
-    fetchAttacks,
-    addAttack,
-    patchAttack,
-    removeAttack,
-} from "./character-sheets-api"
+import * as personal from "./character-sheets-api"
+import { useSheetConfig } from "./character-sheet-client-config"
 import type {
     CharacterSheet,
     CharacterSheetFull,
@@ -57,14 +30,12 @@ interface OptimisticEntityOptions {
     onCreateSuccess?: (payload: { optimisticId: string; createdId: string }) => void
 }
 
-const mergeCachedSheet = (
-    current: CharacterSheetFull | CharacterSheet | undefined,
-    updated: CharacterSheet
-): CharacterSheetFull | CharacterSheet => current ? { ...current, ...updated } : updated
+const mergeCachedSheet = (current: CharacterSheetFull | CharacterSheet | undefined, updated: CharacterSheet): CharacterSheetFull | CharacterSheet =>
+    current ? { ...current, ...updated } : updated
 
 const removeDeletedSheetFromInfiniteCache = (
     current: InfiniteData<SheetsListResponse> | undefined,
-    deletedSheetId: string
+    deletedSheetId: string,
 ): InfiniteData<SheetsListResponse> | undefined => {
     if (!current) return current
 
@@ -78,30 +49,47 @@ const removeDeletedSheetFromInfiniteCache = (
     }
 }
 
-export const sheetsKeys = {
-    all: ["character-sheets"] as const,
-    lists: () => [...sheetsKeys.all, "list"] as const,
-    list: (params: { search?: string; limit?: number }) => [...sheetsKeys.lists(), params] as const,
-    infinite: (params: { search?: string; limit?: number }) => [...sheetsKeys.all, "infinite", params] as const,
-    details: () => [...sheetsKeys.all, "detail"] as const,
-    detail: (id: string) => [...sheetsKeys.details(), id] as const,
-    bySlug: (slug: string) => [...sheetsKeys.details(), "slug", slug] as const,
-    items: (sheetId: string) => [...sheetsKeys.all, "items", sheetId] as const,
-    spells: (sheetId: string) => [...sheetsKeys.all, "spells", sheetId] as const,
-    traits: (sheetId: string) => [...sheetsKeys.all, "traits", sheetId] as const,
-    feats: (sheetId: string) => [...sheetsKeys.all, "feats", sheetId] as const,
-    attacks: (sheetId: string) => [...sheetsKeys.all, "attacks", sheetId] as const,
-}
+export function sheetKeysFor(prefix: readonly string[] = []) {
+    const sheetsKeys = {
+        all: [...prefix, "character-sheets"] as const,
+        lists: () => [...sheetsKeys.all, "list"] as const,
+        list: (params: { search?: string; limit?: number }) => [...sheetsKeys.lists(), params] as const,
+        infinite: (params: { search?: string; limit?: number }) => [...sheetsKeys.all, "infinite", params] as const,
+        details: () => [...sheetsKeys.all, "detail"] as const,
+        detail: (id: string) => [...sheetsKeys.details(), id] as const,
+        bySlug: (slug: string) => [...sheetsKeys.details(), "slug", slug] as const,
+        items: (sheetId: string) => [...sheetsKeys.all, "items", sheetId] as const,
+        spells: (sheetId: string) => [...sheetsKeys.all, "spells", sheetId] as const,
+        traits: (sheetId: string) => [...sheetsKeys.all, "traits", sheetId] as const,
+        feats: (sheetId: string) => [...sheetsKeys.all, "feats", sheetId] as const,
+        attacks: (sheetId: string) => [...sheetsKeys.all, "attacks", sheetId] as const,
+    }
 
+    const levelUpKeys = {
+        options: (sheetId: string, subclassId: string | null) => [...sheetsKeys.all, "level-up", sheetId, "options", subclassId ?? ""] as const,
+        status: (sheetId: string) => [...sheetsKeys.all, "level-up", sheetId, "status"] as const,
+        all: (sheetId: string) => [...sheetsKeys.all, "level-up", sheetId] as const,
+    }
+
+    return { sheetsKeys, levelUpKeys }
+}
+export const { sheetsKeys, levelUpKeys } = sheetKeysFor()
+function useSheetApi() {
+    const config = useSheetConfig()
+    return {
+        api: config.scope || config.getHeaders || config.apiBase !== "/api/character-sheets" ? personal.sheetApi(config) : personal,
+        ...sheetKeysFor(config.scope),
+    }
+}
 // ─── List ─────────────────────────────────────────────────────────────────────
 
 export function useInfiniteSheets(search?: string, limit = 12) {
+    const { api, sheetsKeys } = useSheetApi()
     return useInfiniteQuery({
         queryKey: sheetsKeys.infinite({ search, limit }),
-        queryFn: ({ pageParam = 1 }) => fetchSheets({ page: pageParam as number, limit, search }),
+        queryFn: ({ pageParam = 1 }) => api.fetchSheets({ page: pageParam as number, limit, search }),
         initialPageParam: 1,
-        getNextPageParam: (lastPage) =>
-            lastPage.hasNextPage ? lastPage.page + 1 : undefined,
+        getNextPageParam: (lastPage) => (lastPage.hasNextPage ? lastPage.page + 1 : undefined),
         staleTime: 0,
         refetchOnWindowFocus: false,
     })
@@ -110,9 +98,10 @@ export function useInfiniteSheets(search?: string, limit = 12) {
 // ─── Detail ───────────────────────────────────────────────────────────────────
 
 export function useSheet(id: string | null) {
+    const { api, sheetsKeys } = useSheetApi()
     return useQuery({
         queryKey: sheetsKeys.detail(id ?? ""),
-        queryFn: () => fetchSheet(id!),
+        queryFn: () => api.fetchSheet(id!),
         enabled: !!id,
         staleTime: 0,
         refetchOnWindowFocus: false,
@@ -120,9 +109,10 @@ export function useSheet(id: string | null) {
 }
 
 export function useSheetBySlug(slug: string | null) {
+    const { api, sheetsKeys } = useSheetApi()
     return useQuery({
         queryKey: sheetsKeys.bySlug(slug ?? ""),
-        queryFn: () => fetchSheetBySlug(slug!),
+        queryFn: () => api.fetchSheetBySlug(slug!),
         enabled: !!slug,
         staleTime: 0,
         refetchOnWindowFocus: false,
@@ -132,30 +122,31 @@ export function useSheetBySlug(slug: string | null) {
 // ─── Mutations ────────────────────────────────────────────────────────────────
 
 export function useCreateSheet() {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (name?: string) => createSheet(name),
+        mutationFn: (name?: string) => api.createSheet(name),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.lists() }),
     })
 }
 
 export function useCreateAssistedSheet() {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (data: CreateAssistedSheetBody) => createAssistedSheet(data),
+        mutationFn: (data: CreateAssistedSheetBody) => api.createAssistedSheet(data),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.lists() }),
     })
 }
 
 export function usePatchSheet(id: string, currentSlug?: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (data: PatchSheetBody) => patchSheet(id, data),
+        mutationFn: (data: PatchSheetBody) => api.patchSheet(id, data),
         onSuccess: (updated) => {
             const cachedDetail = qc.getQueryData<CharacterSheetFull | CharacterSheet>(sheetsKeys.detail(id))
-            const cachedByCurrentSlug = currentSlug
-                ? qc.getQueryData<CharacterSheetFull | CharacterSheet>(sheetsKeys.bySlug(currentSlug))
-                : undefined
+            const cachedByCurrentSlug = currentSlug ? qc.getQueryData<CharacterSheetFull | CharacterSheet>(sheetsKeys.bySlug(currentSlug)) : undefined
             const mergedSheet = mergeCachedSheet(cachedByCurrentSlug ?? cachedDetail, updated)
 
             qc.setQueryData(sheetsKeys.detail(id), mergeCachedSheet(cachedDetail ?? cachedByCurrentSlug, updated))
@@ -169,13 +160,13 @@ export function usePatchSheet(id: string, currentSlug?: string) {
 }
 
 export function useDeleteSheet() {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (id: string) => deleteSheet(id),
+        mutationFn: (id: string) => api.deleteSheet(id),
         onSuccess: async (_data, deletedSheetId) => {
-            qc.setQueriesData<InfiniteData<SheetsListResponse>>(
-                { queryKey: [...sheetsKeys.all, "infinite"] },
-                (current) => removeDeletedSheetFromInfiniteCache(current, deletedSheetId)
+            qc.setQueriesData<InfiniteData<SheetsListResponse>>({ queryKey: [...sheetsKeys.all, "infinite"] }, (current) =>
+                removeDeletedSheetFromInfiniteCache(current, deletedSheetId),
             )
             qc.removeQueries({ queryKey: sheetsKeys.detail(deletedSheetId) })
             await Promise.all([
@@ -190,13 +181,16 @@ export function useDeleteSheet() {
 // ─── Items ────────────────────────────────────────────────────────────────────
 
 export function useItems(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useQuery({
         queryKey: sheetsKeys.items(sheetId),
         queryFn: async () => {
-            const fetchedItems = await fetchItems(sheetId)
+            const fetchedItems = await api.fetchItems(sheetId)
             const currentItems = qc.getQueryData<CharacterItem[]>(sheetsKeys.items(sheetId)) ?? []
-            const clientKeyById = new Map(currentItems.map((item) => [item._id, item.clientKey]).filter((entry): entry is [string, string] => !!entry[1]))
+            const clientKeyById = new Map(
+                currentItems.map((item) => [item._id, item.clientKey]).filter((entry): entry is [string, string] => !!entry[1]),
+            )
             return fetchedItems.map((item) => ({
                 ...item,
                 clientKey: clientKeyById.get(item._id) ?? item.clientKey,
@@ -209,9 +203,10 @@ export function useItems(sheetId: string) {
 }
 
 export function useAddItem(sheetId: string, options?: OptimisticEntityOptions) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (data: CreateItemBody) => addItem(sheetId, data),
+        mutationFn: (data: CreateItemBody) => api.addItem(sheetId, data),
         onMutate: async (data) => {
             await qc.cancelQueries({ queryKey: sheetsKeys.items(sheetId) })
             const previousItems = qc.getQueryData<CharacterItem[]>(sheetsKeys.items(sheetId)) ?? []
@@ -243,7 +238,7 @@ export function useAddItem(sheetId: string, options?: OptimisticEntityOptions) {
         },
         onSuccess: (created, _data, context) => {
             qc.setQueryData<CharacterItem[]>(sheetsKeys.items(sheetId), (current = []) =>
-                current.map((item) => item._id === context?.optimisticId ? { ...created, clientKey: context.optimisticId } : item)
+                current.map((item) => (item._id === context?.optimisticId ? { ...created, clientKey: context.optimisticId } : item)),
             )
             if (context?.optimisticId) options?.onCreateSuccess?.({ optimisticId: context.optimisticId, createdId: created._id })
         },
@@ -252,15 +247,15 @@ export function useAddItem(sheetId: string, options?: OptimisticEntityOptions) {
 }
 
 export function usePatchItem(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: ({ itemId, data }: { itemId: string; data: PatchItemBody }) =>
-            patchItem(sheetId, itemId, data),
+        mutationFn: ({ itemId, data }: { itemId: string; data: PatchItemBody }) => api.patchItem(sheetId, itemId, data),
         onMutate: async ({ itemId, data }) => {
             await qc.cancelQueries({ queryKey: sheetsKeys.items(sheetId) })
             const previousItems = qc.getQueryData<CharacterItem[]>(sheetsKeys.items(sheetId)) ?? []
             qc.setQueryData<CharacterItem[]>(sheetsKeys.items(sheetId), (current = []) =>
-                current.map((item) => item._id === itemId ? { ...item, ...data } : item)
+                current.map((item) => (item._id === itemId ? { ...item, ...data } : item)),
             )
             return { previousItems }
         },
@@ -270,7 +265,7 @@ export function usePatchItem(sheetId: string) {
         onSuccess: (updated, variables) => {
             if (updated) {
                 qc.setQueryData<CharacterItem[]>(sheetsKeys.items(sheetId), (current = []) =>
-                    current.map((item) => item._id === variables.itemId ? { ...updated, _id: variables.itemId } : item)
+                    current.map((item) => (item._id === variables.itemId ? { ...updated, _id: variables.itemId } : item)),
                 )
             }
         },
@@ -279,9 +274,10 @@ export function usePatchItem(sheetId: string) {
 }
 
 export function useRemoveItem(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (itemId: string) => removeItem(sheetId, itemId),
+        mutationFn: (itemId: string) => api.removeItem(sheetId, itemId),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.items(sheetId) }),
     })
 }
@@ -289,13 +285,16 @@ export function useRemoveItem(sheetId: string) {
 // ─── Spells ───────────────────────────────────────────────────────────────────
 
 export function useSheetSpells(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useQuery({
         queryKey: sheetsKeys.spells(sheetId),
         queryFn: async () => {
-            const fetchedSpells = await fetchSpells(sheetId)
+            const fetchedSpells = await api.fetchSpells(sheetId)
             const currentSpells = qc.getQueryData<CharacterSpell[]>(sheetsKeys.spells(sheetId)) ?? []
-            const clientKeyById = new Map(currentSpells.map((spell) => [spell._id, spell.clientKey]).filter((entry): entry is [string, string] => !!entry[1]))
+            const clientKeyById = new Map(
+                currentSpells.map((spell) => [spell._id, spell.clientKey]).filter((entry): entry is [string, string] => !!entry[1]),
+            )
             return fetchedSpells.map((spell) => ({
                 ...spell,
                 clientKey: clientKeyById.get(spell._id) ?? spell.clientKey,
@@ -308,9 +307,10 @@ export function useSheetSpells(sheetId: string) {
 }
 
 export function useAddSpell(sheetId: string, options?: OptimisticEntityOptions) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (data: CreateSpellBody) => addSpell(sheetId, data),
+        mutationFn: (data: CreateSpellBody) => api.addSpell(sheetId, data),
         onMutate: async (data) => {
             await qc.cancelQueries({ queryKey: sheetsKeys.spells(sheetId) })
             const previousSpells = qc.getQueryData<CharacterSpell[]>(sheetsKeys.spells(sheetId)) ?? []
@@ -344,7 +344,7 @@ export function useAddSpell(sheetId: string, options?: OptimisticEntityOptions) 
         },
         onSuccess: (created, _data, context) => {
             qc.setQueryData<CharacterSpell[]>(sheetsKeys.spells(sheetId), (current = []) =>
-                current.map((spell) => spell._id === context?.optimisticId ? { ...created, clientKey: context.optimisticId } : spell)
+                current.map((spell) => (spell._id === context?.optimisticId ? { ...created, clientKey: context.optimisticId } : spell)),
             )
             if (context?.optimisticId) options?.onCreateSuccess?.({ optimisticId: context.optimisticId, createdId: created._id })
         },
@@ -353,15 +353,15 @@ export function useAddSpell(sheetId: string, options?: OptimisticEntityOptions) 
 }
 
 export function usePatchSpell(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: ({ spellId, data }: { spellId: string; data: PatchSpellBody }) =>
-            patchSpell(sheetId, spellId, data),
+        mutationFn: ({ spellId, data }: { spellId: string; data: PatchSpellBody }) => api.patchSpell(sheetId, spellId, data),
         onMutate: async ({ spellId, data }) => {
             await qc.cancelQueries({ queryKey: sheetsKeys.spells(sheetId) })
             const previousSpells = qc.getQueryData<CharacterSpell[]>(sheetsKeys.spells(sheetId)) ?? []
             qc.setQueryData<CharacterSpell[]>(sheetsKeys.spells(sheetId), (current = []) =>
-                current.map((spell) => spell._id === spellId ? { ...spell, ...data } : spell)
+                current.map((spell) => (spell._id === spellId ? { ...spell, ...data } : spell)),
             )
             return { previousSpells }
         },
@@ -371,7 +371,7 @@ export function usePatchSpell(sheetId: string) {
         onSuccess: (updated, variables) => {
             if (updated) {
                 qc.setQueryData<CharacterSpell[]>(sheetsKeys.spells(sheetId), (current = []) =>
-                    current.map((spell) => spell._id === variables.spellId ? { ...updated, _id: variables.spellId } : spell)
+                    current.map((spell) => (spell._id === variables.spellId ? { ...updated, _id: variables.spellId } : spell)),
                 )
             }
         },
@@ -380,9 +380,10 @@ export function usePatchSpell(sheetId: string) {
 }
 
 export function useRemoveSpell(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (spellId: string) => removeSpell(sheetId, spellId),
+        mutationFn: (spellId: string) => api.removeSpell(sheetId, spellId),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.spells(sheetId) }),
     })
 }
@@ -390,9 +391,10 @@ export function useRemoveSpell(sheetId: string) {
 // ─── Traits ───────────────────────────────────────────────────────────────────
 
 export function useTraits(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     return useQuery({
         queryKey: sheetsKeys.traits(sheetId),
-        queryFn: () => fetchTraits(sheetId),
+        queryFn: () => api.fetchTraits(sheetId),
         enabled: !!sheetId,
         staleTime: 0,
         refetchOnWindowFocus: false,
@@ -400,17 +402,19 @@ export function useTraits(sheetId: string) {
 }
 
 export function useAddTrait(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (data: CreateTraitBody) => addTrait(sheetId, data),
+        mutationFn: (data: CreateTraitBody) => api.addTrait(sheetId, data),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.traits(sheetId) }),
     })
 }
 
 export function useRemoveTrait(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (traitId: string) => removeTrait(sheetId, traitId),
+        mutationFn: (traitId: string) => api.removeTrait(sheetId, traitId),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.traits(sheetId) }),
     })
 }
@@ -418,9 +422,10 @@ export function useRemoveTrait(sheetId: string) {
 // ─── Feats ────────────────────────────────────────────────────────────────────
 
 export function useSheetFeats(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     return useQuery({
         queryKey: sheetsKeys.feats(sheetId),
-        queryFn: () => fetchFeats(sheetId),
+        queryFn: () => api.fetchFeats(sheetId),
         enabled: !!sheetId,
         staleTime: 0,
         refetchOnWindowFocus: false,
@@ -428,17 +433,19 @@ export function useSheetFeats(sheetId: string) {
 }
 
 export function useAddFeat(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (data: CreateFeatBody) => addFeat(sheetId, data),
+        mutationFn: (data: CreateFeatBody) => api.addFeat(sheetId, data),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.feats(sheetId) }),
     })
 }
 
 export function useRemoveFeat(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (featId: string) => removeFeat(sheetId, featId),
+        mutationFn: (featId: string) => api.removeFeat(sheetId, featId),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.feats(sheetId) }),
     })
 }
@@ -446,13 +453,16 @@ export function useRemoveFeat(sheetId: string) {
 // ─── Attacks ──────────────────────────────────────────────────────────────────
 
 export function useAttacks(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useQuery({
         queryKey: sheetsKeys.attacks(sheetId),
         queryFn: async () => {
-            const fetchedAttacks = await fetchAttacks(sheetId)
+            const fetchedAttacks = await api.fetchAttacks(sheetId)
             const currentAttacks = qc.getQueryData<CharacterAttack[]>(sheetsKeys.attacks(sheetId)) ?? []
-            const clientKeyById = new Map(currentAttacks.map((attack) => [attack._id, attack.clientKey]).filter((entry): entry is [string, string] => !!entry[1]))
+            const clientKeyById = new Map(
+                currentAttacks.map((attack) => [attack._id, attack.clientKey]).filter((entry): entry is [string, string] => !!entry[1]),
+            )
             return fetchedAttacks.map((attack) => ({
                 ...attack,
                 clientKey: clientKeyById.get(attack._id) ?? attack.clientKey,
@@ -465,9 +475,10 @@ export function useAttacks(sheetId: string) {
 }
 
 export function useAddAttack(sheetId: string, options?: OptimisticEntityOptions) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (data: CreateAttackBody) => addAttack(sheetId, data),
+        mutationFn: (data: CreateAttackBody) => api.addAttack(sheetId, data),
         onMutate: async (data) => {
             await qc.cancelQueries({ queryKey: sheetsKeys.attacks(sheetId) })
             const previousAttacks = qc.getQueryData<CharacterAttack[]>(sheetsKeys.attacks(sheetId)) ?? []
@@ -492,7 +503,7 @@ export function useAddAttack(sheetId: string, options?: OptimisticEntityOptions)
         },
         onSuccess: (created, _data, context) => {
             qc.setQueryData<CharacterAttack[]>(sheetsKeys.attacks(sheetId), (current = []) =>
-                current.map((attack) => attack._id === context?.optimisticId ? { ...created, clientKey: context.optimisticId } : attack)
+                current.map((attack) => (attack._id === context?.optimisticId ? { ...created, clientKey: context.optimisticId } : attack)),
             )
             if (context?.optimisticId) options?.onCreateSuccess?.({ optimisticId: context.optimisticId, createdId: created._id })
         },
@@ -501,35 +512,31 @@ export function useAddAttack(sheetId: string, options?: OptimisticEntityOptions)
 }
 
 export function usePatchAttack(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: ({ attackId, data }: { attackId: string; data: PatchAttackBody }) =>
-            patchAttack(sheetId, attackId, data),
+        mutationFn: ({ attackId, data }: { attackId: string; data: PatchAttackBody }) => api.patchAttack(sheetId, attackId, data),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.attacks(sheetId) }),
     })
 }
 
 export function useRemoveAttack(sheetId: string) {
+    const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (attackId: string) => removeAttack(sheetId, attackId),
+        mutationFn: (attackId: string) => api.removeAttack(sheetId, attackId),
         onSuccess: () => qc.invalidateQueries({ queryKey: sheetsKeys.attacks(sheetId) }),
     })
 }
 
 // ─── Subida de nível (DND-56) ─────────────────────────────────────────────────
 
-export const levelUpKeys = {
-    options: (sheetId: string, subclassId: string | null) => [...sheetsKeys.all, "level-up", sheetId, "options", subclassId ?? ""] as const,
-    status: (sheetId: string) => [...sheetsKeys.all, "level-up", sheetId, "status"] as const,
-    all: (sheetId: string) => [...sheetsKeys.all, "level-up", sheetId] as const,
-}
-
 /** Opções do próximo nível (e a subida pendente da campanha, quando a ficha é de uma). */
 export function useSheetLevelUp(sheetId: string | null, subclassId: string | null = null, enabled = true) {
+    const { api, levelUpKeys } = useSheetApi()
     return useQuery({
         queryKey: levelUpKeys.options(sheetId ?? "", subclassId),
-        queryFn: () => fetchSheetLevelUp(sheetId!, subclassId),
+        queryFn: () => api.fetchSheetLevelUp(sheetId!, subclassId),
         enabled: Boolean(sheetId) && enabled,
         staleTime: 0,
         refetchOnWindowFocus: true,
@@ -538,9 +545,10 @@ export function useSheetLevelUp(sheetId: string | null, subclassId: string | nul
 
 /** Só a situação da subida (ficha de campanha, degrau pendente, modo): leve, para o botão, o aviso e o campo XP. */
 export function useSheetLevelUpStatus(sheetId: string | null, enabled = true) {
+    const { api, levelUpKeys } = useSheetApi()
     return useQuery({
         queryKey: levelUpKeys.status(sheetId ?? ""),
-        queryFn: () => fetchSheetLevelUp(sheetId!, null, true),
+        queryFn: () => api.fetchSheetLevelUp(sheetId!, null, true),
         enabled: Boolean(sheetId) && enabled,
         staleTime: 0,
         refetchOnWindowFocus: true,
@@ -549,9 +557,10 @@ export function useSheetLevelUpStatus(sheetId: string | null, enabled = true) {
 }
 
 export function useApplySheetLevelUp(sheetId: string) {
+    const { api, sheetsKeys, levelUpKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
-        mutationFn: (choices: import("../level-up/level-up-types").LevelUpChoices) => postSheetLevelUp(sheetId, choices),
+        mutationFn: (choices: import("../level-up/level-up-types").LevelUpChoices) => api.postSheetLevelUp(sheetId, choices),
         onSuccess: () => {
             void qc.invalidateQueries({ queryKey: levelUpKeys.all(sheetId) })
             void qc.invalidateQueries({ queryKey: sheetsKeys.details() })

@@ -15,6 +15,7 @@ import { GlassSelector } from "@/components/ui/glass-selector"
 import { GlassPopover, GlassPopoverContent, GlassPopoverTrigger } from "@/components/ui/glass-popover"
 import { GlassImage } from "@/components/ui/glass-image"
 import { GlassImageUploader } from "@/components/ui/glass-image-uploader"
+import { useSheetConfig } from "../api/character-sheet-client-config"
 import { colors, diceColors, type DiceType, type EntityType } from "@/lib/config/colors"
 import { useClass } from "@/features/classes/api/classes-queries"
 import { ClassProgressionTable } from "@/features/classes/components/class-progression-table"
@@ -105,6 +106,7 @@ export function buildCharacterPortraitAIPayload(sheet: CharacterSheet, items: Ch
 
 export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = false, isOwlbear = false }: UseSheetHeaderSectionsProps) {
   const { watch, setFieldLocally, patchField } = form
+  const {portrait} = useSheetConfig()
   const hitDiceValue = (watch("hitDiceTotal") || "d8") as DiceType
   const level = watch("level") ?? sheet.level ?? 1
   const hpCurrent = watch("hpCurrent") ?? 0
@@ -247,8 +249,10 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
               <div className="flex h-full min-h-0 flex-col gap-1.5">
                 <GlassImageUploader
                   value={photo ?? ""}
-                  onChange={(url) => patchField("photo", url)}
-                  onRemove={() => patchField("photo", null)}
+                  enableAI={!portrait}
+                  upload={portrait}
+                  onChange={(url) => portrait ? setFieldLocally("photo",url) : patchField("photo", url)}
+                  onRemove={() => portrait ? void portrait(null).then(()=>setFieldLocally('photo',null)).catch(()=>undefined) : patchField("photo", null)}
                   aspectRatio="portrait"
                   disabled={isReadOnly}
                   className="min-h-0 flex-1 [&>div]:h-full"

@@ -110,3 +110,22 @@ export const updateMonsterSchema = createMonsterSchema.partial().omit({ name: tr
 
 export type CreateMonsterSchema = Omit<z.infer<typeof createMonsterSchema>, "armorClass"> & { armorClass: string | number }
 export type UpdateMonsterSchema = Omit<z.infer<typeof updateMonsterSchema>, "armorClass"> & { armorClass?: string | number }
+
+/** Um bloco importado pode conter valores do catálogo que o formulário não aceita como entrada nova. */
+export function instanceChangesSchema(previous: object) {
+    return z.record(z.string(), z.unknown()).transform((input, ctx) => {
+        const changes: Record<string, unknown> = {}
+        for (const [key, value] of Object.entries(input)) {
+            if (!Object.hasOwn(createMonsterSchema.shape, key)) continue
+            const before = (previous as Record<string, unknown>)[key]
+            if (JSON.stringify(before) === JSON.stringify(value)) continue
+            const field = createMonsterSchema.shape[key as keyof typeof createMonsterSchema.shape]
+            const result = field.safeParse(value === null ? undefined : value)
+            if (result.success) changes[key] = result.data ?? null
+            else for (const issue of result.error.issues) {
+                ctx.addIssue({ code: "custom", path: [key, ...issue.path], message: issue.message })
+            }
+        }
+        return changes
+    })
+}

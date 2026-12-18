@@ -9,6 +9,7 @@ import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import { campaignsPresenceChannel, campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { EventEmitter } from "node:events"
+import { TooltipProvider } from "@/core/ui/tooltip"
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }))
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
@@ -153,7 +154,7 @@ it.each([false, true])("convite humano com participação prévia %s", async (al
 it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", async () => {
     available = true
     api.get.mockImplementation(async (path: string) => ok(path.endsWith("/presence") ? { version: 1, online: ["u1", "u1"] } : { ...campaign, me: player }))
-    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    renderWithQueryClient(<CampaignPage campaignId="C1" />)
     const ch = campaignsPresenceChannel("c1", 1, player.userId),
         user = campaignsUserChannel("u1")
     await waitFor(() => expect(channels.has(ch)).toBe(true))
@@ -182,6 +183,87 @@ it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", a
     expect(router.replace).toHaveBeenCalledWith("/campanhas")
     expect(screen.queryByText("Serra")).toBeNull()
     expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
+})
+
+it("remove Voo e Deslocamento do NPC e preserva Nado ao reabrir a ficha", async () => {
+    let source: Record<string, string> = { _id: "pet", name: "Grifo", speed: "9m", flySpeed: "18m", swimSpeed: "6m" }
+    const npc = { id: "pet", instanceNumber: 1, revision: 1, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit: true, move: true } }
+    api.get.mockImplementation(async (path: string) => ok(path.endsWith("/npcs") ? [{ ...npc, source }] : path.endsWith("/characters") ? [] : campaign))
+    const save = vi.fn(async (_url: string, init: RequestInit) => {
+        const { statBlock } = JSON.parse(String(init.body))
+        source = { ...source }
+        for (const key of Object.keys(statBlock)) if (statBlock[key] === null) delete source[key]
+        return Response.json({ data: { ...npc, source } })
+    })
+    vi.stubGlobal("fetch", save)
+    try {
+        renderWithQueryClient(<TooltipProvider><CampaignPage campaignId="c1" /></TooltipProvider>)
+        fireEvent.click(await screen.findByText("NPCs"))
+        fireEvent.click(await screen.findByText("Editar NPC"))
+        await screen.findByDisplayValue("18m")
+        click("Remover Voo")
+        click("Remover Deslocamento")
+        fireEvent.click(screen.getByText("Salvar Alterações"))
+        await waitFor(() => expect(screen.queryByText("Salvar Alterações")).toBeNull())
+        expect(JSON.parse(String(save.mock.calls[0][1].body))).toEqual({ statBlock: { flySpeed: null, speed: null } })
+        fireEvent.click(screen.getByText("Editar NPC"))
+        await screen.findByDisplayValue("6m")
+        expect(screen.getByLabelText("Adicionar Voo")).toBeTruthy()
+        expect(screen.getByLabelText("Adicionar Deslocamento")).toBeTruthy()
+    } finally {
+        vi.unstubAllGlobals()
+    }
+})
+
+it("renomeia o Mímico no formulário da campanha sem revalidar a descrição e o dano herdados", async () => {
+    const source = {
+        _id: "pet", name: "Mímico", description: "Baú", actions: [{ _id: "a", label: "Salto", description: "Dano", hitRoll: "(2d6 + 3)" }],
+    }
+    const npc = { id: "pet", instanceNumber: 1, revision: 1, source, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit: true, move: true } }
+    api.get.mockImplementation(async (path: string) => ok(path.endsWith("/npcs") ? [npc] : path.endsWith("/characters") ? [] : campaign))
+    const save = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ data: npc }))
+    vi.stubGlobal("fetch", save)
+    try {
+        renderWithQueryClient(<TooltipProvider><CampaignPage campaignId="c1" /></TooltipProvider>)
+        fireEvent.click(await screen.findByText("NPCs"))
+        fireEvent.click(await screen.findByText("Editar NPC"))
+        fireEvent.change(await screen.findByDisplayValue("Mímico"), { target: { value: "Arca" } })
+        fireEvent.click(screen.getByText("Salvar Alterações"))
+        await waitFor(() => expect(save).toHaveBeenCalledWith("/api/campaigns/c1/npcs/pet", expect.objectContaining({ method: "PATCH" })))
+        expect(JSON.parse(String(save.mock.calls[0][1].body))).toEqual({ statBlock: { name: "Arca" } })
+    } finally {
+        vi.unstubAllGlobals()
+    }
+})
+
+it.each([false, true])("retira o NPC delegado pelo canal privado sem remover o participante do lobby (editor aberto: %s)", async (edit) => {
+    available = true
+    let delegated = true
+    const npc = { id: "pet", instanceNumber: 1, revision: 2, source: { _id: "pet", name: "Lobo" }, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit, move: true } }
+    api.get.mockImplementation(async (path: string) => {
+        if (path.endsWith("/npcs")) return ok(delegated ? [npc] : [])
+        if (path.endsWith("/characters")) return ok([])
+        return ok({ ...campaign, me: { ...player, userId: "u1" } })
+    })
+    renderWithQueryClient(<TooltipProvider><CampaignPage campaignId="c1" /></TooltipProvider>)
+    fireEvent.click(await screen.findByText("NPCs"))
+    expect(await screen.findByText("Lobo")).toBeInTheDocument()
+    if (edit) {
+        fireEvent.click(screen.getByText("Editar NPC"))
+        const field = await screen.findByDisplayValue("Lobo")
+        fireEvent.change(field, { target: { value: "Rascunho delegado" } })
+        expect(screen.getByDisplayValue("Rascunho delegado")).toBeInTheDocument()
+    } else expect(screen.queryByText("Editar NPC")).toBeNull()
+    api.get.mockClear()
+    delegated = false
+    act(() => { channels.get(campaignsUserChannel("u1"))!.emit(CAMPAIGN_EVENTS.control, { campaignId: "c1" }) })
+    await waitFor(() => expect(screen.queryByText("Lobo")).toBeNull())
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/campaigns/c1/npcs", expect.anything()))
+    expect(screen.queryByDisplayValue("Rascunho delegado")).toBeNull()
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByText("Editar NPC")).toBeNull()
+    expect(screen.getByText("Ilha")).toBeInTheDocument()
+    expect(router.replace).not.toHaveBeenCalled()
 })
 
 it("revalida a permissão na reconexão e oculta o lobby mesmo sem aviso de remoção", async () => {

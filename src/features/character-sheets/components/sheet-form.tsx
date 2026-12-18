@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { useSheetConfig } from "../api/character-sheet-client-config"
 import { useRouter } from "next/navigation"
 import { motion } from "framer-motion"
 import { useAuth } from "@/core/hooks/useAuth"
@@ -75,7 +76,8 @@ export function SheetForm({
     const attacksSections = useSheetAttacksAndTraitsSections({ sheet, form, isReadOnly })
 
     useSheetMentionSync({ sheet, form, isReadOnly })
-    useCharacterSheetRealtime({ sheetId: sheet._id, currentSlug: sheet.slug, navigateOnSlugChange })
+    const config = useSheetConfig()
+    useCharacterSheetRealtime({ sheetId: config.transport ? "" : sheet._id, currentSlug: sheet.slug, navigateOnSlugChange })
 
     const shouldRenderDesktop = layoutMode === "desktop" ? true : hasHydrated ? isDesktop : true
     const forceDesktopLayout = layoutMode === "desktop"

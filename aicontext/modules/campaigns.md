@@ -1,4 +1,31 @@
-# Campanhas com mestre humano (DND-84)
+# Campanhas com mestre humano (DND-84, DND-85)
+
+## Preparação no lobby
+
+Com texto alterado no `SheetInput`, Escape conclui a edição pelo blur e mantém a ficha aberta para salvar. Rascunhos não salvos exigem confirmação de descarte.
+
+Na vinculação, projete os campos do bloco persistido sem revalidá-los pelo formulário de criação. Na edição da instância, `instanceChangesSchema` valida somente os campos alterados no formulário e na API. O PATCH mescla esses campos com o bloco salvo, sem substituir valores herdados nem aceitar troca do retrato pelo bloco.
+
+Ao remover um deslocamento da instância, o formulário envia `null` para esse campo no PATCH. Campos omitidos permanecem intactos. Ao reabrir, o deslocamento terrestre removido não recebe o padrão de 9 m da criação.
+
+Cada instância copia o retrato externo HTTP(S) por domínio com IPv4 público fixado na conexão, sem proxy ou redirecionamento, com validação do tipo e limite de 5 MB. A transação final revalida a origem. Se a cópia remota falhar (`PORTRAIT_UNAVAILABLE`), o mestre pode voltar ou confirmar **Vincular sem retrato** (`skipPortrait: true`), mantendo `operation`, PV e `rollId`. A imagem pode ser anexada depois em Editar NPC.
+
+No navegador, gere `operation` com `randomId()` de `@/lib/random-id`: a prévia HTTP por IP não disponibiliza `crypto.randomUUID()`. Prepare o rascunho antes de fechar o seletor. Reutilize o UUID nas rolagens, na confirmação e nos reenvios do mesmo rascunho; gere outro para cada novo exemplar.
+
+Durante uma pausa, ajustes já iniciados aguardam na fila da ficha. Na retomada, a fila processa o `X-Revision` da escrita em voo antes de comparar a revisão do card e enviar o próximo ajuste com `If-Match`. Em conflito, fechar exige confirmar o descarte. A perda do vínculo cancela a fila. Nas rolagens sobrepostas, só a animação da última tentativa (`roll.rollId`) pode confirmar a prévia correspondente (`rollId`).
+
+Use sempre `String(campaign._id)` da campanha resolvida nos agregados, na revogação e nos eventos. Falhas transitórias de atualização pausam a gravação sem desmontar editores; 401/403/404 descartam os dados. A ficha aguarda também os controles numéricos com emissão pendente antes de fechar.
+
+O seletor de PV envia `method: "roll", preview: true` no POST de NPCs. Só a rolagem fica em `campaign_hp_previews` (TTL de 30 minutos). Ao fim da animação, a confirmação usa a mesma operação e `rollId`; fechar ou escolher outro método não aplica essa rolagem. Alterações de PV máximos são locais até **Salvar máximo**.
+
+`CampaignPreparation` reúne Personagens e NPCs. O mestre vê e edita todas as fichas da campanha. Cada jogador vê seus próprios personagens e NPCs com leitura concedida. A permissão global continua sendo `campaigns.play`; nem `*` substitui o vínculo ativo. A campanha arquivada fica somente para leitura.
+
+- `campaign_characters`: agregado com ficha e itens, magias, traços, talentos e ataques embutidos. A criação assistida não escreve em Minhas Fichas. Importar exige propriedade da origem; a primeira vinculação copia a ficha e as cinco coleções na transação, com novos IDs. Desvincular inativa a cópia; selecionar a mesma origem reabre a evolução da campanha. O índice parcial inclui campanha, membro e origem. O acesso geral por slug ou ID não consulta esse agregado.
+- `campaign_npcs`: uma instância por operação, com bloco copiado do catálogo ativo, NPC pessoal ativo ou formulário local. `npcAccess` distingue leitura, edição (requer leitura) e movimento independente. Só o mestre pode delegar a um jogador `joined` da mesma campanha. `removeMember` apaga controles na mesma transação; reentrada não os recupera. `masterNotes` é separado e sai apenas no DTO do mestre.
+- Rotas `GET/POST /api/campaigns/[id]/{characters,npcs}` e `GET/PATCH/DELETE .../[recurso]`. Nos personagens, subrotas de coleções e `level-up`; nos NPCs, `PATCH hp` (delta e valores de máximo/temporários) e `PUT control`. `GET/POST/DELETE portrait` nos dois tipos. Retratos locais são copiados para `campaigns/`; o GET exige acesso à instância. Upload é validado antes da escrita e arquivos descartados são limpos. Nunca excluir o arquivo de origem.
+- Enviar UUID `operation` na criação e `If-Match` com a revisão na edição, exceto ajustes atômicos de PV. O servidor retorna `X-Revision`; conflito gera 409. A transação escreve também na campanha para serializar com remoção e arquivamento. Auditoria e publicação só depois do commit. O cliente serializa o autosave e preserva o rascunho em conflito.
+- Eventos `campaigns.characters.changed`, `campaigns.npcs.changed` e `campaigns.control.changed` enviam só `{campaignId}` aos canais individuais, incluindo o antigo controlador na troca. O cliente invalida os dados e limpa a consulta de NPCs do jogador na troca de controle. Reconexão e polling recompõem o estado. Nada de snapshots das fichas no Pusher.
+- Testes: `tests/{backend,frontend}/campaigns/preparation.test.{ts,tsx}`. O backend usa replica set isolado. As capacidades de movimento serão consumidas pela T05; não há canvas ou iniciativa nesta etapa.
 
 `/campanhas` lista os vínculos ativos por atualização, com filtros Ativas e Arquivadas. Criar abre `/campanhas/[id]` diretamente. `/campanhas/convite/[token]` preserva o destino no login. Estas páginas não resolvem links antigos do Maddox. O Maddox usa exclusivamente `/campanhas-maddox` para navegação.
 

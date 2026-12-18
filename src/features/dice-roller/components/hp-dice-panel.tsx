@@ -5,6 +5,7 @@ import { DiceRollerPanel } from "./dice-roller-panel"
 import type { DiceModifierPart, DiceRollResponse, DiceTerm } from "../types"
 
 export interface HpDicePanelProps {
+    rollRequest?: React.ComponentProps<typeof DiceRollerPanel>["rollRequest"]
     label: string
     terms: DiceTerm[]
     modifier?: number
@@ -20,7 +21,7 @@ export interface HpDicePanelProps {
 }
 
 export function HpDicePanel({
-    label,
+    label, rollRequest,
     terms,
     modifier = 0,
     modifierParts,
@@ -42,7 +43,7 @@ export function HpDicePanel({
 
     return (
         <DiceRollerPanel
-            preset={preset}
+            preset={preset} rollRequest={rollRequest}
             hideConfigurationControls
             onRollResolved={(result) => onRollResolved(result.total, result)}
         />

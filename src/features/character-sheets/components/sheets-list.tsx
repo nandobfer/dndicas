@@ -8,6 +8,7 @@ import { DeleteSheetDialog } from "@/features/character-sheets/components/delete
 import type { CharacterSheet } from "@/features/character-sheets/types/character-sheet.types"
 
 interface SheetsListProps {
+    actionLabel?: string
     sheets: CharacterSheet[]
     isLoading: boolean
     hasNextPage: boolean
@@ -30,6 +31,7 @@ const cardVariants = {
 }
 
 export function SheetsList({
+    actionLabel,
     sheets,
     isLoading,
     hasNextPage,
@@ -92,6 +94,7 @@ export function SheetsList({
                     {sheets.map((sheet) => (
                         <motion.div key={sheet._id} variants={cardVariants} layout>
                             <GlassSheetCard
+                                actionLabel={actionLabel}
                                 sheet={sheet}
                                 onOpen={onSheetOpen}
                                 onRequestDelete={effectiveOnRequestDelete}

@@ -4,7 +4,6 @@ import * as React from "react"
 import { AlertTriangle, CheckCircle2, Fingerprint, Loader2, ScrollText, Swords } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/core/utils"
-import { Tabs, TabsList, TabsTrigger } from "@/core/ui/tabs"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { CompactRichInput } from "@/features/character-sheets/components/compact-rich-input"
@@ -58,6 +57,7 @@ type AttributeMethod = "point-buy" | "standard-array" | "dice-rolling"
 interface AssistedSheetCreationModalProps {
     open: boolean
     onOpenChange: (open: boolean) => void
+    save?: (data: import("../types/character-sheet.types").CreateAssistedSheetBody) => Promise<CharacterSheet>
     onCreated?: (sheet: CharacterSheet) => void
 }
 
@@ -118,7 +118,7 @@ function getAttributeColor(attr: AttributeType) {
     return attributeColors[ATTRIBUTE_COLOR_KEY[attr]]
 }
 
-export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: AssistedSheetCreationModalProps) {
+export function AssistedSheetCreationModal({ open, onOpenChange, onCreated, save }: AssistedSheetCreationModalProps) {
     const [activeTab, setActiveTab] = React.useState<AssistantTab>("info")
     const [sheet, setSheet] = React.useState(() => createTemporaryAssistedSheet())
     const [selectedRace, setSelectedRace] = React.useState<Race | null>(null)
@@ -145,6 +145,7 @@ export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: As
     const [diceAssignments, setDiceAssignments] = React.useState<Partial<Record<AttributeType, number>>>({})
     const [diceError, setDiceError] = React.useState<string | null>(null)
     const createAssistedSheet = useCreateAssistedSheet()
+    const [saving,setSaving] = React.useState(false)
 
     const { data: racesInfiniteData, isLoading: isLoadingRaces, hasNextPage: racesHasNext, isFetchingNextPage: racesFetching, fetchNextPage: racesFetchNext } =
         useInfiniteRaces({ search: raceFilters.search, status: "active", sources: raceFilters.sources }, { enabled: open })
@@ -426,7 +427,8 @@ export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: As
     }
 
     const handleSave = async () => {
-        if (!canSave) return
+        if (!canSave || saving) return
+        setSaving(true)
         try {
             const sheetWithBonuses = {
                 ...sheet,
@@ -434,7 +436,7 @@ export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: As
                     ASSISTED_ATTRIBUTE_KEYS.map((attr) => [attr, sheet[attr] + (backgroundAttrBonuses[attr] ?? 0)])
                 ),
             }
-            const created = await createAssistedSheet.mutateAsync({
+            const created = await (save ?? createAssistedSheet.mutateAsync)({
                 sheet: buildAssistedSheetPayload(sheetWithBonuses) as PatchSheetBody & { name: string },
             })
             toast.success("Ficha criada.")
@@ -442,7 +444,7 @@ export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: As
             onCreated?.(created)
         } catch {
             toast.error("Não foi possível criar a ficha.")
-        }
+        } finally { setSaving(false) }
     }
 
     const renderAttributeBlocks = () => (
@@ -497,15 +499,9 @@ export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: As
                     <GlassModalDescription>Monte a ficha em qualquer ordem. Nada será salvo até o final.</GlassModalDescription>
                 </GlassModalHeader>
 
-                <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as AssistantTab)} className="mt-5">
-                    <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 bg-white/5">
-                        {(Object.keys(TAB_LABELS) as AssistantTab[]).map((tab) => (
-                            <TabsTrigger key={tab} value={tab} className="gap-1.5">
-                                {buildTabIcon(completion[tab])}
-                                {TAB_LABELS[tab]}
-                            </TabsTrigger>
-                        ))}
-                    </TabsList>
+                <div className="mt-5">
+                    <GlassSelector<AssistantTab> value={activeTab} onChange={value=>{if(!Array.isArray(value))setActiveTab(value)}} layout="grid" cols={2} smCols={5} fullWidth
+                        options={(Object.keys(TAB_LABELS) as AssistantTab[]).map(tab=>({value:tab,label:<span className="flex items-center gap-1.5">{buildTabIcon(completion[tab])}{TAB_LABELS[tab]}</span>}))}/>
 
                     <div className="mt-4 min-h-[560px] space-y-4">
                         {/* ── Info ── */}
@@ -802,7 +798,7 @@ export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: As
                             )}
                         </section>
                     </div>
-                </Tabs>
+                </div>
 
                 <GlassModalFooter className="mt-5">
                     <button
@@ -815,13 +811,13 @@ export function AssistedSheetCreationModal({ open, onOpenChange, onCreated }: As
                     <button
                         type="button"
                         onClick={handleSave}
-                        disabled={!canSave || createAssistedSheet.isPending}
+                        disabled={!canSave || saving}
                         className={cn(
                             "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors",
                             "bg-violet-600 hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
                         )}
                     >
-                        {createAssistedSheet.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+                        {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                         Salvar
                     </button>
                 </GlassModalFooter>
