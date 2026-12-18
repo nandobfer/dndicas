@@ -2,6 +2,8 @@
 
 ## Preparação no lobby
 
+No navegador, gere `operation` com `randomId()` de `@/lib/random-id`: a prévia HTTP por IP não disponibiliza `crypto.randomUUID()`. Prepare o rascunho antes de fechar o seletor. Reutilize o UUID nas rolagens, na confirmação e nos reenvios do mesmo rascunho; gere outro para cada novo exemplar.
+
 Durante uma pausa, ajustes já iniciados aguardam na fila da ficha. Na retomada, a fila processa o `X-Revision` da escrita em voo antes de comparar a revisão do card e enviar o próximo ajuste com `If-Match`. Em conflito, fechar exige confirmar o descarte. A perda do vínculo cancela a fila. Nas rolagens sobrepostas, só a animação da última tentativa (`roll.rollId`) pode confirmar a prévia correspondente (`rollId`).
 
 Use sempre `String(campaign._id)` da campanha resolvida nos agregados, na revogação e nos eventos. Falhas transitórias de atualização pausam a gravação sem desmontar editores; 401/403/404 descartam os dados. A ficha aguarda também os controles numéricos com emissão pendente antes de fechar.

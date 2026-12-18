@@ -1,5 +1,6 @@
 "use client"
 import { useState } from "react"
+import { randomId } from "@/lib/random-id"
 import { GlassButton } from "@/components/ui/glass-button"
 import { GlassModal, GlassModalContent, GlassModalTitle, GlassModalDescription } from "@/components/ui/glass-modal"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
@@ -59,7 +60,7 @@ export function CampaignCharacters({ campaign, paused }: { campaign: Campaign; p
         setOpen(s._id)
     }
     function begin(mode: "create" | "pick") {
-        setOperation(crypto.randomUUID())
+        setOperation(randomId())
         setModal(mode)
     }
     const editable = campaign.status === "active",

@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { z } from "zod"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { CampaignPreparation } from "@/features/campaigns/components/preparation/CampaignPreparation"
 import type { Campaign } from "@/features/campaigns/types"
@@ -8,6 +9,13 @@ import { SheetInput } from "@/features/character-sheets/components/sheet-input"
 import { usePatchSheet } from "@/features/character-sheets/api/character-sheets-queries"
 
 const get = vi.hoisted(() => vi.fn())
+vi.mock("@/features/monsters/api/npcs-queries", () => ({
+    useInfiniteNpcs: () => ({ data: { pages: [{ items: [{ _id: "pet", name: "Alfa", hitPointsFormula: "2d8" }] }] } }),
+}))
+vi.mock("@/features/monsters/api/monsters-queries", () => ({
+    useInfiniteMonsters: () => ({ data: { pages: [{ items: [{ _id: "gob", name: "Goblin", hitPointsFormula: "2d8" }] }] } }),
+}))
+vi.mock("@/features/dice-roller/components/hp-dice-panel", () => ({ HpDicePanel: () => null }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get } }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams(), usePathname: () => "/campanhas" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ can: () => false }) }))
@@ -86,7 +94,9 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-it("conclui o assistente no lobby, grava apenas na campanha e abre a ficha vinculada", async () => {
+it.each(["HTTP", "HTTPS"])("conclui o assistente em %s, grava apenas na campanha e abre a ficha vinculada", async (protocol) => {
+    if (protocol === "HTTP") vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
+    else expect(typeof crypto.randomUUID).toBe("function")
     get.mockResolvedValueOnce(ok([]))
     mount()
     await screen.findByText("Nenhum personagem vinculado.")
@@ -101,11 +111,54 @@ it("conclui o assistente no lobby, grava apenas na campanha e abre a ficha vincu
     expect(await screen.findByText("Ficha aberta: Lira")).toBeInTheDocument()
     const posts = request.mock.calls.filter(([, init]) => init?.method === "POST")
     expect(posts.map(([url]) => url)).toEqual(["/api/campaigns/a/characters"])
-    expect(JSON.parse(String(posts[0][1]?.body))).toMatchObject({
-        operation: expect.any(String),
+    const body = JSON.parse(String(posts[0][1]?.body))
+    expect(z.string().uuid().safeParse(body.operation).success).toBe(true)
+    expect(body).toMatchObject({
         sheet: { name: "Lira", raceRef: "r", originRef: "b", classRef: "c", strength: 9 },
     })
     expect(request).toHaveBeenCalledWith("/api/campaigns/a/characters/x", expect.anything())
+})
+
+it.each([
+    ["Meus NPCs", "Alfa", "userNpc", "pet"],
+    ["Catálogo de Monstros", "Goblin", "monster", "gob"],
+])("em HTTP passa de %s aos PV e vincula dois exemplares independentes", async (menu, name, sourceKind, sourceId) => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
+    get.mockResolvedValue(ok([]))
+    mount()
+    fireEvent.click(screen.getByText("NPCs"))
+    await screen.findByText("Nenhum NPC encontrado.")
+    const operations = new Set<string>()
+    const rows = []
+    for (const instanceNumber of [1, 2]) {
+        fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
+        fireEvent.click(await screen.findByText(menu))
+        const picker = await screen.findByRole("dialog", { name: menu })
+        fireEvent.click(within(picker).getByText(name))
+        const hp = await screen.findByRole("dialog", { name: "Definir PV inicial" })
+        expect(picker).not.toBeInTheDocument()
+        expect(within(hp).getByText(name)).toBeInTheDocument()
+        expect(within(hp).getByText(/Fórmula de PV: 2d8/)).toBeInTheDocument()
+        expect(request).toHaveBeenCalledTimes(instanceNumber - 1)
+        const row = {
+            id: `npc-${instanceNumber}`, instanceNumber, sourceKind, source: { name },
+            hpMax: 9, hpCurrent: 9, hpTemp: 0, access: { read: true, edit: true, move: true },
+        }
+        rows.push(row)
+        get.mockResolvedValue(ok([...rows]))
+        request.mockResolvedValueOnce(Response.json({ data: row }))
+        fireEvent.click(within(hp).getByText("Usar média"))
+        await waitFor(() => expect(hp).not.toBeInTheDocument())
+        expect(screen.getAllByText("Editar NPC")).toHaveLength(instanceNumber)
+        expect(request).toHaveBeenCalledTimes(instanceNumber)
+        const [url, init] = request.mock.calls[instanceNumber - 1]
+        expect(url).toBe("/api/campaigns/a/npcs")
+        expect(init?.method).toBe("POST")
+        const body = JSON.parse(String(init?.body))
+        expect(body).toMatchObject({ sourceKind, sourceId, method: "average" })
+        operations.add(z.string().uuid().parse(body.operation))
+    }
+    expect(operations.size).toBe(2)
 })
 
 it("protege o ajuste local de PV ao pressionar Escape antes do debounce", async () => {

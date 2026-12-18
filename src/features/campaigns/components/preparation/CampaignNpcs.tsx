@@ -1,6 +1,7 @@
 "use client"
 import { useState, useEffect, useRef } from "react"
 import { toast } from "sonner"
+import { randomId } from "@/lib/random-id"
 import { GlassButton } from "@/components/ui/glass-button"
 import { GlassNumberInput } from "@/components/ui/glass-number-input"
 import { SearchInput } from "@/components/ui/search-input"
@@ -228,8 +229,9 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                     isOpen
                     onClose={() => pick(undefined)}
                     onSelect={(monster, sourceKind) => {
+                        const operation = randomId()
+                        prepare({ sourceKind, monster, operation })
                         pick(undefined)
-                        prepare({ sourceKind, monster, operation: crypto.randomUUID() })
                     }}
                 />
             )}
@@ -249,7 +251,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                     }}
                     onSave={async (data) => {
                         if (form === "new")
-                            prepare({ operation: crypto.randomUUID(), sourceKind: "custom", monster: { ...data, _id: "draft" } as Monster })
+                            prepare({ operation: randomId(), sourceKind: "custom", monster: { ...data, _id: "draft" } as Monster })
                         else {
                             const updated = await save({
                                 method: "PATCH",

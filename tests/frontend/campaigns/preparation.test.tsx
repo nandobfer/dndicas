@@ -89,7 +89,10 @@ it("exibe vários personagens do jogador, arquivamento e erro de consulta", () =
     expect(screen.queryByText("Adicionar personagem")).toBeNull()
     expect(screen.getByRole("alert")).toBeInTheDocument()
 })
-it("seleciona a origem pelos cards de Minhas Fichas e pede confirmação antes da cópia", async () => {
+const uuidV4 = expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i)
+
+it("seleciona a origem pelos cards de Minhas Fichas em HTTP e pede confirmação antes da cópia", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
     const sheet = { _id: "original", name: "Lira", level: 3 }
     vi.stubGlobal(
         "fetch",
@@ -105,7 +108,7 @@ it("seleciona a origem pelos cards de Minhas Fichas e pede confirmação antes d
     expect(screen.getByText(/não modificarão sua ficha original/)).toBeInTheDocument()
     expect(mock.save).not.toHaveBeenCalled()
     fireEvent.click(await screen.findByText("Confirmar vínculo"))
-    expect(mock.save).toHaveBeenCalledWith({ body: { sourceSheetId: "original", operation: expect.any(String) } })
+    expect(mock.save).toHaveBeenCalledWith({ body: { sourceSheetId: "original", operation: uuidV4 } })
 })
 it("preenche o assistente real e cancela antes da persistência", () => {
     const close = vi.fn()
@@ -138,16 +141,20 @@ it("mostra duplicatas, edita apenas a segunda vida e fecha o editor ao perder a 
     view.rerender(<CampaignNpcs campaign={props} />)
     expect(screen.queryByText("Bloco da criatura")).toBeNull()
 })
-it.each(["manual", "cancelar", "rolagem"])("só vincula ao concluir a escolha de PV: %s", async (choice) => {
+it.each(["manual", "cancelar", "rolagem"])("em HTTP só vincula ao concluir a escolha de PV: %s", async (choice) => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
     mock.save.mockResolvedValueOnce({ roll: { total: 9, rollId: "animacao" }, rollId: "oficial" }).mockResolvedValue(npc)
     renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
     fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByText("Criar NPC"))
     fireEvent.click(await screen.findByText("Editor de criatura"))
+    expect(await screen.findByText("Definir PV inicial")).toBeInTheDocument()
+    expect(mock.save).not.toHaveBeenCalled()
     await act(async () => {
         fireEvent.click(await screen.findByText("Rolar PV"))
     })
-    expect(mock.save.mock.calls[0][0].body.preview).toBe(true)
+    const preview = mock.save.mock.calls[0][0].body
+    expect(preview).toMatchObject({ preview: true, operation: uuidV4, sourceKind: "custom" })
     if (choice === "manual") {
         const field = screen.getByPlaceholderText("PV")
         fireEvent.change(field, { target: { value: "17" } })
@@ -156,6 +163,7 @@ it.each(["manual", "cancelar", "rolagem"])("só vincula ao concluir a escolha de
     } else if (choice === "cancelar") fireEvent.keyDown(document, { key: "Escape" })
     await act(async () => finish())
     expect(mock.save).toHaveBeenCalledTimes(choice === "cancelar" ? 1 : 2)
+    if (choice !== "cancelar") expect(mock.save.mock.calls[1][0].body.operation).toBe(preview.operation)
     if (choice === "manual") expect(mock.save.mock.calls[1][0].body).toMatchObject({ method: "manual", value: 17 })
     if (choice === "rolagem") expect(mock.save.mock.calls[1][0].body).toMatchObject({ method: "roll", rollId: "oficial" })
 })
