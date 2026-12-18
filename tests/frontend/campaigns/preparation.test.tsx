@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { vi, expect, beforeEach, afterEach, it } from "vitest"
-import { screen, fireEvent, waitFor } from "@testing-library/react"
+import { screen, fireEvent, waitFor, within, act } from "@testing-library/react"
 import { renderWithQueryClient } from "../test-utils"
 import { CampaignPreparation } from "@/features/campaigns/components/preparation/CampaignPreparation"
 import { NpcControlDialog } from "@/features/campaigns/components/preparation/NpcControlDialog"
@@ -16,7 +16,24 @@ vi.mock("@/features/backgrounds/api/backgrounds-queries", () => ({ useInfiniteBa
 vi.mock("@/features/classes/api/classes-queries", () => ({ useInfiniteClasses: () => ({}), useClass: () => ({}) }))
 vi.mock("@/features/character-sheets/components/compact-rich-input", () => ({ CompactRichInput: () => null }))
 vi.mock("@/features/monsters/components/npc-preview", () => ({ NpcPreview: () => <p>Bloco da criatura</p> }))
-vi.mock("@/features/monsters/components/npc-form-modal", () => ({ NpcFormModal: () => <p>Editor de criatura</p> }))
+vi.mock("@/features/monsters/components/npc-form-modal", () => ({
+    NpcFormModal: ({ onSave }: { onSave: (data: object) => void }) => (
+        <button onClick={() => onSave({ name: "Lobo", hitPointsFormula: "2d8" })}>Editor de criatura</button>
+    ),
+}))
+let finish: () => void
+vi.mock("@/features/dice-roller/components/hp-dice-panel", () => ({
+    HpDicePanel: ({ rollRequest, onRollResolved }: { rollRequest: () => Promise<{ total: number }>; onRollResolved: (total: number) => void }) => (
+        <button
+            onClick={async () => {
+                const result = await rollRequest()
+                finish = () => onRollResolved(result.total)
+            }}
+        >
+            Rolar PV
+        </button>
+    ),
+}))
 vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams(), usePathname: () => "/campanhas" }))
 const me: CampaignMember = { id: "m", userId: "a", role: "owner", name: "Ana", primaryColor: "#ffffff", avatarUrl: null },
     player: CampaignMember = { ...me, id: "p", userId: "b", role: "player", name: "Bia" }
@@ -73,7 +90,10 @@ it("exibe vários personagens do jogador, arquivamento e erro de consulta", () =
 })
 it("seleciona a origem pelos cards de Minhas Fichas e pede confirmação antes da cópia", async () => {
     const sheet = { _id: "original", name: "Lira", level: 3 }
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ sheets: [sheet], hasNextPage: false })))
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ sheets: [sheet], hasNextPage: false })),
+    )
     mock.save.mockResolvedValue({ ...sheet, _id: "copia" })
     renderWithQueryClient(<CampaignPreparation campaign={campaign} />)
     fireEvent.pointerDown(screen.getByText("Adicionar personagem"), { button: 0, ctrlKey: false })
@@ -116,6 +136,43 @@ it("mostra duplicatas, edita apenas a segunda vida e fecha o editor ao perder a 
     mock.rows = []
     view.rerender(<CampaignNpcs campaign={props} />)
     expect(screen.queryByText("Bloco da criatura")).toBeNull()
+})
+it.each(["manual", "cancelar", "rolagem"])("só vincula ao concluir a escolha de PV: %s", async (choice) => {
+    mock.save.mockResolvedValueOnce({ roll: { total: 9 }, rollId: "oficial" }).mockResolvedValue(npc)
+    renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
+    fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByText("Criar NPC"))
+    fireEvent.click(await screen.findByText("Editor de criatura"))
+    await act(async () => {
+        fireEvent.click(await screen.findByText("Rolar PV"))
+    })
+    expect(mock.save.mock.calls[0][0].body.preview).toBe(true)
+    if (choice === "manual") {
+        const field = screen.getByPlaceholderText("PV")
+        fireEvent.change(field, { target: { value: "17" } })
+        fireEvent.blur(field)
+        fireEvent.click(screen.getByText("Definir"))
+    } else if (choice === "cancelar") fireEvent.keyDown(document, { key: "Escape" })
+    await act(async () => finish())
+    expect(mock.save).toHaveBeenCalledTimes(choice === "cancelar" ? 1 : 2)
+    if (choice === "manual") expect(mock.save.mock.calls[1][0].body).toMatchObject({ method: "manual", value: 17 })
+    if (choice === "rolagem") expect(mock.save.mock.calls[1][0].body).toMatchObject({ method: "roll", rollId: "oficial" })
+})
+it("acumula dois cliques antes de salvar os PV máximos e confirma remoção da campanha", async () => {
+    mock.rows = [{ ...npc, hpMax: 7 }]
+    mock.save.mockResolvedValue(npc)
+    renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
+    fireEvent.click(screen.getByText("Goblin"))
+    const group = within(screen.getByRole("group", { name: "PV máximos" }))
+    const plus = group.getAllByRole("button")[1]
+    fireEvent.click(plus)
+    fireEvent.click(plus)
+    expect(mock.submit).not.toHaveBeenCalled()
+    fireEvent.click(group.getByText("Salvar máximo"))
+    expect(mock.save).toHaveBeenCalledWith({ method: "PATCH", suffix: "/n/hp", body: { hpMax: 9 } })
+    fireEvent.click(screen.getByLabelText("Remover Goblin"))
+    expect(await screen.findByText("Apenas esta instância será desvinculada da campanha.")).toBeInTheDocument()
+    expect(screen.queryByText(/Owlbear/)).toBeNull()
 })
 it("desmarcar leitura revoga edição e mantém movimento", () => {
     mock.save.mockResolvedValue({})

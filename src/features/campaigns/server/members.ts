@@ -21,11 +21,12 @@ export async function setMyColor(id: string, userId: string, primaryColor: strin
 }
 
 /** Sem alvo, a operação é uma saída voluntária. Só o mestre pode remover por id. */
-export async function removeMember(id: string, userId: string, memberId?: string) {
+export async function removeMember(requestId: string, userId: string, memberId?: string) {
     await dbConnect()
     const status = memberId === undefined ? "left" : "removed"
     const revoked = await mongoose.connection.transaction(async (session) => {
-        const { campaign, member } = await requireCampaignMember(id, userId, session)
+        const { campaign, member } = await requireCampaignMember(requestId, userId, session)
+        const id = String(campaign._id)
         let target = member
         if (memberId !== undefined) {
             if (campaign.ownerId !== userId || member.role !== "owner") throw new DomainError(403, "Só o mestre pode remover jogadores.")
@@ -50,8 +51,8 @@ export async function removeMember(id: string, userId: string, memberId?: string
             { $unset: { controllerMemberId: 1, permissions: 1 }, $inc: { revision: 1 }, $set: { updatedBy: userId } },
             { session },
         )
-        return { userId: target.userId, controls }
+        return { id, userId: target.userId, controls }
     })
-    await changed(id, userId, "ATUALIZAR", { member: revoked.userId, status, revokedControls: revoked.controls }, "members", revoked.userId)
+    await changed(revoked.id, userId, "ATUALIZAR", { member: revoked.userId, status, revokedControls: revoked.controls }, "members", revoked.userId)
     return { status }
 }

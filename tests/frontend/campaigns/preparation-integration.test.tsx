@@ -1,0 +1,173 @@
+/** @vitest-environment happy-dom */
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { CampaignPreparation } from "@/features/campaigns/components/preparation/CampaignPreparation"
+import type { Campaign } from "@/features/campaigns/types"
+import { SheetInput } from "@/features/character-sheets/components/sheet-input"
+import { useSheetConfig } from "@/features/character-sheets/api/character-sheet-client-config"
+
+const get = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get } }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({}), useSearchParams: () => new URLSearchParams(), usePathname: () => "/campanhas" }))
+vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ can: () => false }) }))
+vi.mock("@/features/races/api/races-queries", () => ({ useInfiniteRaces: () => ({}) }))
+vi.mock("@/features/backgrounds/api/backgrounds-queries", () => ({ useInfiniteBackgrounds: () => ({}) }))
+vi.mock("@/features/classes/api/classes-queries", () => ({ useInfiniteClasses: () => ({}), useClass: () => ({}) }))
+vi.mock("@/features/feats/hooks/useFeats", () => ({ useFeats: () => ({}) }))
+vi.mock("@/features/character-sheets/components/compact-rich-input", () => ({ CompactRichInput: () => null }))
+type Selection = { onSelect: (row: object) => void }
+vi.mock("@/features/races/components/races-table", () => ({
+    RacesTable: ({ onSelect }: Selection) => <button onClick={() => onSelect({ _id: "r", name: "Elfo" })}>Elfo</button>,
+}))
+vi.mock("@/features/backgrounds/components/backgrounds-table", () => ({
+    BackgroundsTable: ({ onSelect }: Selection) => <button onClick={() => onSelect({ _id: "b", name: "Soldado" })}>Soldado</button>,
+}))
+vi.mock("@/features/classes/components/classes-table", () => ({
+    ClassesTable: ({ onSelect }: Selection) => <button onClick={() => onSelect({ _id: "c", name: "Mago" })}>Mago</button>,
+}))
+vi.mock("@/features/races/components/race-preview", () => ({ RacePreview: () => null }))
+vi.mock("@/features/backgrounds/components/background-preview", () => ({ BackgroundPreview: () => null }))
+vi.mock("@/features/classes/components/class-preview", () => ({ ClassPreview: () => null }))
+vi.mock("@/features/character-sheets/components/sheet-form", () => ({
+    SheetForm: function Form({ sheet }: { sheet: typeof card }) {
+        const config = useSheetConfig()
+        return (
+            <div>
+                Ficha aberta: {sheet.name}
+                <SheetInput
+                    type="number"
+                    showControls
+                    value={7}
+                    onChangeValue={(v) =>
+                        void config.transport!(`${config.apiBase}/${sheet._id}`, { method: "PATCH", body: JSON.stringify({ hpCurrent: Number(v) }) })
+                    }
+                />
+            </div>
+        )
+    },
+}))
+vi.mock("@/features/monsters/components/npc-form-modal", () => ({
+    NpcFormModal: ({ isSubmitting }: { isSubmitting: boolean }) => <input placeholder="Nome em edição" disabled={isSubmitting} />,
+}))
+
+const me = { id: "m", userId: "u", role: "owner" as const, name: "Ana", primaryColor: "#ffffff", avatarUrl: null }
+const campaign: Campaign = {
+    id: "a",
+    me,
+    members: [me],
+    name: "Ilha",
+    ownerName: "Ana",
+    system: "dnd",
+    description: "",
+    accessVersion: 1,
+    status: "active",
+    updatedAt: "",
+    coverUrl: null,
+}
+const card = { _id: "x", name: "Lira", memberId: "m", revision: 1, level: 1, canEdit: true }
+const ok = (rows: unknown[]) => ({ data: { success: true, data: rows } })
+const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ data: card }, { headers: { "X-Revision": "1" } }))
+function mount() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+        <QueryClientProvider client={client}>
+            <CampaignPreparation campaign={campaign} />
+        </QueryClientProvider>,
+    )
+    return async (kind: string) =>
+        act(async () => {
+            await client.invalidateQueries({ queryKey: ["campaigns", "u", "a", kind] })
+        })
+}
+beforeEach(() => {
+    request.mockClear()
+    get.mockReset().mockResolvedValue(ok([card]))
+    vi.stubGlobal("fetch", request)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+it("conclui o assistente no lobby, grava apenas na campanha e abre a ficha vinculada", async () => {
+    get.mockResolvedValueOnce(ok([]))
+    mount()
+    await screen.findByText("Nenhum personagem vinculado.")
+    fireEvent.pointerDown(screen.getByText("Adicionar personagem"), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByText("Criar personagem"))
+    const name = await screen.findByPlaceholderText("NOME DO PERSONAGEM")
+    fireEvent.change(name, { target: { value: "Lira" } })
+    fireEvent.blur(name)
+    for (const label of ["Raça", "Elfo", "Origem", "Soldado", "Classe", "Mago", "Atributos"]) fireEvent.click(screen.getByText(label))
+    fireEvent.click(screen.getByLabelText("Aumentar Força"))
+    fireEvent.click(screen.getByText("Salvar"))
+    expect(await screen.findByText("Ficha aberta: Lira")).toBeInTheDocument()
+    const posts = request.mock.calls.filter(([, init]) => init?.method === "POST")
+    expect(posts.map(([url]) => url)).toEqual(["/api/campaigns/a/characters"])
+    expect(JSON.parse(String(posts[0][1]?.body))).toMatchObject({
+        operation: expect.any(String),
+        sheet: { name: "Lira", raceRef: "r", originRef: "b", classRef: "c", strength: 9 },
+    })
+    expect(request).toHaveBeenCalledWith("/api/campaigns/a/characters/x", expect.anything())
+})
+
+it("protege o ajuste local de PV ao pressionar Escape antes do debounce", async () => {
+    mount()
+    await screen.findByText("Lira")
+    fireEvent.click(screen.getByRole("heading", { name: "Lira" }))
+    const input = await screen.findByRole("spinbutton")
+    fireEvent.click(input.nextElementSibling!)
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(screen.getByRole("spinbutton")).toHaveValue(8)
+    await waitFor(() =>
+        expect(request).toHaveBeenCalledWith("/api/campaigns/a/characters/x", expect.objectContaining({ method: "PATCH", body: '{"hpCurrent":8}' })),
+    )
+    fireEvent.keyDown(document, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("spinbutton")).toBeNull())
+})
+
+it("mantém a ficha aberta numa queda de rede e a fecha após desvinculação confirmada", async () => {
+    const refresh = mount()
+    await screen.findByText("Lira")
+    fireEvent.click(screen.getByRole("heading", { name: "Lira" }))
+    const input = await screen.findByRole("spinbutton")
+    fireEvent.change(input, { target: { value: "12" } })
+    get.mockRejectedValueOnce(new Error("offline"))
+    await refresh("characters")
+    await screen.findByText(/Salvamento pausado/)
+    expect(input.closest("[inert]")).not.toBeNull()
+    await refresh("characters")
+    await waitFor(() => expect(input.closest("[inert]")).toBeNull())
+    expect(screen.getByRole("spinbutton")).toHaveValue(12)
+    get.mockResolvedValueOnce(ok([]))
+    await refresh("characters")
+    await waitFor(() => expect(screen.queryByRole("spinbutton")).toBeNull())
+})
+
+it("preserva o rascunho durante 503, volta a editar e descarta o conteúdo em 403", async () => {
+    const npc = {
+        id: "n",
+        source: { name: "Lobo" },
+        sourceKind: "monster",
+        instanceNumber: 1,
+        hpCurrent: 7,
+        hpMax: 7,
+        hpTemp: 0,
+        access: { read: true, edit: true, move: true },
+    }
+    get.mockResolvedValueOnce(ok([])).mockResolvedValue(ok([npc]))
+    const refresh = mount()
+    fireEvent.click(screen.getByText("NPCs"))
+    fireEvent.click(await screen.findByText("Editar NPC"))
+    const draft = screen.getByPlaceholderText("Nome em edição")
+    fireEvent.change(draft, { target: { value: "Alfa" } })
+    get.mockRejectedValueOnce({ isAxiosError: true, response: { status: 503 } })
+    await refresh("npcs")
+    await screen.findByRole("alert")
+    expect(draft).toBeDisabled()
+    await refresh("npcs")
+    await waitFor(() => expect(draft).toBeEnabled())
+    expect(screen.getByDisplayValue("Alfa")).toBe(draft)
+    get.mockRejectedValueOnce({ isAxiosError: true, response: { status: 403 } })
+    await refresh("npcs")
+    await waitFor(() => expect(screen.queryByDisplayValue("Alfa")).toBeNull())
+    expect(screen.queryByText("Lobo")).toBeNull()
+})

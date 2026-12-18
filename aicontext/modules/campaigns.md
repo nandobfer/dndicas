@@ -2,6 +2,10 @@
 
 ## Preparação no lobby
 
+Use sempre `String(campaign._id)` da campanha resolvida nos agregados, na revogação e nos eventos. Falhas transitórias de atualização pausam a gravação sem desmontar editores; 401/403/404 descartam os dados. A ficha aguarda também os controles numéricos com emissão pendente antes de fechar.
+
+O seletor de PV envia `method: "roll", preview: true` no POST de NPCs. Só a rolagem fica em `campaign_hp_previews` (TTL de 30 minutos). Ao fim da animação, a confirmação usa a mesma operação e `rollId`; fechar ou escolher outro método não aplica essa rolagem. Alterações de PV máximos são locais até **Salvar máximo**.
+
 `CampaignPreparation` reúne Personagens e NPCs. O mestre vê e edita todas as fichas da campanha. Cada jogador vê seus próprios personagens e NPCs com leitura concedida. A permissão global continua sendo `campaigns.play`; nem `*` substitui o vínculo ativo. A campanha arquivada fica somente para leitura.
 
 - `campaign_characters`: agregado com ficha e itens, magias, traços, talentos e ataques embutidos. A criação assistida não escreve em Minhas Fichas. Importar exige propriedade da origem; a primeira vinculação copia a ficha e as cinco coleções na transação, com novos IDs. Desvincular inativa a cópia; selecionar a mesma origem reabre a evolução da campanha. O índice parcial inclui campanha, membro e origem. O acesso geral por slug ou ID não consulta esse agregado.

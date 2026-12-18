@@ -50,6 +50,7 @@ interface Effect {
     event?: "control"
 }
 export interface Result {
+    preview?: boolean
     data: unknown
     revision?: number
     effect?: Effect
@@ -68,7 +69,6 @@ export function checkVersion(ctx: Context, revision: number) {
 export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Result>) {
     return withRoute<{ id: string }>(async ({ req, params }) => {
         const { id: userId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
-        const { id } = params
         const path = (params as { path?: string[] }).path ?? []
         const [resource, action, row] = path
         if (path.length > 3 || (resource && !objectId.safeParse(resource).success) || (row && !objectId.safeParse(row).success)) throw missing()
@@ -78,7 +78,8 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         let portraitKey: string | undefined, originalKey: string | undefined
         await dbConnect()
         async function execute(session: ClientSession, preflight = false) {
-            const { campaign, member } = await requireCampaignMember(id, userId, session)
+            const { campaign, member } = await requireCampaignMember(params.id, userId, session)
+            const id = String(campaign._id)
             const owner = campaign.ownerId === userId && member.role === "owner"
             if (write) {
                 requireActiveCampaign(campaign.status)
@@ -105,16 +106,16 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 preflight,
                 originalKey,
             })
-            return { ...result, ownerId: campaign.ownerId }
+            return { ...result, id, ownerId: campaign.ownerId }
         }
         async function prepare() {
             // Primeiro autoriza a origem. O storage fica fora dos retries e a transação final revalida o acesso.
             if (req.method === "POST" && (portrait || !resource)) {
                 const check = await mongoose.connection.transaction((session) => execute(session, true))
-                if (check.revision !== undefined) return check // Reenvio de uma criação já confirmada.
+                if (check.revision !== undefined || check.preview) return check
                 originalKey = sourceKey(check.sourceImage)
                 if (portrait || originalKey) {
-                    portraitKey = `campaigns/${id}/${randomUUID()}`
+                    portraitKey = `campaigns/${check.id}/${randomUUID()}`
                     if (originalKey) await copyFile(originalKey, portraitKey)
                     else await uploadCampaignImage(req, portraitKey)
                 }
@@ -139,7 +140,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 },
             })
         }
-        const { effect } = result
+        const { effect, id } = result
         if (effect) {
             if (effect.previous) await cleanup(effect.previous)
             await recordAudit({

@@ -6,7 +6,7 @@ import type { Campaign } from "../../types"
 import { CampaignCharacters } from "./CampaignCharacters"
 import { CampaignNpcs } from "./CampaignNpcs"
 
-export function CampaignPreparation({ campaign }: { campaign: Campaign }) {
+export function CampaignPreparation({ campaign, paused }: { campaign: Campaign; paused?: boolean }) {
     const [tab, setTab] = useState<"characters" | "npcs">("characters")
     return (
         <section className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4">
@@ -22,7 +22,7 @@ export function CampaignPreparation({ campaign }: { campaign: Campaign }) {
                 onConfirmDiscard={() => undefined}
                 onCancelDiscard={() => undefined}
             >
-                {tab === "characters" ? <CampaignCharacters campaign={campaign} /> : <CampaignNpcs campaign={campaign} />}
+                {tab === "characters" ? <CampaignCharacters campaign={campaign} paused={paused} /> : <CampaignNpcs campaign={campaign} paused={paused} />}
             </IntegrationTabs>
         </section>
     )

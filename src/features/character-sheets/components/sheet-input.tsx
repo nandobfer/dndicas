@@ -4,6 +4,7 @@ import * as React from "react"
 import { cn } from "@/core/utils"
 
 import { Minus, Plus } from "lucide-react"
+import { useSheetConfig } from "../api/character-sheet-client-config"
 
 interface SheetInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
     label?: string
@@ -26,6 +27,8 @@ export const SheetInput = React.forwardRef<HTMLInputElement, SheetInputProps>(
         const [localValue, setLocalValue] = React.useState(String(value ?? ""))
         const lastValidRef = React.useRef(String(value ?? ""))
         const pendingControlValueRef = React.useRef<string | null>(null)
+        const controlId = React.useId()
+        const { pendingControl } = useSheetConfig()
         const debounceTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
         const isNumericInput = props.type === "number" || props.inputMode === "numeric"
         const controlsDebounceMs = isNumericInput && showControls ? (debounceMs ?? 300) : 0
@@ -36,7 +39,8 @@ export const SheetInput = React.forwardRef<HTMLInputElement, SheetInputProps>(
                 debounceTimeoutRef.current = null
             }
             pendingControlValueRef.current = null
-        }, [])
+            pendingControl?.(controlId, false)
+        }, [controlId, pendingControl])
 
         const emitChangeValue = React.useCallback((nextValue: string) => {
             onChangeValue?.(nextValue)
@@ -57,6 +61,7 @@ export const SheetInput = React.forwardRef<HTMLInputElement, SheetInputProps>(
             }
 
             pendingControlValueRef.current = nextValue
+            pendingControl?.(controlId, true)
             if (debounceTimeoutRef.current) {
                 clearTimeout(debounceTimeoutRef.current)
             }
@@ -64,7 +69,7 @@ export const SheetInput = React.forwardRef<HTMLInputElement, SheetInputProps>(
             debounceTimeoutRef.current = setTimeout(() => {
                 flushPendingControlEmission()
             }, controlsDebounceMs)
-        }, [controlsDebounceMs, emitChangeValue, flushPendingControlEmission])
+        }, [controlsDebounceMs, emitChangeValue, flushPendingControlEmission, pendingControl, controlId])
 
         React.useEffect(() => {
             const newStr = String(value ?? "")
@@ -75,13 +80,7 @@ export const SheetInput = React.forwardRef<HTMLInputElement, SheetInputProps>(
             }
         }, [value]) // eslint-disable-line react-hooks/exhaustive-deps
 
-        React.useEffect(() => {
-            return () => {
-                if (debounceTimeoutRef.current) {
-                    clearTimeout(debounceTimeoutRef.current)
-                }
-            }
-        }, [])
+        React.useEffect(() => clearPendingControlEmission, [clearPendingControlEmission])
 
         const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
             if (isNonInteractive) return

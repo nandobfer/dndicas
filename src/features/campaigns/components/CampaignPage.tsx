@@ -31,7 +31,8 @@ const confirmations = {
     leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar."],
     remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite."],
 }
-export function CampaignPage({ campaignId: id }: { campaignId: string }) {
+export function CampaignPage({ campaignId }: { campaignId: string }) {
+    const id = campaignId.toLowerCase()
     const router = useRouter(),
         query = useCampaign(id),
         action = useCampaignAction(id)
@@ -48,7 +49,7 @@ export function CampaignPage({ campaignId: id }: { campaignId: string }) {
         </Button>
     )
     if (query.isLoading) return <Skeleton aria-label="Carregando campanha" className="h-72 w-full" />
-    if (query.isError || !campaign)
+    if (!campaign || (isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)))
         return (
             <>
                 {back}
@@ -129,7 +130,8 @@ export function CampaignPage({ campaignId: id }: { campaignId: string }) {
                     </CampaignParticipantRow>
                 ))}
             </CampaignParticipants>
-            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} />
+            {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
+            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} />
             {editing && active && owner && <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />}
             {confirm && (
                 <ConfirmDialog

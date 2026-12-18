@@ -30,6 +30,7 @@ export interface Npc extends NpcRow {
     permissions?: { read: boolean; edit: boolean; move: boolean }
     access: { read: boolean; edit: boolean; move: boolean }
     roll?: DiceRollResponse
+    rollId?: string
 }
 type Draft = { sourceKind: PickerMode | "custom"; monster: Monster; operation: string }
 function Notes({ npc, save }: { npc: Npc; save: (text: string, revision: number) => Promise<unknown> }) {
@@ -58,8 +59,36 @@ function Notes({ npc, save }: { npc: Npc; save: (text: string, revision: number)
         </div>
     )
 }
-export function CampaignNpcs({ campaign }: { campaign: Campaign }) {
-    const { rows, query, save, submit, pending } = usePreparation<Npc>(campaign, "npcs")
+function MaximumHp({ value, save, pending }: { value: number; save: (maximum: number) => Promise<unknown>; pending: boolean }) {
+    const [draft, setDraft] = useState<number>()
+    return (
+        <div role="group" aria-label="PV máximos" className="flex items-center gap-2">
+            PV máximos
+            <GlassNumberInput
+                min={1}
+                value={draft ?? value}
+                onChange={(amount) => {
+                    if (amount) setDraft(amount)
+                }}
+            />
+            {draft !== undefined && draft !== value && (
+                <GlassButton
+                    disabled={pending}
+                    onClick={() => {
+                        void save(draft)
+                            .then(() => setDraft((current) => (current === draft ? undefined : current)))
+                            .catch(() => undefined)
+                    }}
+                >
+                    Salvar máximo
+                </GlassButton>
+            )}
+        </div>
+    )
+}
+export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?: boolean }) {
+    const { rows, query, save, submit, pending } = usePreparation<Npc>(campaign, "npcs", paused)
+    const blocked = paused || query.isError
     const owner = campaign.me.role === "owner",
         manage = owner && campaign.status === "active"
     const [search, setSearch] = useState(""),
@@ -70,11 +99,19 @@ export function CampaignNpcs({ campaign }: { campaign: Campaign }) {
         [control, delegate] = useState<Npc>(),
         [remove, unlink] = useState<Npc>()
     const portrait = useRef<{ file: File; url: string } | null>(null)
+    const roll = useRef<{ operation: string; id: string } | null>(null)
+    const confirming = useRef(false)
     function clear() {
         if (portrait.current) URL.revokeObjectURL(portrait.current.url)
         portrait.current = null
     }
-    useEffect(() => clear, [])
+    useEffect(
+        () => () => {
+            clear()
+            roll.current = null
+        },
+        [],
+    )
     useEffect(() => {
         if (!form && !draft) clear()
     }, [form, draft])
@@ -94,7 +131,7 @@ export function CampaignNpcs({ campaign }: { campaign: Campaign }) {
         } else if (!image && n.source.image) await save({ suffix: `/${n.id}/portrait`, method: "DELETE", revision: n.revision })
         clear()
     }
-    async function link(method: string, value?: number) {
+    async function link(method: string, value?: number, preview = false) {
         if (!draft) throw new Error("Escolha uma criatura.")
         const { monster, operation, sourceKind } = draft
         const result = await save({
@@ -102,11 +139,14 @@ export function CampaignNpcs({ campaign }: { campaign: Campaign }) {
                 operation,
                 sourceKind,
                 method,
+                preview: preview || undefined,
+                rollId: method === "roll" && !preview ? roll.current?.id : undefined,
                 value,
                 ...(sourceKind === "custom" ? { statBlock: { ...monster, image: "" } } : { sourceId: monster._id }),
             },
         })
-        if (sourceKind === "custom") await saveImage(result, monster.image).catch(() => toast.error("NPC criado. Reenvie o retrato em Editar NPC."))
+        if (!preview && sourceKind === "custom")
+            await saveImage(result, monster.image).catch(() => toast.error("NPC criado. Reenvie o retrato em Editar NPC."))
         return result
     }
     const filtered = rows.filter((n) => n.source.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
@@ -160,16 +200,11 @@ export function CampaignNpcs({ campaign }: { campaign: Campaign }) {
                                 </GlassButton>
                             )}
                             {expanded === n.id && n.access.edit && (
-                                <label className="flex items-center gap-2">
-                                    PV máximos{" "}
-                                    <GlassNumberInput
-                                        min={1}
-                                        value={n.hpMax}
-                                        onChange={(hpMax) => {
-                                            if (hpMax) hp({ hpMax })
-                                        }}
-                                    />
-                                </label>
+                                <MaximumHp
+                                    value={n.hpMax}
+                                    pending={pending || blocked}
+                                    save={(hpMax) => save({ method: "PATCH", suffix: `/${n.id}/hp`, body: { hpMax } })}
+                                />
                             )}
                         </div>
                         {expanded === n.id &&
@@ -202,9 +237,9 @@ export function CampaignNpcs({ campaign }: { campaign: Campaign }) {
                 <NpcFormModal
                     isOpen
                     title={form === "new" ? "Criar NPC" : "Editar NPC"}
-                    subtitle="NPC exclusivo desta campanha."
+                    subtitle={blocked ? "Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido." : "NPC exclusivo desta campanha."}
                     npc={form === "new" ? null : form.source}
-                    isSubmitting={pending}
+                    isSubmitting={pending || blocked}
                     onClose={() => edit(undefined)}
                     upload={async (file) => {
                         clear()
@@ -233,24 +268,34 @@ export function CampaignNpcs({ campaign }: { campaign: Campaign }) {
                     isOpen
                     monster={draft.monster}
                     sourceKind={draft.sourceKind === "monster" ? "monster" : "userNpc"}
-                    isPending={pending}
+                    isPending={pending || blocked}
                     onClose={() => {
-                        if (!pending) {
+                        if (!confirming.current) {
+                            roll.current = null
                             clear()
                             prepare(undefined)
                         }
                     }}
                     rollRequest={async () => {
-                        const n = await link("roll")
-                        if (!n.roll) throw new Error("Rolagem indisponível.")
+                        const request = { operation: draft.operation, id: "" }
+                        roll.current = request
+                        const n = await link("roll", undefined, true)
+                        if (!n.roll || !n.rollId || roll.current !== request) throw new Error("Rolagem indisponível.")
+                        request.id = n.rollId
                         return n.roll
                     }}
                     onConfirm={async (_, __, value, method = "manual") => {
+                        if (blocked || confirming.current) return
+                        if (method === "roll" && (!roll.current?.id || roll.current.operation !== draft.operation)) return
+                        confirming.current = true
                         try {
-                            if (method !== "roll") await link(method, value)
+                            await link(method, value)
                             prepare(undefined)
                         } catch {
                             /* A mutação informa a falha. */
+                        } finally {
+                            confirming.current = false
+                            roll.current = null
                         }
                     }}
                 />

@@ -228,10 +228,29 @@ it("protege notas, separa movimento e revoga o editor anterior inclusive nos eve
     const doc = await Npcs.findById(a.id)
     expect(npcAccess({ owner: false, memberId: other, editable: true }, doc!)).toEqual({ read: false, edit: false, move: true })
 })
-it.each([true, false])("saída voluntária=%s e retorno não restauram controle", async (voluntary) => {
+it("rola sem vincular, aceita outro método e confirma o resultado oficial sem repetir dados", async () => {
+    const input = { operation: crypto.randomUUID(), sourceKind: "custom", statBlock: block, method: "roll" }
+    const first = await call(npcs, "", "POST", { ...input, preview: true })
+    expect(await call(npcs)).toEqual([])
+    expect(m.audit).not.toHaveBeenCalled()
+    expect((await call(npcs, "", "POST", { ...input, method: "manual", value: 33 })).hpMax).toBe(33)
+    input.operation = crypto.randomUUID()
+    await call(npcs, "", "POST", { ...input, rollId: first.rollId }, 1, 409)
+    const { roll, rollId } = await call(npcs, "", "POST", { ...input, preview: true })
+    const created = await call(npcs, "", "POST", { ...input, rollId, value: 999 })
+    expect(created.roll).toEqual(roll)
+    expect(created.hpMax).toBe(roll.total)
+    expect((await call(npcs, "", "POST", { ...input, rollId })).id).toBe(created.id)
+})
+it.each([true, false])("saída voluntária=%s e retorno não restauram controle entre grafias do ID", async (voluntary) => {
+    const canonical = id
+    if (voluntary) id = id.toUpperCase()
     const a = await add()
     await control(a.id, player)
+    id = voluntary ? canonical : canonical.toUpperCase()
+    expect((await call(npcs))[0].id).toBe(a.id)
     await removeMember(id, voluntary ? "player" : "master", voluntary ? undefined : player)
+    id = canonical
     await MemberModel.updateOne({ _id: player }, { status: "joined" })
     user = "player"
     expect(await call(npcs)).toEqual([])

@@ -48,8 +48,8 @@ function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; 
         </GlassModalContent>
     )
 }
-export function CampaignCharacters({ campaign }: { campaign: Campaign }) {
-    const { query, rows, save, pending } = usePreparation<Card>(campaign, "characters")
+export function CampaignCharacters({ campaign, paused }: { campaign: Campaign; paused?: boolean }) {
+    const { query, rows, save, pending } = usePreparation<Card>(campaign, "characters", paused)
     const [modal, setModal] = useState<"create" | "pick">(),
         [operation, setOperation] = useState(""),
         [open, setOpen] = useState<string>(),
@@ -159,7 +159,15 @@ export function CampaignCharacters({ campaign }: { campaign: Campaign }) {
                     </GlassModalContent>
                 </GlassModal>
             )}
-            {current && <CampaignSheetEditor key={current._id} campaign={campaign} card={current} close={() => setOpen(undefined)} />}
+            {current && (
+                <CampaignSheetEditor
+                    key={current._id}
+                    campaign={campaign}
+                    card={current}
+                    paused={paused || query.isError}
+                    close={() => setOpen(undefined)}
+                />
+            )}
         </div>
     )
 }

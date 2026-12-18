@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useLayoutEffect } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { GlassModal, GlassModalContent, GlassModalTitle, GlassModalDescription } from "@/components/ui/glass-modal"
 import { CharacterSheetClientProvider } from "@/features/character-sheets/api/character-sheet-client-config"
@@ -14,7 +14,17 @@ function Editor({ id, editable }: { id: string; editable: boolean }) {
     const sheet = query.data as typeof query.data & { canEdit: boolean }
     return <SheetForm sheet={sheet} editMode={editable && sheet.canEdit ? "editable" : "read-only"} navigateOnSlugChange={false} />
 }
-export function CampaignSheetEditor({ campaign, card, close }: { campaign: Campaign; card: Card; close: () => void }) {
+export function CampaignSheetEditor({
+    campaign,
+    card,
+    close,
+    paused = false,
+}: {
+    campaign: Campaign
+    card: Card
+    close: () => void
+    paused?: boolean
+}) {
     const client = useQueryClient(),
         [error, report] = useState("")
     const [editor] = useState(() =>
@@ -26,6 +36,7 @@ export function CampaignSheetEditor({ campaign, card, close }: { campaign: Campa
             () => void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "characters"] }),
         ),
     )
+    useLayoutEffect(() => editor.pause(paused), [editor, paused])
     useEffect(() => {
         editor.start()
         return () => {
@@ -49,14 +60,17 @@ export function CampaignSheetEditor({ campaign, card, close }: { campaign: Campa
                 <GlassModalDescription>
                     Ficha vinculada a {campaign.name} {editable ? "" : "· Somente leitura"}
                 </GlassModalDescription>
+                {paused && <p role="alert">Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido.</p>}
                 {error && (
                     <p role="alert" className="sticky top-0 z-10 rounded bg-red-950 p-3 text-white">
                         {error}
                     </p>
                 )}
-                <CharacterSheetClientProvider config={editor.config}>
-                    <Editor id={card._id} editable={editable} />
-                </CharacterSheetClientProvider>
+                <div inert={paused}>
+                    <CharacterSheetClientProvider config={editor.config}>
+                        <Editor id={card._id} editable={editable} />
+                    </CharacterSheetClientProvider>
+                </div>
             </GlassModalContent>
         </GlassModal>
     )

@@ -5,7 +5,7 @@ import { createMonsterSchema } from "@/features/monsters/api/validation"
 import { getMonsterHitPointAverage } from "@/features/monsters/utils/monster-calculations"
 import { parseHpDiceFormula, parseStaticHpValue } from "@/features/dice-roller/utils/hp-dice"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
-import { Npcs } from "../models/preparation"
+import { HpPreviews, Npcs } from "../models/preparation"
 import { MemberModel } from "../models"
 import { type Context, type Result, checkVersion, operation, objectId, invalid, forbidden, conflict, sourceKey } from "./preparation"
 import { missing } from "./access"
@@ -18,6 +18,8 @@ const create = z.strictObject({
     sourceId: objectId.optional(),
     statBlock: createMonsterSchema.optional(),
     method: z.enum(["manual", "roll", "average"]),
+    preview: z.literal(true).optional(),
+    rollId: objectId.optional(),
     value: life.optional(),
     hpTemp: life.optional(),
 })
@@ -89,9 +91,22 @@ async function add(ctx: Context): Promise<Result> {
     // O formulário usa strings nos IDs internos de ações; o driver retorna ObjectIds.
     const statBlock = createMonsterSchema.parse(JSON.parse(JSON.stringify(source)))
     if (sourceKind === "custom") statBlock.image = ""
+    const binding = { ...filter, sourceKind, sourceId, formula: statBlock.hitPointsFormula, constitution: statBlock.attributes.constitution }
+    if (input.preview) {
+        if (input.method !== "roll" || input.rollId) throw invalid()
+        const { roll } = initialLife(statBlock, input)
+        const preview = new HpPreviews({ ...binding, roll, expiresAt: new Date(Date.now() + 30 * 60_000) })
+        await preview.save({ session: ctx.session })
+        return { preview: true, data: { roll, rollId: String(preview._id) } }
+    }
     if (ctx.preflight) return { data: null, sourceImage: statBlock.image }
     if (sourceKey(statBlock.image) !== ctx.originalKey) throw conflict()
-    const { value, roll } = initialLife(statBlock, input)
+    const preview =
+        input.rollId && input.method === "roll"
+            ? await HpPreviews.findOneAndDelete({ ...binding, _id: input.rollId, expiresAt: { $gt: new Date() } }).session(ctx.session)
+            : null
+    if (input.rollId && !preview) throw conflict()
+    const { value, roll } = preview ? { value: life.parse(Math.max(0, preview.roll.total)), roll: preview.roll } : initialLife(statBlock, input)
     const instanceNumber = 1 + (await Npcs.countDocuments({ campaignId: ctx.id, sourceKind, sourceId }).session(ctx.session))
     const doc = new Npcs({
         ...filter,

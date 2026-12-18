@@ -1,17 +1,27 @@
 "use client"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { isAxiosError } from "axios"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign } from "../types"
 
-export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs") {
+export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs", paused = false) {
     const path = `/campaigns/${campaign.id}/${kind}`,
         client = useQueryClient()
     const queryKey = ["campaigns", campaign.me.userId, campaign.id, kind]
     const query = useQuery({
         queryKey,
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<T[]>>(path, { signal })).data),
+        queryFn: async ({ signal }) => {
+            try {
+                return unwrapApi((await api.get<ApiResponse<T[]>>(path, { signal })).data)
+            } catch (error) {
+                if (!signal.aborted && isAxiosError(error) && [401, 403, 404].includes(error.response?.status ?? 0)) {
+                    client.setQueryData(queryKey, [])
+                }
+                throw error
+            }
+        },
         refetchInterval: 15000,
         gcTime: 0,
         retry: false,
@@ -29,6 +39,7 @@ export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs
             body?: unknown
             revision?: number
         }) => {
+            if (paused || query.isError) throw new Error("Salvamento pausado. Aguarde a atualização da campanha.")
             const headers = new Headers()
             if (revision) headers.set("If-Match", String(revision))
             if (!(body instanceof FormData)) headers.set("Content-Type", "application/json")
@@ -42,7 +53,7 @@ export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs
     })
     return {
         query,
-        rows: query.isError || !Array.isArray(query.data) ? [] : query.data,
+        rows: Array.isArray(query.data) ? query.data : [],
         save: mutation.mutateAsync,
         submit: mutation.mutate,
         pending: mutation.isPending,

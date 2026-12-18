@@ -153,7 +153,7 @@ it.each([false, true])("convite humano com participação prévia %s", async (al
 it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", async () => {
     available = true
     api.get.mockImplementation(async (path: string) => ok(path.endsWith("/presence") ? { version: 1, online: ["u1", "u1"] } : { ...campaign, me: player }))
-    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    renderWithQueryClient(<CampaignPage campaignId="C1" />)
     const ch = campaignsPresenceChannel("c1", 1, player.userId),
         user = campaignsUserChannel("u1")
     await waitFor(() => expect(channels.has(ch)).toBe(true))

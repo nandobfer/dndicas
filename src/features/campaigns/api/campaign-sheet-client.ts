@@ -4,7 +4,9 @@ import type { Campaign } from "../types"
 export function campaignSheetClient(campaign: Campaign, id: string, revision: number, report: (message: string) => void, refresh: () => void) {
     const scope = ["campaigns", campaign.me.userId, campaign.id, "editor", id],
         apiBase = `/api/campaigns/${campaign.id}/characters`
+    const controls = new Set<string>()
     let tail = Promise.resolve(),
+        paused = false,
         stopped = false,
         conflict = false,
         pending = 0,
@@ -13,6 +15,7 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
         const write = !!init.method && init.method !== "GET"
         async function request() {
             if (stopped || conflict) throw new Error("Edição interrompida.")
+            if (paused && write) throw new Error("Alteração não enviada. Reaplique após a reconexão.")
             const headers = new Headers(init.headers)
             if (write) headers.set("If-Match", String(revision))
             const response = await fetch(input, { ...init, headers })
@@ -59,6 +62,10 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
         scope,
         apiBase,
         transport,
+        pendingControl: (key, active) => {
+            if (active) controls.add(key)
+            else controls.delete(key)
+        },
         draft: (value) => {
             dirty = value
         },
@@ -78,6 +85,9 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
         start: () => {
             stopped = false
         },
-        busy: () => pending > 0,
+        pause: (value: boolean) => {
+            paused = value
+        },
+        busy: () => pending > 0 || controls.size > 0,
     }
 }

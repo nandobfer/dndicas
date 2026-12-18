@@ -73,3 +73,20 @@ npc.index({ campaignId: 1, controllerMemberId: 1, active: 1 })
 for (const schema of [npc, character]) schema.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
 export const Characters = (models.CampaignCharacter as Model<InferSchemaType<typeof character>>) || model("CampaignCharacter", character)
 export const Npcs = (models.CampaignNpc as Model<InferSchemaType<typeof npc>>) || model("CampaignNpc", npc)
+
+// Uma rolagem abandonada expira sem criar uma instância nem copiar seu retrato.
+const hpPreview = new Schema(
+    {
+        campaignId: String,
+        createdBy: String,
+        operation: String,
+        sourceKind: String,
+        sourceId: String,
+        formula: String,
+        constitution: Number,
+        roll: { type: Schema.Types.Mixed, required: true },
+        expiresAt: { type: Date, required: true, expires: 0 },
+    },
+    { collection: "campaign_hp_previews" },
+)
+export const HpPreviews = (models.CampaignHpPreview as Model<InferSchemaType<typeof hpPreview>>) || model("CampaignHpPreview", hpPreview)

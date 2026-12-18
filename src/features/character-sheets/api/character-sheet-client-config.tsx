@@ -6,6 +6,7 @@ export interface CharacterSheetClientConfig {
     apiBase: string
     scope?: readonly string[]
     draft?: (dirty: boolean) => void
+    pendingControl?: (key: string, active: boolean) => void
     transport?: typeof fetch
     portrait?: (file: File | null) => Promise<string>
     getHeaders?: () => Record<string, string>
