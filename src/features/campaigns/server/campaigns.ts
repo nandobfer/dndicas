@@ -1,0 +1,44 @@
+import mongoose from "mongoose"
+import { dbConnect } from "@/lib/db"
+import { CAMPAIGN_COLORS } from "../constants"
+import { CampaignModel, MemberModel } from "../models"
+import type { CampaignInput } from "../schemas"
+import { requireCampaignOwner } from "./access"
+import { getCampaignDetail } from "./dto"
+import { changed } from "./realtime"
+
+export async function createCampaign(input: CampaignInput, userId: string) {
+    await dbConnect()
+    const id = await mongoose.connection.transaction(async (session) => {
+        const campaign = new CampaignModel({ name: input.name, description: input.description, ownerId: userId })
+        await campaign.save({ session })
+        await new MemberModel({ campaignId: campaign._id, userId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
+        return String(campaign._id)
+    })
+    await changed(id, userId, "CRIAR", { name: input.name })
+    return getCampaignDetail(id, userId)
+}
+
+export async function updateCampaign(id: string, userId: string, input: Partial<CampaignInput>) {
+    await dbConnect()
+    await mongoose.connection.transaction(async (session) => {
+        const c = await requireCampaignOwner(id, userId, session)
+        if (input.name !== undefined) c.name = input.name
+        if (input.description !== undefined) c.description = input.description
+        await c.save({ session })
+    })
+    await changed(id, userId, "ATUALIZAR", input)
+    return getCampaignDetail(id, userId)
+}
+
+export async function archiveCampaign(id: string, userId: string) {
+    await dbConnect()
+    await mongoose.connection.transaction(async (session) => {
+        const c = await requireCampaignOwner(id, userId, session)
+        c.status = "archived"
+        c.archivedAt = new Date()
+        await c.save({ session })
+    })
+    await changed(id, userId, "ATUALIZAR", { status: "archived" })
+    return { archived: true }
+}

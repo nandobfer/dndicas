@@ -22,7 +22,9 @@ describe("navegação do header", () => {
         expect(summary(true)[0]).toEqual(["Fichas", ["Minhas Fichas", "Meus NPCs"]])
     })
 
-    it("mostra Campanhas só com a permissão maddox.play", () => {
+    it("filtra as duas modalidades de forma independente", () => {
+        expect(summary(true, ["campaigns.play"])[1]).toEqual(["Campanhas", ["Campanhas"]])
+        expect(summary(true, ["maddox.play"])[1]).toEqual(["Campanhas", ["Campanhas Maddox"]])
         expect(summary(true, ["maddox.play"]).map(([label]) => label)).toEqual(["Fichas", "Campanhas", "Catálogo"])
         expect(summary(false, ["maddox.play"]).map(([label]) => label)).not.toContain("Campanhas")
     })
@@ -35,7 +37,7 @@ describe("navegação do header", () => {
     it("mostra tudo, na ordem da especificação, com o coringa", () => {
         expect(summary(true, ["*"])).toEqual([
             ["Fichas", ["Minhas Fichas", "Meus NPCs"]],
-            ["Campanhas", ["Campanhas Maddox"]],
+            ["Campanhas", ["Campanhas", "Campanhas Maddox"]],
             ["Catálogo", ["Classes", "Raças", "Origens", "Regras", "Habilidades", "Talentos", "Magias", "Itens", "Monstros"]],
             ["Administração", ["Usuários", "Todas as fichas", "Logs", "Referências Pendentes", "Memórias", "Integrações"]],
         ])
@@ -54,6 +56,7 @@ describe("navegação do header", () => {
         ["/sheets/abc/druida", { kind: "item", categoryId: "fichas", href: "/my-sheets" }],
         ["/sheets", { kind: "item", categoryId: "administracao", href: "/sheets" }],
         ["/my-npcs/goblin", { kind: "item", categoryId: "fichas", href: "/my-npcs" }],
+        ["/campanhas-maddox/123", { kind: "item", categoryId: "campanhas", href: "/campanhas-maddox" }],
         ["/campanhas/123", { kind: "item", categoryId: "campanhas", href: "/campanhas" }],
         ["/campanhas/convite/token", { kind: "item", categoryId: "campanhas", href: "/campanhas" }],
         ["/integracoes/ia/openai", { kind: "item", categoryId: "administracao", href: "/integracoes" }],

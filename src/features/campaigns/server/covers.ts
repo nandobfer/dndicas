@@ -1,0 +1,66 @@
+import { randomUUID } from "node:crypto"
+import mongoose from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { logger } from "@/lib/logger"
+import { deleteFile, uploadFile, getFileObject } from "@/lib/storage/s3"
+import { requireCampaignMember, requireCampaignOwner } from "./access"
+import { changed } from "./realtime"
+
+const invalid = () => new DomainError(400, "Escolha uma imagem PNG, JPEG ou WebP de até 5 MB.")
+async function cleanup(key: string) {
+    try {
+        await deleteFile(key)
+    } catch (err) {
+        logger.warn({ err, key }, "Não foi possível excluir a capa substituída")
+    }
+}
+
+export async function readCover(id: string, userId: string) {
+    const { campaign } = await requireCampaignMember(id, userId)
+    if (!campaign.coverKey) throw new DomainError(404, "Capa indisponível.")
+    const file = await getFileObject(campaign.coverKey)
+    return new Response(file.body, {
+        headers: { "Content-Type": file.contentType ?? "application/octet-stream", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+    })
+}
+
+export async function changeCover(id: string, userId: string, req?: Request) {
+    await requireCampaignOwner(id, userId)
+    const version = randomUUID()
+    const key = req ? `campaigns/${id}/${version}` : null
+    const coverUrl = key ? `/api/campaigns/${id}/cover?v=${version}` : null
+    if (req && key) {
+        if (Number(req.headers.get("content-length")) > 6 * 1024 * 1024) throw invalid()
+        const form = await req.formData().catch(() => null)
+        const file = form?.get("file")
+        if (!file || typeof file === "string" || file.size > 5 * 1024 * 1024) throw invalid()
+        const bytes = Buffer.from(await file.arrayBuffer())
+        const signature = bytes.subarray(0, 12).toString("hex")
+        const type = signature.startsWith("89504e470d0a1a0a")
+            ? "image/png"
+            : signature.startsWith("ffd8ff")
+              ? "image/jpeg"
+              : /^52494646.{8}57454250$/.test(signature)
+                ? "image/webp"
+                : null
+        if (!type || type !== file.type) throw invalid()
+        await uploadFile(key, bytes, type)
+    }
+    let previous: string | null | undefined
+    try {
+        previous = await mongoose.connection.transaction(async (session) => {
+            const campaign = await requireCampaignOwner(id, userId, session)
+            const old = campaign.coverKey
+            campaign.coverKey = key
+            campaign.coverUrl = coverUrl
+            await campaign.save({ session })
+            return old
+        })
+    } catch (error) {
+        if (key) await cleanup(key)
+        throw error
+    }
+    if (previous) await cleanup(previous)
+    await changed(id, userId, "ATUALIZAR", { coverUrl })
+    return { coverUrl }
+}

@@ -22,7 +22,7 @@ import { announceJournalHash } from "./use-journal-hash-target"
 export const journalErrorStatus = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status
 
 /**
- * Corpo do diário (busca, abas e a situação da campanha), comum à página `/campanhas/[id]/diario` e à janela da mesa
+ * Corpo do diário (busca, abas e a situação da campanha), comum à página `/campanhas-maddox/[id]/diario` e à janela da mesa
  * (DND-77). Aba, filtros e âncora vêm da navegação do provedor (URL na página, estado local na janela).
  */
 export function JournalView({ summary }: { summary: MaddoxJournalSummaryDto }) {

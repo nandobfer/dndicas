@@ -5,19 +5,11 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import * as PopoverPrimitive from "@radix-ui/react-popover"
 import { motion } from "framer-motion"
 import { ImageOff, X } from "lucide-react"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/opex/avatar"
+import { portraitInitials, StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
+export { portraitInitials, StaticMemberAvatar }
 import { GlassBackdrop } from "@/components/ui/glass-backdrop"
 import { cn } from "@/lib/utils"
 import { MADDOX_PORTRAIT_HOVER_CLOSE_MS, MADDOX_PORTRAIT_HOVER_OPEN_MS, PORTRAIT_HOVER_IDLE, portraitHoverElapsed, portraitHoverPointer, type PortraitHoverState, type PortraitHoverZone } from "../../portrait-hover"
-
-/** Iniciais do nome (até duas), ou "?" sem nome. */
-export const portraitInitials = (name: string) =>
-    name
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0]?.toUpperCase())
-        .join("") || "?"
 
 export const NO_PORTRAIT_LABEL = "Sem retrato"
 
@@ -30,16 +22,6 @@ export interface MemberPortraitProps {
 }
 
 const stop = (event: SyntheticEvent) => event.stopPropagation()
-
-/** Avatar estático (o de sempre): retrato, senão as iniciais. */
-export function StaticMemberAvatar({ name, imageUrl, color, className }: MemberPortraitProps & { className?: string }) {
-    return (
-        <Avatar className={cn("h-8 w-8 border-2 border-background", className)} style={color ? { borderColor: color } : undefined}>
-            {imageUrl && <AvatarImage src={imageUrl} alt={name} className="object-cover" />}
-            <AvatarFallback className="bg-white/10 text-[11px] text-white/80">{portraitInitials(name)}</AvatarFallback>
-        </Avatar>
-    )
-}
 
 /** Imagem do retrato que cai nas iniciais quando não existe ou não carrega. */
 function PortraitArt({ name, imageUrl, color, fit, initialsClassName }: MemberPortraitProps & { fit: "cover" | "contain"; initialsClassName: string }) {

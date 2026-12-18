@@ -13,7 +13,7 @@ const post = vi.fn()
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 const { toast } = await import("sonner")
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas/c1/entrevista/cenario" }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas-maddox/c1/entrevista/cenario" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-owner", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/api", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@/lib/api")>()
@@ -228,7 +228,7 @@ describe("entrevista de cenário", () => {
         expect(await within(card).findByRole("button", { name: /Consolidando…/ })).toBeDisabled()
         expect(screen.getByRole("textbox", { name: "Sua resposta" })).toBeDisabled()
         await act(async () => resolve(ok(campaign({ status: "lobby", scenarioStatus: "done" }))))
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas/c1"))
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas-maddox/c1"))
     })
 
     it("resposta com falha mostra o erro e 'Tentar de novo'", async () => {
@@ -363,7 +363,7 @@ describe("layout e estilo da conversa", () => {
         for (const cls of ["sticky", "top-16", "z-20", "shrink-0"]) expect(header.className.split(" ")).toContain(cls)
         expect(within(header).getByRole("heading", { level: 1 })).toHaveTextContent("Entrevista de cenário")
         expect(header).toHaveTextContent("Brumas de Valdrenn")
-        expect(within(header).getByRole("link", { name: "Voltar à campanha" })).toHaveAttribute("href", "/campanhas/c1")
+        expect(within(header).getByRole("link", { name: "Voltar à campanha" })).toHaveAttribute("href", "/campanhas-maddox/c1")
         // O cabeçalho vem antes do chat, fora da área que rola.
         expect(header.compareDocumentPosition(area) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
         const log = within(panel).getByRole("log", { name: "Conversa com o Maddox" })

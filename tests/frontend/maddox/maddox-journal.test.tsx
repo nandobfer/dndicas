@@ -13,7 +13,7 @@ let search = new URLSearchParams()
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("next/navigation", () => ({
     useRouter: () => ({ push: vi.fn(), replace, refresh: vi.fn() }),
-    usePathname: () => "/campanhas/c1/diario",
+    usePathname: () => "/campanhas-maddox/c1/diario",
     useSearchParams: () => search,
 }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
@@ -114,7 +114,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         await renderJournal()
         expect(screen.getByRole("heading", { name: "Brumas" })).toBeInTheDocument()
         expect(screen.getByText("· Diário da campanha")).toBeInTheDocument()
-        expect(screen.getByRole("link", { name: /Voltar à mesa/ })).toHaveAttribute("href", "/campanhas/c1/mesa")
+        expect(screen.getByRole("link", { name: /Voltar à mesa/ })).toHaveAttribute("href", "/campanhas-maddox/c1/mesa")
         expect(screen.getByTestId("journal-state-location")).toHaveTextContent("Porão")
         expect(screen.getByTestId("journal-state-pendingDecision")).toHaveTextContent("Descer ao túnel?")
         expect(screen.queryByTestId("journal-state-situation")).not.toBeInTheDocument()
@@ -175,10 +175,10 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         expect(get).not.toHaveBeenCalledWith("/maddox/campaigns/c1/game/messages", expect.anything())
 
         fireEvent.click(screen.getByRole("tab", { name: /NPCs/ }))
-        expect(replace).toHaveBeenCalledWith("/campanhas/c1/diario?aba=npcs", { scroll: false })
+        expect(replace).toHaveBeenCalledWith("/campanhas-maddox/c1/diario?aba=npcs", { scroll: false })
         replace.mockReset()
         fireEvent.click(screen.getByRole("tab", { name: /Capítulos/ }))
-        expect(replace).toHaveBeenCalledWith("/campanhas/c1/diario", { scroll: false })
+        expect(replace).toHaveBeenCalledWith("/campanhas-maddox/c1/diario", { scroll: false })
     })
 
     it("NPCs: descrição pública e morto esmaecido com a situação", async () => {
@@ -217,7 +217,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         expect(within(quest).getByTestId("journal-quest-status")).toHaveAttribute("data-status", "concluida")
         expect(within(quest).getByTestId("journal-quest-status")).toHaveTextContent("Concluída")
         fireEvent.click(screen.getByRole("button", { name: "Concluída" }))
-        expect(replace).toHaveBeenCalledWith("/campanhas/c1/diario?aba=missoes&situacao=concluida", { scroll: false })
+        expect(replace).toHaveBeenCalledWith("/campanhas-maddox/c1/diario?aba=missoes&situacao=concluida", { scroll: false })
         view.unmount()
 
         const filtered = await renderJournal("aba=missoes&situacao=concluida")
@@ -232,7 +232,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
 
     it("o link de uma missão vindo da busca zera o filtro de situação", () => {
         const href = journalHref("c1", { memoryId: "q2", kind: "missao" })
-        expect(href).toBe("/campanhas/c1/diario?aba=missoes#anotacao-q2")
+        expect(href).toBe("/campanhas-maddox/c1/diario?aba=missoes#anotacao-q2")
         expect(new URL(href, "http://x").searchParams.get("situacao")).toBeNull()
     })
 
@@ -299,7 +299,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         await renderJournal("aba=anotacoes&tipo=relacao")
         expect(await screen.findByTestId("journal-empty")).toHaveTextContent("Nenhuma relação anotada ainda.")
         fireEvent.click(screen.getByRole("button", { name: "Fato (0)" }))
-        expect(replace).toHaveBeenCalledWith("/campanhas/c1/diario?aba=anotacoes&tipo=fato", { scroll: false })
+        expect(replace).toHaveBeenCalledWith("/campanhas-maddox/c1/diario?aba=anotacoes&tipo=fato", { scroll: false })
     })
 
     it("grupo: perfil e condição na história de cada personagem", async () => {
@@ -328,7 +328,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
     it("trocar de aba atualiza a URL", async () => {
         await renderJournal()
         fireEvent.click(screen.getByRole("tab", { name: /Grupo/ }))
-        expect(replace).toHaveBeenCalledWith("/campanhas/c1/diario?aba=grupo", { scroll: false })
+        expect(replace).toHaveBeenCalledWith("/campanhas-maddox/c1/diario?aba=grupo", { scroll: false })
     })
 
     it("busca: espera, grupos com o termo destacado, aviso de termo curto e de nada encontrado", async () => {
@@ -343,7 +343,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         expect(within(results).queryByTestId("search-group-messages")).toBeNull()
         expect(within(results).getAllByText("Javali", { selector: "mark" }).length).toBeGreaterThan(0)
         const hrefs = within(results).getAllByTestId("journal-search-hit").map((hit) => hit.getAttribute("href"))
-        expect(hrefs).toEqual(["/campanhas/c1/diario", "/campanhas/c1/diario?aba=locais#anotacao-l1"])
+        expect(hrefs).toEqual(["/campanhas-maddox/c1/diario", "/campanhas-maddox/c1/diario?aba=locais#anotacao-l1"])
 
         fireEvent.change(box, { target: { value: "dragão" } })
         expect(await screen.findByTestId("journal-search-empty", {}, { timeout: 2000 })).toHaveTextContent("Nada encontrado para “dragão”.")
@@ -392,7 +392,7 @@ describe("Diário da campanha — imagens (DND-22)", () => {
         expect(within(scene).queryByRole("link")).toBeNull()
         const portrait = screen.getByTestId("journal-image-i2")
         expect(portrait).toHaveTextContent("Retrato de Bartolomeu")
-        expect(within(portrait).getByTestId("journal-image-npc-link")).toHaveAttribute("href", "/campanhas/c1/diario?aba=npcs#npc-npc1")
+        expect(within(portrait).getByTestId("journal-image-npc-link")).toHaveAttribute("href", "/campanhas-maddox/c1/diario?aba=npcs#npc-npc1")
         fireEvent.click(within(scene).getByRole("button", { name: "Ampliar: A taverna em chamas" }))
         expect(await screen.findByRole("dialog")).toBeInTheDocument()
     })
@@ -402,7 +402,7 @@ describe("Diário da campanha — imagens (DND-22)", () => {
         const view = await renderJournal("aba=imagens")
         expect(await screen.findByTestId("journal-empty")).toHaveTextContent("O Maddox ainda não gerou imagens nesta campanha.")
         fireEvent.click(screen.getByRole("button", { name: "Retratos" }))
-        expect(replace).toHaveBeenCalledWith("/campanhas/c1/diario?aba=imagens&imagens=retratos", { scroll: false })
+        expect(replace).toHaveBeenCalledWith("/campanhas-maddox/c1/diario?aba=imagens&imagens=retratos", { scroll: false })
         view.unmount()
 
         await renderJournal("aba=imagens&imagens=retratos")
@@ -421,7 +421,7 @@ describe("Diário da campanha — imagens (DND-22)", () => {
         expect(group).toHaveTextContent("Imagens (2)")
         expect(group).toHaveTextContent("Imagem da cena")
         expect(group).toHaveTextContent("Retrato de Bartolomeu")
-        expect(within(group).getAllByTestId("journal-search-hit").map((hit) => hit.getAttribute("href"))).toEqual(["/campanhas/c1/diario?aba=imagens#imagem-i1", "/campanhas/c1/diario?aba=imagens#imagem-i2"])
+        expect(within(group).getAllByTestId("journal-search-hit").map((hit) => hit.getAttribute("href"))).toEqual(["/campanhas-maddox/c1/diario?aba=imagens#imagem-i1", "/campanhas-maddox/c1/diario?aba=imagens#imagem-i2"])
         expect(group.querySelector("img")).toHaveAttribute("src", "https://cdn/i1.png")
     })
 
@@ -432,20 +432,20 @@ describe("Diário da campanha — imagens (DND-22)", () => {
         await waitFor(() => expect(screen.getByTestId("journal-image-i2")).toHaveAttribute("data-highlighted", "true"))
         expect(screen.getByTestId("journal-image-i1")).not.toHaveAttribute("data-highlighted")
         window.location.hash = ""
-        expect(journalHref("c1", { imageId: "i9" })).toBe("/campanhas/c1/diario?aba=imagens#imagem-i9")
+        expect(journalHref("c1", { imageId: "i9" })).toBe("/campanhas-maddox/c1/diario?aba=imagens#imagem-i9")
         expect(parseJournalTab("imagens")).toBe("imagens")
     })
 })
 
 describe("Diário da campanha — links e controles", () => {
     it("links da busca e do painel levam à aba e ao item", () => {
-        expect(journalHref("c1")).toBe("/campanhas/c1/diario")
-        expect(journalHref("c1", { tab: "grupo" })).toBe("/campanhas/c1/diario?aba=grupo")
-        expect(journalHref("c1", { npcId: "n1" })).toBe("/campanhas/c1/diario?aba=npcs#npc-n1")
-        expect(journalHref("c1", { memoryId: "m1", kind: "missao" })).toBe("/campanhas/c1/diario?aba=missoes#anotacao-m1")
-        expect(journalHref("c1", { memoryId: "m1", kind: "fato" })).toBe("/campanhas/c1/diario?aba=anotacoes&tipo=fato#anotacao-m1")
-        expect(journalHref("c1", { tab: "capitulos" })).toBe("/campanhas/c1/diario")
-        expect(journalHref("c1", { memberId: "m2" })).toBe("/campanhas/c1/diario?aba=grupo#personagem-m2")
+        expect(journalHref("c1")).toBe("/campanhas-maddox/c1/diario")
+        expect(journalHref("c1", { tab: "grupo" })).toBe("/campanhas-maddox/c1/diario?aba=grupo")
+        expect(journalHref("c1", { npcId: "n1" })).toBe("/campanhas-maddox/c1/diario?aba=npcs#npc-n1")
+        expect(journalHref("c1", { memoryId: "m1", kind: "missao" })).toBe("/campanhas-maddox/c1/diario?aba=missoes#anotacao-m1")
+        expect(journalHref("c1", { memoryId: "m1", kind: "fato" })).toBe("/campanhas-maddox/c1/diario?aba=anotacoes&tipo=fato#anotacao-m1")
+        expect(journalHref("c1", { tab: "capitulos" })).toBe("/campanhas-maddox/c1/diario")
+        expect(journalHref("c1", { memberId: "m2" })).toBe("/campanhas-maddox/c1/diario?aba=grupo#personagem-m2")
         expect(parseJournalTab("qualquer")).toBe("capitulos")
         expect(parseJournalTab("historico")).toBe("capitulos")
         expect(parseJournalTab(null)).toBe("capitulos")

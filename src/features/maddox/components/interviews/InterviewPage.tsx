@@ -1,5 +1,6 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { motion } from "framer-motion"
@@ -26,7 +27,7 @@ const errorStatus = (error: unknown) => (error as { response?: { status?: number
 
 const TITLES: Record<MaddoxScriptKind, string> = { scenario: "Entrevista de cenário", character: "Entrevista de personagem" }
 
-/** `/campanhas/[id]/entrevista/(cenario|personagem)`: conversa com o Maddox entrevistador. */
+/** `/campanhas-maddox/[id]/entrevista/(cenario|personagem)`: conversa com o Maddox entrevistador. */
 export function InterviewPage({ campaignId, kind }: { campaignId: string; kind: MaddoxScriptKind }) {
     const { userId } = useAuth()
     const campaign = useMaddoxCampaign(campaignId)
@@ -57,7 +58,7 @@ export function InterviewPage({ campaignId, kind }: { campaignId: string; kind: 
 
 function BackLink({ campaignId }: { campaignId: string }) {
     return (
-        <Link href={`/campanhas/${campaignId}`} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
+        <Link href={maddoxRoutes.detail(campaignId)} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
             <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar à campanha
         </Link>
     )
@@ -212,7 +213,7 @@ function InterviewConversation({ campaign, kind, userId, header }: { campaign: M
                     <p className="flex items-center gap-2 text-sm text-white/80">
                         <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color }} aria-hidden /> Entrevista concluída. {kind === "scenario" ? "O cenário está salvo na campanha." : "Seu personagem está pronto para entrar no jogo."}
                     </p>
-                    <Button variant="outline" onClick={() => router.push(`/campanhas/${campaign.id}`)}>
+                    <Button variant="outline" onClick={() => router.push(maddoxRoutes.detail(campaign.id))}>
                         Voltar à campanha
                     </Button>
                 </div>
@@ -264,7 +265,7 @@ function InterviewConversation({ campaign, kind, userId, header }: { campaign: M
                     kind={kind}
                     pending={complete.isPending}
                     disabled={busy}
-                    onConfirm={() => complete.mutate(undefined, { onSuccess: () => router.push(`/campanhas/${campaign.id}`) })}
+                    onConfirm={() => complete.mutate(undefined, { onSuccess: () => router.push(maddoxRoutes.detail(campaign.id)) })}
                 />
             )}
             {complete.isPending && (

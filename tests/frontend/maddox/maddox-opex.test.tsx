@@ -13,7 +13,7 @@ const post = vi.fn()
 const del = vi.fn()
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas/c1" }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas-maddox/c1" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-owner", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/api", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@/lib/api")>()
@@ -136,7 +136,7 @@ describe("lobby com Personagens Opex", () => {
         const statuses = within(list).getAllByTestId("opex-status")
         expect(statuses.map((item) => item.getAttribute("data-status"))).toEqual(["interviewing", "awaiting-approval", "failed"])
         expect(within(statuses[1]!).getByText("Aguardando sua aprovação")).toBeInTheDocument()
-        expect(within(statuses[1]!).getByRole("link", { name: "Continuar" })).toHaveAttribute("href", "/campanhas/c1/entrevista/opex/m10")
+        expect(within(statuses[1]!).getByRole("link", { name: "Continuar" })).toHaveAttribute("href", "/campanhas-maddox/c1/entrevista/opex/m10")
         expect(within(statuses[2]!).getByText("O provedor não respondeu.")).toBeInTheDocument()
         fireEvent.click(within(statuses[2]!).getByRole("button", { name: /Tentar de novo/ }))
         await waitFor(() => expect(post).toHaveBeenCalledWith("/maddox/campaigns/c1/opex/m11/interview/retry", {}))

@@ -1,0 +1,156 @@
+"use client"
+import { useState } from "react"
+import { isAxiosError } from "axios"
+import { useRouter } from "next/navigation"
+import Link from "next/link"
+import { Archive, ArrowLeft, DoorOpen, Pencil, Swords, UserMinus } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { Skeleton } from "@/components/ui/opex/skeleton"
+import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { EmptyState } from "@/components/feedback/EmptyState"
+import { ErrorState } from "@/components/feedback/ErrorState"
+import { CampaignHeader, CampaignLobbyLayout, CampaignParticipantRow, CampaignParticipants } from "@/features/campaign-shared/components/CampaignLobbyLayout"
+import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
+import { CampaignInvitePanel } from "@/features/campaign-shared/components/CampaignInvitePanel"
+import { withBasePath } from "@/lib/base-path"
+import { useCampaign, useCampaignAction, useInviteLink, type Action } from "../hooks/useCampaigns"
+import { useCampaignPresence } from "../hooks/useCampaignRealtime"
+import { campaignRoutes } from "../routes"
+import { CampaignDialog } from "./CampaignDialog"
+import { CampaignBadges } from "./CampaignCard"
+import { ParticipantColorPicker } from "./ParticipantColorPicker"
+
+function InvitePanel({ id }: { id: string }) {
+    const { link, rotate } = useInviteLink(id)
+    const url = link.data?.token ? window.location.origin + withBasePath(campaignRoutes.invite(link.data.token)) : ""
+    return <CampaignInvitePanel open link={link} rotate={rotate} url={url} description="Envie este link para quem você quer convidar para a campanha." />
+}
+const confirmations = {
+    archive: ["Arquivar campanha", "A campanha ficará disponível para consulta e não aceitará novos participantes."],
+    leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar."],
+    remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite."],
+}
+export function CampaignPage({ campaignId: id }: { campaignId: string }) {
+    const router = useRouter(),
+        query = useCampaign(id),
+        action = useCampaignAction(id)
+    const campaign = query.data,
+        online = useCampaignPresence(query.isError ? undefined : campaign)
+    const [editing, setEditing] = useState(false),
+        [confirm, setConfirm] = useState<Exclude<Action, { kind: "color" }>>()
+    const back = (
+        <Button asChild variant="ghost">
+            <Link href={campaignRoutes.list()}>
+                <ArrowLeft />
+                Voltar para Campanhas
+            </Link>
+        </Button>
+    )
+    if (query.isLoading) return <Skeleton aria-label="Carregando campanha" className="h-72 w-full" />
+    if (query.isError || !campaign)
+        return (
+            <>
+                {back}
+                {isAxiosError(query.error) && query.error.response?.status === 404 ? (
+                    <EmptyState icon={Swords} title="Campanha não encontrada" description="Confira o endereço ou peça um convite ao mestre." />
+                ) : (
+                    <ErrorState title="Não foi possível abrir a campanha" onRetry={() => void query.refetch()} />
+                )}
+            </>
+        )
+    const active = campaign.status === "active",
+        owner = campaign.me.role === "owner"
+    return (
+        <CampaignLobbyLayout back={back}>
+            <CampaignHeader
+                color={campaign.me.primaryColor}
+                name={campaign.name}
+                badges={<CampaignBadges campaign={campaign} />}
+                actions={
+                    <>
+                        {active && owner && (
+                            <>
+                                <Button variant="outline" onClick={() => setEditing(true)}>
+                                    <Pencil />
+                                    Editar
+                                </Button>
+                                <Button variant="outline" onClick={() => setConfirm({ kind: "archive" })}>
+                                    <Archive />
+                                    Arquivar campanha
+                                </Button>
+                            </>
+                        )}
+                        {!owner && (
+                            <Button variant="outline" onClick={() => setConfirm({ kind: "leave" })}>
+                                <DoorOpen />
+                                Sair da campanha
+                            </Button>
+                        )}
+                    </>
+                }
+            >
+                <p className="text-sm text-white/70">Mestre: {campaign.ownerName}</p>
+                {campaign.description && <p className="whitespace-pre-wrap break-words text-sm">{campaign.description}</p>}
+                {campaign.coverUrl && <img className="max-h-60 w-full rounded-lg object-cover" src={campaign.coverUrl} alt={`Capa de ${campaign.name}`} />}
+            </CampaignHeader>
+            <CampaignParticipants
+                count={campaign.members.length}
+                description={active ? "Mestre e jogadores desta campanha." : "Campanha arquivada. Disponível apenas para consulta."}
+                aside={
+                    active && (
+                        <div className="min-w-0 space-y-6">
+                            {owner && <InvitePanel id={id} />}
+                            <ParticipantColorPicker key={campaign.me.primaryColor} id={id} color={campaign.me.primaryColor} />
+                        </div>
+                    )
+                }
+            >
+                {campaign.members.map((m) => (
+                    <CampaignParticipantRow key={m.id}>
+                        <StaticMemberAvatar name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} className="size-11" />
+                        <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium">
+                                {m.name}
+                                {m.id === campaign.me.id && " · Você"}
+                            </p>
+                            <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                                <span className="size-2 rounded-full border" style={{ backgroundColor: m.primaryColor }} />
+                                {m.role === "owner" ? "Mestre" : "Jogador"} ·{" "}
+                                {online ? online.has(m.userId) ? <span className="text-emerald-400">Online</span> : "Offline" : "Presença indisponível"}
+                            </p>
+                        </div>
+                        {owner && active && m.role === "player" && (
+                            <Button variant="ghost" aria-label={`Remover ${m.name}`} onClick={() => setConfirm({ kind: "remove", memberId: m.id })}>
+                                <UserMinus />
+                                Remover
+                            </Button>
+                        )}
+                    </CampaignParticipantRow>
+                ))}
+            </CampaignParticipants>
+            {editing && active && owner && <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />}
+            {confirm && (
+                <ConfirmDialog
+                    open
+                    onOpenChange={(open) => {
+                        if (!open) setConfirm(undefined)
+                    }}
+                    title={confirmations[confirm.kind][0] + "?"}
+                    description={confirmations[confirm.kind][1]}
+                    items={confirm.kind === "remove" ? campaign.members.filter((m) => m.id === confirm.memberId).map((m) => m.name) : undefined}
+                    confirmLabel={confirmations[confirm.kind][0]}
+                    variant="destructive"
+                    pending={action.isPending}
+                    onConfirm={() =>
+                        action.mutate(confirm, {
+                            onSuccess: () => {
+                                setConfirm(undefined)
+                                if (confirm.kind === "leave") router.replace(campaignRoutes.list())
+                            },
+                        })
+                    }
+                />
+            )}
+        </CampaignLobbyLayout>
+    )
+}

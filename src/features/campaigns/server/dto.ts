@@ -1,0 +1,71 @@
+import { withBasePath } from "@/lib/base-path"
+import { User } from "@/features/users/models/user"
+import { dbConnect } from "@/lib/db"
+import { CampaignModel, MemberModel } from "../models"
+import type { Campaign, CampaignMember } from "../types"
+import { missing, requireCampaignMember } from "./access"
+
+export async function userLabels(ids: string[]) {
+    const users = await User.find({ _id: { $in: [...new Set(ids)] } })
+        .select("name username avatarUrl")
+        .lean()
+    return new Map(users.map((user) => [String(user._id), { name: user.name?.trim() || user.username || "Usuário", avatarUrl: user.avatarUrl || null }]))
+}
+
+/** A mesma lista explícita de campos serve ao card e ao lobby. */
+async function present(ids: string[], userId: string): Promise<Campaign[]> {
+    if (!ids.length) return []
+    const campaigns = await CampaignModel.find({ _id: { $in: ids } })
+        .sort({ updatedAt: -1 })
+        .lean()
+    const rows = await MemberModel.find({ campaignId: { $in: ids }, status: "joined" })
+        .sort({ role: 1, joinedAt: 1, _id: 1 })
+        .lean()
+    const labels = await userLabels(rows.map((row) => row.userId))
+    const groups = new Map<string, CampaignMember[]>()
+    for (const row of rows) {
+        const id = String(row.campaignId)
+        const members = groups.get(id) ?? []
+        members.push({
+            id: String(row._id),
+            userId: row.userId,
+            role: row.role,
+            primaryColor: row.primaryColor,
+            ...(labels.get(row.userId) ?? { name: "Usuário", avatarUrl: null }),
+        })
+        groups.set(id, members)
+    }
+    return campaigns.flatMap((c) => {
+        const id = String(c._id),
+            members = groups.get(id) ?? [],
+            me = members.find((m) => m.userId === userId)
+        if (!me) return []
+        return [
+            {
+                id,
+                name: c.name,
+                description: c.description,
+                system: c.system,
+                ownerName: labels.get(c.ownerId)?.name ?? "Mestre",
+                coverUrl: c.coverUrl ? withBasePath(c.coverUrl) : null,
+                status: c.status,
+                accessVersion: c.accessVersion,
+                updatedAt: c.updatedAt.toISOString(),
+                members,
+                me,
+            },
+        ]
+    })
+}
+
+export async function listMyCampaigns(userId: string) {
+    await dbConnect()
+    const ids = await MemberModel.distinct("campaignId", { userId, status: "joined" })
+    return present(ids.map(String), userId)
+}
+export async function getCampaignDetail(id: string, userId: string) {
+    await requireCampaignMember(id, userId)
+    const [campaign] = await present([id], userId)
+    if (!campaign) throw missing()
+    return campaign
+}

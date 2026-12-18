@@ -1,5 +1,6 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
 import Link from "next/link"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { AlertTriangle, BookOpen, Hourglass, MessageCircle, RotateCcw } from "lucide-react"
@@ -98,7 +99,7 @@ function ScenarioInterviewCard({ campaign }: { campaign: MaddoxCampaignDetailDto
             <CardContent>
                 {isOwner ? (
                     <Button asChild>
-                        <Link href={`/campanhas/${campaign.id}/entrevista/cenario`}>
+                        <Link href={maddoxRoutes.interview(campaign.id, "cenario")}>
                             <MessageCircle aria-hidden /> {started ? "Continuar entrevista de cenário" : "Começar entrevista de cenário"}
                         </Link>
                     </Button>

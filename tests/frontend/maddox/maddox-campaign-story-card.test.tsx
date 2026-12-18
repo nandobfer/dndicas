@@ -20,7 +20,7 @@ const channel = {
 const emit = (event: string) => handlers.get(event)?.forEach((handler) => handler())
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas/c1" }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas-maddox/c1" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-owner", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => true, acquireChannel: () => channel, releaseChannel: vi.fn() }))
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -134,7 +134,7 @@ describe("card da história na página da campanha (DND-37)", () => {
     it("cenário não concluído: dono vê a chamada para a entrevista e o resumo do Diário não é buscado", async () => {
         campaign = detail({ scenarioStatus: "pending" })
         renderWithQueryClient(<CampaignPage campaignId="c1" />)
-        expect(await screen.findByRole("link", { name: /Começar entrevista de cenário/ })).toHaveAttribute("href", "/campanhas/c1/entrevista/cenario")
+        expect(await screen.findByRole("link", { name: /Começar entrevista de cenário/ })).toHaveAttribute("href", "/campanhas-maddox/c1/entrevista/cenario")
         expect(screen.queryByTestId("table-tutorial")).not.toBeInTheDocument()
         expect(journalCalls()).toBe(0)
     })
@@ -174,7 +174,7 @@ describe("card da história na página da campanha (DND-37)", () => {
 
         // O texto do cenário sai do card e fica no Diário.
         expect(screen.queryByText(/Aethra, um reino coberto de brumas/)).not.toBeInTheDocument()
-        expect(screen.getByTestId("campaign-scenario-link")).toHaveAttribute("href", "/campanhas/c1/diario")
+        expect(screen.getByTestId("campaign-scenario-link")).toHaveAttribute("href", "/campanhas-maddox/c1/diario")
     })
 
     it("os botões da demonstração não têm efeito: a conversa com o mestre não abre nem envia nada", async () => {
@@ -230,7 +230,7 @@ describe("card da história na página da campanha (DND-37)", () => {
         expect(within(card).queryByTestId("journal-state-situation")).not.toBeInTheDocument()
         expect(within(card).getByRole("list", { name: "Missões ativas" })).toHaveTextContent("Resgatar o ferreiro")
         expect(within(card).getByTestId("journal-memories-unavailable")).toBeInTheDocument()
-        expect(within(card).getByTestId("campaign-scenario-link")).toHaveAttribute("href", "/campanhas/c1/diario")
+        expect(within(card).getByTestId("campaign-scenario-link")).toHaveAttribute("href", "/campanhas-maddox/c1/diario")
     })
 
     it("situação longa: \"Ver mais\" expande e recolhe com aria-expanded", async () => {

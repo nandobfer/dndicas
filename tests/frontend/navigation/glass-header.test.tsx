@@ -93,7 +93,7 @@ describe("GlassHeader (desktop)", () => {
         granted = ["maddox.play", "audit.view"]
         rerender(<GlassHeader />)
         fireEvent.click(desktop().getByRole("button", { name: "Campanhas" }))
-        expect(desktop().getByRole("link", { name: "Campanhas Maddox" })).toHaveAttribute("href", "/campanhas")
+        expect(desktop().getByRole("link", { name: "Campanhas Maddox" })).toHaveAttribute("href", "/campanhas-maddox")
         fireEvent.click(desktop().getByRole("button", { name: "Administração" }))
         expect(within(desktop().getByRole("region")).getAllByRole("link").map((link) => link.textContent)).toEqual(["Logs"])
     })

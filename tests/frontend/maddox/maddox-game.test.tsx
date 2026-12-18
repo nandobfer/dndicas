@@ -27,7 +27,7 @@ const releaseChannel = vi.fn()
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 const nav = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }))
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push, replace: nav.replace, refresh: vi.fn() }), usePathname: () => "/campanhas/c1/mesa" }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push, replace: nav.replace, refresh: vi.fn() }), usePathname: () => "/campanhas-maddox/c1/mesa" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-owner", isSignedIn: true, isLoaded: true, can: () => true }) }))
 const addWindow = vi.fn()
 /**
@@ -442,7 +442,7 @@ describe("mesa Maddox — ações do jogador", () => {
 
         await renderGame(gameState({ me: ME({ ready: false, eligible: false }) }))
         expect(screen.getByTestId("game-composer-hint")).toHaveTextContent("Conclua a entrevista de personagem")
-        expect(screen.getByRole("link", { name: /Entrevista do personagem/ })).toHaveAttribute("href", "/campanhas/c1/entrevista/personagem")
+        expect(screen.getByRole("link", { name: /Entrevista do personagem/ })).toHaveAttribute("href", "/campanhas-maddox/c1/entrevista/personagem")
     })
 })
 
@@ -569,7 +569,7 @@ describe("mesa Maddox — participantes e presença", () => {
         nav.replace.mockClear()
         get.mockResolvedValue(ok(gameState({ status: "lobby", resetAt: "2026-11-11T10:00:00.000Z" })))
         renderWithQueryClient(<GamePage campaignId="c1" />)
-        await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/campanhas/c1?aviso=reiniciada"))
+        await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/campanhas-maddox/c1?aviso=reiniciada"))
         expect(screen.getByText("O dono reiniciou a campanha.")).toBeInTheDocument()
         expect(screen.queryByText("A campanha ainda não começou")).not.toBeInTheDocument()
     })
@@ -785,7 +785,7 @@ describe("mesa Maddox — layout em tela inteira", () => {
         for (const cls of ["sticky", "top-16", "z-20", "shrink-0"]) expect(header.className.split(" ")).toContain(cls)
         expect(within(header).getByRole("heading", { level: 1 })).toHaveTextContent("Brumas")
         expect(header).toHaveTextContent("Turno 1")
-        expect(within(header).getByRole("link", { name: "Voltar à campanha" })).toHaveAttribute("href", "/campanhas/c1")
+        expect(within(header).getByRole("link", { name: "Voltar à campanha" })).toHaveAttribute("href", "/campanhas-maddox/c1")
         expect(header).toContainElement(screen.getByTestId("turn-banner"))
         const sheetButton = within(header).getByRole("button", { name: /Minha ficha/ })
         expect(sheetButton.closest("div")!.className.split(" ")).toContain("ml-auto")
@@ -1093,13 +1093,13 @@ describe("mesa Maddox — testes pedidos pelo Maddox (Maddox 5)", () => {
         // DND-77: "Diário" abre a janela sobre a mesa (botão, não link).
         expect(screen.getByTestId("journal-link").tagName).toBe("BUTTON")
         expect(screen.getByTestId("journal-link")).not.toHaveAttribute("href")
-        expect(within(screen.getByTestId("npc-n1")).getByRole("link")).toHaveAttribute("href", "/campanhas/c1/diario?aba=npcs#npc-n1")
+        expect(within(screen.getByTestId("npc-n1")).getByRole("link")).toHaveAttribute("href", "/campanhas-maddox/c1/diario?aba=npcs#npc-n1")
 
         fireEvent.click(screen.getByTestId("journal-search-open"))
         const dialog = await screen.findByRole("dialog")
         fireEvent.change(within(dialog).getByRole("searchbox", { name: "Buscar no diário" }), { target: { value: "bart" } })
         const hits = await within(dialog).findAllByTestId("journal-search-hit", {}, { timeout: 2000 })
-        expect(hits.map((hit) => hit.getAttribute("href"))).toEqual(["/campanhas/c1/diario?aba=npcs#npc-n1"])
+        expect(hits.map((hit) => hit.getAttribute("href"))).toEqual(["/campanhas-maddox/c1/diario?aba=npcs#npc-n1"])
         expect(get).toHaveBeenCalledWith("/maddox/campaigns/c1/journal/search", { params: { q: "bart" } })
         expect(within(dialog).queryByTestId("search-group-messages")).toBeNull()
         fireEvent.click(hits[0]!)

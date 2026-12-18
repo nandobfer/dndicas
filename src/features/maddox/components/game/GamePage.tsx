@@ -1,5 +1,6 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -58,7 +59,7 @@ import { JournalWindowButton } from "../journal/JournalWindow"
 
 const errorStatus = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status
 
-/** `/campanhas/[id]/mesa`: o jogo por turnos (turno do mestre e turno dos jogadores), em tempo real. */
+/** `/campanhas-maddox/[id]/mesa`: o jogo por turnos (turno do mestre e turno dos jogadores), em tempo real. */
 export function GamePage({ campaignId }: { campaignId: string }) {
     const { userId } = useAuth()
     const game = useMaddoxGame(campaignId)
@@ -103,7 +104,7 @@ export function GamePage({ campaignId }: { campaignId: string }) {
 function ResetRedirect({ campaignId }: { campaignId: string }) {
     const router = useRouter()
     useEffect(() => {
-        router.replace(`/campanhas/${campaignId}?${MADDOX_RESET_NOTICE_PARAM}=${MADDOX_RESET_NOTICE_VALUE}`)
+        router.replace(`${maddoxRoutes.detail(campaignId)}?${MADDOX_RESET_NOTICE_PARAM}=${MADDOX_RESET_NOTICE_VALUE}`)
     }, [campaignId, router])
     return (
         <div className="space-y-6" aria-busy="true" data-testid="reset-redirect">
@@ -115,7 +116,7 @@ function ResetRedirect({ campaignId }: { campaignId: string }) {
 
 function BackLink({ campaignId }: { campaignId: string }) {
     return (
-        <Link href={`/campanhas/${campaignId}`} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
+        <Link href={maddoxRoutes.detail(campaignId)} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
             <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar à campanha
         </Link>
     )
@@ -385,7 +386,7 @@ function GameTable({ state, presence, stream }: { state: MaddoxGameStateDto; pre
                     {!state.me.ready && (
                         <div className="border-t px-4 py-2.5">
                             <Button size="sm" asChild>
-                                <Link href={`/campanhas/${state.campaignId}/entrevista/personagem`}>
+                                <Link href={maddoxRoutes.interview(state.campaignId, "personagem")}>
                                     <MessageCircle aria-hidden /> Entrevista do personagem
                                 </Link>
                             </Button>

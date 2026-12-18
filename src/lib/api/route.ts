@@ -32,7 +32,11 @@ export function withRoute<P extends Record<string, string> = Record<string, neve
             return await handler({ req, params })
         } catch (error) {
             if (error instanceof DomainError) return fail(error.status, error.message, error.code, error.details)
-            logApiError({ route: req.nextUrl?.pathname ?? "", method: req.method, error })
+            const route = req.nextUrl?.pathname ?? ""
+            // O endereço de aceite e erros do driver podem conter o token de acesso.
+            if (route.startsWith("/api/campaigns/invites/") || /^\/api\/campaigns\/[^/]+\/invite\/?$/.test(route)) {
+                logApiError({ route: route.replace(/\/invites\/.*/, "/invites/[token]"), method: req.method, error: new Error("Falha no convite de campanha") })
+            } else logApiError({ route, method: req.method, error })
             return fail(500, "Erro interno. Tente novamente.")
         }
     }

@@ -1082,7 +1082,7 @@ export const MADDOX_INTERVIEW_STATUS_DEFS: Record<MaddoxInterviewStatus | "propo
     done: { label: "Entrevista concluída", rarity: "legendary" },
 }
 
-/** Rotas pt-BR das entrevistas (`/campanhas/[id]/entrevista/...`). */
+/** Rotas pt-BR das entrevistas (`/campanhas-maddox/[id]/entrevista/...`). */
 export const MADDOX_INTERVIEW_SLUGS: Record<MaddoxScriptKind, string> = { scenario: "cenario", character: "personagem" }
 
 /** Linha que o entrevistador acrescenta ao fim da síntese para propor a conclusão (removida antes de gravar/mostrar). */

@@ -1,0 +1,41 @@
+import { Schema, model, models, type Model, type InferSchemaType } from "mongoose"
+
+const campaign = new Schema(
+    {
+        name: { type: String, required: true },
+        description: { type: String, default: "" },
+        system: { type: String, enum: ["dnd"] as const, default: "dnd", immutable: true },
+        ownerId: { type: String, required: true, immutable: true },
+        status: { type: String, enum: ["active", "archived"] as const, default: "active" },
+        coverKey: String,
+        coverUrl: String,
+        archivedAt: Date,
+        invite: { token: { type: String, select: false }, rotatedAt: Date },
+        accessVersion: { type: Number, default: 1 },
+        revision: { type: Number, default: 0 },
+    },
+    { timestamps: true, collection: "campaigns" },
+)
+campaign.index({ ownerId: 1, status: 1, updatedAt: -1 })
+campaign.index({ "invite.token": 1 }, { unique: true, partialFilterExpression: { "invite.token": { $type: "string" } } })
+
+const member = new Schema(
+    {
+        campaignId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+        userId: { type: String, required: true, immutable: true },
+        role: { type: String, enum: ["owner", "player"] as const, required: true, immutable: true },
+        status: { type: String, enum: ["joined", "left", "removed"] as const, default: "joined" },
+        primaryColor: { type: String, required: true, match: /^#[a-f0-9]{6}$/ },
+        invitedBy: String,
+        joinedAt: { type: Date, default: Date.now },
+        leftAt: Date,
+        removedAt: Date,
+    },
+    { timestamps: true, collection: "campaign_members" },
+)
+member.index({ campaignId: 1, userId: 1 }, { unique: true })
+member.index({ userId: 1, status: 1 })
+member.index({ campaignId: 1, status: 1 })
+
+export const CampaignModel = (models.Campaign as Model<InferSchemaType<typeof campaign>>) || model("Campaign", campaign)
+export const MemberModel = (models.CampaignMember as Model<InferSchemaType<typeof member>>) || model("CampaignMember", member)

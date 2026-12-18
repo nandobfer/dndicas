@@ -1,5 +1,6 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
 import { useMemo } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
@@ -21,7 +22,7 @@ import { journalHref, MADDOX_JOURNAL_DEFAULT_TAB, MADDOX_JOURNAL_NOTE_KINDS, par
 import { JournalNavigationProvider, type JournalNavigation, type JournalQuestFilter } from "./journal-navigation"
 import { journalErrorStatus, JournalView } from "./JournalView"
 
-/** `/campanhas/[id]/diario`: capítulos, imagens, NPCs, locais, missões, anotações, o grupo e a busca — só o que os jogadores sabem. */
+/** `/campanhas-maddox/[id]/diario`: capítulos, imagens, NPCs, locais, missões, anotações, o grupo e a busca — só o que os jogadores sabem. */
 export function JournalPage({ campaignId }: { campaignId: string }) {
     const { userId } = useAuth()
     const summary = useMaddoxJournalSummary(campaignId)
@@ -38,7 +39,7 @@ export function JournalPage({ campaignId }: { campaignId: string }) {
     if (summary.isError || !summary.data) {
         return (
             <div className="space-y-6">
-                <Link href={`/campanhas/${campaignId}`} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
+                <Link href={maddoxRoutes.detail(campaignId)} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
                     <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar à campanha
                 </Link>
                 {journalErrorStatus(summary.error) === 404 ? (
@@ -113,7 +114,7 @@ function Journal({ summary }: { summary: MaddoxJournalSummaryDto }) {
                 actions={
                     summary.status === "active" ? (
                         <Button size="sm" variant="outline" asChild>
-                            <Link href={`/campanhas/${summary.campaignId}/mesa`}>
+                            <Link href={maddoxRoutes.game(summary.campaignId)}>
                                 <Dices aria-hidden /> Voltar à mesa
                             </Link>
                         </Button>

@@ -15,7 +15,7 @@ const patch = vi.fn()
 const del = vi.fn()
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas" }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas-maddox" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-owner", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/api", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@/lib/api")>()
@@ -110,8 +110,8 @@ describe("lista de campanhas", () => {
         renderWithQueryClient(<CampaignsPage />)
 
         const first = cardOf(await screen.findByRole("link", { name: "Abrir a campanha Brumas de Valdrenn" }))
-        expect(screen.getByRole("link", { name: "Abrir a campanha Brumas de Valdrenn" })).toHaveAttribute("href", "/campanhas/c1")
-        expect(screen.getByRole("link", { name: "Abrir a campanha Mar de Cinzas" })).toHaveAttribute("href", "/campanhas/c2")
+        expect(screen.getByRole("link", { name: "Abrir a campanha Brumas de Valdrenn" })).toHaveAttribute("href", "/campanhas-maddox/c1")
+        expect(screen.getByRole("link", { name: "Abrir a campanha Mar de Cinzas" })).toHaveAttribute("href", "/campanhas-maddox/c2")
         expect(sameColor(within(first).getByText("Fiel ao D&D").style.color, rarityColors.legendary)).toBe(true)
         expect(within(first).getByText("Dono")).toBeInTheDocument()
         expect(within(first).getByText("Você ainda não criou seu personagem")).toBeInTheDocument()
@@ -223,7 +223,7 @@ describe("lista de campanhas", () => {
         fireEvent.change(screen.getByLabelText("Nome da campanha"), { target: { value: "Nova Mesa" } })
         fireEvent.click(screen.getByRole("button", { name: "Criar campanha" }))
         await waitFor(() => expect(post).toHaveBeenCalledWith("/maddox/campaigns", { name: "Nova Mesa", rigor: "fiel-dnd", density: "equilibrada", combatDifficulty: "equilibrado", showCheckDc: false, progression: "marco" }))
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas/c9/entrevista/cenario"))
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas-maddox/c9/entrevista/cenario"))
     })
 
     it("CD dos testes na criação: 'Visível' vai no POST nos graus com testes; em grau narrativo o campo some e não é enviado", async () => {
@@ -408,9 +408,9 @@ describe("página da campanha (lobby)", () => {
         expect(within(actions).getByRole("button", { name: /Gerar novo link/ })).toBeInTheDocument()
         expect(link.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
         expect(link.className).toContain("w-full")
-        expect((link as HTMLInputElement).value).toBe(`${window.location.origin}/campanhas/convite/${TOKEN}`)
+        expect((link as HTMLInputElement).value).toBe(`${window.location.origin}/campanhas-maddox/convite/${TOKEN}`)
         fireEvent.click(screen.getByRole("button", { name: /Copiar link/ }))
-        await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/campanhas/convite/${TOKEN}`))
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/campanhas-maddox/convite/${TOKEN}`))
 
         fireEvent.click(screen.getByRole("button", { name: /Gerar novo link/ }))
         const dialog = await screen.findByRole("alertdialog")
@@ -435,7 +435,7 @@ describe("página da campanha (lobby)", () => {
         get.mockImplementation(async (url: string) => (url.endsWith("/invite") ? ok({ token: TOKEN, rotatedAt: null }) : ok(detail({ scenarioStatus: "done" }))))
         const view = renderWithQueryClient(<CampaignPage campaignId="c1" />)
         const create = await screen.findByRole("link", { name: /Criar personagem/ })
-        expect(create).toHaveAttribute("href", "/campanhas/c1/entrevista/personagem")
+        expect(create).toHaveAttribute("href", "/campanhas-maddox/c1/entrevista/personagem")
         fireEvent.click(create)
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
         expect(screen.queryByLabelText("Nome do personagem")).not.toBeInTheDocument()
@@ -460,7 +460,7 @@ describe("página da campanha (lobby)", () => {
         fireEvent.click(screen.getByRole("button", { name: /Sair da campanha/ }))
         fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: /Sair/ }))
         await waitFor(() => expect(del).toHaveBeenCalledWith("/maddox/campaigns/c1/members/m2"))
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas"))
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas-maddox"))
     })
 
     const ownerDetail = (over: Partial<MaddoxCampaignDetailDto> = {}) => {
@@ -709,7 +709,7 @@ describe("página da campanha (lobby)", () => {
         get.mockResolvedValue(ok(detail({ myRole: "player", myMemberId: "m2", myCharacter: draft, members: players, scenarioStatus: "done" })))
         renderWithQueryClient(<CampaignPage campaignId="c1" />)
         const row = (await screen.findByText("Personagem em criação")).closest("li")!
-        expect(within(row).getByRole("link", { name: /Entrevista do personagem/ })).toHaveAttribute("href", "/campanhas/c1/entrevista/personagem")
+        expect(within(row).getByRole("link", { name: /Entrevista do personagem/ })).toHaveAttribute("href", "/campanhas-maddox/c1/entrevista/personagem")
         expect(screen.queryByRole("button", { name: /Editar personagem/ })).not.toBeInTheDocument()
         expect(screen.queryByRole("button", { name: /Criar personagem/ })).not.toBeInTheDocument()
     })
@@ -776,7 +776,7 @@ describe("convite", () => {
         expect(screen.getByText("2 participante(s)", { exact: false })).toBeInTheDocument()
         fireEvent.click(screen.getByRole("button", { name: /Entrar na campanha/ }))
         await waitFor(() => expect(post).toHaveBeenCalledWith(`/maddox/campaigns/invites/${TOKEN}`))
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas/c1"))
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas-maddox/c1"))
     })
 
     it("quem já participa vê 'abrir campanha' em vez de entrar", async () => {
@@ -784,7 +784,7 @@ describe("convite", () => {
         renderWithQueryClient(<InviteAcceptPage token={TOKEN} />)
         fireEvent.click(await screen.findByRole("button", { name: "Você já participa: abrir campanha" }))
         expect(screen.queryByRole("button", { name: /Entrar na campanha/ })).not.toBeInTheDocument()
-        expect(push).toHaveBeenCalledWith("/campanhas/c1")
+        expect(push).toHaveBeenCalledWith("/campanhas-maddox/c1")
         expect(post).not.toHaveBeenCalled()
     })
 
@@ -811,7 +811,7 @@ describe("lobby com as entrevistas (Maddox 2)", () => {
         get.mockImplementation(async (url: string) => invite(url, detail()))
         renderWithQueryClient(<CampaignPage campaignId="c1" />)
         const link = await screen.findByRole("link", { name: /Começar entrevista de cenário/ })
-        expect(link).toHaveAttribute("href", "/campanhas/c1/entrevista/cenario")
+        expect(link).toHaveAttribute("href", "/campanhas-maddox/c1/entrevista/cenario")
     })
 
     it("dono com a entrevista começada vê 'Continuar'", async () => {
@@ -836,8 +836,8 @@ describe("lobby com as entrevistas (Maddox 2)", () => {
         expect(await screen.findByTestId("table-tutorial")).toBeInTheDocument()
         expect(screen.queryByText("Aethra")).not.toBeInTheDocument()
         expect(screen.queryByText("Numa taverna.")).not.toBeInTheDocument()
-        expect(screen.getByTestId("campaign-scenario-link")).toHaveAttribute("href", "/campanhas/c1/diario")
-        expect(screen.getByRole("link", { name: /Entrevista do personagem/ })).toHaveAttribute("href", "/campanhas/c1/entrevista/personagem")
+        expect(screen.getByTestId("campaign-scenario-link")).toHaveAttribute("href", "/campanhas-maddox/c1/diario")
+        expect(screen.getByRole("link", { name: /Entrevista do personagem/ })).toHaveAttribute("href", "/campanhas-maddox/c1/entrevista/personagem")
         const row = within(screen.getByRole("list", { name: "Participantes" })).getByText("Lyra").closest("li")!
         expect(within(row).getByText("Entrevista pendente")).toBeInTheDocument()
         expect(screen.getByText(/0 de 2 participante\(s\) prontos para jogar/)).toBeInTheDocument()
@@ -901,7 +901,7 @@ describe("lobby com a mesa (Maddox 3)", () => {
         expect(within(dialog).getByText(/Jogam 2 participante\(s\) pronto\(s\)/)).toBeInTheDocument()
         fireEvent.click(within(dialog).getByRole("button", { name: "Iniciar campanha" }))
         await waitFor(() => expect(post).toHaveBeenCalledWith("/maddox/campaigns/c1/start"))
-        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas/c1/mesa"))
+        await waitFor(() => expect(push).toHaveBeenCalledWith("/campanhas-maddox/c1/mesa"))
     })
 
     it("sem o cenário ou sem a entrevista do dono, o botão fica desabilitado com o motivo", async () => {
@@ -930,8 +930,8 @@ describe("lobby com a mesa (Maddox 3)", () => {
 
         get.mockImplementation(async (url: string) => invite(url, detail({ status: "active", turnNumber: 3, turnPhase: "players", scenarioStatus: "done", rigorLocked: true, members: readyMembers() })))
         renderWithQueryClient(<CampaignPage campaignId="c1" />)
-        expect(await screen.findByRole("link", { name: /Entrar na mesa/ })).toHaveAttribute("href", "/campanhas/c1/mesa")
-        expect(screen.getByRole("link", { name: /Diário/ })).toHaveAttribute("href", "/campanhas/c1/diario")
+        expect(await screen.findByRole("link", { name: /Entrar na mesa/ })).toHaveAttribute("href", "/campanhas-maddox/c1/mesa")
+        expect(screen.getByRole("link", { name: /Diário/ })).toHaveAttribute("href", "/campanhas-maddox/c1/diario")
         expect(screen.getByTestId("campaign-active-banner")).toHaveTextContent("Em andamento · Turno 3 · Turno dos jogadores")
         expect(screen.queryByRole("button", { name: /Iniciar campanha/ })).not.toBeInTheDocument()
     })

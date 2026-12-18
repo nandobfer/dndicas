@@ -27,11 +27,17 @@ export type ParsedChannel =
     | { kind: "opex-user"; userId: string }
     | { kind: "opex-anonymous"; anonymousId: string }
     | { kind: "maddox-user"; userId: string }
+    | { kind: "campaigns-user"; userId: string }
+    | { kind: "campaigns-presence"; campaignId: string; version: number }
     | { kind: "maddox-campaign-presence"; campaignId: string }
     | { kind: "unknown" }
 
 export function parseChannel(channel: string): ParsedChannel {
     if (channel === appChannel()) return { kind: "app" }
+    const user = /^private-campaigns-u-([a-f0-9]{24})$/.exec(channel)
+    if (user) return { kind: "campaigns-user", userId: user[1] }
+    const lobby = /^presence-campaigns-c-([a-f0-9]{24})-([1-9]\d*)$/.exec(channel)
+    if (lobby && Number.isSafeInteger(Number(lobby[2]))) return { kind: "campaigns-presence", campaignId: lobby[1], version: Number(lobby[2]) }
     if (channel.startsWith("private-integration-")) {
         return { kind: "integration", integrationId: channel.slice("private-integration-".length) }
     }
@@ -69,6 +75,9 @@ export function isChannelAuthorized(channel: string, viewer: ChannelViewer): boo
             return integrationLogsPermission(parsed.integrationId) !== null && (viewer.user?.permissions.some(key => key === "*" || key === integrationLogsPermission(parsed.integrationId)) ?? false)
         case "opex-user":
             return viewer.user?.id === parsed.userId
+        case "campaigns-user":
+        case "campaigns-presence":
+            return !!viewer.user && (parsed.kind === "campaigns-presence" || viewer.user.id === parsed.userId) && viewer.user.permissions.some(key => key === "*" || key === "campaigns.play")
         case "maddox-user":
             return viewer.user !== null && viewer.user.id === parsed.userId
         case "maddox-campaign-presence":
