@@ -16,6 +16,7 @@ import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-index
 import { DomainError } from "@/lib/api/route"
 import * as campaigns from "@/app/api/campaigns/route"
 import * as detail from "@/app/api/campaigns/[id]/route"
+import { GET as presence } from "@/app/api/campaigns/[id]/presence/route"
 import * as invite from "@/app/api/campaigns/[id]/invite/route"
 import * as join from "@/app/api/campaigns/invites/[token]/route"
 import * as cover from "@/app/api/campaigns/[id]/cover/route"
@@ -28,7 +29,8 @@ import { POST as authorize } from "@/app/api/pusher/auth/route"
 const mock = vi.hoisted(() => ({ audit: vi.fn(), publish: vi.fn(), upload: vi.fn(), erase: vi.fn(), sign: vi.fn(() => ({ auth: "ok" })) }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: mock.publish }))
-vi.mock("@/lib/pusher/server", () => ({ getPusherServer: async () => ({ authorizeChannel: mock.sign }) }))
+const brokerGet = vi.fn()
+vi.mock("@/lib/pusher/server", () => ({ getPusherServer: async () => ({ authorizeChannel: mock.sign }), getRawPusherServer: async () => ({ get: brokerGet }) }))
 vi.mock("@/features/opex-agent/server/anonymous", () => ({ readAnonymousId: async () => null }))
 vi.mock("@/lib/storage/s3", () => ({
     uploadFile: mock.upload,
@@ -85,6 +87,7 @@ it("protege todos os handlers e recusa identidade e papel enviados pelo cliente"
         campaigns.GET,
         campaigns.POST,
         detail.GET,
+        presence,
         detail.PATCH,
         invite.GET,
         invite.POST,
@@ -177,9 +180,53 @@ it("invalida o convite aberto, resolve renovações simultâneas e arquiva em co
     )
 })
 
+it("isola a assinatura mantida aberta sem aviso e recusa até a leitura em curso na remoção", async () => {
+    const { id, token } = await setup()
+    await joinByInvite(token, player)
+    const { me } = await getCampaignDetail(id, player)
+    const sockets = new Map<string, Set<() => void>>()
+    const connect = async (userId: string, version: number) => {
+        actor = { id: userId, permissions: ["campaigns.play"] }
+        const name = campaignsPresenceChannel(id, version, userId)
+        expect(await subscribe(name)).toBe(200)
+        const receive = vi.fn()
+        const subscribers = sockets.get(name) ?? new Set<() => void>()
+        subscribers.forEach(notify => notify())
+        subscribers.add(receive)
+        sockets.set(name, subscribers)
+        return { receive, close: () => {
+            subscribers.delete(receive)
+            subscribers.forEach(notify => notify())
+            if (!subscribers.size) sockets.delete(name)
+        } }
+    }
+    const master = await connect(owner, 1)
+    const stale = await connect(player, 1)
+    expect(await subscribe(campaignsPresenceChannel(id, 1, owner))).toBe(403)
+    expect(await subscribe(`presence-campaigns-c-${id}-1`)).toBe(403)
+    const snapshot = () => Response.json({ channels: Object.fromEntries([...sockets.keys()].map(key => [key, {}])) })
+    const read = () => presence(request({}), params(id))
+    brokerGet.mockImplementationOnce(snapshot)
+    expect((await (await read()).json()).data.online.sort()).toEqual([owner, player].sort())
+    brokerGet.mockImplementationOnce(async () => {
+        await removeMember(id, owner, me.id)
+        return snapshot()
+    })
+    expect((await read()).status).toBe(404)
+    expect((await read()).status).toBe(404)
+    master.close()
+    await connect(owner, 2)
+    expect(sockets.has(campaignsPresenceChannel(id, 1, player))).toBe(true)
+    expect(stale.receive).not.toHaveBeenCalled()
+    brokerGet.mockImplementationOnce(snapshot)
+    expect((await (await read()).json()).data).toEqual({ version: 2, online: [owner] })
+    brokerGet.mockRejectedValueOnce(new Error("indisponível"))
+    expect((await (await read()).json()).data).toBeNull()
+})
+
 it("preserva cor no retorno, revoga acesso e troca versão de presença", async () => {
     const { id, token } = await setup()
-    const channel = (version: number) => campaignsPresenceChannel(id, version)
+    const channel = (version: number) => campaignsPresenceChannel(id, version, actor!.id)
     expect(await subscribe(campaignsUserChannel(owner))).toBe(200)
     expect(await subscribe(campaignsUserChannel(player))).toBe(403)
     actor = { id: player, permissions: ["maddox.play"] }

@@ -21,6 +21,7 @@ Páginas, API e canais exigem a identidade efetiva do Perfix e `campaigns.play` 
 |---|---|
 | raiz | GET minhas campanhas, POST `{name, description?}` |
 | `[id]` | GET lobby, PATCH nome e/ou descrição |
+| `[id]/presence` | GET presença da versão atual ou `null` se indisponível; exige permissão e vínculo ativo |
 | `[id]/archive` | POST arquivar |
 | `[id]/cover` | GET imagem privada sem cache, POST multipart `file` PNG/JPEG/WebP até 5 MB, DELETE remover |
 | `[id]/invite` | GET token vigente ou nulo, POST gerar/renovar imediatamente (somente mestre) |
@@ -35,6 +36,8 @@ Token aleatório de 32 bytes em base64url, `select: false`, índice único parci
 
 `private-campaigns-u-{userId}` recebe apenas `{campaignId}` nos eventos `campaigns.campaign.changed`, `campaigns.members.changed`, `campaigns.member.color-changed` e `campaigns.access.revoked`. Este último é individual e descarta o cache do lobby. Saída e remoção incrementam `accessVersion` na mesma transação; os demais reconsultam e trocam a assinatura. Não publicar conteúdo no canal de presença.
 
-`presence-campaigns-c-{campaignId}-{accessVersion}` exige vínculo ativo e versão atual na autorização. `user_id` efetivo agrega abas; os demais dados vêm da API. Presença não altera a campanha. Revalidar após reconectar e a cada 30 segundos, inclusive sem Pusher. Indisponibilidade não significa offline.
+Cada conta assina somente `presence-campaigns-c-{campaignId}-{accessVersion}-u-{userId}` com vínculo ativo, identidade efetiva e versão atual. Assim uma assinatura antiga ainda aberta não recebe eventos automáticos de entrada ou saída de outras contas. Abas da mesma pessoa ocupam o mesmo canal. A cada 3 segundos o lobby consulta a API, que agrega canais ocupados da versão vigente e revalida o acesso após consultar o Pusher. Presença não altera a campanha. Revalidar o lobby após reconectar e a cada 30 segundos, inclusive sem Pusher. Indisponibilidade não significa offline.
+
+Os links diretos dos lobbies humano e Maddox preservam o destino canônico no `callbackUrl` do login e revalidam a permissão da modalidade ao voltar.
 
 Testes: `tests/backend/campaigns` (replica set isolado, integrações simuladas) e `tests/frontend/campaigns` (happy-dom).

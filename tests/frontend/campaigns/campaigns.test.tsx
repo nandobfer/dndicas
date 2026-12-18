@@ -152,17 +152,18 @@ it.each([false, true])("convite humano com participação prévia %s", async (al
 })
 it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", async () => {
     available = true
-    api.get.mockResolvedValue(ok({ ...campaign, me: player }))
+    api.get.mockImplementation(async (path: string) => ok(path.endsWith("/presence") ? { version: 1, online: ["u1", "u1"] } : { ...campaign, me: player }))
     renderWithQueryClient(<CampaignPage campaignId="c1" />)
-    const ch = campaignsPresenceChannel("c1", 1),
+    const ch = campaignsPresenceChannel("c1", 1, player.userId),
         user = campaignsUserChannel("u1")
     await waitFor(() => expect(channels.has(ch)).toBe(true))
     const sync = () =>
         act(() => {
-            channels.get(ch)!.emit("pusher:subscription_succeeded", { each: (fn: (p: { id: string }) => void) => ["u1", "u1"].forEach((id) => fn({ id })) })
+            channels.get(ch)!.emit("pusher:subscription_succeeded")
         })
     sync()
-    expect(screen.getAllByText("Online")).toHaveLength(1)
+    expect(await screen.findAllByText("Online")).toHaveLength(1)
+    expect(api.get).toHaveBeenCalledWith("/campaigns/c1/presence", expect.anything())
     act(() => {
         connection.emit("state_change")
     })
@@ -173,14 +174,14 @@ it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", a
         channels.get(user)!.emit("pusher:subscription_succeeded")
     })
     await screen.findByText("Serra")
-    await waitFor(() => expect(channels.has(campaignsPresenceChannel("c1", 2))).toBe(true))
+    await waitFor(() => expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(true))
     expect(channels.has(ch)).toBe(false)
     act(() => {
         channels.get(user)!.emit(CAMPAIGN_EVENTS.revoked, { campaignId: "c1" })
     })
     expect(router.replace).toHaveBeenCalledWith("/campanhas")
     expect(screen.queryByText("Serra")).toBeNull()
-    expect(channels.has(campaignsPresenceChannel("c1", 2))).toBe(false)
+    expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
 })
 
 it("revalida a permissão na reconexão e oculta o lobby mesmo sem aviso de remoção", async () => {

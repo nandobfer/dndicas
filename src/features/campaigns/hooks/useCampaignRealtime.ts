@@ -1,6 +1,8 @@
 "use client"
 import { useEffect, useState, useCallback } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { api, unwrapApi } from "@/lib/api"
+import type { ApiResponse } from "@/lib/types/api"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { acquireChannel, releaseChannel, getPusherClient, isPusherClientAvailable } from "@/lib/pusher/client"
@@ -46,43 +48,34 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
     return { revoke, revoked: !!id && revokedId === id }
 }
 
-type Members = { each: (fn: (person: { id: string }) => void) => void }
+type Presence = { version: number; online: string[] } | null
 export function useCampaignPresence(campaign?: Campaign) {
-    const name = campaign ? campaignsPresenceChannel(campaign.id, campaign.accessVersion) : null
-    const [online, setOnline] = useState<{ name: string; ids: Set<string> } | null>(null)
+    const name = campaign ? campaignsPresenceChannel(campaign.id, campaign.accessVersion, campaign.me.userId) : null
+    const [subscribed, setSubscribed] = useState<string | null>(null)
+    const enabled = !!name && subscribed === name
+    const presence = useQuery({
+        queryKey: ["campaigns", campaign?.me.userId, campaign?.id, "presence", name],
+        enabled,
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Presence>>(`/campaigns/${campaign?.id}/presence`, { signal })).data),
+        refetchInterval: 3000,
+        retry: false,
+        gcTime: 0,
+    })
     useEffect(() => {
         if (!name || !isPusherClientAvailable()) return
         const connection = getPusherClient().connection,
             channel = acquireChannel(name)
-        const unavailable = () => setOnline(null)
-        const sync = (members: Members) => {
-            const ids = new Set<string>()
-            members.each((person) => ids.add(person.id))
-            setOnline({ name, ids })
-        }
-        const update = (id: string, added: boolean) =>
-            setOnline((previous) => {
-                if (previous?.name !== name) return previous
-                const ids = new Set(previous.ids)
-                if (added) ids.add(id)
-                else ids.delete(id)
-                return { name, ids }
-            })
-        const add = ({ id }: { id: string }) => update(id, true),
-            remove = ({ id }: { id: string }) => update(id, false)
+        const unavailable = () => setSubscribed(null)
+        const sync = () => setSubscribed(name)
         channel.bind("pusher:subscription_succeeded", sync)
         channel.bind("pusher:subscription_error", unavailable)
-        channel.bind("pusher:member_added", add)
-        channel.bind("pusher:member_removed", remove)
         connection.bind("state_change", unavailable)
         return () => {
             channel.unbind("pusher:subscription_succeeded", sync)
             channel.unbind("pusher:subscription_error", unavailable)
-            channel.unbind("pusher:member_added", add)
-            channel.unbind("pusher:member_removed", remove)
             connection.unbind("state_change", unavailable)
             releaseChannel(name)
         }
     }, [name])
-    return online?.name === name ? online.ids : null
+    return enabled && !presence.isError && presence.data && presence.data.version === campaign?.accessVersion ? new Set(presence.data.online) : null
 }
