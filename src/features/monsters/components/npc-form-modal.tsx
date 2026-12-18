@@ -14,7 +14,7 @@ import { OptionAutocomplete } from "@/components/ui/option-autocomplete"
 import { GlassStatusSwitch } from "@/components/ui/glass-status-switch"
 import { ImageAndDescriptionSection } from "@/features/classes/components/shared-form-components"
 import { cn } from "@/core/utils"
-import { createMonsterSchema, type CreateMonsterSchema } from "../api/validation"
+import { createMonsterSchema, instanceChangesSchema, type CreateMonsterSchema } from "../api/validation"
 import type { Monster, MonsterChallengeRating, MonsterSize, MonsterType, UpdateMonsterInput } from "../types/monsters.types"
 import { getMonsterProficiencyBonus, getMonsterXp } from "../utils/monster-calculations"
 import { ALIGNMENT_OPTIONS, ATTRIBUTE_KEYS, CONDITION_OPTIONS, MONSTER_SIZE_OPTIONS, MONSTER_TYPE_OPTIONS, SPEED_FIELDS } from "./monster-options"
@@ -172,6 +172,7 @@ function SpeedFields({ watch, setValue, unregister, disabled }: { watch: any; se
 }
 
 export interface NpcFormModalProps {
+    onSaveChanges?: (changes: Record<string, unknown>, image?: string) => Promise<void>
     upload?: (file: File) => Promise<string>
     npc: Monster | null
     isOpen: boolean
@@ -189,6 +190,7 @@ export interface NpcFormModalProps {
 }
 
 export function NpcFormModal({
+    onSaveChanges,
     upload,
     npc,
     isOpen,
@@ -205,11 +207,13 @@ export function NpcFormModal({
     sourceDefault = "Homebrew",
 }: NpcFormModalProps) {
     const isEditMode = !!npc
+    const initial = React.useRef<object>({})
     const [showConfirmClose, setShowConfirmClose] = React.useState(false)
 
     const {
         register,
         handleSubmit,
+        setError,
         watch,
         setValue,
         getValues,
@@ -218,7 +222,7 @@ export function NpcFormModal({
         reset,
         formState: { errors, isDirty },
     } = useForm<CreateMonsterSchema>({
-        resolver: zodResolver(createMonsterSchema) as any,
+        resolver: onSaveChanges ? undefined : zodResolver(createMonsterSchema) as any,
         defaultValues: {
             name: "",
             originalName: "",
@@ -304,7 +308,8 @@ export function NpcFormModal({
             lairActionInitiative: npc?.lairActionInitiative ?? 20,
             regionalEffects: npc?.regionalEffects ?? [],
         })
-    }, [isOpen, npc, reset, sourceDefault])
+        if (npc) initial.current = structuredClone(getValues())
+    }, [isOpen, npc, reset, sourceDefault, getValues])
 
     const cr = watch("challengeRating") as MonsterChallengeRating
     const xp = getMonsterXp(cr, watch("experienceOverride"))
@@ -327,6 +332,22 @@ export function NpcFormModal({
     }
 
     const onSubmit = async (data: CreateMonsterSchema) => {
+        if (onSaveChanges) {
+            const changes = instanceChangesSchema(initial.current).safeParse(data)
+            if (!changes.success) {
+                for (const issue of changes.error.issues) {
+                    setError(issue.path[0] as keyof CreateMonsterSchema, { message: issue.message })
+                }
+                return
+            }
+            try {
+                await onSaveChanges(changes.data, data.image)
+                onClose()
+            } catch (error) {
+                toast.error(error instanceof Error ? error.message : `Erro ao salvar ${entityLabel}`)
+            }
+            return
+        }
         const challengeRating = data.challengeRating.trim() || "0"
         const currentSpeed = watch("speed")
         const currentFlySpeed = watch("flySpeed")

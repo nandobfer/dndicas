@@ -67,7 +67,7 @@ const npc = new Schema(
         controllerMemberId: String,
         permissions: { read: Boolean, edit: Boolean, move: Boolean },
     },
-    { timestamps: true, collection: "campaign_npcs" },
+    { timestamps: true, collection: "campaign_npcs", minimize: false },
 )
 npc.index({ campaignId: 1, controllerMemberId: 1, active: 1 })
 for (const schema of [npc, character]) schema.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })

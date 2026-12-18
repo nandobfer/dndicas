@@ -162,6 +162,28 @@ it.each([
     expect(operations.size).toBe(2)
 })
 
+it("oferece vincular sem retrato preservando a operação e os PV manuais", async () => {
+    get.mockResolvedValue(ok([]))
+    mount()
+    fireEvent.click(screen.getByText("NPCs"))
+    await screen.findByText("Nenhum NPC encontrado.")
+    fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByText("Catálogo de Monstros"))
+    fireEvent.click(await screen.findByText("Goblin"))
+    const hp = await screen.findByRole("dialog", { name: "Definir PV inicial" })
+    const input = await within(hp).findByDisplayValue("9")
+    fireEvent.change(input, { target: { value: "23" } })
+    fireEvent.blur(input)
+    request.mockResolvedValueOnce(Response.json({ code: "PORTRAIT_UNAVAILABLE" }, { status: 502 }))
+    fireEvent.click(within(hp).getByText("Definir"))
+    fireEvent.click(await screen.findByText("Vincular sem retrato"))
+    await waitFor(() => expect(hp).not.toBeInTheDocument())
+    expect(request).toHaveBeenCalledTimes(2)
+    const [first, second] = request.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    expect(first).toMatchObject({ sourceId: "gob", operation: expect.any(String), method: "manual", value: 23 })
+    expect(second).toEqual({ ...first, skipPortrait: true })
+})
+
 it("Escape com o nome em edição conclui a digitação e aguarda a resposta do PATCH", async () => {
     mount()
     await screen.findByText("Lira")

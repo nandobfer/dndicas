@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto"
+import { lookup } from "node:dns/promises"
+import { BlockList, isIP } from "node:net"
+import axios from "axios"
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
@@ -75,30 +78,28 @@ async function storeCampaignImage(key: string, bytes: Buffer, contentType: strin
     await uploadFile(key, bytes, type)
 }
 
+const reserved = new BlockList()
+for (const cidr of ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+    "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3"]) {
+    const [address, bits] = cidr.split("/")
+    reserved.addSubnet(address, Number(bits))
+}
+
 export async function copyCatalogPortrait(url: string, key: string) {
     const limit = 5 * 1024 * 1024
     try {
-        const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000), cache: "no-store" })
-        if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit) {
-            await response.body?.cancel()
-            throw invalid()
-        }
-        const reader = response.body.getReader()
-        const chunks: Uint8Array[] = []
-        let size = 0
-        while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            size += value.length
-            if (size > limit) {
-                await reader.cancel()
-                throw invalid()
-            }
-            chunks.push(value)
-        }
-        await storeCampaignImage(key, Buffer.concat(chunks), response.headers.get("content-type")?.split(";")[0].trim().toLowerCase())
+        const remote = new URL(url)
+        if (!/^https?:$/.test(remote.protocol) || remote.port || remote.username || remote.password || isIP(remote.hostname) || remote.hostname.startsWith("[")) throw invalid()
+        // Fixe o IP público validado na própria conexão, sem segunda resolução ou redirecionamento.
+        const target = await lookup(remote.hostname, { family: 4 })
+        if (target.family !== 4 || reserved.check(target.address)) throw invalid()
+        const response = await axios.get<Buffer>(remote.href, {
+            adapter: "http", proxy: false, maxRedirects: 0, family: 4, lookup: async () => target,
+            signal: AbortSignal.timeout(10000), responseType: "arraybuffer", maxContentLength: limit,
+        })
+        await storeCampaignImage(key, response.data, String(response.headers["content-type"]).split(";")[0].trim().toLowerCase())
     } catch (err) {
-        logger.warn({ err }, "Falha ao copiar retrato do catálogo para a campanha")
-        throw new DomainError(502, "Não foi possível copiar o retrato do catálogo. Tente vincular novamente.")
+        logger.warn({ reason: err instanceof Error ? err.name : "erro", status: axios.isAxiosError(err) ? err.response?.status : undefined }, "Falha ao copiar retrato do catálogo para a campanha")
+        throw new DomainError(502, "Não foi possível copiar o retrato do catálogo.", "PORTRAIT_UNAVAILABLE")
     }
 }

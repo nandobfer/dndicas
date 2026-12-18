@@ -17,6 +17,10 @@ import { npcAccess } from "@/features/campaigns/server/npcs"
 import { DomainError } from "@/lib/api/route"
 
 const m = vi.hoisted(() => ({ audit: vi.fn(), publish: vi.fn(), upload: vi.fn(), erase: vi.fn(), copy: vi.fn() }))
+const remote = vi.hoisted(() => vi.fn())
+const resolveHost = vi.hoisted(() => vi.fn())
+vi.mock("axios", () => ({ default: { get: remote, isAxiosError: () => false } }))
+vi.mock("node:dns/promises", () => ({ lookup: resolveHost }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/core/database/db", () => ({ default: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
@@ -50,6 +54,8 @@ afterAll(async () => {
 }, 30000)
 beforeEach(async () => {
     vi.clearAllMocks()
+    resolveHost.mockResolvedValue({ address: "93.184.216.34", family: 4 })
+    remote.mockReset()
     user = "master"
     id = String((await CampaignModel.create({ name: "Ilha", ownerId: user }))._id)
     const members = await MemberModel.create(
@@ -192,20 +198,25 @@ it("importa o bloco persistido sem aplicar as restrições de digitação do for
     const npc = await call(npcs, "", "POST", { ...input, sourceKind: "monster", sourceId: monster._id })
     expect(npc.source).toMatchObject({ description: data.description, actions: data.actions })
     expect(npc.source.actions[0]._id).toEqual(expect.any(String))
+    const renamed = await call(npcs, npc.id, "PATCH", { statBlock: { ...npc.source, name: "Arca" } })
+    expect(renamed.source).toEqual({ ...npc.source, name: "Arca" })
+    await call(npcs, npc.id, "PATCH", { statBlock: { description: "Nova" } }, 2, 400)
+    await call(npcs, npc.id, "PATCH", { statBlock: { actions: [{ ...npc.source.actions[0], hitRoll: "ruim" }] } }, 2, 400)
+    const partial = await call(npcs, npc.id, "PATCH", { statBlock: { name: "Cofre" } }, 2)
+    expect(partial.source).toEqual({ ...npc.source, name: "Cofre" })
     await call(npcs, "", "POST", { ...input, sourceKind: "custom", statBlock: data }, 1, 400)
 })
-it("serve as cópias privadas de dois retratos do catálogo mesmo depois da remoção da origem", async () => {
-    const image = "https://5e.tools/img/bestiary/MM/Wolf.png"
+it.each(["https://5e.tools/img/bestiary/MM/Wolf.png", "https://art.example.org/wolf.png"])("serve as duas cópias privadas após remover %s", async (image) => {
     const monster = await MonsterModel.create({ ...block, name: "Lobo", image })
     const png = Buffer.from("89504e470d0a1a0a", "hex")
-    const remote = vi.fn(async () => new Response(png, { headers: { "content-type": "image/png" } }))
-    vi.stubGlobal("fetch", remote)
+    remote.mockResolvedValue({ data: png, headers: { "content-type": "image/png" } })
     const store = async (key: string, bytes: Buffer) => files.set(key, bytes)
     m.upload.mockImplementationOnce(store).mockImplementationOnce(store)
     const link = () => call(npcs, "", "POST", { operation: crypto.randomUUID(), sourceKind: "monster", sourceId: monster._id, method: "average" })
     const a = await link(), b = await link()
     expect(files.size).toBe(2)
-    expect(remote).toHaveBeenCalledWith(image, expect.objectContaining({ redirect: "error" }))
+    expect(remote).toHaveBeenCalledWith(image, expect.objectContaining({ maxRedirects: 0, proxy: false }))
+    expect(await remote.mock.calls[0][1].lookup()).toEqual({ address: "93.184.216.34", family: 4 })
     await MonsterModel.deleteOne({ _id: monster._id })
     remote.mockRejectedValue(new Error("Origem removida"))
     for (const npc of [a, b]) {
@@ -216,10 +227,31 @@ it("serve as cópias privadas de dois retratos do catálogo mesmo depois da remo
 })
 it("recusa conteúdo inválido no retrato externo antes de persistir a instância", async () => {
     const monster = await MonsterModel.create({ ...block, name: "Corvo", image: "https://5e.tools/img/corvo.png" })
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("html", { headers: { "content-type": "image/png" } })))
+    remote.mockResolvedValue({ data: Buffer.from("html"), headers: { "content-type": "image/png" } })
     await call(npcs, "", "POST", { operation: crypto.randomUUID(), sourceKind: "monster", sourceId: monster._id, method: "average" }, 1, 502)
     expect(m.upload).not.toHaveBeenCalled()
     expect(await Npcs.countDocuments({ campaignId: id })).toBe(0)
+})
+it("não acessa rede privada para importar retratos externos", async () => {
+    resolveHost.mockResolvedValueOnce({ address: "127.0.0.1", family: 4 })
+    const monster = await MonsterModel.create({ ...block, name: "Basilisco", image: "https://art.example.org/foto.png" })
+    await call(npcs, "", "POST", { operation: crypto.randomUUID(), sourceKind: "monster", sourceId: monster._id, method: "average" }, 1, 502)
+    expect(remote).not.toHaveBeenCalled()
+})
+it("após 404 permite repetir sem retrato e depois anexar uma imagem própria", async () => {
+    remote.mockRejectedValue({ isAxiosError: true, response: { status: 404 } })
+    const monster = await MonsterModel.create({ ...block, name: "Ogro", image: "https://5e.tools/img/ogro.png" })
+    const input = { operation: crypto.randomUUID(), sourceKind: "monster", sourceId: monster._id, method: "manual", value: 23 }
+    await call(npcs, "", "POST", input, 1, 502)
+    const npc = await call(npcs, "", "POST", { ...input, skipPortrait: true })
+    expect(npc.source.image).toBe("")
+    expect(npc.hpCurrent).toBe(23)
+    expect((await call(npcs, "", "POST", input)).id).toBe(npc.id)
+    expect(remote).toHaveBeenCalledTimes(1)
+    const form = new FormData()
+    form.set("file", new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "a.png", { type: "image/png" }))
+    await call(npcs, npc.id + "/portrait", "POST", form)
+    expect((await call(npcs, npc.id)).source.image).toContain(`/${npc.id}/portrait`)
 })
 it("valida origens e cria duas instâncias independentes do catálogo e uma pessoal", async () => {
     const monster = await MonsterModel.create({

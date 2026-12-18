@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { UserNpcModel } from "@/features/monsters/models/user-npc"
 import { MonsterModel } from "@/features/monsters/models/monster"
-import { createMonsterSchema } from "@/features/monsters/api/validation"
+import { createMonsterSchema, instanceChangesSchema } from "@/features/monsters/api/validation"
 import { getMonsterHitPointAverage } from "@/features/monsters/utils/monster-calculations"
 import { parseHpDiceFormula, parseStaticHpValue } from "@/features/dice-roller/utils/hp-dice"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
@@ -19,6 +19,7 @@ const create = z.strictObject({
     statBlock: createMonsterSchema.optional(),
     method: z.enum(["manual", "roll", "average"]),
     preview: z.literal(true).optional(),
+    skipPortrait: z.literal(true).optional(),
     rollId: objectId.optional(),
     value: life.optional(),
     hpTemp: life.optional(),
@@ -93,7 +94,7 @@ async function add(ctx: Context): Promise<Result> {
     // que também aceita descrições curtas e expressões de dano do seed.
     const statBlock = input.statBlock ?? source?.toObject({ virtuals: false, flattenMaps: true, flattenObjectIds: true, versionKey: false })
     if (!statBlock) throw missing()
-    if (sourceKind === "custom") statBlock.image = ""
+    if (sourceKind === "custom" || input.skipPortrait) statBlock.image = ""
     const binding = { ...filter, sourceKind, sourceId, formula: statBlock.hitPointsFormula, constitution: statBlock.attributes.constitution }
     if (input.preview) {
         if (input.method !== "roll" || input.rollId) throw invalid()
@@ -201,12 +202,20 @@ export async function npcs(ctx: Context): Promise<Result> {
             doc.controllerMemberId = null
             doc.set("permissions", undefined)
         } else if (!action && method === "PATCH") {
-            const patch = z.strictObject({ statBlock: createMonsterSchema.optional(), masterNotes: notes.optional() }).parse(ctx.body)
+            const patch = z.strictObject({ statBlock: instanceChangesSchema(doc.statBlock).optional(), masterNotes: notes.optional() }).parse(ctx.body)
             if (patch.masterNotes !== undefined) {
                 if (!owner) throw forbidden()
                 doc.masterNotes = patch.masterNotes
             }
-            if (patch.statBlock) doc.statBlock = { ...patch.statBlock, image: doc.statBlock.image }
+            if (patch.statBlock) {
+                const next = { ...doc.statBlock }
+                for (const [key, value] of Object.entries(patch.statBlock)) {
+                    if (key === "image") continue
+                    if (value === null) delete next[key]
+                    else next[key] = value
+                }
+                doc.statBlock = next
+            }
         } else throw invalid()
     }
     doc.updatedBy = ctx.userId

@@ -58,11 +58,7 @@ export interface Result {
     sourceImage?: string | null
 }
 export function sourceKey(url?: string | null, kind?: Kind) {
-    if (kind === "npcs" && url?.startsWith("https://5e.tools/img/")) {
-        const remote = new URL(url)
-        if (remote.origin !== "https://5e.tools" || !remote.pathname.startsWith("/img/")) throw invalid()
-        return remote.href
-    }
+    if (kind === "npcs" && url && /^https?:\/\//i.test(url)) return url
     if (!url?.startsWith("/api/upload?")) return
     const key = new URL(url, "https://local.invalid").searchParams.get("key")
     if (!key || isPrivateUploadKey(key) || !/^[-\w./]+$/.test(key)) throw invalid()
@@ -121,7 +117,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 originalKey = sourceKey(check.sourceImage, kind)
                 if (portrait || originalKey) {
                     portraitKey = `campaigns/${check.id}/${randomUUID()}`
-                    if (originalKey?.startsWith("https://")) await copyCatalogPortrait(originalKey, portraitKey)
+                    if (originalKey && /^https?:\/\//i.test(originalKey)) await copyCatalogPortrait(originalKey, portraitKey)
                     else if (originalKey) await copyFile(originalKey, portraitKey)
                     else await uploadCampaignImage(req, portraitKey)
                 }

@@ -45,10 +45,12 @@ export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs
             if (!(body instanceof FormData)) headers.set("Content-Type", "application/json")
             const res = await fetch(`/api${path}${suffix}`, { method, headers, body: body instanceof FormData ? body : JSON.stringify(body) })
             const payload = await res.json()
-            if (!res.ok) throw new Error(payload.error || "Não foi possível salvar.")
+            if (!res.ok) throw new Error(payload.error || "Não foi possível salvar.", { cause: payload.code })
             return payload.data as T
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+            if (err.cause !== "PORTRAIT_UNAVAILABLE") toast.error(err.message)
+        },
         onSettled: () => client.invalidateQueries({ queryKey }),
     })
     return {

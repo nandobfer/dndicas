@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import { randomId } from "@/lib/random-id"
 import { GlassButton } from "@/components/ui/glass-button"
+import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { GlassNumberInput } from "@/components/ui/glass-number-input"
 import { SearchInput } from "@/components/ui/search-input"
 import { NpcFormModal } from "@/features/monsters/components/npc-form-modal"
@@ -102,6 +103,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
     const portrait = useRef<{ file: File; url: string } | null>(null)
     const roll = useRef<{ operation: string; animationId?: string; previewId?: string } | null>(null)
     const confirming = useRef(false)
+    const [withoutPortrait, offerSkip] = useState<{ method: string; value?: number; rollId?: string }>()
     function clear() {
         if (portrait.current) URL.revokeObjectURL(portrait.current.url)
         portrait.current = null
@@ -132,7 +134,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
         } else if (!image && n.source.image) await save({ suffix: `/${n.id}/portrait`, method: "DELETE", revision: n.revision })
         clear()
     }
-    async function link(method: string, value?: number, preview = false, rollId?: string) {
+    async function link(method: string, value?: number, preview = false, rollId?: string, skipPortrait?: true) {
         if (!draft) throw new Error("Escolha uma criatura.")
         const { monster, operation, sourceKind } = draft
         const result = await save({
@@ -141,6 +143,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                 sourceKind,
                 method,
                 preview: preview || undefined,
+                skipPortrait,
                 rollId,
                 value,
                 ...(sourceKind === "custom" ? { statBlock: { ...monster, image: "" } } : { sourceId: monster._id }),
@@ -250,17 +253,16 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                         return url
                     }}
                     onSave={async (data) => {
-                        if (form === "new")
-                            prepare({ operation: randomId(), sourceKind: "custom", monster: { ...data, _id: "draft" } as Monster })
-                        else {
-                            const updated = await save({
-                                method: "PATCH",
-                                suffix: `/${form.id}`,
-                                revision: form.revision,
-                                body: { statBlock: { ...data, image: "" } },
-                            })
-                            await saveImage(updated, data.image).catch(() => toast.error("Ficha salva. Abra a edição para reenviar o retrato."))
-                        }
+                        prepare({ operation: randomId(), sourceKind: "custom", monster: { ...data, _id: "draft" } as Monster })
+                    }}
+                    onSaveChanges={form === "new" ? undefined : async (changes, image) => {
+                        const updated = await save({
+                            method: "PATCH",
+                            suffix: `/${form.id}`,
+                            revision: form.revision,
+                            body: { statBlock: changes },
+                        })
+                        await saveImage(updated, image).catch(() => toast.error("Ficha salva. Abra a edição para reenviar o retrato."))
                     }}
                 />
             )}
@@ -272,7 +274,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                     sourceKind={draft.sourceKind === "monster" ? "monster" : "userNpc"}
                     isPending={pending || blocked}
                     onClose={() => {
-                        if (!confirming.current) {
+                        if (!confirming.current && !withoutPortrait) {
                             roll.current = null
                             clear()
                             prepare(undefined)
@@ -287,18 +289,41 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                         return n.roll
                     }}
                     onConfirm={async (_, __, value, method = "manual", animationId) => {
-                        if (blocked || confirming.current) return
+                        if (blocked || confirming.current || withoutPortrait) return
                         const selected = method === "roll" ? roll.current : null
                         if (method === "roll" && (!selected?.previewId || selected.operation !== draft.operation || selected.animationId !== animationId)) return
                         confirming.current = true
                         try {
                             await link(method, value, false, selected?.previewId)
                             prepare(undefined)
+                        } catch (err) {
+                            if (err instanceof Error && err.cause === "PORTRAIT_UNAVAILABLE") offerSkip({ method, value, rollId: selected?.previewId })
+                        } finally {
+                            confirming.current = false
+                            roll.current = null
+                        }
+                    }}
+                />
+            )}
+            {draft && withoutPortrait && (
+                <ConfirmDialog
+                    open
+                    title="Não foi possível copiar o retrato"
+                    description="Você pode voltar e tentar novamente ou vincular sem retrato e adicionar uma imagem depois em Editar NPC."
+                    confirmLabel="Vincular sem retrato"
+                    pending={pending || blocked}
+                    onOpenChange={(open) => { if (!open) offerSkip(undefined) }}
+                    onConfirm={async () => {
+                        if (confirming.current || blocked) return
+                        confirming.current = true
+                        try {
+                            await link(withoutPortrait.method, withoutPortrait.value, false, withoutPortrait.rollId, true)
+                            offerSkip(undefined)
+                            prepare(undefined)
                         } catch {
                             /* A mutação informa a falha. */
                         } finally {
                             confirming.current = false
-                            roll.current = null
                         }
                     }}
                 />

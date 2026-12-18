@@ -185,6 +185,27 @@ it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", a
     expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
 })
 
+it("renomeia o Mímico no formulário da campanha sem revalidar a descrição e o dano herdados", async () => {
+    const source = {
+        _id: "pet", name: "Mímico", description: "Baú", actions: [{ _id: "a", label: "Salto", description: "Dano", hitRoll: "(2d6 + 3)" }],
+    }
+    const npc = { id: "pet", instanceNumber: 1, revision: 1, source, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit: true, move: true } }
+    api.get.mockImplementation(async (path: string) => ok(path.endsWith("/npcs") ? [npc] : path.endsWith("/characters") ? [] : campaign))
+    const save = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ data: npc }))
+    vi.stubGlobal("fetch", save)
+    try {
+        renderWithQueryClient(<TooltipProvider><CampaignPage campaignId="c1" /></TooltipProvider>)
+        fireEvent.click(await screen.findByText("NPCs"))
+        fireEvent.click(await screen.findByText("Editar NPC"))
+        fireEvent.change(await screen.findByDisplayValue("Mímico"), { target: { value: "Arca" } })
+        fireEvent.click(screen.getByText("Salvar Alterações"))
+        await waitFor(() => expect(save).toHaveBeenCalledWith("/api/campaigns/c1/npcs/pet", expect.objectContaining({ method: "PATCH" })))
+        expect(JSON.parse(String(save.mock.calls[0][1].body))).toEqual({ statBlock: { name: "Arca" } })
+    } finally {
+        vi.unstubAllGlobals()
+    }
+})
+
 it.each([false, true])("retira o NPC delegado pelo canal privado sem remover o participante do lobby (editor aberto: %s)", async (edit) => {
     available = true
     let delegated = true
