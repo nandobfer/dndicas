@@ -43,6 +43,7 @@ vi.mock("@/features/character-sheets/components/sheet-form", () => ({
         return (
             <div>
                 Ficha aberta: {sheet.name}
+                <SheetInput aria-label="Nome" value={sheet.name} onChangeValue={(name) => patch.mutate({ name })} />
                 <SheetInput
                     type="number"
                     showControls
@@ -159,6 +160,26 @@ it.each([
         operations.add(z.string().uuid().parse(body.operation))
     }
     expect(operations.size).toBe(2)
+})
+
+it("Escape com o nome em edição conclui a digitação e aguarda a resposta do PATCH", async () => {
+    mount()
+    await screen.findByText("Lira")
+    fireEvent.click(screen.getByRole("heading", { name: "Lira" }))
+    const name = await screen.findByRole("textbox", { name: "Nome" })
+    const response = Promise.withResolvers<Response>()
+    request.mockReturnValueOnce(response.promise)
+    name.focus()
+    fireEvent.change(name, { target: { value: "Lira do Norte" } })
+    fireEvent.keyDown(name, { key: "Escape" })
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/api/campaigns/a/characters/x", expect.objectContaining({
+        method: "PATCH", body: JSON.stringify({ name: "Lira do Norte" }),
+    })))
+    expect(screen.getByLabelText("Nome")).toHaveValue("Lira do Norte")
+    response.resolve(Response.json({ data: { ...card, name: "Lira do Norte" } }, { headers: { "X-Revision": "2" } }))
+    await waitFor(() => expect(screen.queryByText("Ajuste pendente")).toBeNull())
+    fireEvent.keyDown(document, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByLabelText("Nome")).toBeNull())
 })
 
 it("protege o ajuste local de PV ao pressionar Escape antes do debounce", async () => {

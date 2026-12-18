@@ -112,5 +112,6 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
             }
         },
         busy: () => pending > 0 || controls.size > 0,
+        hasDraft: () => dirty,
     }
 }

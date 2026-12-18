@@ -13,7 +13,7 @@ import { isPrivateUploadKey, publicProxyContentType } from "@/lib/storage/public
 import { CAMPAIGNS_PLAY_PERMISSION, CAMPAIGN_EVENTS } from "../constants"
 import { MemberModel } from "../models"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
-import { cleanup, uploadCampaignImage } from "./covers"
+import { cleanup, copyCatalogPortrait, uploadCampaignImage } from "./covers"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
 
 type Kind = "characters" | "npcs"
@@ -57,7 +57,12 @@ export interface Result {
     key?: string | null
     sourceImage?: string | null
 }
-export function sourceKey(url?: string | null) {
+export function sourceKey(url?: string | null, kind?: Kind) {
+    if (kind === "npcs" && url?.startsWith("https://5e.tools/img/")) {
+        const remote = new URL(url)
+        if (remote.origin !== "https://5e.tools" || !remote.pathname.startsWith("/img/")) throw invalid()
+        return remote.href
+    }
     if (!url?.startsWith("/api/upload?")) return
     const key = new URL(url, "https://local.invalid").searchParams.get("key")
     if (!key || isPrivateUploadKey(key) || !/^[-\w./]+$/.test(key)) throw invalid()
@@ -113,10 +118,11 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             if (req.method === "POST" && (portrait || !resource)) {
                 const check = await mongoose.connection.transaction((session) => execute(session, true))
                 if (check.revision !== undefined || check.preview) return check
-                originalKey = sourceKey(check.sourceImage)
+                originalKey = sourceKey(check.sourceImage, kind)
                 if (portrait || originalKey) {
                     portraitKey = `campaigns/${check.id}/${randomUUID()}`
-                    if (originalKey) await copyFile(originalKey, portraitKey)
+                    if (originalKey?.startsWith("https://")) await copyCatalogPortrait(originalKey, portraitKey)
+                    else if (originalKey) await copyFile(originalKey, portraitKey)
                     else await uploadCampaignImage(req, portraitKey)
                 }
             }

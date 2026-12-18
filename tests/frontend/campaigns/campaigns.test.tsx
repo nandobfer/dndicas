@@ -9,6 +9,7 @@ import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import { campaignsPresenceChannel, campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { EventEmitter } from "node:events"
+import { TooltipProvider } from "@/core/ui/tooltip"
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }))
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
@@ -184,22 +185,32 @@ it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", a
     expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
 })
 
-it("retira o NPC delegado pelo canal privado sem remover o participante do lobby", async () => {
+it.each([false, true])("retira o NPC delegado pelo canal privado sem remover o participante do lobby (editor aberto: %s)", async (edit) => {
     available = true
     let delegated = true
-    const npc = { id: "pet", instanceNumber: 1, revision: 2, source: { name: "Lobo" }, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit: false, move: true } }
+    const npc = { id: "pet", instanceNumber: 1, revision: 2, source: { _id: "pet", name: "Lobo" }, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit, move: true } }
     api.get.mockImplementation(async (path: string) => {
         if (path.endsWith("/npcs")) return ok(delegated ? [npc] : [])
         if (path.endsWith("/characters")) return ok([])
         return ok({ ...campaign, me: { ...player, userId: "u1" } })
     })
-    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    renderWithQueryClient(<TooltipProvider><CampaignPage campaignId="c1" /></TooltipProvider>)
     fireEvent.click(await screen.findByText("NPCs"))
     expect(await screen.findByText("Lobo")).toBeInTheDocument()
-    expect(screen.queryByText("Editar NPC")).toBeNull()
+    if (edit) {
+        fireEvent.click(screen.getByText("Editar NPC"))
+        const field = await screen.findByDisplayValue("Lobo")
+        fireEvent.change(field, { target: { value: "Rascunho delegado" } })
+        expect(screen.getByDisplayValue("Rascunho delegado")).toBeInTheDocument()
+    } else expect(screen.queryByText("Editar NPC")).toBeNull()
+    api.get.mockClear()
     delegated = false
     act(() => { channels.get(campaignsUserChannel("u1"))!.emit(CAMPAIGN_EVENTS.control, { campaignId: "c1" }) })
     await waitFor(() => expect(screen.queryByText("Lobo")).toBeNull())
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/campaigns/c1/npcs", expect.anything()))
+    expect(screen.queryByDisplayValue("Rascunho delegado")).toBeNull()
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByText("Editar NPC")).toBeNull()
     expect(screen.getByText("Ilha")).toBeInTheDocument()
     expect(router.replace).not.toHaveBeenCalled()
 })

@@ -199,6 +199,7 @@ export const SheetInput = React.forwardRef<HTMLInputElement, SheetInputProps>(
                             inputClassName,
                         )}
                         value={localValue}
+                        data-sheet-draft={pendingControl && onChangeValue && localValue !== String(value ?? "") ? "true" : undefined}
                         onChange={handleChange}
                         onBlur={handleBlur}
                         min={min}

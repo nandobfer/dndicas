@@ -59,8 +59,11 @@ export async function uploadCampaignImage(req: Request, key: string) {
     if (Number(req.headers.get("content-length")) > 6 * 1024 * 1024) throw invalid()
     const file = (await req.formData().catch(() => null))?.get("file")
     if (!file || typeof file === "string" || file.size > 5 * 1024 * 1024) throw invalid()
-    const bytes = Buffer.from(await file.arrayBuffer()),
-        signature = bytes.subarray(0, 12).toString("hex")
+    await storeCampaignImage(key, Buffer.from(await file.arrayBuffer()), file.type)
+}
+
+async function storeCampaignImage(key: string, bytes: Buffer, contentType: string | undefined) {
+    const signature = bytes.subarray(0, 12).toString("hex")
     const type = signature.startsWith("89504e470d0a1a0a")
         ? "image/png"
         : signature.startsWith("ffd8ff")
@@ -68,6 +71,34 @@ export async function uploadCampaignImage(req: Request, key: string) {
           : /^52494646.{8}57454250$/.test(signature)
             ? "image/webp"
             : null
-    if (!type || type !== file.type) throw invalid()
+    if (!type || type !== contentType) throw invalid()
     await uploadFile(key, bytes, type)
+}
+
+export async function copyCatalogPortrait(url: string, key: string) {
+    const limit = 5 * 1024 * 1024
+    try {
+        const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000), cache: "no-store" })
+        if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit) {
+            await response.body?.cancel()
+            throw invalid()
+        }
+        const reader = response.body.getReader()
+        const chunks: Uint8Array[] = []
+        let size = 0
+        while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            size += value.length
+            if (size > limit) {
+                await reader.cancel()
+                throw invalid()
+            }
+            chunks.push(value)
+        }
+        await storeCampaignImage(key, Buffer.concat(chunks), response.headers.get("content-type")?.split(";")[0].trim().toLowerCase())
+    } catch (err) {
+        logger.warn({ err }, "Falha ao copiar retrato do catálogo para a campanha")
+        throw new DomainError(502, "Não foi possível copiar o retrato do catálogo. Tente vincular novamente.")
+    }
 }

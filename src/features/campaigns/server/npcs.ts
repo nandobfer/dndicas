@@ -81,15 +81,18 @@ async function add(ctx: Context): Promise<Result> {
         return { data: dto(existing, ctx), revision: existing.revision }
     }
     if (sourceKind === "custom" ? !input.statBlock || sourceId : !sourceId || input.statBlock) throw invalid()
+    // Projete apenas campos públicos do bloco, sem identificadores, dono ou metadados da origem.
+    const fields = [...Object.keys(createMonsterSchema.shape), "-_id"]
     const source =
         sourceKind === "custom"
-            ? input.statBlock
+            ? null
             : sourceKind === "monster"
-              ? await MonsterModel.findOne({ _id: sourceId, status: "active" }).session(ctx.session).lean()
-              : await UserNpcModel.findOne({ _id: sourceId, userId: ctx.userId, status: "active" }).session(ctx.session).lean()
-    if (!source) throw missing()
-    // O formulário usa strings nos IDs internos de ações; o driver retorna ObjectIds.
-    const statBlock = createMonsterSchema.parse(JSON.parse(JSON.stringify(source)))
+              ? await MonsterModel.findOne({ _id: sourceId, status: "active" }).select(fields).session(ctx.session)
+              : await UserNpcModel.findOne({ _id: sourceId, userId: ctx.userId, status: "active" }).select(fields).session(ctx.session)
+    // O formulário já validou o bloco custom. Origens persistidas seguem o modelo do catálogo,
+    // que também aceita descrições curtas e expressões de dano do seed.
+    const statBlock = input.statBlock ?? source?.toObject({ virtuals: false, flattenMaps: true, flattenObjectIds: true, versionKey: false })
+    if (!statBlock) throw missing()
     if (sourceKind === "custom") statBlock.image = ""
     const binding = { ...filter, sourceKind, sourceId, formula: statBlock.hitPointsFormula, constitution: statBlock.attributes.constitution }
     if (input.preview) {
@@ -100,7 +103,7 @@ async function add(ctx: Context): Promise<Result> {
         return { preview: true, data: { roll, rollId: String(preview._id) } }
     }
     if (ctx.preflight) return { data: null, sourceImage: statBlock.image }
-    if (sourceKey(statBlock.image) !== ctx.originalKey) throw conflict()
+    if (sourceKey(statBlock.image, "npcs") !== ctx.originalKey) throw conflict()
     const preview =
         input.rollId && input.method === "roll"
             ? await HpPreviews.findOneAndDelete({ ...binding, _id: input.rollId, expiresAt: { $gt: new Date() } }).session(ctx.session)

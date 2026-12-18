@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
@@ -24,7 +24,7 @@ vi.mock("@/lib/storage/s3", () => ({
     copyFile: m.copy,
     uploadFile: m.upload,
     deleteFile: m.erase,
-    getFileObject: async () => ({ body: "png", contentType: "image/png" }),
+    getFileObject: async (key: string) => ({ body: files.get(key) ?? "png", contentType: "image/png" }),
 }))
 vi.mock("@/features/auth/server/actor", () => ({
     requirePermissionActor: async (key: string) => {
@@ -33,6 +33,11 @@ vi.mock("@/features/auth/server/actor", () => ({
         return { id: user, permissions: ["*"] }
     },
 }))
+const files = new Map<string, Buffer>()
+afterEach(() => {
+    vi.unstubAllGlobals()
+    files.clear()
+})
 let repl: MongoMemoryReplSet, id: string, player: string, other: string, user: string
 beforeAll(async () => {
     repl = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
@@ -180,6 +185,42 @@ it("rolagem idempotente com Constituição, temporários e deltas simultâneos i
     expect((await call(npcs, a.id + "/hp", "PATCH", { delta: 9999 })).hpCurrent).toBe(a.hpMax)
     expect((await call(npcs, a.id + "/hp", "PATCH", { delta: -9999 })).hpCurrent).toBe(0)
 })
+it("importa o bloco persistido sem aplicar as restrições de digitação do formulário", async () => {
+    const data = { ...block, name: "Mímico", description: "Baú", actions: [{ label: "Salto", description: "Dano", hitRoll: "(2d6 + 3)" }] }
+    const monster = await MonsterModel.create(data)
+    const input = { operation: crypto.randomUUID(), method: "manual", value: 9 }
+    const npc = await call(npcs, "", "POST", { ...input, sourceKind: "monster", sourceId: monster._id })
+    expect(npc.source).toMatchObject({ description: data.description, actions: data.actions })
+    expect(npc.source.actions[0]._id).toEqual(expect.any(String))
+    await call(npcs, "", "POST", { ...input, sourceKind: "custom", statBlock: data }, 1, 400)
+})
+it("serve as cópias privadas de dois retratos do catálogo mesmo depois da remoção da origem", async () => {
+    const image = "https://5e.tools/img/bestiary/MM/Wolf.png"
+    const monster = await MonsterModel.create({ ...block, name: "Lobo", image })
+    const png = Buffer.from("89504e470d0a1a0a", "hex")
+    const remote = vi.fn(async () => new Response(png, { headers: { "content-type": "image/png" } }))
+    vi.stubGlobal("fetch", remote)
+    const store = async (key: string, bytes: Buffer) => files.set(key, bytes)
+    m.upload.mockImplementationOnce(store).mockImplementationOnce(store)
+    const link = () => call(npcs, "", "POST", { operation: crypto.randomUUID(), sourceKind: "monster", sourceId: monster._id, method: "average" })
+    const a = await link(), b = await link()
+    expect(files.size).toBe(2)
+    expect(remote).toHaveBeenCalledWith(image, expect.objectContaining({ redirect: "error" }))
+    await MonsterModel.deleteOne({ _id: monster._id })
+    remote.mockRejectedValue(new Error("Origem removida"))
+    for (const npc of [a, b]) {
+        expect(npc.source.image).toBe(`/api/campaigns/${id}/npcs/${npc.id}/portrait?v=1`)
+        expect(await call(npcs, npc.id + "/portrait")).toBe(png.toString())
+    }
+    expect(remote).toHaveBeenCalledTimes(2)
+})
+it("recusa conteúdo inválido no retrato externo antes de persistir a instância", async () => {
+    const monster = await MonsterModel.create({ ...block, name: "Corvo", image: "https://5e.tools/img/corvo.png" })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("html", { headers: { "content-type": "image/png" } })))
+    await call(npcs, "", "POST", { operation: crypto.randomUUID(), sourceKind: "monster", sourceId: monster._id, method: "average" }, 1, 502)
+    expect(m.upload).not.toHaveBeenCalled()
+    expect(await Npcs.countDocuments({ campaignId: id })).toBe(0)
+})
 it("valida origens e cria duas instâncias independentes do catálogo e uma pessoal", async () => {
     const monster = await MonsterModel.create({
             ...block,
@@ -200,7 +241,9 @@ it("valida origens e cria duas instâncias independentes do catálogo e uma pess
     expect(m.copy.mock.calls[0][1]).not.toEqual(m.copy.mock.calls[1][1])
     await call(npcs, a.id, "PATCH", { statBlock: { ...block, name: "Chefe" } })
     expect((await call(npcs, b.id)).source.name).toBe("Goblin")
-    expect((await from("userNpc", mine._id)).hpMax).toBe(7)
+    const personal = await from("userNpc", mine._id)
+    expect(personal.hpMax).toBe(7)
+    expect(personal.source).not.toHaveProperty("userId")
     await UserNpcModel.updateOne({ _id: mine._id }, { userId: "other" })
     await from("userNpc", mine._id, "average", 404)
 })

@@ -2,6 +2,10 @@
 
 ## Preparação no lobby
 
+Com texto alterado no `SheetInput`, Escape conclui a edição pelo blur e mantém a ficha aberta para salvar. Rascunhos não salvos exigem confirmação de descarte.
+
+Na vinculação, projete os campos do bloco persistido sem revalidá-los pelo formulário de criação. Retratos de `https://5e.tools/img/` são copiados por instância, sem redirecionamento, com a mesma validação de tipo e limite de 5 MB do upload. A transação final revalida a origem; falha na cópia interrompe o vínculo e permite tentar novamente.
+
 No navegador, gere `operation` com `randomId()` de `@/lib/random-id`: a prévia HTTP por IP não disponibiliza `crypto.randomUUID()`. Prepare o rascunho antes de fechar o seletor. Reutilize o UUID nas rolagens, na confirmação e nos reenvios do mesmo rascunho; gere outro para cada novo exemplar.
 
 Durante uma pausa, ajustes já iniciados aguardam na fila da ficha. Na retomada, a fila processa o `X-Revision` da escrita em voo antes de comparar a revisão do card e enviar o próximo ajuste com `If-Match`. Em conflito, fechar exige confirmar o descarte. A perda do vínculo cancela a fila. Nas rolagens sobrepostas, só a animação da última tentativa (`roll.rollId`) pode confirmar a prévia correspondente (`rollId`).

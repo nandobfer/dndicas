@@ -55,8 +55,14 @@ export function CampaignSheetEditor({
             open
             onOpenChange={() => {
                 if (discard) return
+                // SheetInput só emite o texto no blur. Mantenha o editor montado até o autosave concluir.
+                const active = document.activeElement
+                if (active instanceof HTMLInputElement && active.dataset.sheetDraft) {
+                    active.blur()
+                    return
+                }
                 if (editor.busy() && !paused) return
-                if (error || editor.busy()) setDiscard(true)
+                if (error || editor.busy() || editor.hasDraft()) setDiscard(true)
                 else close()
             }}
         >
