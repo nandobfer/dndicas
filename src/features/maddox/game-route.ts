@@ -1,5 +1,5 @@
-/** Caminho da mesa da campanha (`/campanhas/[id]/mesa`), com ou sem barra final. */
-const MADDOX_GAME_PATH = /^\/campanhas\/[^/]+\/mesa\/?$/
+/** Caminho da mesa da campanha (`/campanhas-maddox/[id]/mesa`), com ou sem barra final. */
+const MADDOX_GAME_PATH = /^\/campanhas-maddox\/[^/]+\/mesa\/?$/
 
 /**
  * Indica se o caminho é a mesa de uma campanha Maddox. O layout do dashboard usa a regra para não

@@ -1,0 +1,48 @@
+import mongoose from "mongoose"
+import { dbConnect } from "@/lib/db"
+import { DomainError } from "@/lib/api/route"
+import { MemberModel } from "../models"
+import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { changed } from "./realtime"
+
+export async function setMyColor(id: string, userId: string, primaryColor: string) {
+    await dbConnect()
+    await mongoose.connection.transaction(async (session) => {
+        const { campaign, member } = await requireCampaignMember(id, userId, session)
+        requireActiveCampaign(campaign.status)
+        campaign.revision++
+        await campaign.save({ session })
+        member.primaryColor = primaryColor
+        await member.save({ session })
+    })
+    await changed(id, userId, "ATUALIZAR", { primaryColor }, "color")
+    return { primaryColor }
+}
+
+/** Sem alvo, a operação é uma saída voluntária. Só o mestre pode remover por id. */
+export async function removeMember(id: string, userId: string, memberId?: string) {
+    await dbConnect()
+    const status = memberId === undefined ? "left" : "removed"
+    const revoked = await mongoose.connection.transaction(async (session) => {
+        const { campaign, member } = await requireCampaignMember(id, userId, session)
+        let target = member
+        if (memberId !== undefined) {
+            if (campaign.ownerId !== userId || member.role !== "owner") throw new DomainError(403, "Só o mestre pode remover jogadores.")
+            requireActiveCampaign(campaign.status)
+            if (!mongoose.isObjectIdOrHexString(memberId)) throw missing()
+            const player = await MemberModel.findOne({ _id: memberId, campaignId: id, status: "joined" }).session(session)
+            if (!player) throw missing()
+            target = player
+        }
+        if (target.role === "owner" || target.userId === campaign.ownerId) throw new DomainError(409, "O mestre não pode sair ou ser removido da campanha.")
+        campaign.accessVersion++
+        await campaign.save({ session })
+        target.status = status
+        if (status === "left") target.leftAt = new Date()
+        else target.removedAt = new Date()
+        await target.save({ session })
+        return target.userId
+    })
+    await changed(id, userId, "ATUALIZAR", { member: revoked, status }, "members", revoked)
+    return { status }
+}

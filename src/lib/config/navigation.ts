@@ -73,7 +73,10 @@ export const NAV_CATEGORIES: NavCategory[] = [
         id: "campanhas",
         label: "Campanhas",
         icon: Swords,
-        items: [{ label: "Campanhas Maddox", href: "/campanhas", icon: Swords, authenticated: true }],
+        items: [
+            { label: "Campanhas", href: "/campanhas", icon: Swords, authenticated: true },
+            { label: "Campanhas Maddox", href: "/campanhas-maddox", icon: Swords, authenticated: true },
+        ],
     },
     {
         id: "catalogo",

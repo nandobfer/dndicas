@@ -1,20 +1,61 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { motion } from "framer-motion"
-import { AlertTriangle, ArrowLeft, BookOpen, Bot, CheckCircle2, Crown, Dices, DoorOpen, Hourglass, ImageOff, Loader2, MessageCircle, Pencil, Play, RefreshCw, RotateCcw, ScrollText, Swords, UserMinus, UserRound, Users } from "lucide-react"
+import { CampaignLobbyLayout, CampaignHeader, CampaignParticipants, CampaignParticipantRow } from "@/features/campaign-shared/components/CampaignLobbyLayout"
+import {
+    AlertTriangle,
+    ArrowLeft,
+    BookOpen,
+    Bot,
+    CheckCircle2,
+    Crown,
+    Dices,
+    DoorOpen,
+    Hourglass,
+    ImageOff,
+    Loader2,
+    MessageCircle,
+    Pencil,
+    Play,
+    RefreshCw,
+    RotateCcw,
+    ScrollText,
+    Swords,
+    UserMinus,
+    UserRound,
+} from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { EmptyState } from "@/components/feedback/EmptyState"
-import { GlassCard as Card, GlassCardContent as CardContent, GlassCardDescription as CardDescription, GlassCardHeader as CardHeader, GlassCardTitle as CardTitle } from "@/components/ui/glass-card"
+import { GlassCard as Card, GlassCardDescription as CardDescription, GlassCardHeader as CardHeader, GlassCardTitle as CardTitle } from "@/components/ui/glass-card"
 import { useAuth } from "@/core/hooks/useAuth"
-import { MADDOX_CHARACTER_UNNAMED_LABEL, MADDOX_OPEX_INTERVIEW_MODE_LABELS, MADDOX_OPEX_UNNAMED_LABEL, MADDOX_RESET_NOTICE_PARAM, MADDOX_RESET_NOTICE_VALUE, MADDOX_RESET_TEXTS, MADDOX_RIGOR_LEVEL_DEFS, MADDOX_TACTICAL_COMBAT_RIGORS, MADDOX_TURN_PHASE_LABELS, maddoxSheetRestoreFailedMessage, memberAvatarContext } from "../../constants"
+import {
+    MADDOX_CHARACTER_UNNAMED_LABEL,
+    MADDOX_OPEX_INTERVIEW_MODE_LABELS,
+    MADDOX_OPEX_UNNAMED_LABEL,
+    MADDOX_RESET_NOTICE_PARAM,
+    MADDOX_RESET_NOTICE_VALUE,
+    MADDOX_RESET_TEXTS,
+    MADDOX_RIGOR_LEVEL_DEFS,
+    MADDOX_TACTICAL_COMBAT_RIGORS,
+    MADDOX_TURN_PHASE_LABELS,
+    maddoxSheetRestoreFailedMessage,
+    memberAvatarContext,
+} from "../../constants"
 import type { MaddoxCampaignCharacterDto, MaddoxCampaignDetailDto, MaddoxCampaignMemberDto } from "../../campaign-types"
-import { useMaddoxCampaign, useMaddoxCampaignsRealtime, useRemoveMaddoxMember, useResetMaddoxCampaign, useRetryMaddoxCharacterPortrait, useRetryMaddoxSheetRestore } from "../../hooks/useMaddoxCampaigns"
+import {
+    useMaddoxCampaign,
+    useMaddoxCampaignsRealtime,
+    useRemoveMaddoxMember,
+    useResetMaddoxCampaign,
+    useRetryMaddoxCharacterPortrait,
+    useRetryMaddoxSheetRestore,
+} from "../../hooks/useMaddoxCampaigns"
 import { useStartMaddoxCampaign } from "../../hooks/useMaddoxGame"
 import { useMaddoxOpexLobbyActions } from "../../hooks/useMaddoxOpex"
 import { AddOpexDialog } from "./AddOpexDialog"
@@ -24,12 +65,25 @@ import { CharacterProfileDialog } from "./CharacterProfileDialog"
 import { journalHref } from "../journal/journal-links"
 import { CampaignStoryCard } from "./CampaignStoryCard"
 import { XpBar } from "./XpBar"
-import { InterviewChip, MemberAvatar, OpexChip, CombatDifficultyChip, DensityChip, RarityChip, RigorChip, StartingLevelChip, StartingStageLine, StatusChip, WorldCatalogLines, rigorColor } from "./campaign-visuals"
+import {
+    InterviewChip,
+    MemberAvatar,
+    OpexChip,
+    CombatDifficultyChip,
+    DensityChip,
+    RarityChip,
+    RigorChip,
+    StartingLevelChip,
+    StartingStageLine,
+    StatusChip,
+    WorldCatalogLines,
+    rigorColor,
+} from "./campaign-visuals"
 import { rarityColors } from "@/lib/config/colors"
 
 const errorStatus = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status
 
-/** `/campanhas/[id]`: cabeçalho da campanha, lobby (membros e personagens) e convite. */
+/** `/campanhas-maddox/[id]`: cabeçalho da campanha, lobby (membros e personagens) e convite. */
 export function CampaignPage({ campaignId }: { campaignId: string }) {
     const { userId } = useAuth()
     const campaign = useMaddoxCampaign(campaignId)
@@ -61,7 +115,7 @@ export function CampaignPage({ campaignId }: { campaignId: string }) {
 
 function BackLink() {
     return (
-        <Link href="/campanhas" className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
+        <Link href={maddoxRoutes.list()} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
             <ArrowLeft className="h-4 w-4" aria-hidden /> Campanhas Maddox
         </Link>
     )
@@ -104,32 +158,25 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
     const resetNotice = useResetNotice()
 
     return (
-        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
-            <BackLink />
-
-            <header className="relative overflow-hidden rounded-xl border border-white/10 p-5" style={{ background: `radial-gradient(circle at 10% 0%, ${color}40, transparent 60%)`, boxShadow: `inset 3px 0 0 ${color}` }}>
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0 space-y-2">
-                        <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
-                            <Swords className="h-6 w-6 shrink-0" style={{ color }} aria-hidden />
-                            <span className="truncate">{campaign.name}</span>
-                        </h1>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            <RigorChip rigor={campaign.rigor} />
-                            <DensityChip density={campaign.density} />
-                            {MADDOX_TACTICAL_COMBAT_RIGORS.includes(campaign.rigor) && <CombatDifficultyChip level={campaign.combatDifficulty} />}
-                            <StatusChip status={campaign.status} />
-                            <StartingLevelChip campaign={campaign} />
-                            <RarityChip color={isOwner ? rarityColors.legendary : rarityColors.veryRare}>{isOwner ? "Você é o dono" : "Você é jogador"}</RarityChip>
-                        </div>
-                        <p className="text-sm text-white/60">{MADDOX_RIGOR_LEVEL_DEFS[campaign.rigor].description}</p>
-                        <StartingStageLine campaign={campaign} />
-                        <WorldCatalogLines campaign={campaign} />
-                    </div>
-                    <div className="flex flex-wrap gap-2">
+        <CampaignLobbyLayout back={<BackLink />}>
+            <CampaignHeader
+                color={color}
+                name={campaign.name}
+                badges={
+                    <>
+                        <RigorChip rigor={campaign.rigor} />
+                        <DensityChip density={campaign.density} />
+                        {MADDOX_TACTICAL_COMBAT_RIGORS.includes(campaign.rigor) && <CombatDifficultyChip level={campaign.combatDifficulty} />}
+                        <StatusChip status={campaign.status} />
+                        <StartingLevelChip campaign={campaign} />
+                        <RarityChip color={isOwner ? rarityColors.legendary : rarityColors.veryRare}>{isOwner ? "Você é o dono" : "Você é jogador"}</RarityChip>
+                    </>
+                }
+                actions={
+                    <>
                         {active && (
                             <Button asChild>
-                                <Link href={`/campanhas/${campaign.id}/mesa`}>
+                                <Link href={maddoxRoutes.game(campaign.id)}>
                                     <Dices aria-hidden /> Entrar na mesa
                                 </Link>
                             </Button>
@@ -147,7 +194,12 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
                             </Button>
                         )}
                         {canAddOpex && (
-                            <Button variant="outline" onClick={() => setAddingOpex(true)} disabled={!scenarioDone} title={scenarioDone ? undefined : "Disponível depois que o cenário estiver pronto"}>
+                            <Button
+                                variant="outline"
+                                onClick={() => setAddingOpex(true)}
+                                disabled={!scenarioDone}
+                                title={scenarioDone ? undefined : "Disponível depois que o cenário estiver pronto"}
+                            >
                                 <Bot aria-hidden /> Adicionar Personagem Opex
                             </Button>
                         )}
@@ -165,9 +217,13 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
                                 <DoorOpen aria-hidden /> Sair da campanha
                             </Button>
                         )}
-                    </div>
-                </div>
-            </header>
+                    </>
+                }
+            >
+                <p className="text-sm text-white/60">{MADDOX_RIGOR_LEVEL_DEFS[campaign.rigor].description}</p>
+                <StartingStageLine campaign={campaign} />
+                <WorldCatalogLines campaign={campaign} />
+            </CampaignHeader>
 
             {resetNotice && (
                 <p className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100" role="status" data-testid="campaign-reset-notice">
@@ -187,11 +243,17 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
                 sheetRestores
                     .filter((item) => item.status === "failed")
                     .map((item) => (
-                        <div key={item.characterId} className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-white/80" role="alert" data-testid="sheet-restore-failed">
+                        <div
+                            key={item.characterId}
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-white/80"
+                            role="alert"
+                            data-testid="sheet-restore-failed"
+                        >
                             <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
                             <span className="min-w-0 flex-1">{maddoxSheetRestoreFailedMessage(item.characterName)}</span>
                             <Button size="sm" variant="outline" onClick={() => retrySheet.mutate(item.characterId)} disabled={retrySheet.isPending}>
-                                {retrySheet.isPending && retrySheet.variables === item.characterId ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />} {MADDOX_RESET_TEXTS.retry}
+                                {retrySheet.isPending && retrySheet.variables === item.characterId ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}{" "}
+                                {MADDOX_RESET_TEXTS.retry}
                             </Button>
                         </div>
                     ))}
@@ -214,109 +276,158 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
 
             <CampaignStoryCard campaign={campaign} />
 
-            <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Users className="h-4 w-4 text-primary" aria-hidden /> Participantes ({campaign.members.length})
-                        </CardTitle>
-                        <CardDescription>Quem está na mesa e o personagem de cada um.</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <ul className="divide-y divide-white/5" aria-label="Participantes">
-                            {campaign.members.map((member) => (
-                                <motion.li key={member.id} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-wrap items-center gap-3 py-3">
-                                    <MemberAvatar name={member.character?.name || member.name} imageUrl={member.character?.portraitUrl ?? member.avatarUrl} color={member.character ? color : undefined} context={memberAvatarContext({ opex: member.kind === "opex", role: member.role, playerName: member.character?.name ? member.name : null })} className="h-11 w-11" />
-                                    <div className="min-w-0 flex-1">
-                                        <p className="flex items-center gap-1.5 truncate text-sm font-medium text-white">
-                                            {member.character?.name ? member.character.name : <span className="text-white/50">{member.kind === "opex" ? MADDOX_OPEX_UNNAMED_LABEL : member.character ? MADDOX_CHARACTER_UNNAMED_LABEL : "Personagem ainda não criado"}</span>}
-                                            {member.kind === "opex" && <OpexChip />}
-                                            {member.ready && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: rarityColors.legendary }} aria-label="Pronto para jogar" />}
-                                        </p>
-                                        {member.kind === "opex" ? (
-                                            <p className="flex items-center gap-1 truncate text-xs text-white/60">
-                                                <Bot className="h-3 w-3" aria-hidden />
-                                                {member.name}
-                                                {member.opex ? ` · entrevista ${MADDOX_OPEX_INTERVIEW_MODE_LABELS[member.opex.interviewMode].toLowerCase()}` : ""}
-                                            </p>
-                                        ) : (
-                                            <p className="flex items-center gap-1 truncate text-xs text-white/60">
-                                                {member.role === "owner" ? <Crown className="h-3 w-3" style={{ color: rarityColors.legendary }} aria-label="Dono" /> : <UserRound className="h-3 w-3" aria-hidden />}
-                                                {member.name}
-                                                {member.username ? ` · @${member.username}` : ""}
-                                                {member.userId === userId ? " · você" : ""}
-                                            </p>
-                                        )}
-                                        <XpBar xp={member.character?.xp} color={color} className="mt-1" />
-                                        {member.kind === "opex" && member.opex && <OpexStatusLine member={member} campaignId={campaign.id} isOwner={isOwner} open={campaign.inviteOpen} retrying={opexActions.retryInterview.isPending} onRetry={() => opexActions.retryInterview.mutate(member.id)} />}
-                                    </div>
-                                    {member.character && <InterviewChip status={member.character.interviewStatus} />}
-                                    {member.character?.interviewStatus === "done" && (
-                                        <Button size="sm" variant="ghost" onClick={() => setViewing({ character: member.character!, playerName: member.name, own: member.id === campaign.myMemberId })}>
-                                            <ScrollText aria-hidden /> Ver perfil
-                                        </Button>
+            <CampaignParticipants
+                count={campaign.members.length}
+                description="Quem está na mesa e o personagem de cada um."
+                aside={
+                    isOwner ? (
+                        <InvitePanel campaignId={campaign.id} open={campaign.inviteOpen} singleplayer={campaign.masterEngine === "harness"} />
+                    ) : (
+                        <Card>
+                            <CardHeader>
+                                <CardTitle className="text-base">Convites</CardTitle>
+                                <CardDescription>Só o dono ({campaign.ownerName}) pode compartilhar o link de convite desta campanha.</CardDescription>
+                            </CardHeader>
+                        </Card>
+                    )
+                }
+            >
+                {campaign.members.map((member) => (
+                    <CampaignParticipantRow key={member.id}>
+                        <MemberAvatar
+                            name={member.character?.name || member.name}
+                            imageUrl={member.character?.portraitUrl ?? member.avatarUrl}
+                            color={member.character ? color : undefined}
+                            context={memberAvatarContext({ opex: member.kind === "opex", role: member.role, playerName: member.character?.name ? member.name : null })}
+                            className="h-11 w-11"
+                        />
+                        <div className="min-w-0 flex-1">
+                            <p className="flex items-center gap-1.5 truncate text-sm font-medium text-white">
+                                {member.character?.name ? (
+                                    member.character.name
+                                ) : (
+                                    <span className="text-white/50">
+                                        {member.kind === "opex" ? MADDOX_OPEX_UNNAMED_LABEL : member.character ? MADDOX_CHARACTER_UNNAMED_LABEL : "Personagem ainda não criado"}
+                                    </span>
+                                )}
+                                {member.kind === "opex" && <OpexChip />}
+                                {member.ready && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" style={{ color: rarityColors.legendary }} aria-label="Pronto para jogar" />}
+                            </p>
+                            {member.kind === "opex" ? (
+                                <p className="flex items-center gap-1 truncate text-xs text-white/60">
+                                    <Bot className="h-3 w-3" aria-hidden />
+                                    {member.name}
+                                    {member.opex ? ` · entrevista ${MADDOX_OPEX_INTERVIEW_MODE_LABELS[member.opex.interviewMode].toLowerCase()}` : ""}
+                                </p>
+                            ) : (
+                                <p className="flex items-center gap-1 truncate text-xs text-white/60">
+                                    {member.role === "owner" ? (
+                                        <Crown className="h-3 w-3" style={{ color: rarityColors.legendary }} aria-label="Dono" />
+                                    ) : (
+                                        <UserRound className="h-3 w-3" aria-hidden />
                                     )}
-                                    {(member.character?.portraitStatus === "pending" || member.character?.portraitStatus === "generating") && (
-                                        <span className="inline-flex items-center gap-1 text-xs text-white/60" data-testid="portrait-generating">
-                                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Gerando retrato…
-                                        </span>
+                                    {member.name}
+                                    {member.username ? ` · @${member.username}` : ""}
+                                    {member.userId === userId ? " · você" : ""}
+                                </p>
+                            )}
+                            <XpBar xp={member.character?.xp} color={color} className="mt-1" />
+                            {member.kind === "opex" && member.opex && (
+                                <OpexStatusLine
+                                    member={member}
+                                    campaignId={campaign.id}
+                                    isOwner={isOwner}
+                                    open={campaign.inviteOpen}
+                                    retrying={opexActions.retryInterview.isPending}
+                                    onRetry={() => opexActions.retryInterview.mutate(member.id)}
+                                />
+                            )}
+                        </div>
+                        {member.character && <InterviewChip status={member.character.interviewStatus} />}
+                        {member.character?.interviewStatus === "done" && (
+                            <Button size="sm" variant="ghost" onClick={() => setViewing({ character: member.character!, playerName: member.name, own: member.id === campaign.myMemberId })}>
+                                <ScrollText aria-hidden /> Ver perfil
+                            </Button>
+                        )}
+                        {(member.character?.portraitStatus === "pending" || member.character?.portraitStatus === "generating") && (
+                            <span className="inline-flex items-center gap-1 text-xs text-white/60" data-testid="portrait-generating">
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Gerando retrato…
+                            </span>
+                        )}
+                        {isOwner &&
+                            member.kind === "opex" &&
+                            campaign.inviteOpen &&
+                            member.character?.interviewStatus === "done" &&
+                            !member.character.portraitUrl &&
+                            (member.character.portraitStatus === "failed" || member.character.portraitStatus === null) && (
+                                <Button size="sm" variant="ghost" onClick={() => opexActions.retryPortrait.mutate(member.id)} disabled={opexActions.retryPortrait.isPending}>
+                                    {opexActions.retryPortrait.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+                                    {member.character.portraitStatus === "failed" ? "Gerar retrato de novo" : "Gerar retrato"}
+                                </Button>
+                            )}
+                        {member.id === campaign.myMemberId &&
+                            campaign.inviteOpen &&
+                            member.character?.interviewStatus === "done" &&
+                            !member.character.portraitUrl &&
+                            (member.character.portraitStatus === "failed" || member.character.portraitStatus === null) && (
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => retryPortrait.mutate()}
+                                    disabled={retryPortrait.isPending}
+                                    title={member.character.portraitStatus === "failed" ? "A geração do retrato falhou" : undefined}
+                                >
+                                    {retryPortrait.isPending ? (
+                                        <Loader2 className="animate-spin" aria-hidden />
+                                    ) : member.character.portraitStatus === "failed" ? (
+                                        <RefreshCw aria-hidden />
+                                    ) : (
+                                        <ImageOff aria-hidden />
                                     )}
-                                    {isOwner && member.kind === "opex" && campaign.inviteOpen && member.character?.interviewStatus === "done" && !member.character.portraitUrl && (member.character.portraitStatus === "failed" || member.character.portraitStatus === null) && (
-                                        <Button size="sm" variant="ghost" onClick={() => opexActions.retryPortrait.mutate(member.id)} disabled={opexActions.retryPortrait.isPending}>
-                                            {opexActions.retryPortrait.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
-                                            {member.character.portraitStatus === "failed" ? "Gerar retrato de novo" : "Gerar retrato"}
-                                        </Button>
-                                    )}
-                                    {member.id === campaign.myMemberId && campaign.inviteOpen && member.character?.interviewStatus === "done" && !member.character.portraitUrl && (member.character.portraitStatus === "failed" || member.character.portraitStatus === null) && (
-                                        <Button size="sm" variant="ghost" onClick={() => retryPortrait.mutate()} disabled={retryPortrait.isPending} title={member.character.portraitStatus === "failed" ? "A geração do retrato falhou" : undefined}>
-                                            {retryPortrait.isPending ? <Loader2 className="animate-spin" aria-hidden /> : member.character.portraitStatus === "failed" ? <RefreshCw aria-hidden /> : <ImageOff aria-hidden />}
-                                            {member.character.portraitStatus === "failed" ? "Gerar retrato de novo" : "Gerar retrato"}
-                                        </Button>
-                                    )}
-                                    {member.id === campaign.myMemberId && campaign.inviteOpen && member.character?.interviewStatus !== "done" && (
-                                        scenarioDone ? (
-                                            <Button size="sm" asChild>
-                                                <Link href={`/campanhas/${campaign.id}/entrevista/personagem`}>
-                                                    {member.character ? <MessageCircle aria-hidden /> : <UserRound aria-hidden />} {member.character ? "Entrevista do personagem" : "Criar personagem"}
-                                                </Link>
-                                            </Button>
-                                        ) : (
-                                            <Button size="sm" disabled title="Disponível depois que o cenário estiver pronto">
-                                                {member.character ? <MessageCircle aria-hidden /> : <UserRound aria-hidden />} {member.character ? "Entrevista do personagem" : "Criar personagem"}
-                                            </Button>
-                                        )
-                                    )}
-                                    {isOwner && member.role !== "owner" && (
-                                        <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setRemoving(member)} aria-label={`Remover ${member.name}`}>
-                                            <UserMinus aria-hidden /> Remover
-                                        </Button>
-                                    )}
-                                </motion.li>
+                                    {member.character.portraitStatus === "failed" ? "Gerar retrato de novo" : "Gerar retrato"}
+                                </Button>
+                            )}
+                        {member.id === campaign.myMemberId &&
+                            campaign.inviteOpen &&
+                            member.character?.interviewStatus !== "done" &&
+                            (scenarioDone ? (
+                                <Button size="sm" asChild>
+                                    <Link href={maddoxRoutes.interview(campaign.id, "personagem")}>
+                                        {member.character ? <MessageCircle aria-hidden /> : <UserRound aria-hidden />} {member.character ? "Entrevista do personagem" : "Criar personagem"}
+                                    </Link>
+                                </Button>
+                            ) : (
+                                <Button size="sm" disabled title="Disponível depois que o cenário estiver pronto">
+                                    {member.character ? <MessageCircle aria-hidden /> : <UserRound aria-hidden />} {member.character ? "Entrevista do personagem" : "Criar personagem"}
+                                </Button>
                             ))}
-                        </ul>
-                    </CardContent>
-                </Card>
-
-                {isOwner ? (
-                    <InvitePanel campaignId={campaign.id} open={campaign.inviteOpen} singleplayer={campaign.masterEngine === "harness"} />
-                ) : (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-base">Convites</CardTitle>
-                            <CardDescription>Só o dono ({campaign.ownerName}) pode compartilhar o link de convite desta campanha.</CardDescription>
-                        </CardHeader>
-                    </Card>
-                )}
-            </div>
+                        {isOwner && member.role !== "owner" && (
+                            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setRemoving(member)} aria-label={`Remover ${member.name}`}>
+                                <UserMinus aria-hidden /> Remover
+                            </Button>
+                        )}
+                    </CampaignParticipantRow>
+                ))}
+            </CampaignParticipants>
 
             {isOwner && <EditCampaignDialog campaign={campaign} open={editing} onOpenChange={setEditing} />}
             {canAddOpex && <AddOpexDialog campaignId={campaign.id} open={addingOpex} onOpenChange={setAddingOpex} />}
-            <CharacterProfileDialog character={viewing?.character ?? null} playerName={viewing?.playerName ?? ""} own={viewing?.own ?? false} color={color} onOpenChange={(open) => !open && setViewing(null)} />
+            <CharacterProfileDialog
+                character={viewing?.character ?? null}
+                playerName={viewing?.playerName ?? ""}
+                own={viewing?.own ?? false}
+                color={color}
+                onOpenChange={(open) => !open && setViewing(null)}
+            />
             <ConfirmDialog
                 open={removing !== null}
                 onOpenChange={(open) => !open && setRemoving(null)}
                 title={removing?.kind === "opex" ? `Remover ${removing.character?.name || "o Personagem Opex"}?` : `Remover ${removing?.name ?? "jogador"}?`}
-                description={removing?.kind === "opex" ? "O Personagem Opex sai da campanha e deixa de jogar. As memórias individuais dele são arquivadas." : "O jogador sai da campanha e não poderá voltar pelo link de convite."}
+                description={
+                    removing?.kind === "opex"
+                        ? "O Personagem Opex sai da campanha e deixa de jogar. As memórias individuais dele são arquivadas."
+                        : "O jogador sai da campanha e não poderá voltar pelo link de convite."
+                }
                 confirmLabel="Remover"
                 variant="destructive"
                 pending={remove.isPending}
@@ -329,7 +440,7 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
                 description={`O Maddox abre a história no turno 1. Jogam ${ready} participante(s) pronto(s); quem concluir a entrevista depois entra a partir do próximo turno.`}
                 confirmLabel="Iniciar campanha"
                 pending={start.isPending}
-                onConfirm={() => start.mutate(undefined, { onSuccess: () => router.push(`/campanhas/${campaign.id}/mesa`), onSettled: () => setStarting(false) })}
+                onConfirm={() => start.mutate(undefined, { onSuccess: () => router.push(maddoxRoutes.game(campaign.id)), onSettled: () => setStarting(false) })}
             />
             {campaign.canReset === true && (
                 <ConfirmDialog
@@ -352,9 +463,9 @@ function CampaignView({ campaign, userId }: { campaign: MaddoxCampaignDetailDto;
                 confirmLabel="Sair"
                 variant="destructive"
                 pending={remove.isPending}
-                onConfirm={() => remove.mutate(campaign.myMemberId, { onSuccess: () => router.push("/campanhas"), onSettled: () => setLeaving(false) })}
+                onConfirm={() => remove.mutate(campaign.myMemberId, { onSuccess: () => router.push(maddoxRoutes.list()), onSettled: () => setLeaving(false) })}
             />
-        </motion.div>
+        </CampaignLobbyLayout>
     )
 }
 
@@ -374,9 +485,23 @@ function useResetNotice(): boolean {
 }
 
 /** Situação do Personagem Opex no lobby (DND-26): entrevistando, aguardando aprovação (link), falha com "Tentar de novo". */
-function OpexStatusLine({ member, campaignId, isOwner, open, retrying, onRetry }: { member: MaddoxCampaignMemberDto; campaignId: string; isOwner: boolean; open: boolean; retrying: boolean; onRetry: () => void }) {
+function OpexStatusLine({
+    member,
+    campaignId,
+    isOwner,
+    open,
+    retrying,
+    onRetry,
+}: {
+    member: MaddoxCampaignMemberDto
+    campaignId: string
+    isOwner: boolean
+    open: boolean
+    retrying: boolean
+    onRetry: () => void
+}) {
     const opex = member.opex!
-    const href = `/campanhas/${campaignId}/entrevista/opex/${member.id}`
+    const href = maddoxRoutes.opexInterview(campaignId, member.id)
     if (opex.status === "ready") return null
     return (
         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" data-testid="opex-status" data-status={opex.status}>

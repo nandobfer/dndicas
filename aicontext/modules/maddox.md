@@ -181,8 +181,10 @@ As memórias das campanhas existem **só no Engramind** (sem cópia no MongoDB; 
 
 ## Campanhas (Maddox 1)
 
+**DND-84:** as oito páginas e os links de convite passam a usar `maddoxRoutes` em `/campanhas-maddox`. Os endereços anteriores não redirecionam. O token persistido continua válido no endereço novo. Nenhuma migração de dados, API, canal do Engramind ou contrato MCP. A apresentação da lista, card, lobby, formulários, participantes e convites é compartilhada em `src/features/campaign-shared`; os adaptadores Maddox mantêm o rigor, a última cena, as entrevistas e os retratos interativos fora do link esticado.
+
 Permissão Perfix **`maddox.play`** ("Campanhas Maddox › Criar e participar de campanhas"): item
-"Campanhas Maddox" da categoria **Campanhas** do header (`NAV_PERMISSIONS["/campanhas"]`; sem a permissão, a categoria não aparece), páginas (`pageAccess`) e todas as rotas
+"Campanhas Maddox" da categoria **Campanhas** do header (`NAV_PERMISSIONS["/campanhas-maddox"]`; sem a permissão, o item não aparece), páginas (`pageAccess`) e todas as rotas
 abaixo. A migração **`grant-maddox-play`** concede a chave ao perfil `user` e ao perfil padrão **uma única
 vez** (marca em `migration_marks`): se um administrador a retirar depois, ela não volta no boot.
 
@@ -190,9 +192,9 @@ Telas (`src/features/maddox/components/campaigns/`, rotas pt-BR):
 
 | Rota | Conteúdo |
 | --- | --- |
-| `/campanhas` | Campanhas em que sou **dono ou membro ativo** (`joined`), da mais recente; um card largo por linha (capa: a **última imagem de cena** da campanha — DND-35 —, senão `coverUrl`, sempre atrás do gradiente na cor do rigor; sem imagem, gradiente e espadas; chips de rigor/status/papel em cores de raridade, meu personagem, avatares dos membros, "atualizada há…"). Clicar abre a campanha (link esticado; os avatares abrem o retrato — DND-55). "Nova campanha" abre a criação |
-| `/campanhas/[id]` | Cabeçalho, lobby (participantes e personagens), "Criar personagem" (link para a entrevista de personagem), "Gerar retrato (de novo)", "Editar" (dono), "Reiniciar campanha" (dono, campanha já iniciada, com confirmação — DND-50), "Sair da campanha" (jogador), "Remover" (dono, com confirmação) e o painel "Convidar jogadores" (dono) |
-| `/campanhas/convite/[token]` | Resumo da campanha do link e "Entrar na campanha". Sem login vai ao login e volta; sem a permissão mostra "Acesso restrito" |
+| `/campanhas-maddox` | Campanhas em que sou **dono ou membro ativo** (`joined`), da mais recente; um card largo por linha (capa: a **última imagem de cena** da campanha — DND-35 —, senão `coverUrl`, sempre atrás do gradiente na cor do rigor; sem imagem, gradiente e espadas; chips de rigor/status/papel em cores de raridade, meu personagem, avatares dos membros, "atualizada há…"). Clicar abre a campanha (link esticado; os avatares abrem o retrato — DND-55). "Nova campanha" abre a criação |
+| `/campanhas-maddox/[id]` | Cabeçalho, lobby (participantes e personagens), "Criar personagem" (link para a entrevista de personagem), "Gerar retrato (de novo)", "Editar" (dono), "Reiniciar campanha" (dono, campanha já iniciada, com confirmação — DND-50), "Sair da campanha" (jogador), "Remover" (dono, com confirmação) e o painel "Convidar jogadores" (dono) |
+| `/campanhas-maddox/convite/[token]` | Resumo da campanha do link e "Entrar na campanha". Sem login vai ao login e volta; sem a permissão mostra "Acesso restrito" |
 
 **Criação:** nome (3–80) e **slider de rigor** (`RigorCard`), cópia do card de criticidade do agente
 adversário do Opex com o `Slider` copiado em `src/components/ui/opex/slider.tsx` (Radix, prop `color` para a
@@ -248,7 +250,7 @@ Código: `server/interviews.ts` (início, mensagens, nova tentativa, trava, JEV,
 marcador, JSON), `server/interview-stream.ts` (NDJSON), `interview-schemas.ts`, `interview-types.ts`,
 `hooks/useMaddoxInterview.ts`, `components/interviews/`.
 
-**Fluxo e status.** Criar a campanha leva o dono a `/campanhas/[id]/entrevista/cenario`. "Começar entrevista"
+**Fluxo e status.** Criar a campanha leva o dono a `/campanhas-maddox/[id]/entrevista/cenario`. "Começar entrevista"
 grava a versão vigente do roteiro (`campaign.scriptVersions.scenario`), muda a campanha para **`interview`**
 ("Em entrevista") e `scenarioInterview.status` para `in-progress`, e **trava o rigor** (409 `RIGOR_LOCKED` daí em
 diante, mesmo de volta ao lobby). Concluir grava o cenário e volta a campanha a **`lobby`**, com
@@ -322,7 +324,7 @@ API (todas com `maddox.play`, usuário efetivo; `[kind]` = `scenario` | `charact
 
 Linhas do NDJSON: `user`, `delta`, `done { message, interview }`, `error { message, interview? }`, `ping`.
 
-Telas: `/campanhas/[id]/entrevista/cenario` e `/campanhas/[id]/entrevista/personagem` (`pageAccess`). No lobby, o
+Telas: `/campanhas-maddox/[id]/entrevista/cenario` e `/campanhas-maddox/[id]/entrevista/personagem` (`pageAccess`). No lobby, o
 card **"Cenário"** enquanto o cenário não está pronto (começar/continuar para o dono, espera para os jogadores; depois
 ele vira o card da história, ver "Card da história no lobby (DND-37)"), chips da entrevista por participante, "Entrevista do personagem" (desabilitada até o cenário), selo "Pronto para jogar",
 "Ver perfil" e "X de N prontos para jogar".
@@ -349,7 +351,7 @@ original — por `[Nome](#mention:Tipo:id)`, que o `Markdown` mostra como o badg
   (`mentionsToMarkup`). A consolidação pede a mesma marcação; cenário, situação inicial e perfil passam pela mesma
   resolução com os nomes reservados. Até 25 citações por texto.
 
-**Mesa sem rodapé (DND-73).** O layout do dashboard não renderiza o `GlassFooter` em `/campanhas/[id]/mesa`
+**Mesa sem rodapé (DND-73).** O layout do dashboard não renderiza o `GlassFooter` em `/campanhas-maddox/[id]/mesa`
 (`isMaddoxGamePath`, em `src/features/maddox/game-route.ts`); lobby, Diário e entrevistas continuam com o rodapé.
 
 **Chat em tela inteira (entrevista e mesa).** A tela do chat é uma coluna com a altura da área útil
@@ -450,7 +452,7 @@ quem só assiste, porque não grava nada em nome de ninguém.
 cada membro ativo (`private-maddox-u-{userId}`); mesa e lobby recarregam. Todos recebem os mesmos dados (as declarações
 aparecem para todos na hora, salvo com "Ações dos outros jogadores: Ocultas", DND-36); só `me` muda por usuário.
 
-**Tela `/campanhas/[id]/mesa`** (`pageAccess`): cabeçalho com rigor, "Turno N" e a faixa da fase ("Turno dos jogadores — X
+**Tela `/campanhas-maddox/[id]/mesa`** (`pageAccess`): cabeçalho com rigor, "Turno N" e a faixa da fase ("Turno dos jogadores — X
 de N jogador(es) online já declararam" / "Turno do mestre — o Maddox está narrando…"); conversa no padrão do chat do Opex
 (divisor por turno, Maddox com avatar e cor do rigor, declarações com o retrato do personagem — as minhas à direita —,
 pergunta e resposta ligadas, "Fulano não fez nada (pulado por …)", "Carregar anteriores" com cursor); campo no desenho do
@@ -1471,7 +1473,7 @@ API (todas `GET`, `maddox.play`, usuário efetivo):
 Índice novo (pela `ensure-maddox-indexes`): `{ campaignId, visibility, _id: -1 }` em `maddox_npcs`. As anotações
 do Diário vêm do Engramind (seção "Memórias de campanha no Engramind").
 
-**Tela `/campanhas/[id]/diario`** (`pageAccess`): cabeçalho da campanha (`CampaignChatHeader`, cor do rigor, "Voltar à mesa"),
+**Tela `/campanhas-maddox/[id]/diario`** (`pageAccess`): cabeçalho da campanha (`CampaignChatHeader`, cor do rigor, "Voltar à mesa"),
 card de busca com espera de 300 ms e resultados agrupados (Situação atual, NPCs, Locais, Missões, Outras anotações, Grupo,
 Imagens, Capítulos) com o termo destacado; abas `IntegrationTabs` na ordem de `MADDOX_JOURNAL_TABS`
 (`?aba=capitulos|imagens|npcs|locais|missoes|anotacoes|grupo`). A primeira, **Capítulos**, é a padrão (sem `?aba=`); valor
@@ -1499,10 +1501,10 @@ Capítulos). Estrutura:
 - Links internos usam `JournalTargetLink` + `journalLocation(target)` (função pura em `journal-links.ts`, a mesma regra do
   `journalHref`): na página/fora do diário é um `<Link>`; na janela mantém o `href` mas o clique troca a aba e destaca o item ali.
 - Fora da janela, nada muda: "Buscar no diário" da mesa (`JournalSearchDialog`), o "Ver no diário" do painel de NPCs e o
-  `JournalLinkButton` do tutorial continuam levando à página `/campanhas/[id]/diario`.
+  `JournalLinkButton` do tutorial continuam levando à página `/campanhas-maddox/[id]/diario`.
 
 
-**Card da história no lobby (DND-37).** Em `/campanhas/[id]`, o `CampaignStoryCard` (`components/campaigns/`) substitui o
+**Card da história no lobby (DND-37).** Em `/campanhas-maddox/[id]`, o `CampaignStoryCard` (`components/campaigns/`) substitui o
 antigo card do cenário:
 
 | Situação | Card |
@@ -1891,7 +1893,7 @@ Remover usa `removeMember` (a mesma confirmação) e chama `onOpexRemoved` (arqu
   vai ao entrevistador antes de `POST …/interview/draft/approve` (vazio = como está; `{content}` ou o card editado, NDJSON da fala do
   Maddox) ou `…/draft/regenerate {orientacao}`. A síntese espera `…/interview/complete`. Tela fechada = pausa ("Aguardando sua
   aprovação" no lobby). "Pedir ajuste" na síntese também vira rascunho: enquanto ele existe, o painel de aprovação toma o lugar
-  do card de confirmação. Um rascunho `generating` sem execução viva (reinício) é descartado e gerado de novo. Página `/campanhas/[id]/entrevista/opex/[memberId]` (`OpexInterviewPage`, `OpexDraftPanel`), só o dono.
+  do card de confirmação. Um rascunho `generating` sem execução viva (reinício) é descartado e gerado de novo. Página `/campanhas-maddox/[id]/entrevista/opex/[memberId]` (`OpexInterviewPage`, `OpexDraftPanel`), só o dono.
 - Retrato: o fluxo da DND-31; "Gerar retrato de novo" do dono em `POST …/opex/[memberId]/portrait`.
 
 **Decisões** (`server/opex-player.ts`, `server/opex-prompt.ts` puro): geração efêmera com JSON validado por Zod e uma nova tentativa,
@@ -2097,7 +2099,7 @@ Recusas do reinício: jogador 403 "Só o dono da campanha pode reiniciá-la.", q
 iniciada 409 `CAMPAIGN_NOT_STARTED` "A campanha ainda não começou: não há o que reiniciar.".
 
 **Mesa aberta.** O estado da mesa traz `resetAt` quando a campanha saiu de `active` por um reinício: a mesa redireciona para
-`/campanhas/[id]?aviso=reiniciada` e a tela da campanha mostra **"O dono reiniciou a campanha."** uma vez (o parâmetro sai da
+`/campanhas-maddox/[id]?aviso=reiniciada` e a tela da campanha mostra **"O dono reiniciou a campanha."** uma vez (o parâmetro sai da
 URL). Sem tempo real, a próxima ação da mesa recebe 409 `CAMPAIGN_NOT_ACTIVE`, a leitura é refeita e o redirecionamento acontece.
 
 ### Restauração da ficha

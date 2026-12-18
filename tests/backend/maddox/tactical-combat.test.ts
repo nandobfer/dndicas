@@ -1,6 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import mongoose from "mongoose"
 import { MongoMemoryServer } from "mongodb-memory-server"
+import { campaignMemoriesStore } from "../../helpers/campaign-memories-mock"
+
+vi.mock("@/features/engramind/server/campaign-memories", async () => (await import("../../helpers/campaign-memories-mock")).campaignMemoriesModule)
+// Teste do serviço sem requisição HTTP: não há sessão Perfix para os controles de NPC Opex.
+vi.mock("@/features/perfix/server/auth", () => ({ optionalAccess: async () => null }))
 
 /**
  * Serviço do combate tático (Maddox 7) sobre o MongoDB em memória, sem o narrador: "Outra ação" validada pelo rigor,
@@ -284,6 +289,7 @@ afterAll(async () => {
 }, 30_000)
 
 beforeEach(async () => {
+    campaignMemoriesStore.reset()
     await Promise.all(Object.values(mongoose.connection.collections).map((collection) => collection.deleteMany({})))
     dice.server.length = 0
     dice.players.clear()
@@ -1334,21 +1340,22 @@ describe("DND-51 — a preparação pergunta ao jogador quando falta uma escolha
 
     it("sem resposta no prazo, conclui sem a escolha (o atributo fica vazio) e avisa no card", async () => {
         combatPrep.combatPrepTiming.answerMs = 40
+        const hold = deferred()
         try {
             reviewFor(() => null)
             // A passada depois do prazo fica segura: o card já deixou de oferecer a resposta.
-            const hold = deferred()
             const answerless = combatPrepAi.review.getMockImplementation()!
             combatPrepAi.review.mockImplementation(async (input) => {
                 if ((input as { question?: unknown }).question) await hold.gate
                 return answerless(input)
             })
-            const { id, kael, lyra, cardOf } = await initiativeScene()
+            // Se o prazo vencer durante a criação, a segunda passada já estará esperando hold.release().
+            const { id, kael, lyra, cardOf } = await initiativeScene(null, { waitPreps: false })
             await rollInitiatives(id, { kael, lyra }, cardOf)
             await vi.waitFor(async () => {
                 const card = (await game.getGameState(id, lyra.userId)).messages.find((message) => message.kind === "combat-prep" && message.combatPrep?.characterName === "Lyra")!
                 expect(card.combatPrep!.question).toMatchObject({ status: "expired", settled: false })
-            })
+            }, { timeout: 4000 })
             hold.release()
             await combatPrep.waitForCombatPreps()
             await settleCampaign(id)
@@ -1360,6 +1367,7 @@ describe("DND-51 — a preparação pergunta ao jogador quando falta uma escolha
             expect(prep.changes[0]).toMatchObject({ area: "aviso", reason: expect.stringMatching(/Pergunte ao mestre/) })
             expect((await MaddoxCombatModel.findOne({ campaignId: id }).lean())!.tactical!.phase).toBe("running")
         } finally {
+            hold.release()
             combatPrep.combatPrepTiming.answerMs = 3 * 60_000
         }
     })

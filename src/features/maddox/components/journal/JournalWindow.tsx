@@ -14,7 +14,7 @@ import { journalErrorStatus, JournalView } from "./JournalView"
 
 /**
  * Botão "Diário" da mesa (DND-77): abre o diário numa janela de vidro sobre a mesa, sem sair do jogo. A página
- * `/campanhas/[id]/diario` continua existindo (menu, links de fora da mesa).
+ * `/campanhas-maddox/[id]/diario` continua existindo (menu, links de fora da mesa).
  */
 export function JournalWindowButton({ campaignId, "data-testid": testId = "journal-link" }: { campaignId: string; "data-testid"?: string }) {
     const [open, setOpen] = useState(false)

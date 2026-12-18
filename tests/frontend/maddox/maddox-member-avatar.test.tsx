@@ -197,7 +197,7 @@ describe("avatares fora dos links (DND-55)", () => {
         expect(button.closest("a")).toBeNull()
         expect(button.className).toContain("grayscale")
         const link = screen.getByRole("link", { name: /Grimbold/ })
-        expect(link).toHaveAttribute("href", expect.stringContaining("/campanhas/c1/diario"))
+        expect(link).toHaveAttribute("href", expect.stringContaining("/campanhas-maddox/c1/diario"))
         expect(link).not.toContainElement(button)
         fireEvent.click(button)
         const viewer = screen.getByTestId("member-portrait-viewer")

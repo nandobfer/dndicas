@@ -1,0 +1,26 @@
+import { publishToChannels } from "@/lib/pusher/channels"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { recordAudit } from "@/lib/db"
+import { logger } from "@/lib/logger"
+import type { RecordAuditInput } from "@/lib/audit/record"
+import { MemberModel } from "../models"
+import { CAMPAIGN_EVENTS } from "../constants"
+
+/** Efeitos externos somente depois do commit, inclusive nos retries da transação. */
+export async function changed(
+    campaignId: string,
+    userId: string,
+    acao: RecordAuditInput["acao"],
+    depois: Record<string, unknown>,
+    event: keyof Omit<typeof CAMPAIGN_EVENTS, "revoked"> = "changed",
+    revoked?: string,
+) {
+    await recordAudit({ userId, entidade: "Campanha", entidadeId: campaignId, acao, depois })
+    if (revoked) await publishToChannels([campaignsUserChannel(revoked)], CAMPAIGN_EVENTS.revoked, { campaignId })
+    try {
+        const users = await MemberModel.distinct("userId", { campaignId, status: "joined" })
+        await publishToChannels(users.filter((id) => id !== revoked).map(campaignsUserChannel), CAMPAIGN_EVENTS[event], { campaignId })
+    } catch (err) {
+        logger.warn({ err, campaignId }, "Falha ao notificar participantes da campanha")
+    }
+}

@@ -15,7 +15,7 @@ const get = vi.fn()
 const post = vi.fn()
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas/c1" }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/campanhas-maddox/c1" }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-owner", isSignedIn: true, isLoaded: true, can: () => true }) }))
 vi.mock("@/lib/api", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@/lib/api")>()
@@ -165,12 +165,12 @@ describe("depois do reinício", () => {
     })
 
     it("o aviso vindo da mesa aparece uma vez e sai da URL", async () => {
-        window.history.replaceState(null, "", "/campanhas/c1?aviso=reiniciada")
+        window.history.replaceState(null, "", "/campanhas-maddox/c1?aviso=reiniciada")
         serve(detail({ status: "lobby", canReset: false, myRole: "player", myMemberId: "m2" }))
         renderWithQueryClient(<CampaignPage campaignId="c1" />)
         expect(await screen.findByTestId("campaign-reset-notice")).toHaveTextContent("O dono reiniciou a campanha.")
         await waitFor(() => expect(window.location.search).toBe(""))
-        expect(window.location.pathname).toBe("/campanhas/c1")
+        expect(window.location.pathname).toBe("/campanhas-maddox/c1")
     })
 
     it("sem o parâmetro, não há aviso", async () => {

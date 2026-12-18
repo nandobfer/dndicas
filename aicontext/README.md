@@ -96,6 +96,7 @@ Arquivos:
 - **[engramind.md](./modules/engramind.md)**: rede de memórias no Engramind (app consumidor): conexão, bootstrap, `/memorias`, contexto dos agentes, espelho das campanhas Maddox e migração
 - **[opex-agent.md](./modules/opex-agent.md)**: Agente Opex, o assistente por chat para todos (visitantes, usuários e administradores)
 - **[maddox.md](./modules/maddox.md)**: Agente Maddox e a fundação das Campanhas Maddox (modelos, configuração, roteiros de entrevista, sessões do OpenCode)
+- **[campaigns.md](./modules/campaigns.md)**: campanhas com mestre humano, lobby, participantes, cores, convites e presença versionada (`/campanhas`).
 - **[maddox-terminal.md](./modules/maddox-terminal.md)**: jogar uma campanha Maddox singleplayer pelo terminal (MCP `dndicas-campanhas`, a IA do harness como mestre)
 - **[external-apps.md](./modules/external-apps.md)**: login com o Dungeons & Dicas para apps externos (cadastro em Integrações › Apps externos, página `/conectar`, handoff via Pusher e o contrato da troca servidor a servidor)
 

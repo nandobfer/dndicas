@@ -1,3 +1,4 @@
+import { maddoxRoutes } from "@/features/maddox/routes"
 import type { MaddoxCampaignMemoryKind } from "../../constants"
 
 /** Abas do Diário da campanha (`?aba=`), na ordem da tela; a primeira é a padrão (sem `?aba=`). */
@@ -51,5 +52,5 @@ export function journalLocation(target: JournalTarget = { tab: MADDOX_JOURNAL_DE
 export function journalHref(campaignId: string, target?: JournalTarget): string {
     const { tab, noteKind, anchor } = journalLocation(target)
     const query = [tab !== MADDOX_JOURNAL_DEFAULT_TAB ? `aba=${tab}` : null, noteKind ? `tipo=${noteKind}` : null].filter(Boolean).join("&")
-    return `/campanhas/${campaignId}/diario${query ? `?${query}` : ""}${anchor ? `#${anchor}` : ""}`
+    return `${maddoxRoutes.journal(campaignId)}${query ? `?${query}` : ""}${anchor ? `#${anchor}` : ""}`
 }

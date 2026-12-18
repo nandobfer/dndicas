@@ -1,5 +1,7 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
+import { withBasePath } from "@/lib/base-path"
 import { useEffect } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -20,7 +22,7 @@ const inviteKey = (id: string) => [...MADDOX_CAMPAIGNS_KEY, "invite", id] as con
 /** URL absoluta do link de convite (para copiar). */
 export function maddoxInviteUrl(token: string): string {
     const origin = typeof window === "undefined" ? "" : window.location.origin
-    return `${origin}/campanhas/convite/${token}`
+    return `${origin}${withBasePath(maddoxRoutes.invite(token))}`
 }
 
 /**

@@ -1,0 +1,81 @@
+"use client"
+import { useEffect, useState, useCallback } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { api, unwrapApi } from "@/lib/api"
+import type { ApiResponse } from "@/lib/types/api"
+import { useRouter } from "next/navigation"
+import { toast } from "sonner"
+import { acquireChannel, releaseChannel, getPusherClient, isPusherClientAvailable } from "@/lib/pusher/client"
+import { campaignsPresenceChannel, campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { campaignRoutes } from "../routes"
+import { CAMPAIGN_EVENTS } from "../constants"
+import type { Campaign } from "../types"
+
+export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
+    const [revokedId, setRevokedId] = useState<string>()
+    const client = useQueryClient(),
+        router = useRouter()
+    const revoke = useCallback(
+        (campaignId: string) => {
+            client.removeQueries({ queryKey: ["campaigns", userId, campaignId] })
+            client.removeQueries({ queryKey: ["campaigns", userId, "list"], type: "inactive" })
+            client.setQueryData<Campaign[]>(["campaigns", userId, "list"], (list) => list?.filter((item) => item.id !== campaignId))
+            if (id === campaignId) {
+                setRevokedId(campaignId)
+                toast.info("Você não tem mais acesso a esta campanha.")
+                router.replace(campaignRoutes.list())
+            } else void client.invalidateQueries({ queryKey: ["campaigns", userId] })
+        },
+        [client, userId, id, router],
+    )
+    useEffect(() => {
+        if (!userId || !isPusherClientAvailable()) return
+        const name = campaignsUserChannel(userId),
+            channel = acquireChannel(name)
+        const refresh = () => {
+            void client.invalidateQueries({ queryKey: ["campaigns", userId] })
+        }
+        const lost = ({ campaignId }: { campaignId: string }) => revoke(campaignId)
+        const events = [CAMPAIGN_EVENTS.changed, CAMPAIGN_EVENTS.members, CAMPAIGN_EVENTS.color, "pusher:subscription_succeeded"]
+        events.forEach((event) => channel.bind(event, refresh))
+        channel.bind(CAMPAIGN_EVENTS.revoked, lost)
+        return () => {
+            events.forEach((event) => channel.unbind(event, refresh))
+            channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
+            releaseChannel(name)
+        }
+    }, [userId, client, revoke])
+    return { revoke, revoked: !!id && revokedId === id }
+}
+
+type Presence = { version: number; online: string[] } | null
+export function useCampaignPresence(campaign?: Campaign) {
+    const name = campaign ? campaignsPresenceChannel(campaign.id, campaign.accessVersion, campaign.me.userId) : null
+    const [subscribed, setSubscribed] = useState<string | null>(null)
+    const enabled = !!name && subscribed === name
+    const presence = useQuery({
+        queryKey: ["campaigns", campaign?.me.userId, campaign?.id, "presence", name],
+        enabled,
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Presence>>(`/campaigns/${campaign?.id}/presence`, { signal })).data),
+        refetchInterval: 3000,
+        retry: false,
+        gcTime: 0,
+    })
+    useEffect(() => {
+        if (!name || !isPusherClientAvailable()) return
+        const connection = getPusherClient().connection,
+            channel = acquireChannel(name)
+        const unavailable = () => setSubscribed(null)
+        const sync = () => setSubscribed(name)
+        channel.bind("pusher:subscription_succeeded", sync)
+        channel.bind("pusher:subscription_error", unavailable)
+        connection.bind("state_change", unavailable)
+        return () => {
+            channel.unbind("pusher:subscription_succeeded", sync)
+            channel.unbind("pusher:subscription_error", unavailable)
+            connection.unbind("state_change", unavailable)
+            releaseChannel(name)
+        }
+    }, [name])
+    return enabled && !presence.isError && presence.data && presence.data.version === campaign?.accessVersion ? new Set(presence.data.online) : null
+}

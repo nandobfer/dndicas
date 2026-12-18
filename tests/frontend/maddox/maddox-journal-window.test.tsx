@@ -10,7 +10,7 @@ const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock("next/navigation", () => ({
     useRouter: () => ({ push: nav.push, replace: nav.replace, refresh: vi.fn() }),
-    usePathname: () => "/campanhas/c1/mesa",
+    usePathname: () => "/campanhas-maddox/c1/mesa",
     useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
@@ -148,7 +148,7 @@ describe("Janela do diário na mesa (DND-77)", () => {
         const box = within(dialog).getByRole("searchbox", { name: "Buscar no diário" })
         fireEvent.change(box, { target: { value: "tomé" } })
         const hits = await within(dialog).findAllByTestId("journal-search-hit", {}, { timeout: 2000 })
-        expect(hits[0]).toHaveAttribute("href", "/campanhas/c1/diario?aba=npcs#npc-n2")
+        expect(hits[0]).toHaveAttribute("href", "/campanhas-maddox/c1/diario?aba=npcs#npc-n2")
         fireEvent.click(hits[0]!)
         await waitFor(() => expect(within(screen.getByRole("dialog")).getByTestId("journal-npc-n2")).toHaveAttribute("data-highlighted", "true"))
         const open = screen.getByRole("dialog")

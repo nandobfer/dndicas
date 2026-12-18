@@ -1,5 +1,6 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
 import { useState } from "react"
 import Link from "next/link"
 import { motion } from "framer-motion"
@@ -24,7 +25,7 @@ import { OpexDraftPanel } from "./OpexDraftPanel"
 const errorStatus = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status
 
 /**
- * `/campanhas/[id]/entrevista/opex/[memberId]` (DND-26): o dono acompanha a entrevista do Personagem Opex. No modo
+ * `/campanhas-maddox/[id]/entrevista/opex/[memberId]` (DND-26): o dono acompanha a entrevista do Personagem Opex. No modo
  * autônomo, só leitura; no modo ao vivo, cada resposta do Opex espera a aprovação dele, e a síntese, o "Confirmar e
  * concluir".
  */
@@ -140,7 +141,7 @@ export function OpexInterviewPage({ campaignId, memberId }: { campaignId: string
 
 function BackLink({ campaignId }: { campaignId: string }) {
     return (
-        <Link href={`/campanhas/${campaignId}`} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
+        <Link href={maddoxRoutes.detail(campaignId)} className="inline-flex items-center gap-1 text-sm text-white/60 hover:text-white">
             <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar à campanha
         </Link>
     )

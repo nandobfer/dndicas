@@ -1,6 +1,7 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { RarityChip } from "@/features/campaign-shared/components/visuals"
+export { RarityChip }
 import { rarityColors } from "@/lib/config/colors"
 import { cn } from "@/lib/utils"
 import { MADDOX_CAMPAIGN_STATUS_DEFS, MADDOX_COMBAT_DIFFICULTY_DEFAULT, MADDOX_COMBAT_DIFFICULTY_LEVEL_DEFS, MADDOX_DEFAULT_DENSITY, MADDOX_DENSITY_LEVEL_DEFS, MADDOX_INTERVIEW_STATUS_DEFS, MADDOX_RIGOR_LEVEL_DEFS, type MaddoxCampaignStatus, type MaddoxCombatDifficultyLevel, type MaddoxDensityLevel, type MaddoxInterviewStatus, type MaddoxRigorLevel } from "../../constants"
@@ -19,18 +20,6 @@ export const combatDifficultyDef = (level: MaddoxCombatDifficultyLevel | null | 
 /** Cor de raridade do passo da dificuldade dos combates (comum → lendário). */
 export const combatDifficultyColor = (level: MaddoxCombatDifficultyLevel | null | undefined) => rarityColors[combatDifficultyDef(level).rarity]
 export const statusColor = (status: MaddoxCampaignStatus) => rarityColors[MADDOX_CAMPAIGN_STATUS_DEFS[status].rarity]
-
-/** Chip com a cor de raridade (borda, fundo translúcido e texto). */
-export function RarityChip({ color, children, className }: { color: string; children: ReactNode; className?: string }) {
-    return (
-        <span
-            className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium", className)}
-            style={{ color, borderColor: `${color}55`, backgroundColor: `${color}1a` }}
-        >
-            {children}
-        </span>
-    )
-}
 
 export const RigorChip = ({ rigor }: { rigor: MaddoxRigorLevel }) => <RarityChip color={rigorColor(rigor)}>{MADDOX_RIGOR_LEVEL_DEFS[rigor].label}</RarityChip>
 export const DensityChip = ({ density }: { density: MaddoxDensityLevel | null | undefined }) => (

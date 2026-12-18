@@ -1,5 +1,6 @@
 "use client"
 
+import { maddoxRoutes } from "@/features/maddox/routes"
 import Link from "next/link"
 import { ArrowLeft, type LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -31,7 +32,7 @@ export function CampaignChatHeader({ campaignId, color, icon: Icon, title, subti
             style={{ backgroundImage: `radial-gradient(circle at 10% 0%, ${color}40, transparent 60%)`, boxShadow: `inset 3px 0 0 ${color}` }}
         >
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <Link href={`/campanhas/${campaignId}`} aria-label="Voltar à campanha" className="inline-flex shrink-0 items-center gap-1 text-sm text-white/60 hover:text-white">
+                <Link href={maddoxRoutes.detail(campaignId)} aria-label="Voltar à campanha" className="inline-flex shrink-0 items-center gap-1 text-sm text-white/60 hover:text-white">
                     <ArrowLeft className="h-4 w-4" aria-hidden />
                     <span className="hidden sm:inline" aria-hidden>
                         Voltar

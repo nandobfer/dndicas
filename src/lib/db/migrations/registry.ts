@@ -5,6 +5,7 @@
 import { registerMigrations } from "./index"
 import { dropLegacyClerkIndex } from "./drop-legacy-clerk-index"
 import { migratePerfix } from "./migrate-perfix"
+import { grantCampaignsPlay } from "./grant-campaigns-play"
 import { grantMaddoxPlay } from "./grant-maddox-play"
 import { grantMaddoxOpex } from "./grant-maddox-opex"
 import { grantMemories } from "./grant-memories"
@@ -17,6 +18,7 @@ import { ensureAiUsageIndexes } from "./ensure-ai-usage-indexes"
 import { ensureAiConsumptionIndexes } from "./ensure-ai-consumption-indexes"
 import { ensureOpexIndexes } from "./ensure-opex-indexes"
 import { ensureMaddoxIndexes } from "./ensure-maddox-indexes"
+import { ensureCampaignIndexes } from "./ensure-campaign-indexes"
 import { ensureOpexFeedbackIndexes } from "./ensure-opex-feedback-indexes"
 import { sheetExperienceNumber } from "./sheet-experience-number"
 import { sheetArmorClassBonuses } from "./sheet-armor-class-bonuses"
@@ -26,6 +28,7 @@ registerMigrations(
     { name: "drop-legacy-clerk-index", run: () => dropLegacyClerkIndex() },
     { name: "migrate-perfix", run: migratePerfix },
     { name: "grant-maddox-play", run: () => grantMaddoxPlay() },
+    { name: "grant-campaigns-play", run: () => grantCampaignsPlay() },
     { name: "grant-maddox-opex", run: () => grantMaddoxOpex() },
     { name: "grant-memories", run: () => grantMemories() },
     // DND-79: pontes para a biblioteca `@nandobfer/integracoes` (antes do seed, para o banco vencer o `.env`).
@@ -38,6 +41,7 @@ registerMigrations(
     { name: "ensure-ai-consumption-indexes", run: () => ensureAiConsumptionIndexes() },
     { name: "ensure-opex-indexes", run: () => ensureOpexIndexes() },
     { name: "ensure-maddox-indexes", run: () => ensureMaddoxIndexes() },
+    { name: "ensure-campaign-indexes", run: ensureCampaignIndexes },
     { name: "ensure-opex-feedback-indexes", run: () => ensureOpexFeedbackIndexes() },
     { name: "sheet-experience-number", run: () => sheetExperienceNumber() },
     { name: "sheet-armor-class-bonuses", run: () => sheetArmorClassBonuses() },

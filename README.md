@@ -2,6 +2,8 @@
 
 Dungeons & Dicas é uma plataforma web para mestres e jogadores de Dungeons & Dragons 5e. O projeto reúne catálogo, fichas de personagem, NPCs, rolagem de dados, integração com Owlbear Rodeo e recursos de IA em uma experiência pensada para campanhas em português.
 
+No menu **Campanhas**, escolha **Campanhas** (`/campanhas`) para criar um lobby de D&D com mestre humano, convidar jogadores e escolher sua cor, ou **Campanhas Maddox** (`/campanhas-maddox`) para jogar com o narrador de IA. Cada modalidade tem sua própria permissão. Para uma campanha Maddox existente, copie o convite novamente no lobby: o endereço mudou, o token continua válido.
+
 A ideia é simples: reduzir atrito na mesa. Consultar uma magia, entender uma regra, preparar um NPC, rolar dados, acompanhar iniciativa ou vincular uma ficha a um token no VTT não deveria quebrar o ritmo do jogo.
 
 ## Para Quem É

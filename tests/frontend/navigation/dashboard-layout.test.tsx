@@ -71,7 +71,7 @@ describe("DashboardLayout", () => {
     })
 
     it("na mesa da campanha Maddox não mostra o rodapé, mas mantém header, botões flutuantes e conteúdo", () => {
-        nav.pathname = "/campanhas/c1/mesa"
+        nav.pathname = "/campanhas-maddox/c1/mesa"
         render(<DashboardLayout><p>Mesa</p></DashboardLayout>)
         expect(screen.queryByTestId("glass-footer")).not.toBeInTheDocument()
         expect(screen.getByTestId("glass-header")).toBeInTheDocument()
@@ -79,7 +79,7 @@ describe("DashboardLayout", () => {
         expect(screen.getByText("Mesa").closest("main")!.parentElement!.className).toContain("pt-16")
     })
 
-    it.each(["/campanhas", "/campanhas/c1", "/campanhas/c1/diario", "/campanhas/c1/entrevista/personagem"])("em %s o rodapé continua", (pathname) => {
+    it.each(["/campanhas-maddox", "/campanhas-maddox/c1", "/campanhas-maddox/c1/diario", "/campanhas-maddox/c1/entrevista/personagem"])("em %s o rodapé continua", (pathname) => {
         nav.pathname = pathname
         render(<DashboardLayout><p>Conteúdo</p></DashboardLayout>)
         expect(screen.getByTestId("glass-footer")).toBeInTheDocument()

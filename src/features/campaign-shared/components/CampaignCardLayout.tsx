@@ -1,0 +1,124 @@
+"use client"
+
+import { useState } from "react"
+import Link from "next/link"
+import { motion } from "framer-motion"
+import { formatDistanceToNow } from "date-fns"
+import { ptBR } from "date-fns/locale"
+import { Swords, Users } from "lucide-react"
+import type { ReactNode } from "react"
+const VISIBLE_AVATARS = 5
+
+const coverGradient = (color: string) => `radial-gradient(circle at 30% 20%, ${color}55, transparent 70%), linear-gradient(135deg, ${color}26, transparent)`
+
+/**
+ * Capa do card (DND-35): a imagem (última cena → capa) cobre o bloco e o gradiente fica por cima, com um véu escuro para a
+ * cor aparecer sobre a foto. Sem imagem (ou se ela não carregar), gradiente e espadas como antes.
+ */
+function CampaignCover({ imageUrl, color }: { imageUrl: string | null; color: string }) {
+    const [failedUrl, setFailedUrl] = useState<string | null>(null)
+    const url = imageUrl && imageUrl !== failedUrl ? imageUrl : null
+    return (
+        <div className="pointer-events-none relative flex h-28 shrink-0 items-center justify-center overflow-hidden sm:h-auto sm:w-44">
+            {url && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                    src={url}
+                    alt=""
+                    data-testid="campaign-cover-image"
+                    onError={() => setFailedUrl(url)}
+                    className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                />
+            )}
+            {url && <div aria-hidden className="absolute inset-0 bg-black/35" />}
+            <div aria-hidden data-testid="campaign-cover-gradient" className="absolute inset-0" style={{ background: coverGradient(color) }} />
+            {!url && (
+                <Swords data-testid="campaign-cover-swords" className="relative h-10 w-10 opacity-80 transition-transform group-hover:scale-110" style={{ color }} aria-hidden />
+            )}
+        </div>
+    )
+}
+
+export function CampaignCardLayout<T extends { id: string }>({
+    campaign,
+    href,
+    color,
+    imageUrl,
+    index = 0,
+    subtitle,
+    badges,
+    detail,
+    avatar,
+    extraInfo,
+    footnote,
+    interactive = false,
+}: {
+    campaign: { name: string; updatedAt: string; members: T[] }
+    href: string
+    color: string
+    imageUrl: string | null
+    index?: number
+    subtitle: ReactNode
+    badges: ReactNode
+    detail: ReactNode
+    avatar: (member: T) => ReactNode
+    extraInfo?: ReactNode
+    footnote?: ReactNode
+    interactive?: boolean
+}) {
+    const extra = campaign.members.length - VISIBLE_AVATARS
+    return (
+        <motion.li initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, delay: Math.min(index, 8) * 0.04 }} className="list-none">
+            {/*
+              Link esticado (DND-55): o link cobre o card inteiro por baixo e o conteúdo não recebe o ponteiro, então clicar em
+              qualquer ponto abre a campanha. Os avatares ficam numa camada acima, fora do link: são botões próprios (retrato
+              grande) e não podem ficar aninhados na navegação.
+            */}
+            <div
+                className="group relative flex flex-col overflow-hidden rounded-xl border border-white/10 bg-white/[0.03] backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:bg-white/[0.06] has-[[data-card-link]:focus-visible]:ring-2 has-[[data-card-link]:focus-visible]:ring-primary sm:flex-row"
+                style={{ boxShadow: `inset 3px 0 0 ${color}` }}
+                data-testid="campaign-card"
+            >
+                <Link href={href} aria-label={`Abrir a campanha ${campaign.name}`} data-card-link className="absolute inset-0 z-0 rounded-xl focus-visible:outline-none" />
+                <CampaignCover imageUrl={imageUrl} color={color} />
+
+                <div className="pointer-events-none relative flex min-w-0 flex-1 flex-col gap-3 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                            <h2 className="truncate text-lg font-semibold text-white">{campaign.name}</h2>
+                            {subtitle}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">{badges}</div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-sm text-white/70">{detail}</div>
+                        <div className="flex items-center gap-3">
+                            <div
+                                className={`relative z-10 flex -space-x-2 ${interactive ? "pointer-events-auto" : ""}`}
+                                role="group"
+                                aria-label={`${campaign.members.length} participante(s)`}
+                            >
+                                {campaign.members.slice(0, VISIBLE_AVATARS).map(avatar)}
+                                {extra > 0 && (
+                                    <span className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-background bg-white/10 text-[11px] text-white/80">
+                                        +{extra}
+                                    </span>
+                                )}
+                            </div>
+                            <span className="flex items-center gap-1 text-xs text-white/60">
+                                <Users className="h-3.5 w-3.5" aria-hidden /> {campaign.members.length}
+                            </span>
+                            {extraInfo}
+                        </div>
+                    </div>
+
+                    <p className="text-[11px] text-white/40">
+                        Atualizada {formatDistanceToNow(new Date(campaign.updatedAt), { addSuffix: true, locale: ptBR })}
+                        {footnote}
+                    </p>
+                </div>
+            </div>
+        </motion.li>
+    )
+}

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { getPusherServer } from "@/lib/pusher/server"
-import { isChannelAuthorized, requiresCampaignMembership } from "@/lib/pusher/channel-auth"
+import { isChannelAuthorized, parseChannel, requiresCampaignMembership } from "@/lib/pusher/channel-auth"
 import { getActor } from "@/features/auth/server/actor"
 import { readAnonymousId } from "@/features/opex-agent/server/anonymous"
 import { logger } from "@/lib/logger"
@@ -30,6 +30,12 @@ export async function POST(request: NextRequest) {
         const [actor, anonymousId] = await Promise.all([getActor(), readAnonymousId().catch(() => null)])
         const viewer = { user: actor ? { id: actor.id, permissions: actor.permissions ?? [] } : null, anonymousId }
         if (!isChannelAuthorized(channel, viewer)) return NextResponse.json({ error: "Acesso negado" }, { status: 403 })
+        const parsed = parseChannel(channel)
+        if (parsed.kind === "campaigns-presence") {
+            const { isActiveCampaignMember } = await import("@/features/campaigns/server/access")
+            if (!actor || !(await isActiveCampaignMember(parsed.campaignId, actor.id, parsed.version))) return NextResponse.json({ error: "Acesso negado" }, { status: 403 })
+            return NextResponse.json(pusher.authorizeChannel(socketId, channel, { user_id: actor.id, user_info: {} }))
+        }
         const campaignId = requiresCampaignMembership(channel)
         if (campaignId && actor) {
             // Presença da mesa Maddox: só membro ativo; `user_id` = usuário efetivo (várias abas contam uma vez).

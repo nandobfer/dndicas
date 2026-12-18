@@ -23,7 +23,7 @@ fluxos normais de um usuário autenticado (suas fichas, perfil, NPCs e feedbacks
 `catalog.ts` usa o catálogo em árvore do Perfix, normaliza dependências e rejeita chaves
 desconhecidas. Edição depende da visualização correspondente. Ramos: `admin.access`, `users.*`,
 `roles.*`, `integrations.access`, `integrations.<id>.{view,edit,test,logs,explore}`, `catalog.edit`,
-`catalog.generate`, `sheets.view_all`, `maddox.play`, `maddox.opex` ("Campanhas Maddox › Adicionar Personagens Opex",
+`catalog.generate`, `sheets.view_all`, `campaigns.play` (Campanhas humanas, `/campanhas`), `maddox.play` (`/campanhas-maddox`), `maddox.opex` ("Campanhas Maddox › Adicionar Personagens Opex",
 DND-26: só o botão e a rota de adicionar; os Opex já existentes seguem com `maddox.play` + ser o dono; concedida uma única vez ao
 perfil `user` e ao perfil padrão pela migração `grant-maddox-opex`, com marca em `migration_marks`), `memories.view`/`memories.edit` (grupo "Memórias": ver a
 rede em `/memorias`; importar e gravar memórias, inclusive pelo Agente Opex), `feedback.moderate`,
@@ -168,3 +168,5 @@ para `null`/`""`), o filtro de status dos perfis usa `StatusChips` e a atribuiç
 
 Páginas protegidas usam `pageAccess(...keys)` (sem permissão → `/`) ou `pageAccessOr(destino, ...keys)`
 quando há um destino melhor: `/sheets` sem `sheets.view_all` manda para `/my-sheets`.
+
+**DND-84.** `grant-campaigns-play` roda depois de `grant-maddox-play`. Em transação, concede a chave apenas a perfis com `maddox.play` explícita, sem `*` nem `campaigns.play`, incrementa a versão, audita os ids alterados e registra `migration_marks`. As concessões são independentes depois disso. O curinga não confere vínculo nem propriedade. Veja [Campanhas](campaigns.md).

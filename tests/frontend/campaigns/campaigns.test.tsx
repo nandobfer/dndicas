@@ -1,0 +1,196 @@
+/** @vitest-environment happy-dom */
+import { beforeEach, it, expect, vi } from "vitest"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { renderWithQueryClient } from "../test-utils"
+import { CampaignsPage } from "@/features/campaigns/components/CampaignsPage"
+import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
+import { InviteAcceptPage } from "@/features/campaigns/components/InviteAcceptPage"
+import type { Campaign, CampaignMember } from "@/features/campaigns/types"
+import { campaignsPresenceChannel, campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { EventEmitter } from "node:events"
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }))
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
+vi.mock("next/navigation", () => ({ useRouter: () => router }))
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
+vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u1" }) }))
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api }))
+class Channel extends EventEmitter {
+    bind = this.on
+    unbind = this.off
+}
+const channels = new Map<string, Channel>()
+const connection = new Channel()
+let available = false
+vi.mock("@/lib/pusher/client", () => ({
+    isPusherClientAvailable: () => available,
+    getPusherClient: () => ({ connection }),
+    acquireChannel: (name: string) => {
+        const ch = new Channel()
+        channels.set(name, ch)
+        return ch
+    },
+    releaseChannel: (name: string) => channels.delete(name),
+}))
+
+const ok = (data: unknown) => ({ data: { success: true, data } })
+const me: CampaignMember = { id: "m1", name: "Ana", role: "owner", userId: "u1", avatarUrl: null, primaryColor: "#ffaa00" }
+const player: CampaignMember = { ...me, id: "m2", name: "Bia", role: "player", userId: "u2", primaryColor: "#00ff00" }
+const campaign: Campaign = {
+    id: "c1",
+    name: "Ilha",
+    system: "dnd",
+    description: "Aventura",
+    ownerName: "Ana",
+    members: [me, player],
+    me,
+    updatedAt: new Date().toISOString(),
+    status: "active",
+    coverUrl: null,
+    accessVersion: 1,
+}
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
+const confirm = async (name: string) => fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name }))
+beforeEach(() => {
+    vi.clearAllMocks()
+    channels.clear()
+    available = false
+    api.get.mockImplementation(async (path: string) => ok(path.endsWith("/invite") ? { token: "abc" } : campaign))
+})
+
+it("lista por estado com fallback de capa e excesso de participantes", async () => {
+    api.get.mockResolvedValue(
+        ok([
+            { ...campaign, members: [me, ...Array.from({ length: 6 }, (_, i) => ({ ...player, id: String(i) }))] },
+            { ...campaign, name: "Serra", status: "archived", id: "c2", coverUrl: "/capa" },
+        ]),
+    )
+    renderWithQueryClient(<CampaignsPage />)
+    expect(screen.getByLabelText("Carregando campanhas")).toBeTruthy()
+    expect((await screen.findByRole("link", { name: "Abrir a campanha Ilha" })).getAttribute("href")).toBe("/campanhas/c1")
+    expect(screen.getByText("Mestre: Ana")).toBeTruthy()
+    expect(screen.getByText("+2")).toBeTruthy()
+    expect(screen.getByTestId("campaign-cover-swords")).toBeTruthy()
+    fireEvent.click(screen.getByText("Arquivadas"))
+    expect(await screen.findByText("Serra")).toBeTruthy()
+    expect(screen.getByTestId("campaign-cover-image").getAttribute("src")).toBe("/capa")
+    expect(screen.queryByText("Ilha")).toBeNull()
+})
+it("cria no estado vazio e segue diretamente ao lobby", async () => {
+    api.get.mockResolvedValue(ok([]))
+    api.post.mockResolvedValue(ok(campaign))
+    renderWithQueryClient(<CampaignsPage />)
+    await screen.findByText("Nenhuma campanha por aqui")
+    click("Nova campanha")
+    const dialog = within(await screen.findByRole("dialog"))
+    expect(dialog.queryByText(/rigor|entrevista|Maddox/i)).toBeNull()
+    fireEvent.change(dialog.getByLabelText(/Nome da campanha/), { target: { value: "Ilha" } })
+    fireEvent.click(dialog.getByRole("button", { name: "Criar campanha" }))
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/campanhas/c1"))
+    expect(api.post).toHaveBeenCalledWith("/campaigns", { name: "Ilha", description: "" })
+})
+it("mostra erro e não tenta recuperar dados pelo Maddox", async () => {
+    api.get.mockRejectedValue(new Error("offline"))
+    renderWithQueryClient(<CampaignsPage />)
+    await screen.findByText("Não foi possível carregar suas campanhas")
+    expect(api.get.mock.calls.map(([url]) => url)).toEqual(["/campaigns"])
+})
+it("copia, confirma renovação e cancela a remoção", async () => {
+    const writeText = vi.fn()
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    api.post.mockResolvedValue(ok({ token: "novo" }))
+    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    await screen.findByLabelText("Link de convite")
+    click("Copiar link")
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/campanhas/convite/abc`)
+    click("Gerar novo link")
+    expect(api.post).not.toHaveBeenCalled()
+    await confirm("Gerar novo link")
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Link de convite").value).toContain("/campanhas/convite/novo"))
+    click("Remover Bia")
+    await confirm("Voltar")
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(screen.getAllByText(/Presença indisponível/)).toHaveLength(2)
+})
+it("edita e exige confirmação de arquivamento", async () => {
+    api.patch.mockResolvedValue(ok(campaign))
+    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    await screen.findByText("Ilha")
+    click("Editar")
+    fireEvent.change(await screen.findByLabelText(/Nome da campanha/), { target: { value: "Serra" } })
+    click("Salvar alterações")
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/campaigns/c1", { name: "Serra", description: "Aventura" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    click("Arquivar campanha")
+    expect(api.post).not.toHaveBeenCalled()
+    await confirm("Arquivar campanha")
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/campaigns/c1/archive"))
+})
+it("jogador só escolhe a própria cor e confirma a saída", async () => {
+    api.get.mockResolvedValue(ok({ ...campaign, me: player }))
+    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    await screen.findByText("Ilha")
+    expect(screen.queryByText("Editar")).toBeNull()
+    expect(screen.queryByText("Convidar jogadores")).toBeNull()
+    fireEvent.change(screen.getByLabelText("Cor personalizada"), { target: { value: "#abcdef" } })
+    click("Salvar cor")
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/campaigns/c1/members/me/color", { primaryColor: "#abcdef" }))
+    click("Sair da campanha")
+    await confirm("Sair da campanha")
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/campanhas"))
+})
+it.each([false, true])("convite humano com participação prévia %s", async (alreadyMember) => {
+    api.get.mockResolvedValue(ok({ campaignId: "c1", ownerName: "Ana", name: "Ilha", memberCount: 2, alreadyMember }))
+    api.post.mockResolvedValue(ok({ campaignId: "c1" }))
+    renderWithQueryClient(<InviteAcceptPage token="abc" />)
+    await screen.findByText("Ilha")
+    click(alreadyMember ? "Abrir campanha" : "Entrar na campanha")
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/campanhas/c1"))
+    expect(api.get.mock.calls[0][0]).toBe("/campaigns/invites/abc")
+    expect(api.post).toHaveBeenCalledTimes(alreadyMember ? 0 : 1)
+})
+it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", async () => {
+    available = true
+    api.get.mockImplementation(async (path: string) => ok(path.endsWith("/presence") ? { version: 1, online: ["u1", "u1"] } : { ...campaign, me: player }))
+    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    const ch = campaignsPresenceChannel("c1", 1, player.userId),
+        user = campaignsUserChannel("u1")
+    await waitFor(() => expect(channels.has(ch)).toBe(true))
+    const sync = () =>
+        act(() => {
+            channels.get(ch)!.emit("pusher:subscription_succeeded")
+        })
+    sync()
+    expect(await screen.findAllByText("Online")).toHaveLength(1)
+    expect(api.get).toHaveBeenCalledWith("/campaigns/c1/presence", expect.anything())
+    act(() => {
+        connection.emit("state_change")
+    })
+    expect(screen.getAllByText(/Presença indisponível/)).toHaveLength(2)
+    sync()
+    api.get.mockResolvedValue(ok({ ...campaign, me: player, accessVersion: 2, name: "Serra" }))
+    act(() => {
+        channels.get(user)!.emit("pusher:subscription_succeeded")
+    })
+    await screen.findByText("Serra")
+    await waitFor(() => expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(true))
+    expect(channels.has(ch)).toBe(false)
+    act(() => {
+        channels.get(user)!.emit(CAMPAIGN_EVENTS.revoked, { campaignId: "c1" })
+    })
+    expect(router.replace).toHaveBeenCalledWith("/campanhas")
+    expect(screen.queryByText("Serra")).toBeNull()
+    expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
+})
+
+it("revalida a permissão na reconexão e oculta o lobby mesmo sem aviso de remoção", async () => {
+    available = true
+    api.get.mockResolvedValue(ok({ ...campaign, me: player }))
+    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    await screen.findByText("Ilha")
+    api.get.mockRejectedValue({ isAxiosError: true, response: { status: 403 } })
+    act(() => { channels.get(campaignsUserChannel("u1"))!.emit("pusher:subscription_succeeded") })
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/campanhas"))
+    expect(screen.queryByText("Ilha")).toBeNull()
+})
