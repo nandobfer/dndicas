@@ -13,6 +13,10 @@ const handoffRoute = await import("@/app/api/external-apps/handoff/route")
 const publicRoute = await import("@/app/api/external-apps/public/[clientId]/route")
 const configRoute = await import("@/app/api/external-apps/connect-config/route")
 const exchangeRoute = await import("@/app/api/external-apps/exchange/route")
+const consentRoute = await import("@/app/api/external-apps/consent/route")
+const { createConsentToken, verifyConsentToken } = await import("@/features/external-apps/server/consent-token")
+
+const APP_ORIGIN = "http://localhost"
 
 const CHANNEL = "canalAleatorio_0123456789"
 const NONCE = "nonce-0123456789"
@@ -24,9 +28,27 @@ interface Body {
     error?: string
 }
 
-async function postHandoff(body: Record<string, unknown>) {
-    const response = await handoffRoute.POST(makeRequest("http://localhost/api/external-apps/handoff", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({}) })
+/** Prova de consentimento desta sessão e desta tentativa, como a página obtém em `/consent`. */
+function consentFor(body: Record<string, unknown>) {
+    return createConsentToken({
+        userId: mocks.session.userId ?? "ninguem",
+        realUserId: mocks.session.realUserId ?? mocks.session.userId ?? "ninguem",
+        clientId: String(body.app),
+        channelId: String(body.channelId),
+        nonce: String(body.nonce),
+    })
+}
+
+async function postHandoff(body: Record<string, unknown>, options: { headers?: Record<string, string>; rawBody?: string } = {}) {
+    const payload = "consentToken" in body ? body : { ...body, consentToken: consentFor(body) }
+    const headers = { "content-type": "application/json", origin: APP_ORIGIN, ...options.headers }
+    const response = await handoffRoute.POST(makeRequest("http://localhost/api/external-apps/handoff", { method: "POST", headers, body: options.rawBody ?? JSON.stringify(payload) }), { params: Promise.resolve({}) })
     return { status: response.status, body: await readJson<Body>(response) }
+}
+
+async function postConsent(body: Record<string, unknown>, headers: Record<string, string> = {}) {
+    const response = await consentRoute.POST(makeRequest("http://localhost/api/external-apps/consent", { method: "POST", headers: { "content-type": "application/json", origin: APP_ORIGIN, ...headers }, body: JSON.stringify(body) }), { params: Promise.resolve({}) })
+    return { status: response.status, body: await readJson<Body>(response), headers: response.headers }
 }
 
 beforeAll(async () => {
@@ -119,6 +141,62 @@ describe("POST /api/external-apps/handoff (DND-82)", () => {
         expect(result.status).toBe(503)
         expect(result.body.code).toBe("AUDIT_UNAVAILABLE")
         expect(mocks.pusherTrigger).not.toHaveBeenCalled()
+    })
+})
+
+describe("proteção CSRF da autorização (DND-82)", () => {
+    const ATTEMPT = { app: "bardin", channelId: CHANNEL, nonce: NONCE }
+
+    beforeEach(async () => {
+        mocks.session.userId = await mocks.seedUser()
+        await createExternalApp({ clientId: "bardin", name: "Bardin", allowedOrigins: ["https://bardin.example.com"] }, mocks.actorId)
+    })
+
+    it.each([
+        ["outra origem do mesmo site (subdomínio)", { origin: "http://evil.localhost" }],
+        ["origem do app cadastrado", { origin: "https://bardin.example.com" }],
+        ["Sec-Fetch-Site same-site", { "sec-fetch-site": "same-site" }],
+        ["sem Origin", { origin: "" }],
+    ])("recusa %s mesmo com sessão e consentimento válidos, sem publicar nem auditar", async (_label, headers) => {
+        const result = await postHandoff(ATTEMPT, { headers })
+        expect(result.status).toBe(403)
+        expect(result.body.code).toBe("CROSS_ORIGIN_FORBIDDEN")
+        expect(mocks.pusherTrigger).not.toHaveBeenCalled()
+        expect(await mocks.auditRows({ action: "APROVAR" })).toHaveLength(0)
+    })
+
+    it("recusa corpo que não é JSON (formulário simples, sem preflight)", async () => {
+        const result = await postHandoff(ATTEMPT, { headers: { "content-type": "text/plain" } })
+        expect(result.status).toBe(415)
+        expect(mocks.pusherTrigger).not.toHaveBeenCalled()
+    })
+
+    it("exige a prova de consentimento desta sessão e desta tentativa", async () => {
+        expect((await postHandoff({ ...ATTEMPT, consentToken: "" })).status).toBe(400)
+        const otherUser = createConsentToken({ userId: "665f1c2a9b1e8a00000000ee", realUserId: "665f1c2a9b1e8a00000000ee", clientId: "bardin", channelId: CHANNEL, nonce: NONCE })
+        const otherAttempt = createConsentToken({ userId: mocks.session.userId!, realUserId: mocks.session.userId!, clientId: "bardin", channelId: CHANNEL, nonce: "outro-nonce-000000" })
+        for (const consentToken of [otherUser, otherAttempt, "forjado.assinatura"]) {
+            const result = await postHandoff({ ...ATTEMPT, consentToken })
+            expect(result.status).toBe(403)
+            expect(result.body.code).toBe("CONSENT_INVALID")
+        }
+        expect(mocks.pusherTrigger).not.toHaveBeenCalled()
+    })
+
+    it("/consent só entrega a prova à origem do D&Dicas, sem CORS, e ela vale para a publicação", async () => {
+        const denied = await postConsent(ATTEMPT, { origin: "http://evil.localhost" })
+        expect(denied.status).toBe(403)
+        expect(denied.headers.get("access-control-allow-origin")).toBeNull()
+
+        const granted = await postConsent(ATTEMPT)
+        expect(granted.status).toBe(200)
+        expect(granted.headers.get("access-control-allow-origin")).toBeNull()
+        const consentToken = String(granted.body.data?.consentToken)
+        expect(verifyConsentToken(consentToken, { userId: mocks.session.userId!, realUserId: mocks.session.userId!, clientId: "bardin", channelId: CHANNEL, nonce: NONCE })).toBe(true)
+        expect((await postHandoff({ ...ATTEMPT, consentToken })).status).toBe(200)
+
+        mocks.session.userId = null
+        expect((await postConsent(ATTEMPT)).status).toBe(401)
     })
 })
 

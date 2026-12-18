@@ -112,10 +112,17 @@ export function ExternalAppConnectPage() {
     const [status, setStatus] = React.useState<ConnectStatus>("idle")
     const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
     const publishingRef = React.useRef(false)
+    // Uma tentativa já começou (só então a confirmação vale) e a confirmação já chegou, mesmo com o POST em trânsito.
+    const attemptStartedRef = React.useRef(false)
+    const confirmedRef = React.useRef(false)
 
-    // A conexão só está concluída quando a troca do app confirma (`app-auth-completed`); a assinatura do canal vem
-    // antes da publicação para não perder a confirmação.
-    useExchangeConfirmation(channelId, nonce, validLink && isSignedIn === true, () => setStatus((current) => (current === "awaiting" || current === "unconfirmed" ? "completed" : current)))
+    // O marco é a troca do app no D&Dicas (`app-auth-completed`, depois que o app recebeu a conta). A assinatura do
+    // canal vem antes da publicação, e a confirmação fica retida se chegar antes da resposta do POST.
+    useExchangeConfirmation(channelId, nonce, validLink && isSignedIn === true, () => {
+        if (!attemptStartedRef.current) return
+        confirmedRef.current = true
+        setStatus((current) => (current === "awaiting" || current === "unconfirmed" ? "completed" : current))
+    })
     React.useEffect(() => {
         if (status !== "awaiting") return
         const timer = setTimeout(() => setStatus((current) => (current === "awaiting" ? "unconfirmed" : current)), EXCHANGE_CONFIRMATION_TIMEOUT_MS)
@@ -125,19 +132,20 @@ export function ExternalAppConnectPage() {
     const connect = async () => {
         if (publishingRef.current) return
         publishingRef.current = true
+        attemptStartedRef.current = true
         setStatus("publishing")
         setErrorMessage(null)
+        const post = async <T,>(path: string, body: Record<string, unknown>): Promise<T> => {
+            const response = await fetch(withBasePath(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+            const payload = (await response.json().catch(() => null)) as { error?: string; data?: T } | null
+            if (!response.ok) throw new Error(payload?.error ?? "Não foi possível conectar sua conta. Tente de novo.")
+            return payload?.data as T
+        }
         try {
-            const response = await fetch(withBasePath("/api/external-apps/handoff"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ app: clientId, channelId, nonce }),
-            })
-            if (!response.ok) {
-                const payload = (await response.json().catch(() => null)) as { error?: string } | null
-                throw new Error(payload?.error ?? "Não foi possível conectar sua conta. Tente de novo.")
-            }
-            setStatus((current) => (current === "completed" ? current : "awaiting"))
+            // Prova de consentimento desta sessão e desta tentativa (CSRF), exigida pela publicação.
+            const { consentToken } = await post<{ consentToken: string }>("/api/external-apps/consent", { app: clientId, channelId, nonce })
+            await post("/api/external-apps/handoff", { app: clientId, channelId, nonce, consentToken })
+            setStatus((current) => (current === "completed" || confirmedRef.current ? "completed" : "awaiting"))
         } catch (error) {
             setStatus("error")
             setErrorMessage(error instanceof Error ? error.message : "Não foi possível conectar sua conta. Tente de novo.")
@@ -187,7 +195,7 @@ export function ExternalAppConnectPage() {
     }
 
     if (status === "completed") {
-        return <Notice tone="success" icon={<CheckCircle2 className="mx-auto h-10 w-10 text-emerald-200" />} title="Pronto!" description={`Sua conta foi conectada ao ${appName}. Pode fechar esta aba.`} />
+        return <Notice tone="success" icon={<CheckCircle2 className="mx-auto h-10 w-10 text-emerald-200" />} title="Autorização concluída" description={`O ${appName} recebeu sua conta do Dungeons & Dicas. Volte ao ${appName} para continuar; pode fechar esta aba.`} />
     }
 
     if (status === "cancelled") {

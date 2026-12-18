@@ -38,10 +38,17 @@ const confirmExchange = (payload: unknown = { nonce: NONCE, ok: true }) => act((
 type FetchReply = { ok: boolean; status: number; body: unknown }
 let handoffReplies: FetchReply[] = []
 let appReply: FetchReply = { ok: true, status: 200, body: { success: true, data: { clientId: "bardin", name: "Bardin" } } }
+/** Quando definido, a resposta do POST de handoff só sai quando o teste chama `releaseHandoff`. */
+let holdHandoff: Promise<void> | null = null
+let releaseHandoff: () => void = () => undefined
 const fetchMock = vi.fn(async (input: string, _init?: RequestInit) => {
+    if (input.includes("/api/external-apps/consent")) return { ok: true, status: 200, json: async () => ({ success: true, data: { consentToken: "prova-de-consentimento" } }) } as Response
+    if (input.includes("/api/external-apps/handoff") && holdHandoff) await holdHandoff
     const reply = input.includes("/api/external-apps/handoff") ? (handoffReplies.shift() ?? { ok: true, status: 200, body: { success: true, data: { appName: "Bardin" } } }) : appReply
     return { ok: reply.ok, status: reply.status, json: async () => reply.body } as Response
 })
+
+const DONE = "O Bardin recebeu sua conta do Dungeons & Dicas. Volte ao Bardin para continuar; pode fechar esta aba."
 
 const handoffCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/external-apps/handoff"))
 
@@ -51,6 +58,7 @@ describe("página /conectar (DND-82)", () => {
         fetchMock.mockClear()
         pusher.handlers.clear()
         pusher.subscribe.mockClear()
+        holdHandoff = null
         handoffReplies = []
         appReply = { ok: true, status: 200, body: { success: true, data: { clientId: "bardin", name: "Bardin" } } }
         state.search = new URLSearchParams(VALID_QUERY)
@@ -97,14 +105,46 @@ describe("página /conectar (DND-82)", () => {
         await waitFor(() => expect(pusher.subscribe).toHaveBeenCalledWith(expect.anything(), `app-auth-${CHANNEL}`))
         fireEvent.click(await screen.findByRole("button", { name: "Conectar" }))
         expect(await screen.findByText("Autorização enviada ao Bardin. Aguardando o Bardin concluir a entrada...")).toBeInTheDocument()
-        expect(screen.queryByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeNull()
+        expect(screen.queryByText(DONE)).toBeNull()
         expect(handoffCalls()).toHaveLength(1)
-        expect(JSON.parse(String(handoffCalls()[0]![1]?.body))).toEqual({ app: "bardin", channelId: CHANNEL, nonce: NONCE })
+        expect(JSON.parse(String(handoffCalls()[0]![1]?.body))).toEqual({ app: "bardin", channelId: CHANNEL, nonce: NONCE, consentToken: "prova-de-consentimento" })
+        const consentCall = fetchMock.mock.calls.findIndex(([url]) => String(url).includes("/api/external-apps/consent"))
+        const handoffCall = fetchMock.mock.calls.findIndex(([url]) => String(url).includes("/api/external-apps/handoff"))
+        expect(consentCall).toBeGreaterThanOrEqual(0)
+        expect(consentCall).toBeLessThan(handoffCall)
 
         confirmExchange({ nonce: "outro-nonce-0000000", ok: true })
-        expect(screen.queryByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeNull()
+        expect(screen.queryByText(DONE)).toBeNull()
         confirmExchange()
-        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
+        expect(await screen.findByText(DONE)).toBeInTheDocument()
+    })
+
+    it("guarda a confirmação que chega com o POST ainda em trânsito e conclui quando ele responde", async () => {
+        holdHandoff = new Promise<void>((resolve) => {
+            releaseHandoff = resolve
+        })
+        render(<ExternalAppConnectPage />)
+        await waitFor(() => expect(pusher.subscribe).toHaveBeenCalled())
+        fireEvent.click(await screen.findByRole("button", { name: "Conectar" }))
+        await waitFor(() => expect(handoffCalls()).toHaveLength(1))
+        expect(screen.getByRole("button", { name: /Conectando/ })).toBeInTheDocument()
+
+        confirmExchange()
+        await act(async () => {
+            releaseHandoff()
+        })
+
+        expect(await screen.findByText(DONE)).toBeInTheDocument()
+        expect(screen.queryByText("Autorização enviada")).toBeNull()
+    })
+
+    it("ignora uma confirmação antes de qualquer clique em Conectar", async () => {
+        render(<ExternalAppConnectPage />)
+        await waitFor(() => expect(pusher.subscribe).toHaveBeenCalled())
+        confirmExchange()
+        fireEvent.click(await screen.findByRole("button", { name: "Conectar" }))
+        expect(await screen.findByText("Autorização enviada")).toBeInTheDocument()
+        expect(screen.queryByText(DONE)).toBeNull()
     })
 
     it("sem a confirmação da troca, não anuncia a conexão e oferece Tentar de novo", async () => {
@@ -112,16 +152,18 @@ describe("página /conectar (DND-82)", () => {
         render(<ExternalAppConnectPage />)
         fireEvent.click(await screen.findByRole("button", { name: "Conectar" }))
         await screen.findByText("Autorização enviada")
-        act(() => {
+        // Garante o efeito do prazo agendado antes de avançar o relógio.
+        await act(async () => undefined)
+        await act(async () => {
             vi.advanceTimersByTime(EXCHANGE_CONFIRMATION_TIMEOUT_MS + 100)
         })
         expect(await screen.findByText("Sem confirmação")).toBeInTheDocument()
-        expect(screen.queryByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeNull()
+        expect(screen.queryByText(DONE)).toBeNull()
         fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }))
         await waitFor(() => expect(handoffCalls()).toHaveLength(2))
         await screen.findByText("Autorização enviada")
         confirmExchange()
-        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
+        expect(await screen.findByText(DONE)).toBeInTheDocument()
     })
 
     it("Cancelar não publica", async () => {
@@ -140,6 +182,6 @@ describe("página /conectar (DND-82)", () => {
         await waitFor(() => expect(handoffCalls()).toHaveLength(2))
         await screen.findByText("Autorização enviada")
         confirmExchange()
-        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
+        expect(await screen.findByText(DONE)).toBeInTheDocument()
     })
 })

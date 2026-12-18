@@ -41,10 +41,14 @@ export const updateExternalAppSchema = z
     })
     .refine((value) => value.name !== undefined || value.allowedOrigins !== undefined || value.active !== undefined, { message: "Nada para alterar" })
 
-export const handoffRequestSchema = z.object({
+export const consentRequestSchema = z.object({
     app: clientIdSchema,
     channelId: z.string().trim().regex(CHANNEL_ID_PATTERN, "Canal inválido"),
     nonce: z.string().trim().regex(NONCE_PATTERN, "Nonce inválido"),
+})
+
+export const handoffRequestSchema = consentRequestSchema.extend({
+    consentToken: z.string().trim().min(1, "Confirme a conexão pela página do Dungeons & Dicas.").max(2048),
 })
 
 export const exchangeRequestSchema = z.object({
