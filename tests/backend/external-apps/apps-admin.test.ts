@@ -170,10 +170,26 @@ describe("cadastro dos apps externos (DND-82)", () => {
         await reveal(app.id)
 
         const actions = mocks.recordAudit.mock.calls.map(([input]) => (input as { acao: string }).acao)
-        expect(actions).toEqual(["CRIAR", "ATUALIZAR", "ATUALIZAR", "REVELAR_SEGREDO"])
-        expect(mocks.recordAudit).toHaveBeenCalledWith(expect.objectContaining({ entidade: "AppExterno", acao: "REVELAR_SEGREDO", depois: { clientId: "bardin", sufixo: regenerated.data.secret.slice(-4) } }))
+        expect(actions).toEqual(["CRIAR", "ATUALIZAR", "ATUALIZAR"])
+        const reveals = await mocks.auditRows({ action: "REVELAR_SEGREDO" })
+        expect(reveals).toHaveLength(1)
+        expect(reveals[0]).toMatchObject({ collectionName: "AppExterno", documentId: app.id, userId: mocks.actorId, details: { depois: { clientId: "bardin", sufixo: regenerated.data.secret.slice(-4) } } })
         const stored = await ExternalAppModel.findById(app.id).select("+secretHash +secretEncrypted").lean()
-        const audited = mocks.everythingLogged()
+        const audited = `${mocks.everythingLogged()} ${JSON.stringify(await mocks.auditRows())}`
         for (const value of [secret, regenerated.data.secret, stored!.secretHash, (stored!.secretEncrypted as { ct: string }).ct]) expect(audited).not.toContain(value)
+    })
+
+    it("se a auditoria da revelação não puder ser gravada, a credencial não sai", async () => {
+        mocks.permissions.add(EDIT)
+        const { app, secret } = (await createApp()).body.data
+        const AuditLog = (await import("@/core/database/audit-log")).default
+        const spy = vi.spyOn(AuditLog, "create").mockRejectedValueOnce(new Error("auditlogs indisponível"))
+        const response = await revealRoute.POST(json(`http://localhost/api/external-apps/admin/${app.id}/secret/reveal`, "POST"), idParams(app.id))
+        spy.mockRestore()
+        const text = await response.text()
+        expect(response.status).toBe(503)
+        expect(JSON.parse(text)).toMatchObject({ success: false, code: "AUDIT_UNAVAILABLE" })
+        expect(text).not.toContain(secret)
+        expect(await mocks.auditRows({ action: "REVELAR_SEGREDO" })).toHaveLength(0)
     })
 })

@@ -38,9 +38,12 @@ function withHeaders(response: Response, headers: Record<string, string>) {
  * Pusher do D&Dicas, prefixo do canal, eventos e a URL da página de conexão. Sem dado de usuário.
  */
 export async function GET(request: NextRequest) {
+    // Origem já validada: o erro do Pusher também leva o CORS, para o app ler a mensagem acionável.
+    let cors = corsHeaders(request.headers.get("origin"), false)
     try {
         const { app, origin, allowed } = await resolve(request)
-        if (!app) return withHeaders(fail(404, EXTERNAL_APP_TEXTS.unauthorizedDescription, "APP_NOT_AUTHORIZED"), corsHeaders(origin, false))
+        if (!app) return withHeaders(fail(404, EXTERNAL_APP_TEXTS.unauthorizedDescription, "APP_NOT_AUTHORIZED"), cors)
+        cors = corsHeaders(origin, allowed)
         const pusher = await PusherService.getInstance().getClientConfig(publicPageOf(request))
         const data = {
             app: { clientId: app.clientId, name: app.name },
@@ -49,10 +52,10 @@ export async function GET(request: NextRequest) {
             events: { ready: EXTERNAL_APP_AUTH_READY_EVENT, completed: EXTERNAL_APP_AUTH_COMPLETED_EVENT },
             connectUrl: absoluteAppUrl(request, EXTERNAL_APP_CONNECT_PATH),
         }
-        return NextResponse.json({ success: true, data }, { headers: corsHeaders(origin, allowed) })
+        return NextResponse.json({ success: true, data }, { headers: cors })
     } catch (error) {
         logApiError({ route: "/api/external-apps/connect-config", method: "GET", error })
-        return fail(503, "Tempo real indisponível no Dungeons & Dicas. Tente de novo em instantes.", "REALTIME_UNAVAILABLE")
+        return withHeaders(fail(503, "Tempo real indisponível no Dungeons & Dicas. Tente de novo em instantes.", "REALTIME_UNAVAILABLE"), cors)
     }
 }
 

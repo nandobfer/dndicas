@@ -48,13 +48,18 @@ function safeEqual(left: string, right: string) {
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0
 
-export function createExternalAppHandoffToken(input: { userId: string; appId: string; channelId: string; nonce: string }): string {
+/** Novo `jti` aleatório (128 bits). */
+export function newHandoffJti(): string {
+    return crypto.randomBytes(16).toString("base64url")
+}
+
+export function createExternalAppHandoffToken(input: { userId: string; appId: string; channelId: string; nonce: string; jti?: string }): string {
     const now = Math.floor(Date.now() / 1000)
     const payload: ExternalAppHandoffPayload = {
         purpose: EXTERNAL_APP_HANDOFF_TOKEN_PURPOSE,
         sub: input.userId,
         aud: input.appId,
-        jti: crypto.randomBytes(16).toString("base64url"),
+        jti: input.jti ?? newHandoffJti(),
         channelId: input.channelId,
         nonce: input.nonce,
         iat: now,

@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { ExternalAppConnectPage } from "@/features/external-apps/external-app-connect-page"
+import { EXCHANGE_CONFIRMATION_TIMEOUT_MS, ExternalAppConnectPage } from "@/features/external-apps/external-app-connect-page"
 
 const CHANNEL = "canalAleatorio_0123456789"
 const NONCE = "nonce-0123456789"
@@ -22,6 +22,19 @@ vi.mock("@/features/auth/auth-components", () => ({
     },
 }))
 
+const pusher = vi.hoisted(() => {
+    const handlers = new Map<string, (payload: unknown) => void>()
+    const channel = { bind: vi.fn((event: string, handler: (payload: unknown) => void) => handlers.set(event, handler)), unbind: vi.fn() }
+    return { handlers, channel, subscribe: vi.fn(() => channel), unsubscribe: vi.fn() }
+})
+vi.mock("@/core/realtime/pusher-browser-config", () => ({ getPusherBrowserConfig: async () => ({ key: "k", cluster: "sa1" }) }))
+vi.mock("@/core/realtime/pusher-browser-service", () => ({
+    PusherBrowserService: { getInstance: () => ({ subscribe: pusher.subscribe, unsubscribe: pusher.unsubscribe }) },
+}))
+
+/** Simula a confirmação que o servidor publica depois da troca do app. */
+const confirmExchange = (payload: unknown = { nonce: NONCE, ok: true }) => act(() => pusher.handlers.get("app-auth-completed")?.(payload))
+
 type FetchReply = { ok: boolean; status: number; body: unknown }
 let handoffReplies: FetchReply[] = []
 let appReply: FetchReply = { ok: true, status: 200, body: { success: true, data: { clientId: "bardin", name: "Bardin" } } }
@@ -34,7 +47,10 @@ const handoffCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).in
 
 describe("página /conectar (DND-82)", () => {
     beforeEach(() => {
+        vi.useRealTimers()
         fetchMock.mockClear()
+        pusher.handlers.clear()
+        pusher.subscribe.mockClear()
         handoffReplies = []
         appReply = { ok: true, status: 200, body: { success: true, data: { clientId: "bardin", name: "Bardin" } } }
         state.search = new URLSearchParams(VALID_QUERY)
@@ -76,12 +92,36 @@ describe("página /conectar (DND-82)", () => {
         expect(handoffCalls()).toHaveLength(0)
     })
 
-    it("Conectar publica uma vez e mostra a mensagem final", async () => {
+    it("Conectar publica uma vez, mostra que a autorização foi enviada e só conclui com a confirmação da troca", async () => {
         render(<ExternalAppConnectPage />)
+        await waitFor(() => expect(pusher.subscribe).toHaveBeenCalledWith(expect.anything(), `app-auth-${CHANNEL}`))
         fireEvent.click(await screen.findByRole("button", { name: "Conectar" }))
-        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
+        expect(await screen.findByText("Autorização enviada ao Bardin. Aguardando o Bardin concluir a entrada...")).toBeInTheDocument()
+        expect(screen.queryByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeNull()
         expect(handoffCalls()).toHaveLength(1)
         expect(JSON.parse(String(handoffCalls()[0]![1]?.body))).toEqual({ app: "bardin", channelId: CHANNEL, nonce: NONCE })
+
+        confirmExchange({ nonce: "outro-nonce-0000000", ok: true })
+        expect(screen.queryByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeNull()
+        confirmExchange()
+        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
+    })
+
+    it("sem a confirmação da troca, não anuncia a conexão e oferece Tentar de novo", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        render(<ExternalAppConnectPage />)
+        fireEvent.click(await screen.findByRole("button", { name: "Conectar" }))
+        await screen.findByText("Autorização enviada")
+        act(() => {
+            vi.advanceTimersByTime(EXCHANGE_CONFIRMATION_TIMEOUT_MS + 100)
+        })
+        expect(await screen.findByText("Sem confirmação")).toBeInTheDocument()
+        expect(screen.queryByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }))
+        await waitFor(() => expect(handoffCalls()).toHaveLength(2))
+        await screen.findByText("Autorização enviada")
+        confirmExchange()
+        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
     })
 
     it("Cancelar não publica", async () => {
@@ -97,7 +137,9 @@ describe("página /conectar (DND-82)", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Conectar" }))
         expect(await screen.findByText("Tempo real indisponível.")).toBeInTheDocument()
         fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }))
-        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
         await waitFor(() => expect(handoffCalls()).toHaveLength(2))
+        await screen.findByText("Autorização enviada")
+        confirmExchange()
+        expect(await screen.findByText("Sua conta foi conectada ao Bardin. Pode fechar esta aba.")).toBeInTheDocument()
     })
 })

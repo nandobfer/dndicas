@@ -22,9 +22,13 @@ Código em `src/features/external-apps/`.
   existe para a revelação no editor (decisão do dono). Sem `INTEGRATIONS_ENCRYPTION_KEY`, criar e regenerar respondem
   **409 `VAULT_NOT_CONFIGURED`**. Se a chave mudar, a caixa não abre: revelar responde **409 `SECRET_UNAVAILABLE`**
   ("Regenere a credencial"), e a troca segue funcionando pelo hash.
-- Auditoria (`recordAudit`, entidade `AppExterno`), nunca com credencial, hash ou caixa: `CRIAR`, `ATUALIZAR` (edição,
-  ativação e `credencialRegenerada` com o sufixo), `REVELAR_SEGREDO` (com o sufixo) e `LOGIN` (troca bem-sucedida, com
-  `{ app: clientId }`, no nome do usuário).
+- Auditoria (entidade `AppExterno`), nunca com credencial, hash, caixa ou token: `CRIAR`, `ATUALIZAR` (edição,
+  ativação e `credencialRegenerada` com o sufixo) e `LOGIN` (troca bem-sucedida: `{ app, conexao: jti, autorizadoPor? }`,
+  no nome do usuário) pelo `recordAudit`. `REVELAR_SEGREDO` (com o sufixo) e `APROVAR` (autorização na `/conectar`:
+  `{ app, conexao: jti }` e, em "Visualizar como", `realActorId`/`effectiveUserId`/`simulation`) usam a **auditoria
+  estrita** (`server/strict-audit.ts`, grava direto em `auditlogs` e lança): se o registro falhar, a credencial não é
+  revelada e o token não é publicado (503 `AUDIT_UNAVAILABLE`). O `LOGIN` copia o administrador real do `APROVAR` de
+  mesmo `jti` em `autorizadoPor`, porque a troca roda fora da sessão.
 - **Agente Opex:** nenhuma ferramenta opera os apps externos (criar, revelar e regenerar criam ou expõem acesso). O teste
   `tests/backend/external-apps/opex-tools.test.ts` falha se alguma aparecer.
 
@@ -47,8 +51,11 @@ visual da bridge do Owlbear. Parâmetros `app`, `channelId` (≥ 22, `[A-Za-z0-9
 3. Logado → "Conectar o {app} à sua conta do Dungeons & Dicas", a conta (avatar, nome, e-mail), "O {app} vai receber
    seu nome, e-mail e foto." e **Conectar**/**Cancelar**. Só o clique publica (`POST /api/external-apps/handoff`, que
    exige sessão e recusa app inativo).
-4. Pronto → "Sua conta foi conectada ao {app}. Pode fechar esta aba." · Cancelar → "Conexão cancelada. Pode fechar
-   esta aba." · Erro → mensagem e "Tentar de novo" (token novo a cada tentativa).
+4. Publicado → "Autorização enviada ao {app}. Aguardando o {app} concluir a entrada...". A página assina o canal
+   antes de publicar e só mostra "Sua conta foi conectada ao {app}. Pode fechar esta aba." quando chega
+   `app-auth-completed` com o mesmo nonce (publicado depois da troca). Sem confirmação em 30 s
+   (`EXCHANGE_CONFIRMATION_TIMEOUT_MS`) → "Sem confirmação" com "Tentar de novo". Cancelar → "Conexão cancelada. Pode
+   fechar esta aba." · Erro → mensagem e "Tentar de novo" (token novo a cada tentativa).
 
 Limitação conhecida: o "Criar conta" do `SignIn` não volta para `/conectar` (igual à bridge do Owlbear).
 
@@ -56,14 +63,16 @@ Limitação conhecida: o "Criar conta" do `SignIn` não volta para `/conectar` (
 
 `server/handoff-token.ts`: HMAC-SHA256 do `AUTH_SECRET`, validade de **5 min**, payload
 `{ purpose: "external-app-auth-handoff", sub, aud (id do app), jti, channelId, nonce, iat, exp }`. O `purpose` próprio
-faz o verificador do Owlbear recusar este token e vice-versa. **Uso único:** a troca grava o `jti` em
-`external_app_handoff_uses` (índice único + TTL em `expiresAt`); chave duplicada = já usado.
+faz o verificador do Owlbear recusar este token e vice-versa. **Uso único:** a troca grava o `jti` como `_id` em
+`external_app_handoff_uses` (TTL em `expiresAt`); chave duplicada = já usado. A unicidade vem do índice `_id`, que
+existe desde a criação da coleção, sem depender de um índice secundário ainda em construção.
 
 ## Contrato para os apps consumidores
 
 1. Gere `channelId` (≥ 22 caracteres base64url, ≥ 128 bits) e `nonce` (≥ 16).
 2. No navegador: `GET {dndicas}/api/external-apps/connect-config?app=<clientId>` (CORS liberado só para as
-   `allowedOrigins` do app; outra origem não recebe `Access-Control-Allow-Origin` e o preflight responde 403):
+   `allowedOrigins` do app, inclusive no 503 `REALTIME_UNAVAILABLE`; outra origem não recebe
+   `Access-Control-Allow-Origin` e o preflight responde 403):
 
    ```json
    { "success": true, "data": {

@@ -1,11 +1,13 @@
 import mongoose, { Schema, type Model } from "mongoose"
 
 /**
- * Tokens de handoff já trocados (DND-82): o `jti` único faz do consumo um `insertOne` atômico (duplicado = já
- * usado). O TTL apaga o registro depois da validade do token, quando ele já não passaria pela assinatura.
+ * Tokens de handoff já trocados (DND-82). O `jti` é o próprio `_id`: a unicidade vem do índice `_id`, que o MongoDB
+ * cria junto com a coleção, então o consumo é um `insertOne` atômico (duplicado = já usado) desde a primeira troca,
+ * sem depender de um índice secundário ainda em construção. O TTL só apaga o registro depois da validade do token.
  */
 export interface IExternalAppHandoffUse {
-    jti: string
+    /** `jti` do token. */
+    _id: string
     appId: string
     usedAt: Date
     expiresAt: Date
@@ -13,7 +15,7 @@ export interface IExternalAppHandoffUse {
 
 const ExternalAppHandoffUseSchema = new Schema<IExternalAppHandoffUse>(
     {
-        jti: { type: String, required: true, unique: true },
+        _id: { type: String, required: true },
         appId: { type: String, required: true },
         usedAt: { type: Date, required: true },
         expiresAt: { type: Date, required: true },

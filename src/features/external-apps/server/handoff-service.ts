@@ -1,4 +1,5 @@
 import mongoose from "mongoose"
+import AuditLog from "@/core/database/audit-log"
 import { PusherService } from "@/core/realtime/pusher-service"
 import { DomainError } from "@/lib/api/route"
 import { dbConnect, recordAudit } from "@/lib/db"
@@ -9,7 +10,8 @@ import { ExternalAppModel, type IExternalApp } from "../models/external-app"
 import { ExternalAppHandoffUseModel } from "../models/handoff-use"
 import { findActiveExternalApp } from "./apps-service"
 import { hashAppSecret } from "./credentials"
-import { createExternalAppHandoffToken, verifyExternalAppHandoffToken } from "./handoff-token"
+import { createExternalAppHandoffToken, newHandoffJti, verifyExternalAppHandoffToken } from "./handoff-token"
+import { recordAuditStrict } from "./strict-audit"
 
 /**
  * Handoff do login de apps externos (DND-82): a página `/conectar` publica o token no canal do app depois da
@@ -42,15 +44,55 @@ function exchangeError(code: ExchangeErrorCode): DomainError {
 
 const log = () => loggerFor({ module: "external-apps" })
 
-/** Publica o token no canal do app, depois da confirmação na página de conexão. */
-export async function publishExternalAppHandoff(input: { userId: string; clientId: string; channelId: string; nonce: string }): Promise<{ appName: string }> {
+/** Quem autorizou: a identidade efetiva e, em "Visualizar como", o administrador real e o marcador da simulação. */
+export interface HandoffAuthorizer {
+    userId: string
+    realUserId?: string
+    simulation?: unknown
+}
+
+const AUDIT_ENTITY = "AppExterno"
+
+/**
+ * Publica o token no canal do app, depois da confirmação na página de conexão. A autorização é auditada antes
+ * (estrita: sem registro, nada é publicado), na requisição que conhece o ator real, com o `jti` (`conexao`) que
+ * liga este registro ao `LOGIN` da troca. Nunca com o token.
+ */
+export async function publishExternalAppHandoff(input: { authorizer: HandoffAuthorizer; clientId: string; channelId: string; nonce: string }): Promise<{ appName: string }> {
     const app = await findActiveExternalApp(input.clientId)
     if (!app) throw new DomainError(404, EXTERNAL_APP_TEXTS.unauthorizedDescription, "APP_NOT_AUTHORIZED")
 
-    const handoffToken = createExternalAppHandoffToken({ userId: input.userId, appId: String(app._id), channelId: input.channelId, nonce: input.nonce })
+    const { userId, realUserId } = input.authorizer
+    const simulated = Boolean(input.authorizer.simulation) || (Boolean(realUserId) && realUserId !== userId)
+    const jti = newHandoffJti()
+    try {
+        await recordAuditStrict({
+            userId,
+            entidade: AUDIT_ENTITY,
+            entidadeId: String(app._id),
+            acao: "APROVAR",
+            depois: { app: app.clientId, conexao: jti },
+            simulation: simulated ? { realActorId: realUserId ?? userId, effectiveUserId: userId, marker: input.authorizer.simulation ?? null } : null,
+        })
+    } catch (error) {
+        log().error({ err: error, clientId: app.clientId }, "Falha ao auditar a autorização de app externo")
+        throw new DomainError(503, "Não foi possível registrar a autorização. Tente de novo.", "AUDIT_UNAVAILABLE")
+    }
+
+    const handoffToken = createExternalAppHandoffToken({ userId, appId: String(app._id), channelId: input.channelId, nonce: input.nonce, jti })
     await PusherService.getInstance().trigger(externalAppAuthChannel(input.channelId), EXTERNAL_APP_AUTH_READY_EVENT, { handoffToken, nonce: input.nonce })
     log().info({ clientId: app.clientId, channelId: input.channelId }, "Handoff de app externo publicado")
     return { appName: app.name }
+}
+
+/** Administrador real que autorizou a conexão em simulação (registro `APROVAR` com o mesmo `jti`), se houver. */
+async function authorizerOf(jti: string): Promise<{ autorizadoPor?: string }> {
+    try {
+        const approval = await AuditLog.findOne({ action: "APROVAR", collectionName: AUDIT_ENTITY, "details.depois.conexao": jti }).select("details.realActorId").lean<{ details?: { realActorId?: string } }>()
+        return approval?.details?.realActorId ? { autorizadoPor: approval.details.realActorId } : {}
+    } catch {
+        return {}
+    }
 }
 
 function bearerOf(authorization: string | null | undefined): string | null {
@@ -83,7 +125,7 @@ export async function exchangeExternalAppHandoff(input: { authorization: string 
     if (claims.appId !== String(app._id)) throw exchangeError("WRONG_APP")
 
     try {
-        await ExternalAppHandoffUseModel.create({ jti: claims.jti, appId: claims.appId, usedAt: new Date(), expiresAt: claims.expiresAt })
+        await ExternalAppHandoffUseModel.create({ _id: claims.jti, appId: claims.appId, usedAt: new Date(), expiresAt: claims.expiresAt })
     } catch (error) {
         if (isDuplicateKey(error)) throw exchangeError("TOKEN_ALREADY_USED")
         throw error
@@ -102,7 +144,7 @@ export async function exchangeExternalAppHandoff(input: { authorization: string 
     }
 
     await ExternalAppModel.updateOne({ _id: app._id }, { $set: { lastUsedAt: new Date() } })
-    await recordAudit({ userId: identity.userId, entidade: "AppExterno", entidadeId: String(app._id), acao: "LOGIN", depois: { app: app.clientId } })
+    await recordAudit({ userId: identity.userId, entidade: AUDIT_ENTITY, entidadeId: String(app._id), acao: "LOGIN", depois: { app: app.clientId, conexao: claims.jti, ...(await authorizerOf(claims.jti)) } })
     try {
         await PusherService.getInstance().trigger(externalAppAuthChannel(claims.channelId), EXTERNAL_APP_AUTH_COMPLETED_EVENT, { nonce: claims.nonce, ok: true })
     } catch (error) {

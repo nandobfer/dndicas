@@ -4,7 +4,7 @@ import { makeRequest, readJson } from "../helpers/http"
 vi.mock("@/lib/db", async () => (await import("./mocks")).dbModule)
 vi.mock("@/core/realtime/pusher-service", async () => (await import("./mocks")).pusherModule)
 vi.mock("@/lib/logger", async () => (await import("./mocks")).loggerModule)
-vi.mock("@/core/auth/server", async () => (await import("./mocks")).authModule)
+vi.mock("@/features/perfix/server/auth", async () => (await import("./mocks")).perfixAuthModule)
 
 const mocks = await import("./mocks")
 const { createExternalApp, updateExternalApp } = await import("@/features/external-apps/server/apps-service")
@@ -12,6 +12,7 @@ const { verifyExternalAppHandoffToken } = await import("@/features/external-apps
 const handoffRoute = await import("@/app/api/external-apps/handoff/route")
 const publicRoute = await import("@/app/api/external-apps/public/[clientId]/route")
 const configRoute = await import("@/app/api/external-apps/connect-config/route")
+const exchangeRoute = await import("@/app/api/external-apps/exchange/route")
 
 const CHANNEL = "canalAleatorio_0123456789"
 const NONCE = "nonce-0123456789"
@@ -82,6 +83,42 @@ describe("POST /api/external-apps/handoff (DND-82)", () => {
         expect(nonce).toBe(NONCE)
         expect(verifyExternalAppHandoffToken(handoffToken)).toMatchObject({ userId, appId: app.id, channelId: CHANNEL, nonce: NONCE })
         expect(mocks.everythingLogged()).not.toContain(handoffToken)
+        const [approval] = await mocks.auditRows({ action: "APROVAR" })
+        expect(approval).toMatchObject({ collectionName: "AppExterno", documentId: app.id, userId, details: { depois: { app: "bardin", conexao: verifyExternalAppHandoffToken(handoffToken)!.jti } } })
+        expect(JSON.stringify(approval)).not.toContain(handoffToken)
+    })
+
+    it("em 'Visualizar como', a autorização registra o administrador real, e o LOGIN da troca aponta quem autorizou", async () => {
+        const ana = await mocks.seedUser()
+        const adminId = "665f1c2a9b1e8a00000000ff"
+        mocks.session.userId = ana
+        mocks.session.realUserId = adminId
+        mocks.session.simulation = { kind: "user", targetId: ana }
+        const { app, secret } = await createExternalApp({ clientId: "bardin", name: "Bardin", allowedOrigins: [] }, mocks.actorId)
+
+        expect((await postHandoff({ app: "bardin", channelId: CHANNEL, nonce: NONCE })).status).toBe(200)
+        const { handoffToken } = mocks.pusherTrigger.mock.calls[0]![2] as { handoffToken: string }
+        const [approval] = await mocks.auditRows({ action: "APROVAR" })
+        expect(approval).toMatchObject({ userId: ana, documentId: app.id, details: { realActorId: adminId, effectiveUserId: ana, simulation: { kind: "user", targetId: ana } } })
+
+        mocks.recordAudit.mockClear()
+        const exchanged = await exchangeRoute.POST(
+            makeRequest("http://localhost/api/external-apps/exchange", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify({ handoffToken }) }),
+        )
+        expect(exchanged.status).toBe(200)
+        expect(mocks.recordAudit).toHaveBeenCalledWith(expect.objectContaining({ userId: ana, acao: "LOGIN", depois: expect.objectContaining({ app: "bardin", autorizadoPor: adminId }) }))
+    })
+
+    it("sem conseguir auditar a autorização, não publica o token", async () => {
+        mocks.session.userId = await mocks.seedUser()
+        await createExternalApp({ clientId: "bardin", name: "Bardin", allowedOrigins: [] }, mocks.actorId)
+        const AuditLog = (await import("@/core/database/audit-log")).default
+        const spy = vi.spyOn(AuditLog, "create").mockRejectedValueOnce(new Error("auditlogs indisponível"))
+        const result = await postHandoff({ app: "bardin", channelId: CHANNEL, nonce: NONCE })
+        spy.mockRestore()
+        expect(result.status).toBe(503)
+        expect(result.body.code).toBe("AUDIT_UNAVAILABLE")
+        expect(mocks.pusherTrigger).not.toHaveBeenCalled()
     })
 })
 
@@ -131,6 +168,17 @@ describe("GET /api/external-apps/connect-config (DND-82)", () => {
         const allowed = await configRoute.OPTIONS(makeRequest("https://dndicas.example.com/api/external-apps/connect-config?app=bardin", { method: "OPTIONS", headers: { origin: "https://bardin.example.com" } }))
         expect(allowed.status).toBe(204)
         expect(allowed.headers.get("access-control-allow-origin")).toBe("https://bardin.example.com")
+    })
+
+    it("com o Pusher indisponível, a origem cadastrada recebe o 503 com CORS para ler a mensagem", async () => {
+        await createExternalApp({ clientId: "bardin", name: "Bardin", allowedOrigins: ["https://bardin.example.com"] }, mocks.actorId)
+        mocks.pusherClientConfig.mockRejectedValueOnce(new Error("Pusher sem configuração"))
+        const response = await get("bardin", "https://bardin.example.com")
+        expect(response.status).toBe(503)
+        expect(response.headers.get("access-control-allow-origin")).toBe("https://bardin.example.com")
+        expect(await readJson(response)).toMatchObject({ success: false, code: "REALTIME_UNAVAILABLE" })
+        mocks.pusherClientConfig.mockRejectedValueOnce(new Error("Pusher sem configuração"))
+        expect((await get("bardin", "https://intruso.example.com")).headers.get("access-control-allow-origin")).toBeNull()
     })
 
     it("app inativo responde 404 sem CORS", async () => {

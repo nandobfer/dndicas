@@ -4,7 +4,9 @@ import { DomainError } from "@/lib/api/route"
 import { EXTERNAL_APP_TEXTS } from "../constants"
 import { ExternalAppModel, type IExternalApp } from "../models/external-app"
 import type { CreateExternalAppInput, UpdateExternalAppInput } from "../schemas"
+import { loggerFor } from "@/lib/logger"
 import { generateAppSecret, hashAppSecret, isAppVaultConfigured, openAppSecret, sealAppSecret, secretDisplay } from "./credentials"
+import { recordAuditStrict } from "./strict-audit"
 
 /**
  * Cadastro dos apps externos (DND-82), usado pelo editor da integração "Apps externos". A credencial é gravada em
@@ -145,8 +147,11 @@ export async function regenerateExternalAppSecret(id: string, actorId: string): 
     return { app, secret }
 }
 
-/** Revela a credencial guardada (exige permissão de edição na rota); auditada sem o valor. */
-export async function revealExternalAppSecret(id: string, actorId: string): Promise<ExternalAppWithSecret> {
+/**
+ * Revela a credencial guardada (exige permissão de edição na rota). A auditoria `REVELAR_SEGREDO` é estrita e
+ * vem antes da entrega: se não puder ser gravada, a credencial não sai.
+ */
+export async function revealExternalAppSecret(id: string, actor: { id: string; realUserId?: string }): Promise<ExternalAppWithSecret> {
     await dbConnect()
     assertObjectId(id)
     const doc = await ExternalAppModel.findById(id).select("+secretEncrypted").lean<IExternalApp>()
@@ -155,7 +160,19 @@ export async function revealExternalAppSecret(id: string, actorId: string): Prom
     if (!secret) throw new DomainError(409, EXTERNAL_APP_TEXTS.revealUnavailable, "SECRET_UNAVAILABLE")
     const { secretEncrypted: _box, secretHash: _hash, ...rest } = doc
     const app = toExternalAppDto(rest)
-    await recordAudit({ userId: actorId, entidade: AUDIT_ENTITY, entidadeId: app.id, acao: "REVELAR_SEGREDO", depois: { clientId: app.clientId, sufixo: app.secretSuffix } })
+    try {
+        await recordAuditStrict({
+            userId: actor.id,
+            entidade: AUDIT_ENTITY,
+            entidadeId: app.id,
+            acao: "REVELAR_SEGREDO",
+            depois: { clientId: app.clientId, sufixo: app.secretSuffix },
+            simulation: actor.realUserId && actor.realUserId !== actor.id ? { realActorId: actor.realUserId, effectiveUserId: actor.id, marker: null } : null,
+        })
+    } catch (error) {
+        loggerFor({ module: "external-apps", userId: actor.id }).error({ err: error, clientId: app.clientId }, "Falha ao auditar a revelação da credencial")
+        throw new DomainError(503, "Não foi possível registrar a revelação na auditoria, então a credencial não foi exibida. Tente de novo.", "AUDIT_UNAVAILABLE")
+    }
     return { app, secret }
 }
 

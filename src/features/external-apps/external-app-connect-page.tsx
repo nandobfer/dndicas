@@ -7,10 +7,49 @@ import { SignIn } from "@/features/auth/auth-components"
 import { useAuth } from "@/core/hooks/useAuth"
 import { Button } from "@/core/ui/button"
 import { withBasePath } from "@/lib/base-path"
-import { CHANNEL_ID_PATTERN, CLIENT_ID_PATTERN, EXTERNAL_APP_CONNECT_PATH, EXTERNAL_APP_TEXTS, NONCE_PATTERN } from "./constants"
+import type { Channel } from "pusher-js"
+import { getPusherBrowserConfig } from "@/core/realtime/pusher-browser-config"
+import { PusherBrowserService } from "@/core/realtime/pusher-browser-service"
+import { CHANNEL_ID_PATTERN, CLIENT_ID_PATTERN, EXTERNAL_APP_AUTH_COMPLETED_EVENT, EXTERNAL_APP_CONNECT_PATH, EXTERNAL_APP_TEXTS, externalAppAuthChannel, NONCE_PATTERN } from "./constants"
 
 type AppState = { status: "loading" } | { status: "ready"; name: string } | { status: "unauthorized" } | { status: "error" }
-type ConnectStatus = "idle" | "publishing" | "completed" | "cancelled" | "error"
+type ConnectStatus = "idle" | "publishing" | "awaiting" | "unconfirmed" | "completed" | "cancelled" | "error"
+
+/** Espera pela confirmação da troca antes de oferecer a recuperação. */
+export const EXCHANGE_CONFIRMATION_TIMEOUT_MS = 30_000
+
+/** Assina `app-auth-{channelId}` e avisa quando a troca do app confirma (`app-auth-completed` com o mesmo nonce). */
+function useExchangeConfirmation(channelId: string, nonce: string, enabled: boolean, onConfirmed: () => void) {
+    const onConfirmedRef = React.useRef(onConfirmed)
+    onConfirmedRef.current = onConfirmed
+    React.useEffect(() => {
+        if (!enabled) return
+        let cancelled = false
+        let subscribed: Channel | null = null
+        const channelName = externalAppAuthChannel(channelId)
+        const pusher = PusherBrowserService.getInstance()
+        const handler = (payload: { nonce?: string; ok?: boolean } | undefined) => {
+            if (payload?.nonce === nonce && payload.ok) onConfirmedRef.current()
+        }
+        void (async () => {
+            try {
+                const config = await getPusherBrowserConfig()
+                if (cancelled || !config) return
+                subscribed = pusher.subscribe(config, channelName)
+                subscribed.bind(EXTERNAL_APP_AUTH_COMPLETED_EVENT, handler)
+            } catch (error) {
+                console.error("Falha ao acompanhar a confirmação do app externo", error)
+            }
+        })()
+        return () => {
+            cancelled = true
+            if (subscribed) {
+                subscribed.unbind(EXTERNAL_APP_AUTH_COMPLETED_EVENT, handler)
+                pusher.unsubscribe(channelName)
+            }
+        }
+    }, [channelId, enabled, nonce])
+}
 
 function buildConnectUrl(app: string, channelId: string, nonce: string) {
     return `${EXTERNAL_APP_CONNECT_PATH}?app=${encodeURIComponent(app)}&channelId=${encodeURIComponent(channelId)}&nonce=${encodeURIComponent(nonce)}`
@@ -74,6 +113,15 @@ export function ExternalAppConnectPage() {
     const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
     const publishingRef = React.useRef(false)
 
+    // A conexão só está concluída quando a troca do app confirma (`app-auth-completed`); a assinatura do canal vem
+    // antes da publicação para não perder a confirmação.
+    useExchangeConfirmation(channelId, nonce, validLink && isSignedIn === true, () => setStatus((current) => (current === "awaiting" || current === "unconfirmed" ? "completed" : current)))
+    React.useEffect(() => {
+        if (status !== "awaiting") return
+        const timer = setTimeout(() => setStatus((current) => (current === "awaiting" ? "unconfirmed" : current)), EXCHANGE_CONFIRMATION_TIMEOUT_MS)
+        return () => clearTimeout(timer)
+    }, [status])
+
     const connect = async () => {
         if (publishingRef.current) return
         publishingRef.current = true
@@ -89,7 +137,7 @@ export function ExternalAppConnectPage() {
                 const payload = (await response.json().catch(() => null)) as { error?: string } | null
                 throw new Error(payload?.error ?? "Não foi possível conectar sua conta. Tente de novo.")
             }
-            setStatus("completed")
+            setStatus((current) => (current === "completed" ? current : "awaiting"))
         } catch (error) {
             setStatus("error")
             setErrorMessage(error instanceof Error ? error.message : "Não foi possível conectar sua conta. Tente de novo.")
@@ -144,6 +192,22 @@ export function ExternalAppConnectPage() {
 
     if (status === "cancelled") {
         return <Notice tone="neutral" icon={<XCircle className="mx-auto h-10 w-10 text-white/60" />} title="Conexão cancelada" description="Conexão cancelada. Pode fechar esta aba." />
+    }
+
+    if (status === "awaiting") {
+        return (
+            <Notice tone="neutral" icon={<Loader2 className="mx-auto h-10 w-10 animate-spin text-violet-200" />} title="Autorização enviada" description={`Autorização enviada ao ${appName}. Aguardando o ${appName} concluir a entrada...`} />
+        )
+    }
+
+    if (status === "unconfirmed") {
+        return (
+            <Notice tone="neutral" icon={<ShieldAlert className="mx-auto h-10 w-10 text-amber-200" />} title="Sem confirmação" description={`O ${appName} ainda não confirmou a entrada. Se a conta já apareceu conectada no ${appName}, pode fechar esta aba; se não, tente de novo ou abra a conexão pelo ${appName} outra vez.`}>
+                <Button type="button" className="mt-5 w-full bg-primary text-primary-foreground hover:bg-primary/90" onClick={() => void connect()}>
+                    Tentar de novo
+                </Button>
+            </Notice>
+        )
     }
 
     const publishing = status === "publishing"

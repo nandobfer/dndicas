@@ -17,7 +17,7 @@ const record = (...args: unknown[]) => {
 const childLogger = { info: vi.fn(record), warn: vi.fn(record), error: vi.fn(record), debug: vi.fn(record) }
 export const logApiError = vi.fn((context: unknown) => record(context))
 
-export const session = { userId: null as string | null }
+export const session = { userId: null as string | null, realUserId: null as string | null, simulation: null as unknown }
 export const permissions = new Set<string>()
 export const actorId = "665f1c2a9b1e8a00000000ad"
 
@@ -41,6 +41,14 @@ export const authModule = {
     auth: vi.fn(async () => ({ userId: session.userId })),
 }
 
+/** `@/features/perfix/server/auth`: a identidade efetiva e, em "Visualizar como", o administrador real. */
+export const perfixAuthModule = {
+    auth: vi.fn(async () => ({ userId: session.userId })),
+    optionalAccess: vi.fn(async () =>
+        session.userId ? { userId: session.userId, realUserId: session.realUserId ?? session.userId, dto: { simulation: session.simulation } } : null,
+    ),
+}
+
 export const actorModule = {
     requirePermissionActor: vi.fn(async (permission: string) => {
         // Import tardio: `@/lib/api/route` importa o logger, que é dublê deste módulo (evita o ciclo na carga).
@@ -60,6 +68,8 @@ export function resetMocks() {
     logApiError.mockClear()
     logCalls.length = 0
     session.userId = null
+    session.realUserId = null
+    session.simulation = null
     permissions.clear()
     vi.stubEnv("AUTH_SECRET", "segredo-de-teste")
     vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", ENCRYPTION_KEY)
@@ -88,7 +98,17 @@ export async function stopMongo() {
 export async function clearCollections() {
     const { ExternalAppModel } = await import("@/features/external-apps/models/external-app")
     const { ExternalAppHandoffUseModel } = await import("@/features/external-apps/models/handoff-use")
-    await Promise.all([ExternalAppModel.deleteMany({}), ExternalAppHandoffUseModel.deleteMany({}), mongoose.connection.collection("users").deleteMany({})])
+    await Promise.all([
+        ExternalAppModel.deleteMany({}),
+        ExternalAppHandoffUseModel.deleteMany({}),
+        mongoose.connection.collection("users").deleteMany({}),
+        mongoose.connection.collection("auditlogs").deleteMany({}),
+    ])
+}
+
+/** Registros gravados na trilha de auditoria (`auditlogs`), como o banco guardou. */
+export async function auditRows(filter: Record<string, unknown> = {}) {
+    return mongoose.connection.collection("auditlogs").find(filter).toArray()
 }
 
 export async function seedUser(overrides: Record<string, unknown> = {}) {

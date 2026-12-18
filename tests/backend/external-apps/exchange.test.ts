@@ -35,7 +35,7 @@ async function exchange(handoffToken: string, secret: string | null) {
 
 async function issueToken(userId: string, clientId: string): Promise<string> {
     mocks.pusherTrigger.mockClear()
-    await publishExternalAppHandoff({ userId, clientId, channelId: CHANNEL, nonce: NONCE })
+    await publishExternalAppHandoff({ authorizer: { userId }, clientId, channelId: CHANNEL, nonce: NONCE })
     const payload = mocks.pusherTrigger.mock.calls[0]?.[2] as { handoffToken: string }
     return payload.handoffToken
 }
@@ -68,7 +68,7 @@ describe("POST /api/external-apps/exchange (DND-82)", () => {
         expect(result.headers.get("access-control-allow-origin")).toBeNull()
         expect((await ExternalAppModel.findById(app.id).lean())?.lastUsedAt).toBeInstanceOf(Date)
         expect(mocks.pusherTrigger).toHaveBeenCalledWith(`app-auth-${CHANNEL}`, "app-auth-completed", { nonce: NONCE, ok: true })
-        expect(mocks.recordAudit).toHaveBeenCalledWith(expect.objectContaining({ userId, entidade: "AppExterno", acao: "LOGIN", depois: { app: "bardin" } }))
+        expect(mocks.recordAudit).toHaveBeenCalledWith(expect.objectContaining({ userId, entidade: "AppExterno", acao: "LOGIN", depois: { app: "bardin", conexao: expect.any(String) } }))
         expect(mocks.everythingLogged()).not.toContain(token)
         expect(mocks.everythingLogged()).not.toContain(secret)
         expect(JSON.stringify(mocks.pusherTrigger.mock.calls)).not.toContain(token)
@@ -89,6 +89,20 @@ describe("POST /api/external-apps/exchange (DND-82)", () => {
         const again = await exchange(token, secret)
         expect(again.status).toBe(409)
         expect(again.body.code).toBe("TOKEN_ALREADY_USED")
+    })
+
+    it("uso único sem depender de índice secundário: duas trocas simultâneas na coleção recém-criada, só uma passa", async () => {
+        const userId = await mocks.seedUser()
+        const { secret } = await createExternalApp({ clientId: "bardin", name: "Bardin", allowedOrigins: [] }, mocks.actorId)
+        const token = await issueToken(userId, "bardin")
+        const { ExternalAppHandoffUseModel } = await import("@/features/external-apps/models/handoff-use")
+        await ExternalAppHandoffUseModel.collection.drop().catch(() => undefined)
+
+        const results = await Promise.all([exchange(token, secret), exchange(token, secret), exchange(token, secret)])
+
+        expect(results.map((result) => result.status).sort()).toEqual([200, 409, 409])
+        const indexes = await ExternalAppHandoffUseModel.collection.indexes().catch(() => [])
+        expect(indexes.filter((index) => index.unique && index.name !== "_id_")).toEqual([])
     })
 
     it("recusa token expirado", async () => {
