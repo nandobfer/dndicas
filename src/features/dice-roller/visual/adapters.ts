@@ -176,8 +176,15 @@ export function adapter(engine: Engine, box: Runtime) {
             if (groups.get(id) !== dice) return
             let spawned!: () => void
             const ready = new Promise<void>(resolve => { spawned = resolve })
+            const concurrent = engine === "lambersond" && !!box.detachFromGroups
+            // A criação é serial, mas grupos anteriores podem sair enquanto o tema carrega.
+            // Compare por identidade: um lote parcial não ocupa as últimas `count` posições.
+            const existing = concurrent ? new Set(box.diceList) : null
             const capture = () => {
-                if (!dice.length && box.diceList) dice.push(...box.diceList.slice(-count))
+                if (!dice.length && box.diceList) {
+                    const created = existing ? box.diceList.filter(die => !existing.has(die)) : box.diceList.slice(-count)
+                    dice.push(...created)
+                }
                 if (groups.get(id) !== dice && box.removeDie) {
                     box.detachFromGroups?.(dice)
                     for (const die of dice) box.removeDie(die)
@@ -186,13 +193,19 @@ export function adapter(engine: Engine, box: Runtime) {
                 }
                 spawned()
             }
-            const concurrent = engine === "lambersond" && !!box.detachFromGroups
             const options = concurrent ? { theme, removal: { style: "none" }, onSpawned: capture }
                 : engine === "iagows" && color ? { colors: Array(count).fill(custom) } : undefined
             const method = engine !== "lambersond" && box.diceList?.length && box.add ? box.add : box.roll
-            const done = options ? method.call(box, notation, options) : method.call(box, notation)
-            if (concurrent) await Promise.race([ready, done])
-            else if (engine !== "lambersond") {
+            let done: Promise<unknown>
+            try {
+                done = options ? method.call(box, notation, options) : method.call(box, notation)
+                if (concurrent) await Promise.race([ready, done])
+            } catch (error) {
+                // Registre os corpos criados antes de onSpawned para a retirada por failLaunch.
+                if (concurrent && !dice.length) capture()
+                throw error
+            }
+            if (engine !== "lambersond") {
                 await Promise.race([new Promise<void>(resolve => requestAnimationFrame(() => resolve())), done])
                 capture()
             }

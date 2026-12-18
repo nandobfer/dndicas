@@ -28,7 +28,7 @@ function setup(acquire?: () => Promise<Lease>) {
     const box: Runtime = { initialize: async () => {}, diceList, setDimensions, roll, detachFromGroups: vi.fn(), clearDice: () => { diceList.length = 0 },
         removeDie(die) { diceList.splice(diceList.findIndex(item => item === die), 1) } }
     const surface = mountDiceSurface(host, "lambersond", acquire ?? (() => ({ box, release })), events)
-    return { host, canvas, surface, events, release, roll, pending, setDimensions, values: () => diceList.map(d => d.getFaceValue().value) }
+    return { host, canvas, surface, events, release, roll, pending, setDimensions, diceList, values: () => diceList.map(d => d.getFaceValue().value) }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -71,6 +71,31 @@ describe("superfície de dados", () => {
         expect(setDimensions).toHaveBeenCalledTimes(3)
         expect(setDimensions.mock.calls.map(([s]) => s.x)).toEqual([240, 240, 320])
         expect(values()).toEqual([1])
+        surface.dispose()
+    })
+
+    it("retira o primeiro dado se o segundo falhar antes de onSpawned e preserva os outros grupos", async () => {
+        const { surface, roll, diceList, pending, events, values, release } = setup()
+        surface.roll(blue)
+        await vi.waitFor(() => expect(pending).toHaveLength(1))
+        pending[0]()
+        await vi.waitFor(() => expect(events.settled).toHaveBeenCalledTimes(1))
+
+        const pair: DiceRollResponse = { ...result("pair", 9), terms: [{ dice: "d6", quantity: 2, results: [3, 6] }] }
+        roll.mockImplementationOnce(async () => {
+            diceList.push({ getFaceValue: () => ({ value: 3 }) })
+            throw new Error("Falha na textura do segundo dado")
+        })
+        surface.roll(pair)
+        surface.roll(red)
+        await vi.waitFor(() => expect(pending).toHaveLength(2))
+        expect(events.settled).toHaveBeenNthCalledWith(2, pair, expect.any(Number), undefined)
+        expect(values()).toEqual([19, 1])
+        pending[1]()
+        await vi.waitFor(() => expect(events.settled).toHaveBeenLastCalledWith(red, expect.any(Number), [1]))
+        surface.remove("red")
+        expect(values()).toEqual([19])
+        expect(release).not.toHaveBeenCalled()
         surface.dispose()
     })
 
