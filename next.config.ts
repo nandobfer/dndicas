@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { CONNECT_PAGE_HEADER_SOURCES, CONNECT_PAGE_SECURITY_HEADERS } from "./src/features/external-apps/security-headers";
 
 const nextConfig: NextConfig = {
     images: {
@@ -41,6 +42,8 @@ const nextConfig: NextConfig = {
                     { key: "Access-Control-Allow-Headers", value: "Content-Type" },
                 ],
             })),
+            // DND-82: a página de consentimento dos apps externos não pode ser enquadrada (clickjacking).
+            ...CONNECT_PAGE_HEADER_SOURCES.map((source) => ({ source, headers: [...CONNECT_PAGE_SECURITY_HEADERS] })),
         ]
     },
 }

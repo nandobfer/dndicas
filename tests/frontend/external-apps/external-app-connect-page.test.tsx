@@ -48,7 +48,7 @@ const fetchMock = vi.fn(async (input: string, _init?: RequestInit) => {
     return { ok: reply.ok, status: reply.status, json: async () => reply.body } as Response
 })
 
-const DONE = "O Bardin recebeu sua conta do Dungeons & Dicas. Volte ao Bardin para continuar; pode fechar esta aba."
+const DONE = "O Dungeons & Dicas aceitou o pedido do Bardin. Volte ao Bardin para concluir a entrada; se ela não acontecer, comece de novo pelo Bardin."
 
 const handoffCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/external-apps/handoff"))
 

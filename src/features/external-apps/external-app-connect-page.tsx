@@ -195,7 +195,7 @@ export function ExternalAppConnectPage() {
     }
 
     if (status === "completed") {
-        return <Notice tone="success" icon={<CheckCircle2 className="mx-auto h-10 w-10 text-emerald-200" />} title="Autorização concluída" description={`O ${appName} recebeu sua conta do Dungeons & Dicas. Volte ao ${appName} para continuar; pode fechar esta aba.`} />
+        return <Notice tone="success" icon={<CheckCircle2 className="mx-auto h-10 w-10 text-emerald-200" />} title="Autorização aceita" description={`O Dungeons & Dicas aceitou o pedido do ${appName}. Volte ao ${appName} para concluir a entrada; se ela não acontecer, comece de novo pelo ${appName}.`} />
     }
 
     if (status === "cancelled") {

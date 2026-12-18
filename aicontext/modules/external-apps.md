@@ -53,13 +53,17 @@ visual da bridge do Owlbear. Parâmetros `app`, `channelId` (≥ 22, `[A-Za-z0-9
    (`POST /api/external-apps/consent`) e a envia em `POST /api/external-apps/handoff`, que exige sessão e recusa app
    inativo.
 4. Publicado → "Autorização enviada ao {app}. Aguardando o {app} concluir a entrada...". A página assina o canal
-   antes de publicar e só mostra "Autorização concluída" — "O {app} recebeu sua conta do Dungeons & Dicas. Volte ao
-   {app} para continuar; pode fechar esta aba." — quando chega `app-auth-completed` com o mesmo nonce. O texto descreve
-   o marco que o D&Dicas conhece (a troca do app foi aceita); não afirma que a sessão no app terminou. A confirmação
+   antes de publicar e só mostra "Autorização aceita" — "O Dungeons & Dicas aceitou o pedido do {app}. Volte ao {app}
+   para concluir a entrada; se ela não acontecer, comece de novo pelo {app}." — quando chega `app-auth-completed` com o
+   mesmo nonce. O texto descreve só o marco que o evento confirma (o D&Dicas aceitou a troca); não afirma que o app
+   recebeu a identidade (o evento sai antes do HTTP 200 da troca) nem que a sessão no app terminou. A confirmação
    que chega com o POST ainda em trânsito fica retida e conclui quando ele responde; antes de qualquer clique, é
    ignorada. Sem confirmação em 30 s (`EXCHANGE_CONFIRMATION_TIMEOUT_MS`) → "Sem confirmação" com "Tentar de novo".
    Cancelar → "Conexão cancelada. Pode fechar esta aba." · Erro → mensagem e "Tentar de novo" (token novo a cada
    tentativa).
+
+**Clickjacking.** `/conectar` responde com `Content-Security-Policy: frame-ancestors 'none'` e `X-Frame-Options: DENY`
+(`security-headers.ts`, aplicados em `next.config.ts`); nenhuma origem, nem do mesmo site, consegue enquadrar a página.
 
 **CSRF.** `/consent` e `/handoff` só aceitam `Origin` exata do D&Dicas (a origem pública da requisição ou a de
 `NEXT_PUBLIC_APP_URL`/`AUTH_URL`/`NEXTAUTH_URL`); outra origem do mesmo site (subdomínio), a origem do próprio app,
@@ -114,7 +118,8 @@ existe desde a criação da coleção, sem depender de um índice secundário ai
    O Soketi de produção (container `soketi`) não restringe origens (`SOKETI_DEFAULT_APP_ALLOWED_ORIGINS` ausente,
    conferido na DND-82); se passar a restringir, inclua as origens dos apps externos.
 6. Depois da troca, o D&Dicas publica `app-auth-completed` `{ nonce, ok: true }` (sem token). Ele marca que a troca
-   foi aceita, não que o app criou a sessão: a página diz que o app recebeu a conta e manda a pessoa voltar ao app.
+   foi aceita, não que o app recebeu a resposta nem criou a sessão: a página diz só que o D&Dicas aceitou o pedido e
+   manda a pessoa voltar ao app.
 
 O token, a credencial e o corpo das trocas nunca vão para log, auditoria ou evento: os logs levam só `clientId`,
 `channelId` e o código do erro. Os três endpoints públicos estão no OpenAPI (tag "Apps externos", esquema
