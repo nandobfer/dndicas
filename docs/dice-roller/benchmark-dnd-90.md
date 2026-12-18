@@ -134,4 +134,17 @@ Em Chromium com SwiftShader e Playwright 1.65.1, o `CombatActionCard` recebeu a 
 
 Nos dois casos houve um único POST (200). A releitura por `MaddoxCampaignMessageModel.findById` confirmou ataque `done`, `hit: true` e dano `pending`. Quando o total apareceu, havia um palco e nenhum botão “Rolar dano”; com o botão habilitado, havia zero palcos. No segundo caso, `WEBGL_lose_context.loseContext()` foi chamado após dois quadros sem indicador de espera, e o navegador confirmou o aviso de indisponibilidade do 3D.
 
-**Limite:** a mesa retornou `previa: null`. O ensaio da rodada 9 verificou a gravação pelo handler real, com autenticação simulada. Permanecem pendentes o acesso pela prévia autenticada e a entrega pelo SDK a dois participantes de uma sala Owlbear externa.
+**Limite:** a mesa retornou `previa: null`. O ensaio da rodada 9 verificou a gravação pelo handler real, com autenticação simulada.
+
+### Owlbear — SDK oficial em dois clientes, sala local (rodada 10)
+
+Dois contextos independentes do Chromium com SwiftShader carregaram `OwlbearDiceTab` e `@owlbear-rodeo/sdk` 3.1.0 sem substituir o pacote. Cada página hospedou um iframe de outra origem. O host local respondeu ao protocolo `postMessage` do SDK e distribuiu os metadados por duas conexões SSE. O cliente remoto recebeu a mudança por `room.onMetadataChange`; os clientes não compartilhavam janela nem memória. O servidor local usou `rollDice` para sortear cada resultado.
+
+| Origem | `rollId` da resposta e da entrada publicada | Total | Entradas no [histórico de Ana](obr10-0.png) | Entradas no [histórico de Bia](obr10-1.png) |
+|---|---|---:|---:|---:|
+| Ana, normal | `02673b3b-c477-4beb-ad83-5a3c88098a64` | 2 | 1 | 1 |
+| Bia, perda de WebGL durante a animação | `4cb6dd5e-cdaa-411f-9f46-241a1eee91e7` | 14 | 1 | 1 |
+
+Após as duas assinaturas, cada participante clicou em JOGAR uma vez. No segundo lançamento, `WEBGL_lose_context` interrompeu a animação após dois quadros sem indicador de espera. O aviso apareceu e o resumo manteve 14. Ao final, duas requisições de rolagem, duas escritas de metadados e uma ocorrência de cada `history-total-<rollId>` por cliente, com o total da resposta.
+
+Em uma execução preliminar com host e extensão na mesma origem, o SDK excedeu 5 s aguardando confirmação de uma escrita, embora ambos os históricos a exibissem. Na execução acima, com origens separadas, não houve timeout. **Pendente:** confirmar a entrega em uma sala hospedada pelo Owlbear. O servidor de sala e a distribuição de eventos deste ensaio eram locais.
