@@ -123,4 +123,15 @@ No Maddox, a resposta de ataque atualizou o card para ataque concluído e dano p
 
 No Owlbear, duas instâncias da aba (Ana e Bia) usaram o hook de histórico e a serialização do projeto. O SDK externo foi substituído por metadados compartilhados pela janela pai e notificações de mudança. A gravação foi observada antes da perda induzida. Os IDs `8cdebcbf-907c-4eba-bf36-874e09d22ef8` (8) e `9ab43c66-ec44-48c9-8038-c641c8876bdb` (19) apareceram nos dois históricos. Ao final: duas requisições, duas escritas e duas entradas distintas.
 
-**Limite:** a mesa retornou `previa: null` na revisão. O ensaio cobre renderização e transições reais dos consumidores com transporte controlado. A validação na prévia autenticada com campanha e sala Owlbear externas permanece pendente.
+### Maddox — ataque pela rota real em campanha de teste (rodada 9)
+
+Em Chromium com SwiftShader e Playwright 1.65.1, o `CombatActionCard` recebeu a mensagem de `getGameState` após `submitCombatAction` (Kael, Espada contra Goblin, turno 2 da cena de `tests/backend/maddox/tactical-combat.test.ts`). Um servidor HTTP local encaminhou o corpo `{}` ao handler `POST /api/maddox/campaigns/[id]/game/combat/actions/[actionId]/roll`. O card passou a usar a mensagem de `data.state` da resposta. Cada caso usou uma campanha nova em MongoDB isolado, identidade de teste em `requirePermissionActor` e d20 controlado para garantir acerto.
+
+| Cenário | Ação | `rollId` na resposta e em `combatAction.steps[0].roll` | Total no banco e no card |
+|---|---|---|---:|
+| [Normal](route-false.png) | `6b256012488e55a5aa97f2d5` | `7200f754-e4c8-4926-b05b-2f388baf403c` | 19 |
+| [Perda de WebGL durante o ataque](route-true.png) | `6b25601d488e55a5aa97f2e4` | `f15c357d-0f3e-4ec2-ae65-33c026caeec4` | 20 |
+
+Nos dois casos houve um único POST (200). A releitura por `MaddoxCampaignMessageModel.findById` confirmou ataque `done`, `hit: true` e dano `pending`. Quando o total apareceu, havia um palco e nenhum botão “Rolar dano”; com o botão habilitado, havia zero palcos. No segundo caso, `WEBGL_lose_context.loseContext()` foi chamado após dois quadros sem indicador de espera, e o navegador confirmou o aviso de indisponibilidade do 3D.
+
+**Limite:** a mesa retornou `previa: null`. O ensaio da rodada 9 verificou a gravação pelo handler real, com autenticação simulada. Permanecem pendentes o acesso pela prévia autenticada e a entrega pelo SDK a dois participantes de uma sala Owlbear externa.
