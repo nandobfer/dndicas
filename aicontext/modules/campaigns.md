@@ -6,6 +6,8 @@ Com texto alterado no `SheetInput`, Escape conclui a edição pelo blur e manté
 
 Na vinculação, projete os campos do bloco persistido sem revalidá-los pelo formulário de criação. Na edição da instância, `instanceChangesSchema` valida somente os campos alterados no formulário e na API. O PATCH mescla esses campos com o bloco salvo, sem substituir valores herdados nem aceitar troca do retrato pelo bloco.
 
+Ao remover um deslocamento da instância, o formulário envia `null` para esse campo no PATCH. Campos omitidos permanecem intactos. Ao reabrir, o deslocamento terrestre removido não recebe o padrão de 9 m da criação.
+
 Cada instância copia o retrato externo HTTP(S) por domínio com IPv4 público fixado na conexão, sem proxy ou redirecionamento, com validação do tipo e limite de 5 MB. A transação final revalida a origem. Se a cópia remota falhar (`PORTRAIT_UNAVAILABLE`), o mestre pode voltar ou confirmar **Vincular sem retrato** (`skipPortrait: true`), mantendo `operation`, PV e `rollId`. A imagem pode ser anexada depois em Editar NPC.
 
 No navegador, gere `operation` com `randomId()` de `@/lib/random-id`: a prévia HTTP por IP não disponibiliza `crypto.randomUUID()`. Prepare o rascunho antes de fechar o seletor. Reutilize o UUID nas rolagens, na confirmação e nos reenvios do mesmo rascunho; gere outro para cada novo exemplar.

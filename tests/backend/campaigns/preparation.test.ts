@@ -191,6 +191,17 @@ it("rolagem idempotente com Constituição, temporários e deltas simultâneos i
     expect((await call(npcs, a.id + "/hp", "PATCH", { delta: 9999 })).hpCurrent).toBe(a.hpMax)
     expect((await call(npcs, a.id + "/hp", "PATCH", { delta: -9999 })).hpCurrent).toBe(0)
 })
+it("remove apenas os deslocamentos enviados como null no PATCH da instância", async () => {
+    const statBlock = { ...block, speed: "9m", flySpeed: "18m", swimSpeed: "6m" }
+    const npc = await call(npcs, "", "POST", { operation: crypto.randomUUID(), sourceKind: "custom", method: "manual", value: 9, statBlock })
+    expect(npc.source).toMatchObject(statBlock)
+    await call(npcs, npc.id, "PATCH", { statBlock: { flySpeed: null, speed: null } })
+    const { source } = await call(npcs, npc.id)
+    expect(source.flySpeed).toBeUndefined()
+    expect(source.speed).toBeUndefined()
+    expect(source.swimSpeed).toBe("6m")
+})
+
 it("importa o bloco persistido sem aplicar as restrições de digitação do formulário", async () => {
     const data = { ...block, name: "Mímico", description: "Baú", actions: [{ label: "Salto", description: "Dano", hitRoll: "(2d6 + 3)" }] }
     const monster = await MonsterModel.create(data)

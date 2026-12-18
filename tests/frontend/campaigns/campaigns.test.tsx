@@ -185,6 +185,36 @@ it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", a
     expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
 })
 
+it("remove Voo e Deslocamento do NPC e preserva Nado ao reabrir a ficha", async () => {
+    let source: Record<string, string> = { _id: "pet", name: "Grifo", speed: "9m", flySpeed: "18m", swimSpeed: "6m" }
+    const npc = { id: "pet", instanceNumber: 1, revision: 1, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit: true, move: true } }
+    api.get.mockImplementation(async (path: string) => ok(path.endsWith("/npcs") ? [{ ...npc, source }] : path.endsWith("/characters") ? [] : campaign))
+    const save = vi.fn(async (_url: string, init: RequestInit) => {
+        const { statBlock } = JSON.parse(String(init.body))
+        source = { ...source }
+        for (const key of Object.keys(statBlock)) if (statBlock[key] === null) delete source[key]
+        return Response.json({ data: { ...npc, source } })
+    })
+    vi.stubGlobal("fetch", save)
+    try {
+        renderWithQueryClient(<TooltipProvider><CampaignPage campaignId="c1" /></TooltipProvider>)
+        fireEvent.click(await screen.findByText("NPCs"))
+        fireEvent.click(await screen.findByText("Editar NPC"))
+        await screen.findByDisplayValue("18m")
+        click("Remover Voo")
+        click("Remover Deslocamento")
+        fireEvent.click(screen.getByText("Salvar Alterações"))
+        await waitFor(() => expect(screen.queryByText("Salvar Alterações")).toBeNull())
+        expect(JSON.parse(String(save.mock.calls[0][1].body))).toEqual({ statBlock: { flySpeed: null, speed: null } })
+        fireEvent.click(screen.getByText("Editar NPC"))
+        await screen.findByDisplayValue("6m")
+        expect(screen.getByLabelText("Adicionar Voo")).toBeTruthy()
+        expect(screen.getByLabelText("Adicionar Deslocamento")).toBeTruthy()
+    } finally {
+        vi.unstubAllGlobals()
+    }
+})
+
 it("renomeia o Mímico no formulário da campanha sem revalidar a descrição e o dano herdados", async () => {
     const source = {
         _id: "pet", name: "Mímico", description: "Baú", actions: [{ _id: "a", label: "Salto", description: "Dano", hitRoll: "(2d6 + 3)" }],

@@ -128,7 +128,8 @@ export function MaskedNumberField({
 function SpeedFields({ watch, setValue, unregister, disabled }: { watch: any; setValue: any; unregister: any; disabled?: boolean }) {
     const removeSpeed = (name: (typeof SPEED_FIELDS)[number]["name"]) => {
         setValue(name, null as any, { shouldDirty: true, shouldValidate: true })
-        unregister(name, { keepDirty: true, keepTouched: false, keepValue: false })
+        // Na edição parcial, null remove o deslocamento; omitir a chave preserva o valor salvo.
+        unregister?.(name, { keepDirty: true, keepTouched: false, keepValue: false })
     }
 
     return (
@@ -207,6 +208,7 @@ export function NpcFormModal({
     sourceDefault = "Homebrew",
 }: NpcFormModalProps) {
     const isEditMode = !!npc
+    const partialEdit = !!onSaveChanges
     const initial = React.useRef<object>({})
     const [showConfirmClose, setShowConfirmClose] = React.useState(false)
 
@@ -280,7 +282,7 @@ export function NpcFormModal({
             armorClass: npc?.armorClass ?? 10,
             initiative: npc?.initiative ?? undefined,
             hitPointsFormula: npc?.hitPointsFormula ?? "1d8",
-            speed: npc?.speed ?? "9m",
+            speed: partialEdit ? npc?.speed : npc?.speed ?? "9m",
             flySpeed: npc?.flySpeed,
             swimSpeed: npc?.swimSpeed,
             climbSpeed: npc?.climbSpeed,
@@ -309,7 +311,7 @@ export function NpcFormModal({
             regionalEffects: npc?.regionalEffects ?? [],
         })
         if (npc) initial.current = structuredClone(getValues())
-    }, [isOpen, npc, reset, sourceDefault, getValues])
+    }, [isOpen, npc, reset, sourceDefault, getValues, partialEdit])
 
     const cr = watch("challengeRating") as MonsterChallengeRating
     const xp = getMonsterXp(cr, watch("experienceOverride"))
@@ -433,7 +435,7 @@ export function NpcFormModal({
                                 <GlassInput label="PV" placeholder="12d8 + 12" icon={<HeartPulse />} {...register("hitPointsFormula")} error={errors.hitPointsFormula?.message} disabled={isSubmitting} />
                                 <Controller name="proficiencyBonusOverride" control={control} render={({ field }) => <MaskedNumberField label="Proficiência" value={field.value} onChange={(value) => field.onChange(value)} min={0} max={20} allowEmpty placeholder={`Derivado: +${prof}`} disabled={isSubmitting} />} />
                             </div>
-                            <SpeedFields watch={watch} setValue={setValue} unregister={unregister} disabled={isSubmitting} />
+                            <SpeedFields watch={watch} setValue={setValue} unregister={partialEdit ? undefined : unregister} disabled={isSubmitting} />
                             <div className="grid grid-cols-1 md:grid-cols-[1fr_160px_160px] gap-4 items-end">
                                 <Controller name="challengeRating" control={control} render={({ field }) => <MaskedNumberField label="Challenge Rating" value={field.value} onChange={(value) => field.onChange(value)} mode="text" mask={challengeRatingMask} placeholder="1/4" disabled={isSubmitting} />} />
                                 <Controller name="experienceOverride" control={control} render={({ field }) => <MaskedNumberField label="XP Override" value={field.value} onChange={(value) => field.onChange(value)} min={0} allowEmpty placeholder={String(xp)} disabled={isSubmitting} />} />
