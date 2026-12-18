@@ -37,6 +37,39 @@ Os três pacotes são MIT. O laboratório em `/dados/laboratorio` carrega os mó
 
 As 555 amostras incluem 15 inícios frios e 540 execuções aquecidas. Nos sete cenários sem concorrência, os três motores devolveram todas as faces esperadas. Com resize, o Lambersond preservou todos os corpos; na janela definida, todas as promessas já tinham resolvido em 13/20 pares e 16/20 rajadas. Nas demais havia grupos pendentes e nenhuma face divergente entre os concluídos. Em uma conferência separada aguardando os cinco callbacks da superfície do site, os cinco resultados conferiram. Os concorrentes terminaram com dois corpos no par e quatro na rajada em todas as repetições. A janela menor nesses casos não significa que concluíram o mesmo trabalho mais rápido.
 
+### Resultado por lançamento concorrente
+
+Cada célula mostra **corretos / divergentes / rejeitados / pendentes**, em 20 repetições. A chave no [CSV](amostras-dnd-90.csv) é `engine;case;sample` mais a posição (contada de 1) no array `faces`. A coleta associa a promessa ao índice de envio, independentemente da ordem de conclusão. As faces são comparadas na ordem física esperada, inclusive mantido antes de descartado. Texto indica rejeição; `null` indica ausência de resposta no corte, sem presumir interrupção definitiva. O CSV original não gravou UUIDs.
+
+| Caso e posição | Oficial → faces esperadas | Dice Box | Lambersond | Iagows |
+|---|---|---|---|---|
+| `pair` 1 | d20 → `[20]` | 0/0/0/20 | 13/0/0/7 | 0/0/0/20 |
+| `pair` 2 | 2d6 → `[3,6]` | 0/20/0/0 | 20/0/0/0 | 0/20/0/0 |
+| `burst` 1 | d20 → `[20]` | 0/0/0/20 | 20/0/0/0 | 0/0/0/20 |
+| `burst` 2 | 2d6 → `[3,6]` | 0/0/0/20 | 20/0/0/0 | 0/0/0/20 |
+| `burst` 3 | vantagem + Orientação → `[18,5,4]` | 0/0/20/0 | 20/0/0/0 | 0/0/20/0 |
+| `burst` 4 | desvantagem → `[1,14]` | 0/20/0/0 | 16/0/0/4 | 0/20/0/0 |
+| `burst` 5 | d100 → `[40,2]` | 20/0/0/0 | 20/0/0/0 | 20/0/0/0 |
+| **Rajadas (100 promessas por motor)** | | **20/20/20/40** | **96/0/0/4** | **20/20/20/40** |
+
+Nas linhas 477 e 537, por exemplo, o terceiro lançamento rejeitou com `Cannot read properties of undefined (reading 'length')` nos dois motores. O quarto resolveu, mas retornou `[11,4]` no Dice Box e `[8,5]` no Iagows. O quinto acertou o 42 nos dois. Contar apenas os corpos ou a última promessa esconderia essas diferenças.
+
+### Tempo de execução gráfica · revisão 1
+
+**GPU física e VRAM: não mensuradas.** Não há dispositivo em `/dev/dri`, `/dev/nvidia*` ou `/dev/dxg` neste host. No Chromium com `--disable-software-rasterizer`, `getContext('webgl2')` retornou `null`. Com ANGLE/SwiftShader, a extensão `EXT_disjoint_timer_query_webgl2` estava disponível. Ela mede a execução dos comandos gráficos no renderizador de software, separadamente de `TaskDuration` e FPS. Isso não estima utilização de uma placa física.
+
+[Resultados dos três motores nos nove cenários](tempo-webgl-swiftshader.csv). Sondagem complementar, uma sequência por cenário e motor, isolados nas mesmas dimensões e com as entradas acima. `20a4` designa Orientação. Cada amostra é uma chamada `renderer.render` delimitada por `beginQuery(TIME_ELAPSED_EXT, query)` e `endQuery`, com leitura assíncrona de `QUERY_RESULT` após `QUERY_RESULT_AVAILABLE`, verificação de `GPU_DISJOINT_EXT` e conversão de ns para ms. A mediana e o p95 são por chamada, não por lançamento. A primeira rolagem pode incluir compilação de shaders. Não misturar essas consultas com as 555 amostras de duração.
+
+| Rajada | Consultas | Mediana / p95 (ms) | Chamadas nos 500 ms seguintes |
+|---|---:|---:|---:|
+| Dice Box | 85 | 84,3 / 136,8 | 0 |
+| Lambersond | 49 | 111,4 / 382,1 | 6 |
+| Iagows | 85 | 70,6 / 106,7 | 0 |
+
+Os 500 ms adicionais começam após a coleta da janela de observação. Ainda pode haver grupos pendentes, portanto as seis chamadas não provam atividade em repouso. Os outros motores perderam grupos na rajada; o custo observado não corresponde à mesma quantidade de corpos preservados. Para repetir com aceleração física, verificar primeiro o renderer via `WEBGL_debug_renderer_info`, sem forçar SwiftShader, e registrar separadamente os resultados da placa.
+
+### Descarte
+
 | 50 ciclos | Dice Box | Lambersond | Iagows |
 |---|---:|---:|---:|
 | Listeners JS antes → depois | 5 → 5 | 5 → 5 | 5 → 5 |
@@ -75,4 +108,19 @@ Casos de d100: [1](roll1.png), [9](roll9.png), [10](roll10.png), [42](roll42.png
 - `physicalNotation` agrupa valores junto com tipos. Sem isso, os parsers juntavam o d10 avulso com a unidade do d100 e deslocavam as faces dos termos intermediários.
 - D100 oficial 1, 9, 10, 42, 90, 99 e 100: leituras físicas `[100,1]`, `[100,9]`, `[10,10]`, `[40,2]`, `[90,10]`, `[90,9]`, `[100,10]`. Os materiais imprimem `00` para 100 e `0` para 10 no dado de unidades. O resumo usa o valor oficial.
 - O botão sob o canvas recebeu o clique; a perda induzida com `WEBGL_lose_context` durante a rolagem gerou um único fallback numérico e deixou o pool com zero instâncias em uso. O modo Comparar e o replay usaram uma única requisição com sessão de visitante.
-- O Chromium headless reportou falhas de áudio em parte dos MP3 locais. O som é opcional para a física. Volume percebido, sobreposição audível e políticas de reprodução em iframe precisam de validação com saída de áudio. Ficha, HP, Maddox e Owlbear foram cobertos por testes de componentes e contratos, sem sessão real de campanha ou sala Owlbear.
+- O Chromium headless reportou falhas de áudio em parte dos MP3 locais. O som é opcional para a física. Volume percebido, sobreposição audível e políticas de reprodução em iframe precisam de validação com saída de áudio.
+
+### Consumidores em navegador · revisão 1
+
+Ensaio local com Chromium e WebGL reais (SwiftShader), componentes do worktree empacotados com esbuild e `rollDice` executado no Node. Na segunda execução de cada fluxo, após o canvas aparecer e sumir o indicador de preparação, aguardar dois `requestAnimationFrame`, disparar `WEBGL_lose_context.loseContext()` no canvas do consumidor e verificar o aviso de indisponibilidade 3D. O teste não depende da tela do laboratório.
+
+| Consumidor | Normal | Perda durante a animação |
+|---|---|---|
+| `CombatActionCard` + `useHeldRoll` | 14 + 3 = **17** | 14 + 3 = **17** |
+| `OwlbearDiceTab` em dois iframes | **8** em ambos os históricos e no resumo local | **19** em ambos os históricos e no resumo local |
+
+No Maddox, a resposta de ataque atualizou o card para ataque concluído e dano pendente antes do fim da animação. Nos dois casos, ao aparecer `combat-step-total` com 17, ainda havia um `dice-visual-stage` e nenhum botão “Rolar dano”. Ao aparecer o botão habilitado, havia zero palcos. Usou-se uma mensagem de teste e um endpoint local de ataque, sem alterar uma campanha.
+
+No Owlbear, duas instâncias da aba (Ana e Bia) usaram o hook de histórico e a serialização do projeto. O SDK externo foi substituído por metadados compartilhados pela janela pai e notificações de mudança. A gravação foi observada antes da perda induzida. Os IDs `8cdebcbf-907c-4eba-bf36-874e09d22ef8` (8) e `9ab43c66-ec44-48c9-8038-c641c8876bdb` (19) apareceram nos dois históricos. Ao final: duas requisições, duas escritas e duas entradas distintas.
+
+**Limite:** a mesa retornou `previa: null` na revisão. O ensaio cobre renderização e transições reais dos consumidores com transporte controlado. A validação na prévia autenticada com campanha e sala Owlbear externas permanece pendente.

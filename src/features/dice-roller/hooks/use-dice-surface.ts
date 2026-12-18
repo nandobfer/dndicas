@@ -28,11 +28,13 @@ export function useDiceSurface(options: StageOptions) {
             error(message) { setError(message); setReady(false) },
             started({rollId}) {
                 if (latest.current.result?.rollId !== rollId) return
+                setError("")
                 setAnimatingId(rollId)
                 latest.current.onAnimationStateChange?.(true)
             },
-            settled(roll) {
+            settled(roll, _elapsed, faces) {
                 if (latest.current.result?.rollId === roll.rollId) {
+                    if (!faces) setError(previous => previous || "Animação interrompida. Exibindo o resultado oficial.")
                     setSettledId(roll.rollId)
                     setAnimatingId(null)
                     latest.current.onAnimationStateChange?.(false)
@@ -50,13 +52,14 @@ export function useDiceSurface(options: StageOptions) {
     const { result, standby, pendingRolls } = options
     useLayoutEffect(() => {
         if (!result) {
+            if (isReady) setError("")
             setSettledId(null)
             setAnimatingId(null)
             surface.current?.standby(standby)
             return
         }
         for (const roll of pendingRolls) surface.current?.roll(roll, { dwellMs: 5000 })
-    }, [pendingRolls, result, standby])
+    }, [pendingRolls, result, standby, isReady])
 
     return { containerRef, isReady, visualError, isAnimating: animatingId === result?.rollId, showStageResults: settledId === result?.rollId }
 }

@@ -79,6 +79,15 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
         release(true)
     }
 
+    function failLaunch(launch: Launch) {
+        const id = launch.result.rollId
+        if (launches.get(id) !== launch || launch.settled) return
+        // Retire apenas os corpos deste grupo. Mantenha o registro para deduplicar
+        // o rollId e ignorar uma resolução tardia até a retirada pelo consumidor.
+        try { visual?.remove(id) } catch { fail(); return }
+        settle(launch)
+    }
+
     function start(launch: Launch) {
         if (!visual || launch.start !== undefined || launch.settled) return
         // Os dois candidatos legados só mantêm uma promise de animação. A próxima
@@ -90,9 +99,7 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
         }
         launch.start = performance.now()
         events.started?.(launch.result)
-        visual.roll(launch.result, launch.options.color).then(faces => settle(launch, faces), () => {
-            if (launches.get(launch.result.rollId) === launch && !launch.settled) fail()
-        })
+        visual.roll(launch.result, launch.options.color).then(faces => settle(launch, faces), () => failLaunch(launch))
     }
 
     function resize() {
@@ -156,7 +163,8 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
         roll(result: DiceRollResponse, options: VisualOptions = {}) {
             if (disposed || launches.has(result.rollId)) return
             if (standby) clear()
-            const launch: Launch = { result, options, timer: window.setTimeout(fail, timeoutMs) }
+            const launch: Launch = { result, options }
+            launch.timer = window.setTimeout(() => failLaunch(launch), timeoutMs)
             launches.set(result.rollId, launch)
             if (failed) load()
             else start(launch)
