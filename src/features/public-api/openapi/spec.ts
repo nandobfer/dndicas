@@ -141,6 +141,95 @@ function catalogPaths(doc: CatalogEntityDoc): Record<string, JsonObject> {
     return paths
 }
 
+const EXTERNAL_APPS_TAG = "Apps externos"
+
+/** Login de apps externos (DND-82): configuração pública, nome do app e a troca servidor a servidor. */
+function externalAppPaths(): Record<string, JsonObject> {
+    const appNotAuthorized = { description: "App inexistente ou inativo", content: jsonContent(ref("ApiError")) }
+    const apiError = (description: string) => ({ description, content: jsonContent(ref("ApiError")) })
+    return {
+        "/api/external-apps/connect-config": {
+            get: {
+                tags: [EXTERNAL_APPS_TAG],
+                operationId: "external_app_connect_config",
+                summary: "Configuração de conexão do app externo",
+                description:
+                    "Pública (sem credencial). Devolve o Pusher do D&Dicas, o prefixo do canal (`app-auth`), os eventos e a URL da página de conexão. O CORS só libera as origens cadastradas no app.",
+                security: [{}],
+                parameters: [{ name: "app", in: "query", required: true, description: "Identificador público do app (ex.: bardin)", schema: { type: "string" } }],
+                responses: {
+                    200: {
+                        description: "Configuração",
+                        content: jsonContent({
+                            type: "object",
+                            properties: {
+                                success: { const: true },
+                                data: {
+                                    type: "object",
+                                    properties: {
+                                        app: { type: "object", properties: { clientId: { type: "string" }, name: { type: "string" } } },
+                                        pusher: { type: "object", additionalProperties: true },
+                                        channelPrefix: { const: "app-auth" },
+                                        events: { type: "object", properties: { ready: { const: "app-auth-ready" }, completed: { const: "app-auth-completed" } } },
+                                        connectUrl: { type: "string", format: "uri" },
+                                    },
+                                },
+                            },
+                        }),
+                    },
+                    404: appNotAuthorized,
+                    503: apiError("Tempo real indisponível"),
+                },
+            },
+        },
+        "/api/external-apps/public/{clientId}": {
+            get: {
+                tags: [EXTERNAL_APPS_TAG],
+                operationId: "external_app_public",
+                summary: "Nome do app externo ativo",
+                description: "Pública (sem credencial). Usada pela página de conexão.",
+                security: [{}],
+                parameters: [{ name: "clientId", in: "path", required: true, schema: { type: "string" } }],
+                responses: {
+                    200: { description: "App", content: jsonContent({ type: "object", properties: { success: { const: true }, data: { type: "object", properties: { clientId: { type: "string" }, name: { type: "string" } } } } }) },
+                    404: appNotAuthorized,
+                },
+            },
+        },
+        "/api/external-apps/exchange": {
+            post: {
+                tags: [EXTERNAL_APPS_TAG],
+                operationId: "external_app_exchange",
+                summary: "Troca o handoffToken pela identidade do usuário",
+                description:
+                    "Servidor a servidor (sem CORS). O token é publicado em `app-auth-{channelId}` (evento `app-auth-ready`) depois que a pessoa confirma a conexão em `/conectar`; vale 5 minutos, uma única vez e só para o app que o pediu.",
+                security: [{ appCredential: [] }],
+                requestBody: { required: true, content: jsonContent({ type: "object", required: ["handoffToken"], properties: { handoffToken: { type: "string" } } }) },
+                responses: {
+                    200: {
+                        description: "Identidade mínima do usuário",
+                        content: jsonContent({
+                            type: "object",
+                            properties: {
+                                success: { const: true },
+                                data: {
+                                    type: "object",
+                                    required: ["userId", "name", "email", "image"],
+                                    properties: { userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, image: { type: ["string", "null"] } },
+                                },
+                            },
+                        }),
+                    },
+                    400: apiError("`INVALID_TOKEN` (assinatura, formato ou validade) ou corpo inválido"),
+                    401: apiError("`INVALID_CREDENTIAL`"),
+                    403: apiError("`APP_INACTIVE`, `WRONG_APP` ou `USER_INACTIVE`"),
+                    409: apiError("`TOKEN_ALREADY_USED`"),
+                },
+            },
+        },
+    }
+}
+
 /** Especificação OpenAPI 3.1 da API dndicas (JSON). */
 export function buildPublicApiSpec(): JsonObject {
     const paths: Record<string, JsonObject> = {
@@ -205,6 +294,7 @@ export function buildPublicApiSpec(): JsonObject {
         },
     }
     for (const doc of CATALOG) Object.assign(paths, catalogPaths(doc))
+    Object.assign(paths, externalAppPaths())
 
     return {
         openapi: "3.1.0",
@@ -220,10 +310,14 @@ export function buildPublicApiSpec(): JsonObject {
             { name: "Fontes" },
             ...CATALOG.map((doc) => ({ name: doc.tag })),
             { name: "MCP" },
+            { name: EXTERNAL_APPS_TAG, description: "Login com o Dungeons & Dicas para apps externos cadastrados em Integrações › Apps externos." },
         ],
         paths,
         components: {
-            securitySchemes: { mcpToken: { type: "http", scheme: "bearer", description: "Token MCP permanente (dndicas_mcp_...)" } },
+            securitySchemes: {
+                mcpToken: { type: "http", scheme: "bearer", description: "Token MCP permanente (dndicas_mcp_...)" },
+                appCredential: { type: "http", scheme: "bearer", description: "Credencial do app externo (dndicas_app_...), usada só servidor a servidor" },
+            },
             schemas: {
                 ApiError: {
                     type: "object",

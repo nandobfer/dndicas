@@ -26,6 +26,7 @@ import { OpexAgentTab } from "@/features/opex-agent/components/settings/OpexAgen
 import { OpexJobsTab } from "@/features/opex-agent/components/jobs/OpexJobsTab"
 import { MaddoxTab } from "@/features/maddox/components/settings/MaddoxTab"
 import { EngramindEditorForm } from "@/features/engramind/components/integration/EngramindEditorForm"
+import { ExternalAppsEditor } from "@/features/external-apps/components/ExternalAppsEditor"
 import { McpServerCard } from "../components/internal-api/McpServerCard"
 
 /**
@@ -63,6 +64,7 @@ export function appClientAdapters(): readonly IntegrationClientAdapter[] {
         internalApiClient({ cards: McpServerCard }),
         cronsClient({ tabs: [{ id: "jobs", label: "Jobs do Agente Opex", icon: CalendarClock, component: OpexJobsTab }] }),
         defineIntegrationClient({ id: "engramind", editor: EngramindEditorForm }),
+        defineIntegrationClient({ id: "apps_externos", editor: ExternalAppsEditor }),
     ]
     return modules
 }

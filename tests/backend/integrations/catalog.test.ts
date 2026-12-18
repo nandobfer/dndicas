@@ -33,7 +33,7 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
         expect(new Set(INTEGRATION_IDS).size).toBe(INTEGRATION_IDS.length)
         for (const id of LEGACY_IDS.filter((id) => id !== "google_auth")) expect(INTEGRATION_IDS).toContain(id)
         expect(INTEGRATION_IDS).not.toContain("google_auth")
-        expect(INTEGRATION_IDS).toEqual(expect.arrayContaining(["auth", "termos", "ai_providers", "ai_command_code", "ai_vercel_gateway", "fx_ptax", "models_dev"]))
+        expect(INTEGRATION_IDS).toEqual(expect.arrayContaining(["auth", "termos", "ai_providers", "ai_command_code", "ai_vercel_gateway", "fx_ptax", "models_dev", "apps_externos"]))
         for (const removed of ["github", "gotenberg", "tema", "exa", "landing", "planos", "guias", "pagamentos"]) expect(INTEGRATION_IDS).not.toContain(removed)
     })
 
@@ -106,5 +106,14 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
             [MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
         ])
         expect(DEFAULT_CRON_JOBS.find((job) => job.id === MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID)?.enabled).toBe(true)
+    })
+
+    it("Apps externos (DND-82): sem campos, chaves próprias no Perfix e caminho /integracoes/apps_externos", () => {
+        const def = getIntegrationDef("apps_externos")
+        expect(def.publicFields).toEqual([])
+        expect(def.secretFields).toEqual([])
+        expect(def.permissions).toEqual(integrationPermissionKeys("apps_externos"))
+        expect(PERMISSION_INTEGRATIONS.map((item) => item.id)).toContain("apps_externos")
+        expect(integrationPath("apps_externos")).toBe("/integracoes/apps_externos")
     })
 })

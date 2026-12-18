@@ -71,6 +71,7 @@ export const INTEGRATION_IDS = [
     "translation",
     "engramind",
     "termos",
+    "apps_externos",
 ] as const
 
 export type IntegrationId = (typeof INTEGRATION_IDS)[number]
@@ -404,6 +405,16 @@ const APP_DEFINITIONS: readonly IntegrationDefinition[] = [
         },
     }),
     termosIntegration(),
+    {
+        // DND-82: apps autorizados a usar o login com o Dungeons & Dicas. O cadastro fica em `external_apps`, com o
+        // editor próprio (`src/features/external-apps`); a integração não tem campos.
+        id: "apps_externos",
+        name: "Apps externos",
+        description: "Apps autorizados a usar o login com o Dungeons & Dicas",
+        streamsDebugOverPusher: false,
+        publicFields: [],
+        secretFields: [],
+    },
 ]
 
 /** Chaves do Perfix: as próprias (`integrations.<id>.*`), exceto na área de IA nova (hubs, provedores novos, custos), que usa as da IA. */
