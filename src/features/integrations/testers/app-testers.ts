@@ -103,8 +103,20 @@ const testTranslation: IntegrationTester = async ({ emit, signal }) => {
     return ok.length ? `Tradutores disponíveis: ${ok.join(", ")}` : warnResult("Nenhum tradutor externo disponível; use o agente Importador 5etools (IA)")
 }
 
+/** Apps externos (DND-82): o cofre precisa estar configurado para cadastrar e revelar credenciais. */
+const testExternalApps: IntegrationTester = async ({ emit }) => {
+    const { isAppVaultConfigured } = await import("@/features/external-apps/server/credentials")
+    const { countActiveExternalApps } = await import("@/features/external-apps/server/apps-service")
+    if (!isAppVaultConfigured()) fail("Configure a chave de criptografia das integrações (INTEGRATIONS_ENCRYPTION_KEY) para cadastrar apps externos.")
+    emit("success", "Cofre das credenciais configurado")
+    const active = await countActiveExternalApps()
+    emit("info", `${active} app(s) ativo(s)`)
+    return active ? `${active} app(s) ativo(s)` : warnResult("Nenhum app ativo cadastrado")
+}
+
 export const APP_TESTERS: Partial<Record<IntegrationId, IntegrationTester>> = {
     opex: testOpex,
+    apps_externos: testExternalApps,
     internal_api: testDndicasApi,
     analytics_umami: testUmami,
     translation: testTranslation,

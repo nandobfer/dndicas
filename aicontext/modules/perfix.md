@@ -27,7 +27,9 @@ desconhecidas. Edição depende da visualização correspondente. Ramos: `admin.
 DND-26: só o botão e a rota de adicionar; os Opex já existentes seguem com `maddox.play` + ser o dono; concedida uma única vez ao
 perfil `user` e ao perfil padrão pela migração `grant-maddox-opex`, com marca em `migration_marks`), `memories.view`/`memories.edit` (grupo "Memórias": ver a
 rede em `/memorias`; importar e gravar memórias, inclusive pelo Agente Opex), `feedback.moderate`,
-`feedback.agent`, `audit.view` e `mentions.review`. As chaves de memórias foram concedidas uma vez aos perfis com
+`feedback.agent`, `audit.view` e `mentions.review`. Apps externos (DND-82) usam as chaves da própria integração:
+`integrations.apps_externos.view` lista e `integrations.apps_externos.edit` cadastra, edita, ativa/desativa, revela e
+regenera a credencial (ver `external-apps.md`); nenhuma ferramenta do Agente Opex opera esses apps. As chaves de memórias foram concedidas uma vez aos perfis com
 `admin.access` pela migração `grant-memories` (marca em `migration_marks`).
 
 ### Ao criar ou alterar recurso, tela, módulo ou API

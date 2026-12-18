@@ -81,6 +81,7 @@ export type IntegrationConfigMap = {
         agentTokenNpcOpex?: string
     }
     termos: Record<string, never>
+    apps_externos: Record<string, never>
 }
 
 export type { SecretSource } from "@nandobfer/integracoes"

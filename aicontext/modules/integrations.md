@@ -81,6 +81,7 @@ dndicas (`legacyEnv()` em `src/lib/integrations/legacy-env.ts`, que deriva o for
 | `translation` | Tradução | app | Tradutor padrão dos scripts de seed, LibreTranslate e Google Cloud Translation |
 | `engramind` | Engramind | definição da lib, servidor e editor do app | Mesmas chaves (inclusive os 7 `agentToken*`); configuração automática, pendências, webhook, Migração e Visualização seguem em `src/features/engramind` e `/api/engramind/*` (ver `engramind.md`) |
 | `termos` | Termos e privacidade | lib `/termos` | Versões publicadas, aceite e o Redator de termos (IA). Ver `legal.md` |
+| `apps_externos` | Apps externos | app (DND-82) | Sem campos; editor próprio com os apps autorizados a usar o login com o Dungeons & Dicas (coleção `external_apps`, credencial em hash + cifrada, revelar exige `edit`). Ver `external-apps.md` |
 
 **Fora do escopo da DND-79 (pendência documentada):** Tema (o dndicas é escuro fixo, Glass), Exa (sem uso), Landing,
 Planos, Guias, Pagamentos, GitHub e Gotenberg (o app não tem esses recursos).
@@ -120,6 +121,7 @@ executa o mesmo motor (Bearer do `cronSecret` ou do `CRON_SECRET` legado).
 | `integration_logs` | Logs de debug — TTL de **48 h** |
 | `integration_cron_jobs` | Estado das rotinas |
 | `api_tokens`, `auth_password_resets`, `auth_invites`, `legal_versions`, `legal_ai_sessions` | Módulos da biblioteca (DND-79) |
+| `external_apps`, `external_app_handoff_uses` | Apps externos e tokens de handoff já trocados (TTL), DND-82 |
 
 ## Tempo real
 
