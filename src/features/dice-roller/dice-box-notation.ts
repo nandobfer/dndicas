@@ -63,6 +63,29 @@ function buildNotationFromVisualDice(dice: VisualDie[], boost = "") {
     return `${notation}@${values.join(",")}${boost}`
 }
 
+// Os três parsers juntam tipos repetidos, mesmo separados por outros termos. Agrupe
+// também os valores e use o mesh percentil (00, 10…90) na primeira metade do par.
+export function physicalDice(dice: VisualDie[]) {
+    const groups = new Map<DiceType, number[]>()
+    let tens = true
+    for (const die of dice) {
+        const percentile = die.sourceDice === "d100"
+        const type = percentile && tens ? "d100" : die.dice
+        const values = groups.get(type) ?? []
+        values.push(Number(die.value) * (type === "d100" ? 10 : 1))
+        groups.set(type, values)
+        if (percentile) tens = !tens
+    }
+    return [...groups].flatMap(([type, values]) => values.map(value => ({ type, value })))
+}
+
+export function physicalNotation(dice: VisualDie[], rolling: boolean) {
+    const faces = physicalDice(dice)
+    if (!faces.length || faces.some(({ value }) => !Number.isInteger(value) || value < 1)) return null
+    const terms = faces.map(({type}) => `1${type}`).join("+")
+    return `${terms}@${faces.map(face => face.value).join(",")}${rolling ? DICE_BOX_ROLL_BOOST : ""}`
+}
+
 export function expandVisualTerms(terms: DiceTerm[], mode: DiceRollMode): VisualDie[] {
     if (mode !== "normal" && isSingleD20(terms)) {
         return [

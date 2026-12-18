@@ -129,6 +129,15 @@ describe("pool de motores (DND-61)", () => {
         expect(boxes[DICE_BOX_MAX_IDLE]!.container.isConnected).toBe(false)
     })
 
+    it("descarta o contexto perdido mesmo se a perda ocorrer depois da devolução", async () => {
+        const shared = await getSharedDiceBox()
+        releaseSharedDiceBox(shared)
+        shared.container.dispatchEvent(new Event("webglcontextlost"))
+        expect(shared.container.isConnected).toBe(false)
+        expect(acquireWarmDiceBox()).toBeNull()
+        expect(dispose).toHaveBeenCalledOnce()
+    })
+
     it("liberar o mesmo motor duas vezes não o duplica no pool", async () => {
         const shared = await getSharedDiceBox()
         releaseSharedDiceBox(shared)

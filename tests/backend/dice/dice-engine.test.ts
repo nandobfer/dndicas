@@ -3,6 +3,13 @@ import { rollDice } from "@/features/dice-roller/server/dice-engine"
 
 describe("dice engine", () => {
     const d20 = { terms: [{ dice: "d20" as const, quantity: 1 }], source: "manual" as const, modifier: -2 }
+    it("uses a single random draw for a normal d20 and keeps named parts", () => {
+        const modifierParts = [{ label: "Exaustão", value: -2 }]
+        let calls = 0
+        const roll = rollDice({ ...d20, mode: "normal", modifierParts }, { randomInt() { calls++; return 11 } })
+        expect(calls).toBe(1)
+        expect(roll).toMatchObject({ diceTotal: 11, total: 9, modifierParts, selectedD20: { kept: 11, reason: "normal" } })
+    })
     it.each(["advantage", "disadvantage"] as const)("checks all 400 ordered pairs for %s", mode => {
         const counts = Array<number>(21).fill(0)
         let ties = 0

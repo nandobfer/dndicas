@@ -3,9 +3,21 @@ import {
     buildDiceBoxNotation,
     expandStandbyVisualTerms,
     expandVisualResult,
+    physicalNotation,
 } from "@/features/dice-roller/dice-box-notation"
 
 describe("dice box notation", () => {
+    it.each([[1, 100, 1], [9, 100, 9], [10, 10, 10], [42, 40, 2], [90, 90, 10], [99, 90, 9], [100, 100, 10]])("prints tens and units for %i", (value, tens, units) => {
+        const dice = expandVisualResult({ rollId: "p", createdAt: "", mode: "normal", modifier: 0, total: value, diceTotal: value,
+            terms: [{ dice: "d100", quantity: 1, results: [value] }] })
+        expect(physicalNotation(dice, true)).toBe(`1d100+1d10@${tens},${units}!!`)
+    })
+
+    it("keeps values paired with their shapes when the parser merges non-adjacent terms", () => {
+        const dice = expandVisualResult({ rollId: "p", createdAt: "", mode: "normal", modifier: 0, total: 61, diceTotal: 61,
+            terms: [{dice: "d10", quantity: 1, results: [7]}, { dice: "d100", quantity: 2, results: [42, 12] }] })
+        expect(physicalNotation(dice, true)).toBe("1d10+1d10+1d10+1d100+1d100@7,2,2,40,10!!")
+    })
     it("builds predetermined notation from backend results", () => {
         expect(buildDiceBoxNotation({
             rollId: "roll-1",

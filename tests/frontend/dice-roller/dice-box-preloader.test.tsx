@@ -2,11 +2,13 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { render } from "@testing-library/react"
+import { usePathname } from "next/navigation"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DiceBoxPreloader } from "@/features/dice-roller/components/dice-box-preloader"
 import { DICE_BOX_PRELOAD_DELAY_MS, DICE_BOX_WARM_TARGET, getDiceBoxPoolStats, resetDiceBoxPoolForTests } from "@/features/dice-roller/dice-box-loader"
 
 const constructed = vi.fn()
+vi.mock("next/navigation", () => ({ usePathname: vi.fn(() => "/") }))
 
 function installFakeLoader() {
     globalThis.__DNDICAS_DICE_BOX_LOADER__ = async () =>
@@ -45,6 +47,13 @@ describe("DiceBoxPreloader (DND-61)", () => {
         const layout = readFileSync(path.join(process.cwd(), "src/app/layout.tsx"), "utf8")
         expect(layout).toContain('import { DiceBoxPreloader } from "@/features/dice-roller/components/dice-box-preloader"')
         expect(layout).toMatch(/<body[\s\S]*<DiceBoxPreloader \/>[\s\S]*<\/body>/)
+    })
+
+    it("não aquece o motor do site ao abrir o laboratório diretamente", () => {
+        vi.mocked(usePathname).mockReturnValueOnce("/dados/laboratorio")
+        render(<DiceBoxPreloader />)
+        vi.advanceTimersByTime(DICE_BOX_PRELOAD_DELAY_MS * 2)
+        expect(requestIdleCallback).not.toHaveBeenCalled()
     })
 
     it("agenda o aquecimento uma vez só, depois do atraso do boot, mesmo montado várias vezes", () => {
