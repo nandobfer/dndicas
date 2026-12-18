@@ -2,6 +2,8 @@
 
 ## Preparação no lobby
 
+Durante uma pausa, ajustes já iniciados aguardam na fila da ficha. Na retomada, a revisão do card e o `If-Match` protegem contra sobrescrita; em conflito, fechar exige confirmar o descarte. A perda do vínculo cancela a fila. Nas rolagens sobrepostas, só a animação da última tentativa (`roll.rollId`) pode confirmar a prévia correspondente (`rollId`).
+
 Use sempre `String(campaign._id)` da campanha resolvida nos agregados, na revogação e nos eventos. Falhas transitórias de atualização pausam a gravação sem desmontar editores; 401/403/404 descartam os dados. A ficha aguarda também os controles numéricos com emissão pendente antes de fechar.
 
 O seletor de PV envia `method: "roll", preview: true` no POST de NPCs. Só a rolagem fica em `campaign_hp_previews` (TTL de 30 minutos). Ao fim da animação, a confirmação usa a mesma operação e `rollId`; fechar ou escolher outro método não aplica essa rolagem. Alterações de PV máximos são locais até **Salvar máximo**.

@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { GlassModal, GlassModalContent, GlassModalTitle, GlassModalDescription } from "@/components/ui/glass-modal"
 import { CharacterSheetClientProvider } from "@/features/character-sheets/api/character-sheet-client-config"
 import { useSheet } from "@/features/character-sheets/api/character-sheets-queries"
@@ -26,7 +27,8 @@ export function CampaignSheetEditor({
     paused?: boolean
 }) {
     const client = useQueryClient(),
-        [error, report] = useState("")
+        [error, report] = useState(""),
+        [discard, setDiscard] = useState(false)
     const [editor] = useState(() =>
         campaignSheetClient(
             campaign,
@@ -36,7 +38,7 @@ export function CampaignSheetEditor({
             () => void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "characters"] }),
         ),
     )
-    useLayoutEffect(() => editor.pause(paused), [editor, paused])
+    useLayoutEffect(() => editor.pause(paused || discard, card.revision), [editor, paused, discard, card.revision])
     useEffect(() => {
         editor.start()
         return () => {
@@ -52,7 +54,10 @@ export function CampaignSheetEditor({
         <GlassModal
             open
             onOpenChange={() => {
-                if (!editor.busy()) close()
+                if (discard) return
+                if (editor.busy() && !paused) return
+                if (error || editor.busy()) setDiscard(true)
+                else close()
             }}
         >
             <GlassModalContent size="full" className="max-w-[96vw] space-y-4">
@@ -71,6 +76,18 @@ export function CampaignSheetEditor({
                         <Editor id={card._id} editable={editable} />
                     </CharacterSheetClientProvider>
                 </div>
+                <ConfirmDialog
+                    open={discard}
+                    onOpenChange={setDiscard}
+                    title="Descartar alterações não salvas?"
+                    description="Se fechar agora, as alterações que não foram salvas serão perdidas."
+                    confirmLabel="Descartar e fechar"
+                    variant="destructive"
+                    onConfirm={() => {
+                        editor.stop()
+                        close()
+                    }}
+                />
             </GlassModalContent>
         </GlassModal>
     )

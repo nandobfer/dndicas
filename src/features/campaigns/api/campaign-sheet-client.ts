@@ -5,6 +5,8 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
     const scope = ["campaigns", campaign.me.userId, campaign.id, "editor", id],
         apiBase = `/api/campaigns/${campaign.id}/characters`
     const controls = new Set<string>()
+    // Só a primeira escrita da fila espera aqui. As demais aguardam a mesma cadeia.
+    let resume: (() => void) | undefined
     let tail = Promise.resolve(),
         paused = false,
         stopped = false,
@@ -14,15 +16,20 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
     const transport: typeof fetch = async (input, init = {}) => {
         const write = !!init.method && init.method !== "GET"
         async function request() {
+            while (write && paused && !stopped && !conflict) {
+                await new Promise<void>((resolve) => { resume = resolve })
+            }
             if (stopped || conflict) throw new Error("Edição interrompida.")
-            if (paused && write) throw new Error("Alteração não enviada. Reaplique após a reconexão.")
             const headers = new Headers(init.headers)
             if (write) headers.set("If-Match", String(revision))
             const response = await fetch(input, { ...init, headers })
             const payload = await response.json()
             if (stopped || conflict) throw new Error("Edição interrompida.")
             if (!response.ok) {
-                if (response.status === 409) conflict = true
+                if (response.status === 409) {
+                    conflict = true
+                    report(payload.error || "Conflito de edição. Guarde seu rascunho e reabra a ficha.")
+                }
                 throw new Error(payload.error || "Falha ao carregar ficha.")
             }
             const version = Number(response.headers.get("X-Revision"))
@@ -31,7 +38,7 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
                 refresh()
             } else if (input === `${apiBase}/${id}`) {
                 if (version < revision) throw new Error("Resposta desatualizada.")
-                if (dirty && version > revision) {
+                if ((dirty || pending || controls.size) && version > revision) {
                     conflict = true
                     report("Outra pessoa alterou a ficha. Guarde seu rascunho e reabra para continuar.")
                     throw new Error("Conflito de edição.")
@@ -50,7 +57,7 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
             .then(
                 () => undefined,
                 (err) => {
-                    if (!stopped) report(err.message)
+                    if (!stopped && !conflict) report(err.message)
                 },
             )
             .finally(() => {
@@ -81,12 +88,22 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
         scope,
         stop: () => {
             stopped = true
+            resume?.()
+            resume = undefined
         },
         start: () => {
             stopped = false
         },
-        pause: (value: boolean) => {
+        pause: (value: boolean, latestRevision = revision) => {
+            if (paused && !value && (pending || controls.size) && latestRevision > revision) {
+                conflict = true
+                report("Outra pessoa alterou a ficha. Guarde seu rascunho e reabra para continuar.")
+            }
             paused = value
+            if (!paused) {
+                resume?.()
+                resume = undefined
+            }
         },
         busy: () => pending > 0 || controls.size > 0,
     }

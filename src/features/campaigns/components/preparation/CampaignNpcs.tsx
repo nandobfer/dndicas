@@ -99,7 +99,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
         [control, delegate] = useState<Npc>(),
         [remove, unlink] = useState<Npc>()
     const portrait = useRef<{ file: File; url: string } | null>(null)
-    const roll = useRef<{ operation: string; id: string } | null>(null)
+    const roll = useRef<{ operation: string; animationId?: string; previewId?: string } | null>(null)
     const confirming = useRef(false)
     function clear() {
         if (portrait.current) URL.revokeObjectURL(portrait.current.url)
@@ -131,7 +131,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
         } else if (!image && n.source.image) await save({ suffix: `/${n.id}/portrait`, method: "DELETE", revision: n.revision })
         clear()
     }
-    async function link(method: string, value?: number, preview = false) {
+    async function link(method: string, value?: number, preview = false, rollId?: string) {
         if (!draft) throw new Error("Escolha uma criatura.")
         const { monster, operation, sourceKind } = draft
         const result = await save({
@@ -140,7 +140,7 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                 sourceKind,
                 method,
                 preview: preview || undefined,
-                rollId: method === "roll" && !preview ? roll.current?.id : undefined,
+                rollId,
                 value,
                 ...(sourceKind === "custom" ? { statBlock: { ...monster, image: "" } } : { sourceId: monster._id }),
             },
@@ -277,19 +277,20 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                         }
                     }}
                     rollRequest={async () => {
-                        const request = { operation: draft.operation, id: "" }
+                        const request = { operation: draft.operation }
                         roll.current = request
                         const n = await link("roll", undefined, true)
-                        if (!n.roll || !n.rollId || roll.current !== request) throw new Error("Rolagem indisponível.")
-                        request.id = n.rollId
+                        if (!n.roll?.rollId || !n.rollId || roll.current !== request) throw new Error("Rolagem indisponível.")
+                        roll.current = { ...request, animationId: n.roll.rollId, previewId: n.rollId }
                         return n.roll
                     }}
-                    onConfirm={async (_, __, value, method = "manual") => {
+                    onConfirm={async (_, __, value, method = "manual", animationId) => {
                         if (blocked || confirming.current) return
-                        if (method === "roll" && (!roll.current?.id || roll.current.operation !== draft.operation)) return
+                        const selected = method === "roll" ? roll.current : null
+                        if (method === "roll" && (!selected?.previewId || selected.operation !== draft.operation || selected.animationId !== animationId)) return
                         confirming.current = true
                         try {
-                            await link(method, value)
+                            await link(method, value, false, selected?.previewId)
                             prepare(undefined)
                         } catch {
                             /* A mutação informa a falha. */

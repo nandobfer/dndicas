@@ -1,5 +1,3 @@
-"use client"
-
 import * as React from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { BookOpen, ChevronRight, Loader2, Plus, Shield, Skull, Swords, Trash2, UserRound } from "lucide-react"
@@ -389,7 +387,7 @@ export function InitialHpModal({
     isOpen: boolean
     isPending: boolean
     onClose: () => void
-    onConfirm: (sourceKind: PickerMode, monster: Monster, hp: number, method?: "average" | "roll" | "manual") => Promise<void>
+    onConfirm: (sourceKind: PickerMode, monster: Monster, hp: number, method?: "average" | "roll" | "manual", animationId?: string) => Promise<void>
 }) {
     const [manualHp, setManualHp] = React.useState<number | "">("")
 
@@ -478,8 +476,8 @@ export function InitialHpModal({
                                         : undefined
                                 }
                                 sourceRef={{ fieldId: "owlbear-npc-hp" }}
-                                onRollResolved={(total) => {
-                                    void onConfirm(sourceKind, monster, Math.max(0, total), "roll")
+                                onRollResolved={(total, result) => {
+                                    void onConfirm(sourceKind, monster, Math.max(0, total), "roll", result?.rollId)
                                 }}
                             />
                         </div>

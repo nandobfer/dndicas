@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { CampaignPreparation } from "@/features/campaigns/components/preparation/CampaignPreparation"
 import type { Campaign } from "@/features/campaigns/types"
 import { SheetInput } from "@/features/character-sheets/components/sheet-input"
-import { useSheetConfig } from "@/features/character-sheets/api/character-sheet-client-config"
+import { usePatchSheet } from "@/features/character-sheets/api/character-sheets-queries"
 
 const get = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get } }))
@@ -31,7 +31,7 @@ vi.mock("@/features/backgrounds/components/background-preview", () => ({ Backgro
 vi.mock("@/features/classes/components/class-preview", () => ({ ClassPreview: () => null }))
 vi.mock("@/features/character-sheets/components/sheet-form", () => ({
     SheetForm: function Form({ sheet }: { sheet: typeof card }) {
-        const config = useSheetConfig()
+        const patch = usePatchSheet(sheet._id)
         return (
             <div>
                 Ficha aberta: {sheet.name}
@@ -39,10 +39,9 @@ vi.mock("@/features/character-sheets/components/sheet-form", () => ({
                     type="number"
                     showControls
                     value={7}
-                    onChangeValue={(v) =>
-                        void config.transport!(`${config.apiBase}/${sheet._id}`, { method: "PATCH", body: JSON.stringify({ hpCurrent: Number(v) }) })
-                    }
+                    onChangeValue={(v) => patch.mutate({ hpCurrent: Number(v) })}
                 />
+                {patch.isPending && <span>Ajuste pendente</span>}
             </div>
         )
     },
@@ -122,6 +121,45 @@ it("protege o ajuste local de PV ao pressionar Escape antes do debounce", async 
     )
     fireEvent.keyDown(document, { key: "Escape" })
     await waitFor(() => expect(screen.queryByRole("spinbutton")).toBeNull())
+})
+
+it.each(["retomar", "conflito", "revogar", "descartar"])("recebe 503 entre o clique e a emissão do ajuste: %s", async (action) => {
+    const refresh = mount()
+    await screen.findByText("Lira")
+    fireEvent.click(screen.getByRole("heading", { name: "Lira" }))
+    const input = await screen.findByRole("spinbutton")
+    fireEvent.click(input.nextElementSibling!)
+    get.mockRejectedValueOnce({ isAxiosError: true, response: { status: 503 } })
+    await refresh("characters")
+    await screen.findByText(/Salvamento pausado/)
+    await screen.findByText("Ajuste pendente")
+    const patches = () => request.mock.calls.filter(([, init]) => init?.method === "PATCH")
+    expect(patches()).toHaveLength(0)
+    if (action === "descartar") {
+        fireEvent.keyDown(document, { key: "Escape" })
+        await screen.findByText("Descartar e fechar")
+    }
+    if (action === "conflito") get.mockResolvedValueOnce(ok([{ ...card, revision: 2 }]))
+    if (action === "revogar") get.mockResolvedValueOnce(ok([]))
+    await refresh("characters")
+    if (action === "retomar") {
+        await waitFor(() => expect(patches()).toHaveLength(1))
+        const [, init] = patches()[0]
+        expect(new Headers(init?.headers).get("If-Match")).toBe("1")
+        expect(JSON.parse(String(init?.body))).toEqual({ hpCurrent: 8 })
+        await waitFor(() => expect(screen.queryByText("Ajuste pendente")).toBeNull())
+        fireEvent.keyDown(document, { key: "Escape" })
+    } else if (action === "descartar") {
+        await waitFor(() => expect(screen.queryByText(/Salvamento pausado/)).toBeNull())
+        fireEvent.click(screen.getByText("Descartar e fechar"))
+    } else if (action === "conflito") {
+        await screen.findByText(/Outra pessoa alterou/)
+        await waitFor(() => expect(screen.queryByText("Ajuste pendente")).toBeNull())
+        fireEvent.keyDown(document, { key: "Escape" })
+        fireEvent.click(await screen.findByText("Descartar e fechar"))
+    }
+    await waitFor(() => expect(screen.queryByRole("spinbutton")).toBeNull())
+    expect(patches()).toHaveLength(action === "retomar" ? 1 : 0)
 })
 
 it("mantém a ficha aberta numa queda de rede e a fecha após desvinculação confirmada", async () => {

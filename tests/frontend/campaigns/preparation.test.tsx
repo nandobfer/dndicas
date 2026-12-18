@@ -22,12 +22,13 @@ vi.mock("@/features/monsters/components/npc-form-modal", () => ({
     ),
 }))
 let finish: () => void
+type AnimatedRoll = { total: number; rollId: string }
 vi.mock("@/features/dice-roller/components/hp-dice-panel", () => ({
-    HpDicePanel: ({ rollRequest, onRollResolved }: { rollRequest: () => Promise<{ total: number }>; onRollResolved: (total: number) => void }) => (
+    HpDicePanel: ({ rollRequest, onRollResolved }: { rollRequest: () => Promise<AnimatedRoll>; onRollResolved: (total: number, result: AnimatedRoll) => void }) => (
         <button
             onClick={async () => {
                 const result = await rollRequest()
-                finish = () => onRollResolved(result.total)
+                finish = () => onRollResolved(result.total, result)
             }}
         >
             Rolar PV
@@ -138,7 +139,7 @@ it("mostra duplicatas, edita apenas a segunda vida e fecha o editor ao perder a 
     expect(screen.queryByText("Bloco da criatura")).toBeNull()
 })
 it.each(["manual", "cancelar", "rolagem"])("só vincula ao concluir a escolha de PV: %s", async (choice) => {
-    mock.save.mockResolvedValueOnce({ roll: { total: 9 }, rollId: "oficial" }).mockResolvedValue(npc)
+    mock.save.mockResolvedValueOnce({ roll: { total: 9, rollId: "animacao" }, rollId: "oficial" }).mockResolvedValue(npc)
     renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
     fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByText("Criar NPC"))
@@ -157,6 +158,29 @@ it.each(["manual", "cancelar", "rolagem"])("só vincula ao concluir a escolha de
     expect(mock.save).toHaveBeenCalledTimes(choice === "cancelar" ? 1 : 2)
     if (choice === "manual") expect(mock.save.mock.calls[1][0].body).toMatchObject({ method: "manual", value: 17 })
     if (choice === "rolagem") expect(mock.save.mock.calls[1][0].body).toMatchObject({ method: "roll", rollId: "oficial" })
+})
+it.each([true, false])("só confirma a segunda rolagem sobreposta (primeira termina antes: %s)", async (firstEndsFirst) => {
+    mock.save
+        .mockResolvedValueOnce({ roll: { total: firstEndsFirst ? 4 : 11, rollId: "a" }, rollId: "previa-a" })
+        .mockResolvedValueOnce({ roll: { total: 11, rollId: "b" }, rollId: "previa-b" })
+        .mockResolvedValue(npc)
+    renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
+    fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByText("Criar NPC"))
+    fireEvent.click(await screen.findByText("Editor de criatura"))
+    const button = await screen.findByText("Rolar PV")
+    await act(async () => { fireEvent.click(button) })
+    const first = finish
+    await act(async () => { fireEvent.click(button) })
+    const second = finish
+    if (firstEndsFirst) {
+        await act(async () => first())
+        expect(mock.save).toHaveBeenCalledTimes(2)
+    }
+    await act(async () => second())
+    if (!firstEndsFirst) await act(async () => first())
+    expect(mock.save).toHaveBeenCalledTimes(3)
+    expect(mock.save.mock.calls[2][0].body).toMatchObject({ method: "roll", rollId: "previa-b", value: 11 })
 })
 it("acumula dois cliques antes de salvar os PV máximos e confirma remoção da campanha", async () => {
     mock.rows = [{ ...npc, hpMax: 7 }]
