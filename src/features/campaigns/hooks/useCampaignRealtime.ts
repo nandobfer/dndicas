@@ -37,11 +37,33 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         }
         const lost = ({ campaignId }: { campaignId: string }) => revoke(campaignId)
         const events = [CAMPAIGN_EVENTS.changed, CAMPAIGN_EVENTS.members, CAMPAIGN_EVENTS.color, "pusher:subscription_succeeded"]
+        const invalidate =
+            (section: string) =>
+            ({ campaignId }: { campaignId: string }) => {
+                const queryKey = ["campaigns", userId, campaignId, section]
+                void client.invalidateQueries({ queryKey })
+            }
+        const characters = invalidate("characters"),
+            editor = invalidate("editor"),
+            npcs = invalidate("npcs")
+        const control = ({ campaignId }: { campaignId: string }) => {
+            const campaign = client.getQueryData<Campaign>(["campaigns", userId, campaignId])
+            if (campaign?.me.role === "owner") npcs({ campaignId })
+            else void client.resetQueries({ queryKey: ["campaigns", userId, campaignId, "npcs"] })
+        }
+        channel.bind(CAMPAIGN_EVENTS.characters, characters)
+        channel.bind(CAMPAIGN_EVENTS.characters, editor)
+        channel.bind(CAMPAIGN_EVENTS.npcs, npcs)
+        channel.bind(CAMPAIGN_EVENTS.control, control)
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         return () => {
             events.forEach((event) => channel.unbind(event, refresh))
             channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
+            channel.unbind(CAMPAIGN_EVENTS.characters, characters)
+            channel.unbind(CAMPAIGN_EVENTS.characters, editor)
+            channel.unbind(CAMPAIGN_EVENTS.npcs, npcs)
+            channel.unbind(CAMPAIGN_EVENTS.control, control)
             releaseChannel(name)
         }
     }, [userId, client, revoke])

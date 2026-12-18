@@ -70,7 +70,7 @@ export const plainSlots = (slots: LevelUpSheetDoc["spellSlots"]): Record<string,
 
 export const isObjectId = (value: string | null | undefined): value is string => Boolean(value && /^[a-f0-9]{24}$/i.test(value))
 
-export async function loadLevelUpContext(sheetId: string): Promise<LevelUpContext> {
+export async function loadLevelUpContext(sheetId: string, local?: Pick<LevelUpContext,'sheet'|'spells'>): Promise<LevelUpContext> {
     if (!isObjectId(sheetId)) throw new LevelUpError("Ficha não encontrada.", 404)
     const [{ default: dbConnect }, { CharacterSheet }, { CharacterSpell }, { CharacterClass }, { RaceModel }] = await Promise.all([
         import("@/core/database/db"),
@@ -79,15 +79,15 @@ export async function loadLevelUpContext(sheetId: string): Promise<LevelUpContex
         import("@/features/classes/models/character-class"),
         import("@/features/races/models/race"),
     ])
-    await dbConnect()
-    const sheet = await CharacterSheet.findById(sheetId).lean<LevelUpSheetDoc>()
+    if(!local)await dbConnect()
+    const sheet = local?.sheet ?? await CharacterSheet.findById(sheetId).lean<LevelUpSheetDoc>()
     if (!sheet) throw new LevelUpError("Ficha não encontrada.", 404)
     if (!sheet.classRef) throw new LevelUpError("A ficha precisa de uma classe do catálogo para subir de nível.")
     const cls = await CharacterClass.findById(sheet.classRef).lean<CatalogClass>()
     if (!cls) throw new LevelUpError("A classe da ficha não está no catálogo.")
     const race = sheet.raceRef ? await RaceModel.findById(sheet.raceRef).lean<CatalogRace>() : null
     const currentSubclass = sheet.subclassRef ? (cls.subclasses ?? []).find((sub) => String(sub._id ?? "") === String(sheet.subclassRef)) ?? null : null
-    const spells = await CharacterSpell.find({ sheetId: sheet._id }).select("_id catalogSpellId name circle").lean<SheetSpellDoc[]>()
+    const spells = local?.spells ?? await CharacterSpell.find({ sheetId: sheet._id }).select("_id catalogSpellId name circle").lean<SheetSpellDoc[]>()
     return { sheet, cls, currentSubclass, race, spells, experience: experienceValue(sheet.experience) }
 }
 

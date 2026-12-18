@@ -4,6 +4,10 @@ import * as React from "react"
 
 export interface CharacterSheetClientConfig {
     apiBase: string
+    scope?: readonly string[]
+    draft?: (dirty: boolean) => void
+    transport?: typeof fetch
+    portrait?: (file: File | null) => Promise<string>
     getHeaders?: () => Record<string, string>
 }
 
@@ -11,28 +15,10 @@ const DEFAULT_CONFIG: CharacterSheetClientConfig = {
     apiBase: "/api/character-sheets",
 }
 
-let currentConfig: CharacterSheetClientConfig = DEFAULT_CONFIG
-
-export function getCharacterSheetClientConfig() {
-    return currentConfig
-}
-
-export function CharacterSheetClientProvider({
-    config,
-    children,
-}: {
-    config: CharacterSheetClientConfig
-    children: React.ReactNode
-}) {
-    currentConfig = config
-
-    React.useEffect(() => {
-        currentConfig = config
-
-        return () => {
-            currentConfig = DEFAULT_CONFIG
-        }
-    }, [config])
-
-    return <>{children}</>
+const Context = React.createContext(DEFAULT_CONFIG)
+export const useSheetConfig = () => React.useContext(Context)
+export function CharacterSheetClientProvider({ config, children }: { config: CharacterSheetClientConfig; children: React.ReactNode }) {
+    const instance = React.useId()
+    const value = React.useMemo(() => (config.scope ? config : { ...config, scope: [config.apiBase, instance] }), [config, instance])
+    return <Context.Provider value={value}>{children}</Context.Provider>
 }

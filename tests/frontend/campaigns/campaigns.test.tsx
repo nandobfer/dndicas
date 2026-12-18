@@ -184,6 +184,26 @@ it("deduplica presença, recupera estado, troca canal e sai ao perder acesso", a
     expect(channels.has(campaignsPresenceChannel("c1", 2, player.userId))).toBe(false)
 })
 
+it("retira o NPC delegado pelo canal privado sem remover o participante do lobby", async () => {
+    available = true
+    let delegated = true
+    const npc = { id: "pet", instanceNumber: 1, revision: 2, source: { name: "Lobo" }, sourceKind: "monster", hpCurrent: 4, hpMax: 6, hpTemp: 0, access: { read: true, edit: false, move: true } }
+    api.get.mockImplementation(async (path: string) => {
+        if (path.endsWith("/npcs")) return ok(delegated ? [npc] : [])
+        if (path.endsWith("/characters")) return ok([])
+        return ok({ ...campaign, me: { ...player, userId: "u1" } })
+    })
+    renderWithQueryClient(<CampaignPage campaignId="c1" />)
+    fireEvent.click(await screen.findByText("NPCs"))
+    expect(await screen.findByText("Lobo")).toBeInTheDocument()
+    expect(screen.queryByText("Editar NPC")).toBeNull()
+    delegated = false
+    act(() => { channels.get(campaignsUserChannel("u1"))!.emit(CAMPAIGN_EVENTS.control, { campaignId: "c1" }) })
+    await waitFor(() => expect(screen.queryByText("Lobo")).toBeNull())
+    expect(screen.getByText("Ilha")).toBeInTheDocument()
+    expect(router.replace).not.toHaveBeenCalled()
+})
+
 it("revalida a permissão na reconexão e oculta o lobby mesmo sem aviso de remoção", async () => {
     available = true
     api.get.mockResolvedValue(ok({ ...campaign, me: player }))

@@ -11,7 +11,7 @@ import {
     GlassDropdownMenuItem,
     GlassDropdownMenuTrigger,
 } from "@/components/ui/glass-dropdown-menu"
-import { AssistedSheetCreationModal } from "./assisted-sheet-creation-modal"
+import { AssistedSheetCreationModal } from "@/features/character-sheets/components/assisted-sheet-creation-modal"
 
 interface RandomUserResponse {
     results: { name: { first: string; last: string } }[]

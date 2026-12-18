@@ -1,4 +1,15 @@
-# Campanhas com mestre humano (DND-84)
+# Campanhas com mestre humano (DND-84, DND-85)
+
+## Preparação no lobby
+
+`CampaignPreparation` reúne Personagens e NPCs. O mestre vê e edita todas as fichas da campanha. Cada jogador vê seus próprios personagens e NPCs com leitura concedida. A permissão global continua sendo `campaigns.play`; nem `*` substitui o vínculo ativo. A campanha arquivada fica somente para leitura.
+
+- `campaign_characters`: agregado com ficha e itens, magias, traços, talentos e ataques embutidos. A criação assistida não escreve em Minhas Fichas. Importar exige propriedade da origem; a primeira vinculação copia a ficha e as cinco coleções na transação, com novos IDs. Desvincular inativa a cópia; selecionar a mesma origem reabre a evolução da campanha. O índice parcial inclui campanha, membro e origem. O acesso geral por slug ou ID não consulta esse agregado.
+- `campaign_npcs`: uma instância por operação, com bloco copiado do catálogo ativo, NPC pessoal ativo ou formulário local. `npcAccess` distingue leitura, edição (requer leitura) e movimento independente. Só o mestre pode delegar a um jogador `joined` da mesma campanha. `removeMember` apaga controles na mesma transação; reentrada não os recupera. `masterNotes` é separado e sai apenas no DTO do mestre.
+- Rotas `GET/POST /api/campaigns/[id]/{characters,npcs}` e `GET/PATCH/DELETE .../[recurso]`. Nos personagens, subrotas de coleções e `level-up`; nos NPCs, `PATCH hp` (delta e valores de máximo/temporários) e `PUT control`. `GET/POST/DELETE portrait` nos dois tipos. Retratos locais são copiados para `campaigns/`; o GET exige acesso à instância. Upload é validado antes da escrita e arquivos descartados são limpos. Nunca excluir o arquivo de origem.
+- Enviar UUID `operation` na criação e `If-Match` com a revisão na edição, exceto ajustes atômicos de PV. O servidor retorna `X-Revision`; conflito gera 409. A transação escreve também na campanha para serializar com remoção e arquivamento. Auditoria e publicação só depois do commit. O cliente serializa o autosave e preserva o rascunho em conflito.
+- Eventos `campaigns.characters.changed`, `campaigns.npcs.changed` e `campaigns.control.changed` enviam só `{campaignId}` aos canais individuais, incluindo o antigo controlador na troca. O cliente invalida os dados e limpa a consulta de NPCs do jogador na troca de controle. Reconexão e polling recompõem o estado. Nada de snapshots das fichas no Pusher.
+- Testes: `tests/{backend,frontend}/campaigns/preparation.test.{ts,tsx}`. O backend usa replica set isolado. As capacidades de movimento serão consumidas pela T05; não há canvas ou iniciativa nesta etapa.
 
 `/campanhas` lista os vínculos ativos por atualização, com filtros Ativas e Arquivadas. Criar abre `/campanhas/[id]` diretamente. `/campanhas/convite/[token]` preserva o destino no login. Estas páginas não resolvem links antigos do Maddox. O Maddox usa exclusivamente `/campanhas-maddox` para navegação.
 

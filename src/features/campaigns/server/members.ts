@@ -4,6 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { MemberModel } from "../models"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { changed } from "./realtime"
+import { Npcs } from "../models/preparation"
 
 export async function setMyColor(id: string, userId: string, primaryColor: string) {
     await dbConnect()
@@ -34,15 +35,23 @@ export async function removeMember(id: string, userId: string, memberId?: string
             if (!player) throw missing()
             target = player
         }
-        if (target.role === "owner" || target.userId === campaign.ownerId) throw new DomainError(409, "O mestre não pode sair ou ser removido da campanha.")
+        if (target.role === "owner" || target.userId === campaign.ownerId)
+            throw new DomainError(409, "O mestre não pode sair ou ser removido da campanha.")
         campaign.accessVersion++
         await campaign.save({ session })
         target.status = status
         if (status === "left") target.leftAt = new Date()
         else target.removedAt = new Date()
         await target.save({ session })
-        return target.userId
+        const filter = { campaignId: id, controllerMemberId: String(target._id) }
+        const controls = await Npcs.distinct("_id", filter).session(session)
+        await Npcs.updateMany(
+            filter,
+            { $unset: { controllerMemberId: 1, permissions: 1 }, $inc: { revision: 1 }, $set: { updatedBy: userId } },
+            { session },
+        )
+        return { userId: target.userId, controls }
     })
-    await changed(id, userId, "ATUALIZAR", { member: revoked, status }, "members", revoked)
+    await changed(id, userId, "ATUALIZAR", { member: revoked.userId, status, revokedControls: revoked.controls }, "members", revoked.userId)
     return { status }
 }

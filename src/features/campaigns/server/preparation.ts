@@ -1,0 +1,169 @@
+import mongoose, { type ClientSession } from "mongoose"
+import { randomUUID } from "node:crypto"
+import { z } from "zod"
+import { DomainError, withRoute } from "@/lib/api/route"
+import { ok } from "@/lib/api/responses"
+import { requirePermissionActor } from "@/features/auth/server/actor"
+import { dbConnect, recordAudit } from "@/lib/db"
+import { logger } from "@/lib/logger"
+import { publishToChannels } from "@/lib/pusher/channels"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { getFileObject, copyFile } from "@/lib/storage/s3"
+import { isPrivateUploadKey, publicProxyContentType } from "@/lib/storage/public-proxy"
+import { CAMPAIGNS_PLAY_PERMISSION, CAMPAIGN_EVENTS } from "../constants"
+import { MemberModel } from "../models"
+import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { cleanup, uploadCampaignImage } from "./covers"
+import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
+
+type Kind = "characters" | "npcs"
+export const objectId = z.string().regex(/^[a-f\d]{24}$/)
+export const operation = z.string().uuid()
+export const forbidden = () => new DomainError(403, "Sem permissão para esta ação.")
+export const conflict = () => new DomainError(409, "A ficha mudou. Guarde seu rascunho e reabra a ficha antes de continuar.")
+export const invalid = () => new DomainError(400, "Dados inválidos. Confira os campos.")
+export interface Context {
+    preflight: boolean
+    originalKey?: string
+    id: string
+    userId: string
+    owner: boolean
+    memberId: string
+    editable: boolean
+    session: ClientSession
+    req: Request
+    body: unknown
+    resource?: string
+    action?: string
+    row?: string
+    write: boolean
+    version: number
+    portraitKey?: string
+}
+interface Effect {
+    id: string
+    revision: number
+    members: (string | null | undefined)[]
+    previous?: string | null
+    before?: Record<string, unknown>
+    after?: object
+    event?: "control"
+}
+export interface Result {
+    data: unknown
+    revision?: number
+    effect?: Effect
+    key?: string | null
+    sourceImage?: string | null
+}
+export function sourceKey(url?: string | null) {
+    if (!url?.startsWith("/api/upload?")) return
+    const key = new URL(url, "https://local.invalid").searchParams.get("key")
+    if (!key || isPrivateUploadKey(key) || !/^[-\w./]+$/.test(key)) throw invalid()
+    return key
+}
+export function checkVersion(ctx: Context, revision: number) {
+    if (ctx.version !== revision) throw conflict()
+}
+export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Result>) {
+    return withRoute<{ id: string }>(async ({ req, params }) => {
+        const { id: userId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
+        const { id } = params
+        const path = (params as { path?: string[] }).path ?? []
+        const [resource, action, row] = path
+        if (path.length > 3 || (resource && !objectId.safeParse(resource).success) || (row && !objectId.safeParse(row).success)) throw missing()
+        const write = req.method !== "GET",
+            portrait = action === "portrait"
+        const body = write && !portrait && req.method !== "DELETE" ? await req.json().catch(() => null) : null
+        let portraitKey: string | undefined, originalKey: string | undefined
+        await dbConnect()
+        async function execute(session: ClientSession, preflight = false) {
+            const { campaign, member } = await requireCampaignMember(id, userId, session)
+            const owner = campaign.ownerId === userId && member.role === "owner"
+            if (write) {
+                requireActiveCampaign(campaign.status)
+                if (!preflight) {
+                    campaign.revision++
+                    await campaign.save({ session })
+                }
+            }
+            const result = await run({
+                id,
+                userId,
+                owner,
+                memberId: String(member._id),
+                editable: campaign.status === "active",
+                session,
+                req,
+                body,
+                resource,
+                action,
+                row,
+                write,
+                version: Number(req.headers.get("If-Match")),
+                portraitKey,
+                preflight,
+                originalKey,
+            })
+            return { ...result, ownerId: campaign.ownerId }
+        }
+        async function prepare() {
+            // Primeiro autoriza a origem. O storage fica fora dos retries e a transação final revalida o acesso.
+            if (req.method === "POST" && (portrait || !resource)) {
+                const check = await mongoose.connection.transaction((session) => execute(session, true))
+                if (check.revision !== undefined) return check // Reenvio de uma criação já confirmada.
+                originalKey = sourceKey(check.sourceImage)
+                if (portrait || originalKey) {
+                    portraitKey = `campaigns/${id}/${randomUUID()}`
+                    if (originalKey) await copyFile(originalKey, portraitKey)
+                    else await uploadCampaignImage(req, portraitKey)
+                }
+            }
+            return mongoose.connection.transaction((session) => execute(session))
+        }
+        const result = await prepare().catch(async (err) => {
+            if (portraitKey) await cleanup(portraitKey)
+            if (err instanceof LevelUpError) throw new DomainError(err.status, err.message)
+            if (err instanceof z.ZodError || err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError) throw invalid()
+            throw err
+        })
+        if (portraitKey && !result.effect) await cleanup(portraitKey)
+        if (portrait && !write) {
+            if (!result.key) throw missing()
+            const file = await getFileObject(result.key)
+            return new Response(file.body, {
+                headers: {
+                    "Cache-Control": "private, no-store",
+                    "Content-Type": publicProxyContentType(file.contentType).contentType,
+                    "X-Content-Type-Options": "nosniff",
+                },
+            })
+        }
+        const { effect } = result
+        if (effect) {
+            if (effect.previous) await cleanup(effect.previous)
+            await recordAudit({
+                userId,
+                entidade: kind === "characters" ? "PersonagemCampanha" : "NpcCampanha",
+                entidadeId: effect.id,
+                acao: !resource && effect.revision === 1 ? "CRIAR" : "ATUALIZAR",
+                antes: effect.before,
+                depois: {
+                    campaignId: id,
+                    operation: `${req.method} ${action ?? (resource ? "ficha" : "criação")}`,
+                    revision: effect.revision,
+                    ...effect.after,
+                },
+            })
+            try {
+                const users = await MemberModel.distinct("userId", { campaignId: id, status: "joined", _id: { $in: effect.members.filter(Boolean) } })
+                await publishToChannels([...new Set([result.ownerId, ...users])].map(campaignsUserChannel), CAMPAIGN_EVENTS[effect.event ?? kind], {
+                    campaignId: id,
+                })
+            } catch (err) {
+                logger.warn({ err, campaignId: id }, "Falha ao notificar alterações no lobby")
+            }
+        }
+        return ok(result.data, { headers: { "Cache-Control": "private, no-store", "X-Revision": String(effect?.revision ?? result.revision ?? 0) } })
+    })
+}

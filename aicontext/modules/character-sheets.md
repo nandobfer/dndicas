@@ -1,5 +1,7 @@
 # Character Sheets
 
+**DND-85:** assistente, cards e busca ficam em `src/features/character-sheets/components`. `AssistedSheetCreationModal.save` injeta o destino da criação. O `CharacterSheetClientProvider` usa contexto React local: `sheetApi` e `sheetKeysFor` isolam transporte e cache. A campanha humana fornece transporte serializado, retrato privado e invalidação por campanha, sem canal de snapshot pessoal. `loadLevelUpContext` aceita ficha e magias locais; `applyLevelUp` com `local` usa o mesmo cálculo e devolve os ganhos, deixando persistência, auditoria e eventos para a transação da campanha. Os fluxos pessoais e Maddox usam a persistência padrão.
+
 ## Features
 
 ### Assistente de criação de ficha

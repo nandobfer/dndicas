@@ -5,9 +5,26 @@ import { featAttributeRule, validateFeatAttributes } from "@/features/maddox/cha
 import type { AttributeType as CatalogAttributeType } from "@/features/classes/types/classes.types"
 import type { AttributeType } from "../types/character-sheet.types"
 import { getProficiencyBonus } from "../utils/dnd-calculations"
-import { buildMentionHtml, buildSpellAttackAutofill, getAutoSpellAttackNotes, mapCatalogAttributeToSheetAttribute, rolledHpGain } from "../utils/sheet-rules"
+import {
+    buildMentionHtml,
+    buildSpellAttackAutofill,
+    getAutoSpellAttackNotes,
+    mapCatalogAttributeToSheetAttribute,
+    rolledHpGain,
+} from "../utils/sheet-rules"
 import { ABILITY_KEYS, LevelUpError, loadLevelUpContext } from "./level-up-context"
-import { abilityModifier, buildLevelUpOptions, findSubclassById, nextMentionFields, nextResourceCharges, nextSpellSlots, scoresOf, spellSourceOf, subclassIdOf, type SpellSwapResolver } from "./level-up-options"
+import {
+    abilityModifier,
+    buildLevelUpOptions,
+    findSubclassById,
+    nextMentionFields,
+    nextResourceCharges,
+    nextSpellSlots,
+    scoresOf,
+    spellSourceOf,
+    subclassIdOf,
+    type SpellSwapResolver,
+} from "./level-up-options"
 import type { LevelUpChoices, LevelUpGains } from "./level-up-types"
 
 /**
@@ -28,6 +45,12 @@ export interface LevelUpActor {
 }
 
 export interface ApplyLevelUpOptions {
+    local?: {
+        context: import("./level-up-context").LevelUpContext
+        update: (fields: object) => void
+        removeSpell: (id: string) => void
+        add: (kind: "spells" | "attacks", data: object) => { _id: Types.ObjectId }
+    }
     resolveSpellSwap?: SpellSwapResolver | null
     /** Rolagem do servidor (Opex): sem o dado vindo da tela, o servidor rola. */
     rollDie?: ((sides: number) => number) | null
@@ -40,13 +63,34 @@ export interface ApplyLevelUpResult {
 const unique = (values: readonly string[]) => new Set(values).size === values.length
 const defaultRoll = (sides: number) => 1 + Math.floor(Math.random() * sides)
 
-type SpellCatalogDoc = { _id: Types.ObjectId; name: string; circle: number; school?: string; image?: string; castingTime?: string; range?: string; component?: string[]; baseDice?: { quantidade: number; tipo: string } }
+type SpellCatalogDoc = {
+    _id: Types.ObjectId
+    name: string
+    circle: number
+    school?: string
+    image?: string
+    castingTime?: string
+    range?: string
+    component?: string[]
+    baseDice?: { quantidade: number; tipo: string }
+}
 
-export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, actor: LevelUpActor, options: ApplyLevelUpOptions = {}): Promise<ApplyLevelUpResult> {
-    const ctx = await loadLevelUpContext(sheetId)
+export async function applyLevelUp(
+    sheetId: string,
+    choices: LevelUpChoices,
+    actor: LevelUpActor,
+    options: ApplyLevelUpOptions = {},
+): Promise<ApplyLevelUpResult> {
+    const local = options.local
+    const ctx = local?.context ?? (await loadLevelUpContext(sheetId))
     const current = ctx.sheet.level ?? 1
-    if (choices.targetLevel !== current + 1) throw new LevelUpError(`A ficha está no nível ${current}: a próxima subida é para o nível ${Math.min(20, current + 1)}.`, 409)
-    const opts = await buildLevelUpOptions(sheetId, { subclassId: choices.subclassId ?? null, resolveSpellSwap: options.resolveSpellSwap ?? null }, ctx)
+    if (choices.targetLevel !== current + 1)
+        throw new LevelUpError(`A ficha está no nível ${current}: a próxima subida é para o nível ${Math.min(20, current + 1)}.`, 409)
+    const opts = await buildLevelUpOptions(
+        sheetId,
+        { subclassId: choices.subclassId ?? null, resolveSpellSwap: options.resolveSpellSwap ?? null },
+        ctx,
+    )
     const target = opts.targetLevel
 
     // Subclasse
@@ -59,7 +103,8 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
     if (choices.hp.method === "roll") {
         // O dado do jogador vem da rolagem da tela; o do Personagem Opex é rolado aqui, no servidor.
         die = choices.hp.die ?? (actor.by === "opex" ? (options.rollDie ?? defaultRoll)(opts.hitDieSides) : null)
-        if (die === null || !Number.isInteger(die) || die < 1 || die > opts.hitDieSides) throw new LevelUpError(`O dado de vida rolado precisa ficar entre 1 e ${opts.hitDieSides}.`)
+        if (die === null || !Number.isInteger(die) || die < 1 || die > opts.hitDieSides)
+            throw new LevelUpError(`O dado de vida rolado precisa ficar entre 1 e ${opts.hitDieSides}.`)
         hpGain = rolledHpGain(die, opts.constitutionModifier)
     }
 
@@ -69,14 +114,28 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
     let feat: LevelUpGains["feat"] = null
     if (opts.feat) {
         const chosen = choices.feat ? opts.feat.options.find((option) => option.id === choices.feat!.id) : null
-        if (!chosen) throw new LevelUpError(opts.feat.kind === "fighting-style" ? `Escolha um Estilo de Luta para confirmar o nível ${target}.` : `Escolha um talento para confirmar o nível ${target}.`)
-        const parts = Object.fromEntries(Object.entries(choices.feat?.attributes ?? {}).filter(([, value]) => value)) as Partial<Record<AttributeType, number>>
-        const error = validateFeatAttributes(featAttributeRule({ name: chosen.name, attributeBonuses: null }).kind === "asi" ? { kind: "asi" } : chosen.attributeRule, parts, chosen.name)
+        if (!chosen)
+            throw new LevelUpError(
+                opts.feat.kind === "fighting-style"
+                    ? `Escolha um Estilo de Luta para confirmar o nível ${target}.`
+                    : `Escolha um talento para confirmar o nível ${target}.`,
+            )
+        const parts = Object.fromEntries(Object.entries(choices.feat?.attributes ?? {}).filter(([, value]) => value)) as Partial<
+            Record<AttributeType, number>
+        >
+        const error = validateFeatAttributes(
+            featAttributeRule({ name: chosen.name, attributeBonuses: null }).kind === "asi" ? { kind: "asi" } : chosen.attributeRule,
+            parts,
+            chosen.name,
+        )
         if (error) throw new LevelUpError(error)
         for (const key of ABILITY_KEYS) {
             const add = parts[key] ?? 0
             if (!add) continue
-            if (scores[key] + add > opts.feat.cap) throw new LevelUpError(`${chosen.name}: ${key === "constitution" ? "Constituição" : "o atributo"} passaria do máximo (${opts.feat.cap}).`)
+            if (scores[key] + add > opts.feat.cap)
+                throw new LevelUpError(
+                    `${chosen.name}: ${key === "constitution" ? "Constituição" : "o atributo"} passaria do máximo (${opts.feat.cap}).`,
+                )
             nextScores[key] = scores[key] + add
         }
         feat = { name: chosen.name, attributes: parts }
@@ -91,13 +150,16 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
         if (!unique(cantripIds) || !unique(spellIds)) throw new LevelUpError("Escolha cada magia uma vez só.")
         if (cantripIds.length !== step.cantrips) throw new LevelUpError(`Escolha ${step.cantrips} truque(s) novo(s).`)
         if (spellIds.length !== step.spells) throw new LevelUpError(`Escolha ${step.spells} magia(s) nova(s).`)
-        if (cantripIds.some((id) => !step.cantripOptions.some((option) => option.id === id))) throw new LevelUpError("Um dos truques não está na lista da classe.")
-        if (spellIds.some((id) => !step.spellOptions.some((option) => option.id === id))) throw new LevelUpError(`Uma das magias não está na lista da classe ou passa do ${step.maxCircle}º círculo.`)
+        if (cantripIds.some((id) => !step.cantripOptions.some((option) => option.id === id)))
+            throw new LevelUpError("Um dos truques não está na lista da classe.")
+        if (spellIds.some((id) => !step.spellOptions.some((option) => option.id === id)))
+            throw new LevelUpError(`Uma das magias não está na lista da classe ou passa do ${step.maxCircle}º círculo.`)
         if (choices.swap) {
             if (!step.swap.allowed) throw new LevelUpError("Esta classe não troca magias ao subir de nível.")
             const removed = step.known.find((spell) => spell.id === choices.swap!.remove && spell.circle > 0)
             if (!removed) throw new LevelUpError("A magia trocada precisa ser uma magia conhecida (não truque).")
-            if (!step.spellOptions.some((option) => option.id === choices.swap!.add) || spellIds.includes(choices.swap.add)) throw new LevelUpError("A magia nova da troca precisa estar na lista da classe e não repetir uma escolha.")
+            if (!step.spellOptions.some((option) => option.id === choices.swap!.add) || spellIds.includes(choices.swap.add))
+                throw new LevelUpError("A magia nova da troca precisa estar na lista da classe e não repetir uma escolha.")
         }
     }
 
@@ -127,7 +189,8 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
         set.subclassRef = subclass._id && Types.ObjectId.isValid(String(subclass._id)) ? new Types.ObjectId(String(subclass._id)) : null
     }
     const source = spellSourceOf(ctx.cls, subclass)
-    const spellAttribute = ctx.sheet.spellcastingAttribute ?? mapCatalogAttributeToSheetAttribute((source?.attribute ?? null) as CatalogAttributeType | null)
+    const spellAttribute =
+        ctx.sheet.spellcastingAttribute ?? mapCatalogAttributeToSheetAttribute((source?.attribute ?? null) as CatalogAttributeType | null)
     if (!ctx.sheet.spellcastingAttribute && spellAttribute) set.spellcastingAttribute = spellAttribute
 
     const [{ CharacterSheet }, { CharacterSpell }, { CharacterAttack }, { Spell }, { catalogSpellDoc }] = await Promise.all([
@@ -137,12 +200,19 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
         import("@/features/spells/models/spell"),
         import("@/features/maddox/server/sheet-builder"),
     ])
-    const updated = await CharacterSheet.updateOne({ _id: ctx.sheet._id, level: current }, { $set: set })
-    if (!updated.matchedCount) throw new LevelUpError("A ficha mudou de nível enquanto isso. Abra o wizard de novo.", 409)
+    if (local) local.update(set)
+    else {
+        const updated = await CharacterSheet.updateOne({ _id: ctx.sheet._id, level: current }, { $set: set })
+        if (!updated.matchedCount) throw new LevelUpError("A ficha mudou de nível enquanto isso. Abra o wizard de novo.", 409)
+    }
 
     // Magias novas e troca
     const addIds = [...cantripIds, ...spellIds, ...(choices.swap ? [choices.swap.add] : [])]
-    const catalog = addIds.length ? await (Spell as unknown as { find: (q: unknown) => { lean: <T>() => Promise<T> } }).find({ _id: { $in: addIds.map((id) => new Types.ObjectId(id)) } }).lean<SpellCatalogDoc[]>() : []
+    const catalog = addIds.length
+        ? await (Spell as unknown as { find: (q: unknown) => { lean: <T>() => Promise<T> } })
+              .find({ _id: { $in: addIds.map((id) => new Types.ObjectId(id)) } })
+              .lean<SpellCatalogDoc[]>()
+        : []
     const byId = new Map(catalog.map((spell) => [String(spell._id), spell]))
     const events: { name: "spells" | "attacks"; action: "created" | "deleted"; recordId: string }[] = []
     const sheetObjectId = ctx.sheet._id
@@ -151,17 +221,25 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
     let swap: LevelUpGains["swap"] = null
     if (choices.swap && step) {
         const removed = step.known.find((spell) => spell.id === choices.swap!.remove)!
-        await CharacterSpell.deleteOne({ _id: new Types.ObjectId(removed.id), sheetId: sheetObjectId })
+        if (local) local.removeSpell(removed.id)
+        else await CharacterSpell.deleteOne({ _id: new Types.ObjectId(removed.id), sheetId: sheetObjectId })
         events.push({ name: "spells", action: "deleted", recordId: removed.id })
         swap = { from: removed.name, to: byId.get(choices.swap.add)?.name ?? "" }
     }
     for (const id of addIds) {
         const spell = byId.get(id)
         if (!spell) continue
-        const doc = await CharacterSpell.create(catalogSpellDoc(sheetObjectId, spell.name, spell as never))
+        const spellData = catalogSpellDoc(sheetObjectId, spell.name, spell as never)
+        const doc = local ? local.add("spells", spellData) : await CharacterSpell.create(spellData)
         events.push({ name: "spells", action: "created", recordId: String(doc._id) })
         if (spell.circle === 0 && spell.baseDice) {
-            const attack = await CharacterAttack.create({ sheetId: sheetObjectId, name: `<p>${buildMentionHtml({ id: String(spell._id), entityType: "Magia", label: spell.name })}</p>`, ...buildSpellAttackAutofill(spell as never, { spellAttackBonus: { value: attackBonus } }, target), notes: getAutoSpellAttackNotes(String(spell._id)) })
+            const attackData = {
+                sheetId: sheetObjectId,
+                name: `<p>${buildMentionHtml({ id: String(spell._id), entityType: "Magia", label: spell.name })}</p>`,
+                ...buildSpellAttackAutofill(spell as never, { spellAttackBonus: { value: attackBonus } }, target),
+                notes: getAutoSpellAttackNotes(String(spell._id)),
+            }
+            const attack = local ? local.add("attacks", attackData) : await CharacterAttack.create(attackData)
             events.push({ name: "attacks", action: "created", recordId: String(attack._id) })
         }
     }
@@ -177,6 +255,7 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
         spells: spellIds.map((id) => byId.get(id)?.name ?? "").filter(Boolean),
         swap,
     }
+    if (local) return { gains }
     await recordAudit({
         userId: actor.userId,
         entidade: LEVEL_UP_AUDIT_ENTITY,
@@ -184,7 +263,9 @@ export async function applyLevelUp(sheetId: string, choices: LevelUpChoices, act
         acao: AcaoAuditoria.ATUALIZAR,
         antes: { level: current, hpMax: ctx.sheet.hpMax ?? null, hpCurrent: ctx.sheet.hpCurrent ?? null },
         depois: { level: target, by: actor.by, ...(actor.context ?? {}), hpCurrent, gains },
-    }).catch((error: unknown) => log.warn({ err: error instanceof Error ? error.message : String(error), sheetId }, "[ficha] falha ao auditar a subida de nível"))
+    }).catch((error: unknown) =>
+        log.warn({ err: error instanceof Error ? error.message : String(error), sheetId }, "[ficha] falha ao auditar a subida de nível"),
+    )
     await publishLevelUp(String(sheetObjectId), events)
     return { gains }
 }
@@ -202,9 +283,17 @@ async function publishLevelUp(sheetId: string, events: { name: "spells" | "attac
         const sheet = await CharacterSheet.findById(sheetId).lean()
         if (sheet) await pusher.publishSheetPatched({ sheet: plain({ ...sheet, _id: String(sheet._id) }) })
         for (const event of events) {
-            const model = (event.name === "spells" ? CharacterSpell : CharacterAttack) as unknown as { findById: (id: string) => { lean: () => Promise<Record<string, unknown> | null> } }
+            const model = (event.name === "spells" ? CharacterSpell : CharacterAttack) as unknown as {
+                findById: (id: string) => { lean: () => Promise<Record<string, unknown> | null> }
+            }
             const record = event.action === "deleted" ? null : await model.findById(event.recordId).lean()
-            await pusher.publishCollectionChanged({ sheetId, collection: event.name, action: event.action, recordId: event.recordId, ...(record ? { record: plain({ ...record, _id: String(record._id), sheetId }) } : {}) } as never)
+            await pusher.publishCollectionChanged({
+                sheetId,
+                collection: event.name,
+                action: event.action,
+                recordId: event.recordId,
+                ...(record ? { record: plain({ ...record, _id: String(record._id), sheetId }) } : {}),
+            } as never)
         }
     } catch (error) {
         log.warn({ err: error instanceof Error ? error.message : String(error), sheetId }, "[ficha] falha ao avisar a subida de nível em tempo real")

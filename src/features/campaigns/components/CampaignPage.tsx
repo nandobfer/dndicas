@@ -19,6 +19,7 @@ import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
 import { CampaignBadges } from "./CampaignCard"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
+import { CampaignPreparation } from './preparation/CampaignPreparation'
 
 function InvitePanel({ id }: { id: string }) {
     const { link, rotate } = useInviteLink(id)
@@ -128,6 +129,7 @@ export function CampaignPage({ campaignId: id }: { campaignId: string }) {
                     </CampaignParticipantRow>
                 ))}
             </CampaignParticipants>
+            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} />
             {editing && active && owner && <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />}
             {confirm && (
                 <ConfirmDialog

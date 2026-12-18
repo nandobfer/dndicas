@@ -172,6 +172,7 @@ function SpeedFields({ watch, setValue, unregister, disabled }: { watch: any; se
 }
 
 export interface NpcFormModalProps {
+    upload?: (file: File) => Promise<string>
     npc: Monster | null
     isOpen: boolean
     onClose: () => void
@@ -188,6 +189,7 @@ export interface NpcFormModalProps {
 }
 
 export function NpcFormModal({
+    upload,
     npc,
     isOpen,
     onClose,
@@ -374,6 +376,7 @@ export function NpcFormModal({
                         </div>
 
                         <ImageAndDescriptionSection
+                            upload={upload}
                             control={control}
                             isSubmitting={isSubmitting}
                             errors={errors}

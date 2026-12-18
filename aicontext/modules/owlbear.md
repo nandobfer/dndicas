@@ -1,5 +1,7 @@
 # Modulo: Owlbear
 
+**DND-85:** `gm-npcs-tab.tsx` consome `features/monsters/components/instances.tsx`, passando a consulta autenticada de NPCs e os callbacks da sala, inclusive iniciativa. O módulo visual não importa o SDK. A cor das barras fica em `features/monsters/utils/hp-bar-utils.ts`, reexportada no caminho original. As fichas da extensão usam o transporte contextual do `CharacterSheetClientProvider`.
+
 ## Features
 
 ### Actions separadas

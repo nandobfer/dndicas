@@ -60,6 +60,7 @@ function getDamageTypeLabel(value: keyof typeof damageTypeColors) {
 
 export interface NpcPreviewProps {
     monster: Monster
+    instance?:boolean
     showStatus?: boolean
     hideStatusChip?: boolean
     hideActionIcons?: boolean
@@ -68,7 +69,7 @@ export interface NpcPreviewProps {
     entityType?: keyof typeof entityColors
 }
 
-export function NpcPreview({ monster, showStatus = true, hideStatusChip = false, hideActionIcons = false, onCopyToNpc, entityType = "Monstro" }: NpcPreviewProps) {
+export function NpcPreview({ monster, instance, showStatus = true, hideStatusChip = false, hideActionIcons = false, onCopyToNpc, entityType = "Monstro" }: NpcPreviewProps) {
     const { addWindow } = useWindows()
     const colors = entityColors[entityType] ?? entityColors.Monstro
     const proficiencyBonus = getMonsterProficiencyBonus(monster.challengeRating, monster.proficiencyBonusOverride)
@@ -104,7 +105,7 @@ export function NpcPreview({ monster, showStatus = true, hideStatusChip = false,
                         <Skull className="h-4 w-4 text-red-300" />
                     </div>
                     <div>
-                        <EntityTitleLink name={monster.name} entityType={entityType} entity={monster} className="text-base font-bold" style={{ color: colors.hex }} />
+                        {instance?<strong>{monster.name}</strong>:<EntityTitleLink name={monster.name} entityType={entityType} entity={monster} className="text-base font-bold" style={{ color: colors.hex }} />}
                         <p className="text-[10px] uppercase font-bold tracking-widest text-white/40 mt-0.5">
                             {MONSTER_TYPE_LABELS[monster.type]} {MONSTER_SIZE_LABELS[monster.size]}, {ALIGNMENT_LABELS[monster.alignment]}
                         </p>

@@ -26,6 +26,7 @@ interface GlassImageUploaderProps {
     getAIPayload?: () => unknown
     aiContextLabel?: string
     enableAI?: boolean
+    upload?: (file: File) => Promise<string>
 }
 
 const preferredAspectRatioByVariant = {
@@ -68,6 +69,7 @@ export function GlassImageUploader({
     getAIPayload,
     aiContextLabel,
     enableAI = true,
+    upload,
 }: GlassImageUploaderProps) {
     const [isDragging, setIsDragging] = React.useState(false)
     const [isUploading, setIsUploading] = React.useState(false)
@@ -88,6 +90,7 @@ export function GlassImageUploader({
 
         setIsUploading(true)
         try {
+            if (upload) { onChange(await upload(file)); return }
             const formData = new FormData()
             formData.append("file", file)
 
