@@ -75,8 +75,11 @@ export function rollDice(
             const overridden: number | null = shouldUseOverride ? getOverrideValue(term.dice, options.override, randomInt) : null
 
             if (isPrimaryD20 && mode !== "normal") {
-                const kept = overridden ?? rollDie("d20", randomInt)
-                const discarded = buildDiscardedRoll(mode, kept, randomInt)
+                const first = overridden ?? rollDie("d20", randomInt)
+                // Só o override fixa o mantido; na rolagem natural os dois d20 são independentes.
+                const second = overridden === null ? rollDie("d20", randomInt) : buildDiscardedRoll(mode, first, randomInt)
+                const keepFirst = mode === "advantage" ? first >= second : first <= second
+                const [kept, discarded] = keepFirst ? [first, second] : [second, first]
                 results.push(kept)
                 selectedD20 = {
                     kept,

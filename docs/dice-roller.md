@@ -6,7 +6,7 @@ Criar um dice roller próprio do Dndicas, reutilizável dentro e fora do Owlbear
 
 - motor backend autoritativo para sortear resultados;
 - UI glass inspirada na experiência de rolagem do Baldur's Gate 3;
-- composição manual de dados de `d4` a `d20`;
+- composição manual de dados de `d4` a `d100`;
 - suporte a modificador numérico opcional;
 - suporte a rolagem normal, vantagem e desvantagem;
 - comando oculto de console para forçar limites ou resultado da próxima rolagem;
@@ -52,8 +52,8 @@ A interface deve reproduzir a ideia de rolagem cinematográfica do Baldur's Gate
 Características:
 
 - fundo glass escuro com blur, bordas translúcidas e highlights;
-- palco 3D com `@3d-dice/dice-box-threejs`, usando resultados predeterminados pelo backend;
-- animação de giro/tombo/reveal entre 800 ms e 1400 ms;
+- palco transparente com `@lambersond/3d-dice-engine`, usando resultados predeterminados pelo backend;
+- animações simultâneas por `rollId`, com duração dependente da física e fallback numérico;
 - resultado final destacado no centro;
 - chips laterais com dados selecionados, modificador, modo de rolagem e total;
 - microanimações com `framer-motion`, sem depender de Three.js na v1;
@@ -150,14 +150,11 @@ Cores obrigatórias vindas de `src/lib/config/colors.ts`:
 - padrão: `colors.rarity.rare`;
 - vantagem: `colors.rarity.uncommon`.
 
-Regra v1:
+O painel manual só ativa o modo com exatamente 1d20. O servidor também aceita um d20 principal seguido de dados de outros tipos (Orientação no Maddox, com `primaryD20Mode`). Dois d20 explícitos continuam normais. Sem override, são dois sorteios independentes: vantagem mantém o maior, desvantagem o menor. Os dois valores são preservados, mas só o mantido entra na soma. Um override do d20 força o mantido e gera um descartado compatível.
 
-- vantagem/desvantagem só se aplica quando a rolagem contém pelo menos um `d20`;
-- para rolagens com vários `d20`, aplicar ao grupo de `d20` usado como teste principal somente se a origem estruturar isso;
-- no modo manual simples, se houver qualquer `d20`, rolar um `d20` adicional e escolher maior/menor para o teste principal;
-- dados que não são `d20` são rolados normalmente.
+### Laboratório 3D (DND-90)
 
-Se a regra ficar ambígua na UI manual, a v1 deve mostrar uma explicação curta no painel.
+Abra `/dados/laboratorio` como visitante. Compare três palcos com uma única resposta de `/api/dice/rolls` ou selecione um motor para medir isoladamente. Lance dados de cores diferentes, arraste o canto do palco, teste o botão sob o canvas, retire um grupo ou repita a animação sem sortear. O d100 usa dezenas e unidades (00 + 0 = 100). A perda de WebGL preserva o resumo numérico. [Medições, capturas e decisão](dice-roller/benchmark-dnd-90.md).
 
 ### Modificador
 

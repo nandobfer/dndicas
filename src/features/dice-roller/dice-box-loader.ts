@@ -1,4 +1,6 @@
 import type DiceBox from "@3d-dice/dice-box-threejs"
+import { DICE_BOX_CONFIG } from "./visual/config"
+import { disposeBox, type Runtime } from "./visual/adapters"
 
 export type DiceBoxConstructor = new (container: string | HTMLElement, config?: Record<string, unknown>) => DiceBox
 
@@ -49,34 +51,9 @@ const pool: DiceBoxPoolState = {
     generation: 0,
 }
 
-const DICE_BOX_CONFIG = {
-    assetPath: "/",
-    sounds: true,
-    volume: 100,
-    sound_dieMaterial: "plastic",
-    shadows: true,
-    theme_surface: "default",
-    theme_texture: "none",
-    theme_material: "glass",
-    theme_customColorset: {
-        name: "dndicas",
-        foreground: "#f8fafc",
-        background: ["#0f172a", "#1f2937", "#334155", "#111827"],
-        outline: "#f8fafc",
-        texture: "stainedglass",
-        material: "glass",
-    },
-    gravity_multiplier: 280,
-    light_intensity: 0.85,
-    baseScale: 67,
-    strength: 2.0,
-}
-
 interface ThrowableDiceBox {
-    rolling?: boolean
     strength: number
     display?: { currentWidth?: number; currentHeight?: number }
-    clearDice?: () => void
     startClickThrow?: (notation: string) => unknown
     getNotationVectors?: (notation: string, vector: { x: number; y: number }, boost: number, dist: number) => unknown
 }
@@ -99,24 +76,23 @@ function parkContainer(container: HTMLDivElement) {
 /** Monta e inicializa um motor na hora (quem chama decide se espera o idle antes). */
 async function buildDiceBox(): Promise<SharedDiceBox> {
     const generation = pool.generation
+    const container = document.createElement("div")
+    let box: Runtime | undefined
     try {
         const DiceBoxCtor = await loadDiceBox()
         const containerId = "dndicas-shared-dice-box-" + Math.random().toString(36).slice(2, 9)
-        const container = document.createElement("div")
         container.id = containerId
         parkContainer(container)
 
-        const box = new DiceBoxCtor(`#${containerId}`, DICE_BOX_CONFIG)
+        box = new DiceBoxCtor(`#${containerId}`, DICE_BOX_CONFIG)
+        box.resizeWorld = () => {}
         await box.initialize()
+        box.ensureSoundsLoaded?.()
 
         // Override startClickThrow to ensure throws are consistently strong and cover distance
         const throwable = box as unknown as ThrowableDiceBox
         if (throwable.startClickThrow && throwable.getNotationVectors && throwable.display) {
             throwable.startClickThrow = function (this: ThrowableDiceBox, notation: string) {
-                if (this.rolling) {
-                    this.clearDice?.()
-                    this.rolling = false
-                }
                 const w = this.display?.currentWidth || 800
                 const h = this.display?.currentHeight || 600
                 const maxDim = Math.max(w, h)
@@ -134,9 +110,18 @@ async function buildDiceBox(): Promise<SharedDiceBox> {
         }
 
         const shared = { box, container }
+        container.addEventListener("webglcontextlost", () => {
+            const index = pool.idle.indexOf(shared)
+            if (index >= 0) {
+                pool.idle.splice(index, 1)
+                disposeDiceBox(shared)
+            }
+        }, true)
         generationOf.set(shared, generation)
         return shared
     } catch (error) {
+        container.remove()
+        if (box) disposeBox(box)
         console.error("Failed to initialize shared dice box", error)
         throw error
     }
@@ -162,7 +147,7 @@ function startWarming(): WarmingEntry {
         (shared) => {
             removeWarming(entry)
             if (entry.claimed) return
-            if (generationOf.get(shared) === pool.generation) pool.idle.push(shared)
+            if (generationOf.get(shared) === pool.generation && pool.idle.length < DICE_BOX_MAX_IDLE) pool.idle.push(shared)
             else disposeDiceBox(shared)
         },
         () => removeWarming(entry)
@@ -264,10 +249,8 @@ export function getSharedDiceBox(): Promise<SharedDiceBox> {
 }
 
 function disposeDiceBox(shared: SharedDiceBox) {
-    const renderer = (shared.box as unknown as { renderer?: { dispose?: () => void; forceContextLoss?: () => void } }).renderer
     try {
-        renderer?.dispose?.()
-        renderer?.forceContextLoss?.()
+        disposeBox(shared.box)
     } catch (error) {
         console.error("Failed to dispose dice box", error)
     }
@@ -275,15 +258,14 @@ function disposeDiceBox(shared: SharedDiceBox) {
 }
 
 /** Devolve o motor ao pool, fora da tela; acima de `DICE_BOX_MAX_IDLE` parados, descarta. Liberar duas vezes não duplica. */
-export function releaseSharedDiceBox(shared: SharedDiceBox) {
-    if (pool.idle.includes(shared)) return
-    pool.inUse.delete(shared)
-    shared.box.clearDice?.()
+export function releaseSharedDiceBox(shared: SharedDiceBox, invalid = false) {
+    if (!pool.inUse.delete(shared)) return
     const stale = generationOf.has(shared) && generationOf.get(shared) !== pool.generation
-    if (typeof document === "undefined" || stale || pool.idle.length >= DICE_BOX_MAX_IDLE) {
+    if (invalid || typeof document === "undefined" || stale || pool.idle.length >= DICE_BOX_MAX_IDLE) {
         disposeDiceBox(shared)
         return
     }
+    shared.box.clearDice?.()
     parkContainer(shared.container)
     pool.idle.push(shared)
 }
@@ -330,6 +312,6 @@ export async function loadDiceBox(): Promise<DiceBoxConstructor> {
         return globalThis.__DNDICAS_DICE_BOX_LOADER__()
     }
 
-    const module = await import("@3d-dice/dice-box-threejs")
-    return module.default as DiceBoxConstructor
+    const module = await import("@lambersond/3d-dice-engine")
+    return module.default as unknown as DiceBoxConstructor
 }

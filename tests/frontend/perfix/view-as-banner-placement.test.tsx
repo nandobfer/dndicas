@@ -18,7 +18,7 @@ describe("faixa da simulação 'Visualizar como' fora do layout do app", () => {
         const { join } = await import("node:path")
         const app = join(process.cwd(), "src/app")
         const routeGroups = readdirSync(app).filter((name) => statSync(join(app, name)).isDirectory() && name !== "api")
-        expect(routeGroups.sort()).toEqual(["(dashboard)", "conectar", "owlbear"])
+        expect(routeGroups.sort()).toEqual(["(dashboard)", "conectar", "dados", "owlbear"])
         const { readFileSync } = await import("node:fs")
         for (const group of routeGroups.filter((name) => name !== "(dashboard)")) {
             const layout = readFileSync(join(app, group, "layout.tsx"), "utf8")

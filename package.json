@@ -37,6 +37,8 @@
         "@engramind/client": "0.14.0",
         "@google-cloud/translate": "^9.3.0",
         "@hookform/resolvers": "^5.9.1",
+        "@iagows/3d-dice-ts": "0.4.1",
+        "@lambersond/3d-dice-engine": "0.4.0",
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@nandobfer/integracoes": "github:nandobfer/integracoes#v0.25.3",
         "@nandobfer/perfix": "github:nandobfer/Perfix#2ceef0948fcbc99f6943589048b365665912def8",

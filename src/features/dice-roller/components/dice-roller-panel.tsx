@@ -128,10 +128,14 @@ export function DiceRollerPanel({
     const [awaitingResult, setAwaitingResult] = React.useState(false)
     const [isAnimatingDice, setIsAnimatingDice] = React.useState(false)
     const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
-    const lastExternalRollIdRef = React.useRef<string | null>(null)
+    const [pendingRolls, setPendingRolls] = React.useState<DiceRollResponse[]>([])
+    const latestId = React.useRef<string | null>(null)
+    const lastPreset = React.useRef(JSON.stringify(preset))
+    const seen = React.useRef(new Set<string>())
+    const local = React.useRef(new Set<string>())
+    const cooldown = React.useRef<number | undefined>(undefined)
     const animationTimeoutRef = React.useRef<number | null>(null)
     const [showResults, setShowResults] = React.useState(false)
-    const isLocalRollRef = React.useRef(false)
     const [containerWidth, setContainerWidth] = React.useState(0)
     const observerRef = React.useRef<ResizeObserver | null>(null)
 
@@ -180,10 +184,11 @@ export function DiceRollerPanel({
     }, [onRollCreated])
 
     React.useEffect(() => {
-        if (animationTimeoutRef.current) {
-            window.clearTimeout(animationTimeoutRef.current)
-            animationTimeoutRef.current = null
-        }
+        // Os cards podem reconstruir um preset equivalente a cada evento da mesa.
+        // Reiniciar nesse caso cancelaria a animação ainda pendente do mesmo rollId.
+        const key = JSON.stringify(preset)
+        if (lastPreset.current === key) return
+        lastPreset.current = key
         const next = getInitialState(preset)
         setTerms(next.terms)
         setModifier(next.modifier)
@@ -191,32 +196,47 @@ export function DiceRollerPanel({
         labelRef.current = next.label
         sourceRef.current = next.source
         modifierPartsRef.current = next.modifierParts
-        setResult(null)
-        setIsAnimatingDice(false)
-        setShowResults(false)
-        isLocalRollRef.current = false
-        setErrorMessage(null)
-    }, [preset])
+        if (!externalResult) {
+            if (animationTimeoutRef.current) window.clearTimeout(animationTimeoutRef.current)
+            setResult(null)
+            setIsAnimatingDice(false)
+            setShowResults(false)
+            latestId.current = null
+            local.current.clear()
+            setPendingRolls([])
+            setErrorMessage(null)
+        }
+    }, [preset, externalResult])
 
     React.useEffect(() => {
         return () => {
+            window.clearTimeout(cooldown.current)
             if (animationTimeoutRef.current) {
                 window.clearTimeout(animationTimeoutRef.current)
             }
         }
     }, [])
 
-    React.useEffect(() => {
-        if (!externalResult || lastExternalRollIdRef.current === externalResult.rollId || result?.rollId === externalResult.rollId) return
-
-        lastExternalRollIdRef.current = externalResult.rollId
-        isLocalRollRef.current = false
-        setResult(externalResult)
-        setIsRolling(false)
-        setAwaitingResult(false)
+    const present = React.useCallback((roll: DiceRollResponse, createdHere: boolean) => {
+        if (seen.current.has(roll.rollId)) return
+        seen.current.add(roll.rollId)
+        if (seen.current.size > 256) {
+            const oldest = seen.current.values().next()
+            if (!oldest.done) seen.current.delete(oldest.value)
+        }
+        if (createdHere) local.current.add(roll.rollId)
+        if (stageHideTimeoutRef.current) window.clearTimeout(stageHideTimeoutRef.current)
+        latestId.current = roll.rollId
+        setPendingRolls(current => [...current, roll])
+        setResult(roll)
         setShowResults(false)
         setErrorMessage(null)
-    }, [externalResult, result])
+        if (createdHere) onRollCreatedRef.current?.(roll)
+    }, [])
+
+    React.useEffect(() => {
+        if (externalResult) present(externalResult, false)
+    }, [externalResult, present])
 
     React.useEffect(() => {
         if (!canUseD20Mode && mode !== "normal") {
@@ -232,7 +252,9 @@ export function DiceRollerPanel({
         setResult(null)
         setIsAnimatingDice(false)
         setShowResults(false)
-        isLocalRollRef.current = false
+        latestId.current = null
+        local.current.clear()
+        setPendingRolls([])
         setErrorMessage(null)
     }
 
@@ -265,21 +287,13 @@ export function DiceRollerPanel({
     }
 
     const clear = () => {
-        if (animationTimeoutRef.current) {
-            window.clearTimeout(animationTimeoutRef.current)
-            animationTimeoutRef.current = null
-        }
+        markDirty()
         setTerms([])
         setModifier(0)
         setMode("normal")
         labelRef.current = "Rolagem"
         sourceRef.current = "manual"
         modifierPartsRef.current = undefined
-        setResult(null)
-        setIsAnimatingDice(false)
-        setShowResults(false)
-        isLocalRollRef.current = false
-        setErrorMessage(null)
     }
 
     const handleAnimationStateChange = React.useCallback((nextIsAnimating: boolean) => {
@@ -300,20 +314,26 @@ export function DiceRollerPanel({
     }, [])
 
     const handleRollComplete = React.useCallback((completedResult: DiceRollResponse) => {
-        setShowResults(true)
+        const id = completedResult.rollId
+        setPendingRolls(current => current.filter(roll => roll.rollId !== id))
+        const isLocal = local.current.delete(id)
         onRollSettledRef.current?.(completedResult)
+        if (isLocal) onRollResolvedRef.current?.(completedResult)
+        if (latestId.current !== id) return
+        setShowResults(true)
+    }, [])
+
+    React.useEffect(() => {
+        if (!result || !showResults || pendingRolls.length > 0) return
         if (stageVisibility === "roll" && stageHideDelayMs !== undefined) {
             if (stageHideTimeoutRef.current) window.clearTimeout(stageHideTimeoutRef.current)
             stageHideTimeoutRef.current = window.setTimeout(() => {
                 stageHideTimeoutRef.current = null
-                setHiddenStageRollId(completedResult.rollId)
+                setHiddenStageRollId(result.rollId)
             }, stageHideDelayMs)
+            return () => { if (stageHideTimeoutRef.current) window.clearTimeout(stageHideTimeoutRef.current) }
         }
-        if (isLocalRollRef.current) {
-            onRollResolvedRef.current?.(completedResult)
-            isLocalRollRef.current = false
-        }
-    }, [stageHideDelayMs, stageVisibility])
+    }, [result, pendingRolls, showResults, stageHideDelayMs, stageVisibility])
 
     const handleRoll = async () => {
         const nextTerms = normalizedTerms
@@ -324,7 +344,6 @@ export function DiceRollerPanel({
 
         setIsRolling(true)
         setAwaitingResult(true)
-        setShowResults(false)
         setErrorMessage(null)
         try {
             const nextModifier = modifier === "" ? 0 : modifier
@@ -339,16 +358,14 @@ export function DiceRollerPanel({
                 owlbearRoomId: requestContext?.owlbearRoomId,
                 owlbearPlayerId: requestContext?.owlbearPlayerId,
             })
-            isLocalRollRef.current = true
             setAwaitingResult(false)
-            onRollCreatedRef.current?.(nextResult)
-            setResult(nextResult)
+            present(nextResult, true)
         } catch (error) {
             console.error("Failed to roll dice", error)
             setAwaitingResult(false)
             setErrorMessage(error instanceof Error ? error.message : "Não foi possível rolar os dados.")
         } finally {
-            window.setTimeout(() => setIsRolling(false), 500)
+            cooldown.current = window.setTimeout(() => setIsRolling(false), 500)
         }
     }
 
@@ -357,6 +374,7 @@ export function DiceRollerPanel({
         <DiceVisualStage
             terms={normalizedTerms}
             result={result}
+            pendingRolls={pendingRolls}
             isRolling={awaitingResult}
             mode={displayedMode}
             criticalState={criticalState}
@@ -414,7 +432,7 @@ export function DiceRollerPanel({
                             )}
                         </AnimatePresence>
                     )}
-                    {!inline && <DiceResultSummary result={showResults ? result : null} criticalState={showResults ? criticalState : null} dropLowest={resultDropLowest} />}
+                    {!inline && <DiceResultSummary result={showResults && !awaitingResult ? result : null} criticalState={showResults ? criticalState : null} dropLowest={resultDropLowest} />}
                 </div>
 
                 {(!hideConfigurationControls || errorMessage || disabledRollingMessage) && (

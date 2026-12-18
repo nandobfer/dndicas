@@ -1,18 +1,18 @@
 "use client"
 
 import * as React from "react"
+import { DiceResultTooltip } from "./dice-result-tooltip"
 import { colors } from "@/lib/config/colors"
 import { cn } from "@/core/utils"
-import { acquireWarmDiceBox, getSharedDiceBox, releaseSharedDiceBox, syncDiceBoxSize, type SharedDiceBox } from "../dice-box-loader"
-import { buildDiceBoxNotation, buildDiceBoxStandbyNotation, expandStandbyVisualTerms, expandVisualResult } from "../dice-box-notation"
-import { renderStaticDiceBoxStandby } from "../dice-box-static-standby"
+import { expandStandbyVisualTerms, expandVisualResult, physicalNotation } from "../dice-box-notation"
+import { useDiceSurface } from "../hooks/use-dice-surface"
 import { CRITICAL_STAGE_CONFIG, CriticalHighlight, criticalBoxShadow } from "./critical-highlight"
 import type { DiceCriticalState, DiceRollMode, DiceRollResponse, DiceTerm } from "../types"
-import type DiceBox from "@3d-dice/dice-box-threejs"
 
 interface DiceVisualStageProps {
     terms: DiceTerm[]
     result: DiceRollResponse | null
+    pendingRolls: DiceRollResponse[]
     isRolling: boolean
     mode: DiceRollMode
     criticalState: DiceCriticalState | null
@@ -35,174 +35,17 @@ function buildContainerId(reactId: string) {
     return `dice-box-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`
 }
 
-export function DiceVisualStage({ terms, result, isRolling, mode, criticalState, onAnimationStateChange, onRollComplete, variant = "frame", size = "default" }: DiceVisualStageProps) {
+export function DiceVisualStage({ terms, result, pendingRolls, isRolling, mode, criticalState, onAnimationStateChange, onRollComplete, variant = "frame", size = "default" }: DiceVisualStageProps) {
     const bare = variant === "bare"
     const reactId = React.useId()
     const containerId = React.useMemo(() => buildContainerId(reactId), [reactId])
-    const containerRef = React.useRef<HTMLDivElement | null>(null)
-    const diceBoxRef = React.useRef<DiceBox | null>(null)
-    const sharedContainerRef = React.useRef<SharedDiceBox | null>(null)
-    const rollTokenRef = React.useRef(0)
-    const hasRenderedRollRef = React.useRef(false)
-    const lastRolledResultIdRef = React.useRef<string | null>(null)
-    const standbyNotationRef = React.useRef<string | null>(null)
-    const [isReady, setIsReady] = React.useState(false)
-    const [visualError, setVisualError] = React.useState<string | null>(null)
-    const [showRollResults, setShowRollResults] = React.useState(false)
-    // Entre `box.roll` e o fim da animação: o indicador de preparação nunca cobre o dado rolando.
-    const [isAnimating, setIsAnimating] = React.useState(false)
-    const showStageResults = result && showRollResults
-    const dice = showStageResults ? expandVisualResult(result) : expandStandbyVisualTerms(terms, mode)
+    const preview = expandStandbyVisualTerms(terms, mode)
+    const { containerRef, isReady, visualError, isAnimating, showStageResults } = useDiceSurface({
+        result, pendingRolls, standby: result ? null : physicalNotation(preview, false), onAnimationStateChange, onRollComplete,
+    })
+    const dice = result && showStageResults ? expandVisualResult(result) : preview
     const stageColor = getStageColor(mode, showStageResults ? criticalState : null)
     const criticalConfig = !bare && showStageResults && criticalState ? CRITICAL_STAGE_CONFIG[criticalState] : null
-
-    // Layout effect: com um motor quente no pool, o container entra no palco antes do primeiro paint (sem piscar o "...").
-    React.useLayoutEffect(() => {
-        let cancelled = false
-        const containerElement = containerRef.current
-
-        function mountSharedBox(shared: SharedDiceBox) {
-            sharedContainerRef.current = shared
-            const box = shared.box
-
-            if (containerElement && shared.container.parentElement !== containerElement) {
-                containerElement.appendChild(shared.container)
-
-                // Reset styling for the visual stage wrapper
-                shared.container.style.position = "absolute"
-                shared.container.style.inset = "0"
-                shared.container.style.width = "100%"
-                shared.container.style.height = "100%"
-                shared.container.style.left = "0"
-                shared.container.style.top = "0"
-                shared.container.style.zIndex = "1"
-
-                // O container nasce fora da tela em 450×260: ajusta o canvas ao palco antes da primeira rolagem.
-                syncDiceBoxSize(box)
-
-                // Dispatch a resize event to ensure Three.js canvas size matches the new container
-                setTimeout(() => {
-                    if (typeof window !== "undefined") {
-                        window.dispatchEvent(new Event("resize"))
-                    }
-                }, 50)
-            }
-
-            diceBoxRef.current = box
-            setIsReady(true)
-        }
-
-        async function initializeDiceBox() {
-            try {
-                const shared = await getSharedDiceBox()
-                if (cancelled) {
-                    releaseSharedDiceBox(shared)
-                    return
-                }
-                mountSharedBox(shared)
-            } catch (error) {
-                console.error("Failed to initialize dice box", error)
-                if (!cancelled) {
-                    setVisualError("Visual 3D indisponível neste navegador.")
-                    onAnimationStateChange?.(false)
-                }
-            }
-        }
-
-        const warm = acquireWarmDiceBox()
-        if (warm) mountSharedBox(warm)
-        else void initializeDiceBox()
-
-        return () => {
-            cancelled = true
-            onAnimationStateChange?.(false)
-            if (sharedContainerRef.current) {
-                releaseSharedDiceBox(sharedContainerRef.current)
-                sharedContainerRef.current = null
-            }
-            diceBoxRef.current = null
-            containerElement?.replaceChildren()
-        }
-    }, [onAnimationStateChange])
-
-    React.useEffect(() => {
-        const box = diceBoxRef.current
-        if (!box || !isReady) {
-            if (result && visualError) {
-                onRollComplete?.(result)
-            }
-            return
-        }
-
-        if (!result) {
-            rollTokenRef.current += 1
-            onAnimationStateChange?.(false)
-            setIsAnimating(false)
-            lastRolledResultIdRef.current = null
-            setShowRollResults(false)
-
-            const standbyNotation = buildDiceBoxStandbyNotation(terms, mode)
-            if (!standbyNotation) {
-                standbyNotationRef.current = null
-                box.clearDice?.()
-                hasRenderedRollRef.current = false
-                return
-            }
-
-            if (standbyNotationRef.current === standbyNotation && !hasRenderedRollRef.current) {
-                return
-            }
-
-            standbyNotationRef.current = standbyNotation
-            hasRenderedRollRef.current = false
-            setVisualError(null)
-
-            const didRenderStandby = renderStaticDiceBoxStandby(box, standbyNotation)
-            if (!didRenderStandby) {
-                box.clearDice?.()
-                setVisualError("Não foi possível preparar os dados em standby.")
-            }
-            return
-        }
-
-        if (lastRolledResultIdRef.current === result.rollId) {
-            return
-        }
-
-        const notation = buildDiceBoxNotation(result)
-        if (!notation) {
-            return
-        }
-
-        lastRolledResultIdRef.current = result.rollId
-        standbyNotationRef.current = null
-        hasRenderedRollRef.current = true
-        const token = rollTokenRef.current + 1
-        rollTokenRef.current = token
-        setVisualError(null)
-        onAnimationStateChange?.(true)
-        setIsAnimating(true)
-        setShowRollResults(false)
-
-        box.clearDice?.()
-        box.roll(notation)
-            .catch((error) => {
-                console.error("Failed to roll dice box", error)
-                if (rollTokenRef.current === token) {
-                    setVisualError("Não foi possível animar esta rolagem em 3D.")
-                }
-            })
-            .finally(() => {
-                if (rollTokenRef.current === token) {
-                    onAnimationStateChange?.(false)
-                    setIsAnimating(false)
-                    setShowRollResults(true)
-                    if (result) {
-                        onRollComplete?.(result)
-                    }
-                }
-            })
-    }, [isReady, mode, onAnimationStateChange, onRollComplete, result, terms, visualError])
 
     return (
         <div
@@ -214,7 +57,7 @@ export function DiceVisualStage({ terms, result, isRolling, mode, criticalState,
             data-size={size}
             className={cn(
                 "relative flex max-w-full mx-auto items-center justify-center overflow-hidden",
-                size === "compact" ? "h-[190px] w-[240px]" : "min-h-[260px] w-[450px]",
+                size === "compact" ? "h-[190px] w-[240px]" : "aspect-[45/26] min-h-[260px] w-full",
                 !bare && "rounded-[2rem] border bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.08),rgba(0,0,0,0.08)_46%,rgba(0,0,0,0.38))] p-5 transition-colors duration-500",
                 !bare && (mode === "normal" ? "border-blue-400/25" : "border-white/10")
             )}
@@ -251,7 +94,7 @@ export function DiceVisualStage({ terms, result, isRolling, mode, criticalState,
                 ref={containerRef}
                 id={containerId}
                 data-testid="dice-box-canvas-stage"
-                className="absolute inset-0 z-10"
+                className={cn("pointer-events-none absolute inset-x-0 top-0 z-10", bare ? "bottom-0" : "bottom-12")}
                 aria-hidden="true"
             />
             {(isRolling || !isReady) && !isAnimating && !visualError && (
@@ -268,9 +111,13 @@ export function DiceVisualStage({ terms, result, isRolling, mode, criticalState,
                     {visualError}
                 </div>
             )}
+            {bare && visualError && result && showStageResults && (
+                <DiceResultTooltip roll={result} className="relative z-30 text-3xl font-bold">{result.total}</DiceResultTooltip>
+            )}
             {!bare && <div className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex max-w-full flex-wrap items-center justify-center gap-2">
                 {dice.map((die, index) => {
                     const hasValue = showStageResults || !result
+                    const discarded = die.rollRole === "discarded"
                     return (
                         <span
                             key={`${die.sourceDice}-${die.dice}-${index}`}
@@ -279,8 +126,9 @@ export function DiceVisualStage({ terms, result, isRolling, mode, criticalState,
                             data-source-dice={die.sourceDice}
                             data-value={hasValue && typeof die.value === "number" ? die.value : undefined}
                             data-roll-role={die.rollRole}
-                            className="rounded-full border border-white/10 bg-black/35 px-3 py-1 text-xs font-black text-white/70 backdrop-blur"
+                            className={cn("rounded-full border border-white/10 bg-black/35 px-3 py-1 text-xs font-black text-white/70 backdrop-blur", discarded && showStageResults && "line-through")}
                         >
+                            {die.rollRole !== "single" && showStageResults && <span className="sr-only">{discarded ? "Descartado" : "Mantido"} </span>}
                             {die.sourceDice}{hasValue && typeof die.value === "number" ? ` ${die.value}` : ""}
                         </span>
                     )

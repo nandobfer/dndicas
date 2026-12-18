@@ -9,7 +9,7 @@ O dice roller fornece rolagens manuais e originadas de ficha/Owlbear com resulta
 - `src/features/dice-roller/server/dice-engine.ts` calcula resultados oficiais, aplica modificador, vantagem/desvantagem e overrides.
 - `src/app/api/dice/rolls/route.ts` expoe a rolagem geral e exige `diceSessionId` para usuarios anonimos.
 - `src/features/dice-roller/components/dice-roller-panel.tsx` monta a UI, chama a API e passa o resultado para a stage visual.
-- `src/features/dice-roller/components/dice-visual-stage.tsx` usa `@3d-dice/dice-box-threejs` apenas no client, via import dinamico.
+- `components/dice-visual-stage.tsx` usa `hooks/use-dice-surface.ts` e `visual/shared-surface.ts`. O motor do site é `@lambersond/3d-dice-engine` 0.4.0, carregado dinamicamente no cliente.
 - `src/features/dice-roller/dice-box-notation.ts` converte `DiceRollResponse` em notacao predeterminada da lib.
 
 ## Regras De Resultado
@@ -19,7 +19,7 @@ O dice roller fornece rolagens manuais e originadas de ficha/Owlbear com resulta
 - A stage 3D usa notacao com `@`, por exemplo `1d20@14` ou `1d20+1d20@18,7`, apenas para rolagens oficiais.
 - Rolagens oficiais usam boost moderado `!!` na notacao da Dice Box para prolongar a animacao visual.
 - Antes de rolar, a stage renderiza meshes estaticos da propria Dice Box usando a face maxima de cada dado; standby nao chama `box.roll`.
-- O standby usa internals encapsulados em helper para criar e fixar o mesh sem iniciar `animateThrow`. A simulação de física síncrona foi removida do standby para evitar bloqueio da thread principal (CPU), utilizando posicionamento matemático e rotações aleatórias.
+- O standby cria os meshes sem iniciar `animateThrow` e alinha a normal de cada face máxima por quaternion (base no d4).
 - Depois de fixar a face maxima, o standby reposiciona os meshes em grade estatica da esquerda para a direita, quebrando linha quando necessario.
 - Os assets de textura necessarios da Dice Box ficam em `public/textures/` para atender ao `assetPath: "/"` usado pela lib.
 - **Preload global e pool de motores (DND-61):** o `DiceBoxPreloader` do root layout (`src/app/layout.tsx`) aquece os motores `DiceBox` em background no boot do app inteiro (site e Owlbear), e os palcos reaproveitam os motores já aquecidos de um pool. Detalhes na seção "Preload global e pool de motores 3D".
@@ -30,13 +30,13 @@ O dice roller fornece rolagens manuais e originadas de ficha/Owlbear com resulta
   é 1d20 e nenhum outro termo é d20), então `1d20 + 1d4` com vantagem rola dois d20 e o d4 (visual: `kept`, `discarded` e os
   extras). O painel manual segue só com 1d20 exato; com `primaryD20Mode` (o teste do Maddox com Orientação) o painel mantém o modo
   e o crítico vale no d20 principal (`getDiceCriticalState(result, { primaryD20: true })`).
-- `d100` e renderizado como dois `d10` visuais; o resumo numerico continua exibindo o valor oficial de 1 a 100.
+- `expandVisualResult` expande o d100 em dois d10 lógicos. `physicalNotation` usa um mesh de dezenas e um de unidades (`1d100+1d10@40,2!!` para 42; `100,10` imprime 00 e 0). Agrupa tipos e valores juntos, pois os parsers juntam tipos não adjacentes. O resumo exibe 1 a 100.
 - Falhas de WebGL ou inicializacao da lib mostram mensagem na stage, mas nao bloqueiam o resumo numerico da rolagem.
 
 ## Testes
 
 - Testes frontend do roller ficam em `tests/frontend/dice-roller/`.
-- Mocke `@3d-dice/dice-box-threejs` em testes jsdom; nao importe Three/Cannon reais nos testes de componente.
+- Use `happy-dom` e o loader falso do pool nos testes de componente. Para a superfície, injete um `Lease` falso. Não importe Three/Cannon reais nos testes.
 - Cubra helpers puros de notacao separadamente para preservar regras como vantagem e `d100`.
 - Testes backend de motor e rotas ficam em `tests/backend/dice/` e devem continuar autoritativos para regras de jogo.
 
@@ -60,11 +60,22 @@ O painel usa uma grade de 4 colunas em `Adicionar dados`. Em superficies largas,
 ### Dice sound effects and physics tuning
 O rolar de dados 3D utiliza efeitos sonoros do pacote original (copiados para `public/sounds/` e servidos no root). A física dos dados foi ajustada para proporcionar maior dinamismo e consistência: a força de arremesso (`strength`) foi configurada em `2.0` e a gravidade (`gravity_multiplier`) reduzida para `280`. Além disso, o método `startClickThrow` foi sobrescrito para garantir que a coordenada de destino (`t`) seja posicionada de forma angular a uma distância mínima de 75% da dimensão máxima da tela, evitando lançamentos "fracos" ou muito próximos do centro da tela.
 
-### Play button timeout and animation interruption
-Ao iniciar uma animação de rolagem de dados (o `isRolling` do painel, que fica até 500 ms depois da resposta e só controla o botão e a montagem do palco, não o indicador "..."), o botão "JOGAR" é desabilitado por no máximo 1 segundo (usando um timer reativo no frontend). Após 1 segundo, o botão é liberado para novas jogadas. Caso o usuário clique em "JOGAR" novamente enquanto dados ainda estão na mesa, a animação anterior é interrompida imediatamente (`box.clearDice()`) para iniciar a nova rolagem sem atrasos.
+### Lançamentos independentes e reutilização na T08 (DND-90)
+
+Sem override aplicável ao d20 principal, `rollDice` sorteia duas vezes em [1,20] e guarda máximo/mínimo e descartado (inclusive empate). Só um override do principal fixa o mantido e condiciona o descartado. Um override de d4 continua disponível para o primeiro d4. O teste exaustivo percorre os 400 pares por modo.
+
+O botão mantém a folga de 500 ms depois da resposta e o limite de 1 s de bloqueio da animação. `pendingRolls` inclui todos os resultados ainda em animação. O painel deduplica por `rollId`, publica as criações locais imediatamente e avisa cada conclusão; só a mais recente revela o resumo. O palco padrão ocupa a largura disponível; o compacto sugere 240×190 limitado pelo pai. No painel cada grupo sai 5 s após resolver, ou antes se o consumidor desmontar o palco.
+
+Para a T08, monte `mountSharedSurface(host, { settled, error })` uma vez em um elemento posicionado, com dimensões dadas pelo pai e `pointer-events: none`. Passe `surface.roll(resultadoOficial, { color: "#287cff", dwellMs: 5000 })` para cada evento recebido, sem chamar a API de rolagem novamente. Sem `dwellMs`, retire com `remove(rollId)`; para repetir explicitamente, retire antes de reapresentar. `clear()` cancela todos e `dispose()` desconecta o observador e libera a instância. Cabe ao consumidor mostrar o número mesmo se `settled` vier sem faces. Rejeição ou timeout da animação (7,5 s desde a entrega à superfície; laboratório: 30 s) retira só os corpos daquele `rollId` e emite `settled` sem faces uma única vez. Falha de inicialização ou perda de contexto invalida o motor inteiro. A recuperação não sorteia dados.
+
+O Lambersond adiciona cada dado à cena antes de chamar `onSpawned`. Se a criação falhar no meio, o adaptador identifica os novos meshes por referência em `diceList` antes de liberar a fila de criação. Assim, a retirada do lote incompleto preserva os dados dos outros lançamentos.
+
+`visual/adapters.ts` serializa apenas tema e criação, guarda referências de meshes por grupo e usa `removal.style = none` para controlar a retirada. Confere a face real ao repousar e reorienta divergências antes do callback. `placement.ts` procura uma posição livre próxima quando grupos isolados se sobrepõem. O `ResizeObserver` preserva as paredes durante a trajetória pré-calculada e reencaixa os corpos no repouso. Rever esses internals ao atualizar o fork.
+
+`/dados/laboratorio` é público, usa `requestDiceRoll` com a sessão de visitante, e carrega os candidatos isolados do pool. O modo Comparar distribui a mesma resposta aos três motores. A rota fica em `src/app/dados/`, fora de `(dashboard)`, e por isso tem `layout.tsx` próprio com `<ViewAsBanner />` (exigido por `tests/frontend/perfix/view-as-banner-placement.test.tsx` para toda rota fora do dashboard). Ver `docs/dice-roller/benchmark-dnd-90.md`.
 
 ### Indicador de preparação e início da animação (DND-48)
-O palco (`DiceVisualStage`) mostra o indicador "..." (`data-testid="dice-loading-ellipsis"`, `aria-label="Preparando dados"`) só na preparação: enquanto o motor 3D ainda não está pronto no palco (`!isReady`) ou enquanto o painel espera a resposta do servidor (`awaitingResult` do `DiceRollerPanel`, que vira `false` assim que a resposta chega, sem a folga de 500 ms do botão). Ele nunca aparece com o dado rolando: o palco marca `isAnimating` imediatamente antes de `box.roll` e só o desliga no fim da promise. A animação começa quando o palco está pronto e há resultado; se o resultado chega antes de o motor ficar pronto, o "..." fica até ele ficar pronto e o dado rola em seguida. Ao mover o container compartilhado do Dice Box para um palco (`appendChild`), `syncDiceBoxSize` (`dice-box-loader.ts`) chama na hora o `setDimensions` da lib com o tamanho do novo container (o container nasce fora da tela em 450×260), para a primeira rolagem já usar o mundo do tamanho do palco; o `resize` com atraso continua como reforço. Com `stageVisibility="roll"` e `stageHideDelayMs`, `onStageHidden(result)` avisa quando o palco daquele resultado terminou de sair (`AnimatePresence onExitComplete`): os cards de combate do Maddox esperam esse aviso para liberar o passo (`maddox.md` › "Dado do card até sair de cena").
+O indicador `dice-loading-ellipsis` só aparece na preparação do motor ou na espera da resposta, sem cobrir a animação. Com `stageVisibility="roll"` e `stageHideDelayMs`, o painel espera todas as conclusões antes de programar a saída. `onStageHidden(result)` avisa ao fim da saída (`AnimatePresence onExitComplete`); os cards de combate do Maddox esperam esse aviso para liberar o passo.
 
 ### Delayed result display until animation completes
 O resumo do resultado numérico (`DiceResultSummary`), os destaques de sucesso ou falha crítica (incluindo cores e banners na stage visual), bem como os valores numéricos exibidos nos chips individuais de dados na base da stage, permanecem ocultos/inativos durante o período em que a animação 3D dos dados está rodando. Eles só aparecem/são ativados assim que a promessa da animação de rolagem do ThreeJS se resolve, garantindo sincronia entre o visual 3D e a exibição textual dos dados. O callback `onRollResolved` permanece postergado até a conclusão da animação para consumidores visuais, enquanto `onRollCreated` é emitido imediatamente após a resposta autoritativa da API e alimenta o histórico compartilhado do Owlbear sem depender do stage. Se o visual 3D falhar ou estiver indisponível, os resultados visuais e `onRollResolved` são revelados/executados imediatamente como fallback.
@@ -81,7 +92,7 @@ Fonte: `src/features/dice-roller/dice-box-loader.ts`.
 - **Boot:** `DiceBoxPreloader` (`components/dice-box-preloader.tsx`) fica montado em `src/app/layout.tsx` e chama `preloadDiceBoxAssets()` uma vez por documento, o que cobre `(dashboard)`, `owlbear/*` e as outras rotas. Nem o `DiceRollerProvider` nem as superfícies do Owlbear chamam o preload por conta própria.
 - **Agendamento:** o aquecimento espera o `load` da página, depois `DICE_BOX_PRELOAD_DELAY_MS` (1500 ms) e então um `requestIdleCallback` com `timeout: DICE_BOX_IDLE_TIMEOUT_MS` (2000 ms; sem a API, cai num `setTimeout`). Assim ele não disputa as requisições iniciais.
 - **Ordem:** aquece um motor (o que baixa módulo, Three, Cannon WASM, texturas e sons) e, em outro idle, o de reserva. Nunca roda dois `initialize` ao mesmo tempo.
-- **Quando não roda:** chamadas repetidas não agendam outra vez. O preload fica desligado só no servidor e nos testes (`__DNDICAS_DICE_BOX_LOADER__`); em qualquer navegador ele roda, inclusive com economia de dados ligada.
+- **Quando não roda:** chamadas repetidas não agendam outra vez. O preload fica desligado no servidor, nos testes (`__DNDICAS_DICE_BOX_LOADER__`) e na entrada direta pelo laboratório.
 - **Pool:** guarda motores parados (fora da tela, 450×260), motores aquecendo e motores em uso.
   - O alvo é `DICE_BOX_WARM_TARGET = 2` motores parados ou aquecendo.
   - O teto é `DICE_BOX_MAX_IDLE = 2` motores parados.
@@ -91,7 +102,7 @@ Fonte: `src/features/dice-roller/dice-box-loader.ts`.
   2. um motor que está aquecendo (pega a mesma promise, sem criar outro);
   3. um motor criado **na hora**, sem esperar o idle.
 - **`releaseSharedDiceBox()`:** limpa os dados, devolve o container ao `body` fora da tela e põe o motor de volta no pool. Liberar duas vezes não o duplica. Acima do teto, o motor é descartado (`renderer.dispose`/`forceContextLoss` quando existem, mais `container.remove()`) para não acumular contextos WebGL.
-- **Palco:** o `DiceVisualStage` pega o motor num `useLayoutEffect`. Com um motor quente, o container entra no palco e passa por `syncDiceBoxSize` antes do primeiro paint, e o "..." nem pisca. Sem motor quente, cai no `getSharedDiceBox()` assíncrono. Encaixe, `baseScale`, física, sons e o override de `startClickThrow` não mudaram.
+- **Palco:** `useDiceSurface` adquire e redimensiona o motor quente em `useLayoutEffect`, antes da primeira pintura. Sem motor quente, usa `getSharedDiceBox()` assíncrono. Motores ocupados ao desmontar ou com contexto perdido são descartados.
 - **Quando o "..." (`dice-loading-ellipsis`) ainda aparece:**
   - enquanto o painel espera a resposta do servidor (`awaitingResult`; mantido por decisão do DND-61, cobre a latência da requisição);
   - quando o usuário rola antes de o preload do boot terminar;
@@ -100,9 +111,6 @@ Fonte: `src/features/dice-roller/dice-box-loader.ts`.
   - O reset sobe uma geração: motor de um teste anterior que termina de aquecer ou é liberado depois é descartado, nunca volta ao pool.
   - Com o loader falso, a reposição automática fica desligada (`resetDiceBoxPoolForTests({ autoReplenish: true })` liga).
   - `warmDiceBoxPool(n)` aquece o pool de forma explícita e `getDiceBoxPoolStats()` expõe as contagens.
-
-### Standby sem física
-A renderização de dados em "standby" (dados aguardando na mesa) é puramente matemática: a simulação física síncrona foi removida, eliminando o congelamento da thread principal (Main Thread). Os dados são posicionados em grade e recebem rotações aleatórias instantâneas, garantindo que o painel apareça de forma imediata e fluida para o usuário.
 
 ### CLI TUI de gerenciamento de overrides (scripts/dice-override-cli.ts)
 Script de terminal interativo para criar e consultar dice overrides diretamente, sem precisar do browser. Conecta ao MongoDB via Mongoose (igual ao `search-cli.ts`) e usa `terminal-kit` para renderizar duas colunas permanentes:

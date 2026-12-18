@@ -6,6 +6,7 @@ import { DiceRollerProvider } from "@/features/dice-roller/components/dice-roll-
 import { DiceRollerFab } from "@/features/dice-roller/components/dice-roller-fab"
 import { WindowProvider } from "@/core/context/window-context"
 import { requestDiceRoll } from "@/features/dice-roller/dice-api"
+import { VISUAL_TIMEOUT_MS } from "@/features/dice-roller/visual/dice-surface"
 import { getDiceBoxPoolStats, resetDiceBoxPoolForTests, warmDiceBoxPool } from "@/features/dice-roller/dice-box-loader"
 import { colors } from "@/lib/config/colors"
 
@@ -259,7 +260,7 @@ describe("DiceRollerPanel", () => {
         const stage = screen.getByTestId("dice-visual-stage")
         expect(stage).toHaveAttribute("data-variant", "frame")
         expect(stage).toHaveAttribute("data-size", "default")
-        expect(stage.className.split(" ")).toEqual(expect.arrayContaining(["min-h-[260px]", "w-[450px]", "border", "rounded-[2rem]"]))
+        expect(stage.className.split(" ")).toEqual(expect.arrayContaining(["min-h-[260px]", "w-full", "border", "rounded-[2rem]"]))
         expect(screen.getByRole("button", { name: "JOGAR" }).className.split(" ")).toContain("w-full")
         expect(screen.queryByTestId("dice-roller-inline")).not.toBeInTheDocument()
         fireEvent.click(screen.getByRole("button", { name: "JOGAR" }))
@@ -329,6 +330,27 @@ describe("DiceRollerPanel", () => {
         expect(await screen.findByTestId("dice-visual-stage")).toHaveAttribute("data-variant", "bare")
         await waitFor(() => expect(settled).toHaveBeenCalledWith(expect.objectContaining({ rollId: "replay-1" })))
         await waitFor(() => expect(screen.queryByTestId("dice-visual-stage")).not.toBeInTheDocument())
+    })
+
+    it("mantém o resumo remoto ao concluir o lançamento local mais antigo sem republicar o remoto", async () => {
+        let finish!: () => void
+        diceBoxMocks.roll.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+        const props = { onRollResolved: vi.fn(), onRollCreated: vi.fn(), onRollSettled: vi.fn() }
+        const view = render(<DiceRollerPanel {...props} />)
+        fireEvent.click(screen.getByRole("button", { name: "JOGAR" }))
+        await waitFor(() => expect(diceBoxMocks.roll).toHaveBeenCalledTimes(1))
+        const remote = { rollId: "remote", terms: [{ dice: "d20" as const, quantity: 1, results: [20] }], mode: "normal" as const,
+            selectedD20: { kept: 20, reason: "normal" as const }, diceTotal: 20, modifier: 3, total: 23, createdAt: "" }
+        view.rerender(<DiceRollerPanel {...props} externalResult={remote} />)
+        await screen.findByText("23")
+        expect(props.onRollResolved).not.toHaveBeenCalled()
+        await act(async () => finish())
+        view.rerender(<DiceRollerPanel {...props} externalResult={{ ...remote }} />)
+        expect(screen.getByText("23")).toBeInTheDocument()
+        expect(props.onRollCreated).toHaveBeenCalledTimes(1)
+        expect(props.onRollSettled).toHaveBeenCalledTimes(2)
+        expect(props.onRollResolved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rollId: "roll-1" }))
+        expect(diceBoxMocks.roll).toHaveBeenCalledTimes(2)
     })
 
     it("renders one visual die per selected die", async () => {
@@ -484,12 +506,45 @@ describe("DiceRollerPanel", () => {
             expect(screen.getAllByText("88").length).toBeGreaterThan(0)
         })
         await waitFor(() => {
-            expect(diceBoxMocks.roll).toHaveBeenCalledWith("1d10+1d10@8,8!!")
+            expect(diceBoxMocks.roll).toHaveBeenCalledWith("1d100+1d10@80,8!!")
         })
 
         const d100Dice = screen.getAllByTestId("dice-visual-die").filter((node) => node.getAttribute("data-source-dice") === "d100")
         expect(d100Dice).toHaveLength(2)
         expect(d100Dice.map((node) => node.getAttribute("data-value"))).toEqual(["8", "8"])
+    })
+
+    it("mostra o aviso e o total ao expirar uma animação e reutiliza o motor sem aviso na próxima", async () => {
+        const warning = "Animação interrompida. Exibindo o resultado oficial."
+        const settled = vi.fn()
+        diceBoxMocks.roll.mockReturnValueOnce(new Promise<void>(() => {}))
+        const view = render(<DiceRollerPanel onRollSettled={settled} />)
+        await waitFor(() => expect(diceBoxMocks.initialize).toHaveBeenCalled())
+        vi.useFakeTimers()
+        try {
+            fireEvent.click(screen.getByRole("button", { name: "JOGAR" }))
+            await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+            expect(diceBoxMocks.roll).toHaveBeenCalledTimes(1)
+            await act(async () => { await vi.advanceTimersByTimeAsync(VISUAL_TIMEOUT_MS - 1) })
+            expect(screen.queryByText(warning)).not.toBeInTheDocument()
+            expect(settled).not.toHaveBeenCalled()
+            await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+            expect(screen.getByText(warning)).toBeInTheDocument()
+            expect(within(screen.getByTestId("dice-result-summary")).getByText("16")).toBeInTheDocument()
+            expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rollId: "roll-1", total: 16 }))
+
+            const next = { rollId: "roll-2", terms: [{ dice: "d20" as const, quantity: 1, results: [12] }],
+                mode: "normal" as const, diceTotal: 12, modifier: 3, total: 15, createdAt: "" }
+            view.rerender(<DiceRollerPanel onRollSettled={settled} externalResult={next} />)
+            await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+            expect(screen.queryByText(warning)).not.toBeInTheDocument()
+            expect(diceBoxMocks.roll).toHaveBeenCalledTimes(2)
+            expect(diceBoxMocks.roll.mock.contexts[1]).toBe(diceBoxMocks.roll.mock.contexts[0])
+            expect(within(screen.getByTestId("dice-result-summary")).getByText("15")).toBeInTheDocument()
+            expect(settled).toHaveBeenCalledTimes(2)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it("keeps the numeric result visible when the 3D stage cannot initialize", async () => {
@@ -507,6 +562,15 @@ describe("DiceRollerPanel", () => {
         await waitFor(() => {
             expect(screen.getByText("16")).toBeInTheDocument()
         })
+    })
+
+    it("shows the official number on a bare inline stage without WebGL", async () => {
+        diceBoxMocks.initialize.mockRejectedValue(new Error("WebGL unavailable"))
+        const settled = vi.fn()
+        render(<DiceRollerPanel appearance="inline" stageVariant="bare" stageVisibility="roll" onRollSettled={settled} />)
+        fireEvent.click(screen.getByRole("button", { name: "JOGAR" }))
+        expect(await screen.findByText("16")).toBeInTheDocument()
+        expect(settled).toHaveBeenCalledTimes(1)
     })
 
     it("renders two d20s in the stage for advantage and disadvantage", async () => {
@@ -729,6 +793,11 @@ describe("DiceRollerPanel", () => {
     })
 
     it("DND-69: primaryD20Mode keeps the preset advantage with an extra d4 after the d20", async () => {
+        requestDiceRollMock.mockResolvedValueOnce({
+            rollId: "guidance", createdAt: "", mode: "advantage", modifier: 4, diceTotal: 23, total: 27,
+            terms: [{ dice: "d20", quantity: 1, results: [20] }, { dice: "d4", quantity: 1, results: [3] }],
+            selectedD20: { kept: 20, discarded: 7, reason: "advantage" },
+        })
         render(<DiceRollerPanel primaryD20Mode hideConfigurationControls preset={{ label: "Sobrevivência", terms: [{ dice: "d20", quantity: 1 }, { dice: "d4", quantity: 1 }], modifier: 4, mode: "advantage", source: "sheet" }} />)
 
         fireEvent.click(screen.getByRole("button", { name: "JOGAR" }))
@@ -736,6 +805,9 @@ describe("DiceRollerPanel", () => {
         await waitFor(() => {
             expect(requestDiceRoll).toHaveBeenCalledWith(expect.objectContaining({ mode: "advantage", terms: [{ dice: "d20", quantity: 1 }, { dice: "d4", quantity: 1 }] }))
         })
+        expect(await screen.findByText("27")).toBeInTheDocument()
+        expect(screen.getByTestId("dice-visual-stage")).toHaveAttribute("data-critical-state", "critical-success")
+        expect(diceBoxMocks.roll).toHaveBeenCalledWith("1d20+1d20+1d4@20,7,3!!")
     })
 
     it("locks dice controls while advantage or disadvantage is selected", async () => {

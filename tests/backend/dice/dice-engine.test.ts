@@ -2,6 +2,53 @@ import { describe, expect, it } from "vitest"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 
 describe("dice engine", () => {
+    const d20 = { terms: [{ dice: "d20" as const, quantity: 1 }], source: "manual" as const, modifier: -2 }
+    it("uses a single random draw for a normal d20 and keeps named parts", () => {
+        const modifierParts = [{ label: "Exaustão", value: -2 }]
+        let calls = 0
+        const roll = rollDice({ ...d20, mode: "normal", modifierParts }, { randomInt() { calls++; return 11 } })
+        expect(calls).toBe(1)
+        expect(roll).toMatchObject({ diceTotal: 11, total: 9, modifierParts, selectedD20: { kept: 11, reason: "normal" } })
+    })
+    it.each(["advantage", "disadvantage"] as const)("checks all 400 ordered pairs for %s", mode => {
+        const counts = Array<number>(21).fill(0)
+        let ties = 0
+        for (let a = 1; a <= 20; a++) {
+            for (let b = 1; b <= 20; b++) {
+                const pair = [a, b]
+                const result = rollDice({ ...d20, mode }, { randomInt(min, max) {
+                    expect([min, max]).toEqual([1, 21])
+                    return pair.shift()!
+                } })
+                expect(pair).toHaveLength(0)
+                const kept = mode === "advantage" ? Math.max(a, b) : Math.min(a, b)
+                expect(result.selectedD20).toEqual({ kept, discarded: a + b - kept, reason: mode })
+                expect(result.terms[0].results).toEqual([kept])
+                expect([result.diceTotal, result.total]).toEqual([kept, kept - 2])
+                counts[kept]++
+                if (result.selectedD20?.discarded === kept) ties++
+            }
+        }
+        expect(ties).toBe(20)
+        expect(counts[20]).toBe(mode === "advantage" ? 39 : 1)
+        for (let face = 1; face <= 20; face++) expect(counts[face]).toBe(mode === "advantage" ? 2 * face - 1 : 41 - 2 * face)
+    })
+
+    it("consumes a d4 override once, independently of both natural d20s", () => {
+        const values = [3, 20, 2]
+        const result = rollDice({ ...d20, mode: "advantage", terms: [...d20.terms, { dice: "d4", quantity: 2 }] },
+            { override: { dice: "d4", exact: 4 }, randomInt: () => values.shift()! })
+        expect(result.selectedD20).toEqual({ kept: 20, discarded: 3, reason: "advantage" })
+        expect(result.terms[1].results).toEqual([4, 2])
+        expect(result.total).toBe(24)
+    })
+
+    it.each([{ exact: 8 }, { min: 8 }, { max: 8 }, { min: 10, max: 8 }])("keeps intentional overrides %j", override => {
+        const result = rollDice({ ...d20, mode: "advantage" }, { override: { dice: "d20", ...override },
+            randomInt: (min, max) => Math.min(max - 1, Math.max(min, 8)) })
+        expect(result.selectedD20?.kept).toBe(8)
+        expect(result.selectedD20!.discarded).toBeLessThanOrEqual(8)
+    })
     it("rolls multiple terms with a modifier", () => {
         const values = [4, 2, 3]
         const result = rollDice(
