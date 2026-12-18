@@ -6,6 +6,7 @@ import { DiceRollerProvider } from "@/features/dice-roller/components/dice-roll-
 import { DiceRollerFab } from "@/features/dice-roller/components/dice-roller-fab"
 import { WindowProvider } from "@/core/context/window-context"
 import { requestDiceRoll } from "@/features/dice-roller/dice-api"
+import { VISUAL_TIMEOUT_MS } from "@/features/dice-roller/visual/dice-surface"
 import { getDiceBoxPoolStats, resetDiceBoxPoolForTests, warmDiceBoxPool } from "@/features/dice-roller/dice-box-loader"
 import { colors } from "@/lib/config/colors"
 
@@ -511,6 +512,39 @@ describe("DiceRollerPanel", () => {
         const d100Dice = screen.getAllByTestId("dice-visual-die").filter((node) => node.getAttribute("data-source-dice") === "d100")
         expect(d100Dice).toHaveLength(2)
         expect(d100Dice.map((node) => node.getAttribute("data-value"))).toEqual(["8", "8"])
+    })
+
+    it("mostra o aviso e o total ao expirar uma animação e reutiliza o motor sem aviso na próxima", async () => {
+        const warning = "Animação interrompida. Exibindo o resultado oficial."
+        const settled = vi.fn()
+        diceBoxMocks.roll.mockReturnValueOnce(new Promise<void>(() => {}))
+        const view = render(<DiceRollerPanel onRollSettled={settled} />)
+        await waitFor(() => expect(diceBoxMocks.initialize).toHaveBeenCalled())
+        vi.useFakeTimers()
+        try {
+            fireEvent.click(screen.getByRole("button", { name: "JOGAR" }))
+            await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+            expect(diceBoxMocks.roll).toHaveBeenCalledTimes(1)
+            await act(async () => { await vi.advanceTimersByTimeAsync(VISUAL_TIMEOUT_MS - 1) })
+            expect(screen.queryByText(warning)).not.toBeInTheDocument()
+            expect(settled).not.toHaveBeenCalled()
+            await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+            expect(screen.getByText(warning)).toBeInTheDocument()
+            expect(within(screen.getByTestId("dice-result-summary")).getByText("16")).toBeInTheDocument()
+            expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rollId: "roll-1", total: 16 }))
+
+            const next = { rollId: "roll-2", terms: [{ dice: "d20" as const, quantity: 1, results: [12] }],
+                mode: "normal" as const, diceTotal: 12, modifier: 3, total: 15, createdAt: "" }
+            view.rerender(<DiceRollerPanel onRollSettled={settled} externalResult={next} />)
+            await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+            expect(screen.queryByText(warning)).not.toBeInTheDocument()
+            expect(diceBoxMocks.roll).toHaveBeenCalledTimes(2)
+            expect(diceBoxMocks.roll.mock.contexts[1]).toBe(diceBoxMocks.roll.mock.contexts[0])
+            expect(within(screen.getByTestId("dice-result-summary")).getByText("15")).toBeInTheDocument()
+            expect(settled).toHaveBeenCalledTimes(2)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it("keeps the numeric result visible when the 3D stage cannot initialize", async () => {
