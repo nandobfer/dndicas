@@ -257,8 +257,11 @@ function route(draft: boolean) {
         if (result.type === "gesture") {
             const drag = req.headers.get("X-Gesture")
             if (drag === "reserve" && result.data.items.length) return ok({ ticket: reserveDrag(result.data) }, { headers: privateHeaders })
-            if (drag === "start" && result.data.items.length)
-                return ok({ drag: startDrag(result.data, req.headers.get("X-Reservation") ?? "") }, { headers: privateHeaders })
+            if (drag === "start" && result.data.items.length) {
+                const session = startDrag(result.data, req.headers.get("X-Reservation") ?? "")
+                if (session) await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, session)
+                return ok({ drag: session }, { headers: privateHeaders })
+            }
             if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
             const rejected = await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
             if (rejected) return ok({ synced: false, rejected }, { headers: privateHeaders })

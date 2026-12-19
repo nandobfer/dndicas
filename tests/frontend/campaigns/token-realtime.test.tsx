@@ -4,7 +4,7 @@ import { act, renderHook } from "@testing-library/react"
 import { useTokenRealtime } from "@/features/campaigns/hooks/useTokenRealtime"
 import type { Campaign } from "@/features/campaigns/types"
 import { CAMPAIGN_EVENTS as events } from "@/features/campaigns/constants"
-const listeners = new Map<string, (e: unknown) => void>()
+const listeners = new Map<string, (e: unknown) => void | Promise<void>>()
 vi.mock("@/lib/pusher/client", () => ({
     acquireChannel: () => ({ bind: listeners.set.bind(listeners), unbind: listeners.delete.bind(listeners) }),
     releaseChannel: vi.fn(),
@@ -20,22 +20,35 @@ it("cancela a sessão mesmo com a abertura em trânsito e usa outra no próximo 
     const cmd = { action: "move" as const, targets: [{ id: "t", revision: 1 }], position: { x: 1, y: 2 }, free: false }
     const clock = vi.spyOn(performance, "now").mockReturnValue(5000)
     try {
+        let activate!: (value: unknown) => void
+        const response = new Promise((resolve) => {
+            activate = resolve
+        })
         post.mockResolvedValueOnce({ data: { data: { ticket: "first" } } })
-            .mockResolvedValueOnce({ data: { data: { drag: "a" } } })
+            .mockReturnValueOnce(response)
             .mockResolvedValueOnce({})
         await act(async () => {
             result.current.send(cmd)
+            clock.mockReturnValue(5160)
+            result.current.send({ ...cmd, position: { x: 40, y: 2 } })
             await Promise.resolve()
+            expect(post.mock.calls[1][1].position.x).toBe(40)
+            clock.mockReturnValue(5300)
             result.current.send(cmd, true)
+            clock.mockReturnValue(5320)
+            activate({ data: { data: { drag: "a" } } })
         })
         expect(post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])).toEqual(["reserve", "start", "a"])
         expect(post.mock.calls[2][2].headers["X-Cancel"]).toBe("1")
-        clock.mockReturnValue(5100)
+        clock.mockReturnValue(5400)
         post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } })
             .mockResolvedValueOnce({ data: { data: { drag: "b" } } })
             .mockResolvedValueOnce({ data: { data: { synced: true } } })
         await act(async () => result.current.send(cmd))
         expect(post.mock.calls[4][2].headers["X-Reservation"]).toBe("second")
+        expect(post).toHaveBeenCalledTimes(5)
+        clock.mockReturnValue(5500)
+        await act(async () => result.current.send(cmd))
         expect(post.mock.calls[5][2].headers).toMatchObject({ "X-Gesture": "b", "X-Cancel": "0" })
     } finally {
         clock.mockRestore()
@@ -52,11 +65,9 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
     const suspended = new Promise((resolve) => {
         resume = resolve
     })
-    const ok = { data: { data: { synced: true } } }
     try {
         post.mockResolvedValueOnce({ data: { data: { ticket: "first" } } })
             .mockResolvedValueOnce({ data: { data: { drag: "a" } } })
-            .mockResolvedValueOnce(ok)
             .mockReturnValue(suspended)
         await act(async () => result.current.send(cmd))
         for (const x of [5700, 6400, 7100]) {
@@ -64,19 +75,60 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
             await act(async () => result.current.send({ ...cmd, position: { x, y: 2 } }))
         }
         if (cancelled) await act(async () => result.current.send(cmd, true))
-        post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } })
-            .mockResolvedValueOnce({ data: { data: { drag: "b" } } })
-            .mockResolvedValueOnce(ok)
+        post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } }).mockResolvedValueOnce({ data: { data: { drag: "b" } } })
         await act(async () => resume({ data: { data: { synced: false, rejected: "expired" } } }))
         const sessions = post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])
         expect(sessions.filter((id) => id === "start")).toHaveLength(cancelled ? 1 : 2)
         if (!cancelled) {
-            expect(sessions.at(-1)).toBe("b")
+            expect(sessions.at(-1)).toBe("start")
             expect(post.mock.calls.at(-1)![1].position.x).toBe(7100)
         }
     } finally {
         clock.mockRestore()
         post.mockReset()
+    }
+})
+it("aceita a maior sequência mesmo quando o GET mais antigo termina por último e desconta a idade do TTL", async () => {
+    vi.useFakeTimers()
+    try {
+        const c = { id: "c", me: { id: "b", userId: "b" } } as Campaign
+        const refresh = vi.fn()
+        const { result } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
+        const frame = {
+            campaignId: "c",
+            sceneId: "s",
+            version: 1,
+            memberId: "a",
+            kind: "move",
+            sequence: 2,
+            at: 60,
+            deliveredAt: 80,
+            items: [],
+        }
+        let finish!: (value: unknown) => void
+        get.mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve
+            }),
+        ).mockResolvedValueOnce({ data: { data: frame } })
+        const first = listeners.get(events.preview)!({ ...frame, sequence: 1 })
+        vi.advanceTimersByTime(60)
+        const second = listeners.get(events.preview)!(frame)
+        vi.advanceTimersByTime(20)
+        await act(async () => {
+            await second
+        })
+        expect(result.current.frames[0].sequence).toBe(2)
+        vi.advanceTimersByTime(130)
+        await act(async () => {
+            finish({ data: { data: { ...frame, sequence: 3, at: 180, deliveredAt: 210 } } })
+            await first
+        })
+        expect(result.current.frames[0].sequence).toBe(3)
+        act(() => vi.advanceTimersByTime(1290))
+        expect(result.current.frames).toHaveLength(0)
+    } finally {
+        vi.useRealTimers()
     }
 })
 it("ignora publicação e sequência antigas e encerra a prévia no cancelamento e no desmonte", async () => {

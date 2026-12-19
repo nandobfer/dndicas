@@ -167,7 +167,7 @@ it("filtra lista, gestos mistos e imagem; revalida controle de movimento sem lei
     await call(add(pseudo))
     const targets = references((await read()).items),
         cmd = { action: "move", targets, position, free: true }
-    expect((await call(cmd, { path: ["gestures"], drag: await begin(cmd) })).status).toBe(200)
+    await begin(cmd)
     const events = m.publish.mock.calls.filter(([channels]) => channels.includes("private-campaigns-u-p"))
     expect(JSON.stringify(events)).not.toContain(targets[0].id)
     expect(JSON.stringify(events)).not.toContain("position")
@@ -262,7 +262,7 @@ it.each(["remoção", "ocultação"])("revalida a entrega após %s durante a pub
         } else await call({ action: "edit", targets, patch: { hidden: true } })
     })
     const cmd = { action: "move", targets, position, free: true }
-    expect((await call(cmd, { path: ["gestures"], drag: await begin(cmd) })).ok).toBe(true)
+    await begin(cmd)
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     expect(signal).not.toHaveProperty("items")
     m.actor = "p"
@@ -274,7 +274,7 @@ it.each(["perfil", "identidade"])("revalida %s no fim da leitura de um quadro", 
     await call(add())
     const targets = references((await read()).items)
     const cmd = { action: "move", targets, position, free: true }
-    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    await begin(cmd)
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     m.actor = "p"
     permission.mockClear().mockResolvedValueOnce({ id: "p" })
@@ -289,7 +289,7 @@ it.each(["ocultação", "revogação"])("bloqueia %s concorrente durante a reval
     await call(add())
     const targets = references((await read()).items)
     const cmd = { action: "move", targets, position, free: true }
-    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    await begin(cmd)
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     m.actor = "p"
     let hiddenStatus: number | undefined
@@ -311,7 +311,7 @@ it.each(["ocultação", "revogação"])("bloqueia %s concorrente durante a reval
 it("relê a revisão após o snapshot mesmo quando o quadro continua pendente no processo", async () => {
     await call(add())
     const cmd = { action: "move", targets: references((await read()).items), position, free: true }
-    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    await begin(cmd)
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     m.actor = "p"
     snapshotAccess.mockImplementationOnce(async (_user, _marker, session: mongoose.ClientSession) => {
@@ -328,7 +328,7 @@ it("descarta a prévia quando a republicação oculta o token após a primeira l
     const targets = references((await read()).items)
     expect((await call({ action: "edit", targets, patch: { hidden: true } }, { draft: true })).status).toBe(200)
     const cmd = { action: "move", targets, position, free: true }
-    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    await begin(cmd)
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     m.actor = "p"
     const versions: number[] = []
@@ -373,7 +373,7 @@ it("limita reservas, libera timers e rejeita a reserva antiga mesmo após expira
 it("libera a sessão, a prévia e a reserva pendente ao arquivar a campanha", async () => {
     await call(add())
     const cmd = { action: "move", targets: references((await read()).items), position, free: true }
-    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    await begin(cmd)
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     const ticket = await reserve(cmd)
     const frame = pendingPreview(id, 1, signal.memberId)!.data
@@ -388,7 +388,6 @@ it("troca de dispositivo com relógio dez minutos atrás sem aceitar abertura an
     const ticket = await reserve(cmd)
     const ahead = Date.now() + 600000
     const drag = await begin(cmd, ahead)
-    await call(cmd, { path, drag, sequence: ahead })
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     const observe = async () => (await (await call(undefined, { path: ["gestures", signal.memberId] })).json()).data
     expect((await (await call(cmd, { path, drag: "start", ticket, sequence: ahead - 1 })).json()).data.drag).toBeNull()
@@ -401,8 +400,7 @@ it("troca de dispositivo com relógio dez minutos atrás sem aceitar abertura an
         clock.mockReturnValue(Date.now() + GESTURE_TTL + 1)
         expect((await (await call(cmd, { path, drag: "start", ticket, sequence: ahead - 1 })).json()).data.drag).toBeNull()
         expect((await (await call(cmd, { path, drag, sequence: ahead + 2 })).json()).data).toEqual({ synced: false, rejected: "expired" })
-        const next = await begin(cmd, Date.now())
-        await call(cmd, { path, drag: next, sequence: Date.now() })
+        await begin(cmd, Date.now())
         expect((await observe()).sequence).toBeGreaterThan(second)
     } finally {
         clock.mockRestore()
@@ -414,6 +412,7 @@ it("não reabre o arrasto cancelado após o TTL para quem acabou de entrar", asy
     const path = ["gestures"],
         ticket = await reserve(cmd),
         drag = await begin(cmd)
+    m.publish.mockClear()
     await call(cmd, { path, drag, sequence: 2, cancel: true })
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2]
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + GESTURE_TTL + 10)
@@ -425,8 +424,7 @@ it("não reabre o arrasto cancelado após o TTL para quem acabou de entrar", asy
         expect((await (await call(undefined, { path: readPath })).json()).data).toBeNull()
         m.actor = "gm"
         expect((await (await call(cmd, { path, drag: "start", ticket, sequence: 1 })).json()).data.drag).toBeNull()
-        const next = await begin(cmd, 3)
-        await call(cmd, { path, drag: next, sequence: 3 })
+        await begin(cmd, 3)
         m.actor = "p"
         expect((await (await call(undefined, { path: readPath })).json()).data.sequence).toBeGreaterThan(signal.sequence)
     } finally {
@@ -438,7 +436,13 @@ it.each([true, false])("encerra o gesto mesmo com cancelamento primeiro: %s", as
     const targets = references((await read()).items)
     const cmd = { action: "move", targets, position, free: true },
         drag = await begin(cmd)
-    for (const cancel of [first, !first]) await call(cmd, { path: ["gestures"], drag, cancel, sequence: cancel ? 2 : 1 })
+    m.publish.mockClear()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 70)
+    try {
+        for (const cancel of [first, !first]) await call(cmd, { path: ["gestures"], drag, cancel, sequence: cancel ? 3 : 2 })
+    } finally {
+        clock.mockRestore()
+    }
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2]
     expect(signal.sequence).toBeGreaterThan(0)
     expect(m.publish.mock.calls.some(([, event]) => event === "campaigns.tokens.preview")).toBe(!first)

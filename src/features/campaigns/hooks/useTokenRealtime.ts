@@ -5,15 +5,16 @@ import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { CAMPAIGN_EVENTS as events } from "../constants"
 import type { Campaign } from "../types"
 import type { Command } from "../tokens/schema"
-import { gestureScope, GESTURE_TTL } from "../table/gestures"
+import { GESTURE_TTL } from "../table/gestures"
 import type { Preview } from "../server/token-realtime"
+type DragSession = { id: string; firstSequence: number }
 export function useTokenRealtime(c: Campaign, sceneId: string, version: number, draft: boolean, refresh: () => void) {
     const [frames, set] = useState<Preview[]>([]),
         [offline, fail] = useState(false),
         last = useRef(-Infinity),
         counter = useRef(0),
         latest = useRef<Command | null>(null),
-        drag = useRef<Promise<string | null> | null>(null)
+        drag = useRef<Promise<DragSession | null> | null>(null)
     const user = c.me.userId,
         id = c.id,
         member = c.me.id
@@ -22,9 +23,8 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         if (!available) return
         const name = campaignsUserChannel(user),
             channel = acquireChannel(name),
-            scope = gestureScope(sceneId, version),
             timers = new Map<string, ReturnType<typeof setTimeout>>()
-        const cancelled = new Map<string, number>()
+        const seen = new Map<string, number>()
         const requests = new AbortController()
         let generation = 0
         const clear = (key: string) => {
@@ -46,7 +46,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                 signal.sceneId !== sceneId ||
                 signal.version !== version ||
                 signal.memberId === member ||
-                signal.sequence <= (cancelled.get(signal.memberId) ?? 0)
+                signal.sequence <= (seen.get(signal.memberId) ?? 0)
             )
                 return
             const epoch = generation
@@ -73,10 +73,16 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                 e.memberId !== signal.memberId ||
                 e.campaignId !== id ||
                 e.memberId === member ||
-                e.sequence <= (cancelled.get(e.memberId) ?? 0) ||
-                !scope.accept({ ...e, at: now - age }, now)
+                e.sceneId !== sceneId ||
+                e.version !== version ||
+                !Number.isSafeInteger(e.sequence) ||
+                e.sequence <= (seen.get(e.memberId) ?? 0) ||
+                !Number.isFinite(age) ||
+                age >= GESTURE_TTL
             )
                 return
+            // O servidor já limita a frequência. GETs sobrepostos podem terminar em qualquer ordem.
+            seen.set(e.memberId, e.sequence)
             clear(e.memberId)
             set((old) => [e, ...old])
             timers.set(
@@ -86,7 +92,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         }
         const cancel = (e: Preview) => {
             if (e.campaignId === id && e.sceneId === sceneId && e.version === version) {
-                cancelled.set(e.memberId, Math.max(cancelled.get(e.memberId) ?? 0, e.sequence))
+                seen.set(e.memberId, Math.max(seen.get(e.memberId) ?? 0, e.sequence))
                 set((old) => old.filter((f) => f.memberId !== e.memberId || f.sequence > e.sequence))
             }
         }
@@ -98,7 +104,6 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
             latest.current = null
             requests.abort()
             timers.forEach(clearTimeout)
-            scope.destroy()
             channel.unbind(events.tokens, update)
             channel.unbind(events.preview, preview)
             channel.unbind(events.cancelled, cancel)
@@ -118,14 +123,16 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         const sequence = ++counter.current
         const headers = { "If-Match": version, "X-Sequence": sequence }
         if (!cancel && (!drag.current || now - last.current >= GESTURE_TTL)) {
-            const opening: Promise<string | null> = api
+            const opening: Promise<DragSession | null> = api
                 .post<{ data: { ticket: string | null } }>(url, cmd, { headers: { ...headers, "X-Gesture": "reserve" } })
                 .then(async ({ data }) => {
-                    if (drag.current !== opening || !data.data.ticket) return null
-                    const response = await api.post<{ data: { drag: string | null } }>(url, cmd, {
-                        headers: { ...headers, "X-Gesture": "start", "X-Reservation": data.data.ticket },
+                    if (drag.current !== opening || !data.data.ticket || !latest.current) return null
+                    const firstSequence = counter.current
+                    const response = await api.post<{ data: { drag: string | null } }>(url, latest.current, {
+                        headers: { ...headers, "X-Sequence": firstSequence, "X-Gesture": "start", "X-Reservation": data.data.ticket },
                     })
-                    return response.data.data.drag
+                    const id = response.data.data.drag
+                    return id ? { id, firstSequence } : null
                 })
             drag.current = opening
         }
@@ -143,8 +150,12 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                     return
                 }
                 if (!cancel && (session !== drag.current || counter.current !== sequence)) return
+                if (!cancel && sequence === gesture.firstSequence) {
+                    fail(false)
+                    return
+                }
                 const response = await api.post<{ data: { rejected?: string } }>(url, cmd, {
-                    headers: { ...headers, "X-Gesture": gesture, "X-Cancel": cancel ? "1" : "0" },
+                    headers: { ...headers, "X-Gesture": gesture.id, "X-Cancel": cancel ? "1" : "0" },
                 })
                 if (cancel || session !== drag.current || !latest.current) return
                 if (response.data.data.rejected === "expired") {
