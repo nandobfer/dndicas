@@ -216,8 +216,9 @@ export default function MapEditorWindow({
     function rebase() {
         if (!current || !loaded) return
         if (name === base.name) rename(current.name)
-        if (!changed) set({ items: [current.grid], index: 0 })
-        mark((changed || approve) && !current.calibrated && JSON.stringify(grid) === JSON.stringify(current.grid))
+        const sameGrid = JSON.stringify(grid) === JSON.stringify(current.grid)
+        if (!changed && !sameGrid) set({ items: [current.grid], index: 0 })
+        mark((changed || approve) && !current.calibrated && sameGrid)
         saved(current)
         review(undefined)
         showCurrent(false)

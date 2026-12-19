@@ -115,6 +115,30 @@ it("sincroniza campos e histórico, preserva o rascunho ao minimizar e confirma 
     fireEvent.click(screen.getByText("Descartar"))
     expect(screen.queryByLabelText("Colunas")).toBeNull()
 })
+it("preserva Refazer ao aceitar uma renomeação concorrente com a mesma grade", async () => {
+    await open()
+    const size = screen.getByLabelText("Célula (px)")
+    fireEvent.change(size, { target: { value: "84.5" } })
+    fireEvent.blur(size)
+    fireEvent.click(screen.getByLabelText("Desfazer"))
+    expect(size).toHaveValue("70")
+    expect(screen.getByLabelText("Refazer")).toBeEnabled()
+    fireEvent.click(screen.getByText("Confirmar calibração atual"))
+
+    const current = { ...map, name: "Maré", grid: { ...map.grid }, revision: 2, version: 2, versionId: "v2", image: "/v2/image" }
+    m.get.mockImplementation(async (path) => ok(path.endsWith("/a") ? current : { items: [current], total: 1 }))
+    m.request.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    fireEvent.click(screen.getByText("Salvar"))
+    fireEvent.click(await screen.findByText("Recarregar sem perder rascunho"))
+    const accept = await screen.findByText("Usar revisão atual e manter rascunho")
+    await waitFor(() => expect(accept).toBeEnabled())
+    fireEvent.click(accept)
+
+    expect(screen.getByLabelText("Nome do mapa")).toHaveValue("Maré")
+    expect(screen.getByLabelText("Refazer")).toBeEnabled()
+    fireEvent.click(screen.getByLabelText("Refazer"))
+    expect(size).toHaveValue("84.5")
+})
 it.each([true, false])("adota a grade remota após conflito com mera confirmação local (calibrada: %s)", async (calibrated) => {
     await open()
     const grid = { ...initialGrid, size: 83, x: 12.5 }
