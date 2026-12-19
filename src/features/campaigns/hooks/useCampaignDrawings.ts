@@ -83,9 +83,18 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
         gcTime: 0,
         networkMode: "always",
         retry: false,
-        mutationFn: async ({ cmd, operation }: { cmd: Command; operation: string; tempId?: string }) =>
+        mutationFn: async ({
+            cmd,
+            operation,
+            finish,
+        }: {
+            cmd: Command
+            operation: string
+            tempId?: string
+            finish?: { session: string; sequence: number }
+        }) =>
             room
-                ? room.command("drawings", cmd, operation)
+                ? room.command("drawings", cmd, operation, finish)
                 : unwrapApi(
                       (
                           await api.post<ApiResponse<DrawingResult>>(url + "/commands", cmd, {
@@ -114,7 +123,7 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
             await client.invalidateQueries({ queryKey: key })
         },
     })
-    const blocked = draft || paused || !data || query.isError || mutation.isPending
+    const blocked = draft || paused || room?.ready === false || !data || query.isError || mutation.isPending
     const pending = mutation.variables
     const preview =
         data &&
@@ -141,7 +150,8 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
         commit(cmd: Command) {
             if (blocked) return
             const tempId = cmd.action === "create" ? randomId() : undefined
-            mutation.mutate({ cmd, tempId, operation: randomId() })
+            const finish = cmd.action === "create" ? room?.finalizePreview() : undefined
+            mutation.mutate({ cmd, tempId, operation: randomId(), finish })
         },
     }
 }

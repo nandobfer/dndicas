@@ -81,7 +81,7 @@ export function useCampaignTokens(
             if (draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "scenes"] })
         },
     })
-    const blocked = paused || !data || query.isError || mutation.isPending
+    const blocked = paused || room?.ready === false || !data || query.isError || mutation.isPending
     return {
         data: queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined),
         realtime,

@@ -3,6 +3,8 @@ import { Doc } from "yjs"
 import { getIntegrationConfig } from "@/lib/integrations/config"
 import { settings } from "./environment"
 import { closers, generation } from "./lifecycle"
+import { DiagnosticError, type DiagnosticCode } from "../diagnostics"
+import { probePublic } from "./probe"
 
 type Grant = { id: string; token: string; until: number }
 type Event = { type: string; id: string; payload: string }
@@ -10,28 +12,33 @@ export async function controller(scope: string, receive: (message: Event) => voi
     const version = generation()
     const fields = await getIntegrationConfig("hocuspocus")
     const config = settings(fields)
-    if (!fields.serverKey || !/^([0-9a-f]{64})$/.test(fields.serverKey)) throw Error("Confira a chave do servidor.")
+    if (!fields.serverKey || !/^([0-9a-f]{64})$/.test(fields.serverKey)) throw new DiagnosticError("KEY")
     const response = await fetch(config.internal + "/health", {
         redirect: "error",
         cache: "no-store",
         signal: AbortSignal.timeout(4000),
     }).catch(() => null)
-    if (!response?.ok) throw Error("Serviço indisponível. Confira DNS e rede interna.")
-    const health = await response.json()
-    if (!health.ok || health.protocol !== 1 || health.hocuspocus !== "4.11.0") throw Error("Protocolo incompatível.")
+    if (!response) throw new DiagnosticError("NETWORK")
+    if (!response.ok) throw new DiagnosticError("HEALTH")
+    const health = await response.json().catch(() => null)
+    if (!health?.ok || health.protocol !== 1 || health.hocuspocus !== "4.11.0") throw new DiagnosticError("PROTOCOL")
     if (version !== generation()) throw Error("Configuração alterada. Tente novamente.")
     const name = `${config.namespace}:${config.instance}:${crypto.randomUUID()}`
     const doc = new Doc(),
         requests = new Map<string, (g?: Grant) => void>()
     let closed = false,
         ready = false
+    let rejected = false
     const provider = new HocuspocusProvider({
         url: config.internal.replace(/^http/, "ws") + "/internal",
         name,
         document: doc,
         awareness: null,
         token: fields.serverKey,
-        onAuthenticationFailed: close,
+        onAuthenticationFailed: () => {
+            rejected = true
+            close()
+        },
         onClose: close,
         onStateless: ({ payload }) => {
             const m = JSON.parse(payload)
@@ -58,8 +65,9 @@ export async function controller(scope: string, receive: (message: Event) => voi
             if (ready && provider.synced && !provider.hasUnsyncedChanges) return
             await new Promise((resolve) => setTimeout(resolve, 15))
         }
+        const code = rejected ? "KEY" : closed ? "INTERNAL" : "SYNC"
         close()
-        throw Error("Confira a chave, o namespace e a sincronização interna.")
+        throw new DiagnosticError(code)
     }
     await flush()
     const emit = (value: unknown) => {
@@ -80,7 +88,7 @@ export async function controller(scope: string, receive: (message: Event) => voi
                     clearTimeout(timer)
                     requests.delete(requestId)
                     if (g) resolve({ name, url: config.url, id: g.id, token: g.token, until: g.until })
-                    else reject(Error("Ingresso recusado."))
+                    else reject(new DiagnosticError("GRANT"))
                 })
                 emit({ type: "grant", requestId, origin: config.origin, clientId, cursor })
             })
@@ -90,10 +98,14 @@ export async function controller(scope: string, receive: (message: Event) => voi
 
 export async function diagnostic(request: Request) {
     const { environment } = await import("./environment")
-    const { clientId } = await request.json()
-    if (request.headers.get("origin") !== environment().origin || !Number.isSafeInteger(clientId) || closers.size >= 100)
-        return new Response(null, { status: 403 })
+    const fail = (code: DiagnosticCode, status = 503) =>
+        Response.json({ code }, { status, headers: { "Cache-Control": "private, no-store" } })
     try {
+        const origin = environment().origin
+        if (!origin || request.headers.get("origin") !== origin) return fail("ORIGIN", 403)
+        const { clientId, probe } = await request.json()
+        if (probe === true) return fail(await probePublic(settings(await getIntegrationConfig("hocuspocus")).url, origin))
+        if (!Number.isSafeInteger(clientId) || closers.size >= 100) return fail("GRANT", 403)
         const link = await controller(
             "diagnostic",
             (m) => {
@@ -110,7 +122,7 @@ export async function diagnostic(request: Request) {
         )
         setTimeout(link.close, 31000).unref()
         return Response.json(await link.grant(clientId, false), { headers: { "Cache-Control": "private, no-store" } })
-    } catch {
-        return new Response(null, { status: 503 })
+    } catch (error) {
+        return fail(error instanceof DiagnosticError ? error.code : "CONFIG")
     }
 }

@@ -7,6 +7,7 @@ import { drawTitles, scaleShape, type DrawKind } from "../../drawings/geometry"
 function kindTitle(shape: Shape) {
     if (shape.kind === "text") return "Texto"
     if (shape.kind === "note") return "Anotação"
+    if (shape.kind === "measure") return "Medição"
     return drawTitles[shape.kind as DrawKind] ?? shape.kind
 }
 

@@ -3,10 +3,10 @@ import type { Control } from "../components/maps/MapViewport"
 import type { Campaign } from "../types"
 import type { Preview } from "../scenes/schema"
 import type { Drawing, Shape } from "../drawings/schema"
-import type { DrawKind } from "../drawings/geometry"
+import { shapeWorldPoints, type DrawKind } from "../drawings/geometry"
 import { drawDrawingSelection, drawDrawings } from "../drawings/renderer"
 import { createToolInteraction, type ShapeStyle, type ToolActions } from "../tools/interaction"
-import { drawVisuals, type VisualEntry, type VisualMeta } from "../tools/renderer"
+import { drawVisual, drawVisuals, type VisualEntry, type VisualMeta } from "../tools/renderer"
 import { shortcutMode, drawShortcuts, type ToolMode } from "../tools/shortcuts"
 import { initialOptions, type MeasureMode } from "../tools/measurements"
 import type { Options } from "../tools/schema"
@@ -17,6 +17,7 @@ export function useTableTools(owner: boolean, color: string) {
     const [mode, setModeState] = useState<ToolMode>("select")
     const [drawKind, setDrawKind] = useState<DrawKind>("pen")
     const [options, setOptionsState] = useState<Options>({ ...initialOptions })
+    const [pinned, setPinned] = useState(false)
     const [style, setStyleState] = useState<ShapeStyle>({
         color,
         stroke: 4,
@@ -39,6 +40,8 @@ export function useTableTools(owner: boolean, color: string) {
         drawKind,
         setDrawKind: useCallback((kind: DrawKind) => setDrawKind(kind), []),
         options,
+        pinned,
+        setPinned,
         optionsMode: options.mode,
         setOptions,
         setMeasureMode,
@@ -132,10 +135,14 @@ export function useTableToolCanvas({
                     mode,
                     drawKind: l.tools.drawKind,
                     options: l.tools.options,
+                    pinned: l.tools.pinned,
                     style: l.tools.style,
                     grid: l.map.grid,
                     owner: l.tools.owner,
-                    blocked: l.paused || (["draw", "edit", "text", "note"].includes(mode) && (l.drawings.blocked || !!l.drawings.failed)),
+                    blocked:
+                        l.paused ||
+                        ((["draw", "edit", "text", "note"].includes(mode) || (mode === "measure" && l.tools.pinned)) &&
+                            (l.drawings.blocked || !!l.drawings.failed)),
                     drawings: l.drawings.items,
                     selectedId: l.tools.selectedDrawingId,
                     zoom: () => control.camera().zoom,
@@ -171,7 +178,21 @@ export function useTableToolCanvas({
         const full = control.register("tools", (ctx, frame) => {
                 const l = latest.current,
                     override = editOverrideRef.current
-                drawDrawings(ctx, l.drawings.items, override)
+                for (const item of l.drawings.items) {
+                    const shape = override?.id === item.id ? override.shape : item.shape
+                    if (shape.kind === "measure" && shape.options) {
+                        drawVisual(
+                            ctx,
+                            frame,
+                            {
+                                memberId: item.author,
+                                at: 0,
+                                visual: { kind: "measure", points: shapeWorldPoints(shape), options: shape.options },
+                            },
+                            { ...metaOf(item.author), color: shape.color },
+                        )
+                    } else drawDrawings(ctx, [item], override)
+                }
                 const entries: VisualEntry[] = l.realtime.frames.map((f) => ({
                     memberId: f.memberId,
                     visual: f.visual,

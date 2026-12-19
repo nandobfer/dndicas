@@ -28,6 +28,7 @@ export type ToolActions = {
     mode: ToolMode
     drawKind: DrawKind
     options: Options
+    pinned?: boolean
     style: ShapeStyle
     grid: Grid
     owner: boolean
@@ -237,15 +238,17 @@ export function createToolInteraction(read: () => ToolActions) {
                 const quick = !s.moved && performance.now() - s.downAt < 350
                 a.end(quick ? { kind: "ping", at: s.start } : undefined)
             } else if (s.kind === "measure") {
+                const fixed = a.pinned && newShape("measure", s.points, { ...a.style, rotation: 0, options: a.options })
+                if (fixed) a.commit(fixed)
                 a.end()
             } else if (s.kind === "draw") {
                 const shape = currentShape(a)
-                if (s.previewStarted) a.end()
                 if (shape) {
                     const valid =
                         s.drawKind === "polygon" ? shape.points.length >= 3 : s.drawKind === "pen" ? shape.points.length >= 2 : true
                     if (valid) a.commit(shape)
                 }
+                if (s.previewStarted) a.end()
             } else if (s.kind === "edit") {
                 if (s.editItem && s.original && a.canEdit(s.editItem) && s.moved) {
                     const shape = transformDrag(s.original, s.start, s.last, s.anchor)

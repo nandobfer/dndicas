@@ -1,5 +1,9 @@
 # Hocuspocus · DND-110
 
+`environment.ts` exige os dois marcadores da prévia e projeto separado. Sem os marcadores, uma imagem de produção só aceita o projeto Compose `dndicas` com origem `https://dndicas.com.br`. Qualquer outra identidade bloqueia a resolução do registro de produção.
+
+O diagnóstico administrativo devolve códigos fechados de `diagnostics.ts`. Depois de falha pública opaca, `server/probe.ts` verifica TLS e upgrade em `/ws` sem ingresso nem cookies, apenas em domínio público IPv4 na porta padrão. Uma resposta inconclusiva mantém a orientação geral. A mesa continua com erro genérico.
+
 `src/features/hocuspocus/server` implementa o protocolo 1 do serviço compartilhado. A configuração é resolvida em runtime. Só o controlador recebe `serverKey`. Produção usa o registro lógico; prévia e desenvolvimento usam sufixo derivado de ambiente, projeto e origem. A troca de configuração invalida controladores por `lifecycle.ts`.
 
 `src/features/campaigns/server/realtime/room.ts` compartilha uma abertura por publicação no processo Node. A rota de ingresso verifica origem, JWT, acesso real e efetivo, vínculo e publicação. Aguarde `ready`, sincronização e confirmação dos updates antes de `grant`. O serviço associa o `id` opaco ao participante e filtra Awareness. Nunca aceite autoria, papel ou destinatários do payload.

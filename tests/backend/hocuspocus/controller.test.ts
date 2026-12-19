@@ -1,12 +1,17 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
-import { controller } from "@/features/hocuspocus/server/controller"
+import { controller, diagnostic } from "@/features/hocuspocus/server/controller"
+import { environment } from "@/features/hocuspocus/server/environment"
+import { probeFailure, probePublic } from "@/features/hocuspocus/server/probe"
+import { request } from "node:https"
+import { EventEmitter } from "node:events"
+vi.mock("node:https", () => ({ request: vi.fn() }))
 import { closers, invalidateRooms } from "@/features/hocuspocus/server/lifecycle"
 
-const f = vi.hoisted(() => ({ destroy: vi.fn(), send: vi.fn(), ready: true, denied: false }))
+const f = vi.hoisted(() => ({ destroy: vi.fn(), send: vi.fn(), ready: true, denied: false, badKey: false, namespace: "dndicaspreview" }))
 vi.mock("@/lib/integrations/config", () => ({
     getIntegrationConfig: async () => ({
         serverKey: "a".repeat(64),
-        namespace: "dndicaspreview",
+        namespace: f.namespace,
         internalUrl: "http://hocuspocus:1234",
         publicUrl: "wss://mesa.example.org/ws",
     }),
@@ -17,7 +22,8 @@ vi.mock("@hocuspocus/provider", () => ({
         hasUnsyncedChanges = false
         destroy = f.destroy
         constructor(private options: { onStateless: (event: { payload: string }) => void; onAuthenticationFailed: () => void }) {
-            if (f.ready) options.onStateless({ payload: JSON.stringify({ type: "ready", protocol: 1 }) })
+            if (f.badKey) queueMicrotask(() => options.onAuthenticationFailed())
+            else if (f.ready) options.onStateless({ payload: JSON.stringify({ type: "ready", protocol: 1 }) })
         }
         sendStateless(body: string) {
             f.send(body)
@@ -38,6 +44,8 @@ vi.mock("@hocuspocus/provider", () => ({
 beforeEach(() => {
     vi.clearAllMocks()
     f.ready = true
+    f.badKey = false
+    f.namespace = "dndicaspreview"
     f.denied = false
     vi.stubGlobal(
         "fetch",
@@ -48,6 +56,29 @@ afterEach(() => {
     invalidateRooms()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+})
+it("distingue origem, namespace e credencial sem expor a chave", async () => {
+    const run = async (origin = environment().origin) =>
+        (
+            await diagnostic(
+                new Request("https://example.org/", { method: "POST", headers: { origin }, body: JSON.stringify({ clientId: 1 }) }),
+            )
+        ).json()
+    expect(await run("https://invalid.example")).toEqual({ code: "ORIGIN" })
+    f.namespace = "dndicas"
+    expect(await run()).toEqual({ code: "NAMESPACE" })
+    f.namespace = "dndicaspreview"
+    f.badKey = true
+    expect(await run()).toEqual({ code: "KEY" })
+    expect(closers.size).toBe(0)
+})
+it("distingue certificado, proxy sem upgrade e falha opaca", async () => {
+    expect(probeFailure("CERT_HAS_EXPIRED")).toBe("TLS")
+    expect(probeFailure("ECONNRESET")).toBe("PUBLIC")
+    const req = Object.assign(new EventEmitter(), { end: () => req.emit("response", { destroy: vi.fn() }) })
+    vi.mocked(request).mockReturnValueOnce(req as unknown as ReturnType<typeof request>)
+    expect(await probePublic("wss://mesa.example.org/ws", environment().origin)).toBe("PROXY")
+    expect(JSON.stringify(vi.mocked(request).mock.calls)).not.toContain("a".repeat(64))
 })
 it("entrega apenas o ingresso e encerra o controlador na rotação", async () => {
     const end = vi.fn(),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { api } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { acquireChannel, releaseChannel, getPusherClient, isPusherClientAvailable } from "@/lib/pusher/client"
@@ -19,6 +19,7 @@ type GestureFrame = Signal & {
 }
 export type IncomingVisual = {
     id: string
+    session?: string
     memberId: string
     visual: Visual
     at: number
@@ -55,6 +56,7 @@ export function useToolRealtime({
     paused,
     control,
     onDrawingsChanged,
+    drawingRevision = 0,
 }: {
     campaign: Campaign
     sceneId: string
@@ -63,6 +65,7 @@ export function useToolRealtime({
     paused: boolean
     control: Control | null
     onDrawingsChanged?: () => void
+    drawingRevision?: number
 }) {
     const user = campaign.me.userId,
         member = campaign.me.id,
@@ -583,13 +586,26 @@ export function useToolRealtime({
     useEffect(() => {
         if (!room || paused) return
         const timers = new Map<string, ReturnType<typeof setTimeout>>()
+        room.cancelCapture = () => {
+            controlRef.current?.cancel()
+            controlRef.current?.discardFocus?.()
+            clearTimeout(localTimer.current)
+            setLocal(null)
+            setLocalFocus(null)
+        }
+        room.finishVisual = (operation, member, session) => {
+            const key = `operation:${operation}`
+            if (member) {
+                setFrames((old) => old.map((f) => (f.id === member && f.session === session ? { ...f, id: key, expires: Infinity } : f)))
+            } else setFrames((old) => old.filter((f) => f.id !== key))
+        }
         room.visual = (entry, id) => {
             if (!id) {
                 setFrames([])
                 return
             }
             clearTimeout(timers.get(id))
-            setFrames((old) => [...old.filter((f) => f.memberId !== id), ...(entry ? [entry] : [])])
+            setFrames((old) => [...old.filter((f) => f.id !== id), ...(entry ? [entry] : [])])
             if (entry?.visual.kind === "focus") controlRef.current?.centerOn(entry.visual.at, entry.expires)
             if (entry)
                 timers.set(
@@ -599,11 +615,22 @@ export function useToolRealtime({
         }
         return () => {
             room.visual = undefined
+            room.cancelCapture = undefined
+            room.finishVisual = undefined
             room.end()
             timers.forEach(clearTimeout)
             setFrames([])
         }
     }, [room, paused])
+    // Aguarde o render com a revisão oficial antes de retirar o traço do Canvas.
+    useLayoutEffect(() => {
+        if (!room) return
+        for (const [operation, revision] of room.confirmedDrawings) {
+            if (revision > drawingRevision) continue
+            room.confirmedDrawings.delete(operation)
+            room.finishVisual?.(operation)
+        }
+    }, [room, drawingRevision])
     if (room) {
         const show = (visual: Visual) => {
             clearTimeout(localTimer.current)

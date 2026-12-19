@@ -295,7 +295,7 @@ export async function tokenService(
     }
     if (result.type === "write") {
         if (!draft && (!live || !result.moved)) invalidateRooms(campaignId)
-        invalidatePreviews(campaignId, result.sequence)
+        if (!draft) invalidatePreviews(campaignId, result.sequence)
         await recordAudit({
             userId: actor,
             entidade: "TokenCena",
@@ -305,7 +305,7 @@ export async function tokenService(
         })
         if (draft) await notifyScenes(campaignId, actor)
         if (live && result.moved) return ok({ synced: true, moved: result.moved, revision: result.sequence })
-        const synced = await notifyTokens(campaignId, result.privateOnly ? result.owner : undefined)
+        const synced = await notifyTokens(campaignId, result.privateOnly ? result.owner : undefined, draft)
         return ok({ synced, ...(draft ? { sceneRevision: result.sceneRevision } : { revision: result.sequence }) }, { headers: privateHeaders })
     }
     if (result.type === "repeat" && !draft) return ok({ synced: true, revision: result.sequence, repeated: true }, { headers: privateHeaders })

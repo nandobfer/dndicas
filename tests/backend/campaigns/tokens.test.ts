@@ -3,6 +3,8 @@ import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { NextRequest } from "next/server"
 import { DomainError } from "@/lib/api/route"
+import { closers } from "@/features/hocuspocus/server/lifecycle"
+import { Gestures } from "@/features/campaigns/server/realtime/gestures"
 import { GESTURE_TTL } from "@/features/campaigns/table/gestures"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Scenes } from "@/features/campaigns/models/scenes"
@@ -94,6 +96,21 @@ beforeEach(async () => {
         portraitKey: "secret",
         masterNotes: "privado",
     })
+})
+it("preserva a sala e o gesto do jogador ao editar o rascunho privado", async () => {
+    const gestures = new Gestures()
+    const session = gestures.reserve("p", "tab", "r", 1, 0)!
+    const close = vi.fn(() => gestures.current.clear())
+    closers.set(close, id)
+    try {
+        expect(gestures.accept("p", "tab", session, 1, false, 10)).toBe(true)
+        const cmd = { action: "create", origin: pseudo, position, free: true }
+        expect((await call(cmd, { draft: true })).status).toBe(200)
+        expect(close).not.toHaveBeenCalled()
+        expect(gestures.accept("p", "tab", session, 2, false, 80)).toBe(true)
+        expect((await call(cmd)).status).toBe(200)
+        expect(close).toHaveBeenCalled()
+    } finally { closers.delete(close) }
 })
 function sceneAction(action: "duplicate" | "activate" | "delete", target = sceneId, revision = 2, version = 1) {
     const path = action === "delete" ? [target] : [target, action]

@@ -51,6 +51,9 @@ export class TableSession {
     moves = new Map<string, { frame: Preview; previous: Preview["items"] }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
+    cancelCapture?: () => void
+    finishVisual?: (operation: string, member?: string, session?: string) => void
+    readonly confirmedDrawings = new Map<string, number>()
     pending = new Map<string, (result: DrawingResult | null | undefined) => void>()
     gesture?: Gesture
     order = 0
@@ -61,7 +64,7 @@ export class TableSession {
     readonly key: unknown[]
     readonly drawingKey: unknown[]
     constructor(
-        readonly campaign: Campaign,
+        public campaign: Campaign,
         readonly sceneId: string,
         readonly version: number,
         readonly client: QueryClient,
@@ -136,6 +139,8 @@ export class TableSession {
         this.provider?.awareness?.setLocalState({ cursor: point })
     }
     receive(m: Message) {
+        if (m.type === "finishing") this.finishVisual?.(m.operation, m.member, m.session)
+        if (m.type === "discard") this.finishVisual?.(m.operation)
         if (m.type === "boardPart") this.boardParts.push(...m.part)
         if (m.type === "board") {
             this.client.setQueryData(this.key, { ...m.board, items: [...this.boardParts, ...m.board.items] })
@@ -179,7 +184,9 @@ export class TableSession {
             } else this.moves.delete(memberId)
             if (!m.items)
                 this.visual?.(
-                    m.visual ? { memberId, id: memberId, visual: m.visual, at, expires: at + 1500, sequence: m.sequence } : undefined,
+                    m.visual
+                        ? { memberId, id: memberId, session: m.session, visual: m.visual, at, expires: at + 1500, sequence: m.sequence }
+                        : undefined,
                     memberId,
                 )
             this.paint?.()
@@ -200,8 +207,9 @@ export class TableSession {
         }
         if (m.type === "ack" || m.type === "refused") this.pending.get(m.operation)?.(m.type === "ack" ? m.result : null)
     }
-    async command(kind: "tokens" | "drawings", cmd: unknown, operation: string) {
-        const data = { type: "command", kind, cmd, operation }
+    async command(kind: "tokens" | "drawings", cmd: unknown, operation: string, finish?: { session: string; sequence: number }) {
+        if (!this.ready) throw Error("Aguarde a reconexão da mesa.")
+        const data = { type: "command", kind, cmd, operation, finish }
         if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
             const result = await new Promise<DrawingResult | null | undefined>((resolve) => {
                 const timer = setTimeout(() => this.pending.get(operation)?.(undefined), 9000)
@@ -226,6 +234,26 @@ export class TableSession {
         await this.client.invalidateQueries({ queryKey: kind === "tokens" ? this.key : this.drawingKey })
         return response.data.data as DrawingResult
     }
+    finalizePreview() {
+        const g = this.gesture
+        if (!g || !("kind" in g.value) || !["preview", "measure"].includes(g.value.kind)) return
+        this.gesture = undefined
+        if (g.session) return { session: g.session, sequence: ++g.seq }
+    }
+    disconnect() {
+        this.ready = false
+        this.provider = undefined
+        this.members.clear()
+        this.boardParts = []
+        this.cursors.clear()
+        this.moves.clear()
+        this.confirmedDrawings.clear()
+        this.gesture = undefined
+        this.cancelCapture?.()
+        this.visual?.()
+        this.paint?.()
+        for (const fn of this.pending.values()) fn(undefined)
+    }
     connect(cursor: boolean) {
         let stopped = false,
             attempt = 0,
@@ -247,16 +275,7 @@ export class TableSession {
                     void this.client.invalidateQueries({ queryKey: this.key })
                     void this.client.invalidateQueries({ queryKey: this.drawingKey })
                 }
-                this.ready = false
-                this.provider = undefined
-                this.members.clear()
-                this.boardParts = []
-                this.cursors.clear()
-                this.moves.clear()
-                this.visual?.()
-                this.gesture = undefined
-                this.paint?.()
-                for (const fn of this.pending.values()) fn(undefined)
+                this.disconnect()
                 if (!stopped) {
                     this.changed()
                     timer = setTimeout(open, Math.min(30000, 1000 * 2 ** attempt++))
@@ -288,6 +307,7 @@ export class TableSession {
                 doc.on("afterTransaction", () => {
                     if (done || meta.get("version") !== this.version) return
                     this.drawingOperation = meta.get("operation") as string | undefined
+                    if (this.drawingOperation) this.confirmedDrawings.set(this.drawingOperation, Number(meta.get("revision")))
                     this.client.setQueryData(this.drawingKey, {
                         version: this.version,
                         revision: meta.get("revision"),
@@ -350,6 +370,12 @@ export function useTableSession(c: Campaign, id?: string, version?: number) {
         [id, version, c.id, c.me.id, c.accessVersion, client],
     )
     useEffect(() => room?.connect(publish), [room, publish])
+    useEffect(() => {
+        if (room) {
+            room.campaign = c
+            room.paint?.()
+        }
+    }, [room, c, c.members])
     useEffect(() => {
         if (room) {
             room.hidden = hidden

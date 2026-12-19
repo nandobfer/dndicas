@@ -23,7 +23,7 @@ services:
       - PUSHER_SCHEME=http
       - OPEX_PREVIEW=${OPEX_PREVIEW:-}
       - OPEX_PREVIEW_URL=${OPEX_PREVIEW_URL:-}
-      - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-dndicas}
+      - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:?Informe o projeto Compose}
     networks:
       - mongodb-network
       - minio-network

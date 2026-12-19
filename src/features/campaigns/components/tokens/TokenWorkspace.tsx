@@ -94,6 +94,7 @@ function Session({
             paused: sessionPaused,
             control,
             onDrawingsChanged: drawings.refresh,
+            drawingRevision: drawings.revision,
         })
     useTableToolCanvas({
         control,
@@ -281,7 +282,7 @@ function Session({
                         undo={data?.undo ? () => history("undo") : undefined}
                         redo={data?.redo ? () => history("redo") : undefined}
                     />
-                    {tools.mode === "measure" && <MeasurementOptions options={tools.options} grid={map.grid} onChange={tools.setOptions} />}
+                    {tools.mode === "measure" && <MeasurementOptions options={tools.options} grid={map.grid} onChange={tools.setOptions} pinned={tools.pinned} onPin={tools.setPinned} />}
                     {(tools.mode === "draw" || tools.mode === "text" || tools.mode === "note") && (
                         <DrawingOptions
                             mode={tools.mode}

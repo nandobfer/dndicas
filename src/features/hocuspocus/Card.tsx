@@ -2,6 +2,14 @@
 import { useEffect, useState } from "react"
 import { api } from "@/lib/api"
 import { Button } from "@/core/ui/button"
+import { isAxiosError } from "axios"
+import { DiagnosticError, messages, type DiagnosticCode } from "./diagnostics"
+
+function failure(error: unknown): DiagnosticCode {
+    if (error instanceof DiagnosticError) return error.code
+    const code = isAxiosError(error) && error.response?.data?.code
+    return typeof code === "string" && Object.hasOwn(messages, code) ? (code as DiagnosticCode) : "PUBLIC"
+}
 export function HocuspocusCard() {
     const [label, setLabel] = useState(""),
         [message, set] = useState(""),
@@ -21,28 +29,38 @@ export function HocuspocusCard() {
             try {
                 const { data: g } = await api.post("/integrations/hocuspocus/diagnostic", { clientId: doc.clientID })
                 await new Promise<void>((resolve, reject) => {
-                    const finish = (ok: boolean) => {
+                    let finished = false
+                    const finish = (code?: DiagnosticCode) => {
+                        if (finished) return
+                        finished = true
                         clearTimeout(timeout)
                         provider.destroy()
-                        ok ? resolve() : reject()
+                        if (code) reject(new DiagnosticError(code))
+                        else resolve()
                     }
-                    const timeout = setTimeout(() => finish(false), 8000)
+                    const timeout = setTimeout(() => finish("TIMEOUT"), 8000)
                     const provider = new HocuspocusProvider({
                         document: doc,
                         url: g.url,
                         name: g.name,
                         token: g.token,
                         onSynced: () => provider.sendStateless("ping"),
-                        onStateless: ({ payload }) => finish(payload === '"pong"'),
-                        onAuthenticationFailed: () => finish(false),
+                        onStateless: ({ payload }) => finish(payload === '"pong"' ? undefined : "PROTOCOL"),
+                        onAuthenticationFailed: () => finish("AUTH"),
+                        onClose: () => finish("PUBLIC"),
                     })
                 })
                 set("Controlador e navegador conectados. Mensagem recebida.")
             } finally {
                 doc.destroy()
             }
-        } catch {
-            set("Falha na conexão. Verifique o teste interno, TLS, origem e upgrade do proxy /ws.")
+        } catch (error) {
+            let code = failure(error)
+            if (error instanceof DiagnosticError && (code === "PUBLIC" || code === "TIMEOUT")) {
+                const result = await api.post("/integrations/hocuspocus/diagnostic", { probe: true }).then(() => undefined, failure)
+                if (result && result !== "PUBLIC") code = result
+            }
+            set(messages[code])
         } finally {
             run(false)
         }

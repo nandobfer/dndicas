@@ -10,10 +10,14 @@ export function MeasurementOptions({
     options,
     grid,
     onChange,
+    pinned,
+    onPin,
 }: {
     options: Options
     grid: Grid
     onChange: (patch: Partial<Options>) => void
+    pinned?: boolean
+    onPin?: (value: boolean) => void
 }) {
     const unit = unitShort(grid),
         reachPresets = grid.unit === "m" ? [3, 6, 9] : [10, 20, 30],
@@ -41,6 +45,12 @@ export function MeasurementOptions({
                     </Button>
                 ))}
             </div>
+            {onPin && (
+                <label className="flex items-center gap-2">
+                    <Checkbox checked={!!pinned} onCheckedChange={(v) => onPin(v === true)} />
+                    Fixar medição ao soltar
+                </label>
+            )}
             {options.mode === "path" && <p>F adiciona um ponto · Backspace remove o último</p>}
             {options.mode === "cone" && (
                 <div className="flex flex-wrap items-center gap-2">

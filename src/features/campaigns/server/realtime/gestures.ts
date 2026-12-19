@@ -7,7 +7,13 @@ export const packet = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive() }),
     z.strictObject({ type: z.literal("frame"), ...common, value: z.union([move, frame]) }),
     z.strictObject({ type: z.literal("cancel"), ...common }),
-    z.strictObject({ type: z.literal("command"), operation: z.uuid(), kind: z.enum(["tokens", "drawings"]), cmd: z.unknown() }),
+    z.strictObject({
+        type: z.literal("command"),
+        operation: z.uuid(),
+        kind: z.enum(["tokens", "drawings"]),
+        cmd: z.unknown(),
+        finish: z.strictObject(common).optional(),
+    }),
 ])
 export const RETENTION = 30000
 export class Gestures {

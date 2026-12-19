@@ -42,4 +42,6 @@ node dev/campaign-maps/table.cjs --realtime
 
 ## Limites
 
+Rodada 1 (19/12/2026): `opex_mesa.get_workbench` devolveu `previa: null`. A inspeção da rede `hocuspocus-network` encontrou somente o serviço Hocuspocus. `docker compose -p dnd110-a config --networks` inclui essa rede na configuração local. O isolamento de duas implantações e o caminho WSS pelo cofre continuam sem evidência. O ensaio exige duas prévias publicadas pelo Opex, com origens, bancos, canais e registros de cofre isolados. Em cada uma, verificar ingresso, chave recusada, rotação e perda/retorno da conexão; repetir com IDs de campanha equivalentes e conferir que documentos, presença e gestos ficam restritos à respectiva implantação.
+
 Faltam a prévia publicada pelo Opex, o diagnóstico administrativo com credenciais do cofre via WSS, duas prévias com bancos e canais isolados, a matriz completa a 150 ms, contagens de consultas MongoDB, consumo de memória e reinício coordenado do serviço. A DND-109 não integra esta base. Os ensaios locais não autorizam o aceite desses cenários. Veja [implantação e reversão](hocuspocus.md).

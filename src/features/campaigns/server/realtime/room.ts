@@ -117,7 +117,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 // O quadro completo pode ultrapassar o limite stateless. A fila da sala
                 // mantém os lotes contíguos até a entrega da última parte.
                 const { items, ...header } = p.board
-                let batch: View[] = [], size = 0
+                let batch: View[] = [],
+                    size = 0
                 for (const item of items) {
                     const length = Buffer.byteLength(JSON.stringify(item))
                     if (size + length > 24000 && batch.length) {
@@ -147,13 +148,22 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!m) return drop(id)
         if (m.type === "command") {
             const { operation, kind } = m
+            const finishing = kind === "drawings" && m.finish && gestures.accept(p.member, id, m.finish.session, m.finish.sequence, true)
+            const notifyPreview = (type: "finishing" | "discard") => {
+                if (!finishing) return
+                for (const [peer, q] of peers)
+                    if (valid(q) && q.member !== p.member)
+                        link.send(peer, { type, member: p.member, operation, session: m.finish?.session })
+            }
+            notifyPreview("finishing")
             try {
                 await verify(p)
-                if (closed || !valid(p) || peers.get(id) !== p) return
+                if (closed || !valid(p) || peers.get(id) !== p) return notifyPreview("discard")
                 const cmd = kind === "tokens" ? move.parse(m.cmd) : command.parse(m.cmd)
                 const result = await execute(s, p.actor, kind, operation, cmd)
                 if (closed) return
                 if (result.repeated) {
+                    notifyPreview("discard")
                     link.send(id, { type: "ack", operation, result: { revision: result.revision, synced: true } })
                     return
                 }
@@ -190,10 +200,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 link.send(id, { type: "ack", operation, result: { revision: result.revision, item: result.item, synced: true } })
             } catch (error) {
+                notifyPreview("discard")
                 // Em falhas de infraestrutura o commit pode já ter ocorrido.
                 // A reconexão consulta o UUID antes de tentar novamente.
-                if (error instanceof DomainError || error instanceof ZodError)
-                    link.send(id, { type: "refused", operation })
+                if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "refused", operation })
                 else link.close()
             }
             return
@@ -223,7 +233,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (!valid(q) || q.member === p.member) continue
             const items = moved && allowedPositions(q.board, moved)
             if (items && !items.length) continue
-            link.send(peer, { type: "frame", member: p.member, sequence: m.sequence, items, visual: moved ? undefined : value })
+            link.send(peer, {
+                type: "frame",
+                member: p.member,
+                session: m.session,
+                sequence: m.sequence,
+                items,
+                visual: moved ? undefined : value,
+            })
         }
     }
     try {

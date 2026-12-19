@@ -12,7 +12,11 @@ const preview = (id: string) => ({
     COMPOSE_PROJECT_NAME: id,
 })
 it("separa duas prévias, desenvolvimento e produção, mesmo com cópia do banco", async () => {
-    const ids = [preview("one"), preview("two"), { NODE_ENV: "development" }, { NODE_ENV: "production" }].map((e) => environment(e).storage)
+    const prod = { NODE_ENV: "production", COMPOSE_PROJECT_NAME: "dndicas", NEXT_PUBLIC_APP_URL: "https://dndicas.com.br" }
+    const ids = [preview("one"), preview("two"), { NODE_ENV: "development" }, prod].map((e) => environment(e).storage)
+    expect(() => environment({ ...prod, OPEX_PREVIEW: "1" })).toThrow()
+    expect(() => environment({ ...prod, NEXT_PUBLIC_APP_URL: "https://preview.example.org" })).toThrow()
+    expect(() => environment({ ...prod, COMPOSE_PROJECT_NAME: "" })).toThrow()
     expect(new Set(ids).size).toBe(4)
     expect(() => environment({ ...preview("one"), OPEX_PREVIEW: "" })).toThrow()
     const base = extendPersistence({
@@ -24,6 +28,11 @@ it("separa duas prévias, desenvolvimento e produção, mesmo com cópia do banc
         for (const [k, v] of Object.entries(preview("two"))) vi.stubEnv(k, v)
         const configs = scopedPersistence(async () => base).configs
         expect(await configs.list()).toEqual([{ integrationId: "hocuspocus", publicValues: { test: ids[1] }, secretValues: {} }])
+        vi.stubEnv("OPEX_PREVIEW", "")
+        vi.stubEnv("OPEX_PREVIEW_URL", "")
+        vi.stubEnv("NEXT_PUBLIC_APP_URL", prod.NEXT_PUBLIC_APP_URL)
+        expect(await configs.list()).toEqual([])
+        await expect(configs.exists("hocuspocus")).rejects.toThrow("Identidade")
     } finally {
         vi.unstubAllEnvs()
     }

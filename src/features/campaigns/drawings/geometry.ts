@@ -31,6 +31,7 @@ export function newShape(
         fill: style.fill ?? defaults.fill,
         font: style.font ?? defaults.font,
         rotation: style.rotation ?? defaults.rotation,
+        ...(style.options ? { options: style.options } : {}),
     })
     return parsed.success ? parsed.data : null
 }
@@ -202,7 +203,7 @@ export function hitTestShape(shape: Shape, point: Point, tolerance = 6): boolean
         }
         return p.x >= b.min.x - tol && p.x <= b.max.x + tol && p.y >= b.min.y - tol && p.y <= b.max.y + tol
     }
-    if (shape.kind === "pen" || shape.kind === "line" || shape.kind === "arrow") {
+    if (shape.kind === "measure" || shape.kind === "pen" || shape.kind === "line" || shape.kind === "arrow") {
         for (let i = 1; i < pts.length; i++) if (segmentDistance(p, pts[i - 1], pts[i]) <= tol) return true
         return false
     }

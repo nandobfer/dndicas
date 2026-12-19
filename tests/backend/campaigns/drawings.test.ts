@@ -139,6 +139,19 @@ function call(body?: unknown, path = body ? ["commands"] : [], operation = crypt
         { params: Promise.resolve({ id, path }) },
     )
 }
+it("recarrega medida fixada para outro participante e registra uma operação por UUID", async () => {
+    const options = {mode: "path" as const, angle: 60, width: 3, range: 0, snap: true}
+    const measure = newShape("measure", [at, {x: 20, y: 20}, {x: 50, y: 30}], {options})!
+    const op = crypto.randomUUID()
+    for (let i=0; i<2; i++) expect((await call({action: "create", shape: measure}, undefined, op)).status).toBe(200)
+    m.user = "q"
+    const [item] = (await (await call()).json()).data.items
+    expect(item).toMatchObject({shape: measure, author: player, revision: 1})
+    expect(await DrawingOps.countDocuments({campaignId: id})).toBe(1)
+    expect(m.audit).toHaveBeenCalledOnce()
+    expect((await call({action: "delete", id: item.id, revision: 1})).status).toBe(403)
+    expect(newShape("measure", Array(129).fill(at), {options})).toBeNull()
+})
 it("serializa repetições, preserva autoria e nega escrita alheia", async () => {
     const op = crypto.randomUUID()
     const responses = await Promise.all([call(create, undefined, op), call(create, undefined, op)])

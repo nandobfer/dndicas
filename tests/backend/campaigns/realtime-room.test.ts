@@ -1,5 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
-import { Doc } from "yjs"
+import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
+import { newShape } from "@/features/campaigns/drawings/geometry"
+import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
@@ -28,8 +30,13 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
         }),
 }))
 vi.mock("@/features/campaigns/server/drawings", () => ({
-    drawingService: async (_: unknown, req: { method: string }) =>
-        Response.json({ data: req.method === "GET" ? { items: [], revision: 1 } : { revision: 2, item: { id: "d", author: "p" } } }),
+    drawingService: async (_: unknown, req: { method: string; json(): Promise<{ shape: unknown }> }) =>
+        Response.json({
+            data:
+                req.method === "GET"
+                    ? { items: [], revision: 1 }
+                    : { revision: 2, item: { id: "d", author: "p", shape: (await req.json()).shape } },
+        }),
 }))
 
 const scope = { id: "table", sceneId: "scene", version: 1, accessVersion: 1 }
@@ -85,6 +92,27 @@ it("abre uma vez, aguarda a confirmação da projeção e filtra movimento misto
     expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "2"))).not.toContain("b".repeat(24))
     expect(doc.getMap("drawings").size).toBe(0)
 })
+it("associa a medição à operação e projeta os pontos e opções no documento do observador", async () => {
+    await joined()
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.at(-1)![1].session
+    const operation = crypto.randomUUID(),
+        points = [
+            { x: 1, y: 2 },
+            { x: 20, y: 50 },
+        ]
+    const shape = newShape("measure", points, { options: initialOptions })
+    message("2", { type: "frame", session, sequence: 1, value: { kind: "measure", options: initialOptions, points } })
+    message("2", { type: "command", operation, kind: "drawings", finish: { session, sequence: 2 }, cmd: { action: "create", shape } })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "ack", operation })))
+    expect(send).toHaveBeenCalledWith("1", { type: "finishing", member: "p", operation, session })
+    const observer = new Doc()
+    applyUpdate(observer, encodeStateAsUpdate(doc))
+    expect(observer.getMap("metadata").get("operation")).toBe(operation)
+    expect(observer.getMap("drawings").get("d")).toMatchObject({ shape, author: "p" })
+    observer.destroy()
+})
 it("projeta apenas o retorno confirmado do serviço de desenhos e recusa identidade forjada", async () => {
     await joined()
     const operation = crypto.randomUUID()
@@ -108,7 +136,7 @@ it("projeta apenas o retorno confirmado do serviço de desenhos e recusa identid
         },
     })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "ack", operation })))
-    expect(doc.getMap("drawings").get("d")).toEqual({ id: "d", author: "p" })
+    expect(doc.getMap("drawings").get("d")).toMatchObject({ id: "d", author: "p", shape: { text: "Mapa" } })
     expect(doc.getMap("metadata").get("revision")).toBe(2)
     message("2", { type: "reserve", order: 2, requestId: crypto.randomUUID(), member: "gm" })
     await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("2"))

@@ -2,6 +2,9 @@
 import { expect, it, vi } from "vitest"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { tokenTool } from "@/features/campaigns/tokens/interaction"
+import { TableSession } from "@/features/campaigns/table/realtime/session"
+import { QueryClient } from "@tanstack/react-query"
+import type { Campaign } from "@/features/campaigns/types"
 import { newToken } from "@/features/campaigns/tokens/schema"
 const t = {
     ...newToken({ kind: "image", assetId: "x", name: "Luz" }, "a", 1, { x: 35, y: 35 }, 1),
@@ -33,6 +36,21 @@ function setup() {
         a,
     }
 }
+it("cancela a captura antes do pointerup mesmo que a conexão volte antes da soltura", () => {
+    const { tool, state, a } = setup()
+    const room = new TableSession({ id: "c", me: { userId: "u" } } as Campaign, "s", 1, new QueryClient(), vi.fn())
+    room.ready = true
+    room.cancelCapture = () => tool.cancel()
+    const p = { x: 125, y: 30 }
+    tool.start(t.position, new PointerEvent("pointerdown"))
+    tool.move(p, new PointerEvent("pointermove"))
+    expect(state.local).toHaveLength(2)
+    room.disconnect()
+    room.ready = true
+    tool.finish(p, new PointerEvent("pointerup"))
+    expect(state.local).toEqual([])
+    expect(a.commit).not.toHaveBeenCalled()
+})
 it("preserva captura e distância do grupo, lê Shift até o último evento e confirma uma vez", () => {
     const { tool, state, a } = setup()
     tool.start({ x: 38, y: 34 }, new PointerEvent("pointerdown"))

@@ -5,14 +5,20 @@ const name = "hocuspocus"
 export function scopedPersistence(base: () => Promise<IntegrationsPersistence>) {
     const key = (id: string) => (id === name ? environment().storage : id)
     function logical<T extends { integrationId: string }>(row: T): T {
-        return row.integrationId === key(name) ? { ...row, integrationId: name } : row
+        return row.integrationId.startsWith(name) && row.integrationId === key(name) ? { ...row, integrationId: name } : row
     }
     return extendPersistence(
         {
             configs: {
                 async list() {
+                    let storage: string | undefined
+                    try {
+                        storage = key(name)
+                    } catch {
+                        /* Não expor nenhuma configuração Hocuspocus sem identidade. */
+                    }
                     const rows = await (await base()).configs.list()
-                    return rows.filter((r) => !/^hocuspocus(?:_|$)/.test(r.integrationId) || r.integrationId === key(name)).map(logical)
+                    return rows.filter((r) => !/^hocuspocus(?:_|$)/.test(r.integrationId) || r.integrationId === storage).map(logical)
                 },
                 async exists(id) {
                     return (await base()).configs.exists(key(id))

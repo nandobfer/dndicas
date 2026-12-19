@@ -1,7 +1,10 @@
 /** @vitest-environment happy-dom */
 import { expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
-import { TableSession, interpolate } from "@/features/campaigns/table/realtime/session"
+import { TableSession, interpolate, useTableSession } from "@/features/campaigns/table/realtime/session"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { createElement } from "react"
+import { renderHook } from "@testing-library/react"
 import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
 import type { Campaign } from "@/features/campaigns/types"
 import type { Board } from "@/features/campaigns/tokens/schema"
@@ -12,6 +15,28 @@ const move = (...ids: string[]) => ({
     position: { x: 32, y: 99 },
     free: true,
     targets: ids.map((id) => ({ id, revision: 1 })),
+})
+it("atualiza nome e cor do cursor sem recriar a conexão", () => {
+    const connect = vi.spyOn(TableSession.prototype, "connect").mockReturnValue(() => {})
+    const client = new QueryClient()
+    const campaign = (primaryColor: string) =>
+        ({ id: "c", me: { id: "m", userId: "u" }, members: [{ id: "q", name: primaryColor, primaryColor }] }) as unknown as Campaign
+    try {
+        const h = renderHook((c: Campaign) => useTableSession(c, "s", 1), {
+            initialProps: campaign("#111111"),
+            wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children),
+        })
+        const room = h.result.current.room!
+        room.paint = vi.fn()
+        h.rerender(campaign("#222222"))
+        expect(h.result.current.room).toBe(room)
+        expect(room.campaign.members[0]).toMatchObject({ primaryColor: "#222222", name: "#222222" })
+        expect(room.paint).toHaveBeenCalled()
+        expect(connect).toHaveBeenCalledOnce()
+        h.unmount()
+    } finally {
+        connect.mockRestore()
+    }
 })
 it("interpola sem extrapolar antes nem depois da janela", () => {
     const a = { x: -2, y: 4 },
@@ -27,8 +52,8 @@ it("aplica lotes da mesa juntos e limpa o gesto apenas na saída da última aba"
     receive({ type: "boardPart", part: [{ id: "first" }] })
     expect(client.getQueryData(room.key)).toBeUndefined()
     receive({ type: "board", board: { items: [{ id: "last" }], version: 5 } })
-    expect(client.getQueryData<Board>(room.key)?.items.map(i => i.id)).toEqual(["first", "last"])
-    const roster = (...tabs: string[]) => receive({ type: "roster", members: tabs.map(id => ({ id, member: "player" })) })
+    expect(client.getQueryData<Board>(room.key)?.items.map((i) => i.id)).toEqual(["first", "last"])
+    const roster = (...tabs: string[]) => receive({ type: "roster", members: tabs.map((id) => ({ id, member: "player" })) })
     roster("1", "2")
     receive({ type: "frame", member: "player", items: [{ id: "first", position: { x: 0, y: 0 } }] })
     roster("2")
@@ -72,8 +97,11 @@ it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async (
     expect(api.post).not.toHaveBeenCalled()
     vi.mocked(api.get).mockResolvedValueOnce({ data: { data: { result: { kind: "tokens", revision: 2 } } } })
     const retry = room.command("tokens", move("i"), id)
-    room.pending.get(id)?.(undefined)
+    room.disconnect()
     expect(await retry).toMatchObject({ revision: 2 })
     expect(api.post).not.toHaveBeenCalled()
     expect(api.get).toHaveBeenCalledWith(`/campaigns/a/table/operations/${id}`)
+    await expect(room.command("tokens", move("i"), crypto.randomUUID())).rejects.toThrow("reconexão")
+    expect(api.get).toHaveBeenCalledOnce()
+    expect(api.post).not.toHaveBeenCalled()
 })

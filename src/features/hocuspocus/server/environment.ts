@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { DiagnosticError } from "../diagnostics"
 
 export function environment(env: Record<string, string | undefined> = process.env) {
     const preview = env.OPEX_PREVIEW === "1",
@@ -9,6 +10,8 @@ export function environment(env: Record<string, string | undefined> = process.en
     const label = preview ? "Prévia" : production ? "Produção" : "Desenvolvimento"
     const raw = (preview ? env.OPEX_PREVIEW_URL : env.NEXT_PUBLIC_APP_URL) || (!production && !preview ? "http://localhost:4005" : "")
     const origin = raw ? new URL(raw).origin : ""
+    if (production && (project !== "dndicas" || origin !== "https://dndicas.com.br"))
+        throw Error("Identidade de implantação não confirmada. Confira o projeto Compose e a origem pública.")
     if (preview && (!origin.startsWith("https://") || project === "dndicas")) throw Error("Origem de prévia inválida.")
     const instance = createHash("sha256")
         .update(JSON.stringify([label, project, origin]))
@@ -26,7 +29,7 @@ export function environment(env: Record<string, string | undefined> = process.en
 export function settings(fields: Record<string, unknown>, env = environment()) {
     const internal = String(fields.internalUrl).replace(/\/$/, "")
     if (!/^https?:\/\/(hocuspocus:1234|127\.0\.0\.1:3011)$/.test(internal)) throw Error("Confira o destino interno do Hocuspocus.")
-    if (fields.namespace !== env.namespace) throw Error("Namespace incompatível com este ambiente.")
+    if (fields.namespace !== env.namespace) throw new DiagnosticError("NAMESPACE")
     let url: URL
     try {
         url = new URL(String(fields.publicUrl))
