@@ -24,6 +24,7 @@ export const intent = z
     )
 export type Intent = z.infer<typeof intent>
 export type Entry = {
+    label?:string
     sequence: number
     author: { memberId: string; name: string; primaryColor: string }
     sessionId?: string

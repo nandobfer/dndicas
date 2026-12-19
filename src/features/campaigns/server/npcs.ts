@@ -9,9 +9,14 @@ import { HpPreviews, Npcs } from "../models/preparation"
 import { MemberModel } from "../models"
 import { type Context, type Result, checkVersion, operation, objectId, invalid, forbidden, conflict, sourceKey } from "./preparation"
 import { missing } from "./access"
+import { adjust } from "../combat/rules"
 
 const life = z.number().int().min(0).max(1000000)
-const hp = z.strictObject({ delta: z.number().int().min(-1000000).max(1000000).optional(), hpTemp: life.optional(), hpMax: life.min(1).optional() })
+const hp = z.strictObject({
+    delta: z.number().int().min(-1000000).max(1000000).optional(),
+    hpTemp: life.optional(),
+    hpMax: life.min(1).optional(),
+})
 const create = z.strictObject({
     operation,
     sourceKind: z.enum(["monster", "userNpc", "custom"]),
@@ -53,7 +58,12 @@ function dto(doc: Npc, ctx: Context) {
         source: { ...doc.statBlock, _id: id },
         access: npcAccess(ctx, doc),
         ...(ctx.owner
-            ? { masterNotes: doc.masterNotes ?? "", controllerMemberId: doc.controllerMemberId ?? null, permissions: doc.permissions, roll: doc.roll }
+            ? {
+                  masterNotes: doc.masterNotes ?? "",
+                  controllerMemberId: doc.controllerMemberId ?? null,
+                  permissions: doc.permissions,
+                  roll: doc.roll,
+              }
             : {}),
     }
 }
@@ -68,7 +78,11 @@ export function initialLife(
     if (!dice) throw invalid()
     const count = dice.terms.reduce((sum, t) => sum + t.quantity, 0)
     if (count > 1000) throw invalid()
-    const roll = rollDice({ ...dice, modifier: dice.modifier || Math.floor((block.attributes.constitution - 10) / 2) * count, mode: "normal" })
+    const roll = rollDice({
+        ...dice,
+        modifier: dice.modifier || Math.floor((block.attributes.constitution - 10) / 2) * count,
+        mode: "normal",
+    })
     return { value: life.parse(Math.max(0, roll.total)), roll }
 }
 async function add(ctx: Context): Promise<Result> {
@@ -95,7 +109,13 @@ async function add(ctx: Context): Promise<Result> {
     const statBlock = input.statBlock ?? source?.toObject({ virtuals: false, flattenMaps: true, flattenObjectIds: true, versionKey: false })
     if (!statBlock) throw missing()
     if (sourceKind === "custom" || input.skipPortrait) statBlock.image = ""
-    const binding = { ...filter, sourceKind, sourceId, formula: statBlock.hitPointsFormula, constitution: statBlock.attributes.constitution }
+    const binding = {
+        ...filter,
+        sourceKind,
+        sourceId,
+        formula: statBlock.hitPointsFormula,
+        constitution: statBlock.attributes.constitution,
+    }
     if (input.preview) {
         if (input.method !== "roll" || input.rollId) throw invalid()
         const { roll } = initialLife(statBlock, input)
@@ -110,7 +130,9 @@ async function add(ctx: Context): Promise<Result> {
             ? await HpPreviews.findOneAndDelete({ ...binding, _id: input.rollId, expiresAt: { $gt: new Date() } }).session(ctx.session)
             : null
     if (input.rollId && !preview) throw conflict()
-    const { value, roll } = preview ? { value: life.parse(Math.max(0, preview.roll.total)), roll: preview.roll } : initialLife(statBlock, input)
+    const { value, roll } = preview
+        ? { value: life.parse(Math.max(0, preview.roll.total)), roll: preview.roll }
+        : initialLife(statBlock, input)
     const instanceNumber = 1 + (await Npcs.countDocuments({ campaignId: ctx.id, sourceKind, sourceId }).session(ctx.session))
     const doc = new Npcs({
         ...filter,
@@ -176,7 +198,9 @@ export async function npcs(ctx: Context): Promise<Result> {
     if (action === "hp" && method === "PATCH") {
         const change = hp.parse(ctx.body)
         doc.hpMax = change.hpMax ?? doc.hpMax
-        doc.hpCurrent = Math.max(0, Math.min(doc.hpMax, doc.hpCurrent + (change.delta ?? 0)))
+        // PATCH composto legado define simultaneamente os dois saldos de PV.
+        if (change.hpTemp !== undefined) doc.hpCurrent = Math.max(0, Math.min(doc.hpMax, doc.hpCurrent + (change.delta ?? 0)))
+        else adjust(doc, change.delta ?? 0)
         doc.hpTemp = change.hpTemp ?? doc.hpTemp
     } else {
         checkVersion(ctx, doc.revision)
@@ -202,7 +226,9 @@ export async function npcs(ctx: Context): Promise<Result> {
             doc.controllerMemberId = null
             doc.set("permissions", undefined)
         } else if (!action && method === "PATCH") {
-            const patch = z.strictObject({ statBlock: instanceChangesSchema(doc.statBlock).optional(), masterNotes: notes.optional() }).parse(ctx.body)
+            const patch = z
+                .strictObject({ statBlock: instanceChangesSchema(doc.statBlock).optional(), masterNotes: notes.optional() })
+                .parse(ctx.body)
             if (patch.masterNotes !== undefined) {
                 if (!owner) throw forbidden()
                 doc.masterNotes = patch.masterNotes
@@ -226,7 +252,8 @@ export async function npcs(ctx: Context): Promise<Result> {
         effect: {
             id: resource,
             revision: doc.revision,
-            members: action === "control" ? [before.controller, doc.controllerMemberId] : before.permissions?.read ? [before.controller] : [],
+            members:
+                action === "control" ? [before.controller, doc.controllerMemberId] : before.permissions?.read ? [before.controller] : [],
             before,
             after: { ...summary(), fields: ctx.body && typeof ctx.body === "object" ? Object.keys(ctx.body) : [] },
             previous,

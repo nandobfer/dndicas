@@ -1,5 +1,7 @@
 # Dados da mesa publicada · DND-91
 
+`sheet-roll` leva uma escolha mecânica e a revisão da instância. `resolveRoll` lê a origem oficial e exige ao menos uma representação pública. `commitRoll` salva a iniciativa pendente e o lançamento juntos. O histórico guarda o tipo e o nome do token público em `label`, sem chave da ficha. Veja [combate](campaign-combat.md).
+
 ## Preparação e apresentação
 
 Com o editor de modificadores aberto, confirme ou cancele antes de jogar. Enquanto a confirmação estiver pendente, as parcelas enviadas ficam bloqueadas. Adicionar um dado abre outra composição, cujos campos em edição sobrevivem à confirmação anterior. Com resultados simultâneos, os espaços entre os cartões e nas laterais deixam os gestos chegar ao mapa.

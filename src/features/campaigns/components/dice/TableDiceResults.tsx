@@ -11,7 +11,7 @@ export function TableDiceResults({ rows, error, rolling }: { rows: Entry[]; erro
             className={`pointer-events-none absolute inset-x-14 top-1 z-10 flex flex-wrap justify-center gap-1 overflow-y-auto overscroll-contain text-white ${error ? "max-h-[36%]" : "max-h-[18%]"}`}
         >
             {error && <p className="order-last rounded-xl bg-black/80 p-2 text-xs">{error}</p>}
-            {rows.map(({ author, result: r }) => (
+            {rows.map(({ author, result: r, label }) => (
                 <motion.div
                     key={r.rollId}
                     data-launch={r.rollId}
@@ -22,6 +22,7 @@ export function TableDiceResults({ rows, error, rolling }: { rows: Entry[]; erro
                     className={`flex max-w-full items-center gap-2 rounded-2xl border border-white/20 bg-slate-950/80 px-2 py-1 text-sm shadow-xl backdrop-blur-lg ${rolling.includes(r.rollId) ? "" : "motion-safe:animate-out motion-safe:fade-out motion-safe:duration-200 motion-safe:[animation-delay:4.8s]"}`}
                 >
                     <strong className="truncate rounded-lg px-2 py-1" style={authorStyle(author.primaryColor)}>
+                        {label && `${label} · `}
                         {author.name}
                     </strong>
                     <span className="truncate" title={diceFormula(r)}>

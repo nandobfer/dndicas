@@ -1,5 +1,7 @@
 # Modulo: Owlbear
 
+`gm-initiative-tab.tsx` compartilha avatar, CA, PV e entrada de iniciativa com a [mesa de campanhas](campaign-combat.md) em `campaign-shared/components/initiative.tsx`. O adaptador do Owlbear mantém os callbacks e a autenticação da extensão.
+
 **DND-85:** `gm-npcs-tab.tsx` consome `features/monsters/components/instances.tsx`, passando a consulta autenticada de NPCs e os callbacks da sala, inclusive iniciativa. O módulo visual não importa o SDK. A cor das barras fica em `features/monsters/utils/hp-bar-utils.ts`, reexportada no caminho original. As fichas da extensão usam o transporte contextual do `CharacterSheetClientProvider`.
 
 ## Features

@@ -2,15 +2,13 @@
 
 import * as React from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { ChevronRight, Loader2, ScrollText, Skull, Trash2 } from "lucide-react"
+import { ChevronRight, Loader2, ScrollText, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/core/utils"
-import { GlassImage } from "@/components/ui/glass-image"
 import type { CharacterSheetFull } from "@/features/character-sheets/types/character-sheet.types"
 import { sumArmorClassBonuses } from "@/features/character-sheets/utils/armor-class-bonuses"
 import { NpcPreview } from "@/features/monsters/components/npc-preview"
-import { rarityColors } from "@/lib/config/colors"
-import { getHpBarColor, hpPercent } from "./hp-bar-utils"
+import {HpSummary,ArmorClassBadge,InitiativeAvatar,PlayerInitiativeInput,InitiativeBadge} from '@/features/campaign-shared/components/initiative'
 import { notifyOwlbearOverlaySync } from "./overlay-sync-events"
 import type { OwlbearRoomNpc } from "./room-npcs-api"
 import { clearOwlbearNpcTokenHighlight, highlightOwlbearNpcToken } from "./sdk"
@@ -34,49 +32,6 @@ function InlineStatus({ tone = "neutral", message }: { tone?: "neutral" | "error
     )
 }
 
-function HpSummary({ current, max, temp = 0, testId }: { current: number; max: number; temp?: number; testId: string }) {
-    const percent = hpPercent(current, max)
-    const tempPercent = hpPercent(temp, max)
-    return (
-        <div className="w-56 shrink-0" data-testid={`${testId}-track`}>
-            <div className="mb-1 text-xs font-medium text-white/60">
-                {current}/{max} PV
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                <div
-                    data-testid={testId}
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${percent}%`, backgroundColor: getHpBarColor(current, max) }}
-                />
-            </div>
-            {temp > 0 && (
-                <div className="mt-1 h-1 overflow-hidden rounded-full bg-cyan-950/40">
-                    <div
-                        data-testid={`${testId}-temp`}
-                        className="h-full rounded-full transition-all"
-                        style={{ width: `${tempPercent}%`, backgroundColor: rarityColors.divine }}
-                    />
-                </div>
-            )}
-        </div>
-    )
-}
-
-function ArmorClassBadge({ value, tone = "neutral" }: { value: React.ReactNode; tone?: "neutral" | "player" }) {
-    return (
-        <span
-            className={cn(
-                "rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest",
-                tone === "player"
-                    ? "border-blue-300/20 bg-blue-500/10 text-blue-100/70"
-                    : "border-white/10 bg-white/[0.04] text-white/45",
-            )}
-        >
-            CA {value}
-        </span>
-    )
-}
-
 function getPlayerArmorClass(sheet: CharacterSheetFull) {
     if (typeof sheet.computedArmorClass === "number") return sheet.computedArmorClass
     if (typeof sheet.armorClassOverride === "number") return sheet.armorClassOverride
@@ -86,27 +41,11 @@ function getPlayerArmorClass(sheet: CharacterSheetFull) {
 }
 
 function NpcAvatar({ npc }: { npc: OwlbearRoomNpc }) {
-    if (npc.source?.image) {
-        return <GlassImage src={npc.source.image} alt={npc.source.name} className="h-12 w-12 rounded-lg" imageClassName="object-cover" enableExpand={false} />
-    }
-
-    return (
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04]">
-            <Skull className="h-5 w-5 text-white/35" />
-        </div>
-    )
+    return <InitiativeAvatar image={npc.source?.image} name={npc.source?.name??'NPC'} player={false}/>
 }
 
 function PlayerAvatar({ sheet }: { sheet: CharacterSheetFull }) {
-    if (sheet.photo) {
-        return <GlassImage src={sheet.photo} alt={sheet.name} className="h-12 w-12 rounded-lg" imageClassName="object-cover" enableExpand={false} />
-    }
-
-    return (
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-blue-300/20 bg-blue-500/10">
-            <ScrollText className="h-5 w-5 text-blue-200/75" />
-        </div>
-    )
+    return <InitiativeAvatar image={sheet.photo} name={sheet.name} player/>
 }
 
 function HpAdjustmentInput({ npc, onApply }: { npc: OwlbearRoomNpc; onApply: (npc: OwlbearRoomNpc, delta: number) => void }) {
@@ -171,51 +110,6 @@ function TempHpInput({ npc, isPending, onCommit }: { npc: OwlbearRoomNpc; isPend
             }}
             className="h-9 w-20 rounded-lg border border-cyan-300/20 bg-cyan-500/10 px-2 text-center text-sm font-semibold text-cyan-50 outline-none [appearance:textfield] placeholder:text-cyan-100/35 focus:border-cyan-200/50 disabled:opacity-50"
         />
-    )
-}
-
-function PlayerInitiativeInput({
-    sheet,
-    value,
-    onCommit,
-}: {
-    sheet: CharacterSheetFull
-    value: number | null
-    onCommit: (sheetId: string, initiative: number) => void
-}) {
-    const [draft, setDraft] = React.useState(value === null ? "" : String(value))
-
-    return (
-        <input
-            aria-label={`Iniciativa de ${sheet.name}`}
-            type="text"
-            inputMode="numeric"
-            value={draft}
-            placeholder="INI"
-            onChange={(event) => {
-                const next = event.target.value.replace(/[^\d-]/g, "").replace(/(?!^)-/g, "")
-                setDraft(next)
-            }}
-            onBlur={() => {
-                if (!/^-?\d+$/.test(draft)) return
-                onCommit(sheet._id, Number(draft))
-            }}
-            onKeyDown={(event) => {
-                if (event.key !== "Enter") return
-                event.preventDefault()
-                if (!/^-?\d+$/.test(draft)) return
-                onCommit(sheet._id, Number(draft))
-            }}
-            className="h-9 w-20 rounded-lg border border-blue-300/20 bg-blue-500/10 px-2 text-center text-sm font-black text-blue-50 outline-none [appearance:textfield] placeholder:text-blue-100/35 focus:border-blue-200/50"
-        />
-    )
-}
-
-function InitiativeBadge({ value }: { value: number }) {
-    return (
-        <div className="flex h-10 w-16 shrink-0 items-center justify-center rounded-xl border border-amber-300/20 bg-amber-500/10 text-lg font-black text-amber-100">
-            {value}
-        </div>
     )
 }
 

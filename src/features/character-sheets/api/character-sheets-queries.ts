@@ -139,15 +139,16 @@ export function useCreateAssistedSheet() {
     })
 }
 
-export function usePatchSheet(id: string, currentSlug?: string) {
+export function usePatchSheet(id: string, currentSlug?: string, confirm?: (sheet: CharacterSheet, sent: PatchSheetBody) => void) {
     const { api, sheetsKeys } = useSheetApi()
     const qc = useQueryClient()
     return useMutation({
         mutationFn: (data: PatchSheetBody) => api.patchSheet(id, data),
-        onSuccess: (updated) => {
+        onSuccess: (updated, sent) => {
             const cachedDetail = qc.getQueryData<CharacterSheetFull | CharacterSheet>(sheetsKeys.detail(id))
             const cachedByCurrentSlug = currentSlug ? qc.getQueryData<CharacterSheetFull | CharacterSheet>(sheetsKeys.bySlug(currentSlug)) : undefined
             const mergedSheet = mergeCachedSheet(cachedByCurrentSlug ?? cachedDetail, updated)
+            confirm?.(mergedSheet, sent)
 
             qc.setQueryData(sheetsKeys.detail(id), mergeCachedSheet(cachedDetail ?? cachedByCurrentSlug, updated))
             if (currentSlug) {

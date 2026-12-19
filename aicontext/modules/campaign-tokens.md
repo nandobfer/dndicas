@@ -1,5 +1,7 @@
 # Tokens da mesa · DND-88
 
+`TableSession.indicators` associa o ID de cada token à [projeção de combate](campaign-combat.md). `drawCombat` desenha sobre a geometria interpolada ou arrastada em `drawToken`. A habilidade de mover continua independente de ler, editar e rolar.
+
 DND-110: com `TableContext`, o arraste mostra `local` livre e `destination` encaixado. `PendingMoves` serializa grupos com alvos em comum. O controlador envia posições somente para quem recebeu o objeto em seu `Board`. `tokenService` valida a soltura. O protocolo HTTP de gestos descrito abaixo permanece para compatibilidade.
 
 Edições de rascunho preservam a sala e seus gestos. Na publicação, alterações estruturais pelo socket reconstroem o quadro privado de cada destinatário. A escrita publicada por HTTP invalida a sala. Ao cair a conexão, `TableSession.disconnect` cancela a captura pelo controle do Canvas e recupera por UUID os comandos enviados sem confirmação. A troca de nome ou cor atualiza os membros da sessão e repinta os cursores sem recriar o provider.

@@ -1,5 +1,7 @@
 # Documentação de Contexto para IA
 
+- [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.
+
 - [Hocuspocus](modules/hocuspocus.md): integração, ciclo de vida e autorização da mesa publicada.
 
 - [Editor da mesa publicada](modules/campaign-table-editor.md): seleção mista, encaixe, atalhos, comandos e histórico.

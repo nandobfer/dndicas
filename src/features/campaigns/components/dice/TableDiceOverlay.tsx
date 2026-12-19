@@ -54,7 +54,7 @@ function Stage({ d }: { d: TableDice }) {
         })
         play.current = (entry) => {
             set((prev) => [entry, ...prev])
-            if (instant.current) return reveal(entry.result.rollId)
+            if (instant.current || !entry.result.terms.length) return reveal(entry.result.rollId)
             surface.roll(entry.result, { color: entry.author.primaryColor, dwellMs })
         }
         return () => {

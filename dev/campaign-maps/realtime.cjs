@@ -39,6 +39,7 @@ exports.seed = async (app, id) => {
     stop = () => app.invalidateRooms()
     await require("./tokens.cjs").seed(app, id)
     character = String((await app.Characters.findOne({ campaignId: id }))._id)
+    if(process.argv.includes('--combat'))await require('./table-combat.cjs').seed(app,id)
 }
 exports.access = async (req, res, app, id, user) => {
     if (req.headers.origin !== origin) {
@@ -81,6 +82,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         position: { x: 385, y: 455 },
         free: false,
     })
+    if(process.argv.includes('--combat'))return require('./table-combat.cjs').run({pages,route,base,out,command,scene})
     await command(`/scenes/${scene}/activate`, {}, 2, 1)
     if(process.argv.includes('--dice')) return require('./table-dice.cjs').run({pages,route,base,out,command,mapId,mapVersionId})
     const [m, p, q] = pages,
