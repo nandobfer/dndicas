@@ -14,7 +14,9 @@ Toda mutação usa `X-Operation` (UUID de `randomId` mantido na repetição) e, 
 
 O editor envia só os campos alterados. Para concluir sem ajustar a grade padrão, marcar **Confirmar calibração atual** antes de salvar. Entradas inválidas ficam no rascunho mesmo ao minimizar e bloqueiam botão e atalho. Em 409, **Recarregar sem perder rascunho** consulta o detalhe, carrega a imagem atual e deixa comparar a grade salva com a local. **Usar revisão atual e manter rascunho** adota a revisão e preserva as edições locais. O mestre ainda precisa salvar. Uma falha de rede conserva a operação; ao mudar a revisão a operação é renovada.
 
-`MapEditorWindow.onControl` recebe o controle ao montar o canvas e `null` ao desmontá-lo. No controle, `const remove = control.register('objects', (ctx, frame) => …)` agenda o desenho. `control.invalidate()` agenda a atualização mesmo com a câmera parada e `remove()` retira a camada e agenda novo desenho. Registrar novamente quando o controle mudar (restauração da janela ou troca de versão).
+Ao aceitar a revisão sem ter editado a grade, o editor usa a grade salva pela outra aba. Se ela mudou e ainda está pendente, o mestre precisa confirmá-la de novo. Uma confirmação anterior só vale para a grade que o mestre conferiu.
+
+`MapEditorWindow.onControl` recebe o controle ao montar o canvas e `null` ao desmontá-lo. Trocar a função preserva o controle e suas camadas; a próxima notificação usa a função mais recente. No controle, `const remove = control.register('objects', (ctx, frame) => …)` agenda o desenho. `control.invalidate()` agenda a atualização mesmo com a câmera parada e `remove()` retira a camada e agenda novo desenho. Registrar novamente quando o controle mudar (restauração da janela ou troca de versão).
 
 Os DTOs retornam `versionId` explicitamente. No PATCH, enviar somente `name` mantém a calibração atual, inclusive se estiver pendente; `grid` confirma a calibração. O servidor recusa repetição com 409 se outra operação já avançou a versão desde a primeira confirmação.
 

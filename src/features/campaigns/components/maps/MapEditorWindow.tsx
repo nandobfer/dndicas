@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, type RefObject } from "react"
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { Hand, MousePointer2, Scan, Grid2X2, Magnet, SlidersHorizontal, Undo2, Redo2 } from "lucide-react"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -48,6 +48,10 @@ function MapViewport({
         [retry, again] = useState(0),
         [state, update] = useState("loading")
     const inputs = useRef({ grid, tool })
+    const notify = useRef(onControl)
+    useLayoutEffect(() => {
+        notify.current = onControl
+    }, [onControl])
     useEffect(() => {
         inputs.current = { grid, tool }
         control.current?.update(grid, tool)
@@ -79,7 +83,7 @@ function MapViewport({
                         ready(available)
                     },
                 )
-                onControl?.(control.current)
+                notify.current?.(control.current)
                 ready(true)
                 update("ready")
                 el.focus({ preventScroll: true })
@@ -92,12 +96,12 @@ function MapViewport({
             })
         return () => {
             active = false
-            onControl?.(null)
+            if (control.current) notify.current?.(null)
             control.current?.destroy()
             control.current = null
             img.removeAttribute("src")
         }
-    }, [camera, change, control, coords, zoom, width, height, image, retry, onControl, ready])
+    }, [camera, change, control, coords, zoom, width, height, image, retry, ready])
     return (
         <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl bg-slate-950">
             <canvas
@@ -212,7 +216,7 @@ export default function MapEditorWindow({
     function rebase() {
         if (!current || !loaded) return
         if (name === base.name) rename(current.name)
-        if (!changed && !approve) set({ items: [current.grid], index: 0 })
+        if (!changed) set({ items: [current.grid], index: 0 })
         mark((changed || approve) && !current.calibrated && JSON.stringify(grid) === JSON.stringify(current.grid))
         saved(current)
         review(undefined)

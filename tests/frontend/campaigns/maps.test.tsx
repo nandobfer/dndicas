@@ -115,6 +115,33 @@ it("sincroniza campos e histórico, preserva o rascunho ao minimizar e confirma 
     fireEvent.click(screen.getByText("Descartar"))
     expect(screen.queryByLabelText("Colunas")).toBeNull()
 })
+it.each([true, false])("adota a grade remota após conflito com mera confirmação local (calibrada: %s)", async (calibrated) => {
+    await open()
+    const grid = { ...initialGrid, size: 83, x: 12.5 }
+    const current = { ...map, grid, calibrated, revision: 2, version: 2, versionId: "v2", image: "/nova" }
+    m.get.mockImplementation(async (path) => ok(path.endsWith("/a") ? current : { items: [current], total: 1 }))
+    m.request
+        .mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+        .mockResolvedValueOnce(ok({ ...current, calibrated: true, version: 3, revision: 3 }))
+    fireEvent.click(screen.getByText("Confirmar calibração atual"))
+    fireEvent.click(screen.getByText("Salvar"))
+    fireEvent.click(await screen.findByText("Recarregar sem perder rascunho"))
+    const accept = await screen.findByText("Usar revisão atual e manter rascunho")
+    await waitFor(() => expect(accept).toBeEnabled())
+    fireEvent.click(accept)
+    expect(screen.getByLabelText("Célula (px)")).toHaveValue("83")
+    expect(screen.getByLabelText("Deslocamento X")).toHaveValue("12.5")
+    expect(screen.getByText("Salvar")).toBeDisabled()
+    fireEvent.keyDown(screen.getByLabelText("Mapa"), { key: "s", ctrlKey: true })
+    expect(m.request).toHaveBeenCalledTimes(1)
+    if (calibrated) expect(screen.queryByText("Confirmar calibração atual")).toBeNull()
+    else {
+        fireEvent.click(screen.getByText("Confirmar calibração atual"))
+        fireEvent.click(screen.getByText("Salvar"))
+        await screen.findByText("v3")
+        expect(m.request.mock.calls[1][0].data).toEqual({ grid })
+    }
+})
 it("confere a imagem substituída e reenvia a grade somente com a revisão atual", async () => {
     const cols = await open()
     fireEvent.change(cols, { target: { value: "15" } })
