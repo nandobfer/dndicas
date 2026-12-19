@@ -38,6 +38,7 @@ it("acompanha a vez e mostra navegação só para o mestre", () => {
             open={open}
             roll={vi.fn()}
             disabled={false}
+            rollsDisabled={role === "owner"}
             prepare={vi.fn()}
             send={send}
         />
@@ -49,6 +50,10 @@ it("acompanha a vez e mostra navegação só para o mestre", () => {
     fireEvent.click(screen.getByText("Abrir ficha"))
     expect(open).toHaveBeenCalledWith(view.actors[0])
     rerender(panel("owner"))
+    expect(screen.getByText("Rolar iniciativa")).toBeDisabled()
+    expect(screen.getByText("Abrir ficha")).toBeEnabled()
+    expect(screen.getByText("Encerrar combate")).toBeEnabled()
+    expect(screen.getByText("Próximo turno")).toBeEnabled()
     fireEvent.click(screen.getByText("Próximo turno"))
     expect(send).toHaveBeenCalledWith({ action: "next" })
 })

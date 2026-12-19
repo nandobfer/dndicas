@@ -22,7 +22,7 @@ import { CombatantStateEditor, Summary } from "./CombatantStateEditor"
 const Menu = createContext<(id: string) => Action[]>(() => [])
 export const useCombatMenu = () => useContext(Menu)
 export function CombatProvider({ campaign, children }: { campaign: Campaign; children: ReactNode }) {
-    const { snapshot: view, send, busy } = useCampaignCombat(),
+    const { snapshot: view, suspended, send, busy } = useCampaignCombat(),
         dice = useContext(DiceContext),
         client = useQueryClient()
     const [panel, show] = useState<"fight" | "sheets" | "prepare">(),
@@ -51,11 +51,18 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         })
     }
     useEffect(() => {
-        if (!queue.length || !dice?.enabled || !view) return
+        if (suspended || !queue.length || !dice?.enabled || !view) return
         const a = view.actors.find((x) => x.key === queue[0])
         batch(queue.slice(1))
         if (a) launch(a, { roll: "initiative" }, "normal")
-    }, [queue, dice?.enabled, view])
+    }, [queue, dice?.enabled, view, suspended])
+    useEffect(() => {
+        if (key && !current && !suspended) {
+            select(undefined)
+            expand(false)
+            client.removeQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] })
+        }
+    }, [key, current, suspended, client, campaign.me.userId, campaign.id])
     const npcRevision = current && current.kind === "npc" ? current.revision : undefined
     useEffect(() => {
         if (npcRevision) void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] })
@@ -63,7 +70,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     function menu(id: string) {
         const a = view?.actors.find((x) => x.tokens.includes(id)),
             items: Action[] = []
-        if (!a) return items
+        if (suspended || !a) return items
         if (a.key) {
             const run = () => open(a)
             items.push({ label: a.kind === "character" ? "Abrir ficha" : "Abrir NPC", run })
@@ -143,7 +150,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
             {view && dice && (
                 <>
                     {createPortal(
-                        <div className="flex gap-1 rounded-xl bg-slate-950/85 p-1">
+                        <div hidden={suspended} className="flex gap-1 rounded-xl bg-slate-950/85 p-1">
                             <Button size="sm" variant="ghost" onClick={() => show("sheets")}>
                                 Fichas
                             </Button>
@@ -156,6 +163,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                     {panel && (
                         <PreparationWindow
                             key={panel}
+                            hidden={suspended}
                             title={panel === "fight" ? "Combate" : panel === "prepare" ? "Preparação" : "Fichas"}
                             close={() => show(undefined)}
                         >
@@ -168,7 +176,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                                     sheets={panel === "sheets"}
                                     send={send}
                                     open={open}
-                                    disabled={busy || !dice.enabled || !!queue.length}
+                                    disabled={busy}
+                                    rollsDisabled={!dice.enabled || !!queue.length}
                                     prepare={() => show("prepare")}
                                     roll={(rows) => batch(rows.map((a) => a.key!))}
                                 />
@@ -178,6 +187,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                     {current && (
                         <PreparationWindow
                             editor
+                            hidden={suspended}
                             key={current.id}
                             title={current.name}
                             close={() => {
@@ -185,13 +195,14 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                                 expand(false)
                             }}
                         >
-                            <SheetRollContext.Provider value={current.public && dice.enabled ? (choice) => launch(current, choice) : null}>
+                            <SheetRollContext.Provider value={current.public && dice.enabled && !queue.length && !suspended ? (choice) => launch(current, choice) : null}>
                                 {current.kind === "character" ? (
                                     <CampaignSheetEditor
                                         campaign={campaign}
                                         card={{ _id: current.id.split(":")[1], name: current.name, revision: current.revision! }}
                                         apply={change}
                                         toolbar={toolbar}
+                                        hpBusy={busy}
                                         close={() => {
                                             select(undefined)
                                             expand(false)

@@ -25,21 +25,25 @@ function Stage({ d }: { d: TableDice }) {
     const { play, mark } = d
     useLayoutEffect(() => {
         const timers = new Set<number>()
+        function reveal(rollId: string) {
+            mark((prev) => prev.filter((id) => id !== rollId))
+            const timer = window.setTimeout(() => {
+                timers.delete(timer)
+                set((prev) => prev.filter((r) => r.result.rollId !== rollId))
+            }, dwellMs)
+            timers.add(timer)
+        }
         const surface = mountSharedSurface(host.current!, {
             error: warn,
             ready: () => warn(""),
             settled: ({ rollId }, _, faces) => {
                 if (!faces) warn("Visual 3D indisponível. Confira o resultado numérico.")
-                mark((prev) => prev.filter((id) => id !== rollId))
-                const timer = window.setTimeout(() => {
-                    timers.delete(timer)
-                    set((prev) => prev.filter((r) => r.result.rollId !== rollId))
-                }, dwellMs)
-                timers.add(timer)
+                reveal(rollId)
             },
         })
         play.current = (entry) => {
             set((prev) => [entry, ...prev])
+            if (!entry.result.terms.length) return reveal(entry.result.rollId)
             surface.roll(entry.result, { color: entry.author.primaryColor, dwellMs })
         }
         return () => {

@@ -14,8 +14,9 @@ export const fields = PatchSheetSchema.pick({
     resourceCharges: true,
     exhaustion: true,
 }).strict()
+export const hpAdjustment = z.strictObject({ action: z.enum(["damage", "heal"]), amount })
 export const change = z.union([
-    z.strictObject({ action: z.enum(["damage", "heal"]), amount }),
+    hpAdjustment,
     z.strictObject({ action: z.literal("set"), fields }),
     z.strictObject({
         action: z.literal("condition"),

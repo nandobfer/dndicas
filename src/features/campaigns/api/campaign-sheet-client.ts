@@ -1,7 +1,7 @@
 import type { CharacterSheetClientConfig } from "@/features/character-sheets/api/character-sheet-client-config"
 import type { Campaign } from "../types"
 
-import { fields, type Change } from "../combat/schema"
+import { fields, hpAdjustment, type Change } from "../combat/schema"
 export type StateWriter = (change: Change, revision: number) => Promise<number | undefined>
 export function campaignSheetClient(
     campaign: Campaign,
@@ -39,6 +39,13 @@ export function campaignSheetClient(
                 throw new Error("Conflito de edição.")
             }
             const headers = new Headers(init.headers)
+            if (apply && input === `${apiBase}/${id}/hp` && typeof init.body === "string") {
+                const next = await apply(hpAdjustment.parse(JSON.parse(init.body)), revision)
+                if (!next || stopped) throw Error("Ajuste de PV não confirmado. Confira o saldo antes de tentar novamente.")
+                revision = next
+                refresh()
+                return Response.json({ revision })
+            }
             if (apply && input === `${apiBase}/${id}` && init.method === "PATCH" && typeof init.body === "string") {
                 const parsed = fields.safeParse(JSON.parse(init.body))
                 if (parsed.success) {
@@ -100,11 +107,13 @@ export function campaignSheetClient(
         return task
     }
     const config: CharacterSheetClientConfig = {
-        adjustHp: apply
-            ? (action, amount) => {
-                  void apply({ action, amount }, revision)
-              }
-            : undefined,
+        adjustHp: async (action, amount) => {
+            await transport(`${apiBase}/${id}/hp`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action, amount }),
+            })
+        },
         scope,
         apiBase,
         transport,

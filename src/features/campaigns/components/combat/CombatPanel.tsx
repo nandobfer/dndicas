@@ -22,9 +22,10 @@ type Props = {
     open: (row: ActorView) => void
     roll: (rows: ActorView[]) => void
     disabled: boolean
+    rollsDisabled?: boolean
     prepare: () => void
 }
-export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled, prepare }: Props) {
+export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled, rollsDisabled, prepare }: Props) {
     const [tab, select] = useState<"character" | "npc">("character"),
         [search, filter] = useState(""),
         [ending, confirm] = useState(false)
@@ -114,7 +115,7 @@ export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled
                             {a.kind === "character" ? "Abrir ficha" : "Abrir NPC"}
                         </Button>
                         {a.public && (
-                            <Button size="sm" variant="secondary" disabled={disabled} onClick={() => roll([a])}>
+                            <Button size="sm" variant="secondary" disabled={disabled || rollsDisabled} onClick={() => roll([a])}>
                                 Rolar iniciativa
                             </Button>
                         )}
@@ -173,7 +174,7 @@ export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled
                                     Iniciar combate
                                 </Button>
                             )}
-                            <Button size="sm" variant="secondary" disabled={!eligible.length || disabled} onClick={() => roll(eligible)}>
+                            <Button size="sm" variant="secondary" disabled={!eligible.length || disabled || rollsDisabled} onClick={() => roll(eligible)}>
                                 Rolar pendentes
                             </Button>
                             <Button size="sm" variant="secondary" onClick={() => send({ action: "sort" })}>

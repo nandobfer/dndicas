@@ -16,6 +16,7 @@ import { NpcParamPreview } from "./npc-param-preview"
 import {SheetRoll,SheetRollContext} from '@/features/campaign-shared/components/sheet-roll'
 import {useContext} from 'react'
 import type {Choice} from '@/features/campaigns/combat/schema'
+import { damage } from "@/features/campaigns/combat/rolls"
 import { EntityAIUnderstandButton } from "@/features/entity-understanding/components/entity-ai-understand-button"
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -32,7 +33,19 @@ function ParamList({ title, items,group }: { title: string; items?: Monster["act
     if (!items || items.length === 0) return null
     return (
         <Section title={title}>
-            <div className="grid gap-2">{items.map((item, index) => <div key={item._id || `${title}-${index}`} className="contents"><NpcParamPreview param={item} />{launch&&group&&(item.attackRoll!=null||item.hitRoll)&&<div className="flex items-center gap-2 text-xs">{item.attackRoll!=null&&<>Ataque <SheetRoll roll="attack" label="ataque" group={group} choice={String(index)}/></>}{item.hitRoll&&<>Dano <SheetRoll roll="damage" label="dano" group={group} choice={String(index)}/></>}</div>}</div>)}</div>
+            <div className="grid gap-2">{items.map((item, index) => (
+                <div key={item._id || `${title}-${index}`} className="contents">
+                    <NpcParamPreview param={item} />
+                    {launch && group && (item.attackRoll != null || item.hitRoll) && (
+                        <div className="flex items-center gap-2 text-xs">
+                            {item.attackRoll != null && <>Ataque <SheetRoll roll="attack" label="ataque" group={group} choice={String(index)} /></>}
+                            {item.hitRoll && (damage(item.hitRoll)
+                                ? <>Dano <SheetRoll roll="damage" label="dano" group={group} choice={String(index)} /></>
+                                : <span>Fórmula de dano incompatível. Use a barra de dados.</span>)}
+                        </div>
+                    )}
+                </div>
+            ))}</div>
         </Section>
     )
 }

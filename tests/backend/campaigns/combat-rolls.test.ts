@@ -7,6 +7,9 @@ it("lê somente fórmulas de dano inequívocas e dados ricos", () => {
         modifier: -3,
     })
     expect(damage("1d8 + 1d6 - 2")?.terms).toHaveLength(2)
+    expect(damage("5 perfurante")).toEqual({ terms: [], modifier: 5 })
+    expect(damage("1d6 + 2 de dano perfurante")).toEqual({ terms: [{ dice: "d6", quantity: 1 }], modifier: 2 })
+    expect(damage("1d6 + 2 de dano perfurante ou 5")).toBeNull()
     for (const text of ["3 metros", "2d6 ou 1d8", "2d6 + 4 se a 3 metros", "<script>1d8</script>", "1d7", "41d4"])
         expect(damage(text)).toBeNull()
 })

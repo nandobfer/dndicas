@@ -11,6 +11,8 @@ import { CharacterTrait } from "@/features/character-sheets/models/character-tra
 import { loadLevelUpContext, LevelUpError, type LevelUpSheetDoc } from "@/features/character-sheets/level-up/level-up-context"
 import { levelUpChoicesSchema } from "@/features/character-sheets/level-up/level-up-schemas"
 import { Characters } from "../models/preparation"
+import { hpAdjustment } from "../combat/schema"
+import { adjust } from "../combat/rules"
 import { missing } from "./access"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
 
@@ -215,6 +217,10 @@ export async function characters(ctx: Context): Promise<Result> {
             data = { success: true }
         } else throw invalid()
     } else if (row) throw missing()
+    else if (action === "hp" && method === "PATCH") {
+        const change = hpAdjustment.parse(ctx.body)
+        if (!adjust(doc.sheet, change.action === "damage" ? -change.amount : change.amount)) throw invalid()
+    }
     else if (action === "level-up" && ["GET", "POST"].includes(method)) data = await levelUp(doc, ctx)
     else if (action === "portrait" && ["GET", "POST", "DELETE"].includes(method)) {
         if (!ctx.write) return { data: null, key: doc.portraitKey }

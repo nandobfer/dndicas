@@ -1,4 +1,6 @@
 import { parseDiceExpression } from "@/features/maddox/combat-rules"
+import { getDamageColorByKey } from "@/lib/config/colors"
+import { MAX_DICE } from "../dice/composition"
 import {
     SKILL_ATTRIBUTE_MAP,
     getSkillBonus,
@@ -39,10 +41,14 @@ export function damage(text: string) {
         .replace(/<\/?(?:p|strong|em|span|b|i)\b[^>]*>/gi, " ")
         .replace(/&nbsp;/g, " ")
         .trim()
-        .replace(/\s+[\p{L}]+$/u, "")
+        .replace(/\s+(?:de\s+)?(?:dano\s+)?(?:de\s+)?([\p{L}]+)\.?$/iu, (suffix, type: string) =>
+            getDamageColorByKey(type) || type.toLowerCase() === "dano" ? "" : suffix,
+        )
     if (/\d\s+\d/.test(raw)) return null
     const parsed = parseDiceExpression(raw)
-    return parsed?.terms.length ? parsed : null
+    if (!parsed || parsed.terms.reduce((n, t) => n + t.quantity, 0) > MAX_DICE) return null
+    if (!parsed.terms.length) return /^\d+$/.test(raw) && Number.isSafeInteger(parsed.modifier) ? parsed : null
+    return Math.abs(parsed.modifier) <= 100 ? parsed : null
 }
 type Sheet = Pick<
     CharacterSheet,
@@ -114,6 +120,10 @@ export function compose(input: Linked, source: Source) {
     if (roll === "attack" && /^[+-]?\d+$/.test(bonus)) return check("Ataque", Number(bonus), "Ataque")
     if (roll === "damage") {
         const parsed = damage(attack?.damageType ?? action?.hitRoll ?? "")
+        if (parsed && !parsed.terms.length && mode === "normal") {
+            // Apenas o servidor deriva dano fixo da ficha. A barra livre continua exigindo dados.
+            return { label: "Dano", formula: { operation, mode, terms: [], modifierParts: [{ label: "Dano fixo", value: parsed.modifier }] } }
+        }
         if (parsed && mode === "normal") return result("Dano", [{ label: "Dano", value: parsed.modifier }], parsed.terms)
     }
     return null

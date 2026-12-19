@@ -19,7 +19,10 @@ exports.seed = async (app, campaignId) => {
             skills: {},
             savingThrows: {},
             senses: {},
-            actions: [{ name: "Arco", description: "Disparo", attackRoll: 4, hitRoll: "1d6+2" }],
+            actions: [
+                { name: "Arco", description: "Disparo", attackRoll: 4, hitRoll: "5 perfurante" },
+                { name: "Flecha", description: "Disparo", hitRoll: "1d6 + 2 de dano perfurante" },
+            ],
             damageResistances: [],
             damageImmunities: [],
             damageVulnerabilities: [],
@@ -66,6 +69,19 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
         }),
     )
     let revealed = false
+    await gm.addInitScript(() => {
+        window.WebSocket = class extends WebSocket {
+            constructor(...args) {
+                super(...args)
+                this.addEventListener("message", (e) => {
+                    if (window.dropRoll && typeof e.data !== "string" && new TextDecoder().decode(e.data).includes("dice-ack")) {
+                        e.stopImmediatePropagation()
+                        window.dropRoll = false
+                    }
+                })
+            }
+        }
+    })
     await p.addInitScript(() => {
         window.WebSocket = class extends WebSocket {
             constructor(...args) {
@@ -119,10 +135,15 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     assert(!JSON.stringify(before).includes("segredo-privado"))
     await click(row(p, "Lia"), "Abrir ficha")
     await p.getByText("Ajustar PV · Condições e concentração", { exact: true }).click({ timeout: 7000 })
-    await p.getByLabel("Quantidade de PV").fill("7")
+    const amount = p.getByLabel("Valor do ajuste de PV")
+    await amount.fill("7")
+    await amount.blur()
     await p.evaluate(() => (window.dropAck = true))
     const recovery = p.waitForResponse((r) => r.url().includes("/combat/operations/"), { timeout: 15000 })
-    await click(p, "Dano")
+    await click(p, "Tirar")
+    assert(await p.getByRole("button", { name: "Curar", exact: true }).isDisabled())
+    assert.equal(await amount.inputValue(), "7")
+    await p.getByRole("button", { name: "Curar", exact: true }).evaluate((button) => button.click())
     const recovered = (await (await recovery).json()).data.revision
     assert.equal(recovered, 2)
     await p.getByText("11/25 PV", { exact: true }).first().waitFor()
@@ -147,6 +168,13 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     await click(row(gm, "Goblin 1"), "Abrir NPC")
     await click(gm, "Rolar ataque")
     await gm.locator("[data-launch]").filter({ hasText: "Ataque · Goblin 1" }).first().waitFor({ timeout: 9000 })
+    const damages = gm.getByRole("button", { name: "Rolar dano", exact: true })
+    await damages.nth(0).click()
+    await gm.locator("[data-launch]").filter({ hasText: "Dano · Goblin 1" }).first().waitFor()
+    await gm.route("**/table/rolls/*", (route) => route.fulfill({ status: 503, json: {} }))
+    await gm.evaluate(() => (window.dropRoll = true))
+    await damages.nth(1).click()
+    await gm.locator("[data-launch]").filter({ hasText: "Dano · Goblin 1" }).nth(1).waitFor()
     await gm.getByText("Ajustar PV · Condições e concentração", { exact: true }).click()
     await gm.getByLabel("Quantidade de PV").fill("2")
     await click(gm, "Temporários")
@@ -164,9 +192,25 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     assert(!JSON.stringify(await state(p)).includes("efeito privado"))
     assert.equal((await state(gm)).actors.find((x) => x.name === "Goblin 2").hp.current, 5)
     await shot(gm, "npc")
+    await gm.getByText("Não foi possível confirmar a rolagem.", { exact: true }).first().waitFor({ timeout: 15000 })
+    assert(await gm.getByText("Rolar iniciativa", { exact: true }).first().isDisabled())
+    const turn = gm.locator('article[aria-current="step"]')
+    const first = await turn.locator("input").first().getAttribute("aria-label")
+    // Com a janela de NPC sobre o painel, navegue pelo teclado.
+    await gm.getByRole("button", { name: "Próximo turno", exact: true }).press("Enter")
+    await gm.waitForFunction((old) => document.querySelector('article[aria-current="step"] input')?.getAttribute("aria-label") !== old, first)
+    await gm.getByRole("button", { name: "Turno anterior", exact: true }).press("Enter")
+    await turn.locator(`input[aria-label="${first}"]`).waitFor()
     const rolls = (await (await p.request.get(base + "/table/rolls")).json()).data.items.map((r) => [r.label, r.result.total])
-    assert.equal(rolls.length, 8)
-    const hero = after.actors.find((a) => a.kind === "character")
+    assert.equal(rolls.length, 10)
+    assert.deepEqual(rolls[1], ["Dano · Goblin 1", 5])
+    assert(rolls[0][1] >= 3 && rolls[0][1] <= 8)
+    const current = p.getByLabel("PV atuais da ficha")
+    const checkHp = (hp) => p.waitForFunction((value) => document.querySelector('[aria-label="PV atuais da ficha"]')?.value === value, String(hp), {timeout: 10000})
+    await current.fill("30")
+    await current.blur()
+    await checkHp(25)
+    const hero = (await state(p)).actors.find((a) => a.kind === "character")
     global.combatOffline = true
     try {
         const edit = await gm.request.patch(`${base}/characters/${hero.key.split(":")[1]}`, {
@@ -175,6 +219,7 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
         })
         assert.equal(edit.status(), 200)
         await row(p, "Lia").getByText("17/25 PV", { exact: true }).first().waitFor({ timeout: 9000 })
+        await checkHp(17)
     } finally {
         global.combatOffline = false
     }
@@ -194,12 +239,15 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     assert.equal(final.actors.find((a) => a.name === "Goblin 1").spell, "efeito privado")
     assert.equal(final.actors.find((a) => a.kind === "character").hp.current, 17)
     const pet = final.actors.find((a) => a.name === "Lobo")
+    await p.route("**/realtime/access", (route) => route.fulfill({ status: 503, json: {} }))
+    const revalidation = p.waitForResponse((r) => r.url().endsWith("/table/combat"), { timeout: 15000 })
     const revoke = await gm.request.put(`${base}/npcs/${pet.key.split(":")[1]}/control`, {
         headers: { "If-Match": String(pet.revision) },
         data: { memberId: null, permissions: { read: false, edit: false, move: false } },
     })
     assert.equal(revoke.status(), 200)
-    await editor.waitFor({ state: "hidden", timeout: 15000 })
+    assert(!(await (await revalidation).json()).data.actors.some((a) => a.key === pet.key))
+    await editor.waitFor({ state: "detached", timeout: 15000 })
     assert(!(await state(p)).actors.some((a) => a.key === pet.key))
     assert(!leaked)
     fs.writeFileSync(
@@ -210,6 +258,9 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
                 externalHp: 17,
                 ended: final.status,
                 revoked: true,
+                blockedReadmission: true,
+                pendingRollTurn: true,
+                clampedHp: 25,
                 watched,
                 leaked,
                 rolls,

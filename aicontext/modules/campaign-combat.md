@@ -26,6 +26,12 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 
 ## Entrega e recuperação
 
+Quando a sala desconecta, a mesa suspende as janelas e os indicadores até revalidar a projeção por HTTP. A verificação se repete a cada 15 segundos enquanto o socket estiver indisponível. Perder a chave de leitura fecha a ficha. A pendência de confirmação de uma rolagem bloqueia apenas novas rolagens.
+
+O cabeçalho da ficha enfileira **Tirar** e **Curar** com o autosave. Na mesa usa o comando de estado; no lobby usa `PATCH /api/campaigns/[id]/characters/[personagem]/hp` com `If-Match` e `{ action: "damage" | "heal", amount }`. Ambos aplicam `adjust` no saldo persistido. O campo de quantidade é limpo após confirmação. O autosave adota o valor oficial mesmo quando limitado pelo servidor e preserva edições locais posteriores ao envio.
+
+O bloco de monstro aceita expressões com tipo de dano, como `1d6 + 2 de dano perfurante`. Dano fixo (`5 perfurante`) gera um resultado sem dados, com parcela fixa no histórico e sem animação 3D. Fórmulas incompatíveis recebem orientação junto à ação.
+
 `GET /api/campaigns/[id]/table/combat` entrega a visão individual sem cache. `combat-watch` solicita o estado na sala; partes anteriores a `combat-state` pertencem à mesma entrega serial. `sequence` usa a revisão da campanha para descartar respostas antigas. Alterações privadas não disparam a entrega se a projeção permanece igual. O Canvas lê o mapa de indicadores em memória.
 
 `combat` carrega UUID, revisão do alvo e comando estrito. A transação disputa a revisão da campanha e grava a alteração e `campaign_combat_operations` juntos. Uma assinatura divergente gera conflito. Após confirmação há auditoria e aviso do lobby. Na perda de ACK, `useCampaignCombat` consulta `GET .../combat/operations/[operationId]` antes de reenviar. A revisão do encontro é independente da revisão de PV. O editor serializa o autosave, rejeita resposta obsoleta e preserva rascunho em conflito.

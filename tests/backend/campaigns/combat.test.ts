@@ -122,6 +122,20 @@ it("recupera dano sem ACK, serializa cura e turno e mantém recursos após o fim
         resourceCharges: [{ used: 1 }],
     })
 })
+it("registra uma vez no histórico o dano fixo do bloco sem sortear dados", async () => {
+    const npcId = other.split(":")[1]
+    await Npcs.updateOne({ _id: npcId }, { $set: { "statBlock.actions": [{ name: "Arco", hitRoll: "5 perfurante" }] } })
+    await Tokens.create({
+        campaignId: scope.id, sceneId: scope.sceneId, id: oid(),
+        live: { id: oid(), kind: "npc", npcId, name: "Goblin", layer: "creatures" },
+    })
+    const input = { key: other, operation: uuid(), mode: "normal", revision: 1, roll: "damage", group: "actions", choice: "0" }
+    await commitRoll(scope, gm, input)
+    expect((await commitRoll(scope, gm, input)).repeated).toBe(true)
+    expect(await DiceRolls.find({ campaignId: scope.id }).lean()).toMatchObject([
+        { label: "Dano · Goblin", result: { terms: [], total: 5, diceTotal: 0 } },
+    ])
+})
 it("revalida vínculos e ocultação e só a primeira iniciativa autorizada preenche a ordem", async () => {
     await expect(send({ action: "next" }, 3, p)).rejects.toMatchObject({ status: 403 })
     await expect(send({ action: "state", key: other, change: { action: "heal", amount: 1 } }, 1, p)).rejects.toMatchObject({ status: 404 })

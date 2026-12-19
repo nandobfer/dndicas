@@ -31,11 +31,13 @@ export function CampaignSheetEditor({
     paused = false,
     apply,
     toolbar,
+    hpBusy,
 }: {
     campaign: Campaign
     card: Pick<Card, "name" | "_id" | "revision">
     apply?: StateWriter
     toolbar?: React.ReactNode
+    hpBusy?: boolean
     close: () => void
     paused?: boolean
 }) {
@@ -99,7 +101,7 @@ export function CampaignSheetEditor({
                 </p>
             )}
             <div inert={paused}>
-                <CharacterSheetClientProvider config={editor.config}>
+                <CharacterSheetClientProvider config={hpBusy ? { ...editor.config, hpBusy } : editor.config}>
                     <Editor id={card._id} editable={editable} compact={!!apply} />
                 </CharacterSheetClientProvider>
             </div>

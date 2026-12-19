@@ -10,6 +10,7 @@ export function useCampaignCombat() {
         ready = room?.ready,
         admission = room?.admission
     const [snapshot, set] = useState<Snapshot>(),
+        [suspended, suspend] = useState(false),
         [pending, wait] = useState<RequestData>()
     const current = useRef<RequestData | undefined>(undefined)
     const resolver = useRef<((revision?: number) => void) | undefined>(undefined)
@@ -22,7 +23,10 @@ export function useCampaignCombat() {
         if (!revision) toast.error("A alteração foi recusada. Confira os dados atualizados.")
     }
     async function send(cmd: Command, revision = snapshot?.revision) {
-        if (!room?.ready || current.current || revision == null) return undefined
+        if (!room?.ready || current.current || revision == null) {
+            toast.warning("Alteração não enviada. Aguarde a conexão e a confirmação da operação anterior.")
+            return undefined
+        }
         const parsed = request.safeParse({ cmd, operation: randomId(), revision })
         if (!parsed.success) {
             toast.error("Confira os valores antes de salvar.")
@@ -36,36 +40,51 @@ export function useCampaignCombat() {
         })
     }
     useLayoutEffect(() => {
-        if (!room || !ready) return
+        if (!room) {
+            set(undefined)
+            return
+        }
+        if (!ready) suspend(true)
         let parts: ActorView[] = []
         const abort = new AbortController()
         function accept(view: Snapshot) {
+            suspend(false)
             set((prev) => (prev && prev.sequence > view.sequence ? prev : view))
         }
-        room.combat = (e) => {
+        if (ready) room.combat = (e) => {
             if (e.type === "combat-part") parts.push(...e.actors)
             else if (e.type === "combat-state") {
                 accept({ ...e.snapshot, actors: [...parts, ...e.snapshot.actors] })
                 parts = []
             } else if (current.current?.operation === e.operation) finish(e.type === "combat-ack" ? e.revision : undefined)
         }
-        room.send({ type: "combat-watch" })
-        void api
-            .get(`${room.base}/combat`, { signal: abort.signal })
-            .then((r) => {
+        if (ready) room.send({ type: "combat-watch" })
+        const url = `${room.base}/combat`
+        let timer: ReturnType<typeof setTimeout> | undefined
+        async function reconcile() {
+            try {
+                const r = await api.get(url, { signal: abort.signal })
                 if (!abort.signal.aborted && r.data.data?.actors) accept(r.data.data)
-            })
-            .catch(() => {})
+            } catch (error) {
+                if (abort.signal.aborted) return
+                const status = (error as { response?: { status?: number } }).response?.status
+                if (status && [401, 403, 404].includes(status)) set(undefined)
+                if (!ready) suspend(true)
+            }
+            if (!ready && !abort.signal.aborted) timer = setTimeout(reconcile, 15000)
+        }
+        void reconcile()
         return () => {
+            clearTimeout(timer)
             abort.abort()
             room.combat = undefined
         }
     }, [room, ready, admission])
     useLayoutEffect(() => {
         if (!room) return
-        room.indicators = new Map(snapshot?.actors.flatMap((a) => a.tokens.map((id) => [id, a] as const)))
+        room.indicators = new Map(suspended ? [] : snapshot?.actors.flatMap((a) => a.tokens.map((id) => [id, a] as const)))
         room.paint?.()
-    }, [room, snapshot])
+    }, [room, snapshot, suspended])
     useEffect(() => {
         if (!room || !ready || !pending) return
         const abort = new AbortController()
@@ -91,5 +110,5 @@ export function useCampaignCombat() {
             abort.abort()
         }
     }, [pending, ready, room, admission])
-    return { snapshot, send, busy: !ready || !!pending }
+    return { snapshot, suspended, send, busy: !ready || !!pending }
 }
