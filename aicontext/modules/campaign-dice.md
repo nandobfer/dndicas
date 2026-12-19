@@ -2,6 +2,8 @@
 
 ## Preparação e apresentação
 
+Com o editor de modificadores aberto, confirme ou cancele antes de jogar. Enquanto a confirmação estiver pendente, as parcelas enviadas ficam bloqueadas. Adicionar um dado abre outra composição, cujos campos em edição sobrevivem à confirmação anterior. Com resultados simultâneos, os espaços entre os cartões e nas laterais deixam os gestos chegar ao mapa.
+
 `src/features/campaigns/components/dice/` contém a barra, o palco e o histórico. Em `?mesa=1`, a barra substitui o FAB geral de dados. O rascunho de `useCampaignDice` é local. Clique nas miniaturas para somar até 20 dados lógicos; o X remove uma unidade. Cada uma das 12 parcelas aceita nome de até 60 caracteres e inteiro não nulo de −100 a +100. Nomes vazios recebem numeração. Apenas 1d20 admite vantagem ou desvantagem; alterar o bônus preserva o modo. Adicionar outro dado volta a Normal.
 
 O seletor exibe as sete miniaturas do [motor](dice-roller.md) com a cor atual do participante e um contador por tipo. `draft.dice` contém `{ id, die }`; o id sobrevive à remoção de uma unidade vizinha. `physicalUnits` e `previewLayout` expandem vantagem/desvantagem e percentis em pares, mantendo uma área de clique e um X por unidade. `groupDice` recebe apenas os tipos lógicos. Clique em qualquer dado preparado ou em **Jogar** para enviar a mesma intenção. A primeira inclusão enquanto há confirmação pendente inicia outro rascunho.

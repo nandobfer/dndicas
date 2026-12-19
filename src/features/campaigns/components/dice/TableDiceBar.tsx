@@ -73,7 +73,7 @@ export function TableDiceBar({ d, active }: { d: TableDice; active: boolean }) {
                             </Button>
                         ) : (
                             <>
-                                {!!d.terms.length && <TableDiceComposition d={d} open={open} />}
+                                {!!d.terms.length && <TableDiceComposition d={d} open={open} editing={editor !== null} />}
                                 <div className="flex items-center gap-1 pt-1">
                                     <TableDicePicker d={d} />
                                     <div className="flex flex-col border-l border-white/20 pl-1 sm:flex-row">

@@ -13,11 +13,12 @@ export function TableDiceModifiers({ d, open }: { d: TableDice; open: (index: nu
                     animate={{ opacity: 1, scale: 1 }}
                     className={`flex shrink-0 items-center rounded-full pl-3 text-xs ${value > 0 ? "bg-emerald-400/15 text-emerald-200" : "bg-rose-400/15 text-rose-200"}`}
                 >
-                    <button className="max-w-48 truncate" onClick={() => open(i)}>
+                    <button disabled={d.submitting} className="max-w-48 truncate disabled:opacity-50" onClick={() => open(i)}>
                         {label} {signedNumber(value)}
                     </button>
                     <button
                         aria-label={`Remover ${label}`}
+                        disabled={d.submitting}
                         className="grid size-8 place-items-center"
                         onClick={() => d.edit({ ...d.draft, parts: d.draft.parts.filter((_, j) => j !== i) })}
                     >

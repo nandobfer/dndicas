@@ -28,12 +28,39 @@ function setup(acquire?: () => Promise<Lease>,table=false) {
     const box: Runtime = { initialize: async () => {}, diceList, setDimensions, roll, detachFromGroups: vi.fn(), clearDice: () => { diceList.length = 0 },
         removeDie(die) { diceList.splice(diceList.findIndex(item => item === die), 1) } }
     const surface = mountDiceSurface(host, "lambersond", acquire ?? (() => ({ box, release })), events)
-    return { host, canvas, surface, events, release, roll, pending, setDimensions, diceList, values: () => diceList.map(d => d.getFaceValue().value) }
+    return { box, host, canvas, surface, events, release, roll, pending, setDimensions, diceList, values: () => diceList.map(d => d.getFaceValue().value) }
 }
 
 afterEach(() => vi.useRealTimers())
 
 describe("superfície de dados", () => {
+    it.each([
+        { table: true, quantity: 1, scale: 1.55 },
+        // 440 × 275 / 40 dados físicos = 55 × 55 px por dado.
+        { table: true, quantity: 20, scale: 0.5 },
+        { table: false, quantity: 20, scale: 1 },
+    ])("dimensiona mundo e câmera no palco compacto (mesa=$table, quantidade=$quantity)", async ({ table, quantity, scale }) => {
+        const { box, host, surface, setDimensions, pending } = setup(undefined, table)
+        Object.defineProperties(host, { clientWidth: { value: 440 }, clientHeight: { value: 275 } })
+        box.container = host
+        const makeCamera = () => ({ position: { z: 800 }, far: 2400, fov: 20, updateProjectionMatrix: vi.fn() })
+        let camera = makeCamera()
+        setDimensions.mockImplementation(() => { box.camera = camera = makeCamera() })
+        surface.resize()
+        surface.roll(quantity === 1 ? blue : {
+            ...blue, terms: [{ dice: "d100", quantity, results: Array(quantity).fill(19) }],
+            diceTotal: 19 * quantity, total: 19 * quantity,
+        })
+        await vi.waitFor(() => expect(pending).toHaveLength(1))
+        expect(setDimensions).toHaveBeenLastCalledWith({ x: 440 / scale, y: 275 / scale })
+        expect(camera.fov).toBe(table ? 4 : 20)
+        const halfHeight = camera.position.z * Math.tan(camera.fov * Math.PI / 360)
+        expect(halfHeight).toBeCloseTo(800 * Math.tan(Math.PI / 18))
+        expect(camera.far).toBeCloseTo(3 * camera.position.z)
+        expect(camera.updateProjectionMatrix).toHaveBeenCalledTimes(table ? 1 : 0)
+        pending[0]()
+        surface.dispose()
+    })
     it('aplica temas independentes por autor na mesa',async()=>{
         const {surface,roll,pending}=setup(undefined,true)
         surface.roll(blue,{color:'#60a5fa'});surface.roll(red,{color:'#340011'})

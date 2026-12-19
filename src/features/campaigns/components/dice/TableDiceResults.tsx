@@ -8,13 +8,14 @@ export function TableDiceResults({ rows, error, rolling }: { rows: Entry[]; erro
     return (
         <div
             aria-live="polite"
-            className={`absolute inset-x-14 top-1 z-10 flex flex-wrap justify-center gap-1 overflow-y-auto text-white ${error ? "max-h-[36%]" : "max-h-[18%]"} ${rows.length > 1 ? "pointer-events-auto overscroll-contain" : ""}`}
+            className={`pointer-events-none absolute inset-x-14 top-1 z-10 flex flex-wrap justify-center gap-1 overflow-y-auto overscroll-contain text-white ${error ? "max-h-[36%]" : "max-h-[18%]"}`}
         >
             {error && <p className="order-last rounded-xl bg-black/80 p-2 text-xs">{error}</p>}
             {rows.map(({ author, result: r }) => (
                 <motion.div
                     key={r.rollId}
                     data-launch={r.rollId}
+                    style={{ pointerEvents: rows.length > 1 ? "auto" : undefined }}
                     initial={{ opacity: 0, y: -6 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.18 }}

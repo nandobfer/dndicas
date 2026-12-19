@@ -82,6 +82,26 @@ it("compõe, remove e limpa sem disparar; restringe o seletor e envia as parcela
     act(() => room.receive({ type: "dice-ack", operation: send.mock.calls[0][0].operation, entry: entry(1) }))
     expect(screen.getByLabelText("Remover d8")).toBeTruthy()
 })
+it("bloqueia as parcelas enviadas e preserva a digitação da próxima composição durante o ack", () => {
+    setup()
+    click("Adicionar d20")
+    click("Adicionar modificador")
+    fireEvent.change(screen.getByLabelText("Valor"), { target: { value: "3" } })
+    expect(screen.getByRole("button", { name: "Jogar" })).toBeDisabled()
+    click("Adicionar")
+    click("Jogar")
+    for (const name of ["Adicionar modificador", "Modificador 1 +3", "Remover Modificador 1"]) {
+        expect(screen.getByRole("button", { name })).toBeDisabled()
+    }
+    click("Adicionar d8")
+    click("Adicionar modificador")
+    fireEvent.change(screen.getByLabelText("Nome (opcional)"), { target: { value: "Bônus" } })
+    fireEvent.change(screen.getByLabelText("Valor"), { target: { value: "2" } })
+    act(() => room.receive({ type: "dice-ack", operation: send.mock.calls[0][0].operation, entry: entry(1) }))
+    click("Adicionar")
+    click("Jogar")
+    expect(send.mock.calls[1][0]).toMatchObject({ terms: [{ dice: "d8", quantity: 1 }], modifierParts: [{ label: "Bônus", value: 2 }] })
+})
 it("revela e retira separadamente, ignora eco e continua sem WebGL", () => {
     vi.useFakeTimers()
     const view = setup(),

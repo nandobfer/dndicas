@@ -108,6 +108,20 @@ exports.run = async ({ pages, route, base, out, command, mapId, mapVersionId }) 
     await shot(p, "percentil")
     await Promise.all([press(m, "Jogar"), press(p, "Jogar dados · d100")])
     await Promise.all([m, p].map((page) => page.waitForFunction(() => document.querySelectorAll("[data-launch]").length === 2)))
+    // Arraste ao lado dos dois cartões, dentro da faixa transparente dos resultados.
+    const startDrag = await p.locator("[data-launch]").first().evaluate((card) => {
+        const strip = card.parentElement.getBoundingClientRect()
+        const canvas = document.querySelector('canvas[aria-label="Mapa"]')
+        canvas.addEventListener("pointerdown", () => {
+            window.dragWithResults = document.querySelectorAll("[data-launch]").length
+        }, { once: true })
+        return { x: strip.left + 100, y: strip.top + strip.height / 2 }
+    })
+    await p.mouse.move(startDrag.x, startDrag.y)
+    await p.mouse.down({ button: "middle" })
+    await p.mouse.move(startDrag.x + 40, startDrag.y + 20)
+    await p.mouse.up({ button: "middle" })
+    assert.equal(await p.evaluate(() => window.dragWithResults), 2)
     // Observar o resultado desde o lançamento: os rótulos saem 5 s após o repouso,
     // mesmo se o computador demorar mais que isso para processar os arrastes.
     const resting = m.waitForFunction(() => document.querySelectorAll("[data-launch] b").length === 2).then(() => shot(m, "repouso"))

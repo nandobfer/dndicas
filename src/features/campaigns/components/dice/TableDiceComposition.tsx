@@ -7,7 +7,7 @@ import { singleD20, MAX_PARTS } from "../../dice/composition"
 import type { TableDice } from "../../hooks/useCampaignDice"
 import { TableDiceModifiers } from "./TableDiceModifiers"
 
-export function TableDiceComposition({ d, open }: { d: TableDice; open: (i: number) => void }) {
+export function TableDiceComposition({ d, open, editing }: { d: TableDice; open: (i: number) => void; editing: boolean }) {
     const sum = d.modifierParts.reduce((s, p) => s + p.value, 0)
     const formula = d.terms.map((t) => `${t.quantity}${t.dice}`).join(" + ") + (sum ? ` ${sum > 0 ? "+" : "−"} ${Math.abs(sum)}` : "")
     const full = d.modifierParts.length >= MAX_PARTS
@@ -42,7 +42,7 @@ export function TableDiceComposition({ d, open }: { d: TableDice; open: (i: numb
                     {formula}
                 </motion.strong>
                 <Button
-                    disabled={full}
+                    disabled={full || d.submitting}
                     aria-label="Adicionar modificador"
                     onClick={() => open(-1)}
                     size="sm"
@@ -55,7 +55,7 @@ export function TableDiceComposition({ d, open }: { d: TableDice; open: (i: numb
                 <Button variant="ghost" size="sm" className="px-2" onClick={d.clear}>
                     Limpar
                 </Button>
-                <Button disabled={!d.enabled} className="rounded-xl px-3 font-semibold" onClick={d.launch}>
+                <Button disabled={!d.enabled || editing} className="rounded-xl px-3 font-semibold" onClick={d.launch}>
                     <Dices />
                     Jogar
                 </Button>
