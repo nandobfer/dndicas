@@ -1,6 +1,9 @@
 export const CAMPAIGNS_PLAY_PERMISSION = "campaigns.play"
 export const CAMPAIGN_COLORS = ["#60a5fa", "#fbbf24", "#34d399", "#f472b6", "#a78bfa", "#fb7185", "#22d3ee", "#fb923c"]
 export const CAMPAIGN_EVENTS = {
+    tokens: 'campaigns.tokens.changed',
+    preview: 'campaigns.tokens.preview',
+    cancelled: 'campaigns.tokens.cancelled',
     scenes: 'campaigns.scenes.changed',
     table: 'campaigns.table.changed',
     maps: 'campaigns.maps.changed',

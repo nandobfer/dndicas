@@ -6,6 +6,7 @@ import type { CampaignInput } from "../schemas"
 import { requireCampaignOwner } from "./access"
 import { getCampaignDetail } from "./dto"
 import { changed } from "./realtime"
+import { clearTokenGestures } from "./token-realtime"
 
 export async function createCampaign(input: CampaignInput, userId: string) {
     await dbConnect()
@@ -39,6 +40,7 @@ export async function archiveCampaign(id: string, userId: string) {
         c.archivedAt = new Date()
         await c.save({ session })
     })
+    clearTokenGestures(id.toLowerCase())
     await changed(id, userId, "ATUALIZAR", { status: "archived" })
     return { archived: true }
 }

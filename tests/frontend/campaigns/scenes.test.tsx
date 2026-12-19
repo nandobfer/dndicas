@@ -35,6 +35,7 @@ vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/rules/components/entity-renderers", () => ({ renderEntity: vi.fn() }))
 vi.mock("@/features/campaigns/components/maps/SceneViewport", () => ({ SceneViewport: () => <canvas /> }))
+vi.mock('@/features/campaigns/components/tokens/TokenWorkspace',()=>({TokenWorkspace:()=> <canvas/>}))
 const close = vi.fn()
 beforeEach(() => {
     save.mockReset()

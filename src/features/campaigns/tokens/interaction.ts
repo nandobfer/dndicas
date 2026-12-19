@@ -1,0 +1,160 @@
+import { add, type Point } from "../maps/geometry"
+import type { Grid } from "../maps/schema"
+import type { TableTool } from "../table/extensions"
+import {
+    hitTestToken,
+    resizeHandle,
+    resizeToken,
+    rotateToken,
+    snapTokenPosition,
+    tokenBounds,
+    tokensInSelection,
+    translateTokenGroup,
+} from "./geometry"
+import { newToken, references, type Command, type Origin, type View } from "./schema"
+export type Actions = {
+    items: View[]
+    selected: View[]
+    grid: Grid
+    owner: boolean
+    blocked: boolean
+    pan: boolean
+    placing?: Origin
+    preview?: string
+    select: (ids: string[]) => void
+    commit: (c: Command) => void
+    send: (c: Command, cancel?: boolean) => void
+    escape: () => void
+    shortcut: (e: KeyboardEvent) => boolean
+}
+export function tokenTool(read: () => Actions, paint: () => void, zoom: () => number) {
+    let start: Point | undefined,
+        group: View[] = [],
+        mode: "move" | "resize" | "rotate" | "box" | "place" | "click" = "click",
+        cmd: Command | undefined
+    const state: { local: View[]; box?: [Point, Point] } = { local: [] }
+    const reset = () => {
+        start = undefined
+        cmd = undefined
+        group = []
+        state.local = []
+        state.box = undefined
+        paint()
+    }
+    const near = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y) * zoom() < 10
+    function move(p: Point, e: PointerEvent) {
+        const a = read(),
+            free = e.shiftKey
+        if (mode === "place" && a.placing) {
+            const origin = a.placing,
+                t = newToken(origin, "preview", 1, p, 0)
+            cmd = { action: "create", origin, position: p, free }
+            state.local = [
+                {
+                    ...t,
+                    image: a.preview,
+                    position: snapTokenPosition(a.grid, p, t.size, free),
+                    color: "#fff",
+                    canFrame: false,
+                    canMove: false,
+                },
+            ]
+        } else if (start) {
+            const t = group[0]
+            if (mode === "box") state.box = [start, p]
+            if (mode === "move" && (cmd || Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)) {
+                const position = add(t.position, add(p, start, -1))
+                state.local = translateTokenGroup(group, a.grid, position, free)
+                cmd = { action: "move", position, free, targets: references(group) }
+                if (e.type !== "pointerup") a.send(cmd)
+            }
+            if (mode === "resize" || mode === "rotate") {
+                if (Math.hypot(p.x - start.x, p.y - start.y) * zoom() <= 3) {
+                    cmd = undefined
+                    state.local = []
+                    return paint()
+                }
+                const patch = mode === "resize" ? { size: resizeToken(t, p, a.grid.size, start) } : { rotation: rotateToken(t, p) }
+                cmd = { action: "edit", targets: references(group), patch }
+                state.local = [{ ...t, ...patch }]
+            }
+        }
+        paint()
+    }
+    const tool: TableTool = {
+        start(p, e) {
+            const a = read()
+            if (a.pan || a.blocked) return false
+            start = p
+            mode = "click"
+            cmd = undefined
+            if (a.placing) {
+                mode = "place"
+                move(p, e)
+                return true
+            }
+            const s = a.grid.size,
+                first = a.selected[0]
+            if (a.owner && a.selected.length === 1 && !first.locked) {
+                const { min } = tokenBounds(first, s),
+                    max = resizeHandle(first, s)
+                if (near(max, p) || near({ x: first.position.x, y: min.y - 18 / zoom() }, p)) {
+                    group = [first]
+                    mode = near(max, p) ? "resize" : "rotate"
+                    return true
+                }
+            }
+            const hit = hitTestToken(a.items, p, s)
+            if (!hit) {
+                mode = "box"
+                a.select([])
+                return true
+            }
+            const inside = a.selected.some((t) => t.id === hit.id)
+            if (e.ctrlKey || e.metaKey) {
+                a.select((inside ? a.selected.filter((t) => t.id !== hit.id) : [...a.selected, hit]).map((t) => t.id))
+                return true
+            }
+            group = inside ? [hit, ...a.selected.filter((t) => t.id !== hit.id)] : [hit]
+            a.select(group.map((t) => t.id))
+            if (group.every((t) => t.canMove)) mode = "move"
+            return true
+        },
+        move,
+        hover(p, e) {
+            if (read().placing) {
+                mode = "place"
+                move(p, e)
+            }
+        },
+        finish(p, e) {
+            const a = read()
+            move(p, e)
+            if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
+            if (cmd && !a.blocked) {
+                a.commit(cmd.action === "move" ? { ...cmd, position: state.local[0].position } : cmd)
+                a.send(cmd, true)
+                if (cmd.action === "create") a.escape()
+            }
+            reset()
+        },
+        cancel() {
+            if (cmd) read().send(cmd, true)
+            reset()
+        },
+        key(e) {
+            if (e.key === "Escape") {
+                reset()
+                read().escape()
+                return true
+            }
+            return read().shortcut(e)
+        },
+    }
+    return {
+        tool,
+        state,
+        reset,
+        stale: () => group.some((t) => !read().items.some((i) => i.id === t.id && i.revision === t.revision && i.canMove === t.canMove)),
+    }
+}

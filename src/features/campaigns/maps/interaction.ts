@@ -83,7 +83,10 @@ export function attachMap(
         return { start: add(a, add(b, a, -1), 0.5), span: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
     }
     function cancel() {
-        if (tools.cancel()) return true
+        if (tools.cancel()) {
+            pointers.clear()
+            return true
+        }
         if (!drag) return false
         frame.grid = drag.grid
         frame.camera = drag.camera
@@ -107,7 +110,10 @@ export function attachMap(
             canvas.focus({ preventScroll: true })
             canvas.setPointerCapture(e.pointerId)
             const start = point(e)
-            if (!space && e.button === 0 && !drag && tools.dispatch(e, screenToWorld(frame.camera, start))) return
+            if (!space && e.button === 0 && !drag && !pointers.size && tools.dispatch(e, screenToWorld(frame.camera, start))) {
+                pointers.set(e.pointerId, start)
+                return
+            }
             tools.cancel()
             frame.pointer = start
             frame.free = e.shiftKey
@@ -132,7 +138,10 @@ export function attachMap(
         "pointermove",
         (e) => {
             const p = point(e)
-            if (tools.dispatch(e, screenToWorld(frame.camera, p))) return
+            if (tools.dispatch(e, screenToWorld(frame.camera, p))) {
+                if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p)
+                return
+            }
             frame.pointer = p
             frame.free = e.shiftKey
             if (!drag && frame.tool !== "snap") {
@@ -165,8 +174,8 @@ export function attachMap(
     canvas.addEventListener(
         "pointerup",
         (e) => {
-            if (tools.dispatch(e, screenToWorld(frame.camera, point(e)))) return
             pointers.delete(e.pointerId)
+            if (tools.dispatch(e, screenToWorld(frame.camera, point(e)))) return
             if (drag?.handle) commit(frame.grid)
             drag = undefined
             paint()
@@ -183,7 +192,12 @@ export function attachMap(
     )
     function key(e: KeyboardEvent) {
         if (e.type === "keydown" && document.activeElement !== canvas) return
-        if (e.type === "keydown" && !e.defaultPrevented && e.code !== "Space" && (e.key === "Escape" ? cancel() : tools.key(e)))
+        if (
+            e.type === "keydown" &&
+            !e.defaultPrevented &&
+            e.code !== "Space" &&
+            (e.key === "Escape" ? cancel() || tools.key(e) : tools.key(e))
+        )
             e.preventDefault()
         if (e.key === "Shift") {
             frame.free = e.type === "keydown"
@@ -194,7 +208,7 @@ export function attachMap(
             space = e.type === "keydown"
         }
     }
-    window.addEventListener("keydown", key, { signal })
+    canvas.addEventListener("keydown", key, { signal })
     canvas.addEventListener(
         "blur",
         () => {
@@ -249,6 +263,7 @@ export function attachMap(
             }
         },
         invalidate: paint,
+        focus: () => canvas.focus({ preventScroll: true }),
         registerTool: tools.register,
         camera: () => ({ ...frame.camera }),
         toWorld: (p: Point) => screenToWorld(frame.camera, p),

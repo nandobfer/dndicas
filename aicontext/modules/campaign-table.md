@@ -1,4 +1,6 @@
-# Mesa de Campanhas · DND-87
+# Mesa de Campanhas · DND-87 e DND-88
+
+O `TokenWorkspace` envolve o `SceneViewport` tanto na preparação de uma cena salva quanto na mesa. [Tokens](campaign-tokens.md) têm consulta e revisão próprias. Ao publicar, duplicar ou excluir, mantenha `sceneTokens` na mesma transação da cena. As ferramentas recebem o `PointerEvent` em `start`, `move`, `hover` e `finish`.
 
 `/campanhas/[id]?mesa=1` usa `campaigns.play`, identidade efetiva e membro `joined`. O lobby continua consultável quando arquivado. O mestre é o membro `owner` correspondente a `ownerId`. Não há nova permissão, sessão de partida ou dependência do Maddox.
 

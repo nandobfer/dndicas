@@ -1,4 +1,6 @@
-# Campanhas com mestre humano (DND-84 a DND-87)
+# Campanhas com mestre humano (DND-84 a DND-88)
+
+Os [tokens de cena](campaign-tokens.md) usam a instância da campanha e a cor atual do membro responsável. `permissions.move` funciona independentemente de `read` e `edit`. Preserve a invalidação dos tokens ao trocar controle, remover um vínculo ou alterar um retrato.
 
 O lobby e a [mesa](campaign-table.md) compartilham `CampaignPage`. O parâmetro `mesa=1` entra na mesa de uma campanha ativa. Sair para o lobby libera a presença específica da mesa; apenas a ação de desvinculação altera o membro. A quarta aba da preparação, Cenas, pertence ao mestre.
 

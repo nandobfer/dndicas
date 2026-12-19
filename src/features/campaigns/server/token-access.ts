@@ -1,0 +1,81 @@
+import type { ClientSession } from "mongoose"
+import { withBasePath } from "@/lib/base-path"
+import { MemberModel } from "../models"
+import { Characters, Npcs } from "../models/preparation"
+import { TokenAssets } from "../models/tokens"
+import { npcAccess } from "./npcs"
+import { characterAccess } from "./characters"
+import { capabilities, visible } from "../tokens/permissions"
+import type { Token, View } from "../tokens/schema"
+export async function tokenAccess(
+    campaignId: string,
+    memberId: string,
+    owner: boolean,
+    items: Token[],
+    session: ClientSession,
+    path: string,
+    version: number,
+) {
+    const members = await MemberModel.find({ campaignId, status: "joined" }).session(session).lean()
+    const colors = new Map(members.map((m) => [String(m._id), m.primaryColor])),
+        fallback = members.find((m) => m.role === "owner")?.primaryColor ?? "#ffffff"
+    const chars = await Characters.find({
+        campaignId,
+        active: true,
+        _id: { $in: items.flatMap((t) => (t.kind === "character" ? [t.characterId] : [])) },
+    })
+        .select("memberId portraitKey revision")
+        .session(session)
+        .lean()
+    const npcs = await Npcs.find({ campaignId, active: true, _id: { $in: items.flatMap((t) => (t.kind === "npc" ? [t.npcId] : [])) } })
+        .select("controllerMemberId permissions portraitKey revision")
+        .session(session)
+        .lean()
+    const assets = await TokenAssets.find({
+        campaignId,
+        state: "ready",
+        _id: { $in: items.flatMap((t) => (t.kind === "image" ? [t.assetId] : [])) },
+    })
+        .session(session)
+        .lean()
+    return (t: Token) => {
+        const char = t.kind === "character" ? chars.find((c) => String(c._id) === t.characterId) : undefined,
+            npc = t.kind === "npc" ? npcs.find((c) => String(c._id) === t.npcId) : undefined,
+            asset = t.kind === "image" ? assets.find((a) => String(a._id) === t.assetId) : undefined
+        const missing = !char && !npc && !asset && t.kind !== "pseudo",
+            key = char?.portraitKey ?? npc?.portraitKey ?? asset?.key
+        const { id, position, size, name, layer, hidden, locked, rotation, flipX, circle, ring, order, revision, framing, kind } = t
+        const view: View = {
+            id,
+            position,
+            size,
+            name,
+            layer,
+            hidden,
+            locked,
+            rotation,
+            flipX,
+            circle,
+            ring,
+            order,
+            revision,
+            framing,
+            kind,
+            color: colors.get(char?.memberId ?? npc?.controllerMemberId ?? "") ?? fallback,
+            ...capabilities(
+                t,
+                owner,
+                !!char && characterAccess(owner, memberId, char.memberId),
+                !!npc && npcAccess({ memberId, owner, editable: true }, npc).move,
+            ),
+            ...(owner ? { missing } : {}),
+            ...(key
+                ? {
+                      image: withBasePath(`${path}/${id}/image?v=${version}&r=${char?.revision ?? npc?.revision ?? 1}`),
+                      gif: asset?.mime === "image/gif",
+                  }
+                : {}),
+        }
+        return { view, key, missing, public: visible(t) && !missing, asset }
+    }
+}

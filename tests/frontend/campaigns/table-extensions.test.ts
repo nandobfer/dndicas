@@ -11,7 +11,7 @@ it("limita captura ao ponteiro inicial e cancela a ferramenta anterior", () => {
     fire("pointermove", 2)
     expect(tool.move).not.toHaveBeenCalled()
     fire("pointermove")
-    expect(tool.move).toHaveBeenCalledWith(point)
+    expect(tool.move).toHaveBeenCalledWith(point,expect.objectContaining({pointerId:1}))
     const second = { ...tool, cancel: vi.fn() }
     tools.register(second)
     expect(tool.cancel).toHaveBeenCalledOnce()

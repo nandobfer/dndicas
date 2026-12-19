@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { useRef, type RefObject } from "react"
 import { Minus, Plus, Scan } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import type { Preview } from "../../scenes/schema"
@@ -6,7 +6,15 @@ import type { Camera } from "../../maps/geometry"
 import { MapViewport, type Control } from "./MapViewport"
 
 const noop = () => {}
-export function SceneViewport({ map, onControl }: { map: Preview; onControl?: (control: Control | null) => void }) {
+export function SceneViewport({
+    map,
+    onControl,
+    retained,
+}: {
+    map: Preview
+    onControl?: (control: Control | null) => void
+    retained?: RefObject<Camera | null>
+}) {
     const camera = useRef<Camera | null>(null),
         control = useRef<Control | null>(null),
         zoom = useRef<HTMLButtonElement | null>(null),
@@ -18,7 +26,7 @@ export function SceneViewport({ map, onControl }: { map: Preview; onControl?: (c
                 map={map}
                 grid={map.grid}
                 tool="move"
-                camera={camera}
+                camera={retained ?? camera}
                 control={control}
                 zoom={zoom}
                 coords={coords}

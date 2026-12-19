@@ -217,6 +217,9 @@ importers:
       fuse.js:
         specifier: ^7.5.0
         version: 7.5.0
+      gifuct-js:
+        specifier: ^2.1.2
+        version: 2.1.2
       lucide-react:
         specifier: ^0.563.0
         version: 0.563.0(react@19.2.3)

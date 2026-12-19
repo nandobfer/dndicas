@@ -23,9 +23,16 @@ export function gestureScope(sceneId: string, version: number) {
             seen.set(key, { sequence: g.sequence, at: g.at, received: now })
             return true
         },
-        cancel(memberId: string, kind: string) {
+        cancel(memberId: string, kind: string, sequence?: number, now = Date.now()) {
             // Encerra o gesto, mantendo sequência e limite de frequência até a expiração.
-            const last = seen.get(JSON.stringify([memberId, kind]))
+            const key = JSON.stringify([memberId, kind])
+            const last = seen.get(key)
+            if (sequence !== undefined) {
+                if (closed || !Number.isSafeInteger(sequence) || (last && sequence <= last.sequence) || (!last && seen.size >= 1024))
+                    return false
+                seen.set(key, { sequence, at: now, received: now, cancelled: true })
+                return true
+            }
             if (!last || last.cancelled) return false
             last.cancelled = true
             return true

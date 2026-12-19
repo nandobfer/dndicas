@@ -1,0 +1,523 @@
+import { beforeAll, afterAll, beforeEach, expect, vi, it } from "vitest"
+import mongoose from "mongoose"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import { NextRequest } from "next/server"
+import { DomainError } from "@/lib/api/route"
+import { GESTURE_TTL } from "@/features/campaigns/table/gestures"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { Scenes } from "@/features/campaigns/models/scenes"
+import { Npcs } from "@/features/campaigns/models/preparation"
+import { TokenOps, Tokens, TokenAssets } from "@/features/campaigns/models/tokens"
+import { collectOrphans } from "@/features/campaigns/server/token-assets"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { tableTokens, draftTokens } from "@/features/campaigns/server/tokens"
+import { clearTokenGestures, pendingPreview, reserveDrag, startDrag } from "@/features/campaigns/server/token-realtime"
+import { archiveCampaign } from "@/features/campaigns/server/campaigns"
+import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
+import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
+import { references, type Board } from "@/features/campaigns/tokens/schema"
+const m = vi.hoisted(() => ({ actor: "gm", publish: vi.fn(), audit: vi.fn(), get: vi.fn(), remove: vi.fn() }))
+vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
+vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
+vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.get, deleteFile: m.remove }))
+const permission = vi.hoisted(() => vi.fn())
+vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: permission }))
+const snapshotAccess = vi.hoisted(() => vi.fn())
+vi.mock("@/features/perfix/server/access", () => ({
+    requireAccess: async (key: string) => ({ userId: (await permission(key)).id }),
+    resolveAccess: snapshotAccess,
+    requirePermissions: (access: { allowed: boolean }, key: string) => {
+        if (!access.allowed || key !== "campaigns.play") throw new DomainError(403, "Acesso negado")
+    },
+}))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
+let db: MongoMemoryReplSet, id: string, sceneId: string, npcId: string
+const point = { x: 35, y: 35 },
+    position = { x: 106, y: 164 },
+    pseudo = { kind: "pseudo", name: "segredo" }
+const oid = () => String(new mongoose.Types.ObjectId())
+beforeAll(async () => {
+    db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    await mongoose.connect(db.getUri())
+    await Promise.all([Tokens, TokenAssets, TokenOps, Scenes, Npcs, MemberModel, CampaignModel].map((model) => model.createIndexes()))
+}, 180000)
+afterAll(async () => {
+    await mongoose.disconnect()
+    await db?.stop()
+}, 30000)
+beforeEach(async () => {
+    vi.clearAllMocks()
+    m.actor = "gm"
+    permission.mockReset().mockImplementation(async () => ({ id: m.actor }))
+    snapshotAccess.mockReset().mockImplementation(async () => ({ userId: m.actor, allowed: true }))
+    id = oid()
+    sceneId = oid()
+    npcId = oid()
+    const scene = { name: "Praça", mapId: oid(), mapVersionId: oid(), grid: initialGrid }
+    const entry = { campaignId: id, operation: "map", createdBy: "gm" }
+    const asset = await MapAssets.create({ ...entry, width: 640, height: 480, state: "ready", storageKey: "secret", mimeType: "image/png" })
+    await Maps.create({ ...entry, _id: scene.mapId, currentVersionId: scene.mapVersionId, status: "active", name: "Mapa" })
+    await MapVersions.create({
+        ...entry,
+        _id: scene.mapVersionId,
+        mapId: scene.mapId,
+        version: 1,
+        assetId: String(asset._id),
+        grid: initialGrid,
+        calibrated: true,
+    })
+    await CampaignModel.create({
+        _id: id,
+        name: "Mesa",
+        ownerId: "gm",
+        table: { version: 1, activeScene: { sceneId, sceneRevision: 1, imageRevision: 1, ...scene } },
+    })
+    await Scenes.create({ _id: sceneId, campaignId: id, createdBy: "gm", revision: 1, ...scene })
+    const [, player] = await MemberModel.create(
+        ["gm", "p"].map(
+            (userId) => ({ campaignId: id, userId, primaryColor: "#ffffff", role: userId === "p" ? "player" : "owner" }) as const,
+        ),
+    )
+    await Npcs.create({
+        _id: npcId,
+        campaignId: id,
+        statBlock: { name: "Pet" },
+        instanceNumber: 1,
+        operation: oid(),
+        sourceKind: "custom",
+        createdBy: "gm",
+        hpMax: 4,
+        hpCurrent: 3,
+        controllerMemberId: String(player._id),
+        permissions: { move: true, read: false, edit: false },
+        portraitKey: "secret",
+        masterNotes: "privado",
+    })
+})
+function sceneAction(action: "duplicate" | "activate" | "delete", target = sceneId, revision = 2, version = 1) {
+    const path = action === "delete" ? [target] : [target, action]
+    return scenes(
+        new NextRequest("http://localhost/", {
+            method: action === "delete" ? "DELETE" : "POST",
+            headers: { "X-Operation": crypto.randomUUID(), "If-Match": String(revision), "X-Table-Version": String(version) },
+        }),
+        { params: Promise.resolve({ id, path }) },
+    )
+}
+function call(
+    body?: unknown,
+    {
+        draft = false,
+        path = body ? ["commands"] : [],
+        version = 1,
+        operation = crypto.randomUUID() as string,
+        sequence = 1,
+        cancel = false,
+        drag = "",
+        ticket = "",
+    } = {},
+) {
+    const params = { id, sceneId, path }
+    return (draft ? draftTokens : tableTokens)(
+        new NextRequest("http://localhost/?v=1", {
+            method: body ? "POST" : "GET",
+            body: JSON.stringify(body),
+            headers: {
+                "X-Operation": operation,
+                "If-Match": String(version),
+                "X-Sequence": String(sequence),
+                "X-Cancel": cancel ? "1" : "0",
+                "X-Gesture": drag,
+                "X-Reservation": ticket,
+            },
+        }),
+        { params: Promise.resolve(params) },
+    )
+}
+async function reserve(cmd: object): Promise<string> {
+    const response = await call(cmd, { path: ["gestures"], drag: "reserve" })
+    expect(response.status).toBe(200)
+    return (await response.json()).data.ticket
+}
+async function begin(cmd: object, sequence = 1): Promise<string> {
+    const offset = m.publish.mock.calls.length
+    const response = await call(cmd, { path: ["gestures"], drag: "start", ticket: await reserve(cmd), sequence })
+    expect(response.status).toBe(200)
+    await vi.waitFor(
+        () =>
+            expect(
+                m.publish.mock.calls
+                    .slice(offset)
+                    .some(([channels, event]) => event === "campaigns.tokens.preview" && channels.includes("private-campaigns-u-gm")),
+            ).toBe(true),
+        { interval: 5 },
+    )
+    return (await response.json()).data.drag
+}
+it("confirma a sessão separadamente do quadro inicial limitado após cancelamento em outra aba", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    const path = ["gestures"]
+    const drag = await begin(cmd)
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60)
+    try {
+        await call(cmd, { path, drag, sequence: 2, cancel: true })
+        const member = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2].memberId
+        clock.mockReturnValue(Date.now() + 40)
+        const start = await call(cmd, { path, drag: "start", ticket: await reserve(cmd) })
+        const { data } = await start.json()
+        expect(data).toMatchObject({ drag: expect.any(String), accepted: false })
+        expect(pendingPreview(id, 1, member)).toBeUndefined()
+        clock.mockReturnValue(Date.now() + 50)
+        await call(cmd, { path, drag: data.drag, sequence: 2 })
+        expect(pendingPreview(id, 1, member)?.data.items[0].position).toEqual(position)
+    } finally {
+        clock.mockRestore()
+    }
+})
+it("permite cancelar enquanto o aviso inicial ao mestre ainda aguarda o Pusher", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    const path = ["gestures"]
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    m.publish.mockResolvedValueOnce(undefined).mockReturnValueOnce(blocked)
+    try {
+        const started = call(cmd, { path, drag: "start", ticket: await reserve(cmd) }).then((r) => r.json())
+        const ready = vi.fn()
+        void started.then(ready)
+        await vi.waitFor(() => expect(ready).toHaveBeenCalled(), { interval: 5 })
+        const { data } = await started
+        expect(data.accepted).toBe(true)
+        await vi.waitFor(() => expect(m.publish.mock.results.some((r) => r.value === blocked)).toBe(true), { interval: 5 })
+        const member = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2].memberId
+        expect(pendingPreview(id, 1, member)).toBeDefined()
+        await call(cmd, { path, drag: data.drag, sequence: 2, cancel: true })
+        expect(pendingPreview(id, 1, member)).toBeUndefined()
+        expect(m.publish.mock.calls.some(([, event]) => event === "campaigns.tokens.cancelled")).toBe(true)
+    } finally {
+        release()
+    }
+})
+it("limpa apenas imagens sem referência na cena ou no histórico reversível", async () => {
+    const keys = ["livre", "compartilhado", "historico"]
+    for (const key of keys) {
+        const asset = await TokenAssets.create({ campaignId: id, operation: oid(), state: "ready", ratio: 1, key, mime: "image/png" })
+        await TokenAssets.updateOne({ _id: asset._id }, { updatedAt: new Date(0) }, { timestamps: false })
+        if (key !== "livre") expect((await call(add({ kind: "image", assetId: String(asset._id), name: key }))).status).toBe(200)
+    }
+    const targets = references((await read()).items.slice(1))
+    await call({ action: "delete", targets })
+    expect(await collectOrphans(id, "gm")).toBe(true)
+    expect(m.remove).toHaveBeenCalledExactlyOnceWith("livre")
+})
+async function read(draft = false): Promise<Board> {
+    const r = await call(undefined, { draft })
+    expect(r.status).toBe(200)
+    return (await r.json()).data
+}
+const add = (origin: object = { kind: "npc", name: "Pet", npcId }) => ({ action: "create", origin, position: point, free: false })
+it("filtra lista, gestos mistos e imagem; revalida controle de movimento sem leitura", async () => {
+    expect((await call(add())).status).toBe(200)
+    await call(add(pseudo))
+    const targets = references((await read()).items),
+        cmd = { action: "move", targets, position, free: true }
+    await begin(cmd)
+    const events = m.publish.mock.calls.filter(([channels]) => channels.includes("private-campaigns-u-p"))
+    expect(JSON.stringify(events)).not.toContain(targets[0].id)
+    expect(JSON.stringify(events)).not.toContain("position")
+    expect(JSON.stringify(events)).not.toContain(targets[1].id)
+    m.actor = "p"
+    const path = ["gestures", events.at(-1)![2].memberId]
+    expect((await (await call(undefined, { path })).json()).data.items).toEqual([{ ...targets[0], position }])
+    const b = await read()
+    expect(b.items).toHaveLength(1)
+    expect(b.items[0]).toMatchObject({ canMove: true, canFrame: false })
+    expect(JSON.stringify(b)).not.toMatch(/masterNotes|segredo|secret|npcId|statBlock/)
+    expect((await call(undefined, { draft: true })).status).toBe(403)
+    expect((await call(cmd)).status).toBe(409)
+    expect((await read()).items[0].position).toEqual(point)
+    const move = { ...cmd, targets: targets.slice(0, 1) }
+    expect((await call(move)).status).toBe(200)
+    await Npcs.updateOne({ _id: npcId }, { permissions: { edit: true, read: true, move: false } })
+    const current = references((await read()).items)
+    expect((await call({ ...move, targets: current })).status).toBe(403)
+    m.actor = "gm"
+    await call({ action: "edit", targets: current, patch: { hidden: true } })
+    m.actor = "p"
+    expect((await call(undefined, { path: [current[0].id, "image"] })).status).toBe(404)
+    expect(m.get).not.toHaveBeenCalled()
+    m.actor = "admin"
+    expect((await call()).status).toBe(404)
+})
+it("serializa a disputa, deduplica o comando e conserva campos de terceiros ao desfazer", async () => {
+    const operation = crypto.randomUUID()
+    for (let i = 0; i < 2; i++) expect((await call(add(), { operation })).status).toBe(200)
+    expect(m.audit).toHaveBeenCalledTimes(1)
+    expect((await read()).items).toHaveLength(1)
+    m.actor = "p"
+    const move = { action: "move", position, targets: references((await read()).items), free: true }
+    expect((await Promise.all([call(move), call(move)])).map((r) => r.status).sort()).toEqual([200, 409])
+    const b = await read()
+    m.actor = "gm"
+    expect((await call({ action: "edit", targets: references(b.items), patch: { name: "Lobo" } })).status).toBe(200)
+    m.actor = "p"
+    expect((await call({ action: "undo", operation: b.undo })).status).toBe(200)
+    expect((await read()).items[0]).toMatchObject({ position: point, name: "Lobo" })
+    expect((await call({ action: "redo", operation: b.undo })).status).toBe(200)
+    expect((await read()).items[0].position).toEqual(position)
+})
+it("mantém preparação isolada, copia com outro id e remove somente os tokens da cena excluída", async () => {
+    expect((await call(add(), { draft: true })).status).toBe(200)
+    expect((await read()).items).toEqual([])
+    const original = (await read(true)).items[0]
+    const copy = (await (await sceneAction("duplicate")).json()).data.id
+    const clone = await Tokens.findOne({ campaignId: id, sceneId: copy })
+    expect(clone?.live).toMatchObject({ npcId })
+    expect(clone?.id).not.toBe(original.id)
+    expect((await sceneAction("activate")).status).toBe(200)
+    expect((await sceneAction("delete", copy, 1, 2)).ok).toBe(true)
+    expect((await read()).items[0].id).toBe(original.id)
+    expect(await Tokens.countDocuments({ campaignId: id, sceneId: copy })).toBe(0)
+    expect((await call(add({ kind: "npc", name: "Outro", npcId: oid() }), { version: 2 })).status).toBe(400)
+})
+it("revoga a imagem quando a visibilidade muda durante a abertura do arquivo", async () => {
+    await call(add())
+    const { items } = await read()
+    const cancel = vi.fn()
+    m.get.mockImplementationOnce(async () => {
+        await Tokens.updateOne({ campaignId: id, id: items[0].id }, { "live.hidden": true })
+        return { body: new ReadableStream({ cancel }), contentType: "image/png" }
+    })
+    m.actor = "p"
+    expect((await call(undefined, { path: [items[0].id, "image"] })).status).toBe(404)
+    expect(cancel).toHaveBeenCalledOnce()
+})
+it("não aceita publicar uma posição conflitante e permite manter a versão da mesa", async () => {
+    await call(add())
+    const targets = references((await read()).items),
+        cmd = { action: "move", targets, position, free: true }
+    expect((await call(cmd, { draft: true })).status).toBe(200)
+    expect((await call({ ...cmd, position: { x: 200, y: 300 } })).status).toBe(200)
+    const before = await read()
+    expect((await sceneAction("activate")).status).toBe(409)
+    expect(await read()).toEqual(before)
+    const b = await read(true)
+    expect(b.conflicts).toEqual([targets[0].id])
+    expect((await call({ action: "discard", targets: references(b.items) }, { version: b.version, draft: true })).status).toBe(200)
+    expect((await read(true)).items[0].position.x).toBe(200)
+})
+it.each(["remoção", "ocultação"])("revalida a entrega após %s durante a publicação", async (reason) => {
+    await call(add())
+    const targets = references((await read()).items)
+    m.publish.mockImplementationOnce(async () => {
+        if (reason === "remoção") {
+            await MemberModel.updateOne({ campaignId: id, userId: "p" }, { status: "removed" })
+            await CampaignModel.updateOne({ _id: id }, { $inc: { accessVersion: 1 } })
+        } else await call({ action: "edit", targets, patch: { hidden: true } })
+    })
+    const cmd = { action: "move", targets, position, free: true }
+    await begin(cmd)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    expect(signal).not.toHaveProperty("items")
+    m.actor = "p"
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    expect(response.status).toBe(reason === "remoção" ? 404 : 200)
+    expect(await response.text()).not.toContain(targets[0].id)
+})
+it.each(["perfil", "identidade"])("revalida %s no fim da leitura de um quadro", async (reason) => {
+    await call(add())
+    const targets = references((await read()).items)
+    const cmd = { action: "move", targets, position, free: true }
+    await begin(cmd)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    m.actor = "p"
+    permission.mockClear().mockResolvedValueOnce({ id: "p" })
+    if (reason === "perfil") permission.mockRejectedValueOnce(new DomainError(403, "Acesso negado"))
+    else permission.mockResolvedValueOnce({ id: "gm" })
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    expect(permission.mock.calls).toEqual([["campaigns.play"], ["campaigns.play"]])
+    expect(response.status).toBe(reason === "perfil" ? 403 : 404)
+    expect(await response.text()).not.toContain(targets[0].id)
+})
+it.each(["ocultação", "revogação"])("bloqueia %s concorrente durante a revalidação da entrega", async (reason) => {
+    await call(add())
+    const targets = references((await read()).items)
+    const cmd = { action: "move", targets, position, free: true }
+    await begin(cmd)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    m.actor = "p"
+    let hiddenStatus: number | undefined
+    if (reason === "ocultação")
+        permission.mockResolvedValueOnce({ id: "p" }).mockImplementationOnce(async () => {
+            m.actor = "gm"
+            hiddenStatus = (await call({ action: "edit", targets, patch: { hidden: true } })).status
+            m.actor = "p"
+            return { id: "p" }
+        })
+    else snapshotAccess.mockResolvedValueOnce({ userId: "p", allowed: false })
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    if (reason === "ocultação") expect(hiddenStatus).toBe(200)
+    expect(response.status).toBe(reason === "ocultação" ? 200 : 403)
+    const body = await response.json()
+    expect(body.data ?? null).toBeNull()
+    expect(JSON.stringify(body)).not.toContain(targets[0].id)
+})
+it("relê a revisão após o snapshot mesmo quando o quadro continua pendente no processo", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    await begin(cmd)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    m.actor = "p"
+    snapshotAccess.mockImplementationOnce(async (_user, _marker, session: mongoose.ClientSession) => {
+        await CampaignModel.findById(id).session(session)
+        await CampaignModel.updateOne({ _id: id }, { $inc: { revision: 1 } })
+        return { userId: "p", allowed: true }
+    })
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    expect(pendingPreview(id, 1, signal.memberId)).toBeDefined()
+    expect((await response.json()).data).toBeNull()
+})
+it("descarta a prévia quando a republicação oculta o token após a primeira leitura do snapshot", async () => {
+    await call(add())
+    const targets = references((await read()).items)
+    expect((await call({ action: "edit", targets, patch: { hidden: true } }, { draft: true })).status).toBe(200)
+    const cmd = { action: "move", targets, position, free: true }
+    await begin(cmd)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    m.actor = "p"
+    const versions: number[] = []
+    snapshotAccess.mockImplementationOnce(async (_user, _marker, session: mongoose.ClientSession) => {
+        const version = async () => (await CampaignModel.findById(id).session(session))!.table!.version
+        versions.push(await version())
+        m.actor = "gm"
+        const published = await sceneAction("activate")
+        m.actor = "p"
+        versions.push((await published.json()).data.version, await version())
+        return { userId: "p", allowed: true }
+    })
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    expect(versions).toEqual([1, 2, 1])
+    expect(response.status).toBe(200)
+    expect((await response.json()).data).toBeNull()
+    expect(pendingPreview(id, 1, signal.memberId)).toBeUndefined()
+    expect((await read()).items).toHaveLength(0)
+})
+it("limita reservas, libera timers e rejeita a reserva antiga mesmo após expirar a sessão", () => {
+    const data = { campaignId: id, memberId: "m", sceneId, version: 1, sequence: 1, at: Date.now(), kind: "move", items: [] }
+    vi.useFakeTimers()
+    try {
+        const first = reserveDrag(data)!
+        const second = reserveDrag(data)!
+        expect(startDrag(data, second)).toBeTruthy()
+        expect(vi.getTimerCount()).toBe(1)
+        vi.advanceTimersByTime(GESTURE_TTL + 1)
+        expect(vi.getTimerCount()).toBe(0)
+        expect(startDrag(data, first)).toBeNull()
+        expect(startDrag(data, second)).toBeNull()
+        for (let i = 0; i < 4096; i++) reserveDrag(data)
+        expect(reserveDrag(data)).toBeNull()
+        clearTokenGestures(id)
+        expect(vi.getTimerCount()).toBe(0)
+        expect(reserveDrag(data)).toBeTruthy()
+    } finally {
+        clearTokenGestures(id)
+        vi.useRealTimers()
+    }
+})
+it("libera a sessão, a prévia e a reserva pendente ao arquivar a campanha", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    await begin(cmd)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    const ticket = await reserve(cmd)
+    const frame = pendingPreview(id, 1, signal.memberId)!.data
+    await archiveCampaign(id, "gm")
+    expect(pendingPreview(id, 1, signal.memberId)).toBeUndefined()
+    expect(startDrag(frame, ticket)).toBeNull()
+})
+it("troca de dispositivo com relógio dez minutos atrás sem aceitar abertura anterior atrasada", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    const path = ["gestures"]
+    const ticket = await reserve(cmd)
+    const ahead = Date.now() + 600000
+    const drag = await begin(cmd, ahead)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    const observe = async () => (await (await call(undefined, { path: ["gestures", signal.memberId] })).json()).data
+    expect((await (await call(cmd, { path, drag: "start", ticket, sequence: ahead - 1 })).json()).data.drag).toBeNull()
+    expect((await observe()).sequence).toBe(signal.sequence)
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 70)
+    try {
+        await call(cmd, { path, drag, sequence: ahead + 1 })
+        const second = (await observe()).sequence
+        expect(second).toBeGreaterThan(signal.sequence)
+        clock.mockReturnValue(Date.now() + GESTURE_TTL + 1)
+        expect((await (await call(cmd, { path, drag: "start", ticket, sequence: ahead - 1 })).json()).data.drag).toBeNull()
+        expect((await (await call(cmd, { path, drag, sequence: ahead + 2 })).json()).data).toEqual({ synced: false, rejected: "expired" })
+        await begin(cmd, Date.now())
+        expect((await observe()).sequence).toBeGreaterThan(second)
+    } finally {
+        clock.mockRestore()
+    }
+})
+it("não reabre o arrasto cancelado após o TTL para quem acabou de entrar", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    const path = ["gestures"],
+        ticket = await reserve(cmd),
+        drag = await begin(cmd)
+    m.publish.mockClear()
+    await call(cmd, { path, drag, sequence: 2, cancel: true })
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2]
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + GESTURE_TTL + 10)
+    try {
+        expect((await call(cmd, { path, drag, sequence: 1 })).ok).toBe(true)
+        expect(m.publish.mock.calls.some(([, event]) => event === "campaigns.tokens.preview")).toBe(false)
+        m.actor = "p"
+        const readPath = ["gestures", signal.memberId]
+        expect((await (await call(undefined, { path: readPath })).json()).data).toBeNull()
+        m.actor = "gm"
+        expect((await (await call(cmd, { path, drag: "start", ticket, sequence: 1 })).json()).data.drag).toBeNull()
+        await begin(cmd, 3)
+        m.actor = "p"
+        expect((await (await call(undefined, { path: readPath })).json()).data.sequence).toBeGreaterThan(signal.sequence)
+    } finally {
+        clock.mockRestore()
+    }
+})
+it.each([true, false])("encerra o gesto mesmo com cancelamento primeiro: %s", async (first) => {
+    await call(add())
+    const targets = references((await read()).items)
+    const cmd = { action: "move", targets, position, free: true },
+        drag = await begin(cmd)
+    m.publish.mockClear()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 70)
+    try {
+        for (const cancel of [first, !first]) await call(cmd, { path: ["gestures"], drag, cancel, sequence: cancel ? 3 : 2 })
+    } finally {
+        clock.mockRestore()
+    }
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2]
+    expect(signal.sequence).toBeGreaterThan(0)
+    expect(m.publish.mock.calls.some(([, event]) => event === "campaigns.tokens.preview")).toBe(!first)
+    expect((await (await call(undefined, { path: ["gestures", signal.memberId] })).json()).data).toBeNull()
+})
+it("troca vizinhos sobrepostos após mudar de camada e resolve empates antigos", async () => {
+    await call(add())
+    await call(add())
+    const [a, b] = (await read()).items
+    async function edit(id: string, layer: string) {
+        const targets = references((await read()).items.filter((t) => t.id === id))
+        expect((await call({ action: "edit", targets, patch: { layer } })).ok).toBe(true)
+    }
+    await edit(b.id, "objects")
+    await edit(b.id, "creatures")
+    expect((await read()).items[1].order).toBeGreaterThan(Math.max(a.order, b.order))
+    await Tokens.updateMany({ campaignId: id }, { "live.order": 0 })
+    const [first, second] = references((await read()).items)
+    expect((await call({ action: "order", target: first, direction: "up" })).ok).toBe(true)
+    expect((await read()).items.map((t) => t.id)).toEqual([second.id, first.id])
+})

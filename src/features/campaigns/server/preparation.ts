@@ -159,6 +159,10 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 },
             })
             try {
+                if (action === "control" || portrait || req.method === "DELETE" || (!resource && kind === "characters")) {
+                    const { notifyLink } = await import("./token-realtime")
+                    await notifyLink(id, kind, effect.id)
+                }
                 const users = await MemberModel.distinct("userId", { campaignId: id, status: "joined", _id: { $in: effect.members.filter(Boolean) } })
                 await publishToChannels([...new Set([result.ownerId, ...users])].map(campaignsUserChannel), CAMPAIGN_EVENTS[effect.event ?? kind], {
                     campaignId: id,

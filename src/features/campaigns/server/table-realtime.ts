@@ -18,6 +18,10 @@ export async function notifyScenes(campaignId: string, owner: string, version?: 
     }
 }
 async function notifyTable(campaignId: string, version: number) {
+    const joined = await authorizedUsers(campaignId)
+    await publishToChannels(joined.map(campaignsUserChannel), CAMPAIGN_EVENTS.table, { campaignId, version })
+}
+export async function authorizedUsers(campaignId: string) {
     const ids = await MemberModel.distinct("userId", { campaignId, status: "joined" })
     const [users, roles] = await Promise.all([
         User.find({ _id: { $in: ids }, status: "active", deleted: { $ne: true } })
@@ -29,5 +33,5 @@ async function notifyTable(campaignId: string, version: number) {
         .filter((u) => can(expandPermissions(roles.filter((r) => u.roles.includes(r.id))), CAMPAIGNS_PLAY_PERMISSION))
         .map((u) => String(u._id))
     const joined = await MemberModel.distinct("userId", { campaignId, status: "joined", userId: { $in: allowed } })
-    await publishToChannels(joined.map(campaignsUserChannel), CAMPAIGN_EVENTS.table, { campaignId, version })
+    return joined
 }
