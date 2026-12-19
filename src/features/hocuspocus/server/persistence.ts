@@ -2,6 +2,17 @@ import { extendPersistence, IntegrationUpdateError, type IntegrationsPersistence
 import { environment, settings } from "./environment"
 import { invalidateRooms } from "./lifecycle"
 const name = "hocuspocus"
+
+// Na listagem da central, uma identidade inválida exclui só os dados do Hocuspocus.
+// Acesso direto e gravações continuam exigindo a confirmação do ambiente.
+function storageForList() {
+    try {
+        return environment().storage
+    } catch {
+        return undefined
+    }
+}
+
 export function scopedPersistence(base: () => Promise<IntegrationsPersistence>) {
     const key = (id: string) => (id === name ? environment().storage : id)
     function logical<T extends { integrationId: string }>(row: T): T {
@@ -11,12 +22,7 @@ export function scopedPersistence(base: () => Promise<IntegrationsPersistence>) 
         {
             configs: {
                 async list() {
-                    let storage: string | undefined
-                    try {
-                        storage = key(name)
-                    } catch {
-                        /* Não expor nenhuma configuração Hocuspocus sem identidade. */
-                    }
+                    const storage = storageForList()
                     const rows = await (await base()).configs.list()
                     return rows.filter((r) => !/^hocuspocus(?:_|$)/.test(r.integrationId) || r.integrationId === storage).map(logical)
                 },
@@ -50,7 +56,10 @@ export function scopedPersistence(base: () => Promise<IntegrationsPersistence>) 
             },
             statuses: {
                 async list(ids) {
-                    return (await (await base()).statuses.list(ids.map(key))).map(logical)
+                    const storage = ids.includes(name) ? storageForList() : undefined
+                    const keys = ids.flatMap((id) => (id === name ? storage ?? [] : id))
+                    if (!keys.length) return []
+                    return (await (await base()).statuses.list(keys)).map(logical)
                 },
                 async get(id) {
                     const row = await (await base()).statuses.get(key(id))

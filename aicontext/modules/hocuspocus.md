@@ -4,6 +4,8 @@ O [editor da mesa](campaign-table-editor.md) envia comandos `tokens`, `drawings`
 
 `environment.ts` exige os dois marcadores da prévia e projeto separado. Sem os marcadores, uma imagem de produção só aceita o projeto Compose `dndicas` com origem `https://dndicas.com.br`. Qualquer outra identidade bloqueia a resolução do registro de produção.
 
+Sem identidade válida, `GET /api/integrations` mantém as outras integrações e omite a configuração e o status persistidos do Hocuspocus. Acesso individual e gravações continuam exigindo identidade válida. A URL pública aceita subdomínios como `wss://hocuspocus.exemplo.com/ws`; o nome Docker `hocuspocus` é exclusivo da conexão interna em produção.
+
 O diagnóstico administrativo devolve códigos fechados de `diagnostics.ts`. Depois de falha pública opaca, `server/probe.ts` verifica TLS e upgrade em `/ws` sem ingresso nem cookies, apenas em domínio público IPv4 na porta padrão. Uma resposta inconclusiva mantém a orientação geral. A mesa continua com erro genérico.
 
 O card só atribui recusa de origem no WebSocket ao motivo explícito `origin-rejected` ou ao HTTP 403 com `X-WebSocket-Error: origin-rejected`. Um 403 isolado é inconclusivo. HTTP 200 ou 426 sem upgrade indica que a negociação não se completou.

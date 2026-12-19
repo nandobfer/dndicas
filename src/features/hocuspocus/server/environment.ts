@@ -40,7 +40,7 @@ export function settings(fields: Record<string, unknown>, env = environment()) {
     if (
         url.href !== url.origin + "/ws" ||
         (url.protocol !== "wss:" && !(local && url.protocol === "ws:")) ||
-        (!local && /^(localhost|hocuspocus|127\.|\[::1\])/.test(url.hostname))
+        (!local && /^(?:localhost|hocuspocus\.?$|127\.|\[::1\])/.test(url.hostname))
     )
         throw Error("Confira o endereço público /ws.")
     return { ...env, internal, url: url.href }

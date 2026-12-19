@@ -37,6 +37,13 @@ it("separa duas prévias, desenvolvimento e produção, mesmo com cópia do banc
         vi.unstubAllEnvs()
     }
 })
+it("aceita o subdomínio público hocuspocus e recusa o nome Docker e loopback em produção", () => {
+    const env = environment({ NODE_ENV: "production", COMPOSE_PROJECT_NAME: "dndicas", NEXT_PUBLIC_APP_URL: "https://dndicas.com.br" })
+    const fields = { namespace: "dndicas", internalUrl: "http://hocuspocus:1234", publicUrl: "wss://hocuspocus.example.org/ws" }
+    expect(settings(fields, env).url).toBe(fields.publicUrl)
+    for (const host of ["hocuspocus", "hocuspocus.", "hocuspocus:1234", "localhost", "127.0.0.1", "[::1]"])
+        expect(() => settings({ ...fields, publicUrl: `wss://${host}/ws` }, env)).toThrow()
+})
 it("restringe destinos e namespace do controlador e protege cada capacidade", () => {
     const env = environment(preview("one")),
         fields = { namespace: "dndicaspreview", internalUrl: "http://hocuspocus:1234", publicUrl: "wss://mesa.example.org/ws" }
