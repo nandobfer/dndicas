@@ -21,14 +21,13 @@ interface Props {
 }
 
 /**
- * Cabeçalho compacto das telas de chat da campanha (entrevista e mesa). Fica fixo logo abaixo do header do app
- * (`sticky top-16`) e quase opaco: ao rolar a página, o chat que passa por trás não atrapalha a leitura.
+ * Cabeçalho compacto da campanha. Fica no topo ao rolar o chat ou o diário.
  */
 export function CampaignChatHeader({ campaignId, color, icon: Icon, title, subtitle, chips, actions, banner, className }: Props) {
     return (
         <header
             data-testid="campaign-chat-header"
-            className={cn("sticky top-16 z-20 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-background/80 p-3 backdrop-blur-md", className)}
+            className={cn("sticky top-0 z-20 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-background/80 p-3 backdrop-blur-md", className)}
             style={{ backgroundImage: `radial-gradient(circle at 10% 0%, ${color}40, transparent 60%)`, boxShadow: `inset 3px 0 0 ${color}` }}
         >
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

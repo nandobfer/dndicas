@@ -17,7 +17,7 @@ vi.mock("@/components/ui/glass-header", () => ({ GlassHeader: ({ actions }: { ac
 vi.mock("@/features/perfix/components/view-as/HeaderViewAs", () => ({ HeaderViewAs: () => <div data-testid="header-view-as" /> }))
 vi.mock("@/features/perfix/components/view-as/ViewAsBanner", () => ({ ViewAsBanner: () => <div data-testid="view-as-banner" /> }))
 // Aviso de termos pendentes (DND-79): testado no próprio arquivo (legal-acceptance-notice.test.tsx).
-vi.mock("@/features/legal/components/LegalAcceptanceNotice", () => ({ LegalAcceptanceNotice: () => null }))
+vi.mock("@/features/legal/components/LegalAcceptanceNotice", () => ({ LegalAcceptanceNotice: () => <div data-testid="legal-notice" /> }))
 vi.mock("@/components/ui/glass-footer", () => ({ GlassFooter: () => <footer data-testid="glass-footer" /> }))
 vi.mock("@/features/dice-roller/components/global-fab-group", () => ({ GlobalFabGroup: () => <div data-testid="fab-group" /> }))
 vi.mock("@/features/dice-roller/components/dice-roll-context", () => ({
@@ -70,19 +70,35 @@ describe("DashboardLayout", () => {
         expect(screen.queryByTestId("glass-footer")).not.toBeInTheDocument()
     })
 
-    it("na mesa da campanha Maddox não mostra o rodapé, mas mantém header, botões flutuantes e conteúdo", () => {
-        nav.pathname = "/campanhas-maddox/c1/mesa"
-        render(<DashboardLayout><p>Mesa</p></DashboardLayout>)
+    it.each([
+        ["/campanhas/c1", ""],
+        ["/campanhas/c1", "mesa=1"],
+        ["/campanhas-maddox/c1", ""],
+        ["/campanhas-maddox/c1/mesa/", ""],
+        ["/campanhas-maddox/c1/diario", ""],
+        ["/campanhas-maddox/c1/entrevista/personagem", ""],
+        ["/campanhas-maddox/c1/entrevista/opex/m1", ""],
+    ])("em %s %s libera o espaço da navegação global e preserva conteúdo e avisos", (pathname, search) => {
+        nav.pathname = pathname
+        nav.search = search
+        render(<DashboardLayout><p>Campanha</p></DashboardLayout>)
+        expect(screen.queryByTestId("glass-header")).not.toBeInTheDocument()
         expect(screen.queryByTestId("glass-footer")).not.toBeInTheDocument()
-        expect(screen.getByTestId("glass-header")).toBeInTheDocument()
+        expect(screen.getByTestId("view-as-banner")).toBeInTheDocument()
+        expect(screen.getByTestId("legal-notice")).toBeInTheDocument()
         expect(screen.getByTestId("fab-group")).toBeInTheDocument()
-        expect(screen.getByText("Mesa").closest("main")!.parentElement!.className).toContain("pt-16")
+        expect(screen.getByText("Campanha").closest("main")!.parentElement!.className).not.toContain("pt-16")
     })
 
-    it.each(["/campanhas-maddox", "/campanhas-maddox/c1", "/campanhas-maddox/c1/diario", "/campanhas-maddox/c1/entrevista/personagem"])("em %s o rodapé continua", (pathname) => {
+    it.each(["/campanhas", "/campanhas-maddox/", "/campanhas/convite/tok", "/campanhas-maddox/convite/tok", "/x/campanhas-maddox/c1/mesa"])("restaura a navegação global ao sair da campanha para %s", (pathname) => {
+        nav.pathname = "/campanhas-maddox/c1/mesa"
+        const { rerender } = render(<DashboardLayout><p>Mesa</p></DashboardLayout>)
+        expect(screen.queryByTestId("glass-header")).not.toBeInTheDocument()
         nav.pathname = pathname
-        render(<DashboardLayout><p>Conteúdo</p></DashboardLayout>)
+        rerender(<DashboardLayout><p>Conteúdo</p></DashboardLayout>)
+        expect(screen.getByTestId("glass-header")).toBeInTheDocument()
         expect(screen.getByTestId("glass-footer")).toBeInTheDocument()
+        expect(screen.getByText("Conteúdo").closest("main")!.parentElement!.className).toContain("pt-16")
     })
 
     describe("espaço do topo igual ao lateral", () => {

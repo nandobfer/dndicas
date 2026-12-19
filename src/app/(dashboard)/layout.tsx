@@ -12,18 +12,16 @@ import { DiceRollerProvider } from "@/features/dice-roller/components/dice-roll-
 import { GlobalFabGroup } from "@/features/dice-roller/components/global-fab-group"
 import { OpexScopeProvider } from "@/features/opex-agent/components/OpexScopeProvider"
 import { useIsOwlbearCatalogEmbed } from "@/features/owlbear/hooks/use-is-owlbear-catalog-embed"
-import { isMaddoxGamePath } from "@/features/maddox/game-route"
+import { isCampaignPath } from "@/features/campaign-shared/layout"
 import { HeaderViewAs } from "@/features/perfix/components/view-as/HeaderViewAs"
 import { ViewAsBanner } from "@/features/perfix/components/view-as/ViewAsBanner"
 import { LegalAcceptanceNotice } from "@/features/legal/components/LegalAcceptanceNotice"
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     useWarmSearchCache()
-    // Catálogo aberto dentro da extensão do Owlbear: só o conteúdo, sem header nem rodapé.
     const isOwlbearCatalogEmbed = useIsOwlbearCatalogEmbed()
-    // A mesa da campanha Maddox ocupa a área útil inteira: sem rodapé (o header continua).
     const pathname = usePathname()
-    const hideFooter = isOwlbearCatalogEmbed || isMaddoxGamePath(pathname)
+    const showSiteNavigation = !isOwlbearCatalogEmbed && !isCampaignPath(pathname)
 
     return (
         <OpexScopeProvider>
@@ -33,14 +31,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             {/* Liquid Glass Background */}
             <LiquidGlassBackground />
 
-            {!isOwlbearCatalogEmbed && <GlassHeader actions={<HeaderViewAs />} />}
+            {showSiteNavigation && <GlassHeader actions={<HeaderViewAs />} />}
 
             {/*
               Conteúdo em largura toda. Abaixo do header fixo vai só a compensação exata da altura dele (`pt-16`);
               o padding do <main> é o mesmo nos quatro lados, então o topo fica igual ao lateral. Nada mais entra
               no fluxo acima do conteúdo (a faixa da simulação "Visualizar como" só aparece enquanto simula).
             */}
-            <div className={cn("relative z-10 flex flex-1 flex-col min-w-0", !isOwlbearCatalogEmbed && "pt-16")}>
+            <div className={cn("relative z-10 flex flex-1 flex-col min-w-0", showSiteNavigation && "pt-16")}>
                 <ViewAsBanner />
                 {!isOwlbearCatalogEmbed && <LegalAcceptanceNotice />}
                 {/* Page Content */}
@@ -56,7 +54,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     {children}
                 </motion.main>
 
-                {!hideFooter && <GlassFooter />}
+                {showSiteNavigation && <GlassFooter />}
             </div>
 
             <GlobalFabGroup />

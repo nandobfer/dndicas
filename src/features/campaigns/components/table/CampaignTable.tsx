@@ -4,6 +4,7 @@ import Link from "next/link"
 import { ArrowLeft, Layers, Map as MapIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
+import { campaignHeight } from "@/features/campaign-shared/layout"
 import type { Campaign } from "../../types"
 import type { Table } from "../../scenes/schema"
 import { campaignRoutes } from "../../routes"
@@ -35,7 +36,7 @@ export default function CampaignTable({
         }
     }, [])
     return (
-        <section className="flex h-[calc(100dvh-6rem-var(--view-as-banner-height,0px))] min-h-80 flex-col gap-2 lg:h-[calc(100dvh-7rem-var(--view-as-banner-height,0px))]">
+        <section className={`flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
             <header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">
                 <Button asChild variant="ghost" size="sm">
                     <Link href={campaignRoutes.detail(campaign.id)}>

@@ -351,13 +351,14 @@ original — por `[Nome](#mention:Tipo:id)`, que o `Markdown` mostra como o badg
   (`mentionsToMarkup`). A consolidação pede a mesma marcação; cenário, situação inicial e perfil passam pela mesma
   resolução com os nomes reservados. Até 25 citações por texto.
 
-**Mesa sem rodapé (DND-73).** O layout do dashboard não renderiza o `GlassFooter` em `/campanhas-maddox/[id]/mesa`
-(`isMaddoxGamePath`, em `src/features/maddox/game-route.ts`); lobby, Diário e entrevistas continuam com o rodapé.
+**Navegação da campanha.** Em `/campanhas-maddox/[id]` e suas subrotas (mesa, Diário e entrevistas), o dashboard
+oculta o cabeçalho e o rodapé do site e libera o espaço do cabeçalho. A lista e os convites mantêm a navegação do site.
+O layout usa a mesma regra das campanhas com mestre humano (`isCampaignPath` em `src/features/campaign-shared/layout.ts`).
 
 **Chat em tela inteira (entrevista e mesa).** A tela do chat é uma coluna com a altura da área útil
-(`lg:h-[calc(100dvh_-_7rem_-_var(--view-as-banner-height,0px))] lg:min-h-[640px]`; no celular, a entrevista usa 6rem e
-`min-h-[480px]`; a faixa "Visualizar como", só durante a simulação, publica a altura real em `--view-as-banner-height`) com o
-**cabeçalho compacto e fixo** `CampaignChatHeader` (`components/CampaignChatHeader.tsx`: `sticky top-16 z-20`, quase opaco,
+(no desktop desconta 3rem de padding, com mínimo de 640px; no celular, a entrevista desconta 2rem, com mínimo de
+480px; as faixas de simulação e termos descontam suas alturas reais quando visíveis) com o
+**cabeçalho compacto e fixo** `CampaignChatHeader` (`components/CampaignChatHeader.tsx`: `sticky top-0 z-20`, quase opaco,
 seta "Voltar à campanha", título, subtítulo, chips, ações à direita com `ml-auto` e, na mesa, a faixa do turno
 `turn-banner` na segunda linha) e o chat em `min-h-0 flex-1`. Na mesa, a grade chat + ferramentas é `lg:flex-1`; o painel
 do chat é `h-[80dvh] min-h-[480px] lg:h-full` e a coluna lateral ("Na mesa", "NPCs conhecidos") rola sozinha

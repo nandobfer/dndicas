@@ -4,6 +4,8 @@ Os [tokens de cena](campaign-tokens.md) usam a instância da campanha e a cor at
 
 O lobby e a [mesa](campaign-table.md) compartilham `CampaignPage`. O parâmetro `mesa=1` entra na mesa de uma campanha ativa. Sair para o lobby libera a presença específica da mesa; apenas a ação de desvinculação altera o membro. A quarta aba da preparação, Cenas, pertence ao mestre.
 
+Em `/campanhas/[id]`, o lobby e a mesa usam a navegação da própria campanha. O dashboard oculta o cabeçalho e o rodapé do site e libera o espaço do cabeçalho. A mesa desconta da altura da tela apenas o padding do conteúdo e as faixas de simulação e termos quando visíveis (`campaign-shared/layout.ts`). A lista e os convites mantêm a navegação do site.
+
 ## Preparação no lobby
 
 O mestre tem a aba [Mapas](campaign-maps.md) após Personagens e NPCs. Após a primeira abertura, a biblioteca permanece montada entre abas para preservar a janela do editor e seu rascunho. A mudança de campanha, vínculo ou estado de arquivamento recria a preparação.
