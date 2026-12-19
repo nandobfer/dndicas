@@ -162,6 +162,10 @@ describe("DND-25 — Injetar Lembrança", () => {
         await expect(reminders.submitTalk(id, { texto: "Oi" }, await seedUser("estranho"))).rejects.toMatchObject({ status: 404 })
 
         const before = (await MaddoxCampaignModel.findById(id).lean())!.turn
+        // Segura o job da correção (roda em paralelo ao envio) até conferir a linha ainda pendente.
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        hooks.onStream = () => gate
         const state = await reminders.submitTalk(id, { texto: "Lembre-se que tenho o talento Alerta." }, owner)
         const after = (await MaddoxCampaignModel.findById(id).lean())!.turn
         expect(after).toMatchObject({ number: before.number, phase: before.phase })
@@ -171,6 +175,8 @@ describe("DND-25 — Injetar Lembrança", () => {
         expect(vi.mocked(recordAudit)).toHaveBeenCalledWith(expect.objectContaining({ userId: owner, entidadeId: id, acao: "CRIAR", depois: expect.objectContaining({ talk: line.id }) }))
         // Toda a mesa vê a linha.
         expect((await game.getGameState(id, player)).messages.some((message) => message.kind === "reminder" && message.id === line.id)).toBe(true)
+        release()
+        await waitForCampaignIdle(id)
     })
 
     it("DND-59: o lembrete é corrigido na hora num job próprio (resposta à mesa); guardado vira memória e o outro fica só para o momento", async () => {
