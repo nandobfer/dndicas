@@ -57,7 +57,7 @@ function setupEditor() {
             ),
         },
     )
-    return { ...h, canvas, command, toWorldClient, token, drawing }
+    return { ...h, canvas, room, command, toWorldClient, token, drawing }
 }
 it("projeta o cursor parado com a câmera atual ao colar", async () => {
     const { result, canvas, command, toWorldClient, drawing } = setupEditor()
@@ -73,6 +73,42 @@ it("projeta o cursor parado com a câmera atual ao colar", async () => {
             expect.any(String),
         ),
     )
+})
+it("preserva o UUID da colagem durante a reconexão e recupera a confirmação sem reenviar", async () => {
+    const { result, room, command, drawing } = setupEditor()
+    command.mockRejectedValueOnce(new UnconfirmedOperation())
+    const get = vi
+        .spyOn(api, "get")
+        .mockResolvedValueOnce({ data: { data: { result: null } } })
+        .mockResolvedValueOnce({ data: { data: { result: { kind: "group", revision: 2, synced: true } } } })
+    const paste = async () => {
+        await act(async () => {
+            result.current.editor.commit({ action: "paste", targets: [drawingRef(drawing)], delta: { x: 10, y: 0 } })
+        })
+        await waitFor(() => expect(result.current.working).toBe(false))
+    }
+    try {
+        await paste()
+        const operation = command.mock.calls[0][2]
+        const url = `/campaigns/c/table/operations/${operation}`
+        room.ready = false
+        await paste()
+        expect(get).toHaveBeenNthCalledWith(1, url)
+        expect(command).toHaveBeenCalledOnce()
+
+        room.ready = true
+        await paste()
+        expect(get).toHaveBeenNthCalledWith(2, url)
+        expect(command).toHaveBeenCalledOnce()
+
+        // A confirmação encerrou a pendência: uma nova colagem recebe outro UUID.
+        await paste()
+        expect(get).toHaveBeenCalledTimes(2)
+        expect(command).toHaveBeenCalledTimes(2)
+        expect(command.mock.calls[1][2]).not.toBe(operation)
+    } finally {
+        get.mockRestore()
+    }
 })
 it("recupera A sem duplicar depois de confirmar a colagem de B", async () => {
     const { result, command, drawing } = setupEditor()
