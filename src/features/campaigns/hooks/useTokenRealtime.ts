@@ -10,7 +10,8 @@ import type { Preview } from "../server/token-realtime"
 export function useTokenRealtime(c: Campaign, sceneId: string, version: number, draft: boolean, refresh: () => void) {
     const [frames, set] = useState<Preview[]>([]),
         [offline, fail] = useState(false),
-        last = useRef(0)
+        last = useRef(0),
+        drag = useRef<Promise<string> | null>(null)
     const user = c.me.userId,
         id = c.id,
         member = c.me.id
@@ -85,6 +86,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         channel.bind(events.preview, preview)
         channel.bind(events.cancelled, cancel)
         return () => {
+            drag.current = null
             requests.abort()
             timers.forEach(clearTimeout)
             scope.destroy()
@@ -97,14 +99,27 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
     function send(cmd: Command, cancel = false) {
         const now = Date.now()
         if (draft || !isPusherClientAvailable() || cmd.action !== "move" || (!cancel && now - last.current < 50)) return
-        last.current = Math.max(now, last.current + 1)
-        void api
-            .post(`/campaigns/${id}/table/tokens/gestures`, cmd, {
-                headers: { "If-Match": version, "X-Sequence": last.current, "X-Cancel": cancel ? "1" : "0" },
+        const url = `/campaigns/${id}/table/tokens/gestures`
+        const sequence = Math.max(now, last.current + 1)
+        const headers = { "If-Match": version, "X-Sequence": sequence }
+        if (!cancel && (!drag.current || now - last.current >= GESTURE_TTL)) {
+            drag.current = api
+                .post<{ data: { drag: string } }>(url, cmd, { headers: { ...headers, "X-Gesture": "start" } })
+                .then((response) => response.data.data.drag)
+        }
+        const session = drag.current
+        if (!session) return
+        last.current = sequence
+        if (cancel) drag.current = null
+        void session
+            .then(async (gesture) => {
+                if (!cancel && (session !== drag.current || last.current !== sequence)) return
+                await api.post(url, cmd, { headers: { ...headers, "X-Gesture": gesture, "X-Cancel": cancel ? "1" : "0" } })
             })
             .then(() => fail(false))
             .catch(() => {
-                if (!cancel) {
+                if (!cancel && drag.current === session) {
+                    drag.current = null
                     fail(true)
                     refresh()
                 }

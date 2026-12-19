@@ -205,13 +205,16 @@ function Session({
                     Conflito · Manter versão da mesa
                 </Button>
             ) : null}
-            {visible &&
-                panel &&
+            {panel &&
                 title &&
                 data &&
-                !mini &&
                 createPortal(
-                    <div className="pointer-events-none fixed inset-0 z-[49]" onContextMenu={(e) => e.stopPropagation()}>
+                    <div
+                        hidden={!visible || mini}
+                        inert={!visible || mini}
+                        className="pointer-events-none fixed inset-0 z-[49]"
+                        onContextMenu={(e) => e.stopPropagation()}
+                    >
                         <GlassWindow
                             id="tokens"
                             title={title}
@@ -223,7 +226,7 @@ function Session({
                             initialSize={{ width: "min(380px,90vw)", height: "min(560px,70vh)" }}
                             minSize={{ width: 280, height: 220 }}
                         >
-                            <fieldset disabled={blocked} className="h-full overflow-auto p-2 text-sm">
+                            <fieldset disabled={blocked || mini || !visible} className="h-full overflow-auto p-2 text-sm">
                                 {panel === "library" && owner ? (
                                     <TokenLibrary
                                         campaign={campaign}

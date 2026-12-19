@@ -11,7 +11,30 @@ vi.mock("@/lib/pusher/client", () => ({
     isPusherClientAvailable: () => true,
 }))
 const get = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/api", () => ({ api: { get } }))
+const post = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/api", () => ({ api: { get, post } }))
+it("cancela a sessão mesmo com a abertura em trânsito e usa outra no próximo arrasto", async () => {
+    const c = { id: "c", me: { id: "b", userId: "b" } } as Campaign
+    const refresh = vi.fn()
+    const { result } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
+    const cmd = { action: "move" as const, targets: [{ id: "t", revision: 1 }], position: { x: 1, y: 2 }, free: false }
+    const clock = vi.spyOn(Date, "now").mockReturnValue(5000)
+    try {
+        post.mockResolvedValueOnce({ data: { data: { drag: "a" } } }).mockResolvedValueOnce({})
+        await act(async () => {
+            result.current.send(cmd)
+            result.current.send(cmd, true)
+        })
+        expect(post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])).toEqual(["start", "a"])
+        expect(post.mock.calls[1][2].headers["X-Cancel"]).toBe("1")
+        clock.mockReturnValue(5100)
+        post.mockResolvedValueOnce({ data: { data: { drag: "b" } } }).mockResolvedValueOnce({})
+        await act(async () => result.current.send(cmd))
+        expect(post.mock.calls[3][2].headers).toMatchObject({ "X-Gesture": "b", "X-Cancel": "0" })
+    } finally {
+        clock.mockRestore()
+    }
+})
 it("ignora publicação e sequência antigas e encerra a prévia no cancelamento e no desmonte", async () => {
     vi.useFakeTimers()
     try {

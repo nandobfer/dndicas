@@ -19,7 +19,7 @@ import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
 import { history, reverse } from "./token-history"
-import { notifyTokens, pendingPreview, preview } from "./token-realtime"
+import { notifyTokens, pendingPreview, preview, startDrag } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
 
 function route(draft: boolean) {
@@ -233,12 +233,19 @@ function route(draft: boolean) {
                     accessVersion: frame.accessVersion,
                     "table.version": frame.data.version,
                 }))
+            const effective = await requirePermissionActor("campaigns.play")
+            if (effective.id !== actor || effective.realUserId !== realUserId) throw missing()
             return ok(
                 current && frame && pendingPreview(campaignId, frame.data.version, path[1]) === frame ? { ...frame.data, items } : null,
                 { headers: privateHeaders },
             )
         }
-        if (result.type === "gesture") await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion)
+        if (result.type === "gesture") {
+            const drag = req.headers.get("X-Gesture")
+            if (drag === "start" && result.data.items.length) return ok({ drag: startDrag(result.data) }, { headers: privateHeaders })
+            if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
+            await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
+        }
         if (result.type === "write") {
             await recordAudit({
                 userId: actor,

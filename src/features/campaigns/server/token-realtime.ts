@@ -34,14 +34,42 @@ export type Preview = {
 }
 type Pending = { data: Preview; revision: number; accessVersion: number; timer: ReturnType<typeof setTimeout> }
 const pending = new Map<string, Pending>()
+// Só a abertura cria uma sessão. Um quadro atrasado nunca reabre um arrasto encerrado.
+const drags = new Map<string, { id: string; expires: number; timer: ReturnType<typeof setTimeout> }>()
+function dragSlot(data: Preview) {
+    return `${data.campaignId}:${data.version}:${data.memberId}`
+}
+function renew(slot: string, id: string) {
+    clearTimeout(drags.get(slot)?.timer)
+    const timer = setTimeout(() => drags.delete(slot), GESTURE_TTL).unref()
+    drags.set(slot, { id, expires: Date.now() + GESTURE_TTL, timer })
+}
+export function startDrag(data: Preview) {
+    const id = crypto.randomUUID()
+    const slot = dragSlot(data)
+    clearTimeout(pending.get(slot)?.timer)
+    pending.delete(slot)
+    renew(slot, id)
+    return id
+}
 export function pendingPreview(campaignId: string, version: number, memberId: string) {
     const frame = pending.get(`${campaignId}:${version}:${memberId}`)
     if (frame && Date.now() - frame.data.at < GESTURE_TTL) return frame
 }
-export async function preview(data: Preview, owner: string, privateIds: Set<string>, revision: number, accessVersion: number) {
+export async function preview(
+    data: Preview,
+    owner: string,
+    privateIds: Set<string>,
+    revision: number,
+    accessVersion: number,
+    dragId: string,
+) {
     const { campaignId, sceneId, version } = data,
         now = Date.now(),
         key = campaignId + ":" + version
+    const slot = dragSlot(data),
+        drag = drags.get(slot)
+    if (!drag || drag.id !== dragId || drag.expires <= now) return
     for (const [k, v] of scopes)
         if (now - v.at >= GESTURE_TTL) {
             v.scope.destroy()
@@ -52,8 +80,10 @@ export async function preview(data: Preview, owner: string, privateIds: Set<stri
     const cancel = !data.items.length
     if (cancel) {
         if (!scope.cancel(data.memberId, data.kind, data.sequence, now)) return
+        clearTimeout(drag.timer)
+        drags.delete(slot)
     } else if (!scope.accept(data, now)) return
-    const slot = `${key}:${data.memberId}`
+    else renew(slot, dragId)
     clearTimeout(pending.get(slot)?.timer)
     if (cancel) pending.delete(slot)
     else {

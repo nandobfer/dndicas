@@ -6,6 +6,7 @@ import { it, expect, vi } from "vitest"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
 import { initialGrid } from "@/features/campaigns/maps/schema"
+import { newToken } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
 
 const campaign = { id: "c", me: { id: "m", role: "owner", userId: "u" }, members: [] } as unknown as Campaign
@@ -37,7 +38,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
             cameras.push(camera)
-            onControl({})
+            onControl({ toScreen: () => ({ x: 10, y: 10 }) })
         }, [camera, onControl])
         return <canvas aria-label={map.image} />
     },
@@ -45,7 +46,8 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
 const board = (version: number) => ({ data: { version, revision: version, items: [], conflicts: [] } })
 it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar a preparação", async () => {
     const client = new QueryClient()
-    get.mockResolvedValue(board(3))
+    const pet = { ...newToken({ kind: "npc", name: "Lobo", npcId: "n" }, "a", 1, { x: 0, y: 0 }, 1), canFrame: true, image: "/pet" }
+    get.mockResolvedValue({ data: { ...board(3).data, items: [pet] } })
     const remote = { ...scene, revision: 3, mapVersionId: "v2", image: "/novo", grid: { ...initialGrid, size: 90 } }
     render(
         <QueryClientProvider client={client}>
@@ -72,9 +74,19 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     fireEvent.click(screen.getByLabelText("Camadas"))
     expect(screen.getByText("Decoração")).toBeTruthy()
     fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
-    expect(screen.queryByText("Decoração")).toBeNull()
+    expect(screen.getByText("Decoração").closest("[hidden][inert]")).toBeTruthy()
     fireEvent.click(screen.getByText(/Restaurar · Preparando/))
-    expect(screen.getByText("Decoração")).toBeTruthy()
+    expect(screen.getByText("Decoração").closest("[hidden]")).toBeNull()
+    fireEvent.click(screen.getByText("Lobo"))
+    fireEvent.click(screen.getByText("Propriedades"))
+    fireEvent.change(screen.getByDisplayValue("Lobo"), { target: { value: "Lobo cinza" } })
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "2" } })
+    fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
+    expect(screen.getByDisplayValue("Lobo cinza").closest("fieldset:disabled")).toBeTruthy()
+    expect(screen.queryByRole("slider")).toBeNull()
+    fireEvent.click(screen.getByText(/Restaurar · Preparando/))
+    expect(screen.getByDisplayValue("Lobo cinza").closest("[hidden]")).toBeNull()
+    expect(screen.getByRole("slider")).toHaveProperty("value", "2")
 })
 it("reinicia a sessão de gestos conservando a câmera apenas na mesma imagem", () => {
     get.mockResolvedValue(board(2))
