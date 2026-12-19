@@ -4,6 +4,8 @@
 
 ## Preparação e publicação
 
+Se as revisões divergirem, `active` traz nome da cena, nome e versão do mapa e miniatura da publicação em separado dos itens em preparação. O editor registra a confirmação de descarte na janela pai durante toda a montagem, inclusive minimizado. Mantenha estáveis as referências de `initialPosition` para preservar a posição após arraste.
+
 `GET /api/campaigns/[id]/scenes` devolve a biblioteca privada, versão da mesa e referência da ativa. `GET /scenes/:sceneId` detalha a preparação. POST na coleção e PATCH no item recebem `{name,mapId,mapVersionId}`. Uma associação nova exige a versão vigente de mapa ativo, calibrado e com arquivo pronto. `POST /:sceneId/duplicate` preserva a versão fixada, inclusive de recurso arquivado. `POST /:sceneId/activate` publica a revisão selecionada. DELETE no item também limpa a publicação se ativa.
 
 Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` na ativação e exclusão. `X-Revision` retorna a revisão da cena. Conflito 409 exige revisão humana do rascunho. `campaign_scene_operations` registra a combinação campanha/operação e o resultado, inclusive de exclusão. A transação escreve `campaign.revision` para serializar com as demais mutações. Auditoria e notificações acontecem após a confirmação.
@@ -12,9 +14,13 @@ Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` 
 
 ## Sincronização e presença
 
+Ao abrir a mesa, o navegador registra `public/campanhas/mesa-offline.js` em contexto seguro. Após a instalação, uma falha de rede na navegação `?mesa=1` exibe uma página de espera genérica. Ela tenta reencontrar o servidor no evento `online` e a cada 3 s e recarrega a URL para refazer autenticação, consultas e presença. Não intercepta API, imagens nem lobby e não grava dados em cache.
+
 `campaigns.scenes.changed` avisa apenas o mestre. `campaigns.table.changed` leva campanha e versão pelos canais privados dos membros autorizados. A API é a fonte oficial. `table/reconciliation.ts` agrupa eventos e descarta regressões. Consultas de segurança a cada 15 s e revalidação na reconexão. `accessVersion` revoga canais independentemente da versão publicada. O prefixo do lobby cobre também o sufixo `-table`; presença a cada 3 s retorna `online` e `table`, com prioridade da mesa entre abas. Falha do broker dá presença indisponível.
 
 ## Extensões
+
+`gestureScope.cancel` encerra o gesto uma vez e conserva a sequência, o horário e o limite de frequência até a expiração. Continue a sequência no próximo gesto do mesmo membro e tipo.
 
 Cada `SceneViewport` possui câmera própria. O controle de `attachMap` permite `register` nas camadas `objects`, `tokens`, `vision`, `tools`, `selection`, além de `invalidate`, `camera`, `toWorld`, `toScreen` e `registerTool`. Registre pelo `onControl` e libere na troca; `destroy` também cancela interação e ouvintes. `data-map-overlay="dice"` recebe a camada 3D sem interceptar o mapa. Comunicação futura deve ficar em `CampaignPage`, acima da alternância lobby/mesa.
 

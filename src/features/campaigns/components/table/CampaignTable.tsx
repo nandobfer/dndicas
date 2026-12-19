@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { withBasePath } from "@/lib/base-path"
 import Link from "next/link"
 import { ArrowLeft, Layers, Map as MapIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
@@ -26,6 +27,13 @@ export default function CampaignTable({
         scene = table.data?.activeScene
     const [panel, open] = useState<"scenes" | "create">()
     const disconnected = paused || table.paused
+    useEffect(() => {
+        if (navigator.serviceWorker) {
+            void navigator.serviceWorker.register(withBasePath("/campanhas/mesa-offline.js")).catch(() => {
+                // A mesa online continua disponível quando o navegador bloqueia service workers.
+            })
+        }
+    }, [])
     return (
         <section className="flex h-[calc(100dvh-6rem-var(--view-as-banner-height,0px))] min-h-80 flex-col gap-2 lg:h-[calc(100dvh-7rem-var(--view-as-banner-height,0px))]">
             <header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">

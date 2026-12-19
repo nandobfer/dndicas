@@ -42,6 +42,11 @@ const lab = {
         for (const m of members.slice(1)) await app.MemberModel.create({ ...m, campaignId: id })
     },
     async serve({ req, res, app, url, id, NextRequest, css }) {
+        if (url.pathname === "/campanhas/mesa-offline.js") {
+            res.setHeader("Content-Type", "application/javascript")
+            res.end(fs.readFileSync("public/campanhas/mesa-offline.js"))
+            return true
+        }
         const user = req.headers.cookie?.match(/account=(\w+)/)?.[1]
         if (!users.includes(user)) {
             res.writeHead(403)
@@ -220,7 +225,20 @@ async function main() {
         await command("/maps/" + other.id, { name: "Ruínas", grid: other.grid }, 1, 0, "PATCH")
         await button("Cenas")
         await button("Nova cena")
+        const editor = master.locator("[data-glass-window]").filter({ has: master.getByLabel("Nome da cena") })
+        const handle = editor.locator(".cursor-grab")
+        await handle.hover()
+        const startX = (await editor.boundingBox()).x
+        await master.mouse.down()
+        await master.mouse.move(startX + 620, 90, { steps: 18 })
+        await master.mouse.up()
+        const settle = () => master.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+        await settle()
+        const moved = (await editor.boundingBox()).x
+        assert.ok(moved > startX + 50)
         await master.getByLabel("Nome da cena").fill("Cripta")
+        await settle()
+        assert.ok(Math.abs((await editor.boundingBox()).x - moved) < 2)
         await master
             .getByText(/Ruínas · v2/)
             .last()
@@ -238,6 +256,8 @@ async function main() {
                     .at(-1)
                     .click(),
             )
+        await master.locator("button:visible:has(svg.lucide-x)").first().click()
+        await master.getByRole("alertdialog").getByText("Voltar").click()
         await master.getByText(/Restaurar · Preparando/).click()
         assert.equal(await master.getByLabel("Nome da cena").inputValue(), "Cripta")
         await Promise.all(pages.map((page, i) => shot(page, "preparo-" + i)))
@@ -263,7 +283,26 @@ async function main() {
         await p.context().setOffline(true)
         await p.getByText(/Reconectando/).waitFor()
         await shot(p, "offline")
+        // Ada recarrega; Rui mantém a aplicação montada para comparar os dois caminhos.
+        await q.evaluate(async () => {
+            await navigator.serviceWorker.ready
+        })
+        const ada = master.getByText("Ada", { exact: true }).locator("..")
+        await ada.getByText("Na mesa").waitFor()
+        await q.context().setOffline(true)
+        await q.reload()
+        await q.getByRole("heading", { name: "Mesa indisponível" }).waitFor()
+        await ada.getByText("Offline").waitFor()
+        await shot(q, "recarga-offline")
         await command("/scenes/" + a.id + "/activate", {}, 2, 2)
+        const image = q.waitForResponse((r) => r.url() === base + "/table/image/3" && r.ok())
+        await q.context().setOffline(false)
+        await q.getByRole("heading", { name: "Na mesa: Entrada norte" }).waitFor()
+        await ready(q)
+        assert.deepEqual(await (await image).body(), await (await master.request.get(base + "/table/image/3")).body())
+        await ada.getByText("Na mesa").waitFor()
+        await q.getByText("Ada", { exact: true }).locator("..").getByText("Na mesa").waitFor()
+        await shot(q, "recarga-retorno")
         await p.context().setOffline(false)
         await p.getByText("Na mesa: Entrada norte").waitFor()
         await ready(p)

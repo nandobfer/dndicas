@@ -26,10 +26,12 @@ async function library(campaignId: string, actor: string, target?: string) {
                 .sort({ updatedAt: -1 })
                 .session(session)
                 .lean()
-            const maps = await Maps.find({ campaignId, _id: { $in: rows.map((r) => r.mapId) } })
+            const a = target ? null : campaign.table?.activeScene
+            const links = a ? [...rows, a] : rows
+            const maps = await Maps.find({ campaignId, _id: { $in: links.map((r) => r.mapId) } })
                 .session(session)
                 .lean()
-            const versions = await MapVersions.find({ campaignId, _id: { $in: rows.map((r) => r.mapVersionId) } })
+            const versions = await MapVersions.find({ campaignId, _id: { $in: links.map((r) => r.mapVersionId) } })
                 .session(session)
                 .lean()
             const assets = await MapAssets.find({ campaignId, state: "ready", _id: { $in: versions.map((v) => v.assetId) } })
@@ -56,10 +58,22 @@ async function library(campaignId: string, actor: string, target?: string) {
                     thumbnail: base + "/thumbnail",
                 }
             })
-            const a = campaign.table?.activeScene
+            const publishedMap = a && maps.find((m) => String(m._id) === a.mapId)
+            const publishedVersion = a && versions.find((v) => String(v._id) === a.mapVersionId && v.mapId === a.mapId)
+            if (a && (!publishedMap || !publishedVersion)) throw missing()
             return {
                 version: campaign.table?.version ?? 0,
-                active: a ? { id: a.sceneId, name: a.name, revision: a.sceneRevision } : null,
+                active:
+                    a && publishedMap && publishedVersion
+                        ? {
+                              id: a.sceneId,
+                              name: a.name,
+                              revision: a.sceneRevision,
+                              mapName: publishedMap.name,
+                              mapVersion: publishedVersion.version,
+                              thumbnail: withBasePath(`/api/campaigns/${campaignId}/maps/${a.mapId}/versions/${a.mapVersionId}/thumbnail`),
+                          }
+                        : null,
                 items,
             }
         },

@@ -2,6 +2,7 @@
 import { expect, it, vi, beforeEach } from "vitest"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
+import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
 import type { Campaign } from "@/features/campaigns/types"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 const save = vi.fn(),
@@ -21,7 +22,11 @@ const scene = {
 vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
     useCampaignScenes: () => ({
         list: {
-            data: { items: [scene], version: 3, active: { id: "s", name: "Original", revision: 1 } },
+            data: {
+                items: [scene],
+                version: 3,
+                active: { id: "s", name: "Original", revision: 1, mapName: "Ilha", mapVersion: 4, thumbnail: "/ilha" },
+            },
             refetch: async () => ({ data: { items: [{ ...scene, name: "Nova torre", revision: 3 }] } }),
         },
         save,
@@ -30,9 +35,42 @@ vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/rules/components/entity-renderers", () => ({ renderEntity: vi.fn() }))
 vi.mock("@/features/campaigns/components/maps/SceneViewport", () => ({ SceneViewport: () => <canvas /> }))
+const close = vi.fn()
 beforeEach(() => {
     save.mockReset()
-    render(<CampaignScenes campaign={campaign} paused={false} visible maps={vi.fn()} />)
+    close.mockReset()
+    render(
+        <PreparationWindow title="Biblioteca" close={close}>
+            <CampaignScenes campaign={campaign} paused={false} visible maps={vi.fn()} />
+        </PreparationWindow>,
+    )
+})
+it("separa nome, versão e miniatura da publicação e do rascunho", () => {
+    const published = screen.getByAltText("Original")
+    expect(published.getAttribute("src")).toBe("/ilha")
+    const panel = within(published.parentElement!)
+    expect(panel.getByText("Ativa")).toBeTruthy()
+    expect(panel.getByText("Na mesa: Original")).toBeTruthy()
+    expect(panel.getByText("Ilha · v4")).toBeTruthy()
+    const draft = screen.getByAltText("Torre")
+    expect(draft.getAttribute("src")).toBe("/thumb")
+    expect(within(draft.parentElement!).getByText("Em preparação")).toBeTruthy()
+    expect(screen.getByText("Planta · v1")).toBeTruthy()
+})
+it("fechar a biblioteca com editor minimizado exige autorização para descartar", async () => {
+    fireEvent.click(screen.getByText("Preparar"))
+    fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Rascunho" } })
+    const header = (title: string) => screen.getByText(title).closest("[data-glass-window]")!
+    const closeParent = () => fireEvent.click(header("Biblioteca").querySelector("button:has(.lucide-x)")!)
+    fireEvent.click(header("Preparando: Rascunho").querySelector("button:has(.lucide-minus)")!)
+    closeParent()
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Voltar"))
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText(/Restaurar · Preparando/))
+    expect(screen.getByDisplayValue("Rascunho")).toBeTruthy()
+    closeParent()
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByText("Descartar"))
+    expect(close).toHaveBeenCalledOnce()
 })
 it("confirma a publicação de alterações com a versão apresentada", async () => {
     expect(screen.getByText("Ativa")).toBeTruthy()

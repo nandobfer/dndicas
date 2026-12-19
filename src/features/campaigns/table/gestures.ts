@@ -1,7 +1,7 @@
 export type Gesture = { memberId: string; sceneId: string; version: number; kind: string; sequence: number; at: number }
 export const GESTURE_TTL = 1500
 export function gestureScope(sceneId: string, version: number) {
-    const seen = new Map<string, { sequence: number; at: number; received: number }>()
+    const seen = new Map<string, { sequence: number; at: number; received: number; cancelled?: boolean }>()
     let closed = false
     return {
         accept(g: Gesture, now = Date.now()) {
@@ -24,7 +24,11 @@ export function gestureScope(sceneId: string, version: number) {
             return true
         },
         cancel(memberId: string, kind: string) {
-            seen.delete(JSON.stringify([memberId, kind]))
+            // Encerra o gesto, mantendo sequência e limite de frequência até a expiração.
+            const last = seen.get(JSON.stringify([memberId, kind]))
+            if (!last || last.cancelled) return false
+            last.cancelled = true
+            return true
         },
         destroy() {
             closed = true

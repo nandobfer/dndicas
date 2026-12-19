@@ -110,6 +110,23 @@ it("preserva publicação, cópia e versão imutável até exclusão explícita"
     for (let j = 0; j < 2; j++) expect((await call(a, "DELETE", "", 2, 2, op)).status).toBe(200)
     expect((await (await state()).json()).data).toEqual({ version: 3, activeScene: null })
 })
+it("mostra o mapa da publicação mesmo quando a única preparação muda de nome e mapa", async () => {
+    const a = await create()
+    expect((await call(a + "/activate", "POST")).status).toBe(200)
+    const original = (await (await call()).json()).data.items[0]
+    const entry = { campaignId: id, operation: "new-map", createdBy: actor }
+    const map = new Maps({ ...entry, status: "active", name: "Ruínas" })
+    const assetId = (await MapVersions.findById(mapVersionId))!.assetId
+    mapId = String(map._id)
+    mapVersionId = String((await MapVersions.create({ ...entry, mapId, version: 2, assetId, grid: initialGrid, calibrated: true }))._id)
+    map.currentVersionId = mapVersionId
+    await map.save()
+    expect((await call(a, "PATCH", "Cripta")).status).toBe(200)
+    const { active, items } = (await (await call()).json()).data
+    expect(active).toMatchObject({ name: "A", mapName: "mapa secreto", mapVersion: 1, thumbnail: original.thumbnail })
+    expect(items[0]).toMatchObject({ name: "Cripta", mapName: "Ruínas", mapVersion: 2 })
+    expect(items[0].thumbnail).not.toBe(active.thumbnail)
+})
 it("recusa calibração pendente, mapa estranho e campanha arquivada", async () => {
     await MapVersions.updateOne({ _id: mapVersionId }, { calibrated: false })
     expect((await call("", "POST")).status).toBe(400)

@@ -84,13 +84,24 @@ export function CampaignScenes({
                                 key={scene.id}
                                 className={`overflow-hidden rounded-2xl border bg-black/20 ${current ? "border-primary ring-1 ring-primary" : "border-white/15"}`}
                             >
+                                {changed && (
+                                    <div className="flex items-center gap-3 border-b border-primary/40 bg-primary/10 p-3">
+                                        {/* eslint-disable-next-line @next/next/no-img-element -- publicação privada */}
+                                        <img src={active.thumbnail} alt={active.name} className="h-14 w-20 rounded object-contain" />
+                                        <div className="min-w-0 text-sm">
+                                            <span className="font-semibold text-primary">Ativa</span>
+                                            <p className="truncate">Na mesa: {active.name}</p>
+                                            <p className="truncate text-xs">{active.mapName} · v{active.mapVersion}</p>
+                                        </div>
+                                    </div>
+                                )}
                                 <div className="relative bg-black/30">
                                     {/* eslint-disable-next-line @next/next/no-img-element -- miniatura privada */}
                                     <img src={scene.thumbnail} alt={scene.name} className="aspect-video w-full object-contain" loading="lazy" />
                                     <span
-                                        className={`absolute left-2 top-2 rounded-full px-3 py-1 text-xs ${current ? "bg-primary text-primary-foreground" : "bg-black/75 text-white"}`}
+                                        className={`absolute left-2 top-2 rounded-full px-3 py-1 text-xs ${current && !changed ? "bg-primary text-primary-foreground" : "bg-black/75 text-white"}`}
                                     >
-                                        {current ? "Ativa" : "Em preparação"}
+                                        {current && !changed ? "Ativa" : "Em preparação"}
                                     </span>
                                 </div>
                                 <div className="space-y-2 p-3">

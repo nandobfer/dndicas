@@ -1,4 +1,4 @@
-import { useState, useRef } from "react"
+import { useContext, useImperativeHandle, useState, useRef } from "react"
 import { isAxiosError } from "axios"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
@@ -10,7 +10,7 @@ import type { Scene } from "../../scenes/schema"
 import type { Command } from "../../hooks/useCampaignScenes"
 import { useCampaignMaps } from "../../hooks/useCampaignMaps"
 import { SceneViewport } from "../maps/SceneViewport"
-import { PreparationWindow } from "../table/PreparationWindow"
+import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 
 export function SceneEditorWindow({
     campaign,
@@ -37,18 +37,20 @@ export function SceneEditorWindow({
         [name, rename] = useState(initial?.name ?? ""),
         [map, pick] = useState(initial),
         [error, fail] = useState(""),
-        [discard, ask] = useState(false),
+        [discard, ask] = useState<() => void>(),
         [conflict, block] = useState(false),
         [remote, compare] = useState<Scene>()
     const lib = useCampaignMaps(campaign, locked),
         op = useRef("")
     const dirty = name !== (base?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
-    function leave() {
-        if (!busy) {
-            if (dirty) ask(true)
-            else close()
-        }
+    function requestClose(finish: () => void) {
+        if (busy) return
+        if (dirty) ask(() => finish)
+        else finish()
     }
+    const parentGuard = useContext(PreparationCloseGuard)
+    useImperativeHandle(parentGuard, () => requestClose)
+    const leave = () => requestClose(close)
     async function submit() {
         if (!map) return
         op.current ||= randomId()
@@ -186,12 +188,14 @@ export function SceneEditorWindow({
                 </div>
             </div>
             <ConfirmDialog
-                open={discard}
-                onOpenChange={ask}
+                open={!!discard}
+                onOpenChange={(open) => {
+                    if (!open) ask(undefined)
+                }}
                 title="Descartar alterações da cena?"
                 confirmLabel="Descartar"
                 variant="destructive"
-                onConfirm={close}
+                onConfirm={() => discard?.()}
             />
         </PreparationWindow>
     )
