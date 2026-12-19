@@ -90,6 +90,46 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
         post.mockReset()
     }
 })
+it.each([true, false])("recupera uma única vez a sessão expirada no reenvio limitado (segunda abertura aceita: %s)", async (accepted) => {
+    vi.useFakeTimers()
+    post.mockReset()
+    try {
+        const c = { id: "c", me: { id: "b", userId: "b" } } as Campaign
+        const refresh = vi.fn()
+        const { result } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
+        const cmd = { action: "move" as const, targets: [{ id: "t", revision: 1 }], position: { x: 1, y: 2 }, free: false }
+        const latest = { ...cmd, position: { x: 42, y: 2 } }
+        const expired = { data: { data: { rejected: "expired" } } }
+        post.mockResolvedValueOnce({ data: { data: { ticket: "first" } } })
+            .mockImplementationOnce(
+                () => new Promise((resolve) => setTimeout(() => resolve({ data: { data: { drag: "a", accepted: false } } }), 1480)),
+            )
+            .mockResolvedValueOnce(expired)
+            .mockResolvedValueOnce({ data: { data: { ticket: "second" } } })
+            .mockResolvedValueOnce({ data: { data: { drag: "b", accepted } } })
+            .mockResolvedValueOnce(expired)
+        await act(async () => result.current.send(cmd))
+        act(() => vi.advanceTimersByTime(1400))
+        await act(async () => result.current.send(latest))
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(300)
+        })
+        expect(post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])).toEqual([
+            "reserve",
+            "start",
+            "a",
+            "reserve",
+            "start",
+            ...(accepted ? [] : ["b"]),
+        ])
+        expect(post.mock.calls[4][1]).toEqual(latest)
+        expect(result.current.offline).toBe(!accepted)
+        expect(vi.getTimerCount()).toBe(0)
+    } finally {
+        vi.useRealTimers()
+        post.mockReset()
+    }
+})
 it.each(["parado", "atualizado", "cancelado", "desmontado"])(
     "reenvia a primeira prévia limitada apenas no arrasto ativo: %s",
     async (mode) => {

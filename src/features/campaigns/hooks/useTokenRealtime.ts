@@ -113,7 +113,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
             releaseChannel(name)
         }
     }, [user, id, member, sceneId, version, draft, refresh, available])
-    function send(cmd: Command, cancel = false, retry = false) {
+    function send(cmd: Command, cancel = false, retry?: "limited" | "expired") {
         const now = performance.now()
         if (cancel) {
             clearTimeout(resend.current)
@@ -143,7 +143,8 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                         // Agrupa movimentos durante o intervalo, inclusive quando o ponteiro já parou.
                         resend.current = setTimeout(() => {
                             resend.current = undefined
-                            if (drag.current === opening && latest.current) send(latest.current, false, true)
+                            // Uma sessão reaberta conserva o limite de uma recuperação mesmo se o primeiro quadro for limitado.
+                            if (drag.current === opening && latest.current) send(latest.current, false, retry ?? "limited")
                         }, 50)
                     }
                     return id ? { id, firstSequence } : null
@@ -174,7 +175,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                 if (cancel || session !== drag.current || !latest.current) return
                 if (response.data.data.rejected === "expired") {
                     drag.current = null
-                    if (!retry) send(latest.current, false, true)
+                    if (retry !== "expired") send(latest.current, false, "expired")
                     else fail(true)
                     return
                 }
