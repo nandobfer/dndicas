@@ -9,7 +9,7 @@ import { DrawingOps, Drawings } from "@/features/campaigns/models/drawings"
 import { sceneDrawings } from "@/features/campaigns/server/drawing-scenes"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { drawings } from "@/features/campaigns/server/drawings"
-import { tools } from "@/features/campaigns/server/tools"
+import { GET as getTool, POST as postTool } from "@/app/api/campaigns/[id]/table/tools/[[...path]]/route"
 import { DELETE } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 const m = vi.hoisted(() => ({
@@ -110,7 +110,7 @@ beforeEach(async () => {
     }
 })
 function call(body?: unknown, path = body ? ["commands"] : [], operation = crypto.randomUUID(), version = 1) {
-    const handler = path[0] === "gestures" || path[0] === "focus" ? tools : drawings
+    const handler = path[0] === "gestures" || path[0] === "focus" ? (body ? postTool : getTool) : drawings
     return handler(
         new NextRequest("http://localhost/", {
             method: body ? "POST" : "GET",
@@ -258,6 +258,37 @@ it("repete reservas antes e depois da gravação sem substituir a outra aba", as
     expect(await post(initial)).toEqual({ rejected: "superseded" })
     expect(await post(recovery)).toEqual({ rejected: "superseded" })
     expect(await post({ ...other, retry: true })).toEqual(b)
+})
+it("entrega a outro jogador a régua recuperada após expirar o ping da mesma aba", async () => {
+    const tab = crypto.randomUUID()
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const read = async () => (await (await call(undefined, ["gestures", player])).json()).data
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now())
+    try {
+        const ping = await post({ session: "reserve", requestId: crypto.randomUUID(), order: { tab, generation: 1 } })
+        const visual = { kind: "ping", at }
+        expect(await post({ session: ping.session, sequence: 1, visual })).toMatchObject({ synced: true })
+        m.user = "q"
+        expect((await read()).visual).toEqual(visual)
+        clock.mockReturnValue(Date.now() + 1600)
+        expect(await read()).toBeNull()
+
+        // O primeiro POST da régua se perdeu antes de chegar à rota. Só a repetição chega.
+        m.user = "p"
+        const retry = await post({ session: "reserve", requestId: crypto.randomUUID(), order: { tab, generation: 2 }, retry: true })
+        expect(retry).toEqual({ session: expect.any(String) })
+        expect(retry.session).not.toBe(ping.session)
+        const ruler = {
+            kind: "measure",
+            points: [at, { x: 152, y: 85 }],
+            options: { mode: "ruler", angle: 60, range: 0, width: 1, snap: false },
+        }
+        expect(await post({ session: retry.session, sequence: 1, visual: ruler })).toMatchObject({ synced: true })
+        m.user = "q"
+        expect((await read()).visual).toEqual(ruler)
+    } finally {
+        clock.mockRestore()
+    }
 })
 it("recusa a resposta perdida de A mesmo após B cancelar e apagar a geometria", async () => {
     const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
