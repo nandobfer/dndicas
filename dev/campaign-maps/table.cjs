@@ -24,6 +24,7 @@ global.broker = ({ params }) =>
         ),
     })
 let dropEvents = false
+let recoveryRequests
 global.notify = (channels, event, data) => {
     if (dropEvents) return
     for (const [res, user] of streams)
@@ -65,6 +66,16 @@ const lab = {
             return true
         }
         if (url.pathname.startsWith("/campanhas/")) {
+            if (user === "q" && recoveryRequests && url.searchParams.get("mesa") === "1") {
+                const method = req.method
+                const status = recoveryRequests.some((r) => r.method === method) ? 200 : method === "HEAD" ? 502 : 503
+                recoveryRequests.push({ method, status })
+                if (status >= 500) {
+                    res.writeHead(status, { "Cache-Control": "no-store" })
+                    res.end("Proxy indisponível")
+                    return true
+                }
+            }
             res.setHeader("Content-Type", "text/html; charset=utf-8")
             res.end(
                 `<style>${css}</style><body class="dark bg-slate-950 text-white"><header style="height:64px"></header><main class="p-4 lg:p-6"></main><script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.id === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
@@ -296,8 +307,17 @@ async function main() {
         await shot(q, "recarga-offline")
         await command("/scenes/" + a.id + "/activate", {}, 2, 2)
         const image = q.waitForResponse((r) => r.url() === base + "/table/image/3" && r.ok())
+        recoveryRequests = []
         await q.context().setOffline(false)
         await q.getByRole("heading", { name: "Na mesa: Entrada norte" }).waitFor()
+        assert.deepEqual(recoveryRequests, [
+            { method: "HEAD", status: 502 },
+            { method: "HEAD", status: 200 },
+            { method: "GET", status: 503 },
+            { method: "HEAD", status: 200 },
+            { method: "GET", status: 200 },
+        ])
+        console.log("Recuperação sem intervenção:", recoveryRequests)
         await ready(q)
         assert.deepEqual(await (await image).body(), await (await master.request.get(base + "/table/image/3")).body())
         await ada.getByText("Na mesa").waitFor()

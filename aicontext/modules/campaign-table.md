@@ -14,7 +14,7 @@ Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` 
 
 ## Sincronização e presença
 
-Ao abrir a mesa, o navegador registra `public/campanhas/mesa-offline.js` em contexto seguro. Após a instalação, uma falha de rede na navegação `?mesa=1` exibe uma página de espera genérica. Ela tenta reencontrar o servidor no evento `online` e a cada 3 s e recarrega a URL para refazer autenticação, consultas e presença. Não intercepta API, imagens nem lobby e não grava dados em cache.
+Ao abrir a mesa, o navegador registra `public/campanhas/mesa-offline.js` em contexto seguro. Após a instalação, falhas de rede ou HTTP 5xx na navegação `?mesa=1` exibem uma página de espera genérica. Ela sonda o servidor com HEAD no evento `online` e a cada 3 s. Enquanto houver falha de rede ou 5xx, continua aguardando. As demais respostas permitem recarregar a URL, inclusive para login ou acesso negado. Não intercepta API, imagens nem lobby e não grava dados em cache.
 
 `campaigns.scenes.changed` avisa apenas o mestre. `campaigns.table.changed` leva campanha e versão pelos canais privados dos membros autorizados. A API é a fonte oficial. `table/reconciliation.ts` agrupa eventos e descarta regressões. Consultas de segurança a cada 15 s e revalidação na reconexão. `accessVersion` revoga canais independentemente da versão publicada. O prefixo do lobby cobre também o sufixo `-table`; presença a cada 3 s retorna `online` e `table`, com prioridade da mesa entre abas. Falha do broker dá presença indisponível.
 

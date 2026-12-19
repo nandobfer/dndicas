@@ -10,11 +10,12 @@ self.addEventListener("fetch", (event) => {
         url.searchParams.get("mesa") !== "1"
     )
         return
-    event.respondWith(
-        fetch(request).catch(
-            () =>
-                new Response(
-                    `<!doctype html>
+    event.respondWith(fetch(request).then((response) => response.status >= 500 ? waitingPage() : response, waitingPage))
+})
+
+function waitingPage() {
+    return new Response(
+        `<!doctype html>
         <html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Mesa indisponível</title>
         <body style="background:#0b1322;color:white;text-align:center;font:1rem system-ui;padding:15vh 1rem">
@@ -25,15 +26,17 @@ self.addEventListener("fetch", (event) => {
                 if (checking || !navigator.onLine) return
                 checking = true
                 try {
-                    await fetch(location.href, { method: 'HEAD', cache: 'no-store' })
+                    const response = await fetch(location.href, { method: 'HEAD', cache: 'no-store' })
+                    if (response.status >= 500) {
+                        checking = false
+                        return
+                    }
                     location.reload()
                 } catch { checking = false }
             }
             addEventListener('online', retry)
             setInterval(retry, 3000)
         </script></body></html>`,
-                    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
-                ),
-        ),
+        { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
     )
-})
+}

@@ -20,7 +20,9 @@ Três contextos isolados do Chromium: Lia, mestre (1366 × 768); Rui (1920 × 10
 | Ergonomia | [390 × 844](dnd-87/mobile.jpg); escala CSS [80%](dnd-87/zoom-80.jpg), [100%](dnd-87/zoom-100.jpg), [125%](dnd-87/zoom-125.jpg) e [150%](dnd-87/zoom-150.jpg). |
 | Exclusão sem evento | O laboratório suspende o transporte de eventos e o mestre exclui a ativa. A consulta periódica recupera a [mesa vazia](dnd-87/vazia.jpg) sem recarregar. |
 
-Na rodada de revisão, a partir do clique de confirmação, os três títulos atualizaram em 464 ms e as três imagens decodificaram em 678 ms. A medição inclui o acionamento pelo Playwright e a espera pelos elementos. Não mede latência de produção nem taxa de quadros.
+Na segunda rodada (F6), o servidor local registrou `HEAD 502 → HEAD 200 → GET 503 → HEAD 200 → GET 200` na aba de Ada após a volta da rede. O roteiro exige essa ordem: o primeiro 502 mantém a sondagem e o 503 da navegação volta a exibir a espera. A mesa recuperou Entrada norte, a imagem da versão 3 e a presença sem recarga manual.
+
+Na primeira rodada de revisão, a partir do clique de confirmação, os três títulos atualizaram em 464 ms e as três imagens decodificaram em 678 ms. A medição inclui o acionamento pelo Playwright e a espera pelos elementos. Não mede latência de produção nem taxa de quadros.
 
 Na revisão das capturas, a restauração da janela chegou a exibir o bitmap de 1 × 1 da janela oculta. O observador agora ignora dimensões nulas e o teste de interação confirma que a câmera e o desenho são preservados. As capturas esperam um Canvas com resolução pelo menos igual à área visível, com DPR 1 no laboratório.
 
