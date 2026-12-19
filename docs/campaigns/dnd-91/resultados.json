@@ -3,55 +3,55 @@
   "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
   "stats": [
     {
-      "events": 7,
-      "assets": 184,
+      "events": 8,
+      "assets": 213,
       "faces": {
-        "1830f076-8c5e-477e-97b2-93d9b1275128": [
-          70,
-          3,
-          10
+        "e9ea522d-9c88-4fd4-8628-d73a1e38a53e": [
+          90,
+          9,
+          2
         ],
-        "a2e1a199-cefa-47ba-931f-cfcb8251d753": [
-          7,
-          6
+        "d578ce79-7135-4bf0-a494-67aa0a609fef": [
+          13,
+          3
         ]
       }
     },
     {
-      "events": 7,
-      "assets": 116,
+      "events": 8,
+      "assets": 129,
       "faces": {
-        "1830f076-8c5e-477e-97b2-93d9b1275128": [
-          70,
-          3,
-          10
+        "e9ea522d-9c88-4fd4-8628-d73a1e38a53e": [
+          90,
+          9,
+          2
         ],
-        "a2e1a199-cefa-47ba-931f-cfcb8251d753": [
-          7,
-          6
+        "d578ce79-7135-4bf0-a494-67aa0a609fef": [
+          13,
+          3
         ]
       },
       "batch": [
-        3,
-        5,
-        5,
-        6,
-        2,
         6,
         6,
+        1,
+        4,
         4,
         3,
-        1,
-        6,
-        2,
         3,
         2,
+        3,
+        6,
+        5,
         6,
         4,
-        1,
-        1,
-        3,
-        5
+        2,
+        4,
+        2,
+        2,
+        4,
+        5,
+        4
       ]
     },
     {
@@ -59,127 +59,164 @@
       "assets": 0
     }
   ],
-  "recovered": "88f8d575-a7b0-4869-b7db-cab8147cc2e3",
+  "retry": {
+    "attempts": [
+      {
+        "operation": "f69a03e3-4941-49ab-8347-742e78e853d5",
+        "socket": 1,
+        "admitted": true
+      },
+      {
+        "operation": "f69a03e3-4941-49ab-8347-742e78e853d5",
+        "socket": 2,
+        "admitted": true
+      }
+    ],
+    "resent": "ea4be34e-d334-42ea-a54c-796c84ac18e7",
+    "animations": [
+      1,
+      1
+    ],
+    "draws": 1
+  },
+  "recovered": "16aa214b-b48c-4c4a-a5cf-ed0ce8e7d405",
   "results": [
     {
-      "rollId": "60ae2d05-fc61-4566-a2e0-fed2e00d87b9",
+      "rollId": "58808f54-d47e-49f3-966e-ed1c26db7a29",
       "terms": [
         {
           "dice": "d4",
           "quantity": 1,
           "results": [
-            2
+            4
           ]
         }
       ],
       "mode": "normal",
-      "diceTotal": 2,
+      "diceTotal": 4,
       "modifier": 0,
-      "total": 2,
-      "createdAt": "2026-12-19T22:16:52.027Z"
+      "total": 4,
+      "createdAt": "2026-12-19T22:22:13.943Z"
     },
     {
-      "rollId": "88f8d575-a7b0-4869-b7db-cab8147cc2e3",
+      "rollId": "16aa214b-b48c-4c4a-a5cf-ed0ce8e7d405",
       "terms": [
         {
           "dice": "d12",
           "quantity": 1,
           "results": [
-            4
+            3
           ]
         }
       ],
       "mode": "normal",
-      "diceTotal": 4,
+      "diceTotal": 3,
       "modifier": 0,
-      "total": 4,
-      "createdAt": "2026-12-19T22:16:47.229Z"
+      "total": 3,
+      "createdAt": "2026-12-19T22:22:10.460Z"
     },
     {
-      "rollId": "3c9afe78-35cd-47fe-b7d8-e1d01d7b4a7b",
+      "rollId": "ea4be34e-d334-42ea-a54c-796c84ac18e7",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            1
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 1,
+      "modifier": 0,
+      "total": 1,
+      "createdAt": "2026-12-19T22:22:05.785Z"
+    },
+    {
+      "rollId": "75b32c47-7527-4262-a248-e3a356035232",
       "terms": [
         {
           "dice": "d6",
           "quantity": 20,
           "results": [
-            3,
-            5,
-            5,
-            6,
-            2,
             6,
             6,
+            1,
+            4,
             4,
             3,
-            1,
-            6,
-            2,
             3,
             2,
+            3,
+            6,
+            5,
             6,
             4,
-            1,
-            1,
-            3,
-            5
-          ]
-        }
-      ],
-      "mode": "normal",
-      "diceTotal": 74,
-      "modifier": 0,
-      "total": 74,
-      "createdAt": "2026-12-19T22:16:39.773Z"
-    },
-    {
-      "rollId": "6ae8d790-5514-41ef-b280-01d2374adf2e",
-      "terms": [
-        {
-          "dice": "d8",
-          "quantity": 1,
-          "results": [
-            2
-          ]
-        }
-      ],
-      "mode": "normal",
-      "diceTotal": 2,
-      "modifier": 0,
-      "total": 2,
-      "createdAt": "2026-12-19T22:16:34.765Z"
-    },
-    {
-      "rollId": "cdf080cb-c669-44fe-95f0-4ded7970db06",
-      "terms": [
-        {
-          "dice": "d8",
-          "quantity": 1,
-          "results": [
+            2,
+            4,
+            2,
+            2,
+            4,
+            5,
             4
           ]
         }
       ],
       "mode": "normal",
-      "diceTotal": 4,
+      "diceTotal": 76,
       "modifier": 0,
-      "total": 4,
-      "createdAt": "2026-12-19T22:16:32.470Z"
+      "total": 76,
+      "createdAt": "2026-12-19T22:21:58.058Z"
     },
     {
-      "rollId": "a2e1a199-cefa-47ba-931f-cfcb8251d753",
+      "rollId": "7af92f8e-12ba-4233-83a1-04d44fed0a88",
       "terms": [
         {
-          "dice": "d20",
+          "dice": "d8",
           "quantity": 1,
           "results": [
             7
           ]
         }
       ],
+      "mode": "normal",
+      "diceTotal": 7,
+      "modifier": 0,
+      "total": 7,
+      "createdAt": "2026-12-19T22:21:52.549Z"
+    },
+    {
+      "rollId": "2713aa3b-a351-41b3-a723-82b75ab3c009",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            6
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 6,
+      "modifier": 0,
+      "total": 6,
+      "createdAt": "2026-12-19T22:21:52.273Z"
+    },
+    {
+      "rollId": "d578ce79-7135-4bf0-a494-67aa0a609fef",
+      "terms": [
+        {
+          "dice": "d20",
+          "quantity": 1,
+          "results": [
+            13
+          ]
+        }
+      ],
       "mode": "advantage",
       "selectedD20": {
-        "kept": 7,
-        "discarded": 6,
+        "kept": 13,
+        "discarded": 3,
         "reason": "advantage"
       },
       "modifierParts": [
@@ -192,34 +229,34 @@
           "value": 3
         }
       ],
-      "diceTotal": 7,
+      "diceTotal": 13,
       "modifier": 5,
-      "total": 12,
-      "createdAt": "2026-12-19T22:16:20.073Z"
+      "total": 18,
+      "createdAt": "2026-12-19T22:21:39.161Z"
     },
     {
-      "rollId": "1830f076-8c5e-477e-97b2-93d9b1275128",
+      "rollId": "e9ea522d-9c88-4fd4-8628-d73a1e38a53e",
       "terms": [
         {
           "dice": "d100",
           "quantity": 1,
           "results": [
-            73
+            99
           ]
         },
         {
           "dice": "d10",
           "quantity": 1,
           "results": [
-            10
+            2
           ]
         }
       ],
       "mode": "normal",
-      "diceTotal": 83,
+      "diceTotal": 101,
       "modifier": 0,
-      "total": 83,
-      "createdAt": "2026-12-19T22:16:20.030Z"
+      "total": 101,
+      "createdAt": "2026-12-19T22:21:38.832Z"
     }
   ]
 }

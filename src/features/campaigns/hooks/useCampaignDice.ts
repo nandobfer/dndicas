@@ -22,7 +22,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         [retry, again] = useState(0)
     const current = useRef<Pending | undefined>(undefined)
     const play = useRef<((row: Entry) => void) | null>(null),
-        seen = useRef(new Set<string>())
+        animated = useRef(new Set<string>())
     const [rolling, mark] = useState<string[]>([])
     const ready = !!room?.ready
     const history = useCampaignDiceHistory(c, ready ? `${room.sceneId}:${room.version}:${room.admission}` : "")
@@ -52,31 +52,28 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         current.current = undefined
         setPending(undefined)
         if (entry) {
-            seen.current.add(entry.result.rollId)
             add(entry)
             edit((prev) => (prev === request.draft ? empty : prev))
             warn("")
         } else warn("Rolagem recusada. Confira a mesa e tente novamente.")
     }
     useEffect(() => {
-        for (const row of history.items) seen.current.add(row.result.rollId)
-    }, [history.items])
-    useEffect(() => {
         if (lost) {
             current.current = undefined
             setPending(undefined)
             edit(empty)
-            seen.current.clear()
+            animated.current.clear()
             return
         }
         if (!room) return
         room.dice = (event) => {
             if (event.type === "dice-result") {
                 const id = event.entry.result.rollId
-                if (seen.current.has(id)) return
-                seen.current.add(id)
+                // O HTTP pode ler o commit antes da entrega stateless. Só o palco consome a animação.
+                if (event.entry.sequence <= room.diceSince || animated.current.has(id)) return
                 add(event.entry)
                 if (play.current) {
+                    animated.current.add(id)
                     mark((prev) => [...prev, id])
                     play.current(event.entry)
                 }

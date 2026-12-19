@@ -17,7 +17,7 @@ import { commitRoll } from "../dice-rolls"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
-type Peer = { actor: Identity; member: string; owner: boolean; active: boolean; until: number; board: Board; checked: number }
+type Peer = { actor: Identity; member: string; owner: boolean; active: boolean; until: number; board: Board; checked: number; revision: number }
 type Position = Pick<View, "id" | "position" | "revision">
 async function check(s: Scope, a: Identity) {
     if (a.expires <= Date.now() || (await currentSessionVersion(a.realUserId)) !== (a.sessionVersion ?? 0)) throw missing()
@@ -119,7 +119,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const members = Array.from(peers)
             .filter(([, p]) => valid(p))
             .map(([id, p]) => ({ id, member: p.member }))
-        for (const { id } of members) link.send(id, { type: "roster", members })
+        for (const { id } of members) link.send(id, { type: "roster", members, diceSince: peers.get(id)!.revision })
     }
     function drop(id: string) {
         peers.delete(id)
@@ -131,6 +131,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const current = await check(s, p.actor)
         if (current.member !== p.member || current.owner !== p.owner) throw missing()
         p.checked = Date.now()
+        return current.revision
     }
     function prepareFinish(id: string, m: Extract<ReturnType<typeof packet.parse>, { type: "command" }>) {
         const p = peers.get(id)
@@ -182,7 +183,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (type === "leave") return drop(id)
         if (type === "join") {
             try {
-                await verify(p)
+                // A entrada e os lançamentos passam pela mesma fila. Congele o corte no join, não na emissão do token.
+                p.revision = await verify(p)
                 p.board = await execute(s, p.actor, "tokens")
                 p.active = true
                 deliver(id, p)

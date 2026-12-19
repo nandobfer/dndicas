@@ -1,8 +1,16 @@
 import { Button } from "@/components/ui/opex/button"
 import type { TableDice } from "../../hooks/useCampaignDice"
+import { useCampaignDiceHistory } from "../../hooks/useCampaignDiceHistory"
+import type { Campaign } from "../../types"
 import { TableDiceHistoryCard } from "./TableDiceHistoryCard"
 
-export function TableDiceHistory({ d, close }: { d: TableDice; close: () => void }) {
+export function SceneLessHistory({ campaign, close }: { campaign: Campaign; close: () => void }) {
+    const history = useCampaignDiceHistory(campaign, "")
+    if (history.lost) return null
+    return <TableDiceHistory d={{ history, rolling: [] }} close={close} />
+}
+
+export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | "rolling">; close: () => void }) {
     const { query, items } = d.history
     return (
         <aside

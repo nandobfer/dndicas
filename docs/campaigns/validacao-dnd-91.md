@@ -12,15 +12,18 @@ O [registro do ensaio](dnd-91/resultados.json) inclui identificadores, horários
 | Dois autores e câmeras diferentes | Lia usa Jogar e Rui clica no percentil central. [Mestre](dnd-91/mestre.jpg) e [jogador](dnd-91/jogador.jpg) recebem os dois resultados. O roteiro compara os históricos HTTP e as faces físicas nos dois navegadores, incluindo o segundo d20 e o par de dezenas e unidades somado a um d10. O motor representa o zero da unidade por 10 e o 00 por 100. |
 | Interação | Arraste da peça, medição e desenho com o mapa acessível. [Resultado](dnd-91/repouso.jpg) e [desenho](dnd-91/desenho.jpg). A movimentação e a medição são verificações visuais; o roteiro não compara as coordenadas finais no banco. |
 | Reutilização e limite | Mais dois lançamentos de d8. O identificador do contêiner do motor do jogador se mantém. A seguir, as vinte faces físicas de 20d6 são comparadas com o histórico (`batch`). |
+| Queda antes do processamento | O navegador de Rui fecha o primeiro socket sem enviar o d8. A consulta por UUID retorna `entry: null`. Após receber o `roster` no segundo socket, o cliente reenvia automaticamente a operação `f69a03e3-4941-49ab-8347-742e78e853d5`. O bloco `retry` registra as duas tentativas, uma chamada a `rollDice` e um início de animação por navegador. O roteiro confere uma ocorrência no histórico de cada participante. |
 | Queda após a gravação | O navegador de Rui intercepta o frame de resultado do d12, fecha o socket e suprime o ack. O roteiro espera a consulta HTTP por operação, verifica uma única ocorrência do `rollId` indicado por `recovered` e confirma a reconexão sem reapresentação. |
 | Entrada tardia | Ada abre o [histórico](dnd-91/historico.jpg) sem animações antigas e realiza uma [rolagem sem WebGL](dnd-91/sem-webgl.jpg). |
-| Persistência e remoção | Recarga e publicação de outra cena, Ponte. Os sete registros permanecem. Após remover Ada, o histórico dessa conta responde 404. |
+| Persistência e remoção | Os oito registros permanecem após recarregar, publicar Ponte e excluir a cena ativa. Rui abre o [histórico sem cena](dnd-91/sem-cena.jpg) em modo de leitura. Após remover Ada, o histórico dessa conta responde 404. |
 
 Vídeos: [mestre](dnd-91/mesa-0.webm) · [jogador](dnd-91/mesa-1.webm).
 
 ## Reprodução e limites
 
-Verificações automatizadas que passaram nesta versão:
+Na rodada 1, os testes de componente cobrem as duas ordens de chegada de HTTP e `dice-result`, o corte por revisão na admissão, o reenvio automático após nova admissão e a consulta sem cena pelos dois papéis. O ensaio local registrou respostas 404 de tokens e desenhos após a exclusão da cena e de mesa e presença na remoção do participante.
+
+Verificações da implementação inicial:
 
 ```sh
 pnpm exec tsc --noEmit --pretty false

@@ -45,6 +45,7 @@ global.notify = (channels, event, data) => {
         if (channels.includes("private-campaigns-u-" + user)) res.write(`data: ${JSON.stringify({ event, data })}\n\n`)
 }
 const lab = {
+    countRolls: dice,
     fixtures: {
         "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:global.actorScope.getStore(),realUserId:global.actorScope.getStore()})`,
         "@/features/users/models/user": `export const User={find:()=>({select:()=>({lean:()=>['u','p','q'].map((_id,i)=>({_id,name:['Lia','Rui','Ada'][i],roles:['r']}))})})}`,
@@ -207,7 +208,9 @@ async function main() {
                 name: "local",
                 setup(b) {
                     if(dice) b.onLoad({filter:/\/visual\/dice-surface\.ts$/},({path:file})=>({
-                        contents:fs.readFileSync(file,'utf8').replace('events.settled(launch.result,',';(window.labFaces ??= {})[id] = faces ?? null; events.settled(launch.result,'),loader:'ts'
+                        contents:fs.readFileSync(file,'utf8')
+                            .replace('events.started?.(launch.result)', ';(window.labStarts ??= []).push(launch.result.rollId); events.started?.(launch.result)')
+                            .replace('events.settled(launch.result,',';(window.labFaces ??= {})[id] = faces ?? null; events.settled(launch.result,'),loader:'ts'
                     }))
                     if (live?.baseline)
                         b.onLoad({ filter: /\/src\/features\/campaigns\/.*\.tsx?$/ }, ({ path: file }) => ({

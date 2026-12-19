@@ -17,16 +17,30 @@ exports.run = async ({ pages, route, base, out, command, mapId, mapVersionId }) 
         })
     })
     await p.addInitScript(() => {
+        let socket = 0
         window.WebSocket = class extends WebSocket {
             constructor(...args) {
                 super(...args)
+                this.number = ++socket
                 this.addEventListener("message", (e) => {
+                    if (new TextDecoder().decode(e.data).includes('"type":"roster"')) this.admitted = true
                     if (window.cut && new TextDecoder().decode(e.data).includes("dice-result")) {
                         window.cut = false
                         e.stopImmediatePropagation()
                         this.close()
                     } else if (window.cut === false && new TextDecoder().decode(e.data).includes("dice-ack")) e.stopImmediatePropagation()
                 })
+            }
+            send(data) {
+                if (window.attempts) {
+                    const text = typeof data === 'string' ? data : new TextDecoder().decode(data)
+                    if (text.includes('"type":"dice-roll"')) {
+                        const operation = text.match(/"operation":"([a-f0-9-]+)"/)?.[1]
+                        window.attempts.push({ operation, socket: this.number, admitted: !!this.admitted })
+                        if (window.attempts.length === 1) return this.close()
+                    }
+                }
+                return super.send(data)
             }
         }
     })
@@ -111,6 +125,28 @@ exports.run = async ({ pages, route, base, out, command, mapId, mapVersionId }) 
     const batch = (await history(p))[0].result
     stats[1].batch = await p.evaluate((id) => window.labFaces[id], batch.rollId)
     assert.deepEqual(stats[1].batch, batch.terms[0].results)
+    // Derrubar a conexão antes de enviar o frame. Nenhuma ação manual após Jogar.
+    global.labDraws = 0
+    await p.evaluate(() => { window.attempts = [] })
+    const missing = p.waitForResponse(r => r.url().includes('/table/rolls/') && r.status() === 200)
+    await press(p, 'Adicionar d8')
+    await press(p, 'Jogar')
+    const lookup = await missing
+    assert.equal((await lookup.json()).data.entry, null)
+    await p.waitForFunction(() => window.attempts.length >= 2 && !document.body.innerText.includes('Aguardando confirmação'))
+    const attempts = await p.evaluate(() => { const a = window.attempts; delete window.attempts; return a })
+    assert.equal(attempts.length, 2)
+    assert.notEqual(attempts[0].socket, attempts[1].socket)
+    assert.ok(attempts.every(a => a.admitted && a.operation === lookup.url().split('/').at(-1)))
+    const resent = (await (await p.request.get(lookup.url())).json()).data.entry.result.rollId
+    const animations = await Promise.all([m, p].map(async page => {
+        await page.waitForFunction(id => !!window.labFaces[id], resent)
+        assert.equal((await history(page)).filter(e => e.result.rollId === resent).length, 1)
+        return page.evaluate(id => window.labStarts.filter(start => start === id).length, resent)
+    }))
+    assert.deepEqual(animations, [1, 1])
+    assert.equal(global.labDraws, 1)
+    const retry = { attempts, resent, animations, draws: global.labDraws }
     await p.evaluate(() => (window.cut = true))
     const recovered = p.waitForResponse((r) => r.url().includes("/table/rolls/") && r.status() === 200)
     await press(p, "Adicionar d12")
@@ -140,20 +176,27 @@ exports.run = async ({ pages, route, base, out, command, mapId, mapVersionId }) 
     await shot(q, "sem-webgl")
     await m.reload()
     await press(m, "Histórico de dados")
-    await m.locator("[data-roll]").nth(6).waitFor()
+    await m.locator("[data-roll]").nth(7).waitFor()
     assert.equal(await m.locator("[data-launch]").count(), 0)
     const next = await command("/scenes", { name: "Ponte", mapId, mapVersionId })
     await command(`/scenes/${next.id}/activate`, {}, 1, 2)
     await p.reload()
     await press(p, "Histórico de dados")
-    await p.locator("[data-roll]").nth(6).waitFor()
+    await p.locator("[data-roll]").nth(7).waitFor()
     const results = (await history(p)).map((x) => x.result)
+    await command(`/scenes/${next.id}`, {}, 1, 3, 'DELETE')
+    await p.reload()
+    await p.getByText('Aguardando uma cena.').waitFor()
+    await press(p, 'Histórico de dados')
+    await p.locator('[data-roll]').nth(7).waitFor()
+    assert.equal(await p.getByLabel('Adicionar d6').count(), 0)
+    await shot(p, 'sem-cena')
     await m.request.post(base + "/remove")
     assert.equal((await q.request.get(base + "/table/rolls")).status(), 404)
-    assert.equal(results.length, 7)
+    assert.equal(results.length, 8)
     fs.writeFileSync(
         out + "/resultados.json",
-        JSON.stringify({ browser: m.context().browser().version(), gpu, stats, recovered: row.result.rollId, results }, null, 2),
+        JSON.stringify({ browser: m.context().browser().version(), gpu, stats, retry, recovered: row.result.rollId, results }, null, 2),
     )
     for (const [i, page] of [m, p].entries())
         if (page.video()) {

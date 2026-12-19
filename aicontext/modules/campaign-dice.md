@@ -21,4 +21,6 @@ Uma nova operação produz `dice-result` para a sala e `dice-ack` para o autor. 
 
 `useCampaignDiceHistory` mescla páginas, recuperação incremental após admissão e eventos ao vivo por `rollId`. Somente o evento de resultado dispara o 3D. Na perda de confirmação, consultar o UUID antes de reenviar. A falha de leitura mantém a pendência e oferece nova tentativa. A troca de versão ou vínculo desmonta o controlador. A confirmação só limpa o rascunho original.
 
+O primeiro `roster` de cada conexão informa `diceSince`, a revisão da campanha no ingresso pela fila da sala. Só animar `dice-result` com sequência superior a esse corte, uma vez por `rollId`. A consulta HTTP pode incluir o mesmo lançamento antes da entrega ao vivo e nunca marca animações como executadas. Sem cena publicada, mestre e jogadores podem abrir **Histórico de dados** na mesa vazia, sem conectar o palco.
+
 Veja [validação e reprodução](../../docs/campaigns/validacao-dnd-91.md).

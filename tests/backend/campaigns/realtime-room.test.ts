@@ -72,7 +72,7 @@ afterEach(() => close?.())
 async function joined() {
     await Promise.all([admit(scope, actor("gm"), 1, false), admit(scope, actor("p"), 2, true)])
     for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster" })))
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster", diceSince: 1 })))
 }
 it("entrega cada lançamento aos dois, confirma repetição só ao autor e não escreve no Yjs", async () => {
     await joined()

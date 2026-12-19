@@ -33,6 +33,7 @@ export async function postWithRecovery(kind: string, send: () => Promise<Drawing
     throw new UnconfirmedOperation(`Confirmação pendente: ${kind}`)
 }
 type Message = {
+    diceSince?: number
     cursor: import("../editor/schema").Cursor
     type: string
     members: { id: string; member: string }[]
@@ -66,6 +67,7 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
 export class TableSession {
     dice?: (event: DiceEvent) => void
     admission = 0
+    diceSince = 0
     provider?: HocuspocusProvider
     ready = false
     hidden = false
@@ -174,7 +176,7 @@ export class TableSession {
         this.lastCursor = Date.now()
         this.provider?.awareness?.setLocalState({ cursor: point })
     }
-    receive(m: Message | DiceEvent) {
+    receive(m: Message | DiceEvent | { type: "roster"; members: Message["members"]; diceSince: number }) {
         if (m.type === "dice-result" || m.type === "dice-ack" || m.type === "dice-refused") {
             if (this.ready) this.dice?.(m as DiceEvent)
             return
@@ -209,7 +211,10 @@ export class TableSession {
                 this.moves.delete(member)
                 this.visual?.(undefined, member)
             }
-            if (!this.ready) this.admission++
+            if (!this.ready) {
+                this.admission++
+                this.diceSince = m.diceSince ?? 0
+            }
             this.ready = true
             this.changed()
             for (const id of this.cursors.keys()) if (!this.members.has(id)) this.cursors.delete(id)

@@ -117,6 +117,22 @@ it("mescla HTTP atrasado com a sala, abre a conta pelo teclado e não anima o hi
     fireEvent.focus(screen.getByLabelText(/Total 10/))
     expect(await screen.findByTestId("dice-tooltip-d20-kept")).toBeTruthy()
 })
+it("HTTP antes do evento não consome a animação; o corte da admissão exclui rolagens anteriores", async () => {
+    const old = entry(8), live = entry(9)
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { items: [live, old], more: false } } })
+    setup()
+    room.ready = false
+    act(() => room.receive({ type: "roster", members: [], diceSince: 8 }))
+    click("Histórico de dados")
+    await waitFor(() => expect(document.querySelectorAll("[data-roll]")).toHaveLength(2))
+    expect(surface.roll).not.toHaveBeenCalled()
+    act(() => {
+        for (const row of [old, live, live]) room.receive({ type: "dice-result", entry: row })
+    })
+    expect(surface.roll).toHaveBeenCalledOnce()
+    expect(surface.roll.mock.calls[0][0]).toEqual(live.result)
+    expect(document.querySelectorAll("[data-roll]")).toHaveLength(2)
+})
 it("recupera o UUID após perda do ack sem novo sorteio nem animação", async () => {
     vi.useFakeTimers()
     setup()
@@ -147,4 +163,30 @@ it("só reenvia a mesma composição quando a operação está comprovadamente a
     click("Tentar novamente")
     await act(() => vi.advanceTimersByTimeAsync(1))
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
+})
+it("aguarda nova admissão e reenvia automaticamente o mesmo UUID após queda antes do processamento", async () => {
+    vi.useFakeTimers()
+    vi.mocked(api.get).mockImplementation(async (url) => ({
+        data: { data: url.endsWith("/rolls") ? { items: [], more: false } : { entry: null } },
+    }))
+    const view = setup()
+    const renderTable = () => view.rerender(<QueryClientProvider client={room.client}><Table /></QueryClientProvider>)
+    click("Adicionar d8")
+    click("Jogar")
+    const input = send.mock.calls[0][0]
+    room.disconnect()
+    renderTable()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(send).toHaveBeenCalledOnce()
+    room.receive({ type: "roster", members: [], diceSince: 10 })
+    renderTable()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(send.mock.calls).toEqual([[input], [input]])
+    const saved = entry(11)
+    act(() => {
+        room.receive({ type: "dice-result", entry: saved })
+        room.receive({ type: "dice-ack", operation: input.operation, entry: saved })
+    })
+    expect(screen.queryByText(/Aguardando confirmação/)).toBeNull()
+    expect(surface.roll).toHaveBeenCalledOnce()
 })
