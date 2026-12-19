@@ -68,6 +68,46 @@ it.each([me,player])('entra sem cena e volta sem sair da campanha: $name',async(
  expect(screen.getByText('Voltar ao lobby').closest('a')?.getAttribute('href')).toBe('/campanhas/c1')
  expect(api.post).not.toHaveBeenCalled();view.unmount()
 },15000)
+it.each([me, player])("consulta rolagens após a exclusão da cena ativa: $name", async (member) => {
+    const result = { rollId: "r", createdAt: campaign.updatedAt, terms: [{ dice: "d6", quantity: 1, results: [5] }], mode: "normal", modifier: 0, diceTotal: 5, total: 5 }
+    api.get.mockImplementation(async (path: string) => {
+        if (path.endsWith("/table")) return ok({ version: 3, activeScene: null })
+        if (path.endsWith("/table/rolls")) return ok({ items: [{ sequence: 2, author: me, result }], more: false })
+        return ok({ ...campaign, me: member })
+    })
+    renderWithQueryClient(<CampaignPage campaignId="c1" table />)
+    fireEvent.click(await screen.findByRole("button", { name: "Histórico de dados" }))
+    expect(await screen.findByLabelText(/Total 5:/)).toBeTruthy()
+    expect(screen.queryByLabelText("Adicionar d6")).toBeNull()
+    click("Fechar")
+    expect(screen.queryByLabelText(/Total 5:/)).toBeNull()
+})
+it.each([401, 403, 404])("mantém o histórico sem cena aberto e sem rolagens após recusa HTTP %i", async (status) => {
+    // No 403, simula a revogação entre páginas, com a primeira ainda no cache.
+    let firstPage = status === 403
+    api.get.mockImplementation(async (path: string) => {
+        if (path.endsWith("/table")) return ok({ version: 3, activeScene: null })
+        if (!path.endsWith("/table/rolls")) return ok({ ...campaign, me: player })
+        if (!firstPage) throw { isAxiosError: true, response: { status } }
+        firstPage = false
+        const result = { rollId: "r", createdAt: campaign.updatedAt, terms: [{ dice: "d6", quantity: 1, results: [5] }], mode: "normal", modifier: 0, diceTotal: 5, total: 5 }
+        return ok({ items: [{ sequence: 2, author: me, result }], more: true })
+    })
+    renderWithQueryClient(<CampaignPage campaignId="c1" table />)
+    const toggle = await screen.findByRole("button", { name: "Histórico de dados" })
+    fireEvent.click(toggle)
+    if (status === 403) {
+        expect(await screen.findByLabelText(/Total 5:/)).toBeTruthy()
+        click("Carregar anteriores")
+    }
+    expect(await screen.findByText("Acesso ao histórico indisponível")).toBeTruthy()
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(screen.queryByLabelText(/Total 5:/)).toBeNull()
+    expect(screen.queryByText("Carregar anteriores")).toBeNull()
+    click("Fechar")
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.queryByText("Acesso ao histórico indisponível")).toBeNull()
+})
 it("lista por estado com fallback de capa e excesso de participantes", async () => {
     api.get.mockResolvedValue(
         ok([

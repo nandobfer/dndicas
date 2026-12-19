@@ -54,6 +54,11 @@ exports.preview = async function (css, table) {
                 {
                     name: "local",
                     setup(b) {
+                        if (table?.countRolls) b.onLoad({ filter: /\/dice-roller\/server\/dice-engine\.ts$/ }, ({ path }) => ({
+                            contents: require('node:fs').readFileSync(path, 'utf8').replace('const randomInt = options.randomInt',
+                                'globalThis.labDraws++; const randomInt = options.randomInt'),
+                            loader: 'ts',
+                        }))
                         b.onResolve({ filter: /^@\// }, (a) =>
                             Object.hasOwn(fixtures, a.path) ? { namespace: "local", path: a.path } : undefined,
                         )

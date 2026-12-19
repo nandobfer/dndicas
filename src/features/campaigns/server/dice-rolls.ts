@@ -1,0 +1,114 @@
+import mongoose from "mongoose"
+import { createHash } from "node:crypto"
+import { z } from "zod"
+import { requirePermissionActor } from "@/features/auth/server/actor"
+import { recordAudit } from "@/lib/db"
+import { DomainError, withRoute } from "@/lib/api/route"
+import { ok } from "@/lib/api/responses"
+import { rollDice } from "@/features/dice-roller/server/dice-engine"
+import { intent } from "../dice/schema"
+import { DiceRolls, type RecordRoll } from "../models/dice-rolls"
+import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { userLabels } from "./dto"
+import { publicRoll } from "./dice-dto"
+import { privateHeaders } from "./table"
+
+type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
+const conflict = () => new DomainError(409, "A mesa ou a rolagem mudou. Confira a composição.")
+
+/** Entrada exclusiva da sala, após verificar sessão e Perfix do remetente. */
+export async function commitRoll(scope: Scope, actor: { id: string; realUserId: string }, input: unknown) {
+    const { operation, ...formula } = intent.parse(input)
+    const { sceneId, version, accessVersion } = scope
+    const campaignId = String((await requireCampaignMember(scope.id, actor.id)).campaign._id)
+    const key = { campaignId, operation }
+    const modifier = formula.modifierParts.reduce((sum, p) => sum + p.value, 0)
+    let result: ReturnType<typeof rollDice> | undefined
+    const transact = (readWinner = false) =>
+        mongoose.connection.transaction(
+            async (session) => {
+                const { campaign, member } = await requireCampaignMember(campaignId, actor.id, session)
+                requireActiveCampaign(campaign.status)
+                if (
+                    campaign.accessVersion !== accessVersion ||
+                    campaign.table?.version !== version ||
+                    campaign.table.activeScene?.sceneId !== sceneId
+                )
+                    throw conflict()
+                const who = { memberId: String(member._id), actor: actor.id, realUserId: actor.realUserId, sceneId, version, accessVersion }
+                const signature = createHash("sha256")
+                    .update(JSON.stringify([who, formula]))
+                    .digest("hex")
+                const old = await DiceRolls.findOne(key).session(session).lean()
+                if (old) {
+                    if (old.signature !== signature) throw conflict()
+                    return { entry: publicRoll(old), repeated: true }
+                }
+                if (readWinner) throw conflict()
+                // Disputar a escrita antes de sortear. O perdedor relê a operação no retry do Mongo.
+                const sequence = ++campaign.revision
+                await campaign.save({ session, timestamps: false })
+                const name = (await userLabels([actor.id])).get(actor.id)?.name ?? "Usuário"
+                result ??= rollDice({ ...formula, modifier })
+                const row: RecordRoll = {
+                    ...key,
+                    ...who,
+                    signature,
+                    sequence,
+                    result,
+                    rollId: result.rollId,
+                    createdAt: new Date(result.createdAt),
+                    author: { memberId: who.memberId, name, primaryColor: member.primaryColor },
+                }
+                await new DiceRolls(row).save({ session })
+                return { entry: publicRoll(row), repeated: false }
+            },
+            { readConcern: { level: "snapshot" } },
+        )
+    const saved = await transact().catch((error) => {
+        if (error?.code === 11000 && error.keyPattern?.operation) return transact(true)
+        throw error
+    })
+    if (!saved.repeated)
+        await recordAudit({
+            userId: actor.id,
+            entidade: "RolagemCampanha",
+            entidadeId: saved.entry.result.rollId,
+            acao: "CRIAR",
+            depois: { campaignId, sceneId, operation, realUserId: actor.realUserId },
+        })
+    return saved
+}
+
+async function reader(id: string) {
+    const actor = await requirePermissionActor("campaigns.play")
+    const { campaign, member } = await requireCampaignMember(id, actor.id)
+    return { campaignId: String(campaign._id), memberId: String(member._id), actor: actor.id, realUserId: actor.realUserId ?? actor.id }
+}
+async function recheck(who: Awaited<ReturnType<typeof reader>>) {
+    const current = await reader(who.campaignId)
+    if (current.memberId !== who.memberId || current.actor !== who.actor || current.realUserId !== who.realUserId) throw missing()
+}
+const cursor = z.coerce.number().int().nonnegative().optional()
+const page = z.strictObject({ before: cursor, after: cursor }).refine((p) => p.before === undefined || p.after === undefined)
+export const historyRoute = withRoute<{ id: string }>(async ({ params, req }) => {
+    const who = await reader(params.id)
+    const { campaignId } = who
+    const parsed = page.safeParse(Object.fromEntries(new URL(req.url).searchParams))
+    if (!parsed.success) throw new DomainError(400, "Página de rolagens inválida.")
+    const { before, after } = parsed.data
+    const filter = after !== undefined ? { sequence: { $gt: after } } : before !== undefined ? { sequence: { $lt: before } } : {}
+    const rows = await DiceRolls.find({ campaignId, ...filter })
+        .sort({ sequence: after !== undefined ? 1 : -1 })
+        .limit(31)
+        .lean()
+    await recheck(who)
+    return ok({ items: rows.slice(0, 30).map(publicRoll), more: rows.length > 30 }, { headers: privateHeaders })
+})
+export const lookupRoute = withRoute<{ id: string; operationId: string }>(async ({ params }) => {
+    const who = await reader(params.id)
+    if (!z.uuid().safeParse(params.operationId).success) throw missing()
+    const row = await DiceRolls.findOne({ ...who, operation: params.operationId }).lean()
+    await recheck(who)
+    return ok({ entry: row ? publicRoll(row) : null }, { headers: privateHeaders })
+})

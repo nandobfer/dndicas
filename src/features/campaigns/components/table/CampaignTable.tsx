@@ -14,6 +14,7 @@ import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
+import { SceneLessHistory } from "../dice/TableDiceHistory"
 
 export default function CampaignTable({
     campaign,
@@ -28,6 +29,7 @@ export default function CampaignTable({
         owner = campaign.me.role === "owner",
         scene = table.data?.activeScene
     const [panel, open] = useState<"scenes" | "create">()
+    const [history, showHistory] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
     useEffect(() => {
@@ -38,7 +40,7 @@ export default function CampaignTable({
         }
     }, [])
     return (
-        <section className={`flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
+        <section data-campaign-table className={`flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
             <header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">
                 <Button asChild variant="ghost" size="sm">
                     <Link href={campaignRoutes.detail(campaign.id)}>
@@ -106,7 +108,7 @@ export default function CampaignTable({
                     />
                 </TableContext.Provider>
             ) : (
-                <div className="grid flex-1 place-content-center justify-items-center gap-3 rounded-2xl border border-dashed bg-black/15 p-4 text-center">
+                <div className="relative grid flex-1 place-content-center justify-items-center gap-3 rounded-2xl border border-dashed bg-black/15 p-4 text-center">
                     <MapIcon className="size-10 text-primary" />
                     {table.data ? (
                         <>
@@ -114,6 +116,10 @@ export default function CampaignTable({
                             <p className="text-muted-foreground">
                                 {owner ? "Prepare uma cena para começar a aventura." : "O mestre ainda não publicou uma cena nesta mesa."}
                             </p>
+                            <Button variant="secondary" aria-expanded={history} onClick={() => showHistory(!history)}>
+                                Histórico de dados
+                            </Button>
+                            {history && <SceneLessHistory campaign={campaign} close={() => showHistory(false)} />}
                             {owner && (
                                 <div className="flex gap-2">
                                     <Button disabled={!!panel || disconnected} onClick={() => open("create")}>

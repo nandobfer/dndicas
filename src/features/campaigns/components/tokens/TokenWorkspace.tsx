@@ -10,6 +10,7 @@ import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { SceneViewport } from "../maps/SceneViewport"
+import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
 import type { Control } from "../maps/MapViewport"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
@@ -34,7 +35,7 @@ import { TokenInspector } from "./TokenInspector"
 const position = { x: 42, y: 0 }
 export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camera">) {
     const camera = useRef<Camera | null>(null)
-    return (
+    const session = (
         <Session
             key={
                 props.draft
@@ -51,6 +52,14 @@ export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camer
             {...props}
             camera={camera}
         />
+    )
+    if (props.draft) return session
+    // A câmera sobrevive à republicação da mesma imagem. A pendência sobrevive apenas à pausa da conexão.
+    const { campaign, publication } = props
+    return (
+        <DiceProvider key={`${campaign.id}:${campaign.me.id}:${campaign.accessVersion}:${publication}`} campaign={campaign}>
+            {session}
+        </DiceProvider>
     )
 }
 function Session({
@@ -314,7 +323,7 @@ function Session({
                     }}
                 />
             )}
-            <SceneViewport map={map} onControl={attach} retained={camera} />
+            <SceneViewport map={map} onControl={attach} retained={camera} dice={!draft && <TableDiceOverlay />} />
             {draft && outdated && (
                 <Button className="absolute bottom-8 left-16" onClick={reload}>
                     Cena alterada · Revisar sem perder rascunho

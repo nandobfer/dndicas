@@ -7,9 +7,10 @@ const { chromium } = require("playwright"),
     { build } = require("esbuild")
 const tokens = process.argv.includes("--tokens") ? require("./tokens.cjs") : null
 const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
-const editor = process.argv.includes("--editor")
+const dice = process.argv.includes('--dice')
+const editor = process.argv.includes("--editor") || dice
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = editor
+const out = dice ? 'docs/campaigns/dnd-91' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -44,9 +45,10 @@ global.notify = (channels, event, data) => {
         if (channels.includes("private-campaigns-u-" + user)) res.write(`data: ${JSON.stringify({ event, data })}\n\n`)
 }
 const lab = {
+    countRolls: dice,
     fixtures: {
         "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:global.actorScope.getStore(),realUserId:global.actorScope.getStore()})`,
-        "@/features/users/models/user": `export const User={find:()=>({select:()=>({lean:()=>['u','p','q'].map(_id=>({_id,roles:['r']}))})})}`,
+        "@/features/users/models/user": `export const User={find:()=>({select:()=>({lean:()=>['u','p','q'].map((_id,i)=>({_id,name:['Lia','Rui','Ada'][i],roles:['r']}))})})}`,
         "@/features/perfix/server/access": `export const roleRows=async()=>[{id:'r',ativo:true,permissoes:['campaigns.play']}]; export const resolveAccess=async id=>({userId:id,realUserId:id,viewAsHeader:'none'}), requireAccess=()=>resolveAccess(global.actorScope.getStore()), requirePermissions=()=>{}`,
         "@/lib/pusher/channels": `export const publishToChannels=global.notify`,
         "@/lib/pusher/server": `export const pusher={},getRawPusherServer=()=>({get:global.broker})`,
@@ -64,6 +66,10 @@ const lab = {
         if (tools) for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
     },
     async serve({ req, res, app, url, id, NextRequest, css }) {
+        if(/^\/(sounds|textures|dice)\/[\w./-]+$/.test(url.pathname)){
+            res.end(fs.readFileSync('public'+url.pathname))
+            return true
+        }
         if (url.pathname === "/campanhas/mesa-offline.js") {
             res.setHeader("Content-Type", "application/javascript")
             res.end(fs.readFileSync("public/campanhas/mesa-offline.js"))
@@ -119,6 +125,7 @@ const lab = {
         }
         const sceneId = section === "scenes" && parts[1] === "tokens" ? parts[0] : undefined
         const handler =
+            section==='table' && parts[0]==='rolls' ? (parts.shift(),parts.length?app.lookupRoute:app.historyRoute) :
             section === "table" && ["drawings", "tools", "commands", "operations"].includes(parts[0])
                 ? app[parts.shift()]
                 : sceneId
@@ -164,6 +171,7 @@ lab.exports += `;export * from '@/features/campaigns/server/tools';export * from
 if (editor)
     lab.exports += `;export {commands} from '@/features/campaigns/server/table-commands';export {GET as operations} from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'`
 if (live) {
+    lab.exports += `;export * from '@/features/campaigns/server/dice-rolls'`
     lab.live = true
     lab.exports += `;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`
     lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0"
@@ -199,6 +207,11 @@ async function main() {
             {
                 name: "local",
                 setup(b) {
+                    if(dice) b.onLoad({filter:/\/visual\/dice-surface\.ts$/},({path:file})=>({
+                        contents:fs.readFileSync(file,'utf8')
+                            .replace('events.started?.(launch.result)', ';(window.labStarts ??= []).push(launch.result.rollId); events.started?.(launch.result)')
+                            .replace('events.settled(launch.result,',';(window.labFaces ??= {})[id] = faces ?? null; events.settled(launch.result,'),loader:'ts'
+                    }))
                     if (live?.baseline)
                         b.onLoad({ filter: /\/src\/features\/campaigns\/.*\.tsx?$/ }, ({ path: file }) => ({
                             contents: fs.readFileSync(path.resolve(process.env.LAB_BASE_ROOT, path.relative(process.cwd(), file)), "utf8"),
@@ -274,7 +287,7 @@ async function main() {
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
         await command("/scenes/" + a.id + "/activate", {})
-        if (live) return await live.run({ pages, route, base, out, command, scene: a.id })
+        if (live) return await live.run({ pages, route, base, out, command, scene: a.id, mapId:map.id,mapVersionId:v.versionId })
         if (tools) return await tools.run({ pages, route, base, out, command, scene: a.id, map })
         if (tokens) return await tokens.run({ pages, route, base, out, command, scene: a.id })
         const shot = async (page, name) => {
