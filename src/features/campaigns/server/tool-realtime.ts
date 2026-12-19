@@ -106,9 +106,12 @@ function expired(f: Focus, now = Date.now()) {
 }
 
 /** Reserva uma sessão temporária por participante. Uma nova sessão substitui a anterior. */
-export function reserve(c: Context, previous?: string, requestId?: string) {
+export function reserve(c: Context, previous?: string, requestId?: string, retry = false) {
     const key = slot(c),
         old = sessions.get(key)
+    // Se só a resposta se perdeu, devolva a mesma reserva sem apagar o quadro ou zerar a sequência.
+    if (requestId && old?.requestId === requestId) return { session: old.id }
+    if (retry && !previous && old) return { rejected: "superseded" as const }
     if (previous && (!old || (old.id !== previous && old.requestId !== previous))) return { rejected: "superseded" as const }
     if (old) {
         if (old.entry) expireSession(key, old)

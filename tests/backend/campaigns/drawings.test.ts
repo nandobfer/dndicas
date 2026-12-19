@@ -241,6 +241,24 @@ it.each(["focus", "gestures"])("revalida campaigns.play antes e durante a entreg
     expect(await MemberModel.exists({ campaignId: id, userId: sender, status: "joined" })).toBeTruthy()
     expect(JSON.stringify(m.publish.mock.calls)).not.toContain("realUserId")
 })
+it("repete reservas antes e depois da gravação sem substituir a outra aba", async () => {
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const initial = { session: "reserve", requestId: crypto.randomUUID(), retry: true }
+    // A primeira transmissão não chegou. A segunda foi aplicada e perdeu a resposta.
+    const a = await post(initial)
+    expect(a.session).toBeTruthy()
+    expect(await post(initial)).toEqual(a)
+    const recovery = { ...initial, previous: a.session, requestId: crypto.randomUUID() }
+    const resumed = await post(recovery)
+    expect(resumed.session).toBeTruthy()
+    expect(resumed.session).not.toBe(a.session)
+    expect(await post(recovery)).toEqual(resumed)
+    const other = { session: "reserve", requestId: crypto.randomUUID() }
+    const b = await post(other)
+    expect(await post(initial)).toEqual({ rejected: "superseded" })
+    expect(await post(recovery)).toEqual({ rejected: "superseded" })
+    expect(await post({ ...other, retry: true })).toEqual(b)
+})
 it("a recuperação da aba A não substitui a reserva mais recente da aba B", async () => {
     const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
     const a = await post({ session: "reserve" })

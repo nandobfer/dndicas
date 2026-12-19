@@ -137,9 +137,12 @@ export function useToolRealtime({
                 g.done = true
                 return
             }
-            // Se a resposta da própria reserva se perdeu, compare pelo identificador do pedido.
-            g.previous = g.session ?? g.requestId
-            g.session = undefined
+            // Apenas uma sessão confirmada inicia outro pedido de reserva.
+            if (g.session) {
+                g.previous = g.session
+                g.session = undefined
+                g.requestId = undefined
+            }
             g.desired = g.latest
             g.lastAt = performance.now()
         }
@@ -152,13 +155,14 @@ export function useToolRealtime({
                     const cfg = config.current
                     if (!g.session) {
                         if (wanted === CANCEL) break
-                        g.requestId = randomId()
+                        const retry = !!g.requestId
+                        g.requestId ??= randomId()
                         // Uma reserva antiga não pode substituir uma sessão iniciada depois dela.
                         const request = reservation.current.then(() =>
                             g.generation === generation.current && !g.done && readDesired(g) !== CANCEL
                                 ? api.post<{ data: { session?: string; rejected?: string } }>(
                                       `${cfg.base}/gestures`,
-                                      { session: "reserve", requestId: g.requestId, previous: g.previous },
+                                      { session: "reserve", requestId: g.requestId, previous: g.previous, retry },
                                       { headers: cfg.headers },
                                   )
                                 : undefined,

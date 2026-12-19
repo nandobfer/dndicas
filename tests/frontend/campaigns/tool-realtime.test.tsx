@@ -78,6 +78,48 @@ it.each(["expired", "rede", "cancelado", "substituído", "pausado"])("recuperaç
     }
     h.unmount()
 })
+it.each(["antes", "depois"])("continua o gesto se a reserva falhar %s da gravação", async (when) => {
+    vi.useFakeTimers()
+    const requests: { requestId: string; previous?: string; retry: boolean }[] = []
+    let stored: string | undefined
+    m.post.mockImplementation(async (_, body) => {
+        if (body.session === "reserve") {
+            requests.push(body)
+            if (requests.length === 1 && when === "antes") throw Error("sem envio")
+            if (body.previous || (stored && stored !== body.requestId)) return { data: { data: { rejected: "superseded" } } }
+            stored = body.requestId
+            if (requests.length === 1) throw Error("resposta perdida")
+            return { data: { data: { session: "s1" } } }
+        }
+        return { data: { data: { synced: true } } }
+    })
+    const h = setup(), latest = { ...visual, at: { x: 99, y: 100 } }
+    await act(async () => h.result.current.begin(visual))
+    act(() => h.result.current.update(latest))
+    await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+    expect(requests).toHaveLength(2)
+    expect(requests[0].requestId).toBeTruthy()
+    expect(requests[1]).toEqual({ ...requests[0], retry: true })
+    expect(m.post.mock.lastCall?.[1]).toMatchObject({ session: "s1", visual: latest })
+    expect(h.result.current.offline).toBe(false)
+    h.unmount()
+})
+it("preserva a última sessão confirmada quando a reserva de recuperação falha", async () => {
+    vi.useFakeTimers()
+    m.post.mockResolvedValueOnce({ data: { data: { session: "s1" } } })
+        .mockResolvedValueOnce({ data: { data: { rejected: "expired" } } })
+        .mockRejectedValueOnce(Error("sem envio"))
+        .mockResolvedValueOnce({ data: { data: { session: "s2" } } })
+        .mockResolvedValue({ data: { data: { synced: true } } })
+    const h = setup()
+    await act(async () => h.result.current.begin(visual))
+    await act(async () => { await vi.advanceTimersByTimeAsync(800) })
+    const [first, recovery, retry] = m.post.mock.calls.filter(([, body]) => body.session === "reserve").map(([, body]) => body)
+    expect(recovery.requestId).not.toBe(first.requestId)
+    expect(retry).toEqual({ ...recovery, previous: "s1", retry: true })
+    expect(m.post.mock.lastCall?.[1]).toMatchObject({ session: "s2", visual })
+    h.unmount()
+})
 it("não retoma a aba A após perda da resposta e início de gesto na aba B", async () => {
     vi.useFakeTimers()
     let session = "", reservations = 0
