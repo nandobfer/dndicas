@@ -1,6 +1,8 @@
-# Campanhas com mestre humano (DND-84, DND-85)
+# Campanhas com mestre humano (DND-84, DND-85, DND-86)
 
 ## Preparação no lobby
+
+O mestre tem a aba [Mapas](campaign-maps.md) após Personagens e NPCs. Após a primeira abertura, a biblioteca permanece montada entre abas para preservar a janela do editor e seu rascunho. A mudança de campanha, vínculo ou estado de arquivamento recria a preparação.
 
 Com texto alterado no `SheetInput`, Escape conclui a edição pelo blur e mantém a ficha aberta para salvar. Rascunhos não salvos exigem confirmação de descarte.
 

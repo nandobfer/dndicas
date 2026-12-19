@@ -19,9 +19,14 @@ export async function requireCampaignMember(id: string, userId: string, session:
 }
 
 export async function requireCampaignOwner(id: string, userId: string, session: ClientSession | null = null) {
+    const campaign = await requireReadingOwner(id, userId, session)
+    requireActiveCampaign(campaign.status)
+    return campaign
+}
+
+export async function requireReadingOwner(id: string, userId: string, session: ClientSession | null = null) {
     const { campaign, member } = await requireCampaignMember(id, userId, session)
     if (campaign.ownerId !== userId || member.role !== "owner") throw new DomainError(403, "Somente o mestre pode fazer isso.", "OWNER_ONLY")
-    requireActiveCampaign(campaign.status)
     return campaign
 }
 

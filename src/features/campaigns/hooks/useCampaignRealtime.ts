@@ -44,6 +44,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
                 void client.invalidateQueries({ queryKey })
             }
         const characters = invalidate("characters"),
+            maps = invalidate("maps"),
             editor = invalidate("editor"),
             npcs = invalidate("npcs")
         const control = ({ campaignId }: { campaignId: string }) => {
@@ -52,6 +53,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             else void client.resetQueries({ queryKey: ["campaigns", userId, campaignId, "npcs"] })
         }
         channel.bind(CAMPAIGN_EVENTS.characters, characters)
+        channel.bind(CAMPAIGN_EVENTS.maps, maps)
         channel.bind(CAMPAIGN_EVENTS.characters, editor)
         channel.bind(CAMPAIGN_EVENTS.npcs, npcs)
         channel.bind(CAMPAIGN_EVENTS.control, control)
@@ -61,6 +63,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             events.forEach((event) => channel.unbind(event, refresh))
             channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
             channel.unbind(CAMPAIGN_EVENTS.characters, characters)
+            channel.unbind(CAMPAIGN_EVENTS.maps, maps)
             channel.unbind(CAMPAIGN_EVENTS.characters, editor)
             channel.unbind(CAMPAIGN_EVENTS.npcs, npcs)
             channel.unbind(CAMPAIGN_EVENTS.control, control)

@@ -1,0 +1,29 @@
+# Mapas de campanhas humanas · DND-86
+
+`src/features/campaigns/` reúne o domínio. A preparação monta `components/maps/CampaignMaps` somente para o mestre. `useCampaignMaps` consulta por usuário efetivo, campanha, status, página e busca. `campaigns.maps.changed` leva só `campaignId` ao canal privado do mestre, com invalidação na reconexão e consulta periódica de 15 s. Perda de acesso desmonta o editor; falha transitória pausa gravações. A campanha arquivada permite consulta pelo mestre.
+
+## API e storage
+
+`/api/campaigns/[id]/maps/[[...path]]` delega a `server/maps.ts`. Sempre exigir `campaigns.play` e vínculo joined com papel owner e ownerId correspondente, inclusive para imagens, miniaturas e administradores. Campanha ativa para escrita. GET na raiz aceita `q`, `status=active|archived` e `page` (12 itens). GET `/:mapId`, `/:mapId/versions` e `/:mapId/versions/:versionId/{image,thumbnail}` conferem escopo. Nunca expor as chaves S3. Imagens autenticadas usam URL local com basePath e sem otimizador público.
+
+Toda mutação usa `X-Operation` (UUID de `randomId` mantido na repetição) e, para mapa existente, `If-Match` com revisão decimal. A resposta inclui `X-Revision`. POST na raiz cria; POST `/:mapId/replace` substitui. Ambos recebem **bytes diretamente**, Content-Type real e `X-Map-Name` com `encodeURIComponent`. `X-Reuse-Grid: true` permite redimensionar proporcionalmente se a proporção for idêntica. Caso contrário, a grade volta ao padrão e a calibração fica pendente. PATCH `/:mapId` recebe `{ name, grid }` e confirma a calibração. POST `/:mapId/{duplicate,archive,restore}` não requer campos no corpo. Em 409, manter rascunho e reabrir depois de conferir as mudanças. A revisão do recurso e a sequência de versões avançam juntas, inclusive no arquivamento.
+
+`server/map-assets.ts`: PNG/JPEG/WebP estáticos, até 32 MiB, 8192 por lado e 32 milhões de pixels; dimensão após orientação EXIF. O proxy passante do Next exclui o caminho de mapas para evitar a cópia limitada do corpo. Sharp gera WebP de até 512 × 384; original intacto. Objetos privados `campaigns/<id>/maps/<assetId>/{original,thumbnail}`. A operação é consultada antes do upload e dentro da transação serializada pela escrita na campanha. Tentativas simultâneas podem preparar arquivos distintos; só a vencedora confirma o asset. Compensação disputa `pending` com a confirmação `ready`. No próximo upload da campanha, recuperar até cinco sobras de mais de 24 h. Nunca apagar assets confirmados. Índices em `ensureCampaignIndexes`.
+
+## Integração da mesa (T04)
+
+O editor envia só os campos alterados. Para concluir sem ajustar a grade padrão, marcar **Confirmar calibração atual** antes de salvar. Entradas inválidas ficam no rascunho mesmo ao minimizar e bloqueiam botão e atalho. Em 409, **Recarregar sem perder rascunho** consulta o detalhe, carrega a imagem atual e deixa comparar a grade salva com a local. **Usar revisão atual e manter rascunho** adota a revisão e preserva as edições locais. O mestre ainda precisa salvar. Uma falha de rede conserva a operação; ao mudar a revisão a operação é renovada.
+
+Ao aceitar a revisão sem ter editado a grade, o editor usa a grade salva pela outra aba. Se ela mudou e ainda está pendente, o mestre precisa confirmá-la de novo. Uma confirmação anterior só vale para a grade que o mestre conferiu. Se a grade é idêntica, o editor preserva o histórico de Desfazer e Refazer, inclusive quando a outra aba só renomeou o mapa.
+
+`MapEditorWindow.onControl` recebe o controle ao montar o canvas e `null` ao desmontá-lo. Trocar a função preserva o controle e suas camadas; a próxima notificação usa a função mais recente. No controle, `const remove = control.register('objects', (ctx, frame) => …)` agenda o desenho. `control.invalidate()` agenda a atualização mesmo com a câmera parada e `remove()` retira a camada e agenda novo desenho. Registrar novamente quando o controle mudar (restauração da janela ou troca de versão).
+
+Os DTOs retornam `versionId` explicitamente. No PATCH, enviar somente `name` mantém a calibração atual, inclusive se estiver pendente; `grid` confirma a calibração. O servidor recusa repetição com 409 se outra operação já avançou a versão desde a primeira confirmação.
+
+`campaign_maps.currentVersionId` aponta para `campaign_map_versions`; cada versão fixa o asset de `campaign_map_assets`, a grade e o indicador de calibração. A duplicação compartilha apenas os bytes. A cena deve fixar versão e configuração, verificar o escopo da campanha e criar autorização própria para o jogador. Não liberar a biblioteca ao jogador. Câmera, gestos, marcadores e estado da janela são locais.
+
+`maps/geometry.ts`: mundo em pixels contínuos da imagem orientada; grade quadrada de origem x/y e rotação em graus no sentido horário. Coluna e linha usam piso após transformação inversa. Encaixe no centro; Shift libera. Desligar conserva escala e preferências. Distâncias em m ou ft; na alternada, transportar a paridade de diagonais entre segmentos. DPR se aplica apenas ao buffer de desenho.
+
+`MapEditorWindow` carrega sob demanda. Rascunho, histórico e câmera ficam acima do GlassWindow, que desmonta ao minimizar. `maps/interaction.ts` controla captura, pinça, zoom, resize e descarte. O Canvas desenha sob demanda. `maps/renderer.ts`: fundo → imagem → grade → `objects`, `tokens`, `vision`, `tools`, `selection` (registro retorna função de remoção; contexto em coordenadas mundiais) → seleção e guias em tela. Dados 3D usam `data-map-overlay="dice"` separado, sob os controles React. Sem dependência de PixiJS no editor.
+
+[Comparação e reprodução](../../docs/campaigns/benchmark-dnd-86.md). Testes de mapas em `tests/{backend,frontend}/campaigns/`; MongoMemoryReplSet isolado, storage e Pusher simulados.
