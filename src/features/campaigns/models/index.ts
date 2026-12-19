@@ -1,5 +1,6 @@
 import { Schema, model, models, type Model, type InferSchemaType } from "mongoose"
 
+import { tableSchema } from './scenes'
 const campaign = new Schema(
     {
         name: { type: String, required: true },
@@ -12,6 +13,7 @@ const campaign = new Schema(
         archivedAt: Date,
         invite: { token: { type: String, select: false }, rotatedAt: Date },
         accessVersion: { type: Number, default: 1 },
+        table: tableSchema,
         revision: { type: Number, default: 0 },
     },
     { timestamps: true, collection: "campaigns" },

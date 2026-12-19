@@ -1,4 +1,5 @@
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { Scenes, SceneOperations } from '@/features/campaigns/models/scenes'
 import { Maps, MapVersions, MapAssets } from "@/features/campaigns/models/maps"
 import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/preparation"
 
@@ -6,6 +7,8 @@ import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/prepar
 export async function ensureCampaignIndexes(): Promise<void> {
     await Promise.all([
         CampaignModel.createIndexes(),
+        Scenes.createIndexes(),
+        SceneOperations.createIndexes(),
         Maps.createIndexes(),
         MapVersions.createIndexes(),
         MapAssets.createIndexes(),

@@ -8,8 +8,9 @@ import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
 export const dynamic = "force-dynamic"
 export const metadata: Metadata = { title: "Campanha | Campanhas" }
 
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ mesa?: string }> }) {
     const { id } = await params
-    if (!(await pageAccessOrDenied(campaignRoutes.detail(id), CAMPAIGNS_PLAY_PERMISSION))) redirect("/")
-    return <CampaignPage campaignId={id} />
+    const table = (await searchParams)?.mesa === "1"
+    if (!(await pageAccessOrDenied(table ? campaignRoutes.table(id) : campaignRoutes.detail(id), CAMPAIGNS_PLAY_PERMISSION))) redirect("/")
+    return <CampaignPage campaignId={id} table={table} />
 }

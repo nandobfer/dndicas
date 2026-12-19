@@ -52,12 +52,42 @@ function mount() {
         commit,
         ready,
         disconnect,
-        resize: () => {
-            width += 100
+        resize: (next = width + 100) => {
+            width = next
             resize()
         },
     }
 }
+it("minimizar e restaurar preserva a câmera e o último desenho em tamanho útil", () => {
+    const { control, frame, resize } = mount()
+    const before = structuredClone(frame())
+    resize(0)
+    control.invalidate()
+    frame()
+    expect(renderer.draw).toHaveBeenCalledOnce()
+    resize(800)
+    expect(frame()).toEqual(before)
+    control.destroy()
+})
+it("mantém câmeras independentes e respeita foco, Escape e descarte", () => {
+    const a = mount(),
+        b = mount()
+    a.control.zoom(2)
+    expect(a.control.camera().zoom).toBe(2)
+    expect(b.control.camera().zoom).toBe(1)
+    const tool = { start: () => true, move: vi.fn(), finish: vi.fn(), key: vi.fn(() => true), cancel: vi.fn() }
+    a.control.registerTool(tool)
+    b.canvas.focus()
+    fireEvent.keyDown(b.canvas, { key: "a" })
+    expect(tool.key).not.toHaveBeenCalled()
+    fireEvent.pointerDown(a.canvas, { button: 0, pointerId: 5 })
+    fireEvent.keyDown(a.canvas, { key: "Escape" })
+    expect(tool.cancel).toHaveBeenCalledOnce()
+    fireEvent.pointerDown(a.canvas, { button: 0, pointerId: 6 })
+    a.control.destroy()
+    expect(tool.cancel).toHaveBeenCalledTimes(2)
+    b.control.destroy()
+})
 it("usa deslocamento de mundo no ajuste, confirma uma vez e cancela o gesto seguinte", () => {
     const { canvas, control, frame, commit } = mount()
     frame()

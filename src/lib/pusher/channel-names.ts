@@ -8,6 +8,7 @@ export const appChannel = () => "private-app"
 export const campaignsUserChannel = (userId: string) => `private-campaigns-u-${userId}`
 export const campaignsPresencePrefix = (id: string, version: number) => `presence-campaigns-c-${id}-${version}-u-`
 export const campaignsPresenceChannel = (id: string, version: number, userId: string) => `${campaignsPresencePrefix(id, version)}${userId}`
+export const tablePresenceChannel = (id: string, version: number, userId: string) => `${campaignsPresenceChannel(id, version, userId)}-table`
 export const integrationChannel = (id: string) => `private-integration-${id}`
 
 /**

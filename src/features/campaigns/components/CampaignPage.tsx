@@ -1,5 +1,5 @@
 "use client"
-import { useState } from "react"
+import { useState, lazy, Suspense } from "react"
 import { isAxiosError } from "axios"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
@@ -9,35 +9,49 @@ import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { EmptyState } from "@/components/feedback/EmptyState"
 import { ErrorState } from "@/components/feedback/ErrorState"
-import { CampaignHeader, CampaignLobbyLayout, CampaignParticipantRow, CampaignParticipants } from "@/features/campaign-shared/components/CampaignLobbyLayout"
+import {
+    CampaignHeader,
+    CampaignLobbyLayout,
+    CampaignParticipantRow,
+    CampaignParticipants,
+} from "@/features/campaign-shared/components/CampaignLobbyLayout"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { CampaignInvitePanel } from "@/features/campaign-shared/components/CampaignInvitePanel"
 import { withBasePath } from "@/lib/base-path"
 import { useCampaign, useCampaignAction, useInviteLink, type Action } from "../hooks/useCampaigns"
-import { useCampaignPresence } from "../hooks/useCampaignRealtime"
+import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime"
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
 import { CampaignBadges } from "./CampaignCard"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
-import { CampaignPreparation } from './preparation/CampaignPreparation'
+import { CampaignPreparation } from "./preparation/CampaignPreparation"
 
 function InvitePanel({ id }: { id: string }) {
     const { link, rotate } = useInviteLink(id)
     const url = link.data?.token ? window.location.origin + withBasePath(campaignRoutes.invite(link.data.token)) : ""
-    return <CampaignInvitePanel open link={link} rotate={rotate} url={url} description="Envie este link para quem você quer convidar para a campanha." />
+    return (
+        <CampaignInvitePanel
+            open
+            link={link}
+            rotate={rotate}
+            url={url}
+            description="Envie este link para quem você quer convidar para a campanha."
+        />
+    )
 }
 const confirmations = {
     archive: ["Arquivar campanha", "A campanha ficará disponível para consulta e não aceitará novos participantes."],
     leave: ["Sair da campanha", "Você perderá o acesso à campanha e precisará de um convite válido para retornar."],
     remove: ["Remover jogador", "O jogador perderá o acesso e não poderá retornar por convite."],
 }
-export function CampaignPage({ campaignId }: { campaignId: string }) {
+const Table = lazy(() => import("./table/CampaignTable"))
+export function CampaignPage({ campaignId, table = false }: { campaignId: string; table?: boolean }) {
     const id = campaignId.toLowerCase()
     const router = useRouter(),
         query = useCampaign(id),
         action = useCampaignAction(id)
     const campaign = query.data,
-        online = useCampaignPresence(query.isError ? undefined : campaign)
+        online = useCampaignPresence(query.isError ? undefined : campaign, table && campaign?.status === "active")
     const [editing, setEditing] = useState(false),
         [confirm, setConfirm] = useState<Exclude<Action, { kind: "color" }>>()
     const back = (
@@ -62,6 +76,12 @@ export function CampaignPage({ campaignId }: { campaignId: string }) {
         )
     const active = campaign.status === "active",
         owner = campaign.me.role === "owner"
+    if (active && table)
+        return (
+            <Suspense fallback={<Skeleton className="h-72" />}>
+                <Table key={`${id}:${campaign.me.id}`} campaign={campaign} presence={online} paused={query.isError} />
+            </Suspense>
+        )
     return (
         <CampaignLobbyLayout back={back}>
             <CampaignHeader
@@ -70,6 +90,14 @@ export function CampaignPage({ campaignId }: { campaignId: string }) {
                 badges={<CampaignBadges campaign={campaign} />}
                 actions={
                     <>
+                        {active && (
+                            <Button asChild>
+                                <Link href={campaignRoutes.table(id)}>
+                                    <Swords />
+                                    Entrar na mesa
+                                </Link>
+                            </Button>
+                        )}
                         {active && owner && (
                             <>
                                 <Button variant="outline" onClick={() => setEditing(true)}>
@@ -93,7 +121,9 @@ export function CampaignPage({ campaignId }: { campaignId: string }) {
             >
                 <p className="text-sm text-white/70">Mestre: {campaign.ownerName}</p>
                 {campaign.description && <p className="whitespace-pre-wrap break-words text-sm">{campaign.description}</p>}
-                {campaign.coverUrl && <img className="max-h-60 w-full rounded-lg object-cover" src={campaign.coverUrl} alt={`Capa de ${campaign.name}`} />}
+                {campaign.coverUrl && (
+                    <img className="max-h-60 w-full rounded-lg object-cover" src={campaign.coverUrl} alt={`Capa de ${campaign.name}`} />
+                )}
             </CampaignHeader>
             <CampaignParticipants
                 count={campaign.members.length}
@@ -118,11 +148,17 @@ export function CampaignPage({ campaignId }: { campaignId: string }) {
                             <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                                 <span className="size-2 rounded-full border" style={{ backgroundColor: m.primaryColor }} />
                                 {m.role === "owner" ? "Mestre" : "Jogador"} ·{" "}
-                                {online ? online.has(m.userId) ? <span className="text-emerald-400">Online</span> : "Offline" : "Presença indisponível"}
+                                <span className={online?.online.includes(m.userId) ? "text-emerald-400" : ""}>
+                                    {presenceLabel(online, m.userId)}
+                                </span>
                             </p>
                         </div>
                         {owner && active && m.role === "player" && (
-                            <Button variant="ghost" aria-label={`Remover ${m.name}`} onClick={() => setConfirm({ kind: "remove", memberId: m.id })}>
+                            <Button
+                                variant="ghost"
+                                aria-label={`Remover ${m.name}`}
+                                onClick={() => setConfirm({ kind: "remove", memberId: m.id })}
+                            >
                                 <UserMinus />
                                 Remover
                             </Button>
@@ -132,7 +168,9 @@ export function CampaignPage({ campaignId }: { campaignId: string }) {
             </CampaignParticipants>
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
             <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} />
-            {editing && active && owner && <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />}
+            {editing && active && owner && (
+                <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />
+            )}
             {confirm && (
                 <ConfirmDialog
                     open

@@ -12,7 +12,7 @@ export async function changed(
     userId: string,
     acao: RecordAuditInput["acao"],
     depois: Record<string, unknown>,
-    event: keyof Omit<typeof CAMPAIGN_EVENTS, "revoked"> = "changed",
+    event: keyof Omit<typeof CAMPAIGN_EVENTS, "revoked" | "scenes" | "table"> = "changed",
     revoked?: string,
 ) {
     await recordAudit({ userId, entidade: "Campanha", entidadeId: campaignId, acao, depois })

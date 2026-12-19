@@ -6,7 +6,8 @@ import type { ApiResponse } from "@/lib/types/api"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { acquireChannel, releaseChannel, getPusherClient, isPusherClientAvailable } from "@/lib/pusher/client"
-import { campaignsPresenceChannel, campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { campaignsPresenceChannel, campaignsUserChannel, tablePresenceChannel } from "@/lib/pusher/channel-names"
+import { bindTable } from "../table/reconciliation"
 import { campaignRoutes } from "../routes"
 import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
@@ -59,7 +60,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.control, control)
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
+        const unbindTable = bindTable(channel, client, userId)
         return () => {
+            unbindTable()
             events.forEach((event) => channel.unbind(event, refresh))
             channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
             channel.unbind(CAMPAIGN_EVENTS.characters, characters)
@@ -73,8 +76,16 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
     return { revoke, revoked: !!id && revokedId === id }
 }
 
-type Presence = { version: number; online: string[] } | null
-export function useCampaignPresence(campaign?: Campaign) {
+type Presence = { version: number; online: string[]; table?: string[] } | null
+export function useCampaignPresence(campaign?: Campaign, atTable = false) {
+    const table = atTable && campaign ? tablePresenceChannel(campaign.id, campaign.accessVersion, campaign.me.userId) : null
+    useEffect(() => {
+        if (!table || !isPusherClientAvailable()) return
+        acquireChannel(table)
+        return () => {
+            releaseChannel(table)
+        }
+    }, [table])
     const name = campaign ? campaignsPresenceChannel(campaign.id, campaign.accessVersion, campaign.me.userId) : null
     const [subscribed, setSubscribed] = useState<string | null>(null)
     const enabled = !!name && subscribed === name
@@ -102,5 +113,10 @@ export function useCampaignPresence(campaign?: Campaign) {
             releaseChannel(name)
         }
     }, [name])
-    return enabled && !presence.isError && presence.data && presence.data.version === campaign?.accessVersion ? new Set(presence.data.online) : null
+    return enabled && !presence.isError && presence.data && presence.data.version === campaign?.accessVersion ? presence.data : null
+}
+export function presenceLabel(presence: Presence, id: string) {
+    if (!presence) return "Presença indisponível"
+    if (presence.table?.includes(id)) return "Na mesa"
+    return presence.online.includes(id) ? (presence.table ? "No lobby" : "Online") : "Offline"
 }

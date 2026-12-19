@@ -1,0 +1,193 @@
+import mongoose, { type ClientSession } from "mongoose"
+import { z } from "zod"
+import { requirePermissionActor } from "@/features/auth/server/actor"
+import { withRoute, DomainError } from "@/lib/api/route"
+import { ok } from "@/lib/api/responses"
+import { withBasePath } from "@/lib/base-path"
+import { recordAudit } from "@/lib/db"
+import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
+import { Scenes, SceneOperations } from "../models/scenes"
+import { Maps, MapVersions, MapAssets } from "../models/maps"
+import { objectId, sceneInput, type Scene } from "../scenes/schema"
+import { missing, requireCampaignOwner, requireReadingOwner } from "./access"
+import { snapshot } from "./maps"
+import { privateHeaders } from "./table"
+import { notifyScenes } from "./table-realtime"
+
+const conflict = () => new DomainError(409, "A cena ou a mesa mudou. Confira a versão atual antes de tentar novamente.", "SCENE_CONFLICT")
+const invalid = () => new DomainError(400, "Confira os dados da cena.")
+
+async function library(campaignId: string, actor: string, target?: string) {
+    // Uma leitura consistente inclusive quando outra aba publica ou exclui durante a listagem.
+    const data = await mongoose.connection.transaction(
+        async (session) => {
+            const campaign = await requireReadingOwner(campaignId, actor, session)
+            const rows = await Scenes.find({ campaignId, ...(target ? { _id: target } : {}) })
+                .sort({ updatedAt: -1 })
+                .session(session)
+                .lean()
+            const a = target ? null : campaign.table?.activeScene
+            const links = a ? [...rows, a] : rows
+            const maps = await Maps.find({ campaignId, _id: { $in: links.map((r) => r.mapId) } })
+                .session(session)
+                .lean()
+            const versions = await MapVersions.find({ campaignId, _id: { $in: links.map((r) => r.mapVersionId) } })
+                .session(session)
+                .lean()
+            const assets = await MapAssets.find({ campaignId, state: "ready", _id: { $in: versions.map((v) => v.assetId) } })
+                .session(session)
+                .lean()
+            const items = rows.map((r): Scene => {
+                const map = maps.find((m) => String(m._id) === r.mapId)
+                const v = versions.find((v) => String(v._id) === r.mapVersionId && v.mapId === r.mapId)
+                const asset = assets.find((a) => String(a._id) === v?.assetId)
+                if (!map || !v || !asset) throw missing()
+                const base = withBasePath(`/api/campaigns/${campaignId}/maps/${r.mapId}/versions/${r.mapVersionId}`)
+                return {
+                    id: String(r._id),
+                    name: r.name,
+                    revision: r.revision,
+                    mapId: r.mapId,
+                    mapVersionId: r.mapVersionId,
+                    mapName: map.name,
+                    mapVersion: v.version,
+                    grid: r.grid,
+                    width: asset.width,
+                    height: asset.height,
+                    image: base + "/image",
+                    thumbnail: base + "/thumbnail",
+                }
+            })
+            const publishedMap = a && maps.find((m) => String(m._id) === a.mapId)
+            const publishedVersion = a && versions.find((v) => String(v._id) === a.mapVersionId && v.mapId === a.mapId)
+            if (a && (!publishedMap || !publishedVersion)) throw missing()
+            return {
+                version: campaign.table?.version ?? 0,
+                active:
+                    a && publishedMap && publishedVersion
+                        ? {
+                              id: a.sceneId,
+                              name: a.name,
+                              revision: a.sceneRevision,
+                              mapName: publishedMap.name,
+                              mapVersion: publishedVersion.version,
+                              thumbnail: withBasePath(`/api/campaigns/${campaignId}/maps/${a.mapId}/versions/${a.mapVersionId}/thumbnail`),
+                          }
+                        : null,
+                items,
+            }
+        },
+        { readConcern: { level: "snapshot" } },
+    )
+    if (target && !data.items.length) throw missing()
+    return ok(target ? data.items[0] : data, { headers: privateHeaders })
+}
+
+async function calibrated(campaignId: string, mapId: string, version: string, newLink: boolean, session: ClientSession) {
+    const { v } = await snapshot(campaignId, mapId, version, session)
+    if (!v.calibrated) throw new DomainError(400, "Confirme a calibração do mapa antes de criar a cena.")
+    if (newLink && !(await Maps.exists({ campaignId, _id: mapId, status: "active", currentVersionId: version }).session(session)))
+        throw new DomainError(409, "O mapa mudou. Selecione novamente uma versão ativa e calibrada.")
+    return v.grid
+}
+
+export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
+    const { id: actor, realUserId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
+    const path = (params as { path?: string[] }).path ?? [],
+        [target, suffix] = path
+    if (path.length > 2 || (path.length && !objectId.safeParse(target).success)) throw missing()
+    const reading = req.method === "GET"
+    const campaignId = String((await (reading ? requireReadingOwner : requireCampaignOwner)(params.id, actor))._id)
+    if (reading && path.length <= 1) return library(campaignId, actor, target)
+    const action =
+        req.method === "POST"
+            ? !target
+                ? "create"
+                : suffix
+            : path.length === 1
+              ? req.method === "PATCH"
+                  ? "edit"
+                  : req.method === "DELETE"
+                    ? "delete"
+                    : null
+              : null
+    if (!action || (suffix && !["duplicate", "activate"].includes(suffix))) throw missing()
+    const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
+    const revision = Number(req.headers.get("If-Match")),
+        expected = req.headers.get("X-Table-Version")
+    if (!operation || (target && (!Number.isSafeInteger(revision) || revision < 1))) throw invalid()
+    const editing = action === "create" || action === "edit"
+    const input = editing ? sceneInput.safeParse(await req.json().catch(() => null)).data : undefined
+    if (editing && !input) throw invalid()
+    const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
+    const result = await mongoose.connection.transaction(async (session) => {
+        const campaign = await requireCampaignOwner(campaignId, actor, session)
+        const old = await SceneOperations.findOne({ campaignId, operation }).session(session)
+        if (old) {
+            if (old.command !== command) throw conflict()
+            return { changed: false, id: old.sceneId, revision: old.revision, version: old.version, publish: false }
+        }
+        const prior = campaign.table?.activeScene
+        let version = campaign.table?.version ?? 0
+        const publish = action === "activate" || (action === "delete" && prior?.sceneId === target)
+        if ((publish || action === "delete") && String(version) !== expected) throw conflict()
+        // Disputa a mesma escrita que remoções, alterações de mapas e arquivamento.
+        campaign.revision++
+        await campaign.save({ session, timestamps: false })
+        const source = target ? await Scenes.findOne({ _id: target, campaignId }).session(session) : null
+        if (target && source?.revision !== revision) throw conflict()
+        const link = input ?? source
+        if (!link) throw invalid()
+        const { mapId, mapVersionId } = link
+        const creating = action === "duplicate" || action === "create"
+        const scene = creating ? new Scenes({ campaignId, createdBy: actor, revision: 0 }) : source!
+        const id = String(scene._id)
+        if (action === "delete") await scene.deleteOne({ session })
+        else {
+            const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)
+            const grid = await calibrated(campaignId, mapId, mapVersionId, newLink, session)
+            if (editing || creating) {
+                scene.set({
+                    mapId,
+                    mapVersionId,
+                    grid,
+                    name: input?.name ?? `Cópia de ${link.name}`.slice(0, 120),
+                    updatedBy: actor,
+                    revision: scene.revision + 1,
+                })
+                await scene.save({ session })
+            }
+        }
+        if (publish) {
+            version++
+            const imageRevision = prior?.sceneId === id && prior.mapVersionId === mapVersionId ? prior.imageRevision : version
+            campaign.set("table", {
+                version,
+                publishedAt: new Date(),
+                publishedBy: actor,
+                activeScene:
+                    action === "delete"
+                        ? null
+                        : { sceneId: id, sceneRevision: scene.revision, name: scene.name, mapId, mapVersionId, grid: scene.grid, imageRevision },
+            })
+            await campaign.save({ session })
+        }
+        await new SceneOperations({ campaignId, operation, command, sceneId: id, revision: scene.revision, version }).save({ session })
+        return { changed: true, id, revision: scene.revision, version, publish }
+    })
+    const created = result.changed && ["create", "duplicate"].includes(action)
+    if (result.changed) {
+        await recordAudit({
+            userId: actor,
+            entidade: "CenaCampanha",
+            entidadeId: result.id,
+            acao: created ? "CRIAR" : action === "delete" ? "EXCLUIR" : "ATUALIZAR",
+            depois: { campaignId, action, revision: result.revision, version: result.version, realUserId },
+        })
+        await notifyScenes(campaignId, actor, result.publish ? result.version : undefined)
+    }
+    return ok(
+        { id: result.id, revision: result.revision, version: result.version },
+        { status: created ? 201 : 200, headers: { ...privateHeaders, "X-Revision": String(result.revision) } },
+    )
+})

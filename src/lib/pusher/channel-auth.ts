@@ -28,7 +28,7 @@ export type ParsedChannel =
     | { kind: "opex-anonymous"; anonymousId: string }
     | { kind: "maddox-user"; userId: string }
     | { kind: "campaigns-user"; userId: string }
-    | { kind: "campaigns-presence"; campaignId: string; version: number; userId: string }
+    | { kind: "campaigns-presence"; campaignId: string; version: number; userId: string; table?: boolean }
     | { kind: "maddox-campaign-presence"; campaignId: string }
     | { kind: "unknown" }
 
@@ -36,8 +36,8 @@ export function parseChannel(channel: string): ParsedChannel {
     if (channel === appChannel()) return { kind: "app" }
     const user = /^private-campaigns-u-([a-f0-9]{24})$/.exec(channel)
     if (user) return { kind: "campaigns-user", userId: user[1] }
-    const lobby = /^presence-campaigns-c-([a-f0-9]{24})-([1-9]\d*)-u-([a-f0-9]{24})$/.exec(channel)
-    if (lobby && Number.isSafeInteger(Number(lobby[2]))) return { kind: "campaigns-presence", campaignId: lobby[1], version: Number(lobby[2]), userId: lobby[3] }
+    const lobby = /^presence-campaigns-c-([a-f0-9]{24})-([1-9]\d*)-u-([a-f0-9]{24})(-table)?$/.exec(channel)
+    if (lobby && Number.isSafeInteger(Number(lobby[2]))) return { kind: "campaigns-presence", campaignId: lobby[1], version: Number(lobby[2]), userId: lobby[3], ...(lobby[4] ? { table: true } : {}) }
     if (channel.startsWith("private-integration-")) {
         return { kind: "integration", integrationId: channel.slice("private-integration-".length) }
     }

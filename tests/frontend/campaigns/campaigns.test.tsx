@@ -60,6 +60,14 @@ beforeEach(() => {
     api.get.mockImplementation(async (path: string) => ok(path.endsWith("/invite") ? { token: "abc" } : campaign))
 })
 
+it.each([me,player])('entra sem cena e volta sem sair da campanha: $name',async(member)=>{
+ api.get.mockImplementation(async(path:string)=>ok(path.endsWith('/table')?{version:0,activeScene:null}:{...campaign,me:member}))
+ const view=renderWithQueryClient(<CampaignPage campaignId="c1" table/>)
+ expect(await screen.findByText(member===me?'Nenhuma cena publicada.':'Aguardando uma cena.',{}, {timeout:10000})).toBeTruthy()
+ expect(!!screen.queryByText('Criar cena')).toBe(member===me)
+ expect(screen.getByText('Voltar ao lobby').closest('a')?.getAttribute('href')).toBe('/campanhas/c1')
+ expect(api.post).not.toHaveBeenCalled();view.unmount()
+},15000)
 it("lista por estado com fallback de capa e excesso de participantes", async () => {
     api.get.mockResolvedValue(
         ok([

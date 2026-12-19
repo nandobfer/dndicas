@@ -1,0 +1,361 @@
+// Laboratório em loopback: usuários de teste, MongoDB e S3 descartáveis. Eventos via SSE local.
+const fs = require("node:fs"),
+    path = require("node:path"),
+    sharp = require("sharp"),
+    assert = require("node:assert/strict")
+const { chromium } = require("playwright"),
+    { build } = require("esbuild")
+const out = "docs/campaigns/dnd-87"
+const users = ["u", "p", "q"],
+    members = users.map((userId, i) => ({
+        userId,
+        id: userId,
+        name: ["Lia", "Rui", "Ada"][i],
+        role: i ? "player" : "owner",
+        primaryColor: ["#ffcb80", "#83f3c1", "#a7bfff"][i],
+    }))
+global.actorScope = new (require("node:async_hooks").AsyncLocalStorage)()
+const streams = new Map()
+const inTable = new Set()
+global.broker = ({ params }) =>
+    Response.json({
+        channels: Object.fromEntries(
+            [...streams].map(([res, user]) => [params.filter_by_prefix + user + (inTable.has(res) ? "-table" : ""), {}]),
+        ),
+    })
+let dropEvents = false
+let recoveryRequests
+global.notify = (channels, event, data) => {
+    if (dropEvents) return
+    for (const [res, user] of streams)
+        if (channels.includes("private-campaigns-u-" + user)) res.write(`data: ${JSON.stringify({ event, data })}\n\n`)
+}
+const lab = {
+    fixtures: {
+        "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:global.actorScope.getStore()})`,
+        "@/features/users/models/user": `export const User={find:()=>({select:()=>({lean:()=>['u','p','q'].map(_id=>({_id,roles:['r']}))})})}`,
+        "@/features/perfix/server/access": `export const roleRows=async()=>[{id:'r',ativo:true,permissoes:['campaigns.play']}]`,
+        "@/lib/pusher/channels": `export const publishToChannels=global.notify`,
+        "@/lib/pusher/server": `export const getRawPusherServer=()=>({get:global.broker})`,
+    },
+    exports: `export * from '@/features/campaigns/server/scenes';export * from '@/features/campaigns/server/table';export * from '@/features/campaigns/server/members';export {GET as presence} from '@/app/api/campaigns/[id]/presence/route'`,
+    async init(app, id) {
+        for (const m of members.slice(1)) await app.MemberModel.create({ ...m, campaignId: id })
+    },
+    async serve({ req, res, app, url, id, NextRequest, css }) {
+        if (url.pathname === "/campanhas/mesa-offline.js") {
+            res.setHeader("Content-Type", "application/javascript")
+            res.end(fs.readFileSync("public/campanhas/mesa-offline.js"))
+            return true
+        }
+        const user = req.headers.cookie?.match(/account=(\w+)/)?.[1]
+        if (!users.includes(user)) {
+            res.writeHead(403)
+            res.end()
+            return true
+        }
+        if (url.pathname === "/events") {
+            res.writeHead(200, { "Content-Type": "text/event-stream" })
+            res.write(": ready\n\n")
+            streams.set(res, user)
+            if (url.searchParams.has("mesa")) inTable.add(res)
+            req.on("close", () => {
+                streams.delete(res)
+                inTable.delete(res)
+            })
+            return true
+        }
+        if (url.pathname.startsWith("/campanhas/")) {
+            if (user === "q" && recoveryRequests && url.searchParams.get("mesa") === "1") {
+                const method = req.method
+                const status = recoveryRequests.some((r) => r.method === method) ? 200 : method === "HEAD" ? 502 : 503
+                recoveryRequests.push({ method, status })
+                if (status >= 500) {
+                    res.writeHead(status, { "Cache-Control": "no-store" })
+                    res.end("Proxy indisponível")
+                    return true
+                }
+            }
+            res.setHeader("Content-Type", "text/html; charset=utf-8")
+            res.end(
+                `<style>${css}</style><body class="dark bg-slate-950 text-white"><header style="height:64px"></header><main class="p-4 lg:p-6"></main><script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.id === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
+            )
+            return true
+        }
+        if (url.pathname === "/lab.js") {
+            res.setHeader("Content-Type", "text/javascript")
+            res.end(lab.js)
+            return true
+        }
+        if (!url.pathname.startsWith(`/api/campaigns/${id}/`)) return false
+        const [section, ...parts] = url.pathname.split("/").slice(4)
+        if (section === "remove" && user === "u") {
+            const member = await app.MemberModel.findOne({ campaignId: id, userId: "q" })
+            await app.removeMember(id, user, String(member._id))
+            res.end()
+            return true
+        }
+        const handler =
+            section === "presence"
+                ? app.presence
+                : section === "maps"
+                  ? app.GET
+                  : section === "scenes"
+                    ? app.sceneRoute
+                    : parts.length
+                      ? app.imageRoute
+                      : app.tableRoute
+        const request = new NextRequest(url, {
+            method: req.method,
+            headers: req.headers,
+            body: req.method === "GET" ? undefined : req,
+            duplex: "half",
+        })
+        const response = await global.actorScope.run(user, () =>
+            handler(request, { params: Promise.resolve({ id, path: parts, version: parts[1] }) }),
+        )
+        res.writeHead(response.status, Object.fromEntries(response.headers))
+        res.end(Buffer.from(await response.arrayBuffer()))
+        return true
+    },
+}
+async function main() {
+    const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
+    const css = (
+        await postcss([require("@tailwindcss/postcss")()]).process(fs.readFileSync("src/app/globals.css", "utf8"), {
+            from: path.resolve("src/app/globals.css"),
+        })
+    ).css
+    const fixtures = {
+        "next/navigation": `export const useRouter=()=>({replace:()=>document.body.innerText='Acesso revogado'})`,
+        "next/link": 'export default "a"',
+        "@/features/rules/components/entity-renderers": "export function renderEntity(){}",
+        "./CampaignCharacters": "export function CampaignCharacters(){}",
+        "./CampaignNpcs": "export function CampaignNpcs(){}",
+        "../hooks/useCampaigns": `import {useCampaignRealtime} from '@/features/campaigns/hooks/useCampaignRealtime';export function useCampaign(){useCampaignRealtime(campaign.me.userId,campaign.id);return {data:campaign}};export const useCampaignAction=()=>({}),useSaveCampaign=()=>({}),useInviteLink=()=>({link:{data:{}},rotate:{}})`,
+        "@/lib/pusher/client": `const events=new EventSource('/events'+location.search),listeners=new Map();events.onmessage=e=>{const {event,data}=JSON.parse(e.data);listeners.get(event)?.(data)};const c={bind:(k,v)=>listeners.set(k,v),unbind:k=>listeners.delete(k)};export const isPusherClientAvailable=()=>true,acquireChannel=name=>name.startsWith('presence-')?{bind:(k,v)=>{if(k==='pusher:subscription_succeeded')queueMicrotask(v)},unbind(){}}:c,releaseChannel=()=>{},getPusherClient=()=>({connection:c})`,
+    }
+    const js = await build({
+        stdin: {
+            loader: "tsx",
+            resolveDir: process.cwd(),
+            contents: `import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {CampaignPage} from '@/features/campaigns/components/CampaignPage';createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}><CampaignPage campaignId={campaign.id} table={location.search==='?mesa=1'}/></QueryClientProvider>)`,
+        },
+        bundle: true,
+        jsx: "automatic",
+        write: false,
+        loader: { ".css": "empty" },
+        define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_BASE_PATH": '""' },
+        plugins: [
+            {
+                name: "local",
+                setup(b) {
+                    b.onResolve({ filter: /.*/ }, (a) => (Object.hasOwn(fixtures, a.path) ? { path: a.path, namespace: "local" } : undefined))
+                    b.onLoad({ filter: /.*/, namespace: "local" }, (a) => ({ contents: fixtures[a.path], resolveDir: process.cwd() }))
+                },
+            },
+        ],
+    })
+    lab.js = 'window.process={env:{NODE_ENV:"production"}};' + js.outputFiles[0].text
+    const local = await require("./preview.cjs").preview(css, lab)
+    let browser
+    try {
+        browser = await chromium.launch()
+        fs.mkdirSync(out, { recursive: true })
+        const base = local.origin + "/api/campaigns/" + local.id,
+            route = local.origin + "/campanhas/" + local.id + "?mesa=1"
+        const pages = await Promise.all(
+            users.map(async (value, i) => {
+                const p = await browser.newPage({
+                    viewport: [
+                        { width: 1366, height: 768 },
+                        { width: 1920, height: 1080 },
+                        { width: 980, height: 720 },
+                    ][i],
+                })
+                await p.context().addCookies([{ name: "account", value, url: local.origin }])
+                p.on("pageerror", (e) => console.error(e.message))
+                p.on("response", (r) => {
+                    if (r.status() >= 400) console.log(r.status(), r.url())
+                })
+                return p
+            }),
+        )
+        const [master, p, q] = pages,
+            masterContext = await browser.newContext({ storageState: await master.context().storageState() })
+        const ready = (page) =>
+            page
+                .getByText(/Roda: zoom/)
+                .last()
+                .waitFor()
+        async function command(path, data, revision = 1, version = 0, method = "POST") {
+            const r = await master.request.fetch(base + path, {
+                method,
+                data,
+                headers: {
+                    "X-Operation": crypto.randomUUID(),
+                    "X-Map-Name": "Fortaleza",
+                    "If-Match": String(revision),
+                    "X-Table-Version": String(version),
+                    "Content-Type": Buffer.isBuffer(data) ? "image/png" : "application/json",
+                },
+            })
+            if (!r.ok()) throw Error(await r.text())
+            return (await r.json()).data
+        }
+        const png = await sharp(
+            Buffer.from(
+                `<svg width="1600" height="1000" xmlns="http://www.w3.org/2000/svg"><rect width="1600" height="1000" fill="#173041"/><path d="M120 100H600V400H1000V100H1480V900H1000V600H600V900H120Z" fill="#416469" stroke="#afa281" stroke-width="40"/><circle cx="360" cy="500" r="160" fill="#203842" stroke="#a88f71" stroke-width="18"/></svg>`,
+            ),
+        )
+            .png()
+            .toBuffer()
+        const map = await command("/maps", png),
+            v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
+        const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
+        await command("/scenes/" + a.id + "/activate", {})
+        const shot = async (page, name) => {
+            await page.waitForFunction(() =>
+                [...document.querySelectorAll("canvas")].every(
+                    (c) => !c.clientWidth || (c.width >= c.clientWidth && c.height >= c.clientHeight),
+                ),
+            )
+            return page.screenshot({ path: `${out}/${name}.jpg`, quality: 80, animations: "disabled" })
+        }
+        await Promise.all(
+            pages.map(async (page) => {
+                await page.goto(route)
+                await page.getByText("Na mesa: Entrada").waitFor()
+                await page.getByText(/Roda: zoom/).waitFor()
+            }),
+        )
+        await p.getByLabel("Aproximar").click()
+        await q.getByLabel("Afastar").click()
+        const button = (name) => master.getByRole("button", { name, exact: true }).click()
+        const other = await command("/maps", await sharp(png).flop().negate({ alpha: false }).png().toBuffer())
+        await command("/maps/" + other.id, { name: "Ruínas", grid: other.grid }, 1, 0, "PATCH")
+        await button("Cenas")
+        await button("Nova cena")
+        const editor = master.locator("[data-glass-window]").filter({ has: master.getByLabel("Nome da cena") })
+        const handle = editor.locator(".cursor-grab")
+        await handle.hover()
+        const startX = (await editor.boundingBox()).x
+        await master.mouse.down()
+        await master.mouse.move(startX + 620, 90, { steps: 18 })
+        await master.mouse.up()
+        const settle = () => master.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+        await settle()
+        const moved = (await editor.boundingBox()).x
+        assert.ok(moved > startX + 50)
+        await master.getByLabel("Nome da cena").fill("Cripta")
+        await settle()
+        assert.ok(Math.abs((await editor.boundingBox()).x - moved) < 2)
+        await master
+            .getByText(/Ruínas · v2/)
+            .last()
+            .click()
+        await master
+            .getByText(/Roda: zoom/)
+            .nth(1)
+            .waitFor()
+        await master
+            .locator("button:has(svg.lucide-minus)")
+            .filter({ hasNot: master.locator("span") })
+            .evaluateAll((nodes) =>
+                nodes
+                    .filter((n) => !n.ariaLabel)
+                    .at(-1)
+                    .click(),
+            )
+        await master.locator("button:visible:has(svg.lucide-x)").first().click()
+        await master.getByRole("alertdialog").getByText("Voltar").click()
+        await master.getByText(/Restaurar · Preparando/).click()
+        assert.equal(await master.getByLabel("Nome da cena").inputValue(), "Cripta")
+        await Promise.all(pages.map((page, i) => shot(page, "preparo-" + i)))
+        await button("Salvar preparação")
+        await button("Ativar cena")
+        const start = Date.now()
+        await button("Ativar cena")
+        await Promise.all(pages.map((page) => page.getByRole("heading", { name: "Na mesa: Cripta", exact: true }).waitFor()))
+        console.log("clique até três títulos (ms)", Date.now() - start)
+        await Promise.all(pages.map(ready))
+        console.log("clique até três imagens (ms)", Date.now() - start)
+        await Promise.all(pages.map((page, i) => shot(page, "ativa-" + i)))
+        await master.getByRole("article").filter({ hasText: "Entrada" }).getByText("Preparar").click()
+        await master.getByLabel("Nome da cena").fill("Entrada sul")
+        await command("/scenes/" + a.id, { name: "Entrada norte", mapId: map.id, mapVersionId: v.versionId }, 1, 2, "PATCH")
+        await button("Salvar preparação")
+        await master.getByText("Recarregar sem perder rascunho").waitFor()
+        await shot(master, "conflito")
+        await master.reload()
+        await master.getByRole("link", { name: "Voltar ao lobby" }).click()
+        await master.getByText("Entrar na mesa").waitFor()
+        await shot(master, "lobby")
+        await p.context().setOffline(true)
+        await p.getByText(/Reconectando/).waitFor()
+        await shot(p, "offline")
+        // Ada recarrega; Rui mantém a aplicação montada para comparar os dois caminhos.
+        await q.evaluate(async () => {
+            await navigator.serviceWorker.ready
+        })
+        const ada = master.getByText("Ada", { exact: true }).locator("..")
+        await ada.getByText("Na mesa").waitFor()
+        await q.context().setOffline(true)
+        await q.reload()
+        await q.getByRole("heading", { name: "Mesa indisponível" }).waitFor()
+        await ada.getByText("Offline").waitFor()
+        await shot(q, "recarga-offline")
+        await command("/scenes/" + a.id + "/activate", {}, 2, 2)
+        const image = q.waitForResponse((r) => r.url() === base + "/table/image/3" && r.ok())
+        recoveryRequests = []
+        await q.context().setOffline(false)
+        await q.getByRole("heading", { name: "Na mesa: Entrada norte" }).waitFor()
+        assert.deepEqual(recoveryRequests, [
+            { method: "HEAD", status: 502 },
+            { method: "HEAD", status: 200 },
+            { method: "GET", status: 503 },
+            { method: "HEAD", status: 200 },
+            { method: "GET", status: 200 },
+        ])
+        console.log("Recuperação sem intervenção:", recoveryRequests)
+        await ready(q)
+        assert.deepEqual(await (await image).body(), await (await master.request.get(base + "/table/image/3")).body())
+        await ada.getByText("Na mesa").waitFor()
+        await q.getByText("Ada", { exact: true }).locator("..").getByText("Na mesa").waitFor()
+        await shot(q, "recarga-retorno")
+        await p.context().setOffline(false)
+        await p.getByText("Na mesa: Entrada norte").waitFor()
+        await ready(p)
+        await shot(p, "retorno")
+        await master.request.post(base + "/remove")
+        await q.getByText("Acesso revogado").waitFor()
+        await shot(q, "remocao")
+        await master.close()
+        for (const zoom of [80, 100, 125, 150]) {
+            await p.evaluate((z) => (document.body.style.zoom = z + "%"), zoom)
+            await shot(p, "zoom-" + zoom)
+        }
+        await p.evaluate(() => (document.body.style.zoom = "100%"))
+        await p.setViewportSize({ width: 390, height: 844 })
+        await p.getByLabel("Ajustar à tela").click()
+        await shot(p, "mobile")
+        await p.getByText("Voltar ao lobby").click()
+        await p.getByText("Entrar na mesa").click()
+        await ready(p)
+        await shot(p, "sem-mestre")
+        dropEvents = true
+        await masterContext.request.fetch(base + "/scenes/" + a.id, {
+            method: "DELETE",
+            headers: { "X-Operation": crypto.randomUUID(), "If-Match": "2", "X-Table-Version": "3" },
+        })
+        await p.getByText("Aguardando uma cena.").waitFor()
+        await shot(p, "vazia")
+    } finally {
+        await browser?.close()
+        await local.close()
+    }
+}
+main().catch((e) => {
+    console.error(e)
+    process.exitCode = 1
+})
