@@ -593,11 +593,12 @@ export function useToolRealtime({
             setLocal(null)
             setLocalFocus(null)
         }
-        room.finishVisual = (operation, member, session) => {
+        room.finishVisual = (operation, entry) => {
             const key = `operation:${operation}`
-            if (member) {
-                setFrames((old) => old.map((f) => (f.id === member && f.session === session ? { ...f, id: key, expires: Infinity } : f)))
-            } else setFrames((old) => old.filter((f) => f.id !== key))
+            setFrames((old) => {
+                const remaining = old.filter((f) => f.id !== key && !(entry && f.id === entry.memberId && f.session === entry.session))
+                return entry ? [...remaining, entry] : remaining.length === old.length ? old : remaining
+            })
         }
         room.visual = (entry, id) => {
             if (!id) {
@@ -624,12 +625,7 @@ export function useToolRealtime({
     }, [room, paused])
     // Aguarde o render com a revisão oficial antes de retirar o traço do Canvas.
     useLayoutEffect(() => {
-        if (!room) return
-        for (const [operation, revision] of room.confirmedDrawings) {
-            if (revision > drawingRevision) continue
-            room.confirmedDrawings.delete(operation)
-            room.finishVisual?.(operation)
-        }
+        room?.drawingsRendered(drawingRevision)
     }, [room, drawingRevision])
     if (room) {
         const show = (visual: Visual) => {

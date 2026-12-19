@@ -38,15 +38,28 @@ it("mantém a prévia até a revisão renderizada e descarta só a operação re
     act(() => {
         for (const operation of ["a", "b"]) {
             send({type:"frame", session: operation, visual:{kind:"preview", shape:{kind:"line"}}})
-            send({type:"finishing", operation, session: operation})
+            send({type:"finishing", operation, session: operation, visual:{kind:"preview", shape:{kind:"line"}}})
         }
         vi.advanceTimersByTime(3000)
     })
     expect(h.result.current.frames).toHaveLength(2)
     act(() => send({type:"discard", operation:"b"}))
     expect(h.result.current.frames.map(f=>f.id)).toEqual(["operation:a"])
-    room.confirmedDrawings.set("a", 2)
+    room.confirmDrawing("a", 2)
     h.rerender(2)
+    expect(h.result.current.frames).toEqual([])
+    const final = {kind:"preview", shape:{kind:"line", points:[at, {x:40,y:80}]}}
+    act(() => {
+        send({type:"frame", session:"s", visual:{kind:"preview", shape:{kind:"line"}}})
+        vi.advanceTimersByTime(1800)
+    })
+    expect(h.result.current.frames).toEqual([])
+    act(() => send({type:"finishing", operation:"c", session:"s", visual:final}))
+    expect(h.result.current.frames[0].visual).toEqual(final)
+    h.rerender(3) // HTTP antes de Yjs, sem nova mudança de revisão.
+    act(() => room.confirmDrawing("c", 3))
+    expect(h.result.current.frames).toEqual([])
+    act(() => send({type:"finishing", operation:"c", session:"s", visual:final}))
     expect(h.result.current.frames).toEqual([])
     act(() => room.disconnect())
     expect(control.cancel).toHaveBeenCalled()

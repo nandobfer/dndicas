@@ -12,7 +12,7 @@ export const messages = {
     TLS: "Falha de TLS no endereço público. Confira o certificado, o domínio e a cadeia de confiança.",
     PROXY: "O proxy público não confirmou o upgrade WebSocket. Confira /ws e os cabeçalhos Upgrade e Connection.",
     PUBLIC: "O navegador não conectou. Confira a rede local, o certificado, a origem e o proxy /ws.",
-    AUTH: "Autenticação pública recusada. Confira o ingresso, sua validade e a origem encaminhada pelo proxy.",
+    AUTH: "O serviço recusou a conexão sem indicar a causa. Confira o ingresso, sua validade e a origem encaminhada pelo proxy.",
     TIMEOUT: "Tempo esgotado aguardando a resposta de diagnóstico pelo WebSocket.",
 }
 export type DiagnosticCode = keyof typeof messages

@@ -67,9 +67,30 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 link.revoke(event.id)
                 return
             }
+            // A fila de gravações pode demorar mais que a validade da prévia.
+            // Valide e encerre o gesto na chegada, mantendo o commit serial.
+            let message: ReturnType<typeof packet.parse> | undefined
+            if (event.type === "message") {
+                const p = peers.get(event.id)
+                if (!p || !valid(p) || Buffer.byteLength(event.payload) > 65536) return
+                if (!gestures.allowed(p.member)) return drop(event.id)
+                try {
+                    message = packet.parse(JSON.parse(event.payload))
+                } catch {
+                    return drop(event.id)
+                }
+                if (
+                    message.type === "cancel" ||
+                    (message.type === "frame" && "kind" in message.value && ["measure", "preview"].includes(message.value.kind))
+                ) {
+                    void handle(event, message).catch(() => link.close())
+                    return
+                }
+            }
+            const discard = message?.type === "command" && message.finish ? prepareFinish(event.id, message) : undefined
             pending++
             chain = chain
-                .then(() => handle(event))
+                .then(() => handle(event, message, discard))
                 .catch(() => link.close())
                 .finally(() => {
                     pending--
@@ -105,9 +126,28 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (current.member !== p.member || current.owner !== p.owner) throw missing()
         p.checked = Date.now()
     }
-    async function handle({ type, id, payload }: { type: string; id: string; payload: string }) {
+    function prepareFinish(id: string, m: Extract<ReturnType<typeof packet.parse>, { type: "command" }>) {
         const p = peers.get(id)
-        if (!p) return
+        if (!p || m.kind !== "drawings" || !m.finish) return
+        const cmd = command.safeParse(m.cmd).data
+        if (cmd?.action !== "create" || cmd.shape.text) return
+        const { session, sequence } = m.finish
+        if (!gestures.accept(p.member, id, session, sequence, true)) return
+        const { shape } = cmd
+        const visual =
+            shape.kind === "measure" ? { kind: "measure", points: shape.points, options: shape.options } : { kind: "preview", shape }
+        const recipients = [...peers].filter(([, q]) => valid(q) && q.member !== p.member)
+        for (const [peer] of recipients)
+            link.send(peer, { type: "finishing", member: p.member, operation: m.operation, session, sequence, visual })
+        return () => {
+            for (const [peer, q] of recipients)
+                if (!closed && peers.get(peer) === q && valid(q))
+                    link.send(peer, { type: "discard", member: p.member, operation: m.operation, session })
+        }
+    }
+    async function handle({ type, id }: { type: string; id: string }, m?: ReturnType<typeof packet.parse>, discard?: () => void) {
+        const p = peers.get(id)
+        if (!p) return discard?.()
         if (type === "leave") return drop(id)
         if (type === "join") {
             try {
@@ -136,34 +176,17 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             }
             return
         }
-        if (type !== "message" || !valid(p) || Buffer.byteLength(payload) > 65536) return
-        if (!gestures.allowed(p.member)) return drop(id)
-        let parsed: unknown
-        try {
-            parsed = JSON.parse(payload)
-        } catch {
-            return drop(id)
-        }
-        const m = packet.safeParse(parsed).data
-        if (!m) return drop(id)
+        if (!m || !valid(p)) return discard?.()
         if (m.type === "command") {
             const { operation, kind } = m
-            const finishing = kind === "drawings" && m.finish && gestures.accept(p.member, id, m.finish.session, m.finish.sequence, true)
-            const notifyPreview = (type: "finishing" | "discard") => {
-                if (!finishing) return
-                for (const [peer, q] of peers)
-                    if (valid(q) && q.member !== p.member)
-                        link.send(peer, { type, member: p.member, operation, session: m.finish?.session })
-            }
-            notifyPreview("finishing")
             try {
                 await verify(p)
-                if (closed || !valid(p) || peers.get(id) !== p) return notifyPreview("discard")
+                if (closed || !valid(p) || peers.get(id) !== p) return discard?.()
                 const cmd = kind === "tokens" ? move.parse(m.cmd) : command.parse(m.cmd)
                 const result = await execute(s, p.actor, kind, operation, cmd)
                 if (closed) return
                 if (result.repeated) {
-                    notifyPreview("discard")
+                    discard?.()
                     link.send(id, { type: "ack", operation, result: { revision: result.revision, synced: true } })
                     return
                 }
@@ -200,7 +223,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 link.send(id, { type: "ack", operation, result: { revision: result.revision, item: result.item, synced: true } })
             } catch (error) {
-                notifyPreview("discard")
+                discard?.()
                 // Em falhas de infraestrutura o commit pode já ter ocorrido.
                 // A reconexão consulta o UUID antes de tentar novamente.
                 if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "refused", operation })

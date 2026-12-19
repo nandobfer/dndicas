@@ -1,4 +1,6 @@
 import { add, rotate, type Point } from "../maps/geometry"
+import type { Grid } from "../maps/schema"
+import { evaluateMeasurement, measurementPolygons } from "../tools/measurements"
 import { defaults, shape as shapeSchema, type Drawing, type Shape } from "./schema"
 
 export type DrawKind = "pen" | "line" | "arrow" | "rect" | "square" | "circle" | "ellipse" | "polygon"
@@ -189,7 +191,19 @@ function pointInPolygon(p: Point, poly: Point[]) {
     }
     return inside
 }
-export function hitTestShape(shape: Shape, point: Point, tolerance = 6): boolean {
+function hitMeasurement(shape: Shape, point: Point, grid: Grid, tolerance: number) {
+    if (!shape.options) return false
+    const geometry = evaluateMeasurement(grid, shapeWorldPoints(shape), shape.options)
+    if (geometry.center && geometry.radius !== undefined)
+        return Math.hypot(point.x - geometry.center.x, point.y - geometry.center.y) <= geometry.radius + tolerance
+    for (const polygon of measurementPolygons(grid, geometry)) {
+        if (pointInPolygon(point, polygon)) return true
+        if (polygon.some((p, i) => segmentDistance(point, p, polygon[(i + 1) % polygon.length]) <= tolerance)) return true
+    }
+    return geometry.paths.some(({ points }) => points.some((p, i) => i > 0 && segmentDistance(point, points[i - 1], p) <= tolerance))
+}
+export function hitTestShape(shape: Shape, point: Point, tolerance = 6, grid?: Grid): boolean {
+    if (shape.kind === "measure" && grid) return hitMeasurement(shape, point, grid, tolerance + shape.stroke / 2)
     const c = shapeCenter(shape.points),
         p = shape.rotation && shape.kind !== "circle" ? rotateAround(point, c, -shape.rotation) : point,
         pts = shape.points,
@@ -247,7 +261,7 @@ export function hitTestShape(shape: Shape, point: Point, tolerance = 6): boolean
     }
     return false
 }
-export function hitTestDrawing(drawings: Drawing[], point: Point, tolerance = 6) {
-    for (let i = drawings.length - 1; i >= 0; i--) if (hitTestShape(drawings[i].shape, point, tolerance)) return drawings[i]
+export function hitTestDrawing(drawings: Drawing[], point: Point, tolerance = 6, grid?: Grid) {
+    for (let i = drawings.length - 1; i >= 0; i--) if (hitTestShape(drawings[i].shape, point, tolerance, grid)) return drawings[i]
     return undefined
 }

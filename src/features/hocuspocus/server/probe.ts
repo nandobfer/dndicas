@@ -53,7 +53,10 @@ export function probePublic(url: string, origin: string): Promise<DiagnosticCode
         })
         req.on("response", (response) => {
             response.destroy()
-            resolve("PROXY")
+            const status = response.statusCode
+            if (status === 403 && response.headers["x-websocket-error"] === "origin-rejected") return resolve("ORIGIN")
+            // Uma recusa genérica pode vir do proxy, do serviço ou de outra política de acesso.
+            resolve(status === 200 || status === 426 ? "PROXY" : "PUBLIC")
         })
         req.on("error", (e: NodeJS.ErrnoException) => resolve(probeFailure(e.code)))
         req.end()

@@ -4,6 +4,8 @@
 
 O diagnóstico administrativo devolve códigos fechados de `diagnostics.ts`. Depois de falha pública opaca, `server/probe.ts` verifica TLS e upgrade em `/ws` sem ingresso nem cookies, apenas em domínio público IPv4 na porta padrão. Uma resposta inconclusiva mantém a orientação geral. A mesa continua com erro genérico.
 
+O card só atribui recusa de origem no WebSocket ao motivo explícito `origin-rejected` ou ao HTTP 403 com `X-WebSocket-Error: origin-rejected`. Um 403 isolado é inconclusivo. HTTP 200 ou 426 sem upgrade indica que a negociação não se completou.
+
 `src/features/hocuspocus/server` implementa o protocolo 1 do serviço compartilhado. A configuração é resolvida em runtime. Só o controlador recebe `serverKey`. Produção usa o registro lógico; prévia e desenvolvimento usam sufixo derivado de ambiente, projeto e origem. A troca de configuração invalida controladores por `lifecycle.ts`.
 
 `src/features/campaigns/server/realtime/room.ts` compartilha uma abertura por publicação no processo Node. A rota de ingresso verifica origem, JWT, acesso real e efetivo, vínculo e publicação. Aguarde `ready`, sincronização e confirmação dos updates antes de `grant`. O serviço associa o `id` opaco ao participante e filtra Awareness. Nunca aceite autoria, papel ou destinatários do payload.

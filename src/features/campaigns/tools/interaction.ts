@@ -163,7 +163,7 @@ export function createToolInteraction(read: () => ToolActions) {
                 const zoom = a.zoom(),
                     selected = a.drawings.find((d) => d.id === a.selectedId),
                     anchor = selected && a.canEdit(selected) ? resizeAnchor(selected.shape, p, 7 / zoom) : undefined,
-                    hit = anchor ? selected : hitTestDrawing(a.drawings, p, 8 / Math.max(0.001, zoom))
+                    hit = anchor ? selected : hitTestDrawing(a.drawings, p, 8 / Math.max(0.001, zoom), a.grid)
                 a.selectDrawing(hit?.id ?? null)
                 state = {
                     kind: "edit",

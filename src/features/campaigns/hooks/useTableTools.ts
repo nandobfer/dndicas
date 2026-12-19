@@ -189,7 +189,7 @@ export function useTableToolCanvas({
                                 at: 0,
                                 visual: { kind: "measure", points: shapeWorldPoints(shape), options: shape.options },
                             },
-                            { ...metaOf(item.author), color: shape.color },
+                            { ...metaOf(item.author), color: shape.color, stroke: shape.stroke, opacity: shape.opacity },
                         )
                     } else drawDrawings(ctx, [item], override)
                 }

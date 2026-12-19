@@ -75,9 +75,17 @@ it("distingue origem, namespace e credencial sem expor a chave", async () => {
 it("distingue certificado, proxy sem upgrade e falha opaca", async () => {
     expect(probeFailure("CERT_HAS_EXPIRED")).toBe("TLS")
     expect(probeFailure("ECONNRESET")).toBe("PUBLIC")
-    const req = Object.assign(new EventEmitter(), { end: () => req.emit("response", { destroy: vi.fn() }) })
-    vi.mocked(request).mockReturnValueOnce(req as unknown as ReturnType<typeof request>)
-    expect(await probePublic("wss://mesa.example.org/ws", environment().origin)).toBe("PROXY")
+    for (const [statusCode, signal, expected] of [
+        [200, "", "PROXY"],
+        [403, "", "PUBLIC"],
+        [403, "origin-rejected", "ORIGIN"],
+    ] as const) {
+        const req = Object.assign(new EventEmitter(), {
+            end: () => req.emit("response", { statusCode, headers: { "x-websocket-error": signal }, destroy: vi.fn() }),
+        })
+        vi.mocked(request).mockReturnValueOnce(req as unknown as ReturnType<typeof request>)
+        expect(await probePublic("wss://mesa.example.org/ws", environment().origin)).toBe(expected)
+    }
     expect(JSON.stringify(vi.mocked(request).mock.calls)).not.toContain("a".repeat(64))
 })
 it("entrega apenas o ingresso e encerra o controlador na rotação", async () => {

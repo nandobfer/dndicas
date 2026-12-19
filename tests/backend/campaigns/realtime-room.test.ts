@@ -106,12 +106,55 @@ it("associa a medição à operação e projeta os pontos e opções no document
     message("2", { type: "frame", session, sequence: 1, value: { kind: "measure", options: initialOptions, points } })
     message("2", { type: "command", operation, kind: "drawings", finish: { session, sequence: 2 }, cmd: { action: "create", shape } })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "ack", operation })))
-    expect(send).toHaveBeenCalledWith("1", { type: "finishing", member: "p", operation, session })
+    expect(send).toHaveBeenCalledWith("1", {
+        type: "finishing",
+        member: "p",
+        operation,
+        session,
+        sequence: 2,
+        visual: { kind: "measure", points, options: initialOptions },
+    })
     const observer = new Doc()
     applyUpdate(observer, encodeStateAsUpdate(doc))
     expect(observer.getMap("metadata").get("operation")).toBe(operation)
     expect(observer.getMap("drawings").get("d")).toMatchObject({ shape, author: "p" })
     observer.destroy()
+})
+it("entrega a geometria final enquanto um comando anterior ainda bloqueia a fila", async () => {
+    await joined()
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.at(-1)![1].session
+    const operation = crypto.randomUUID(),
+        shape = newShape("line", [
+            { x: 0, y: 0 },
+            { x: 50, y: 80 },
+        ])
+    message("2", { type: "frame", session, sequence: 1, value: { kind: "preview", shape } })
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    vi.mocked(currentSessionVersion).mockImplementationOnce(async () => {
+        await blocked
+        return 1
+    })
+    message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await Promise.resolve()
+    message("2", { type: "command", operation, kind: "drawings", finish: { session, sequence: 2 }, cmd: { action: "create", shape } })
+    try {
+        vi.useFakeTimers()
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(send).toHaveBeenCalledWith(
+            "1",
+            expect.objectContaining({ type: "finishing", operation, visual: { kind: "preview", shape } }),
+        )
+        expect(doc.getMap("drawings").size).toBe(0)
+    } finally {
+        vi.useRealTimers()
+        release()
+    }
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "ack", operation })))
 })
 it("projeta apenas o retorno confirmado do serviço de desenhos e recusa identidade forjada", async () => {
     await joined()

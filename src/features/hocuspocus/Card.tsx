@@ -46,7 +46,7 @@ export function HocuspocusCard() {
                         token: g.token,
                         onSynced: () => provider.sendStateless("ping"),
                         onStateless: ({ payload }) => finish(payload === '"pong"' ? undefined : "PROTOCOL"),
-                        onAuthenticationFailed: () => finish("AUTH"),
+                        onAuthenticationFailed: ({ reason }) => finish(reason === "origin-rejected" ? "ORIGIN" : "AUTH"),
                         onClose: () => finish("PUBLIC"),
                     })
                 })
@@ -56,9 +56,9 @@ export function HocuspocusCard() {
             }
         } catch (error) {
             let code = failure(error)
-            if (error instanceof DiagnosticError && (code === "PUBLIC" || code === "TIMEOUT")) {
+            if (error instanceof DiagnosticError && (code === "PUBLIC" || code === "TIMEOUT" || code === "AUTH")) {
                 const result = await api.post("/integrations/hocuspocus/diagnostic", { probe: true }).then(() => undefined, failure)
-                if (result && result !== "PUBLIC") code = result
+                if (result === "ORIGIN" || (code !== "AUTH" && (result === "TLS" || result === "PROXY"))) code = result
             }
             set(messages[code])
         } finally {

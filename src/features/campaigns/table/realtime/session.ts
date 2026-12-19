@@ -52,8 +52,21 @@ export class TableSession {
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
     cancelCapture?: () => void
-    finishVisual?: (operation: string, member?: string, session?: string) => void
+    finishVisual?: (operation: string, entry?: IncomingVisual) => void
     readonly confirmedDrawings = new Map<string, number>()
+    private renderedRevision = 0
+    confirmDrawing(operation: string, revision: number) {
+        this.confirmedDrawings.set(operation, revision)
+        if (revision <= this.renderedRevision) this.finishVisual?.(operation)
+        // Guarde confirmações recentes para uma finalização entregue fora de ordem.
+        if (this.confirmedDrawings.size > 512) this.confirmedDrawings.delete(this.confirmedDrawings.keys().next().value!)
+    }
+    drawingsRendered(revision: number) {
+        const previous = this.renderedRevision
+        this.renderedRevision = revision
+        for (const [operation, confirmed] of this.confirmedDrawings)
+            if (confirmed > previous && confirmed <= revision) this.finishVisual?.(operation)
+    }
     pending = new Map<string, (result: DrawingResult | null | undefined) => void>()
     gesture?: Gesture
     order = 0
@@ -139,7 +152,19 @@ export class TableSession {
         this.provider?.awareness?.setLocalState({ cursor: point })
     }
     receive(m: Message) {
-        if (m.type === "finishing") this.finishVisual?.(m.operation, m.member, m.session)
+        if (m.type === "finishing") {
+            const confirmed = this.confirmedDrawings.get(m.operation)
+            this.finishVisual?.(m.operation, {
+                id: `operation:${m.operation}`,
+                memberId: m.member,
+                session: m.session,
+                sequence: m.sequence,
+                at: Date.now(),
+                expires: Infinity,
+                visual: m.visual,
+            })
+            if (confirmed !== undefined && confirmed <= this.renderedRevision) this.finishVisual?.(m.operation)
+        }
         if (m.type === "discard") this.finishVisual?.(m.operation)
         if (m.type === "boardPart") this.boardParts.push(...m.part)
         if (m.type === "board") {
@@ -307,7 +332,7 @@ export class TableSession {
                 doc.on("afterTransaction", () => {
                     if (done || meta.get("version") !== this.version) return
                     this.drawingOperation = meta.get("operation") as string | undefined
-                    if (this.drawingOperation) this.confirmedDrawings.set(this.drawingOperation, Number(meta.get("revision")))
+                    if (this.drawingOperation) this.confirmDrawing(this.drawingOperation, Number(meta.get("revision")))
                     this.client.setQueryData(this.drawingKey, {
                         version: this.version,
                         revision: meta.get("revision"),
