@@ -72,10 +72,33 @@ it.each(["expired", "rede", "cancelado", "substituído", "pausado"])("recuperaç
     if (reason === "cancelado" || reason === "substituído" || reason === "pausado") expect(reservations).toBe(1)
     else {
         expect(reservations).toBe(2)
+        expect(m.post.mock.calls.filter(([, body]) => body.session === "reserve")[1][1].previous).toBe("s1")
         expect(m.post.mock.calls.find(([, body]) => body.session === "s2")?.[1]).toEqual({ session: "s2", sequence: 1, visual: latest })
         expect(h.result.current.offline).toBe(false)
     }
     h.unmount()
+})
+it("não retoma a aba A após perda da resposta e início de gesto na aba B", async () => {
+    vi.useFakeTimers()
+    let session = "", reservations = 0
+    m.post.mockImplementation(async (_, body) => {
+        if (body.session === "reserve") {
+            if (body.previous && body.previous !== session) return { data: { data: { rejected: "superseded" } } }
+            session = `s${++reservations}`
+            return { data: { data: { session } } }
+        }
+        if (body.session === "s1") throw Error("resposta perdida")
+        return { data: { data: { synced: true } } }
+    })
+    const a = setup(), b = setup()
+    await act(async () => a.result.current.begin(visual))
+    await act(async () => b.result.current.begin(visual))
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(session).toBe("s2")
+    expect(m.post.mock.calls.filter(([, body]) => body.session === "reserve").map(([, body]) => body.previous)).toEqual([undefined, undefined, "s1"])
+    expect(m.post.mock.calls.filter(([, body]) => body.session === "s2").length).toBeGreaterThan(1)
+    a.unmount()
+    b.unmount()
 })
 it("renova o apontador parado e encerra ao desconectar", async () => {
     vi.useFakeTimers()

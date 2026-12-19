@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { api } from "@/lib/api"
+import { randomId } from "@/lib/random-id"
 import { acquireChannel, releaseChannel, getPusherClient, isPusherClientAvailable } from "@/lib/pusher/client"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { CAMPAIGN_EVENTS as events } from "../constants"
@@ -32,6 +33,8 @@ type ServerGesture = {
     desired: Desired
     latest: Visual
     session?: string
+    requestId?: string
+    previous?: string
     seq: number
     lastAt: number
     pumping: boolean
@@ -134,6 +137,8 @@ export function useToolRealtime({
                 g.done = true
                 return
             }
+            // Se a resposta da própria reserva se perdeu, compare pelo identificador do pedido.
+            g.previous = g.session ?? g.requestId
             g.session = undefined
             g.desired = g.latest
             g.lastAt = performance.now()
@@ -147,12 +152,13 @@ export function useToolRealtime({
                     const cfg = config.current
                     if (!g.session) {
                         if (wanted === CANCEL) break
+                        g.requestId = randomId()
                         // Uma reserva antiga não pode substituir uma sessão iniciada depois dela.
                         const request = reservation.current.then(() =>
                             g.generation === generation.current && !g.done && readDesired(g) !== CANCEL
-                                ? api.post<{ data: { session?: string } }>(
+                                ? api.post<{ data: { session?: string; rejected?: string } }>(
                                       `${cfg.base}/gestures`,
-                                      { session: "reserve" },
+                                      { session: "reserve", requestId: g.requestId, previous: g.previous },
                                       { headers: cfg.headers },
                                   )
                                 : undefined,
@@ -164,6 +170,10 @@ export function useToolRealtime({
                         const response = await request
                         if (!response) break
                         if (g.done || g.disposed || g.generation !== generation.current) break
+                        if (response.data.data.rejected === "superseded") {
+                            g.done = true
+                            break
+                        }
                         if (!response.data.data.session) {
                             if (mounted.current) setOffline(true)
                             break

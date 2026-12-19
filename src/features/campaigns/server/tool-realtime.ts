@@ -20,6 +20,7 @@ type Sender = { realUserId: string; viewAsHeader: string }
 type Entry = { signal: Signal; visual: Visual; at: number; expires: number; sender?: Sender }
 type Session = {
     id: string
+    requestId?: string
     ctx: Context
     sequence: number
     lastAt: number
@@ -88,28 +89,37 @@ function removeFocus(f: Focus) {
     if (focuses.get(f.commandId) === f) focuses.delete(f.commandId)
 }
 function expireSession(key: string, s: Session) {
-    removeSession(key, s)
+    if (sessions.get(key) !== s) return
+    clearTimeout(s.timer)
+    // Retém só a identidade da última reserva por mais 30 s para comparar tentativas atrasadas.
+    s.timer = setTimeout(() => removeSession(key, s), 30_000).unref()
     if (s.entry)
         void notify(s.ctx.campaignId, {
             ...s.ctx,
             sequence: nextSequence(),
             cancel: true,
         })
+    s.entry = undefined
 }
 function expired(f: Focus, now = Date.now()) {
     return f.expires <= now
 }
 
 /** Reserva uma sessão temporária por participante. Uma nova sessão substitui a anterior. */
-export function reserve(c: Context) {
+export function reserve(c: Context, previous?: string, requestId?: string) {
     const key = slot(c),
         old = sessions.get(key)
-    if (old) expireSession(key, old)
+    if (previous && (!old || (old.id !== previous && old.requestId !== previous))) return { rejected: "superseded" as const }
+    if (old) {
+        if (old.entry) expireSession(key, old)
+        removeSession(key, old)
+    }
     if (sessions.size >= MAX_SESSIONS) return { rejected: "limited" as const }
     const now = Date.now(),
         id = crypto.randomUUID()
     const s: Session = {
         id,
+        requestId,
         ctx: c,
         sequence: 0,
         lastAt: 0,
@@ -158,7 +168,7 @@ export function current(c: Context, now = Date.now()) {
         s = sessions.get(key)
     if (!s) return
     if (s.expires <= now || (s.entry && s.entry.expires <= now)) {
-        expireSession(key, s)
+        if (s.entry) expireSession(key, s)
         return
     }
     const e = s.entry

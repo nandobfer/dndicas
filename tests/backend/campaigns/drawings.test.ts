@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
     user: "p",
     allowed: true,
     revoked: new Set<string>(),
+    revokeDuringRead: "",
     beforeAuth: vi.fn(),
     publish: vi.fn(),
     audit: vi.fn(),
@@ -38,9 +39,18 @@ vi.mock("@/features/perfix/server/access", () => ({
         if (!m.allowed || m.revoked.has(m.user)) throw new DomainError(403, "Negado")
         return { userId: m.user, realUserId: m.user, viewAsHeader: "none" }
     },
-    resolveAccess: async (userId: string) => ({ userId, realUserId: userId }),
-    requirePermissions: ({ userId }: { userId: string }, key: string) => {
-        if (key !== "campaigns.play" || m.revoked.has(userId)) throw new DomainError(403, "Negado")
+    resolveAccess: async (userId: string, _marker: string, session?: mongoose.ClientSession) => {
+        const permissions = mongoose.connection.collection("test_tool_permissions")
+        const revoked = await permissions.findOne({ campaignId: id, userId }, { session })
+        if (session && m.revokeDuringRead && userId === "q") {
+            // Escrita concorrente após a primeira leitura que fixa o snapshot do destinatário.
+            await permissions.insertOne({ campaignId: id, userId: m.revokeDuringRead })
+            m.revokeDuringRead = ""
+        }
+        return { userId, realUserId: userId, revoked: !!revoked }
+    },
+    requirePermissions: ({ userId, revoked }: { userId: string; revoked: boolean }, key: string) => {
+        if (key !== "campaigns.play" || revoked || m.revoked.has(userId)) throw new DomainError(403, "Negado")
     },
 }))
 const oid = () => String(new mongoose.Types.ObjectId()),
@@ -51,6 +61,7 @@ let db: MongoMemoryReplSet, id: string, sceneId: string, player: string
 beforeAll(async () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     await mongoose.connect(db.getUri())
+    await mongoose.connection.createCollection("test_tool_permissions")
     await Promise.all([DrawingOps, Drawings, CampaignModel, MemberModel, Scenes].map((model) => model.createIndexes()))
 }, 180000)
 afterAll(async () => {
@@ -62,6 +73,7 @@ beforeEach(async () => {
     m.user = "p"
     m.allowed = true
     m.revoked.clear()
+    m.revokeDuringRead = ""
     m.beforeAuth.mockReset()
     id = oid()
     sceneId = oid()
@@ -208,7 +220,7 @@ it("só o mestre centraliza e a revogação bloqueia a entrega", async () => {
     expect((await call(undefined, ["gestures", player])).status).toBe(404)
     expect((await call(undefined, ["focus", commandId])).status).toBe(404)
 })
-it.each(["focus", "gestures"])("revalida campaigns.play do emissor de %s ainda presente", async (kind) => {
+it.each(["focus", "gestures"])("revalida campaigns.play antes e durante a entrega de %s", async (kind) => {
     const sender = kind === "focus" ? "gm" : "p"
     m.user = sender
     let target = player
@@ -222,8 +234,22 @@ it.each(["focus", "gestures"])("revalida campaigns.play do emissor de %s ainda p
     expect(await fetchFrame()).toBeTruthy()
     m.revoked.add(sender)
     expect(await fetchFrame()).toBeNull()
+    m.revoked.clear()
+    m.revokeDuringRead = sender
+    expect(await fetchFrame()).toBeNull()
+    expect(m.revokeDuringRead).toBe("")
     expect(await MemberModel.exists({ campaignId: id, userId: sender, status: "joined" })).toBeTruthy()
     expect(JSON.stringify(m.publish.mock.calls)).not.toContain("realUserId")
+})
+it("a recuperação da aba A não substitui a reserva mais recente da aba B", async () => {
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const a = await post({ session: "reserve" })
+    await post({ session: a.session, sequence: 1, visual: { kind: "pointer", at } })
+    const b = await post({ session: "reserve" })
+    expect(await post({ session: "reserve", previous: a.session })).toEqual({ rejected: "superseded" })
+    const refreshed = await post({ session: "reserve", previous: b.session })
+    expect(refreshed.session).toBeTruthy()
+    expect(refreshed.session).not.toBe(b.session)
 })
 it("mantém gravação em falha de entrega e recupera o canal", async () => {
     m.publish.mockRejectedValueOnce(Error("marcador-privado"))

@@ -69,28 +69,30 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
                 })
                     .session(session)
                     .lean()
-                if (!sender || (focus && (sender.userId !== campaign.ownerId || sender.role !== "owner"))) return false
-                try {
-                    const source = await resolveAccess(origin.realUserId, origin.viewAsHeader, session)
-                    if (source.userId !== sender.userId || source.realUserId !== origin.realUserId) return false
-                    requirePermissions(source, "campaigns.play")
-                } catch (error) {
-                    if (error instanceof DomainError && [401, 403].includes(error.status)) return false
-                    throw error
-                }
-                return MemberModel.exists({
+                if (!sender || (focus && (sender.userId !== campaign.ownerId || sender.role !== "owner"))) return null
+                const recipient = await MemberModel.exists({
                     _id: member._id,
                     campaignId,
                     userId: actor.id,
                     status: "joined",
                 }).session(session)
+                return recipient ? sender.userId : null
             },
             { readConcern: { level: "snapshot" } },
         )
         if (!authorized || !(await CampaignModel.exists(publication).read("primary"))) return reply(null)
+        // Uma revogação no Perfix não altera a versão da campanha nem o snapshot acima.
+        try {
+            const sender = await resolveAccess(origin.realUserId, origin.viewAsHeader)
+            if (sender.userId !== authorized || sender.realUserId !== origin.realUserId) return reply(null)
+            requirePermissions(sender, "campaigns.play")
+        } catch (error) {
+            if (error instanceof DomainError && [401, 403].includes(error.status)) return reply(null)
+            throw error
+        }
         // Um movimento mais recente pode chegar durante a consulta de permissões.
         const latest = read(), source = latest && frameSender(latest)
-        if (!source || source.realUserId !== origin.realUserId || source.viewAsHeader !== origin.viewAsHeader) return reply(null)
+        if (!source || latest?.memberId !== frame.memberId || source.realUserId !== origin.realUserId || source.viewAsHeader !== origin.viewAsHeader) return reply(null)
         return reply(latest)
     }
     if (String(version) !== req.headers.get("If-Match") || String(accessVersion) !== req.headers.get("X-Access-Version")) throw reject()
@@ -106,7 +108,8 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
     }
     const input = body as z.infer<typeof gestureBody>
     if (!("sequence" in input)) {
-        const result = reserve(ctx)
+        const result = reserve(ctx, input.previous, input.requestId)
+        if (result.rejected === "superseded") return reply(result)
         if ("rejected" in result) throw new DomainError(429, "Muitos gestos simultâneos. Tente novamente.")
         return reply(result)
     }

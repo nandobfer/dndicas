@@ -17,3 +17,8 @@ Base `/api/campaigns/[id]/table`. Exige `campaigns.play`, identidade efetiva, v�
 - `POST tools/gestures` reserva sessão e recebe sequência e visual; omitir visual cancela. `POST tools/focus` recebe `at`. Envie `If-Match` e `X-Access-Version`. O aviso no canal privado identifica o recurso; `GET tools/gestures/:memberId` ou `GET tools/focus/:commandId` entrega a geometria autorizada. Validade de 1,5 s, atualizações até 20 Hz, renovação do gesto parado a cada 500 ms. Os gestos vivem na memória de um processo. Escala horizontal requer um armazenamento temporário compartilhado. Não reproduza comandos após reconexão.
 
 [Validação e evidências](../../docs/campaigns/validacao-dnd-89.md)
+### Recuperação e entrega dos gestos
+
+Na reserva inicial, o cliente envia `requestId`. Para recuperar um gesto ainda pressionado, envia também `previous` com a sessão anterior (ou o `requestId` se perdeu a resposta da reserva). O servidor compara esse valor com a última reserva do participante na publicação. Uma tentativa substituída recebe `superseded` e para. Ao expirar em 1,5 s, o gesto perde a geometria; a identificação da reserva fica disponível por mais 30 s para recuperação. Cancelar elimina a reserva.
+
+Na entrega de gestos e foco, a consulta final do Perfix do emissor ocorre fora do snapshot dos vínculos. Só se entrega o quadro vigente se ele ainda corresponder ao mesmo membro, identidade real e contexto de simulação.
