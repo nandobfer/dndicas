@@ -22,7 +22,11 @@ Após 24 horas, cada novo upload verifica até cinco arquivos antigos. A limpeza
 
 `POST /table/tokens/gestures` com `X-Gesture: start` valida o movimento e abre uma sessão sem publicar posições. O servidor devolve `drag` para uso em `X-Gesture` nos quadros e no cancelamento (`X-Cancel: 1`), com `X-Sequence` crescente. A sessão é exclusiva por membro e publicação, expira após 1,5 s de inatividade e só pode ser substituída por outra abertura. Quadros atrasados não reabrem a sessão. O limite de 20 Hz usa `gestureScope`.
 
-Os canais individuais recebem avisos sem IDs ou posições dos tokens. `GET /table/tokens/gestures/[memberId]` valida vínculo, visibilidade, publicação, revisão e `accessVersion`, e reconfirma `campaigns.play` e as identidades efetiva e real antes da entrega. A sessão e o quadro ficam em memória e exigem o mesmo processo para POST e GET. A confirmação final passa pela API mesmo sem prévias. TanStack Query revalida ao recuperar a conexão, no foco e a cada 15 s.
+Aberturas atrasadas ou repetidas recebem `drag: null` e preservam a sessão mais recente. Quadros com sessão vencida recebem `synced: false, rejected: "expired"`; o cliente reabre uma vez e reenvia a posição mais recente apenas se o arrasto continuar ativo. Um quadro de sessão substituída (`superseded`) não dispara recuperação.
+
+Os canais individuais recebem avisos sem IDs ou posições dos tokens. `GET /table/tokens/gestures/[memberId]` valida vínculo e visibilidade e reconfirma `campaigns.play`, identidades real e efetiva, publicação, revisão e `accessVersion` na mesma leitura transacional. Escritas confirmadas invalidam quadros anteriores antes da auditoria. A sessão e o quadro ficam em memória e exigem o mesmo processo para POST e GET. A confirmação final passa pela API mesmo sem prévias. TanStack Query revalida ao recuperar a conexão, no foco e a cada 15 s.
+
+Se o upload terminar com a janela minimizada, a biblioteca guarda o resultado e oferece **Posicionar** ao restaurar. Só essa ação ativa o posicionamento no mapa.
 
 A câmera acompanha a cena e a revisão da imagem. Republicar reinicia os gestos. A preparação usa a revisão do mapa exibido em `If-Match`; se a consulta divergir, o mestre deve revisar a cena antes de editar os tokens, mantendo o rascunho local. Minimizar a preparação oculta e desativa os painéis de tokens, mantendo os campos e o enquadramento em edição até restaurar a janela.
 

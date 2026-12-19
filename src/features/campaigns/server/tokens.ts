@@ -19,7 +19,7 @@ import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
 import { history, reverse } from "./token-history"
-import { notifyTokens, pendingPreview, preview, startDrag } from "./token-realtime"
+import { invalidatePreviews, notifyTokens, pendingPreview, preview, startDrag } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
 
 function route(draft: boolean) {
@@ -223,30 +223,38 @@ function route(draft: boolean) {
         }
         if (result.type === "delivery") {
             const { frame, items } = result
-            const current =
-                frame &&
-                items.length &&
-                (await CampaignModel.exists({
-                    _id: campaignId,
-                    status: "active",
-                    revision: frame.revision,
-                    accessVersion: frame.accessVersion,
-                    "table.version": frame.data.version,
-                }))
-            const effective = await requirePermissionActor("campaigns.play")
-            if (effective.id !== actor || effective.realUserId !== realUserId) throw missing()
-            return ok(
-                current && frame && pendingPreview(campaignId, frame.data.version, path[1]) === frame ? { ...frame.data, items } : null,
-                { headers: privateHeaders },
+            if (!frame || !items.length) return ok(null, { headers: privateHeaders })
+            const { requireAccess, resolveAccess, requirePermissions } = await import("@/features/perfix/server/access")
+            const effective = await requireAccess("campaigns.play")
+            if (effective.userId !== actor || effective.realUserId !== realUserId) throw missing()
+            const current = await mongoose.connection.transaction(
+                async (session) => {
+                    const access = await resolveAccess(effective.realUserId, effective.viewAsHeader, session)
+                    requirePermissions(access, "campaigns.play")
+                    if (access.userId !== actor || access.realUserId !== realUserId) throw missing()
+                    return CampaignModel.exists({
+                        _id: campaignId,
+                        status: "active",
+                        revision: frame.revision,
+                        accessVersion: frame.accessVersion,
+                        "table.version": frame.data.version,
+                    }).session(session)
+                },
+                { readConcern: { level: "snapshot" } },
             )
+            return ok(current && pendingPreview(campaignId, frame.data.version, path[1]) === frame ? { ...frame.data, items } : null, {
+                headers: privateHeaders,
+            })
         }
         if (result.type === "gesture") {
             const drag = req.headers.get("X-Gesture")
             if (drag === "start" && result.data.items.length) return ok({ drag: startDrag(result.data) }, { headers: privateHeaders })
             if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
-            await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
+            const rejected = await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
+            if (rejected) return ok({ synced: false, rejected }, { headers: privateHeaders })
         }
         if (result.type === "write") {
+            invalidatePreviews(campaignId, result.sequence)
             await recordAudit({
                 userId: actor,
                 entidade: "TokenCena",

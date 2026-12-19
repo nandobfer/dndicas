@@ -35,22 +35,31 @@ export type Preview = {
 type Pending = { data: Preview; revision: number; accessVersion: number; timer: ReturnType<typeof setTimeout> }
 const pending = new Map<string, Pending>()
 // Só a abertura cria uma sessão. Um quadro atrasado nunca reabre um arrasto encerrado.
-const drags = new Map<string, { id: string; expires: number; timer: ReturnType<typeof setTimeout> }>()
+const drags = new Map<string, { id: string; sequence: number; expires: number; timer: ReturnType<typeof setTimeout> }>()
 function dragSlot(data: Preview) {
     return `${data.campaignId}:${data.version}:${data.memberId}`
 }
-function renew(slot: string, id: string) {
+function renew(slot: string, id: string, sequence: number) {
     clearTimeout(drags.get(slot)?.timer)
     const timer = setTimeout(() => drags.delete(slot), GESTURE_TTL).unref()
-    drags.set(slot, { id, expires: Date.now() + GESTURE_TTL, timer })
+    drags.set(slot, { id, sequence, expires: Date.now() + GESTURE_TTL, timer })
 }
 export function startDrag(data: Preview) {
     const id = crypto.randomUUID()
     const slot = dragSlot(data)
+    const active = drags.get(slot)
+    if (active && active.expires > Date.now() && active.sequence >= data.sequence) return null
     clearTimeout(pending.get(slot)?.timer)
     pending.delete(slot)
-    renew(slot, id)
+    renew(slot, id, data.sequence)
     return id
+}
+export function invalidatePreviews(campaignId: string, revision: number) {
+    for (const [slot, frame] of pending) {
+        if (frame.data.campaignId !== campaignId || frame.revision >= revision) continue
+        clearTimeout(frame.timer)
+        pending.delete(slot)
+    }
 }
 export function pendingPreview(campaignId: string, version: number, memberId: string) {
     const frame = pending.get(`${campaignId}:${version}:${memberId}`)
@@ -69,7 +78,8 @@ export async function preview(
         key = campaignId + ":" + version
     const slot = dragSlot(data),
         drag = drags.get(slot)
-    if (!drag || drag.id !== dragId || drag.expires <= now) return
+    if (!drag || drag.expires <= now) return "expired"
+    if (drag.id !== dragId || data.sequence < drag.sequence) return "superseded"
     for (const [k, v] of scopes)
         if (now - v.at >= GESTURE_TTL) {
             v.scope.destroy()
@@ -83,7 +93,7 @@ export async function preview(
         clearTimeout(drag.timer)
         drags.delete(slot)
     } else if (!scope.accept(data, now)) return
-    else renew(slot, dragId)
+    else renew(slot, dragId, data.sequence)
     clearTimeout(pending.get(slot)?.timer)
     if (cancel) pending.delete(slot)
     else {

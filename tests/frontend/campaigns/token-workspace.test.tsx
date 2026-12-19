@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { useLayoutEffect, type RefObject } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { it, expect, vi } from "vitest"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
@@ -27,7 +27,9 @@ const scene = {
 }
 const table = { version: 2, activeScene: scene }
 const get = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/api", () => ({ api: { get }, unwrapApi: (x: unknown) => x }))
+const post = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/api", () => ({ api: { get, post }, unwrapApi: (x: unknown) => x }))
+vi.mock("@/features/campaigns/hooks/usePreparation", () => ({ usePreparation: () => ({ rows: [], query: {} }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({ denied: () => false, useCampaignResource: () => ({ data: table }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
@@ -38,7 +40,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
             cameras.push(camera)
-            onControl({ toScreen: () => ({ x: 10, y: 10 }) })
+            onControl({ toScreen: () => ({ x: 10, y: 10 }), focus: vi.fn() })
         }, [camera, onControl])
         return <canvas aria-label={map.image} />
     },
@@ -87,6 +89,45 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     fireEvent.click(screen.getByText(/Restaurar · Preparando/))
     expect(screen.getByDisplayValue("Lobo cinza").closest("[hidden]")).toBeNull()
     expect(screen.getByRole("slider")).toHaveProperty("value", "2")
+})
+it("guarda o GIF enviado com a preparação minimizada até o mestre pedir para posicionar", async () => {
+    get.mockResolvedValue(board(2))
+    let finish!: (value: unknown) => void
+    post.mockImplementationOnce(
+        () =>
+            new Promise((resolve) => {
+                finish = resolve
+            }),
+    )
+    render(
+        <QueryClientProvider client={new QueryClient()}>
+            <SceneEditorWindow
+                campaign={campaign}
+                initial={scene}
+                close={vi.fn()}
+                save={vi.fn()}
+                locked={false}
+                busy={false}
+                maps={vi.fn()}
+                reload={async () => scene}
+                visible
+            />
+        </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getByLabelText("Adicionar token")).toHaveProperty("disabled", false))
+    fireEvent.click(screen.getByLabelText("Adicionar token"))
+    fireEvent.click(screen.getByText("Imagem"))
+    const input = screen.getByLabelText(/PNG, JPEG/)
+    Object.defineProperty(input, "files", { value: [new File(["gif"], "lobo.gif", { type: "image/gif" })] })
+    fireEvent.change(input)
+    expect(screen.getByText("Enviando…")).toBeTruthy()
+    fireEvent.click(screen.getByText("Preparando: Torre").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
+    await act(async () => finish({ data: { id: "gif" } }))
+    expect(screen.getByText("Posicionar lobo.gif").closest("[hidden]")).toBeTruthy()
+    fireEvent.click(screen.getByText(/Restaurar · Preparando/))
+    expect(screen.queryByText(/lobo.gif · Cancelar/)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Posicionar lobo.gif" }))
+    expect(screen.getByText(/lobo.gif · Cancelar/)).toBeTruthy()
 })
 it("reinicia a sessão de gestos conservando a câmera apenas na mesma imagem", () => {
     get.mockResolvedValue(board(2))

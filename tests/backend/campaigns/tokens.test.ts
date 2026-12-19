@@ -20,6 +20,14 @@ vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.get, deleteFile: m.remove }))
 const permission = vi.hoisted(() => vi.fn())
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: permission }))
+const snapshotAccess = vi.hoisted(() => vi.fn())
+vi.mock("@/features/perfix/server/access", () => ({
+    requireAccess: async (key: string) => ({ userId: (await permission(key)).id }),
+    resolveAccess: snapshotAccess,
+    requirePermissions: (access: { allowed: boolean }, key: string) => {
+        if (!access.allowed || key !== "campaigns.play") throw new DomainError(403, "Acesso negado")
+    },
+}))
 vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["gm", "p"], notifyScenes: vi.fn() }))
 let db: MongoMemoryReplSet, id: string, sceneId: string, npcId: string
 const point = { x: 35, y: 35 },
@@ -39,6 +47,7 @@ beforeEach(async () => {
     vi.clearAllMocks()
     m.actor = "gm"
     permission.mockReset().mockImplementation(async () => ({ id: m.actor }))
+    snapshotAccess.mockReset().mockImplementation(async () => ({ userId: m.actor, allowed: true }))
     id = oid()
     sceneId = oid()
     npcId = oid()
@@ -266,6 +275,49 @@ it.each(["perfil", "identidade"])("revalida %s no fim da leitura de um quadro", 
     expect(permission.mock.calls).toEqual([["campaigns.play"], ["campaigns.play"]])
     expect(response.status).toBe(reason === "perfil" ? 403 : 404)
     expect(await response.text()).not.toContain(targets[0].id)
+})
+it.each(["ocultação", "revogação"])("bloqueia %s concorrente durante a revalidação da entrega", async (reason) => {
+    await call(add())
+    const targets = references((await read()).items)
+    const cmd = { action: "move", targets, position, free: true }
+    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    m.actor = "p"
+    let hiddenStatus: number | undefined
+    if (reason === "ocultação")
+        permission.mockResolvedValueOnce({ id: "p" }).mockImplementationOnce(async () => {
+            m.actor = "gm"
+            hiddenStatus = (await call({ action: "edit", targets, patch: { hidden: true } })).status
+            m.actor = "p"
+            return { id: "p" }
+        })
+    else snapshotAccess.mockResolvedValueOnce({ userId: "p", allowed: false })
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    if (reason === "ocultação") expect(hiddenStatus).toBe(200)
+    expect(response.status).toBe(reason === "ocultação" ? 200 : 403)
+    const body = await response.json()
+    expect(body.data ?? null).toBeNull()
+    expect(JSON.stringify(body)).not.toContain(targets[0].id)
+})
+it("preserva a abertura mais recente e seus quadros quando a anterior chega depois", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    const path = ["gestures"]
+    const drag = (await (await call(cmd, { path, drag: "start", sequence: 3 })).json()).data.drag
+    await call(cmd, { path, drag, sequence: 3 })
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    const observe = async () => (await (await call(undefined, { path: ["gestures", signal.memberId] })).json()).data
+    expect((await (await call(cmd, { path, drag: "start", sequence: 1 })).json()).data.drag).toBeNull()
+    expect((await observe()).sequence).toBe(3)
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 70)
+    try {
+        await call(cmd, { path, drag, sequence: 4 })
+        expect((await observe()).sequence).toBe(4)
+        clock.mockReturnValue(Date.now() + GESTURE_TTL + 1)
+        expect((await (await call(cmd, { path, drag, sequence: 5 })).json()).data).toEqual({ synced: false, rejected: "expired" })
+    } finally {
+        clock.mockRestore()
+    }
 })
 it("não reabre o arrasto cancelado após o TTL para quem acabou de entrar", async () => {
     await call(add())

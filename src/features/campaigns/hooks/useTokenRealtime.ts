@@ -11,7 +11,8 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
     const [frames, set] = useState<Preview[]>([]),
         [offline, fail] = useState(false),
         last = useRef(0),
-        drag = useRef<Promise<string> | null>(null)
+        latest = useRef<Command | null>(null),
+        drag = useRef<Promise<string | null> | null>(null)
     const user = c.me.userId,
         id = c.id,
         member = c.me.id
@@ -87,6 +88,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         channel.bind(events.cancelled, cancel)
         return () => {
             drag.current = null
+            latest.current = null
             requests.abort()
             timers.forEach(clearTimeout)
             scope.destroy()
@@ -96,15 +98,21 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
             releaseChannel(name)
         }
     }, [user, id, member, sceneId, version, draft, refresh, available])
-    function send(cmd: Command, cancel = false) {
+    function send(cmd: Command, cancel = false, retry = false) {
         const now = Date.now()
-        if (draft || !isPusherClientAvailable() || cmd.action !== "move" || (!cancel && now - last.current < 50)) return
+        if (cancel) latest.current = null
+        if (draft || !isPusherClientAvailable() || cmd.action !== "move") {
+            if (cancel) drag.current = null
+            return
+        }
+        if (!cancel) latest.current = cmd
+        if (!cancel && !retry && now - last.current < 50) return
         const url = `/campaigns/${id}/table/tokens/gestures`
         const sequence = Math.max(now, last.current + 1)
         const headers = { "If-Match": version, "X-Sequence": sequence }
         if (!cancel && (!drag.current || now - last.current >= GESTURE_TTL)) {
             drag.current = api
-                .post<{ data: { drag: string } }>(url, cmd, { headers: { ...headers, "X-Gesture": "start" } })
+                .post<{ data: { drag: string | null } }>(url, cmd, { headers: { ...headers, "X-Gesture": "start" } })
                 .then((response) => response.data.data.drag)
         }
         const session = drag.current
@@ -113,10 +121,19 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         if (cancel) drag.current = null
         void session
             .then(async (gesture) => {
-                if (!cancel && (session !== drag.current || last.current !== sequence)) return
-                await api.post(url, cmd, { headers: { ...headers, "X-Gesture": gesture, "X-Cancel": cancel ? "1" : "0" } })
+                if (!gesture || (!cancel && (session !== drag.current || last.current !== sequence))) return
+                const response = await api.post<{ data: { rejected?: string } }>(url, cmd, {
+                    headers: { ...headers, "X-Gesture": gesture, "X-Cancel": cancel ? "1" : "0" },
+                })
+                if (cancel || session !== drag.current || !latest.current) return
+                if (response.data.data.rejected === "expired") {
+                    drag.current = null
+                    if (!retry) send(latest.current, false, true)
+                    else fail(true)
+                    return
+                }
+                if (!response.data.data.rejected) fail(false)
             })
-            .then(() => fail(false))
             .catch(() => {
                 if (!cancel && drag.current === session) {
                     drag.current = null

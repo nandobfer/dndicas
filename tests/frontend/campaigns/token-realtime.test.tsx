@@ -28,11 +28,46 @@ it("cancela a sessão mesmo com a abertura em trânsito e usa outra no próximo 
         expect(post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])).toEqual(["start", "a"])
         expect(post.mock.calls[1][2].headers["X-Cancel"]).toBe("1")
         clock.mockReturnValue(5100)
-        post.mockResolvedValueOnce({ data: { data: { drag: "b" } } }).mockResolvedValueOnce({})
+        post.mockResolvedValueOnce({ data: { data: { drag: "b" } } }).mockResolvedValueOnce({ data: { data: { synced: true } } })
         await act(async () => result.current.send(cmd))
         expect(post.mock.calls[3][2].headers).toMatchObject({ "X-Gesture": "b", "X-Cancel": "0" })
     } finally {
         clock.mockRestore()
+    }
+})
+it.each([false, true])("retoma apenas o arrasto ativo após expiração no servidor (cancelado: %s)", async (cancelled) => {
+    post.mockReset()
+    const c = { id: "c", me: { id: "b", userId: "b" } } as Campaign
+    const refresh = vi.fn()
+    const { result } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
+    const cmd = { action: "move" as const, targets: [{ id: "t", revision: 1 }], position: { x: 1, y: 2 }, free: false }
+    const clock = vi.spyOn(Date, "now").mockReturnValue(5000)
+    let resume!: (value: unknown) => void
+    const suspended = new Promise((resolve) => {
+        resume = resolve
+    })
+    const ok = { data: { data: { synced: true } } }
+    try {
+        post.mockResolvedValueOnce({ data: { data: { drag: "a" } } })
+            .mockResolvedValueOnce(ok)
+            .mockReturnValue(suspended)
+        await act(async () => result.current.send(cmd))
+        for (const x of [5700, 6400, 7100]) {
+            clock.mockReturnValue(x)
+            await act(async () => result.current.send({ ...cmd, position: { x, y: 2 } }))
+        }
+        if (cancelled) await act(async () => result.current.send(cmd, true))
+        post.mockResolvedValueOnce({ data: { data: { drag: "b" } } }).mockResolvedValueOnce(ok)
+        await act(async () => resume({ data: { data: { synced: false, rejected: "expired" } } }))
+        const sessions = post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])
+        expect(sessions.filter((id) => id === "start")).toHaveLength(cancelled ? 1 : 2)
+        if (!cancelled) {
+            expect(sessions.at(-1)).toBe("b")
+            expect(post.mock.calls.at(-1)![1].position.x).toBe(7100)
+        }
+    } finally {
+        clock.mockRestore()
+        post.mockReset()
     }
 })
 it("ignora publicação e sequência antigas e encerra a prévia no cancelamento e no desmonte", async () => {
