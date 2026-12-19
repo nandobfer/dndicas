@@ -36,6 +36,7 @@ function setupEditor() {
         canvas = document.createElement("canvas")
     const c = { id: "c", me: { id: "m", userId: "u" }, accessVersion: 1 } as Campaign
     const room = new TableSession(c, "s", 1, client, vi.fn())
+    room.ready = true
     const command = vi.spyOn(room, "command").mockResolvedValue({ revision: 2, synced: true })
     const origin = { x: 0, y: 0 }
     const token = { ...newToken({ kind: "npc", npcId: "n", name: "A" }, "t", 1, origin, 1), canMove: true, canFrame: false, color: "#fff" }
@@ -72,6 +73,28 @@ it("projeta o cursor parado com a câmera atual ao colar", async () => {
             expect.any(String),
         ),
     )
+})
+it("recupera A sem duplicar depois de confirmar a colagem de B", async () => {
+    const { result, command, drawing } = setupEditor()
+    command.mockRejectedValueOnce(new UnconfirmedOperation())
+    const get = vi.spyOn(api, "get").mockResolvedValueOnce({ data: { data: { result: { kind: "group", revision: 2 } } } })
+    const paste = async (id: string) => {
+        await act(async () => {
+            result.current.editor.commit({ action: "paste", targets: [drawingRef({ ...drawing, id })], delta: { x: 10, y: 0 } })
+        })
+        await waitFor(() => expect(result.current.working).toBe(false))
+    }
+    try {
+        await paste("a")
+        await paste("b")
+        await paste("a")
+        expect(get).toHaveBeenCalledWith(`/campaigns/c/table/operations/${command.mock.calls[0][2]}`)
+        expect(command).toHaveBeenCalledTimes(2)
+        await paste("a")
+        expect(command.mock.calls[2][2]).not.toBe(command.mock.calls[0][2])
+    } finally {
+        get.mockRestore()
+    }
 })
 it("repete o mesmo UUID e deslocamento quando a confirmação fica indisponível", async () => {
     const { result, command, drawing } = setupEditor()

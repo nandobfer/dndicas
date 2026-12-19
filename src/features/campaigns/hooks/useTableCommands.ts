@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useRef } from "react"
+import { useMemo } from "react"
 import { toast } from "sonner"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
@@ -11,7 +11,10 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
     const client = useQueryClient(),
         room = useRoom(),
         base = `/campaigns/${c.id}/table`
-    const pendingPaste = useRef<{ scope: string; operation: string; cmd: Group } | undefined>(undefined)
+    const pendingPastes = useMemo(
+        () => new Map<string, { operation: string; cmd: Group }>(),
+        [c.id, c.me.id, version, c.accessVersion],
+    )
     const reconcile = () =>
         Promise.all(
             ["tokens", "drawings"].map((kind) => client.invalidateQueries({ queryKey: ["campaigns", c.me.userId, c.id, kind, "table"] })),
@@ -21,8 +24,8 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
         networkMode: "always",
         retry: false,
         mutationFn: async (cmd: Group) => {
-            const scope = JSON.stringify([c.id, c.me.id, version, c.accessVersion, cmd.targets])
-            const retry = cmd.action === "paste" && pendingPaste.current?.scope === scope ? pendingPaste.current : undefined
+            const origins = cmd.action === "paste" ? JSON.stringify(cmd.targets.map((t) => [t.type, t.id, t.revision]).sort()) : undefined
+            const retry = origins ? pendingPastes.get(origins) : undefined
             const operation = retry?.operation ?? crypto.randomUUID()
             // Uma nova tentativa pode ter outro deslocamento progressivo. Reenvie o corpo original.
             if (retry) cmd = retry.cmd
@@ -46,13 +49,15 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
                     (await lookup().catch(() => {
                         throw new UnconfirmedOperation()
                     }))
+                if (retry && !recovered && room && !room.ready) throw new UnconfirmedOperation()
                 const result =
                     recovered ?? (room ? await room.command("group", cmd, operation) : await postWithRecovery("group", send, lookup))
-                if (cmd.action === "paste") pendingPaste.current = undefined
+                if (origins && pendingPastes.get(origins)?.operation === operation) pendingPastes.delete(origins)
                 if (recovered || !room) await reconcile()
                 return result
             } catch (e) {
-                if (cmd.action === "paste" && e instanceof UnconfirmedOperation) pendingPaste.current = { scope, operation, cmd }
+                if (origins && e instanceof UnconfirmedOperation) pendingPastes.set(origins, { operation, cmd })
+                else if (origins && pendingPastes.get(origins)?.operation === operation) pendingPastes.delete(origins)
                 throw e
             }
         },

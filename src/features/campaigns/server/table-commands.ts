@@ -22,7 +22,7 @@ import { invalid, forbidden } from "./preparation"
 import { privateHeaders } from "./table"
 import { conflict } from "./token-scenes"
 import { reverse } from "./token-history"
-import { drawingFields, reverseDrawing, tableStack, retire } from "./table-history"
+import { drawingFields, tokenFields, reverseDrawing, tableStack, retire } from "./table-history"
 import { executeCommand, authorizeChanges } from "./token-commands"
 import { drawingChanges } from "./drawing-commands"
 import { tokenAccess } from "./token-access"
@@ -189,15 +189,18 @@ export async function commitTable(
                 dc = dc.filter((c) => !same(c.before, c.after))
                 if (!tc.length && !dc.length) throw invalid()
                 const fields = drawingFields(dc)
+                const tokenKeys = tokenFields(tc)
                 if (
                     entry &&
-                    fields.length &&
+                    (fields.length || tokenKeys.length) &&
                     (await TableOps.exists({
                         ...scope,
                         version,
                         sequence: { $gt: entry.sequence },
-                        drawingFields: { $in: fields },
-                        $or: [{ memberId: { $ne: memberId } }, { realUserId: { $ne: realUserId ?? null } }],
+                        $and: [
+                            { $or: [{ drawingFields: { $in: fields } }, { tokenFields: { $in: tokenKeys } }] },
+                            { $or: [{ memberId: { $ne: memberId } }, { realUserId: { $ne: realUserId ?? null } }] },
+                        ],
                     }).session(session))
                 )
                     throw conflict()
@@ -260,6 +263,7 @@ export async function commitTable(
                     revision,
                     created,
                     drawingFields: fields.length ? fields : undefined,
+                    tokenFields: tokenKeys.length ? tokenKeys : undefined,
                     state: entry ? "done" : "undo",
                     accessVersion: campaign.accessVersion,
                 }).save({ session })

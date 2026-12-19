@@ -14,6 +14,7 @@ type Op = Scope & {
     revision: number
     created: Ref[]
     drawingFields?: string[]
+    tokenFields?: string[]
 }
 const keys = { campaignId: String, sceneId: String, version: Number, operation: String }
 const ops = new Schema<Op>(
@@ -30,10 +31,15 @@ const ops = new Schema<Op>(
         revision: Number,
         created: [Schema.Types.Mixed],
         drawingFields: { type: [String], default: undefined },
+        tokenFields: { type: [String], default: undefined },
     },
     { collection: "campaign_table_operations" },
 )
 ops.index({ campaignId: 1, operation: 1 }, { unique: true })
+ops.index(
+    { campaignId: 1, sceneId: 1, version: 1, tokenFields: 1, sequence: 1 },
+    { partialFilterExpression: { tokenFields: { $exists: true } } },
+)
 ops.index(
     { campaignId: 1, sceneId: 1, version: 1, drawingFields: 1, sequence: 1 },
     { partialFilterExpression: { drawingFields: { $exists: true } } },

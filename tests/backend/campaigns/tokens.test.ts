@@ -441,6 +441,24 @@ it("filtra lista, gestos mistos e imagem; revalida controle de movimento sem lei
     m.actor = "admin"
     expect((await call()).status).toBe(404)
 })
+it("recusa desfazer A → B depois que o mestre moveu B → C → B", async () => {
+    await call(add())
+    const move = async (to: typeof position) => {
+        const targets = references((await read()).items)
+        expect((await call({ action: "move", targets, position: to, free: true })).status).toBe(200)
+    }
+    m.actor = "p"
+    await move(position)
+    const operation = (await read()).undo
+    m.actor = "gm"
+    await move({ x: position.x + 100, y: position.y })
+    await move(position)
+    m.actor = "p"
+    expect((await call({ action: "undo", operation })).status).toBe(409)
+    const board = await read()
+    expect(board.items[0].position).toEqual(position)
+    expect(board.undo).toBe(operation)
+})
 it("serializa a disputa, deduplica o comando e conserva campos de terceiros ao desfazer", async () => {
     const operation = crypto.randomUUID()
     for (let i = 0; i < 2; i++) expect((await call(add(), { operation })).status).toBe(200)

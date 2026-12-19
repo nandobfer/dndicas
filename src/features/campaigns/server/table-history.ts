@@ -3,6 +3,20 @@ import { isDeepStrictEqual as same } from "node:util"
 import { Changes, TableOps, type DrawingChange, type Scope } from "../models/table-operations"
 import { conflict } from "./token-scenes"
 import type { Drawing } from "../drawings/schema"
+import type { Change } from "../models/tokens"
+import type { Token } from "../tokens/schema"
+
+export function tokenFields(changes: Change[]) {
+    return changes.flatMap(({ id, before, after }) => {
+        const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]) as Set<keyof Token>
+        const fields: string[] = []
+        for (const key of keys) {
+            if (key !== "revision" && !same(before?.[key], after?.[key])) fields.push(`${id}:${key}`)
+        }
+        return fields
+    })
+}
+
 export async function tableStack(scope: Scope, session: ClientSession) {
     const rows = await TableOps.find({ ...scope, state: { $in: ["undo", "redo"] } })
         .select("operation state sequence")
