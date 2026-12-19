@@ -63,10 +63,19 @@ export function useCampaignTokens(
         networkMode: "always",
         retry: false,
         mutationFn: async (cmd: Command) => {
+            if (room && !draft) {
+                const result = await room.command("tokens", cmd, randomId())
+                if (!result.synced) toast.warning("Salvo. A sincronização da mesa pode demorar.")
+                return
+            }
             const result = unwrapApi(
                 (
                     await api.post<ApiResponse<{ synced: boolean; sceneRevision?: number }>>(url + "/commands", cmd, {
-                        headers: { "X-Operation": randomId(), "If-Match": version },
+                        headers: {
+                            "X-Operation": randomId(),
+                            "If-Match": version,
+                            ...(!draft ? { "X-Access-Version": c.accessVersion } : {}),
+                        },
                     })
                 ).data,
             )
@@ -76,7 +85,9 @@ export function useCampaignTokens(
         onError: (e) => {
             toast.error(apiErrorMessage(e, "Não foi possível aplicar a alteração. Confira a mesa."))
         },
-        onSettled: async () => {
+        onSettled: async (_, error) => {
+            if (room?.ready && !draft && !error) return
+            if (!draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "drawings", "table"] })
             await client.invalidateQueries({ queryKey: key })
             if (draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "scenes"] })
         },
@@ -86,12 +97,13 @@ export function useCampaignTokens(
         data: queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined),
         realtime,
         blocked,
+        moving: !!queue?.entries.length,
         outdated,
         error: query.isError,
         commit: (cmd: Command) => {
             if (blocked) return
             if (queue && cmd.action === "move") queue.push(cmd)
-            else mutation.mutate(cmd)
+            else if (!queue?.entries.length) mutation.mutate(cmd)
         },
     }
 }

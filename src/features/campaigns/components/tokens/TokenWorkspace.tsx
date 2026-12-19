@@ -1,3 +1,6 @@
+import { useTableEditor } from "../../hooks/useTableEditor"
+import { tokenRef } from "../../table/editor/selection"
+import { TableContextMenu } from "../tools/TableContextMenu"
 import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
 import { PreparationVisible } from "../table/PreparationWindow"
 import type { Camera } from "../../maps/geometry"
@@ -31,7 +34,24 @@ import { TokenInspector } from "./TokenInspector"
 const position = { x: 42, y: 0 }
 export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camera">) {
     const camera = useRef<Camera | null>(null)
-    return <Session key={props.draft ? "draft" : props.publication} {...props} camera={camera} />
+    return (
+        <Session
+            key={
+                props.draft
+                    ? "draft"
+                    : [
+                          props.campaign.id,
+                          props.campaign.me.id,
+                          props.campaign.accessVersion,
+                          props.map.id,
+                          props.publication,
+                          props.paused,
+                      ].join(":")
+            }
+            {...props}
+            camera={camera}
+        />
+    )
 }
 function Session({
     camera,
@@ -57,7 +77,6 @@ function Session({
         [panel, open] = useState<Panel>(),
         [placing, place] = useState<Origin>(),
         [preview, show] = useState<string>(),
-        [ids, select] = useState<string[]>([]),
         [confirm, ask] = useState<Command>(),
         [mini, minimize] = useState(false),
         [drawingConfirm, setDrawingConfirm] = useState<
@@ -72,7 +91,8 @@ function Session({
     const visible = useContext(PreparationVisible)
     const {
         data,
-        blocked,
+        blocked: tokenBlocked,
+        moving,
         error,
         realtime: tokenRealtime,
         commit,
@@ -80,12 +100,17 @@ function Session({
     } = useCampaignTokens(campaign, map.id, draft, publication, paused || !visible, saved)
     const owner = campaign.me.role === "owner",
         items = data?.items ?? [],
-        selected = items.filter((t) => ids.includes(t.id)),
+        tools = useTableTools(owner, campaign.me.primaryColor),
+        select = (ids: string[]) => tools.select(items.filter((t) => ids.includes(t.id)).map(tokenRef)),
+        selected = items.filter((t) => tools.selection.some((r) => r.type === "token" && r.id === t.id)),
         targets = references(selected),
         t = selected[0]
-    const tools = useTableTools(owner, campaign.me.primaryColor),
-        sessionPaused = paused || !visible,
-        drawings = useCampaignDrawings(campaign, publication ?? 0, draft, sessionPaused),
+    const sessionPaused = paused || !visible,
+        drawings = useCampaignDrawings(campaign, publication ?? 0, draft, sessionPaused, (id) => {
+            tools.setMode("select")
+            tools.setSelectedDrawingId(id)
+            control?.focus()
+        }),
         realtime = useToolRealtime({
             campaign,
             sceneId: map.id,
@@ -96,6 +121,29 @@ function Session({
             onDrawingsChanged: drawings.refresh,
             drawingRevision: drawings.revision,
         })
+    const saving = tokenBlocked || (!draft && (drawings.blocked || !!drawings.failed)),
+        busy = saving || moving
+    const table = useTableEditor(campaign, publication, map.grid, control, tools, items, drawings, busy, {
+        undo: data?.undo ? () => history("undo") : undefined,
+        redo: data?.redo ? () => history("redo") : undefined,
+        library: () => open("library"),
+        inspect: () => open("inspect"),
+        token: commit,
+        text: (item) =>
+            setEditor({
+                kind: item.shape.kind === "note" ? "note" : "text",
+                at: item.shape.points[0],
+                editing: item,
+                initial: item.shape.text,
+            }),
+        ping: (at) => {
+            realtime.begin({ kind: "pointer", at })
+            realtime.end({ kind: "ping", at })
+        },
+        focus: (at) => void realtime.sendFocus(at),
+    })
+    const blocked = saving || table.working,
+        snap = { value: tools.snap, change: tools.setSnap, enabled: map.grid.enabled }
     useTableToolCanvas({
         control,
         campaign,
@@ -104,7 +152,11 @@ function Session({
         draft,
         paused: sessionPaused || !!editor || !!drawingConfirm,
         tools,
-        drawings,
+        drawings: {
+            ...drawings,
+            blocked: drawings.blocked || tokenBlocked || moving || table.working,
+            items: table.preview.length ? drawings.items.map((d) => table.preview.find((x) => x.id === d.id) ?? d) : drawings.items,
+        },
         realtime,
         onOpenEditor: (kind, at) => setEditor({ kind, at, initial: "" }),
         onFocusFail: () => toast.warning("Não foi possível chamar atenção agora. Tente novamente."),
@@ -119,26 +171,12 @@ function Session({
         if (draft) return
         if (tools.mode !== "select") {
             place(undefined)
-            select([])
+            if (tools.mode !== "edit") select([])
             open(undefined)
         }
         if (tools.mode === "pan") mode(true)
         else mode(false)
     }, [draft, tools.mode])
-    useEffect(() => {
-        if (draft || tools.mode !== "edit" || !control || drawings.blocked) return
-        const item = drawings.items.find((d) => d.id === tools.selectedDrawingId)
-        if (!item || (!owner && item.author !== campaign.me.id)) return
-        const element = control.element()
-        function removeDrawing(e: KeyboardEvent) {
-            if (item && e.key === "Delete" && document.activeElement === element) {
-                e.preventDefault()
-                setDrawingConfirm({ kind: "delete", item })
-            }
-        }
-        element.addEventListener("keydown", removeDrawing)
-        return () => element.removeEventListener("keydown", removeDrawing)
-    }, [draft, tools.mode, tools.selectedDrawingId, control, drawings, owner, campaign.me.id])
     useEffect(() => {
         if (!editor && !drawingConfirm) return
         const cancel = (e: KeyboardEvent) => {
@@ -151,9 +189,10 @@ function Session({
     }, [editor, drawingConfirm])
     function history(action: "undo" | "redo") {
         const operation = data?.[action]
-        if (operation) commit({ action, operation })
+        if (!busy && !table.working && operation) commit({ action, operation })
     }
     function escape() {
+        table.placeAt.current = undefined
         open(undefined)
         select([])
         place(undefined)
@@ -169,6 +208,7 @@ function Session({
     }
     function shortcut(e: KeyboardEvent) {
         if (blocked) return false
+        if (!draft) return table.shortcut(e)
         if ((e.metaKey || e.ctrlKey) && e.code === "KeyZ") history(e.shiftKey ? "redo" : "undo")
         else if (owner && t && e.key === "Delete") remove()
         else if (owner && t && (e.metaKey || e.ctrlKey) && e.code === "KeyD") submit({ action: "duplicate", targets })
@@ -180,6 +220,7 @@ function Session({
         {
             owner,
             selected,
+            editor: draft ? undefined : table.editor,
             items,
             select,
             pan: pan && (draft || tools.mode === "pan"),
@@ -211,6 +252,9 @@ function Session({
     return (
         <div
             className="relative flex min-h-48 min-w-0 flex-1"
+            onClick={(e) => {
+                if (!draft && e.target instanceof Element && e.target.closest('section[aria-label^="Opções"] button')) table.focus()
+            }}
             onDragOver={(e) => {
                 if (owner) e.preventDefault()
             }}
@@ -231,6 +275,14 @@ function Session({
                 }
             }}
             onContextMenu={(e) => {
+                if (!draft) {
+                    if (e.target === control?.element()) {
+                        place(undefined)
+                        open(undefined)
+                        table.context(e)
+                    }
+                    return
+                }
                 const p = world(e),
                     hit = p && hitTestToken(items, p, map.grid.size)
                 if (hit && (owner || hit.canFrame)) {
@@ -240,9 +292,31 @@ function Session({
                 }
             }}
         >
+            {!draft && table.menu && (
+                <TableContextMenu
+                    point={table.menu.point}
+                    actions={table.options}
+                    common={table.common.filter((a) => table.editor.refs.length || ["Colar aqui", "Desfazer", "Refazer"].includes(a.label))}
+                    close={table.close}
+                    focus={table.focus}
+                />
+            )}
+            {!draft && table.confirm && (
+                <ConfirmDialog
+                    open
+                    title="Remover seleção da cena?"
+                    variant="destructive"
+                    confirmLabel="Confirmar"
+                    onOpenChange={() => table.ask(undefined)}
+                    onConfirm={() => {
+                        if (table.confirm && !busy) table.editor.commit(table.confirm)
+                        table.ask(undefined)
+                    }}
+                />
+            )}
             <SceneViewport map={map} onControl={attach} retained={camera} />
             {draft && outdated && (
-                <Button className="absolute bottom-8 left-2" onClick={reload}>
+                <Button className="absolute bottom-8 left-16" onClick={reload}>
                     Cena alterada · Revisar sem perder rascunho
                 </Button>
             )}
@@ -267,6 +341,7 @@ function Session({
                 <>
                     <TableToolbar
                         tools={tools}
+                        focus={table.focus}
                         pan={pan}
                         mode={(v) => {
                             escape()
@@ -278,13 +353,23 @@ function Session({
                             tools.setMode("select")
                             open(p)
                         }}
-                        disabled={blocked}
-                        undo={data?.undo ? () => history("undo") : undefined}
-                        redo={data?.redo ? () => history("redo") : undefined}
+                        disabled={blocked || moving}
+                        undo={table.common[4].run}
+                        redo={table.common[5].run}
                     />
-                    {tools.mode === "measure" && <MeasurementOptions options={tools.options} grid={map.grid} onChange={tools.setOptions} pinned={tools.pinned} onPin={tools.setPinned} />}
+                    {tools.mode === "measure" && (
+                        <MeasurementOptions
+                            snap={snap}
+                            options={tools.options}
+                            grid={map.grid}
+                            onChange={tools.setOptions}
+                            pinned={tools.pinned}
+                            onPin={tools.setPinned}
+                        />
+                    )}
                     {(tools.mode === "draw" || tools.mode === "text" || tools.mode === "note") && (
                         <DrawingOptions
+                            snap={snap}
                             mode={tools.mode}
                             drawKind={tools.drawKind}
                             style={tools.style}
@@ -299,7 +384,7 @@ function Session({
                             members={campaign.members}
                             memberId={campaign.me.id}
                             owner={owner}
-                            disabled={drawings.blocked || !!drawings.failed}
+                            disabled={blocked || moving}
                             onSelect={tools.setSelectedDrawingId}
                             onEdit={(item: Drawing, shape: Shape) =>
                                 drawings.commit({
@@ -336,7 +421,10 @@ function Session({
                         <AnnotationEditor
                             editor={editor}
                             saving={drawings.blocked}
-                            onCancel={() => setEditor(null)}
+                            onCancel={() => {
+                                setEditor(null)
+                                table.focus()
+                            }}
                             onSave={(text) => {
                                 if (editor.editing) {
                                     drawings.commit({
@@ -411,21 +499,24 @@ function Session({
                     }}
                 />
             )}
-            {anchor && !panel && (owner || (selected.length === 1 && t.canFrame)) && (
-                <Button
-                    className="absolute"
-                    style={{
-                        left: `clamp(0px,${anchor.x + 22}px,100% - 110px)`,
-                        top: `clamp(48px,${anchor.y - 48}px,100% - 40px)`,
-                    }}
-                    size="sm"
-                    onClick={() => open("inspect")}
-                >
-                    {owner ? "Propriedades" : "Enquadrar"}
-                </Button>
-            )}
+            {anchor &&
+                !table.editor.refs.some((r) => r.type === "drawing") &&
+                !panel &&
+                (owner || (selected.length === 1 && t.canFrame)) && (
+                    <Button
+                        className="absolute"
+                        style={{
+                            left: `clamp(0px,${anchor.x + 22}px,100% - 110px)`,
+                            top: `clamp(48px,${anchor.y - 48}px,100% - 40px)`,
+                        }}
+                        size="sm"
+                        onClick={() => open("inspect")}
+                    >
+                        {owner ? "Propriedades" : "Enquadrar"}
+                    </Button>
+                )}
             {placing && (
-                <Button className="absolute bottom-8 left-2" onClick={escape}>
+                <Button className="absolute bottom-8 left-16" onClick={escape}>
                     Posicionar {placing.name} · Cancelar
                 </Button>
             )}
@@ -440,7 +531,7 @@ function Session({
             {data?.conflicts.length ? (
                 <Button
                     variant="destructive"
-                    className="absolute bottom-8 left-2"
+                    className="absolute bottom-8 left-16"
                     onClick={() =>
                         ask({
                             action: "discard",
@@ -483,7 +574,13 @@ function Session({
                                     <TokenLibrary
                                         campaign={campaign}
                                         choose={(o, image) => {
+                                            const at = table.placeAt.current
                                             escape()
+                                            if (at) {
+                                                commit({ action: "create", origin: o, position: at, free: false })
+                                                table.focus()
+                                                return
+                                            }
                                             mode(false)
                                             place(o)
                                             show(image)
@@ -505,8 +602,14 @@ function Session({
                                             key={targets.map((a) => a.id + a.revision).join()}
                                             items={selected}
                                             owner={owner}
-                                            commit={submit}
-                                            remove={remove}
+                                            commit={(cmd) => {
+                                                if (!draft && cmd.action === "duplicate") {
+                                                    open(undefined)
+                                                    table.common[2].run?.()
+                                                    table.focus()
+                                                } else submit(cmd)
+                                            }}
+                                            remove={draft ? remove : () => table.common[3].run?.()}
                                         />
                                     )
                                 )}
@@ -516,7 +619,7 @@ function Session({
                     document.body,
                 )}
             {mini && (
-                <Button className="absolute bottom-8 left-2" onClick={() => minimize(false)}>
+                <Button className="absolute bottom-8 left-16" onClick={() => minimize(false)}>
                     Restaurar · {title}
                 </Button>
             )}

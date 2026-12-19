@@ -343,7 +343,14 @@ it("a recuperação da aba A não substitui a reserva mais recente da aba B", as
     expect(refreshed.session).not.toBe(b.session)
 })
 it("mantém gravação em falha de entrega e recupera o canal", async () => {
-    m.publish.mockRejectedValueOnce(Error("marcador-privado"))
+    // Uma expiração de gesto de outra campanha pode emitir antes do desenho.
+    let fail = true
+    m.publish.mockImplementation(async (_channels, _event, payload) => {
+        if (fail && payload.campaignId === id) {
+            fail = false
+            throw Error("marcador-privado")
+        }
+    })
     expect((await (await call(create)).json()).data.synced).toBe(false)
     expect((await (await call(create)).json()).data.synced).toBe(true)
     expect(await Drawings.countDocuments({ sceneId })).toBe(2)

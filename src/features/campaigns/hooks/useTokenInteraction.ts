@@ -44,14 +44,15 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             }),
         )
         const selection = control.register("selection", (ctx, f) => {
-            const { selected, owner } = latest.current.actions
+            const { selected, owner, editor } = latest.current.actions
             ctx.save()
             ctx.globalAlpha = 0.7
             ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
             for (const t of state.destination) drawSelection(ctx, t, f, false)
             ctx.restore()
             for (const t of items())
-                if (selected.some((s) => s.id === t.id)) drawSelection(ctx, t, f, owner && selected.length === 1 && !t.locked)
+                if (selected.some((s) => s.id === t.id))
+                    drawSelection(ctx, t, f, owner && (editor?.refs.length ?? selected.length) === 1 && !t.locked)
             if (state.box) {
                 const [a, b] = state.box
                 ctx.fillStyle = "#0ea5e933"

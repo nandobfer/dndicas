@@ -89,6 +89,9 @@ export async function collectOrphans(campaignId: string, userId: string) {
                 }).session(session)
                 const reversible =
                     linked ||
+                    (await Changes.exists({ campaignId, $or: [{ "token.before.assetId": id }, { "token.after.assetId": id }] }).session(
+                        session,
+                    )) ||
                     (await TokenOps.exists({
                         campaignId,
                         state: { $in: ["undo", "redo"] },
@@ -137,3 +140,4 @@ export const uploadToken = withRoute<{ id: string }>(async ({ req, params }) => 
     await recordAudit({ userId, entidade: "ImagemToken", entidadeId: id, acao: "CRIAR", depois: { campaignId } })
     return ok({ id, cleaned }, { headers: privateHeaders, status: 201 })
 })
+import { Changes } from "../models/table-operations"

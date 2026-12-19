@@ -153,7 +153,7 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, items: Drawing[], ov
 }
 
 export function drawDrawingSelection(ctx: CanvasRenderingContext2D, shape: Shape, frame: Frame, editable: boolean) {
-    const b = shapeBounds(shape),
+    const b = shapeBounds(shape, frame.grid),
         u = 1 / frame.camera.zoom,
         color = editable ? "#38bdf8" : "#94a3b8"
     ctx.save()

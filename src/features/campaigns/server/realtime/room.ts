@@ -1,3 +1,5 @@
+import { edit } from "../../table/editor/schema"
+import { commitTable } from "../table-commands"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
 import { currentSessionVersion } from "@/features/auth/auth-options"
@@ -8,7 +10,6 @@ import { Gestures, packet } from "./gestures"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
 import { command } from "../../drawings/schema"
-import { move } from "../../tokens/schema"
 import { add } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
@@ -32,7 +33,7 @@ async function check(s: Scope, a: Identity) {
         throw missing()
     return { member: String(member._id), owner: campaign.ownerId === a.id && member.role === "owner", revision: campaign.revision }
 }
-async function execute(s: Scope, a: Identity, kind: "tokens" | "drawings", operation?: string, cmd?: unknown) {
+async function execute(s: Scope, a: Identity, kind: "tokens" | "drawings" | "group", operation?: string, cmd?: unknown) {
     const params = { id: s.id, path: operation ? ["commands"] : [] }
     const req = {
         url: "",
@@ -44,7 +45,11 @@ async function execute(s: Scope, a: Identity, kind: "tokens" | "drawings", opera
             ...(operation ? { "X-Operation": operation } : {}),
         }),
     }
-    const response = await (kind === "tokens" ? tokenService(false, params, req, a, true) : drawingService(params, req, a, true))
+    const response = await (operation
+        ? commitTable(s.id, req.headers, a, edit.parse({ kind, cmd }), true)
+        : kind === "tokens"
+          ? tokenService(false, params, req, a, true)
+          : drawingService(params, req, a, true))
     return (await response.json()).data
 }
 export function allowedPositions(board: Board, items: Position[]) {
@@ -135,7 +140,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!gestures.accept(p.member, id, session, sequence, true)) return
         const { shape } = cmd
         const visual =
-            shape.kind === "measure" ? { kind: "measure", points: shape.points, options: shape.options } : { kind: "preview", shape }
+            shape.kind === "measure"
+                ? {
+                      kind: "measure",
+                      points: shape.points,
+                      options: shape.options,
+                      style: { color: shape.color, opacity: shape.opacity, stroke: shape.stroke },
+                  }
+                : { kind: "preview", shape }
         const recipients = [...peers].filter(([, q]) => valid(q) && q.member !== p.member)
         for (const [peer] of recipients)
             link.send(peer, { type: "finishing", member: p.member, operation: m.operation, session, sequence, visual })
@@ -144,6 +156,24 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 if (!closed && peers.get(peer) === q && valid(q))
                     link.send(peer, { type: "discard", member: p.member, operation: m.operation, session })
         }
+    }
+    function deliver(id: string, p: Peer) {
+        // O quadro completo pode ultrapassar o limite stateless. A fila da sala
+        // mantém os lotes contíguos até a entrega da última parte.
+        const { items, ...header } = p.board
+        let batch: View[] = [],
+            size = 0
+        for (const item of items) {
+            const length = Buffer.byteLength(JSON.stringify(item))
+            if (size + length > 24000 && batch.length) {
+                link.send(id, { type: "boardPart", part: batch })
+                batch = []
+                size = 0
+            }
+            batch.push(item)
+            size += length
+        }
+        link.send(id, { type: "board", board: { ...header, items: batch } })
     }
     async function handle({ type, id }: { type: string; id: string }, m?: ReturnType<typeof packet.parse>, discard?: () => void) {
         const p = peers.get(id)
@@ -154,22 +184,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 await verify(p)
                 p.board = await execute(s, p.actor, "tokens")
                 p.active = true
-                // O quadro completo pode ultrapassar o limite stateless. A fila da sala
-                // mantém os lotes contíguos até a entrega da última parte.
-                const { items, ...header } = p.board
-                let batch: View[] = [],
-                    size = 0
-                for (const item of items) {
-                    const length = Buffer.byteLength(JSON.stringify(item))
-                    if (size + length > 24000 && batch.length) {
-                        link.send(id, { type: "boardPart", part: batch })
-                        batch = []
-                        size = 0
-                    }
-                    batch.push(item)
-                    size += length
-                }
-                link.send(id, { type: "board", board: { ...header, items: batch } })
+                deliver(id, p)
                 roster()
             } catch {
                 drop(id)
@@ -179,19 +194,35 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!m || !valid(p)) return discard?.()
         if (m.type === "command") {
             const { operation, kind } = m
+            let committed = false
             try {
                 await verify(p)
                 if (closed || !valid(p) || peers.get(id) !== p) return discard?.()
-                const cmd = kind === "tokens" ? move.parse(m.cmd) : command.parse(m.cmd)
-                const result = await execute(s, p.actor, kind, operation, cmd)
+                const result = await execute(s, p.actor, kind, operation, m.cmd)
+                committed = true
                 if (closed) return
                 if (result.repeated) {
                     discard?.()
-                    link.send(id, { type: "ack", operation, result: { revision: result.revision, synced: true } })
+                    link.send(id, { type: "ack", operation, result: { revision: result.revision, created: result.created, synced: true } })
                     return
                 }
-                if (kind === "tokens") {
-                    if (!result.moved) return link.close()
+                if (result.cursor)
+                    for (const [peer, q] of peers)
+                        if (valid(q) && q.member === p.member && q.actor.realUserId === p.actor.realUserId)
+                            link.send(peer, { type: "history", cursor: result.cursor })
+                if (result.refreshTokens) {
+                    // Cada aba recebe apenas o quadro autorizado para o seu vínculo.
+                    for (const [peer, q] of peers) {
+                        if (!valid(q)) continue
+                        const board = await execute(s, q.actor, "tokens")
+                        await verify(q)
+                        if (closed) return
+                        if (peers.get(peer) === q && valid(q)) {
+                            q.board = board
+                            deliver(peer, q)
+                        }
+                    }
+                } else if (result.moved?.length) {
                     for (const [peer, q] of peers) {
                         if (!valid(q)) continue
                         const items = allowedPositions(q.board, result.moved)
@@ -209,24 +240,28 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                             operation: p.member === q.member ? operation : undefined,
                         })
                     }
-                } else {
-                    if (result.revision !== Number(meta.get("revision")) + 1) return link.close()
+                }
+                if (result.updates?.length) {
+                    if (result.drawingRevision !== Number(meta.get("revision")) + 1) return link.close()
                     link.doc.transact(() => {
-                        if (result.item) drawings.set(result.item.id, result.item)
-                        else if (cmd.action === "delete") drawings.delete(cmd.id)
-                        else if (cmd.action === "clear")
-                            for (const [key, d] of drawings) if (cmd.all || d.author === p.member) drawings.delete(key)
-                        meta.set("revision", result.revision)
+                        for (const { id, after } of result.updates)
+                            if (after) drawings.set(id, after)
+                            else drawings.delete(id)
+                        meta.set("revision", result.drawingRevision)
                         meta.set("operation", operation)
                     })
                     await link.flush()
                 }
-                link.send(id, { type: "ack", operation, result: { revision: result.revision, item: result.item, synced: true } })
+                link.send(id, {
+                    type: "ack",
+                    operation,
+                    result: { revision: result.revision, created: result.created, item: result.item, synced: true },
+                })
             } catch (error) {
                 discard?.()
                 // Em falhas de infraestrutura o commit pode já ter ocorrido.
                 // A reconexão consulta o UUID antes de tentar novamente.
-                if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "refused", operation })
+                if (!committed && (error instanceof DomainError || error instanceof ZodError)) link.send(id, { type: "refused", operation })
                 else link.close()
             }
             return

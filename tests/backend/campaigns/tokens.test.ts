@@ -1,3 +1,8 @@
+import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
+import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
+import { Drawings } from "@/features/campaigns/models/drawings"
+import { newShape } from "@/features/campaigns/drawings/geometry"
+import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { beforeAll, afterAll, beforeEach, expect, vi, it } from "vitest"
 import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
@@ -12,8 +17,8 @@ import { Npcs } from "@/features/campaigns/models/preparation"
 import { TokenOps, Tokens, TokenAssets } from "@/features/campaigns/models/tokens"
 import { collectOrphans } from "@/features/campaigns/server/token-assets"
 import { initialGrid } from "@/features/campaigns/maps/schema"
-import { tableTokens, draftTokens,tokenService } from "@/features/campaigns/server/tokens"
-import { GET as operationResult } from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'
+import { tableTokens, draftTokens, tokenService } from "@/features/campaigns/server/tokens"
+import { GET as operationResult } from "@/app/api/campaigns/[id]/table/operations/[operationId]/route"
 import { clearTokenGestures, pendingPreview, reserveDrag, startDrag } from "@/features/campaigns/server/token-realtime"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
@@ -42,7 +47,11 @@ const oid = () => String(new mongoose.Types.ObjectId())
 beforeAll(async () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     await mongoose.connect(db.getUri())
-    await Promise.all([Tokens, TokenAssets, TokenOps, Scenes, Npcs, MemberModel, CampaignModel].map((model) => model.createIndexes()))
+    await Promise.all(
+        [TableOps, Changes, Drawings, Tokens, TokenAssets, TokenOps, Scenes, Npcs, MemberModel, CampaignModel].map((model) =>
+            model.createIndexes(),
+        ),
+    )
 }, 180000)
 afterAll(async () => {
     await mongoose.disconnect()
@@ -97,6 +106,33 @@ beforeEach(async () => {
         masterNotes: "privado",
     })
 })
+it("reverte uma falha após escrever tokens e desenhos e recusa origem desatualizada", async () => {
+    await call(add())
+    const { created } = (await (await publishEdit("drawings", { action: "create", shape: area })).json()).data
+    const targets = [{ ...references((await read()).items)[0], type: "token" }, ...created]
+    const cmd = { action: "move", targets, delta: point }
+    const fail = vi.spyOn(Changes, "insertMany").mockRejectedValueOnce(new DomainError(409, "Conflito"))
+    try {
+        expect((await publishEdit("group", cmd)).status).toBe(409)
+    } finally {
+        fail.mockRestore()
+    }
+    expect((await read()).items[0].position).toEqual(point)
+    expect((await Drawings.findById(created[0].id))!.shape).toEqual(area)
+    expect((await publishEdit("group", cmd)).status).toBe(200)
+    expect((await publishEdit("group", { ...cmd, action: "paste" })).status).toBe(409)
+    expect(await Drawings.countDocuments({ sceneId })).toBe(1)
+})
+it("mantém só 50 estados reversíveis e recupera a operação descartada sem repetir o efeito", async () => {
+    const op = crypto.randomUUID(),
+        cmd = { action: "create", shape: area }
+    await publishEdit("drawings", cmd, op)
+    for (let i = 0; i < 50; i++) expect((await publishEdit("drawings", cmd)).status).toBe(200)
+    expect(await Changes.countDocuments({ sceneId })).toBe(50)
+    expect(await Changes.exists({ operation: op })).toBeNull()
+    expect((await (await publishEdit("drawings", cmd, op)).json()).data.repeated).toBe(true)
+    expect(await Drawings.countDocuments({ sceneId })).toBe(51)
+}, 30000)
 it("preserva a sala e o gesto do jogador ao editar o rascunho privado", async () => {
     const gestures = new Gestures()
     const session = gestures.reserve("p", "tab", "r", 1, 0)!
@@ -110,7 +146,9 @@ it("preserva a sala e o gesto do jogador ao editar o rascunho privado", async ()
         expect(gestures.accept("p", "tab", session, 2, false, 80)).toBe(true)
         expect((await call(cmd)).status).toBe(200)
         expect(close).toHaveBeenCalled()
-    } finally { closers.delete(close) }
+    } finally {
+        closers.delete(close)
+    }
 })
 function sceneAction(action: "duplicate" | "activate" | "delete", target = sceneId, revision = 2, version = 1) {
     const path = action === "delete" ? [target] : [target, action]
@@ -152,21 +190,32 @@ function call(
         { params: Promise.resolve(params) },
     )
 }
-it('entrega movimento sem eco e resolve o UUID confirmado sem divulgar o token privado',async()=>{
-    permission.mockResolvedValue({id:'gm',realUserId:'gm'})
-    await call({action:'create',origin:pseudo,position:point,free:true})
-    const board:Board=(await (await call()).json()).data
-    const operationId=crypto.randomUUID(),params={id,path:['commands']}
-    const req=()=>new NextRequest('http://localhost/',{method:'POST',headers:{'If-Match':'1','X-Operation':operationId,'X-Access-Version':'1'},body:JSON.stringify({action:'move',targets:references(board.items),position,free:true})})
-    m.audit.mockClear();m.publish.mockClear()
-    const result=await tokenService(false,params,req(),{id:'gm',realUserId:'gm'},true)
-    const {data}=await result.json()
-    expect(data.moved).toEqual([{id:board.items[0].id,position,revision:data.revision}])
-    expect((await tableTokens(req(),{params:Promise.resolve(params)})).status).toBe(200)
-    expect(m.audit).toHaveBeenCalledOnce();expect(m.publish).not.toHaveBeenCalled()
-    const lookup=async()=> (await (await operationResult(new NextRequest('http://localhost/'),{params:Promise.resolve({id,operationId})})).json()).data.result
-    expect(await lookup()).toEqual({kind:'tokens',revision:data.revision})
-    permission.mockResolvedValue({id:'p',realUserId:'p'});expect(await lookup()).toBeNull()
+it("entrega movimento sem eco e resolve o UUID confirmado sem divulgar o token privado", async () => {
+    permission.mockResolvedValue({ id: "gm", realUserId: "gm" })
+    await call({ action: "create", origin: pseudo, position: point, free: true })
+    const board: Board = (await (await call()).json()).data
+    const operationId = crypto.randomUUID(),
+        params = { id, path: ["commands"] }
+    const req = () =>
+        new NextRequest("http://localhost/", {
+            method: "POST",
+            headers: { "If-Match": "1", "X-Operation": operationId, "X-Access-Version": "1" },
+            body: JSON.stringify({ action: "move", targets: references(board.items), position, free: true }),
+        })
+    m.audit.mockClear()
+    m.publish.mockClear()
+    const result = await tokenService(false, params, req(), { id: "gm", realUserId: "gm" }, true)
+    const { data } = await result.json()
+    expect(data.moved).toEqual([{ id: board.items[0].id, position, revision: data.revision }])
+    expect((await tableTokens(req(), { params: Promise.resolve(params) })).status).toBe(200)
+    expect(m.audit).toHaveBeenCalledOnce()
+    expect(m.publish).not.toHaveBeenCalled()
+    const lookup = async () =>
+        (await (await operationResult(new NextRequest("http://localhost/"), { params: Promise.resolve({ id, operationId }) })).json()).data
+            .result
+    expect(await lookup()).toEqual({ kind: "tokens", revision: data.revision })
+    permission.mockResolvedValue({ id: "p", realUserId: "p" })
+    expect(await lookup()).toBeNull()
 })
 async function reserve(cmd: object): Promise<string> {
     const response = await call(cmd, { path: ["gestures"], drag: "reserve" })
@@ -253,6 +302,84 @@ async function read(draft = false): Promise<Board> {
     return (await r.json()).data
 }
 const add = (origin: object = { kind: "npc", name: "Pet", npcId }) => ({ action: "create", origin, position: point, free: false })
+function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID()) {
+    return editTable(
+        new NextRequest("http://localhost/", {
+            method: "POST",
+            headers: { "If-Match": "1", "X-Access-Version": "1", "X-Operation": operation },
+            body: JSON.stringify({ kind, cmd }),
+        }),
+        { params: Promise.resolve({ id }) },
+    )
+}
+const area = newShape("measure", [point, position], { options: { ...initialOptions, mode: "radius", range: 6 } })!
+it("percorre cinco operações intercaladas, restaura autoria e recusa o topo errado", async () => {
+    await call(add())
+    const start = (await read()).items[0]
+    const write = async (kind: string, cmd: object) => {
+        const response = await publishEdit(kind, cmd)
+        expect(response.status).toBe(200)
+        return (await response.json()).data
+    }
+    const line = await write("drawings", { action: "create", shape: newShape("line", [point, position]) })
+    const fixed = await write("drawings", { action: "create", shape: area })
+    const move = await write("tokens", { action: "move", targets: references([start]), position, free: true })
+    const change = await write("drawings", {
+        action: "edit",
+        id: fixed.item.id,
+        revision: fixed.item.revision,
+        shape: { ...area, color: "#abcdef" },
+    })
+    const targets = [
+        { ...references((await read()).items)[0], type: "token" },
+        { type: "drawing", id: fixed.item.id, revision: change.item.revision },
+    ]
+    const remove = await write("group", { action: "delete", targets })
+    expect((await read()).items).toHaveLength(0)
+    expect((await call({ action: "undo", operation: line.operation })).status).toBe(409)
+    const seq = [line, fixed, move, change, remove]
+    for (const row of seq.toReversed()) {
+        expect((await read()).undo).toBe(row.operation)
+        await write("tokens", { action: "undo", operation: row.operation })
+        if (row === remove)
+            expect(await Drawings.findById(fixed.item.id)).toMatchObject({ author: fixed.item.author, shape: { color: "#abcdef" } })
+    }
+    expect((await read()).items[0].position).toEqual(point)
+    expect(await Drawings.countDocuments({ sceneId })).toBe(0)
+    for (const row of seq) {
+        expect((await read()).redo).toBe(row.operation)
+        await write("tokens", { action: "redo", operation: row.operation })
+    }
+    expect((await read()).items).toHaveLength(0)
+    await write("tokens", { action: "undo", operation: remove.operation })
+    await write("drawings", { action: "clear", revision: (await Scenes.findById(sceneId))!.drawingRevision, all: true })
+    expect((await read()).redo).toBeUndefined()
+    await write("tokens", { action: "undo", operation: (await read()).undo })
+    expect(await Drawings.countDocuments({ sceneId })).toBe(2)
+}, 15000)
+it("recusa grupo parcialmente autorizado e reenvio divergente; cola com o mesmo NPC e uma auditoria", async () => {
+    await call(add())
+    const token = (await read()).items[0]
+    const result = (await (await publishEdit("drawings", { action: "create", shape: area })).json()).data
+    const targets = [{ ...references([token])[0], type: "token" }, ...result.created]
+    const cmd = { action: "paste", targets, delta: { x: 80, y: 100 } },
+        op = crypto.randomUUID()
+    m.actor = "p"
+    for (const action of ["delete", "duplicate"]) expect((await publishEdit("group", { action, targets })).status).toBe(403)
+    expect((await publishEdit("group", { ...cmd, action: "move" })).status).toBe(403)
+    expect((await read()).items[0].position).toEqual(point)
+    m.actor = "gm"
+    m.audit.mockClear()
+    for (let i = 0; i < 2; i++) expect((await publishEdit("group", cmd, op)).status).toBe(200)
+    expect((await publishEdit("group", { ...cmd, delta: point }, op)).status).toBe(409)
+    expect(m.audit).toHaveBeenCalledOnce()
+    expect(await Tokens.countDocuments({ sceneId, "live.npcId": npcId })).toBe(2)
+    expect(await Changes.countDocuments({ operation: op })).toBe(2)
+    expect(await TableOps.countDocuments({ operation: op })).toBe(1)
+    expect(await Drawings.countDocuments({ sceneId })).toBe(2)
+    expect((await sceneAction("activate", sceneId, 1)).status).toBe(200)
+    expect(await Changes.countDocuments({ sceneId })).toBe(0)
+})
 it("filtra lista, gestos mistos e imagem; revalida controle de movimento sem leitura", async () => {
     expect((await call(add())).status).toBe(200)
     await call(add(pseudo))

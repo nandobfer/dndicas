@@ -134,6 +134,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             await page.getByText("Reconectando à mesa…", { exact: true }).waitFor({ state: "hidden", timeout: 14000 })
         }),
     )
+    if (process.argv.includes("--editor")) return require("./table-editor.cjs").run({ pages, base, out })
     await p.getByLabel("Selecionar", { exact: true }).click()
     const board = async () => (await (await p.request.get(base + "/table/tokens")).json()).data
     const before = await board(),

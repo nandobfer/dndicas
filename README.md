@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Na mesa publicada, use **V** para selecionar tokens e desenhos juntos. Clique com o botão direito para escolher entre objetos sobrepostos. Em **Medir (R)**, marque **Manter como desenho** para guardar a área. [Atalhos e histórico da mesa](aicontext/modules/campaign-table-editor.md).
+
 Na mesa de campanhas humanas, arraste pelo ponto em que pegou o token. O contorno indica o destino; segure Shift para soltar sem encaixe. Use **Ocultar cursores** para limpar a visão local. O mestre começa com o próprio cursor oculto. A colaboração depende da [configuração do Hocuspocus compartilhado](docs/campaigns/hocuspocus.md).
 
 Na mesa publicada, clique no mapa para usar os atalhos. **P** marca um ponto (segure para apontar), **R** mede distâncias e áreas, **D** desenha, **T** insere texto e **N** posiciona uma anotação. Em trajetórias e polígonos, mantenha o botão pressionado e use **F** para adicionar vértices ou **Backspace** para corrigir. **E** abre a lista de desenhos compartilhados. O autor ou o mestre pode alterá-los. **V** volta aos tokens, **H** move a câmera e **C** permite ao mestre centralizar a visão do grupo uma vez, preservando o zoom de cada pessoa.

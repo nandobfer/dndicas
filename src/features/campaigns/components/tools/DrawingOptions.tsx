@@ -1,3 +1,5 @@
+import { SnapOptions, type SnapProps } from "./SnapOptions"
+import { drawShortcuts } from "../../tools/shortcuts"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -12,11 +14,13 @@ export function DrawingOptions({
     style,
     onKind,
     onChange,
+    snap,
 }: {
     mode: ToolMode
     drawKind: DrawKind
     style: ShapeStyle
     onKind: (kind: DrawKind) => void
+    snap?: SnapProps
     onChange: (patch: Partial<ShapeStyle>) => void
 }) {
     const textOnly = mode === "text" || mode === "note",
@@ -27,17 +31,20 @@ export function DrawingOptions({
     return (
         <section
             aria-label="Opções de desenho"
-            className="pointer-events-auto absolute left-2 top-14 z-20 max-h-[55%] overflow-auto max-w-[calc(100%-6rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
+            className="pointer-events-auto absolute left-16 top-2 z-20 max-h-[calc(100%-2rem)] w-80 overflow-auto max-w-[calc(100%-6rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
         >
+            {snap && <SnapOptions {...snap} />}
             {!textOnly && (
                 <div role="group" aria-label="Forma de desenho" className="flex flex-wrap gap-1">
-                    {drawKinds.map((kind, i) => (
+                    {drawKinds.map((kind) => (
                         <Button
                             key={kind}
                             size="sm"
                             variant={drawKind === kind ? "default" : "ghost"}
                             aria-pressed={drawKind === kind}
-                            title={`${drawTitles[kind]} (${i + 1})`}
+                            title={`${drawTitles[kind]} (${Object.keys(drawShortcuts)
+                                .find((k) => drawShortcuts[k] === kind)
+                                ?.slice(-1)})`}
                             onClick={() => onKind(kind)}
                         >
                             {drawTitles[kind]}
@@ -71,6 +78,7 @@ export function DrawingOptions({
                 </label>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+                {snap && <SnapOptions {...snap} />}
                 {!textOnly && (
                     <>
                         <label className="flex items-center gap-1">

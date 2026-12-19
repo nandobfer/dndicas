@@ -263,6 +263,7 @@ export function attachMap(
         if (e.type === "keydown" && document.activeElement !== canvas) return
         if (
             e.type === "keydown" &&
+            !e.isComposing &&
             !e.defaultPrevented &&
             e.code !== "Space" &&
             (e.key === "Escape" ? cancel() || tools.key(e) : tools.key(e))
@@ -277,6 +278,13 @@ export function attachMap(
             space = e.type === "keydown"
         }
     }
+    canvas.addEventListener(
+        "lostpointercapture",
+        (e) => {
+            if (pointers.has(e.pointerId)) cancel()
+        },
+        { signal },
+    )
     canvas.addEventListener("keydown", key, { signal })
     canvas.addEventListener(
         "blur",

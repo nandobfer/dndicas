@@ -10,7 +10,9 @@ import { publicProxyContentType } from "@/lib/storage/public-proxy"
 import { Scenes } from "../models/scenes"
 import { CampaignModel } from "../models"
 import { Tokens, TokenOps, type Change } from "../models/tokens"
-import { DrawingOps } from "../models/drawings"
+import { commitTable } from "./table-commands"
+import { tableStack } from "./table-history"
+import { TableOps } from "../models/table-operations"
 import { command, newToken, type Token, type Board } from "../tokens/schema"
 import { resolveTokenOrder } from "../tokens/geometry"
 import { visible } from "../tokens/permissions"
@@ -47,6 +49,7 @@ export async function tokenService(
     const cmd = write ? command.safeParse(body).data : undefined
     const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
     if (write && (!cmd || (!gesture && !operation) || (gesture && cmd.action !== "move"))) throw invalid()
+    if (cmd && !draft && !gesture) return commitTable(campaignId, req.headers, { id: actor, realUserId }, { kind: "tokens", cmd }, live)
     const accessVersion = req.headers.get("X-Access-Version")
     const signature = JSON.stringify([
         actor,
@@ -76,7 +79,7 @@ export async function tokenService(
             filter = { ...scope, actor, draft },
             revision = campaign.revision
         if (cmd && !gesture) {
-            if (!draft && (await DrawingOps.exists({ campaignId, operation }).session(session))) throw conflict()
+            if (draft && (await TableOps.exists({ campaignId, operation }).session(session))) throw conflict()
             const old = await TokenOps.findOne({ campaignId, operation }).session(session)
             if (old) {
                 if (old.command !== signature || old.sceneId !== sceneId) throw conflict()
@@ -142,15 +145,17 @@ export async function tokenService(
                 data: { ...scope, version, memberId, sequence, kind: "move", at: Date.now(), items: cancel ? [] : moved },
             }
         }
-        const stack = await history(filter, session)
+        const stack = draft ? await history(filter, session) : { stack: [], undo: undefined, redo: undefined }
         if (!cmd) {
+            const top = draft ? stack : await tableStack({ ...scope, actor, memberId, realUserId, version }, session)
             const board: Board = {
+                sequence: revision,
                 items: [...items.values()].sort(resolveTokenOrder).map((t) => access(t).view),
                 version,
                 revision: scene.tokenRevision ?? 0,
                 conflicts,
-                undo: stack.undo?.operation,
-                redo: stack.redo?.operation,
+                undo: top.undo?.operation,
+                redo: top.redo?.operation,
             }
             return { type: "read" as const, board }
         }
@@ -306,9 +311,13 @@ export async function tokenService(
         if (draft) await notifyScenes(campaignId, actor)
         if (live && result.moved) return ok({ synced: true, moved: result.moved, revision: result.sequence })
         const synced = await notifyTokens(campaignId, result.privateOnly ? result.owner : undefined, draft)
-        return ok({ synced, ...(draft ? { sceneRevision: result.sceneRevision } : { revision: result.sequence }) }, { headers: privateHeaders })
+        return ok(
+            { synced, ...(draft ? { sceneRevision: result.sceneRevision } : { revision: result.sequence }) },
+            { headers: privateHeaders },
+        )
     }
-    if (result.type === "repeat" && !draft) return ok({ synced: true, revision: result.sequence, repeated: true }, { headers: privateHeaders })
+    if (result.type === "repeat" && !draft)
+        return ok({ synced: true, revision: result.sequence, repeated: true }, { headers: privateHeaders })
     return ok({ synced: true }, { headers: privateHeaders })
 }
 import { invalidateRooms } from "@/features/hocuspocus/server/lifecycle"

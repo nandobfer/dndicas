@@ -179,6 +179,8 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (action === "duplicate" && source?.drawingRevision) scene.drawingRevision = 1
         if (target) await sceneTokens(campaignId, target, action, id, campaign.revision, session)
         if (target) await sceneDrawings(campaignId, target, action, id, session)
+        if (action === "delete" && target) await retire({ campaignId, sceneId: target }, session, true)
+        if (action === "activate" && prior) await retire({ campaignId, sceneId: prior.sceneId, version }, session)
         if (action === "delete") await scene.deleteOne({ session })
         else {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)
@@ -254,3 +256,4 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         },
     )
 })
+import { retire } from "./table-history"

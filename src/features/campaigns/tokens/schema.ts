@@ -38,7 +38,15 @@ export type Shape = z.infer<typeof props> & {
 }
 export type Token = Shape & Origin
 export type View = Shape & { color: string; canMove: boolean; canFrame: boolean; image?: string; missing?: boolean; gif?: boolean }
-export type Board = { items: View[]; revision: number; version: number; undo?: string; redo?: string; conflicts: string[] }
+export type Board = {
+    sequence?: number
+    items: View[]
+    revision: number
+    version: number
+    undo?: string
+    redo?: string
+    conflicts: string[]
+}
 const ref = z.strictObject({ id: objectId, revision: z.int().positive() })
 const targets = z
     .array(ref)

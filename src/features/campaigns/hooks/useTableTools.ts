@@ -1,3 +1,5 @@
+import { snapPoint, type Snap } from "../tools/snapping"
+import type { Point } from "../maps/geometry"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Control } from "../components/maps/MapViewport"
 import type { Campaign } from "../types"
@@ -26,7 +28,11 @@ export function useTableTools(owner: boolean, color: string) {
         font: 24,
         rotation: 0,
     })
-    const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null)
+    const [snap, setSnap] = useState<Snap>("center"),
+        seed = useRef<Point | undefined>(undefined)
+    const [selection, select] = useState<import("../table/editor/schema").Ref[]>([])
+    const selectedDrawingId = selection.length === 1 && selection[0].type === "drawing" ? selection[0].id : null
+    const setSelectedDrawingId = (id: string | null) => select(id ? [{ type: "drawing", id, revision: 0 }] : [])
     const setMode = useCallback((next: ToolMode) => setModeState(next), [])
     const setOptions = useCallback((patch: Partial<Options>) => setOptionsState((old) => ({ ...old, ...patch })), [])
     const setMeasureMode = useCallback((m: MeasureMode) => setOptionsState((old) => ({ ...old, mode: m })), [])
@@ -48,6 +54,11 @@ export function useTableTools(owner: boolean, color: string) {
         style,
         setStyle,
         selectedDrawingId,
+        snap,
+        setSnap,
+        seed,
+        selection,
+        select,
         setSelectedDrawingId,
         owner,
     }
@@ -87,6 +98,7 @@ export function useTableToolCanvas({
     onOpenEditor: (kind: "text" | "note", at: { x: number; y: number }) => void
     onFocusFail?: () => void
 }) {
+    const active = useRef<ReturnType<typeof createToolInteraction> | null>(null)
     const [editOverride, setEditOverride] = useState<{ id: string; shape: Shape } | undefined>()
     const latest = useRef({
         campaign,
@@ -134,8 +146,9 @@ export function useTableToolCanvas({
                 return {
                     mode,
                     drawKind: l.tools.drawKind,
-                    options: l.tools.options,
+                    options: { ...l.tools.options, snap: l.tools.snap !== "free" },
                     pinned: l.tools.pinned,
+                    snap: l.tools.snap,
                     style: l.tools.style,
                     grid: l.map.grid,
                     owner: l.tools.owner,
@@ -174,6 +187,29 @@ export function useTableToolCanvas({
             cancelOnBlock = () => {
                 if (latest.current.paused || latest.current.drawings.blocked) control.cancel()
             }
+        active.current = interaction
+        let cursor: Point | undefined,
+            shift = false
+        const canvas = control.element()
+        const track = (e: PointerEvent) => {
+            cursor = e.type === "pointerleave" ? undefined : control.toWorldClient(e.clientX, e.clientY)
+            shift = e.shiftKey
+            control.invalidate()
+        }
+        const key = (e: KeyboardEvent) => {
+            if (e.key === "Shift" && cursor) {
+                shift = e.type === "keydown"
+                interaction.shift(cursor, shift)
+                control.invalidate()
+            }
+        }
+        const abort = new AbortController(),
+            opts = { signal: abort.signal }
+        canvas.addEventListener("pointermove", track, opts)
+        canvas.addEventListener("pointerdown", track, opts)
+        canvas.addEventListener("pointerleave", track, opts)
+        canvas.addEventListener("keydown", key, opts)
+        window.addEventListener("keyup", key, opts)
         cancelOnBlock()
         const full = control.register("tools", (ctx, frame) => {
                 const l = latest.current,
@@ -189,7 +225,13 @@ export function useTableToolCanvas({
                                 at: 0,
                                 visual: { kind: "measure", points: shapeWorldPoints(shape), options: shape.options },
                             },
-                            { ...metaOf(item.author), color: shape.color, stroke: shape.stroke, opacity: shape.opacity },
+                            {
+                                ...metaOf(item.author),
+                                color: shape.color,
+                                rotation: shape.rotation,
+                                stroke: shape.stroke,
+                                opacity: shape.opacity,
+                            },
                         )
                     } else drawDrawings(ctx, [item], override)
                 }
@@ -210,23 +252,46 @@ export function useTableToolCanvas({
                         visual: l.realtime.localFocus.visual,
                         at: l.realtime.localFocus.at,
                     })
-                drawVisuals(ctx, frame, entries, metaOf)
+                drawVisuals(ctx, frame, entries, (id) =>
+                    id === memberId && l.tools.pinned ? { ...metaOf(id), ...l.tools.style } : metaOf(id),
+                )
+                if (
+                    cursor &&
+                    ["measure", "text", "note", "draw"].includes(l.tools.mode) &&
+                    !(l.tools.mode === "draw" && l.tools.drawKind === "pen")
+                ) {
+                    const p = snapPoint(frame.grid, cursor, l.tools.snap, frame.camera.zoom, shift),
+                        u = 1 / frame.camera.zoom
+                    ctx.save()
+                    ctx.beginPath()
+                    ctx.arc(p.x, p.y, 5 * u, 0, Math.PI * 2)
+                    ctx.lineWidth = 2 * u
+                    ctx.strokeStyle = "#111827"
+                    ctx.fillStyle = shift || l.tools.snap === "free" || !frame.grid.enabled ? "#fff" : "#38bdf8"
+                    ctx.fill()
+                    ctx.stroke()
+                    ctx.restore()
+                }
             }),
             selection = control.register("selection", (ctx, frame) => {
                 const l = latest.current
-                if (l.tools.mode !== "edit" || !l.tools.selectedDrawingId) return
-                const item = l.drawings.items.find((d) => d.id === l.tools.selectedDrawingId)
-                if (!item) return
-                drawDrawingSelection(
-                    ctx,
-                    editOverrideRef.current?.id === item.id ? editOverrideRef.current.shape : item.shape,
-                    frame,
-                    l.tools.owner || item.author === l.campaign.me.id,
-                )
+                if (!["edit", "select"].includes(l.tools.mode)) return
+                for (const item of l.drawings.items) {
+                    if (!l.tools.selection.some((r) => r.type === "drawing" && r.id === item.id)) continue
+                    drawDrawingSelection(
+                        ctx,
+                        editOverrideRef.current?.id === item.id ? editOverrideRef.current.shape : item.shape,
+                        frame,
+                        l.tools.selection.length === 1 && (l.tools.owner || item.author === l.campaign.me.id),
+                    )
+                }
             })
         control.invalidate()
         return () => {
             control.cancel()
+            abort.abort()
+            interaction.tool.cancel()
+            active.current = null
             removeTool()
             full()
             selection()
@@ -237,6 +302,11 @@ export function useTableToolCanvas({
         if (draft || !control || typeof control.cancel !== "function") return
         // Trocar de ferramenta encerra a captura anterior sem alterar o estado persistente.
         control.cancel()
+        active.current?.tool.cancel()
+        if (tools.seed.current && !paused) {
+            active.current?.seed(tools.seed.current)
+            tools.seed.current = undefined
+        }
         control.invalidate()
     }, [control, draft, tools.mode, tools.drawKind, tools.optionsMode, paused, publication])
 
@@ -244,7 +314,7 @@ export function useTableToolCanvas({
         if (draft || !control || typeof control.element !== "function") return
         const element = control.element(),
             onKeyDown = (e: KeyboardEvent) => {
-                if (e.defaultPrevented || document.activeElement !== element) return
+                if (paused || e.isComposing || e.defaultPrevented || document.activeElement !== element) return
                 const mode = shortcutMode(e, tools.owner)
                 if (mode) {
                     e.preventDefault()
@@ -256,14 +326,9 @@ export function useTableToolCanvas({
                     tools.setDrawKind(drawShortcuts[e.code] as DrawKind)
                 }
             }
-        window.addEventListener("keydown", onKeyDown)
-        return () => window.removeEventListener("keydown", onKeyDown)
-    }, [control, tools, draft])
-
-    useEffect(() => {
-        const selected = tools.selectedDrawingId
-        if (selected && !drawings.items.some((d) => d.id === selected)) tools.setSelectedDrawingId(null)
-    }, [drawings.items, tools])
+        element.addEventListener("keydown", onKeyDown)
+        return () => element.removeEventListener("keydown", onKeyDown)
+    }, [control, tools, draft, paused])
 
     useEffect(() => {
         const hasAnimated =

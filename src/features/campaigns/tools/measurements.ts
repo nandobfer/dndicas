@@ -1,4 +1,4 @@
-import { add, distanceInGrid, snapToGrid, worldToGrid, type Point } from "../maps/geometry"
+import { add, rotate, distanceInGrid, snapToGrid, worldToGrid, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { Options } from "./schema"
 
@@ -115,7 +115,7 @@ const fail = (mode: MeasureMode): MeasurementGeometry => ({
 })
 
 /** Avalia a forma de medição em coordenadas do mundo a partir da resposta visual compartilhada. */
-export function evaluateMeasurement(grid: Grid, points: Point[], options: Options): MeasurementGeometry {
+export function evaluateMeasurement(grid: Grid, points: Point[], options: Options, rotation = 0): MeasurementGeometry {
     const mode = options.mode
     if (points.length < 2) return fail(mode)
     const origin = points[0]
@@ -198,19 +198,20 @@ export function evaluateMeasurement(grid: Grid, points: Point[], options: Option
         }
     }
     // Quadrado: lado igual nas duas dimensões, preservando o quadrante do arraste.
-    const c = squareCorner(origin, last),
+    const c = squareCorner(origin, add(origin, rotate(add(last, origin, -1), -rotation))),
         sideWorld = Math.max(Math.abs(c.x - origin.x), Math.abs(c.y - origin.y)),
         value = worldToMeasure(grid, sideWorld),
         label = formatLength(grid, value),
         corner2 = { x: c.x, y: origin.y },
-        corner4 = { x: origin.x, y: c.y }
+        corner4 = { x: origin.x, y: c.y },
+        orient = (p: Point) => add(origin, rotate(add(p, origin, -1), rotation))
     return {
         mode: "area",
         value,
         label,
-        paths: [{ points: [origin, corner2, c, corner4], closed: true, filled: true }],
-        labels: [{ at: midpoint(origin, c), text: label }],
-        segments: [{ a: origin, b: corner2, length: value }],
+        paths: [{ points: [origin, corner2, c, corner4].map(orient), closed: true, filled: true }],
+        labels: [{ at: midpoint(origin, orient(c)), text: label }],
+        segments: [{ a: origin, b: orient(corner2), length: value }],
     }
 }
 

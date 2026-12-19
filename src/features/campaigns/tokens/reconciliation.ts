@@ -2,7 +2,10 @@ import type { Board, View, Command } from "./schema"
 import { add } from "../maps/geometry"
 import type { Preview } from "../server/token-realtime"
 export function latestBoard(prev: Board | undefined, next: Board) {
-    return prev && prev.revision > next.revision ? prev : next
+    if (prev && prev.revision > next.revision) return prev
+    return prev && (prev.sequence ?? 0) > (next.sequence ?? 0)
+        ? { ...next, sequence: prev.sequence, undo: prev.undo, redo: prev.redo }
+        : next
 }
 export function projected(items: View[], events: Preview[]) {
     const positions = events.flatMap((e) => e.items)
