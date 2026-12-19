@@ -10,7 +10,7 @@ import {
     type Handle,
     type Point,
 } from "./geometry"
-import { createRenderer, type Frame, type Tool } from "./renderer"
+import { createRenderer, type Frame, type Tool, type Renderer } from "./renderer"
 import type { Dimensions, Grid } from "./schema"
 type Drag = { start: Point; camera: Camera; grid: Grid; handle?: Handle; span?: number }
 export function attachMap(
@@ -52,7 +52,7 @@ export function attachMap(
         status(screenToWorld(frame.camera, frame.pointer), frame.camera.zoom)
     }
     const paint = () => {
-        if (!raf) raf = requestAnimationFrame(render)
+        if (!signal.aborted && !raf) raf = requestAnimationFrame(render)
     }
     const center = () => ({ x: frame.view.width / 2, y: frame.view.height / 2 })
     const observer = new ResizeObserver(() => {
@@ -216,6 +216,15 @@ export function attachMap(
     window.addEventListener("resize", paint, { signal })
     paint()
     return {
+        register(...args: Parameters<Renderer["register"]>) {
+            const remove = renderer.register(...args)
+            paint()
+            return () => {
+                remove()
+                paint()
+            }
+        },
+        invalidate: paint,
         zoom: (factor: number) => zoom(factor ? frame.camera.zoom * factor : 1),
         fit() {
             frame.camera = fitToViewport(size(), map)

@@ -3,22 +3,22 @@
     "variant": "normal",
     "width": 895,
     "height": 535,
-    "page": 38.5,
-    "draw": 38.5
+    "page": 28.5,
+    "draw": 28.5
   },
   {
     "variant": "reduced",
     "width": 895,
     "height": 535,
-    "page": 43.5,
-    "draw": 43.5
+    "page": 37.5,
+    "draw": 37.5
   },
   {
     "variant": "combined",
     "width": 895,
     "height": 535,
-    "page": 45,
-    "draw": 45
+    "page": 46,
+    "draw": 46
   },
   {
     "variant": "static",
@@ -27,7 +27,7 @@
   },
   {
     "variant": "off",
-    "page": 60.5,
+    "page": 59.5,
     "draw": 0
   }
 ]

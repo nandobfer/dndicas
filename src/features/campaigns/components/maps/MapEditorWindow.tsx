@@ -6,14 +6,15 @@ import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { randomId } from "@/lib/random-id"
-import type { SaveMap } from "../../hooks/useCampaignMaps"
+import { MapConflict, type SaveMap } from "../../hooks/useCampaignMaps"
+import { Checkbox } from "@/core/ui/checkbox"
 import { gridSchema, type Grid, type MapItem } from "../../maps/schema"
 import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { attachMap } from "../../maps/interaction"
 import { GridSettings } from "./GridSettings"
 
-type Control = ReturnType<typeof attachMap>
+export type Control = ReturnType<typeof attachMap>
 const tools = [
     ["select", "Selecionar", MousePointer2],
     ["move", "Mover", Hand],
@@ -29,6 +30,8 @@ function MapViewport({
     camera,
     zoom,
     coords,
+    onControl,
+    ready,
 }: {
     map: MapItem
     tool: Tool
@@ -38,6 +41,8 @@ function MapViewport({
     camera: RefObject<Camera | null>
     zoom: RefObject<HTMLButtonElement | null>
     coords: RefObject<HTMLSpanElement | null>
+    onControl?: (control: Control | null) => void
+    ready: (loaded: boolean) => void
 }) {
     const canvas = useRef<HTMLCanvasElement>(null),
         [retry, again] = useState(0),
@@ -69,21 +74,30 @@ function MapViewport({
                         if (zoom.current) zoom.current.textContent = `${+(100 * z).toFixed(1)}%`
                         if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
                     },
-                    (ready) => update(ready ? "ready" : "failed"),
+                    (available) => {
+                        update(available ? "ready" : "failed")
+                        ready(available)
+                    },
                 )
+                onControl?.(control.current)
+                ready(true)
                 update("ready")
                 el.focus({ preventScroll: true })
             })
             .catch(() => {
-                if (active) update("failed")
+                if (active) {
+                    update("failed")
+                    ready(false)
+                }
             })
         return () => {
             active = false
+            onControl?.(null)
             control.current?.destroy()
             control.current = null
             img.removeAttribute("src")
         }
-    }, [camera, change, control, coords, zoom, width, height, image, retry])
+    }, [camera, change, control, coords, zoom, width, height, image, retry, onControl, ready])
     return (
         <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl bg-slate-950">
             <canvas
@@ -124,6 +138,8 @@ function MapViewport({
 export default function MapEditorWindow({
     map,
     save,
+    reload,
+    onControl,
     close,
     paused,
     busy,
@@ -131,6 +147,8 @@ export default function MapEditorWindow({
 }: {
     map: MapItem
     save: SaveMap
+    reload: (id: string) => Promise<MapItem>
+    onControl?: (control: Control | null) => void
     close: () => void
     paused: boolean
     busy: boolean
@@ -151,7 +169,58 @@ export default function MapEditorWindow({
         zoom = useRef<HTMLButtonElement>(null),
         coords = useRef<HTMLSpanElement>(null),
         op = useRef("")
-    const dirty = name !== base.name || JSON.stringify(grid) !== JSON.stringify(base.grid)
+    const [invalid, validate] = useState<Record<string, string>>({}),
+        [approve, mark] = useState(false)
+    const [conflict, block] = useState(false),
+        [current, review] = useState<MapItem>(),
+        [loading, load] = useState(false),
+        [loaded, ready] = useState(false),
+        [compare, showCurrent] = useState(false)
+    const invalidFields = Object.keys(invalid)
+    const changed = JSON.stringify(grid) !== JSON.stringify(base.grid)
+    const dirty = name !== base.name || changed || approve || invalidFields.length > 0
+    const displayed = current ?? base
+    function report(key: string, text?: string) {
+        validate((prev) => {
+            const next = { ...prev }
+            if (text === undefined) delete next[key]
+            else next[key] = text
+            return next
+        })
+    }
+    async function refresh() {
+        load(true)
+        fail("")
+        try {
+            const latest = await reload(base.id)
+            if (latest.status === "archived") {
+                fail("O mapa foi arquivado. Restaure-o para continuar.")
+                return
+            }
+            if (latest.versionId !== base.versionId) {
+                ready(false)
+                camera.current = null
+            }
+            showCurrent(false)
+            review(latest)
+        } catch (e) {
+            fail((e as Error).message)
+        } finally {
+            load(false)
+        }
+    }
+    function rebase() {
+        if (!current || !loaded) return
+        if (name === base.name) rename(current.name)
+        if (!changed && !approve) set({ items: [current.grid], index: 0 })
+        mark((changed || approve) && !current.calibrated && JSON.stringify(grid) === JSON.stringify(current.grid))
+        saved(current)
+        review(undefined)
+        showCurrent(false)
+        block(false)
+        fail("")
+        op.current = ""
+    }
     const change = useCallback(
         (g: Grid) => {
             if (view || !gridSchema.safeParse(g).success) return
@@ -180,17 +249,25 @@ export default function MapEditorWindow({
         window.addEventListener("beforeunload", guard)
         return () => window.removeEventListener("beforeunload", guard)
     }, [dirty])
-    const disabled = busy || paused || !name.trim() || view
+    const disabled = busy || paused || !name.trim() || view || conflict || !!invalidFields.length || !dirty || !loaded
     async function submit() {
         if (disabled) return
         fail("")
         op.current ||= randomId()
         try {
-            const next = await save({ map: base, operation: op.current, action: "edit", name, grid })
+            const next = await save({
+                map: base,
+                operation: op.current,
+                action: "edit",
+                ...(name !== base.name ? { name } : {}),
+                ...(changed || approve ? { grid } : {}),
+            })
             saved(next)
+            mark(false)
             rename(next.name)
             op.current = ""
         } catch (e) {
+            if (e instanceof MapConflict) block(true)
             fail((e as Error).message)
         }
     }
@@ -279,9 +356,12 @@ export default function MapEditorWindow({
                         <div className="relative flex min-h-0 flex-1 gap-3">
                             <div className={`flex min-w-0 flex-1 ${busy ? "pointer-events-none" : ""}`}>
                                 <MapViewport
-                                    map={base}
-                                    grid={grid}
-                                    tool={tool}
+                                    key={displayed.versionId}
+                                    map={displayed}
+                                    grid={compare && current ? current.grid : grid}
+                                    tool={compare ? "move" : tool}
+                                    ready={ready}
+                                    onControl={onControl}
                                     change={change}
                                     camera={camera}
                                     control={control}
@@ -303,10 +383,53 @@ export default function MapEditorWindow({
                                             }}
                                         />
                                     </label>
-                                    <GridSettings disabled={view || busy} map={base} grid={grid} change={change} />
+                                    <GridSettings
+                                        disabled={view || busy || compare}
+                                        map={displayed}
+                                        grid={compare && current ? current.grid : grid}
+                                        change={change}
+                                        invalid={invalid}
+                                        report={report}
+                                    />
+                                    {!view && !base.calibrated && !changed && !current && (
+                                        <label className="flex items-center gap-2 text-xs">
+                                            <Checkbox
+                                                checked={approve}
+                                                disabled={busy}
+                                                onCheckedChange={(v) => {
+                                                    mark(v === true)
+                                                    op.current = ""
+                                                }}
+                                            />
+                                            Confirmar calibração atual
+                                        </label>
+                                    )}
                                 </aside>
                             )}
                         </div>
+                        {invalidFields.length > 0 && !panel && <p role="alert">Abra Grade para corrigir os campos inválidos.</p>}
+                        {conflict && (
+                            <div className="flex max-h-32 flex-wrap items-center gap-2 overflow-auto text-xs">
+                                {!current ? (
+                                    <Button size="sm" disabled={loading || paused} onClick={() => void refresh()}>
+                                        {loading ? "Carregando…" : "Recarregar sem perder rascunho"}
+                                    </Button>
+                                ) : (
+                                    <>
+                                        <p>
+                                            v{current.version} · {current.name} · {current.width} × {current.height} px. Confira o alinhamento
+                                            sobre a imagem atual antes de salvar. {compare ? "Exibindo grade salva." : "Exibindo seu rascunho."}
+                                        </p>
+                                        <Button size="sm" variant="secondary" onClick={() => showCurrent(!compare)}>
+                                            {compare ? "Ver meu rascunho" : "Ver grade salva"}
+                                        </Button>
+                                        <Button size="sm" disabled={!loaded || compare} onClick={rebase}>
+                                            Usar revisão atual e manter rascunho
+                                        </Button>
+                                    </>
+                                )}
+                            </div>
+                        )}
                         {(error || paused) && (
                             <p role="alert" className="text-xs text-amber-300">
                                 {error || "Salvamento pausado até a reconexão."}

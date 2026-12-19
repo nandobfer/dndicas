@@ -1,13 +1,13 @@
-// Executa o lobby real com sessão e respostas locais, sem conectar serviços da aplicação.
-const { chromium } = require("playwright"),
-    sharp = require("sharp"),
-    fs = require("node:fs"),
-    path = require("node:path")
-const { build } = require("esbuild"),
-    tailwind = require("@tailwindcss/postcss"),
-    postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
 const out = "docs/campaigns/dnd-86"
 async function main() {
+    const { default: assert } = await import("node:assert/strict")
+    const { chromium } = await import("playwright")
+    const { default: sharp } = await import("sharp")
+    const fs = await import("node:fs"),
+        path = await import("node:path")
+    const { build } = await import("esbuild")
+    const { default: tailwind } = await import("@tailwindcss/postcss")
+    const { default: postcss } = await import(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
     const css = (
         await postcss([tailwind()]).process(fs.readFileSync("src/app/globals.css", "utf8"), { from: path.resolve("src/app/globals.css") })
     ).css
@@ -26,6 +26,15 @@ async function main() {
             {
                 name: "fixture",
                 setup(b) {
+                    b.onResolve({ filter: /^@\/features\/campaigns\/components\/maps\/MapEditorWindow$/ }, () => ({
+                        namespace: "probe",
+                        path: "editor",
+                    }))
+                    b.onLoad({ filter: /.*/, namespace: "probe" }, () => ({
+                        loader: "tsx",
+                        resolveDir: process.cwd(),
+                        contents: `import MapEditorWindow from './src/features/campaigns/components/maps/MapEditorWindow';const track=c=>{window.control=c;if(c)c.register('tools',(_,frame)=>{window.frame=structuredClone(frame)})};export default props=><MapEditorWindow {...props} onControl={track}/>`,
+                    }))
                     const fixtures = {
                         "next/navigation": "export const useRouter=()=>({})",
                         "next/link": 'export default "a"',
@@ -34,7 +43,7 @@ async function main() {
                         "./CampaignCharacters": "export function CampaignCharacters(){}",
                         "./CampaignNpcs": "export function CampaignNpcs(){}",
                         "../hooks/useCampaignRealtime": "export const useCampaignPresence=()=>null",
-                        "../hooks/useCampaigns": `const me={userId:'u',id:'member',name:'Lia',role:'owner',primaryColor:'#b089ff'};export const useCampaign=()=>({data:{id:'lab',me,name:'A torre de sal',ownerName:'Lia',members:[me],status:'active'}}),useCampaignAction=()=>({}),useSaveCampaign=()=>({}),useInviteLink=()=>({link:{data:{token:'local'}},rotate:{}})`,
+                        "../hooks/useCampaigns": `const me={userId:'u',id:'member',name:'Lia',role:'owner',primaryColor:'#b089ff'};export const useCampaign=()=>({data:{id:window.campaignId,me,name:'A torre de sal',ownerName:'Lia',members:[me],status:'active'}}),useCampaignAction=()=>({}),useSaveCampaign=()=>({}),useInviteLink=()=>({link:{data:{token:'local'}},rotate:{}})`,
                     }
                     b.onResolve({ filter: /.*/ }, (args) =>
                         Object.hasOwn(fixtures, args.path) ? { path: args.path, namespace: "fixture" } : undefined,
@@ -44,95 +53,158 @@ async function main() {
             },
         ],
     })
-    const browser = await chromium.launch()
+    const local = await (await import("./preview.cjs")).preview(css)
+    let browser
     try {
+        browser = await chromium.launch()
         const page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
-        page.setDefaultTimeout(5000)
+        page.setDefaultTimeout(10000)
+        page.on("response", (r) => {
+            if (r.url().includes("/maps")) console.log(r.request().method(), r.status(), new URL(r.url()).pathname)
+        })
         page.on("pageerror", (e) => console.error(e.message))
         const img = await sharp(
             Buffer.from(
                 `<svg width="4096" height="4096" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p" width="240" height="240" patternUnits="userSpaceOnUse"><rect width="240" height="240" fill="#243e48"/><path d="M0 240V0H240" fill="none" stroke="#639192" stroke-width="10"/></pattern></defs><rect width="4096" height="4096" fill="#14242d"/><path d="M48 48H2670V1430H4050V4040H48Z" fill="url(#p)" stroke="#a88f71" stroke-width="60"/><circle cx="1470" cy="1550" r="800" fill="#416469" stroke="#afa281" stroke-width="72"/><path d="M2470 2640h1200v910H2470z" fill="#2b5762" stroke="#afa281" stroke-width="58"/></svg>`,
             ),
         )
+            .composite([
+                {
+                    input: Buffer.from(
+                        `<svg width="4096" height="4096" xmlns="http://www.w3.org/2000/svg"><g transform="translate(92 45) rotate(1)" stroke="#ffac65" stroke-width="2">${Array.from({ length: 67 }, (_, i) => `<path d="M0 ${60 * i}h3960 M${60 * i} 0v3960"/>`).join("")}</g></svg>`,
+                    ),
+                },
+            ])
             .png()
             .toBuffer()
-        const map = {
-            name: "Pátio da torre",
-            width: 4096,
-            height: 4096,
-            id: "local",
-            status: "active",
-            revision: 1,
-            version: 1,
-            image: "/image",
-            thumbnail: "/image",
-            updatedAt: "2026-12-19T00:00:00Z",
+        async function lobby() {
+            await page.goto(local.origin)
+            await page.evaluate((id) => (window.campaignId = id), local.id)
+            await page.addScriptTag({ content: js.outputFiles[0].text })
+            await click("Mapas")
         }
-        let conflict = true
-        await page.route("**/*", (r) => {
-            const url = r.request().url()
-            if (url.endsWith("/image")) return r.fulfill({ body: img, contentType: "image/png" })
-            if (url.includes("/api/")) {
-                if (r.request().method() === "PATCH") {
-                    if (conflict) {
-                        conflict = false
-                        return r.fulfill({
-                            status: 409,
-                            json: { success: false, error: "O mapa mudou. Guarde as alterações e reabra o editor." },
-                        })
-                    }
-                    Object.assign(map, r.request().postDataJSON(), { version: 2, revision: 2, calibrated: true })
-                    return r.fulfill({ json: { success: true, data: map } })
-                }
-                return r.fulfill({ json: { success: true, data: { items: [map], total: 1 } } })
-            }
-            return r.fulfill({
-                contentType: "text/html",
-                body: `<style>${css}</style><body class="dark bg-slate-950 text-white"><header style="height:68px"></header><main class="mx-auto max-w-6xl p-5"></main></body>`,
-            })
-        })
-        await page.goto("http://localhost/")
-        await page.addScriptTag({ content: js.outputFiles[0].text })
-        map.grid = await page.evaluate(() => window.grid)
         const click = (label) => page.getByText(label, { exact: true }).first().click(),
             shot = (name) => page.screenshot({ path: `${out}/${name}.jpg`, quality: 85 })
-        await click("Mapas")
-        await page.getByText("Abrir editor").scrollIntoViewIfNeeded()
-        await shot("biblioteca")
-        await page.getByLabel("Ações de Pátio da torre").click()
-        await click("Substituir imagem")
-        await page.getByLabel("Arquivo do mapa").setInputFiles({ name: "torre.png", mimeType: "image/png", buffer: img })
-        await page.getByText("Ajustar grade proporcionalmente").waitFor()
-        await shot("substituir")
-        await click("Cancelar")
-        await click("Abrir editor")
+        await lobby()
+        await click("Enviar mapa")
+        const file = { name: "Pátio da torre.png", mimeType: "image/png", buffer: img }
+        await page.getByLabel("Arquivo do mapa").setInputFiles(file)
+        await page.getByAltText("Nova imagem").evaluate((img) => img.decode())
+        await shot("envio")
+        const upload = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/maps"))
+        await click("Enviar")
+        const response = await upload
+        assert.equal(response.status(), 201)
+        const map = (await response.json()).data
+        assert.deepEqual(await (await page.request.get(local.origin + map.image)).body(), img)
         const canvas = page.locator("canvas")
         await canvas.waitFor()
         await page.waitForFunction(() => document.activeElement.tagName === "CANVAS")
         await click("Alinhar grade")
-        await page.getByLabel("Célula (px)").fill("60")
-        await page.getByLabel("Ajustar à tela").click()
-        await shot("editor")
-        const b = await canvas.boundingBox()
-        for (const [name, x] of [
-            ["origem", 0],
-            ["trilho", 4080],
-        ]) {
-            await page.mouse.move(b.x + b.width / 2 + ((x - 2048) * 0.91 * b.height) / 4096, b.y + b.height * 0.045)
-            await page.mouse.wheel(0, -1250)
-            await page.waitForFunction(() => parseFloat(document.querySelector('[title*="100%"]').innerText) > 40)
-            await shot(name)
-            await page.getByLabel("Ajustar à tela").click()
+        const settle = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        const frame = async () => {
+            await settle()
+            return page.evaluate(() => window.frame)
         }
-        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
-        await page.mouse.wheel(0, -500)
+        const fit = async () => {
+            await page.getByLabel("Ajustar à tela").click()
+            await settle()
+        }
+        async function point(x, y) {
+            const { camera: c, view } = await frame(),
+                b = await canvas.boundingBox()
+            return [b.x + ((c.x + x * c.zoom) * b.width) / view.width, b.y + ((c.y + y * c.zoom) * b.height) / view.height]
+        }
+        async function zoom(x, y, delta) {
+            await page.mouse.move(...(await point(x, y)))
+            await page.mouse.wheel(0, delta)
+            await settle()
+        }
+        async function drag(x, y, u, v) {
+            const from = await point(x, y),
+                to = await point(u, v)
+            await page.mouse.move(...from)
+            await page.mouse.down()
+            await page.mouse.move(...to, { steps: 6 })
+            await page.mouse.up()
+            await settle()
+        }
+        await fit()
+        await zoom(0, 0, -1500)
+        await drag(0, 0, 92, 45)
+        const origin = (await frame()).grid
+        assert.ok(Math.hypot(origin.x - 92, origin.y - 45) < 0.1, JSON.stringify(origin))
+        await drag(372, 45, 336, 45)
+        assert.ok(Math.abs((await frame()).grid.size - 61) < 0.1)
+        await page.getByLabel("Rotação (°)").fill("1")
+        await page.getByLabel("Rotação (°)").blur()
+        await shot("origem")
+        await fit()
+        await shot("editor")
+        const expected = { x: 92, y: 45, rotation: 1, size: 60 }
+        function ref(g, i, j) {
+            const t = (g.rotation * Math.PI) / 180
+            return [g.x + g.size * (i * Math.cos(t) - j * Math.sin(t)), g.y + g.size * (i * Math.sin(t) + j * Math.cos(t))]
+        }
+        const far = ref((await frame()).grid, 66, 0)
+        await zoom(...far, -1500)
+        await drag(...far, ...ref(expected, 66, 0))
+        await shot("trilho")
+        const calibrated = (await frame()).grid
+        const checks = []
+        async function verify(stage) {
+            const { grid, view, camera } = await frame()
+            assert.deepEqual(grid, calibrated)
+            const errors = [
+                [0, 0],
+                [66, 0],
+                [0, 66],
+                [66, 66],
+            ].map(([i, j]) => {
+                const [x, y] = ref(expected, i, j),
+                    [u, v] = ref(grid, i, j)
+                return Math.hypot(u - x, v - y)
+            })
+            checks.push({ stage, view, zoom: camera.zoom, errors })
+            assert.ok(Math.max(...errors) < 1, JSON.stringify({ grid, errors }))
+        }
+        await verify("ajuste")
+        await fit()
+        await zoom(2048, 2048, -500)
         await click("Testar encaixe")
         await shot("encaixe")
+        const edit = await page.request.patch(`${local.origin}${local.prefix}/${map.id}`, {
+            headers: { "X-Operation": crypto.randomUUID(), "If-Match": "1" },
+            data: { name: "Pátio da torre II" },
+        })
+        assert.equal(edit.status(), 200)
         await click("Salvar")
         await page.getByRole("alert").waitFor()
         await shot("conflito")
+        await click("Recarregar sem perder rascunho")
+        await click("Usar revisão atual e manter rascunho")
         await click("Salvar")
-        await page.waitForFunction(() => document.body.innerText.includes("v2"))
+        await page.getByText("v3", { exact: true }).first().waitFor()
+        await click("Cancelar")
+        await canvas.waitFor({ state: "detached" })
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await lobby()
+        await page.getByText("Abrir editor").scrollIntoViewIfNeeded()
+        await shot("biblioteca")
+        await page.getByLabel("Ações de Pátio da torre II").click()
+        await click("Substituir imagem")
+        await page.getByLabel("Arquivo do mapa").setInputFiles(file)
+        await page.getByText("Ajustar grade proporcionalmente").waitFor()
+        await shot("substituir")
+        await click("Cancelar")
+        await click("Abrir editor")
+        await page.waitForFunction(() => window.frame)
+        await fit()
+        await verify("reaberto")
+        await zoom(...ref(expected, 66, 66), -1350)
+        await verify("zoom")
+        await shot("reaberto")
+        await click("Testar encaixe")
         for (const [width, height] of [
             [1920, 1080],
             [1024, 768],
@@ -145,7 +217,24 @@ async function main() {
             await page.getByLabel("Ajustar à tela").click()
             await canvas.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
             await shot(`mapa-${width}`)
+            await verify(String(width))
         }
+        fs.writeFileSync(`${out}/calibracao.json`, JSON.stringify({ bytes: img.length, expected, calibrated, checks }, null, 2))
+        await page.evaluate(async () => {
+            let calls = 0
+            const wait = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const remove = window.control.register("objects", () => calls++)
+            await wait()
+            const start = calls
+            window.control.invalidate()
+            await wait()
+            if (!start || calls <= start) throw Error("Camada sem atualização")
+            remove()
+            const end = calls
+            window.control.invalidate()
+            await wait()
+            if (calls !== end) throw Error("Camada ativa após remoção")
+        })
         const samples = []
         const gif = await sharp(Buffer.concat([Buffer.alloc(3072, 240), Buffer.alloc(3072, 72)]), {
             raw: { width: 32, height: 64, pageHeight: 32, channels: 3 },
@@ -175,31 +264,28 @@ async function main() {
             if (variant === "static") await canvas.evaluate((el) => el.remove())
             samples.push(
                 await page.evaluate(async (variant) => {
-                    const target = document.querySelector("canvas"),
-                        proto = CanvasRenderingContext2D.prototype,
-                        orig = proto.drawImage
+                    const target = document.querySelector("canvas")
                     let frames = 0,
                         ticks = 0
                     const start = performance.now()
-                    proto.drawImage = function (...args) {
-                        const result = orig.apply(this, args)
-                        if (this.canvas !== target) return result
-                        if (variant === "combined") {
-                            const k = Math.floor(performance.now() / 120) % 2
-                            for (let i = 0; i < 100; i++) {
-                                const x = ((1 + (i % 10)) * 4096) / 12,
-                                    y = ((1 + Math.floor(i / 10)) * 4096) / 12
-                                this.save()
-                                this.beginPath()
-                                this.arc(x + 56, y + 56, 56, 0, 7)
-                                this.clip()
-                                orig.call(this, window.framesGIF[i % 2 ? k : 0], x, y, 112, 112)
-                                this.restore()
+                    const remove =
+                        target &&
+                        window.control.register("objects", (ctx) => {
+                            if (variant === "combined") {
+                                const k = Math.floor(performance.now() / 120) % 2
+                                for (let i = 0; i < 100; i++) {
+                                    const x = ((1 + (i % 10)) * 4096) / 12,
+                                        y = ((1 + Math.floor(i / 10)) * 4096) / 12
+                                    ctx.save()
+                                    ctx.beginPath()
+                                    ctx.arc(x + 56, y + 56, 56, 0, 7)
+                                    ctx.clip()
+                                    ctx.drawImage(window.framesGIF[i % 2 ? k : 0], x, y, 112, 112)
+                                    ctx.restore()
+                                }
                             }
-                        }
-                        frames++
-                        return result
-                    }
+                            frames++
+                        })
                     await new Promise((resolve) => {
                         function next() {
                             const t = performance.now() - start
@@ -214,7 +300,7 @@ async function main() {
                         }
                         requestAnimationFrame(next)
                     })
-                    proto.drawImage = orig
+                    remove?.()
                     return { variant, width: target?.width, height: target?.height, page: ticks / 2, draw: frames / 2 }
                 }, variant),
             )
@@ -222,7 +308,8 @@ async function main() {
         console.log(samples)
         fs.writeFileSync(`${out}/editor.json`, JSON.stringify(samples, null, 2))
     } finally {
-        await browser.close()
+        await browser?.close()
+        await local.close()
     }
 }
 main()

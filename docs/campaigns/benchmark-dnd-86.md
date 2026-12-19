@@ -2,19 +2,52 @@
 
 ## Editor integrado
 
-`node dev/campaign-maps/editor.cjs` monta CampaignPage, preparação, biblioteca e GlassWindow com API, conta, presença e módulos vizinhos simulados, sem servidor de aplicação. Chromium, 1366 × 768, DPR 1, mapa PNG 4096², zoom contínuo por eventos de roda, 500 ms de aquecimento + 2 s de contagem em `drawImage` do canvas visível e rAF da página. Sem arte externa animada. Na variante combinada o script injeta 100 sprites com máscaras circulares e 50 animações GIF após o desenho da imagem. Uma janela curta por variante; a variação de carga impede interpretar a diferença como ganho causado pelas máscaras. [Dados](dnd-86/editor.json).
+### Prévia local e persistência
+
+Com Chromium e o binário do MongoDB disponíveis, instalar o emulador S3 fora da aplicação e executar a partir da raiz:
+
+```sh
+mkdir -p /tmp/opencode/d86-s3
+pnpm --dir /tmp/opencode/d86-s3 add s3rver@3.7.1
+NODE_PATH=/tmp/opencode/d86-s3/node_modules node dev/campaign-maps/editor.cjs
+```
+
+O roteiro monta CampaignPage, preparação, biblioteca e GlassWindow. O navegador envia o [PNG de 4096²](dnd-86/envio.jpg) pelo formulário. Um servidor HTTP em loopback chama a rota de mapas com NextRequest, o MongoMemoryReplSet grava as versões e o cliente S3 da aplicação envia original e miniatura ao S3rver. O roteiro exige 201 e confere o original byte a byte. Conta do mestre, serviços de presença, auditoria, Pusher e módulos vizinhos são simulados. Não havia prévia Opex publicada; autenticação real, limites do proxy externo e storage remoto continuam sem validação.
+
+Com o mouse, posiciona a origem em (92, 45), ajusta a régua de quatro células de 70 para 61 px e, após informar 1° no painel, arrasta o trilho a 66 células para corrigir a escala até 60 px. Uma segunda requisição renomeia o mapa. O salvamento recebe 409, a recarga preserva o alinhamento e o reenvio grava v3. O roteiro fecha o editor, recarrega o lobby em 1280 × 860 e abre a versão persistida. Verifica igualdade da grade completa após reabrir, aplicar zoom e redimensionar. O maior erro geométrico nas quatro interseções extremas foi inferior a 0,000018 px da imagem. É uma comparação das coordenadas da grade recebida pela camada com as referências conhecidas, sem medição de antialiasing ou precisão manual humana. [Amostras](dnd-86/calibracao.json) · [Reabertura com zoom](dnd-86/reaberto.jpg).
+
+### Fluidez
+
+Chromium, 1366 × 768, DPR 1, zoom contínuo por eventos de roda, 500 ms de aquecimento + 2 s de contagem na camada `objects` do canvas visível e rAF da página. Sem arte externa animada. A camada combinada desenha 100 sprites com máscaras circulares e 50 animações GIF. O roteiro também verifica registro, invalidação e remoção sem mover a câmera. [Dados](dnd-86/editor.json). Em execução concorrente com Vitest, lint e TypeScript, o cenário combinado caiu a 17 desenhos/s e o controle sem canvas a 46 Hz. A tabela registra uma execução separada desses checks.
 
 |Variante|Canvas|Desenhos/s|Página Hz|
 |---|---|---:|---:|
-|Normal|895 × 535|38,5|38,5|
-|Movimento reduzido|895 × 535|43,5|43,5|
-|Combinada|895 × 535|45|45|
+|Normal|895 × 535|28,5|28,5|
+|Movimento reduzido|895 × 535|37,5|37,5|
+|Combinada|895 × 535|46|46|
 |Janela sem canvas|nenhum|0|60,5|
-|Minimizada|nenhum|0|60,5|
+|Minimizada|nenhum|0|59,5|
 
-[Biblioteca](dnd-86/biblioteca.jpg) · [Editor](dnd-86/editor.jpg) · [Origem](dnd-86/origem.jpg) · [Trilho](dnd-86/trilho.jpg) · [Encaixe](dnd-86/encaixe.jpg) · [Troca](dnd-86/substituir.jpg) · [Conflito](dnd-86/conflito.jpg). Capturas `mapa-*.jpg` em cinco larguras. Pendente conferir em GPU física e com contas reais, proxy e storage da prévia.
+A janela normal ficou abaixo de 30 desenhos/s nessa amostra. A variação entre janelas curtas não permite atribuir ganho de desempenho à adição de máscaras.
+
+[Biblioteca](dnd-86/biblioteca.jpg) · [Editor](dnd-86/editor.jpg) · [Origem](dnd-86/origem.jpg) · [Trilho](dnd-86/trilho.jpg) · [Encaixe](dnd-86/encaixe.jpg) · [Troca](dnd-86/substituir.jpg) · [Conflito](dnd-86/conflito.jpg). Capturas `mapa-*.jpg` em cinco larguras. Pendente conferir em GPU física.
 
 ## Laboratório isolado
+
+### Memória de processos no cenário F
+
+`node dev/campaign-maps/bench.mjs --memory` lança um Chromium novo por motor em Linux. No mesmo documento, repete três vezes a carga, o movimento e o descarte. A cada ciclo, lê `/proc/<pid>/smaps_rollup` dos processos browser, renderer e GPU identificados por CDP antes da carga, no primeiro desenho depois de 500 ms de movimento e após descarte, GC via CDP e dois quadros da página. [RSS e PSS por processo em KiB](memoria-dnd-86.json). Série separada da de FPS para evitar interferência da coleta.
+
+|Motor e ciclo|PSS total antes (MiB)|Durante|Após|Renderer durante|GPU durante|
+|---|---:|---:|---:|---:|---:|
+|Canvas 1|121,1|205,7|204,8|131,6|30,0|
+|Canvas 2|204,9|282,2|212,4|204,8|33,4|
+|Canvas 3|212,4|209,1|207,9|135,2|29,9|
+|Pixi 1|143,0|432,4|180,9|187,2|203,4|
+|Pixi 2|180,9|430,3|182,8|184,9|203,7|
+|Pixi 3|182,8|431,5|183,3|184,4|205,5|
+
+O RSS conta páginas residentes compartilhadas em cada processo. A soma usa PSS, que distribui essas páginas proporcionalmente. Inclui heap, código, alocações nativas, buffers e texturas residentes em RAM com SwiftShader. O processo GPU também atende à composição da página. A medição não isola VRAM, picos entre amostras ou a memória de cada textura. Os dois motores usam uma fonte 4096², dois quadros 32² e uma superfície 960 × 640; o Pixi cria três texturas de imagem compartilhadas pelos sprites. O Canvas usou menos memória durante o movimento nas três amostras e reteve mais memória após o descarte. Três ciclos não permitem concluir se há vazamento.
 
 **Canvas 2D**: manteve mais de 30 quadros desenhados/s nas três repetições do cenário combinado, com recortes circulares e troca de quadro do GIF. PixiJS 8.23.0 com WebGL teve queda acentuada nas máscaras e no redimensionamento. A grade fina mostrou descontinuidades no Pixi na escala reduzida. Manter Pixi apenas no laboratório. A decisão vale para a carga medida; repetir em GPU física antes de extrapolar para iluminação.
 

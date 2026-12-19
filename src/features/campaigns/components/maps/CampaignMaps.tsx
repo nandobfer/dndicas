@@ -189,7 +189,14 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
             {upload && <MapUploadDialog {...upload} save={lib.save} busy={busy} cancel={lib.cancel} close={() => send(undefined)} done={done} />}
             {editing && (
                 <Suspense fallback={<p>Abrindo editor…</p>}>
-                    <Editor {...editing} save={lib.save} busy={busy} paused={paused || list.isError} close={() => open(undefined)} />
+                    <Editor
+                        {...editing}
+                        reload={lib.reload}
+                        save={lib.save}
+                        busy={busy}
+                        paused={paused || list.isError}
+                        close={() => open(undefined)}
+                    />
                 </Suspense>
             )}
         </>

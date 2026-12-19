@@ -1,6 +1,18 @@
 import { chromium } from "playwright"
 import sharp from "sharp"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+const memory = process.argv.includes("--memory")
+async function footprint(cdp) {
+    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo")
+    const processes = processInfo
+        .filter((p) => ["renderer", "GPU", "browser"].includes(p.type))
+        .map(({ type, id }) => {
+            const info = readFileSync(`/proc/${id}/smaps_rollup`, "utf8")
+            return { type, id, rssKiB: Number(info.match(/^Rss:\s+(\d+)/m)[1]), pssKiB: Number(info.match(/^Pss:\s+(\d+)/m)[1]) }
+        })
+    if (!processes.some((p) => p.type === "renderer")) throw Error("Processo de renderização ausente")
+    return { processes, totalPssKiB: processes.reduce((sum, p) => sum + p.pssKiB, 0) }
+}
 const out = "docs/campaigns"
 mkdirSync(`${out}/dnd-86`, { recursive: true })
 const gif = await sharp(Buffer.concat([Buffer.alloc(3072, 240), Buffer.alloc(3072, 72)]), {
@@ -8,17 +20,20 @@ const gif = await sharp(Buffer.concat([Buffer.alloc(3072, 240), Buffer.alloc(307
 })
     .gif({ delay: [120, 120] })
     .toBuffer()
-const browser = await chromium.launch({ args: ["--enable-precise-memory-info"] })
-console.log(browser.version())
 const results = []
-for (const engine of ["canvas", "pixi"])
-    for (const scenario of "ABCDEFGHI") {
+for (const engine of ["canvas", "pixi"]) {
+    const browser = await chromium.launch({ args: ["--enable-precise-memory-info"] })
+    console.log(browser.version())
+    const cdp = await browser.newBrowserCDPSession()
+    for (const scenario of memory ? "F" : "ABCDEFGHI") {
         const page = await browser.newPage({ viewport: { width: 960, height: 640 }, deviceScaleFactor: scenario === "G" ? 2 : 1 })
         await page.setContent("<style>*{margin:0}</style>")
         await page.route("http://localhost/", (route) => route.fulfill({ contentType: "text/html", body: "<style>*{margin:0}</style>" }))
         await page.goto("http://localhost/")
         if (engine === "pixi") await page.addScriptTag({ path: "node_modules/pixi.js/dist/pixi.min.js" })
+        if (memory) await page.exposeFunction("sampleMemory", () => footprint(cdp))
         for (let run = 1; run <= 3; run++) {
+            const baseline = memory ? await footprint(cdp) : undefined
             const row = await page.evaluate(
                 async ({ engine, scenario, run, data }) => {
                     if (document.hidden) throw Error("hidden")
@@ -138,6 +153,7 @@ for (const engine of ["canvas", "pixi"])
                         }
                     }
                     requestAnimationFrame(pageFrame)
+                    let during
                     const times = [],
                         costs = []
                     await new Promise((done) => {
@@ -159,6 +175,7 @@ for (const engine of ["canvas", "pixi"])
                                 scenario === "G" && Math.floor(t / 250) % 2 ? 800 : 960,
                             )
                             if (t >= 500) {
+                                if (window.sampleMemory && !during) during = window.sampleMemory()
                                 times.push(performance.now())
                                 costs.push(performance.now() - now)
                             }
@@ -186,11 +203,12 @@ for (const engine of ["canvas", "pixi"])
                         before,
                         heap: performance.memory.usedJSHeapSize,
                         device,
+                        during: await during,
                     }
                 },
                 { engine, scenario, run, data: [...gif] },
             )
-            if (run === 1 && scenario === "F") await page.screenshot({ path: `${out}/dnd-86/${engine}.png` })
+            if (!memory && run === 1 && scenario === "F") await page.screenshot({ path: `${out}/dnd-86/${engine}.png` })
             await page.evaluate(() => {
                 window.dispose()
                 delete window.dispose
@@ -198,11 +216,19 @@ for (const engine of ["canvas", "pixi"])
             const session = await page.context().newCDPSession(page)
             await session.send("HeapProfiler.collectGarbage")
             row.after = await page.evaluate(() => performance.memory.usedJSHeapSize)
+            if (memory) {
+                if (!row.during) throw Error("Amostra sem desenho")
+                row.baseline = baseline
+                await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+                row.disposed = await footprint(cdp)
+                console.log([baseline, row.during, row.disposed].map((p) => [p.totalPssKiB, ...p.processes.map((v) => `${v.type}:${v.pssKiB}`)]))
+            }
             await session.detach()
             results.push(row)
-            writeFileSync(`${out}/amostras-dnd-86.json`, JSON.stringify(results, null, 2))
+            writeFileSync(`${out}/${memory ? "memoria" : "amostras"}-dnd-86.json`, JSON.stringify(results, null, 2))
             console.log(engine, scenario, run, row.fps)
         }
         await page.close()
     }
-await browser.close()
+    await browser.close()
+}

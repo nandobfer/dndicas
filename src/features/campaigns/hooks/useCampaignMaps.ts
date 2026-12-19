@@ -18,6 +18,7 @@ export type Change = {
     progress?: (p: number) => void
 }
 export type SaveMap = (change: Change) => Promise<MapItem>
+export class MapConflict extends Error {}
 const denied = (e: unknown) => isAxiosError(e) && [401, 403, 404].includes(e.response?.status ?? 0)
 export function useCampaignMaps(campaign: Campaign, paused: boolean) {
     const [q, search] = useState(""),
@@ -71,12 +72,14 @@ export function useCampaignMaps(campaign: Campaign, paused: boolean) {
                         "X-Reuse-Grid": String(!!reuse),
                         "Content-Type": file?.type || "application/json",
                     },
-                    data: file ?? (grid ? { grid, name } : {}),
+                    data: file ?? (action === "edit" ? { ...(grid ? { grid } : {}), ...(name !== undefined ? { name } : {}) } : {}),
                     onUploadProgress: (e) => progress?.(Math.round((e.progress ?? 0) * 100)),
                 })
                 return unwrapApi(res.data)
             } catch (e) {
                 if (denied(e)) revoke(true)
+                if (action === "edit" && isAxiosError(e) && e.response?.status === 409)
+                    throw new MapConflict("Outra versão foi salva. Seu rascunho foi preservado.")
                 throw Error(apiErrorMessage(e, "Falha ao salvar. Tente novamente."))
             } finally {
                 controller.current = null
@@ -100,6 +103,14 @@ export function useCampaignMaps(campaign: Campaign, paused: boolean) {
             go(1)
         },
         save: mutation.mutateAsync,
+        async reload(id: string) {
+            try {
+                return unwrapApi((await api.get<ApiResponse<MapItem>>(`${path}/${id}`)).data)
+            } catch (e) {
+                if (denied(e)) revoke(true)
+                throw Error(apiErrorMessage(e, "Falha ao recarregar o mapa. Tente novamente."))
+            }
+        },
         busy: mutation.isPending,
         cancel: () => controller.current?.abort(),
     }

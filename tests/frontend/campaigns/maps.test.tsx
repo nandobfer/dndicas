@@ -115,15 +115,90 @@ it("sincroniza campos e histórico, preserva o rascunho ao minimizar e confirma 
     fireEvent.click(screen.getByText("Descartar"))
     expect(screen.queryByLabelText("Colunas")).toBeNull()
 })
-it("preserva conflito, reusa operação na nova tentativa e descarta dados ao perder acesso", async () => {
+it("confere a imagem substituída e reenvia a grade somente com a revisão atual", async () => {
+    const cols = await open()
+    fireEvent.change(cols, { target: { value: "15" } })
+    fireEvent.blur(cols)
+    const current = {
+        ...map,
+        name: "Outra ilha",
+        versionId: "v2",
+        version: 2,
+        revision: 2,
+        width: 4200,
+        image: "/nova",
+        grid: { ...initialGrid, size: 100 },
+    }
+    m.get.mockImplementation(async (path) => ok(path.endsWith("/a") ? current : { items: [current], total: 1 }))
+    m.request.mockImplementation(async ({ headers, data }) => {
+        if (headers["If-Match"] !== 2) throw { isAxiosError: true, response: { status: 409 } }
+        return ok({ ...current, ...data, version: 3, versionId: "v3", revision: 3 })
+    })
+    fireEvent.click(screen.getByText("Salvar"))
+    const reload = await screen.findByText("Recarregar sem perder rascunho")
+    expect(screen.getByText("Salvar")).toBeDisabled()
+    expect(cols).toHaveValue("15")
+    fireEvent.click(reload)
+    fireEvent.click(await screen.findByText("Ver grade salva"))
+    expect(cols).toHaveValue("42")
+    fireEvent.click(screen.getByText("Ver meu rascunho"))
+    expect(cols).toHaveValue("30")
+    expect(screen.getByLabelText("Célula (px)")).toHaveValue("140")
+    expect(m.request).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText("Usar revisão atual e manter rascunho"))
+    fireEvent.click(screen.getByText("Salvar"))
+    await screen.findByText("v3")
+    expect(m.request.mock.calls[1][0].data).toEqual({ grid: { ...initialGrid, size: 140 } })
+    expect(screen.getByLabelText("Nome do mapa")).toHaveValue("Outra ilha")
+})
+it.each([
+    ["Célula (px)", "0"],
+    ["Rotação (°)", "361"],
+    ["Hexadecimal", "#xy"],
+    ["Linhas", ""],
+])("bloqueia gravação com %s inválido até corrigir", async (label, text) => {
+    await open()
+    fireEvent.change(screen.getByLabelText("Nome do mapa"), { target: { value: "Nova" } })
+    const field = screen.getByLabelText(label)
+    field.focus()
+    fireEvent.change(field, { target: { value: text } })
+    fireEvent.click(screen.getByText("Salvar"))
+    fireEvent.blur(field)
+    fireEvent.keyDown(screen.getByLabelText("Mapa"), { key: "s", ctrlKey: true })
+    expect(m.request).not.toHaveBeenCalled()
+    expect(field).toHaveValue(text)
+    expect(field).toHaveAttribute("aria-invalid", "true")
+    fireEvent.click(screen.getByText("Alternar janela"))
+    await act(async () => {
+        fireEvent.click(screen.getByText("Alternar janela"))
+    })
+    expect(screen.getByLabelText(label)).toHaveValue(text)
+    fireEvent.change(screen.getByLabelText(label), { target: { value: label === "Hexadecimal" ? "#123456" : "2" } })
+    expect(screen.getByText("Salvar")).toBeEnabled()
+})
+it("renomeia sem calibrar e confirma a grade padrão separadamente", async () => {
+    await open()
+    m.request
+        .mockResolvedValueOnce(ok({ ...map, name: "Nova", version: 2, revision: 2 }))
+        .mockResolvedValueOnce(ok({ ...map, name: "Nova", calibrated: true, revision: 3, version: 3 }))
+    fireEvent.change(screen.getByLabelText("Nome do mapa"), { target: { value: "Nova" } })
+    fireEvent.click(screen.getByText("Salvar"))
+    await screen.findByText("v2")
+    expect(m.request.mock.calls[0][0].data).toEqual({ name: "Nova" })
+    fireEvent.click(screen.getByText("Confirmar calibração atual"))
+    fireEvent.click(screen.getByText("Salvar"))
+    await screen.findByText("v3")
+    expect(m.request.mock.calls[1][0].data).toEqual({ grid: initialGrid })
+})
+it("preserva falha transitória, reusa operação na nova tentativa e descarta dados ao perder acesso", async () => {
     const cols = await open()
     fireEvent.change(cols, { target: { value: "15" } })
     fireEvent.blur(cols)
     m.request
-        .mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { error: "Revisão em conflito" } } })
+        .mockRejectedValueOnce({ isAxiosError: true, response: { status: 502, data: { error: "Falha transitória" } } })
         .mockResolvedValueOnce(ok({ ...map, grid: { ...map.grid, size: 140 }, revision: 2, version: 2 }))
     fireEvent.keyDown(screen.getByLabelText("Mapa"), { key: "s", ctrlKey: true })
-    await screen.findByText("Revisão em conflito")
+    await screen.findByText("Falha transitória")
     expect(cols).toHaveValue("15")
     fireEvent.click(screen.getByText("Salvar"))
     await screen.findByText("v2")

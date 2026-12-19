@@ -1,0 +1,104 @@
+// Prévia em loopback. Usa o handler da aplicação e o cliente de storage contra serviços descartáveis.
+const id = "0123456789abcdef12345678"
+exports.preview = async function (css) {
+    const { createServer } = await import("node:http")
+    const { mkdtempSync, rmSync } = await import("node:fs")
+    const { join, resolve } = await import("node:path")
+    const {
+        default: { MongoMemoryReplSet },
+    } = await import("mongodb-memory-server")
+    const { default: S3rver } = await import(require.resolve("s3rver"))
+    const { build } = await import("esbuild")
+    const { NextRequest } = await import("next/server.js")
+    const { default: mongoose } = await import("mongoose")
+    const dir = mkdtempSync(resolve("node_modules/.map-preview-"))
+    const storage = new S3rver({
+        address: "127.0.0.1",
+        port: 0,
+        directory: join(dir, "storage"),
+        silent: true,
+        configureBuckets: [{ name: "mapas" }],
+    })
+    let db, server
+    async function close() {
+        server?.close()
+        await mongoose.disconnect()
+        await db?.stop()
+        await storage.close()
+        rmSync(dir, { recursive: true, force: true })
+    }
+    try {
+        const { port } = await storage.run()
+        db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+        await mongoose.connect(db.getUri())
+        const fixtures = {
+            "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:'u'})`,
+            "@/lib/db": `export async function dbConnect(){};export async function recordAudit(){}`,
+            "@/lib/pusher/channels": `export async function publishToChannels(){}`,
+            "@/lib/integrations/debug": `export const integrationDebug=()=>({step(){},request(){},success(){},error(){}})`,
+            "@/lib/integrations/config": `export const getIntegration=async()=>({version:'local',values:{endpoint:'http://127.0.0.1:${port}',bucket:'mapas',region:'us-east-1',accessKey:'S3RVER',secretKey:'S3RVER'}})`,
+        }
+        const outfile = join(dir, "routes.cjs")
+        await build({
+            stdin: {
+                resolveDir: process.cwd(),
+                contents: `export * from '@/app/api/campaigns/[id]/maps/[[...path]]/route';export * from '@/features/campaigns/models';export * from '@/features/campaigns/models/maps'`,
+            },
+            bundle: true,
+            platform: "node",
+            packages: "external",
+            outfile,
+            plugins: [
+                {
+                    name: "local",
+                    setup(b) {
+                        b.onResolve({ filter: /^@\// }, (a) =>
+                            Object.hasOwn(fixtures, a.path) ? { namespace: "local", path: a.path } : undefined,
+                        )
+                        b.onLoad({ filter: /.*/, namespace: "local" }, (a) => ({ contents: fixtures[a.path] }))
+                    },
+                },
+            ],
+        })
+        const { default: app } = await import(outfile)
+        await app.CampaignModel.create({ _id: id, name: "Mesa", ownerId: "u" })
+        await app.MemberModel.create({ campaignId: id, userId: "u", role: "owner", primaryColor: "#ffffff" })
+        await Promise.all([app.Maps.init(), app.MapAssets.init(), app.MapVersions.init()])
+        const prefix = `/api/campaigns/${id}/maps`
+        server = createServer(async (req, res) => {
+            try {
+                const url = new URL(req.url, "http://127.0.0.1")
+                if (url.pathname === "/") {
+                    res.setHeader("Content-Type", "text/html; charset=utf-8")
+                    return res.end(
+                        `<style>${css}</style><body class="dark bg-slate-950 text-white"><header style="height:68px"></header><main class="mx-auto max-w-6xl p-5"></main></body>`,
+                    )
+                }
+                if (!url.pathname.startsWith(prefix) || !["GET", "POST", "PATCH"].includes(req.method)) {
+                    res.writeHead(404)
+                    return res.end()
+                }
+                const request = new NextRequest(url, {
+                    method: req.method,
+                    headers: req.headers,
+                    body: req.method === "GET" ? undefined : req,
+                    duplex: "half",
+                })
+                const result = await app[req.method](request, {
+                    params: Promise.resolve({ id, path: url.pathname.slice(prefix.length).split("/").filter(Boolean) }),
+                })
+                res.writeHead(result.status, Object.fromEntries(result.headers))
+                res.end(Buffer.from(await result.arrayBuffer()))
+            } catch (e) {
+                console.error(e.message)
+                res.writeHead(500)
+                res.end()
+            }
+        })
+        await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+        return { close, id, prefix, origin: `http://127.0.0.1:${server.address().port}` }
+    } catch (e) {
+        await close()
+        throw e
+    }
+}
