@@ -1,0 +1,33 @@
+[
+  {
+    "variant": "normal",
+    "width": 895,
+    "height": 535,
+    "page": 38.5,
+    "draw": 38.5
+  },
+  {
+    "variant": "reduced",
+    "width": 895,
+    "height": 535,
+    "page": 43.5,
+    "draw": 43.5
+  },
+  {
+    "variant": "combined",
+    "width": 895,
+    "height": 535,
+    "page": 45,
+    "draw": 45
+  },
+  {
+    "variant": "static",
+    "page": 60.5,
+    "draw": 0
+  },
+  {
+    "variant": "off",
+    "page": 60.5,
+    "draw": 0
+  }
+]
