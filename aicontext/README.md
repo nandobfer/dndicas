@@ -2,6 +2,7 @@
 
 - [Hocuspocus](modules/hocuspocus.md): integração, ciclo de vida e autorização da mesa publicada.
 
+- [Editor da mesa publicada](modules/campaign-table-editor.md): seleção mista, encaixe, atalhos, comandos e histórico.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
 
 Esta pasta contém documentação estruturada para desenvolvimento assistido por inteligência artificial no Dungeons & Dicas.

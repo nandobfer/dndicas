@@ -1,3 +1,4 @@
+import { TableOps, Changes } from "@/features/campaigns/models/table-operations"
 import { Drawings, DrawingOps } from "@/features/campaigns/models/drawings"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Tokens, TokenOps, TokenAssets } from "@/features/campaigns/models/tokens"
@@ -11,6 +12,8 @@ export async function ensureCampaignIndexes(): Promise<void> {
         CampaignModel.createIndexes(),
         Drawings.createIndexes(),
         DrawingOps.createIndexes(),
+        TableOps.createIndexes(),
+        Changes.createIndexes(),
         Tokens.createIndexes(),
         TokenOps.createIndexes(),
         TokenAssets.createIndexes(),

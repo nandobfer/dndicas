@@ -1,3 +1,4 @@
+import { MeasurementEditor } from "./MeasurementEditor"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -48,12 +49,12 @@ export function DrawingInspector({
         },
         patch = (item: Drawing, changes: Partial<Shape>) => {
             const next = { ...item.shape, ...changes } as Shape
-            onEdit(item, next)
+            if (JSON.stringify(item.shape) !== JSON.stringify(next)) onEdit(item, next)
         }
     return (
         <section
             aria-label="Desenhos da cena"
-            className="pointer-events-auto absolute right-24 top-14 z-20 max-h-[70%] w-[min(320px,calc(100%-7rem))] space-y-2 overflow-auto rounded-xl border border-white/15 bg-slate-950/90 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
+            className="pointer-events-auto absolute left-16 top-2 z-20 max-h-[calc(100%-2rem)] w-[min(320px,calc(100%-7rem))] space-y-2 overflow-auto rounded-xl border border-white/15 bg-slate-950/90 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
         >
             <div className="flex items-center justify-between gap-2">
                 <h2 className="font-semibold">Desenhos e anotações</h2>
@@ -99,6 +100,14 @@ export function DrawingInspector({
                         <p role="status">Somente o autor ou o mestre pode editar este desenho.</p>
                     ) : (
                         <>
+                            {selected.shape.options && (
+                                <MeasurementEditor
+                                    key={selected.id + selected.revision}
+                                    value={selected.shape.options}
+                                    save={(options) => patch(selected, { options })}
+                                    disabled={disabled}
+                                />
+                            )}
                             <div className="flex flex-wrap items-center gap-2">
                                 <label className="flex items-center gap-1">
                                     Cor
@@ -106,9 +115,10 @@ export function DrawingInspector({
                                         aria-label="Cor do desenho selecionado"
                                         type="color"
                                         className="h-7 w-10 p-0"
-                                        value={selected.shape.color}
+                                        key={selected.id + selected.revision}
+                                        defaultValue={selected.shape.color}
                                         disabled={disabled}
-                                        onChange={(e) => patch(selected, { color: e.target.value })}
+                                        onBlur={(e) => patch(selected, { color: e.target.value })}
                                     />
                                 </label>
                                 {selected.shape.kind === "text" || selected.shape.kind === "note" ? (
@@ -125,9 +135,10 @@ export function DrawingInspector({
                                                 className="h-7 w-16"
                                                 min={1}
                                                 max={40}
-                                                value={selected.shape.stroke}
+                                                key={selected.id + selected.revision}
+                                                defaultValue={selected.shape.stroke}
                                                 disabled={disabled}
-                                                onChange={(e) => {
+                                                onBlur={(e) => {
                                                     const v = number(e.target.value, 1, 40)
                                                     if (v !== undefined) patch(selected, { stroke: v })
                                                 }}
@@ -142,9 +153,10 @@ export function DrawingInspector({
                                                 min={0.1}
                                                 max={1}
                                                 step={0.05}
-                                                value={selected.shape.opacity}
+                                                key={selected.id + selected.revision}
+                                                defaultValue={selected.shape.opacity}
                                                 disabled={disabled}
-                                                onChange={(e) => {
+                                                onBlur={(e) => {
                                                     const v = number(e.target.value, 0.1, 1)
                                                     if (v !== undefined) patch(selected, { opacity: v })
                                                 }}
@@ -162,9 +174,10 @@ export function DrawingInspector({
                                         className="h-7 w-16"
                                         min={8}
                                         max={128}
-                                        value={selected.shape.font}
+                                        key={selected.id + selected.revision}
+                                        defaultValue={selected.shape.font}
                                         disabled={disabled}
-                                        onChange={(e) => {
+                                        onBlur={(e) => {
                                             const v = number(e.target.value, 8, 128)
                                             if (v !== undefined) patch(selected, { font: v })
                                         }}
@@ -180,9 +193,10 @@ export function DrawingInspector({
                                         className="h-7 w-16"
                                         min={-360}
                                         max={360}
-                                        value={selected.shape.rotation}
+                                        key={selected.id + selected.revision}
+                                        defaultValue={selected.shape.rotation}
                                         disabled={disabled}
-                                        onChange={(e) => {
+                                        onBlur={(e) => {
                                             const v = number(e.target.value, -360, 360)
                                             if (v !== undefined) patch(selected, { rotation: v })
                                         }}

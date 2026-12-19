@@ -30,13 +30,16 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
         }),
 }))
 vi.mock("@/features/campaigns/server/drawings", () => ({
-    drawingService: async (_: unknown, req: { method: string; json(): Promise<{ shape: unknown }> }) =>
-        Response.json({
-            data:
-                req.method === "GET"
-                    ? { items: [], revision: 1 }
-                    : { revision: 2, item: { id: "d", author: "p", shape: (await req.json()).shape } },
-        }),
+    drawingService: async () => Response.json({ data: { items: [], revision: 1 } }),
+}))
+vi.mock("@/features/campaigns/server/table-commands", () => ({
+    commitTable: async (_: string, headers: Headers, actor: { id: string }, { cmd }: { cmd: { shape: unknown } }) => {
+        const item = { id: "d", author: actor.id, shape: cmd.shape }
+        return Response.json({ data: {
+            revision: 2, drawingRevision: 2, updates: [{ id: item.id, after: item }],
+            cursor: { sequence: 2, undo: headers.get("X-Operation") },
+        } })
+    },
 }))
 
 const scope = { id: "table", sceneId: "scene", version: 1, accessVersion: 1 }
@@ -112,11 +115,16 @@ it("associa a medição à operação e projeta os pontos e opções no document
         operation,
         session,
         sequence: 2,
-        visual: { kind: "measure", points, options: initialOptions },
+        visual: {
+            kind: "measure", points, options: initialOptions,
+            style: { color: shape!.color, stroke: shape!.stroke, opacity: shape!.opacity },
+        },
     })
     const observer = new Doc()
     applyUpdate(observer, encodeStateAsUpdate(doc))
     expect(observer.getMap("metadata").get("operation")).toBe(operation)
+    expect(send).toHaveBeenCalledWith("2", { type: "history", cursor: { sequence: 2, undo: operation } })
+    expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "history" }))
     expect(observer.getMap("drawings").get("d")).toMatchObject({ shape, author: "p" })
     observer.destroy()
 })

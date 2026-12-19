@@ -4,7 +4,7 @@ import { drawShape } from "../drawings/renderer"
 import { evaluateMeasurement, measurementPolygons } from "./measurements"
 import type { Visual } from "./schema"
 
-export type VisualMeta = { memberId: string; name: string; color: string; stroke?: number; opacity?: number }
+export type VisualMeta = { memberId: string; name: string; color: string; stroke?: number; opacity?: number; rotation?: number }
 export type VisualEntry = { memberId: string; visual: Visual; at: number }
 
 export function drawLabel(ctx: CanvasRenderingContext2D, text: string, at: Point, color: string, zoom: number) {
@@ -59,7 +59,7 @@ function drawMarker(ctx: CanvasRenderingContext2D, at: Point, color: string, zoo
 /** Desenha um gesto temporário (apontador, ping, medição, foco ou prévia de desenho). */
 export function drawVisual(ctx: CanvasRenderingContext2D, frame: Frame, entry: VisualEntry, meta: VisualMeta, now = Date.now()) {
     const { visual, at } = entry,
-        color = meta.color || "#f8fafc",
+        color = (visual.kind === "measure" && visual.style?.color) || meta.color || "#f8fafc",
         zoom = frame.camera.zoom,
         u = 1 / zoom
     if (visual.kind === "pointer") {
@@ -75,12 +75,12 @@ export function drawVisual(ctx: CanvasRenderingContext2D, frame: Frame, entry: V
     } else if (visual.kind === "preview") {
         drawShape(ctx, visual.shape, true)
     } else if (visual.kind === "measure") {
-        const g = evaluateMeasurement(frame.grid, visual.points, visual.options)
+        const g = evaluateMeasurement(frame.grid, visual.points, visual.options, meta.rotation)
         ctx.save()
         ctx.fillStyle = color
         ctx.strokeStyle = color
-        ctx.lineWidth = meta.stroke ?? 2.5 * u
-        const opacity = meta.opacity ?? 1
+        ctx.lineWidth = visual.style?.stroke ?? meta.stroke ?? 2.5 * u
+        const opacity = visual.style?.opacity ?? meta.opacity ?? 1
         ctx.globalAlpha = opacity
         if (g.cone) {
             const pts = g.cone
@@ -133,7 +133,7 @@ export function drawVisual(ctx: CanvasRenderingContext2D, frame: Frame, entry: V
                 ctx.stroke()
             }
         for (const label of g.labels) drawLabel(ctx, label.text, label.at, color, zoom)
-        for (const p of visual.points) {
+        for (const p of g.mode === "radius" || g.mode === "cone" ? g.paths[0].points : visual.points) {
             ctx.beginPath()
             ctx.arc(p.x, p.y, 3.5 * u, 0, Math.PI * 2)
             ctx.fill()

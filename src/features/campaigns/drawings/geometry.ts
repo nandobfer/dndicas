@@ -69,8 +69,12 @@ export function shapeWorldPoints(shape: Shape) {
 export function textLines(text: string) {
     return text.replace(/\r/g, "").split("\n").slice(0, 40)
 }
-export function shapeBounds(shape: Shape) {
+export function shapeBounds(shape: Shape, grid?: Grid) {
     let pts = shapeWorldPoints(shape)
+    if (grid && shape.options) {
+        const g = evaluateMeasurement(grid, pts, shape.options, shape.rotation)
+        pts = [...g.paths.flatMap((p) => p.points), ...measurementPolygons(grid, g).flat()]
+    }
     if (shape.kind === "text" || shape.kind === "note") {
         const p = pts[0],
             lines = textLines(shape.text),
@@ -106,11 +110,14 @@ export function shapeBounds(shape: Shape) {
 export function translateShape(shape: Shape, delta: Point): Shape {
     return { ...shape, points: shape.points.map((p) => add(p, delta)) }
 }
-export function resizeAnchor(shape: Shape, point: Point, tolerance: number) {
-    const { min, max } = shapeBounds(shape)
+export function resizeAnchor(shape: Shape, point: Point, tolerance: number, grid?: Grid) {
+    const { min, max } = shapeBounds(shape, grid)
     const corners = [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }]
     const i = corners.findIndex((q) => Math.hypot(q.x - point.x, q.y - point.y) <= tolerance)
     return i < 0 ? undefined : corners[(i + 2) % 4]
+}
+function dimensions({ options: o }: Shape, k: number) {
+    return o ? { options: { ...o, range: o.range * k, width: o.mode === "beam" ? o.width * k : o.width } } : {}
 }
 export function transformDrag(shape: Shape, start: Point, end: Point, anchor?: Point): Shape {
     if (!anchor) return translateShape(shape, add(end, start, -1))
@@ -120,16 +127,22 @@ export function transformDrag(shape: Shape, start: Point, end: Point, anchor?: P
     )
     const text = shape.kind === "text" || shape.kind === "note"
     const font = text ? Math.max(8, Math.min(128, shape.font * factor)) : shape.font
-    return { ...shape, font, points: shape.points.map((p) => add(anchor, add(p, anchor, -1), text ? font / shape.font : factor)) }
+    return {
+        ...shape,
+        ...dimensions(shape, factor),
+        font,
+        points: shape.points.map((p) => add(anchor, add(p, anchor, -1), text ? font / shape.font : factor)),
+    }
 }
 export function rotateShape(shape: Shape, deg: number): Shape {
     const rotation = ((((shape.rotation + deg + 180) % 360) + 360) % 360) - 180
     return { ...shape, rotation }
 }
 export function scaleShape(shape: Shape, factor: number): Shape {
-    const c = shape.kind === "circle" ? shape.points[0] : shapeCenter(shape.points)
+    const c = shape.kind === "circle" || shape.options?.mode === "radius" ? shape.points[0] : shapeCenter(shape.points)
     return {
         ...shape,
+        ...dimensions(shape, factor),
         points: shape.points.map((p) => add(c, add(p, c, -1), factor)),
     }
 }
@@ -191,13 +204,15 @@ function pointInPolygon(p: Point, poly: Point[]) {
     }
     return inside
 }
-function hitMeasurement(shape: Shape, point: Point, grid: Grid, tolerance: number) {
+export function hitMeasurement(shape: Shape, point: Point, grid: Grid, tolerance: number, outline = false) {
     if (!shape.options) return false
-    const geometry = evaluateMeasurement(grid, shapeWorldPoints(shape), shape.options)
-    if (geometry.center && geometry.radius !== undefined)
-        return Math.hypot(point.x - geometry.center.x, point.y - geometry.center.y) <= geometry.radius + tolerance
+    const geometry = evaluateMeasurement(grid, shapeWorldPoints(shape), shape.options, shape.rotation)
+    if (geometry.center && geometry.radius !== undefined) {
+        const d = Math.hypot(point.x - geometry.center.x, point.y - geometry.center.y) - geometry.radius
+        if (outline ? Math.abs(d) <= tolerance : d <= tolerance) return true
+    }
     for (const polygon of measurementPolygons(grid, geometry)) {
-        if (pointInPolygon(point, polygon)) return true
+        if (!outline && pointInPolygon(point, polygon)) return true
         if (polygon.some((p, i) => segmentDistance(point, p, polygon[(i + 1) % polygon.length]) <= tolerance)) return true
     }
     return geometry.paths.some(({ points }) => points.some((p, i) => i > 0 && segmentDistance(point, points[i - 1], p) <= tolerance))

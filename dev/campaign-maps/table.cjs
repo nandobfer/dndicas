@@ -5,10 +5,19 @@ const fs = require("node:fs"),
     assert = require("node:assert/strict")
 const { chromium } = require("playwright"),
     { build } = require("esbuild")
-const tokens = process.argv.includes('--tokens') ? require('./tokens.cjs') : null
-const tools = process.argv.includes('--tools') ? require('./tools.cjs') : null
-const live=process.argv.includes('--realtime')?require('./realtime.cjs'):null
-const out = live?'docs/campaigns/dnd-110':tools ? 'docs/campaigns/dnd-89' : tokens ? 'docs/campaigns/dnd-88' : "docs/campaigns/dnd-87"
+const tokens = process.argv.includes("--tokens") ? require("./tokens.cjs") : null
+const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
+const editor = process.argv.includes("--editor")
+const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
+const out = editor
+    ? "docs/campaigns/dnd-109"
+    : live
+      ? "docs/campaigns/dnd-110"
+      : tools
+        ? "docs/campaigns/dnd-89"
+        : tokens
+          ? "docs/campaigns/dnd-88"
+          : "docs/campaigns/dnd-87"
 const users = ["u", "p", "q"],
     members = users.map((userId, i) => ({
         userId,
@@ -29,7 +38,7 @@ global.broker = ({ params }) =>
 let dropEvents = false
 let recoveryRequests
 global.notify = (channels, event, data) => {
-    tokens?.event(channels,event,data)
+    tokens?.event(channels, event, data)
     if (dropEvents) return
     for (const [res, user] of streams)
         if (channels.includes("private-campaigns-u-" + user)) res.write(`data: ${JSON.stringify({ event, data })}\n\n`)
@@ -47,9 +56,12 @@ const lab = {
     exports: `export * from '@/features/campaigns/server/scenes';export * from '@/features/campaigns/server/table';export * from '@/features/campaigns/server/members';export {GET as presence} from '@/app/api/campaigns/[id]/presence/route';export * from '@/features/campaigns/server/tokens';export * from '@/features/campaigns/server/token-assets';export * from '@/features/campaigns/models/preparation';export * from '@/features/campaigns/models/tokens';export {GET as npcs} from '@/app/api/campaigns/[id]/npcs/[[...path]]/route';export {GET as characters} from '@/app/api/campaigns/[id]/characters/[[...path]]/route';export {uploadFile} from '@/lib/storage/s3'`,
     async init(app, id) {
         for (const m of members.slice(1)) await app.MemberModel.create({ ...m, campaignId: id })
-        await tokens?.seed(app,id)
-        if(live){await live.seed(app,id);for(const m of members)m.id=String((await app.MemberModel.findOne({campaignId:id,userId:m.userId}))._id)}
-        if(tools) for(const m of members) m.id=String((await app.MemberModel.findOne({campaignId:id,userId:m.userId}))._id)
+        await tokens?.seed(app, id)
+        if (live) {
+            await live.seed(app, id)
+            for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
+        }
+        if (tools) for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
     },
     async serve({ req, res, app, url, id, NextRequest, css }) {
         if (url.pathname === "/campanhas/mesa-offline.js") {
@@ -98,24 +110,34 @@ const lab = {
         }
         if (!url.pathname.startsWith(`/api/campaigns/${id}/`)) return false
         const [section, ...parts] = url.pathname.split("/").slice(4)
-        if(live&&section==='table'&&parts[0]==='realtime')return live.access(req,res,app,id,user)
+        if (live && section === "table" && parts[0] === "realtime") return live.access(req, res, app, id, user)
         if (section === "remove" && user === "u") {
             const member = await app.MemberModel.findOne({ campaignId: id, userId: "q" })
             await app.removeMember(id, user, String(member._id))
             res.end()
             return true
         }
-        const sceneId=section==='scenes'&&parts[1]==='tokens'?parts[0]:undefined
-        const handler = section==='table'&&['drawings','tools'].includes(parts[0])?app[parts.shift()]:sceneId?app.draftTokens:section==='token-assets'?app.uploadToken:section==='table'&&parts[0]==='tokens'?app.tableTokens:section==='npcs'||section==='characters'?app[section]:
-            section === "presence"
-                ? app.presence
-                : section === "maps"
-                  ? app.GET
-                  : section === "scenes"
-                    ? app.sceneRoute
-                    : parts.length
-                      ? app.imageRoute
-                      : app.tableRoute
+        const sceneId = section === "scenes" && parts[1] === "tokens" ? parts[0] : undefined
+        const handler =
+            section === "table" && ["drawings", "tools", "commands", "operations"].includes(parts[0])
+                ? app[parts.shift()]
+                : sceneId
+                  ? app.draftTokens
+                  : section === "token-assets"
+                    ? app.uploadToken
+                    : section === "table" && parts[0] === "tokens"
+                      ? app.tableTokens
+                      : section === "npcs" || section === "characters"
+                        ? app[section]
+                        : section === "presence"
+                          ? app.presence
+                          : section === "maps"
+                            ? app.GET
+                            : section === "scenes"
+                              ? app.sceneRoute
+                              : parts.length
+                                ? app.imageRoute
+                                : app.tableRoute
         const request = new NextRequest(url, {
             method: req.method,
             headers: req.headers,
@@ -123,7 +145,15 @@ const lab = {
             duplex: "half",
         })
         const response = await global.actorScope.run(user, () =>
-            handler(request, { params: Promise.resolve({ id,sceneId,path:sceneId?parts.slice(2):handler===app.tableTokens?parts.slice(1):parts, version: parts[1] }) }),
+            handler(request, {
+                params: Promise.resolve({
+                    id,
+                    sceneId,
+                    operationId: parts[0],
+                    path: sceneId ? parts.slice(2) : handler === app.tableTokens ? parts.slice(1) : parts,
+                    version: parts[1],
+                }),
+            }),
         )
         res.writeHead(response.status, Object.fromEntries(response.headers))
         res.end(Buffer.from(await response.arrayBuffer()))
@@ -131,7 +161,13 @@ const lab = {
     },
 }
 lab.exports += `;export * from '@/features/campaigns/server/tools';export * from '@/features/campaigns/server/drawings'`
-if(live){lab.live=true;lab.exports+=`;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`;lab.fixtures['@/features/auth/auth-options']='export const currentSessionVersion=async()=>0'}
+if (editor)
+    lab.exports += `;export {commands} from '@/features/campaigns/server/table-commands';export {GET as operations} from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'`
+if (live) {
+    lab.live = true
+    lab.exports += `;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`
+    lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0"
+}
 async function main() {
     const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
     const css = (
@@ -163,8 +199,14 @@ async function main() {
             {
                 name: "local",
                 setup(b) {
-                    if(live?.baseline)b.onLoad({filter:/\/src\/features\/campaigns\/.*\.tsx?$/},({path:file})=>({contents:fs.readFileSync(path.resolve(process.env.LAB_BASE_ROOT,path.relative(process.cwd(),file)),'utf8'),loader:file.endsWith('tsx')?'tsx':'ts'}))
-                    b.onResolve({ filter: /.*/ }, (a) => (Object.hasOwn(fixtures, a.path) ? { path: a.path, namespace: "local" } : undefined))
+                    if (live?.baseline)
+                        b.onLoad({ filter: /\/src\/features\/campaigns\/.*\.tsx?$/ }, ({ path: file }) => ({
+                            contents: fs.readFileSync(path.resolve(process.env.LAB_BASE_ROOT, path.relative(process.cwd(), file)), "utf8"),
+                            loader: file.endsWith("tsx") ? "tsx" : "ts",
+                        }))
+                    b.onResolve({ filter: /.*/ }, (a) =>
+                        Object.hasOwn(fixtures, a.path) ? { path: a.path, namespace: "local" } : undefined,
+                    )
                     b.onLoad({ filter: /.*/, namespace: "local" }, (a) => ({ contents: fixtures[a.path], resolveDir: process.cwd() }))
                 },
             },
@@ -181,7 +223,9 @@ async function main() {
         const pages = await Promise.all(
             users.map(async (value, i) => {
                 const context = await browser.newContext({
-                    ...(live&&!process.argv.includes('--no-video')||(tools||tokens)&&i===2?{recordVideo:{dir:live?require('node:os').tmpdir():out,size:{width:980,height:720}}}:{}),
+                    ...((live && !process.argv.includes("--no-video")) || ((tools || tokens) && i === 2)
+                        ? { recordVideo: { dir: live ? require("node:os").tmpdir() : out, size: { width: 980, height: 720 } } }
+                        : {}),
                     viewport: [
                         { width: 1366, height: 768 },
                         { width: 1920, height: 1080 },
@@ -230,9 +274,9 @@ async function main() {
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
         await command("/scenes/" + a.id + "/activate", {})
-        if(live)return await live.run({pages,route,base,out,command,scene:a.id})
-        if(tools)return await tools.run({pages,route,base,out,command,scene:a.id,map})
-        if(tokens)return await tokens.run({pages,route,base,out,command,scene:a.id})
+        if (live) return await live.run({ pages, route, base, out, command, scene: a.id })
+        if (tools) return await tools.run({ pages, route, base, out, command, scene: a.id, map })
+        if (tokens) return await tokens.run({ pages, route, base, out, command, scene: a.id })
         const shot = async (page, name) => {
             await page.waitForFunction(() =>
                 [...document.querySelectorAll("canvas")].every(
@@ -262,7 +306,8 @@ async function main() {
         await master.mouse.down()
         await master.mouse.move(startX + 620, 90, { steps: 18 })
         await master.mouse.up()
-        const settle = () => master.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+        const settle = () =>
+            master.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
         await settle()
         const moved = (await editor.boundingBox()).x
         assert.ok(moved > startX + 50)

@@ -1,3 +1,5 @@
+import { beginSelection, type Editor } from "../table/editor/interaction"
+import { marquee } from "../table/editor/selection"
 import { add, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { TableTool } from "../table/extensions"
@@ -13,6 +15,7 @@ import {
 } from "./geometry"
 import { newToken, references, type Command, type Origin, type View } from "./schema"
 export type Actions = {
+    editor?: Editor
     items: View[]
     selected: View[]
     grid: Grid
@@ -29,12 +32,15 @@ export type Actions = {
     shortcut: (e: KeyboardEvent) => boolean
 }
 export function tokenTool(read: () => Actions, paint: () => void, zoom: () => number) {
+    let mixed: ReturnType<typeof beginSelection>
     let start: Point | undefined,
         group: View[] = [],
         mode: "move" | "resize" | "rotate" | "box" | "place" | "click" = "click",
         cmd: Command | undefined
     const state: { local: View[]; destination: View[]; box?: [Point, Point] } = { local: [], destination: [] }
     const reset = () => {
+        if (mixed) read().editor?.preview([])
+        mixed = undefined
         start = undefined
         cmd = undefined
         group = []
@@ -45,6 +51,10 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     }
     const near = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y) * zoom() < 10
     function move(p: Point, e: PointerEvent) {
+        if (mixed) {
+            if (!mixed.click) state.local = mixed.move(p, e.shiftKey, false)
+            return paint()
+        }
         const a = read(),
             free = e.shiftKey
         if (mode === "place" && a.placing) {
@@ -98,7 +108,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             }
             const s = a.grid.size,
                 first = a.selected[0]
-            if (a.owner && a.selected.length === 1 && !first.locked) {
+            if (a.owner && a.selected.length === 1 && !first.locked && (!a.editor || a.editor.refs.length === 1)) {
                 const { min } = tokenBounds(first, s),
                     max = resizeHandle(first, s)
                 if (near(max, p) || near({ x: first.position.x, y: min.y - 18 / zoom() }, p)) {
@@ -106,6 +116,10 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                     mode = near(max, p) ? "resize" : "rotate"
                     return true
                 }
+            }
+            if (a.editor) {
+                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), e.ctrlKey || e.metaKey)
+                if (mixed) return true
             }
             const hit = hitTestToken(a.items, p, s)
             if (!hit) {
@@ -121,6 +135,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             group = inside ? [hit, ...a.selected.filter((t) => t.id !== hit.id)] : [hit]
             a.select(group.map((t) => t.id))
             if (group.every((t) => t.canMove)) mode = "move"
+            else if (group.length > 1) a.editor?.warn()
             return true
         },
         move,
@@ -132,8 +147,15 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         },
         finish(p, e) {
             const a = read()
+            if (mixed) {
+                if (!a.blocked && !mixed.click) mixed.move(p, e.shiftKey, true)
+                return reset()
+            }
             move(p, e)
-            if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
+            if (state.box && a.editor) {
+                if (start && Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)
+                    a.editor.select(marquee(a.items, a.editor.items, a.grid, ...state.box))
+            } else if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
             if (cmd && !a.blocked) {
                 a.commit(cmd.action === "move" ? { ...cmd, position: state.destination[0].position } : cmd)
                 a.send(cmd, true)
@@ -146,7 +168,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             reset()
         },
         key(e) {
-            if (read().inactive) return false
+            if (read().inactive) return read().editor ? read().shortcut(e) : false
             if (e.key === "Escape") {
                 if (cmd) read().send(cmd, true)
                 reset()

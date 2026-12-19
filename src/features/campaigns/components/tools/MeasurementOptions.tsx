@@ -1,3 +1,4 @@
+import { SnapOptions, type SnapProps } from "./SnapOptions"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -10,11 +11,13 @@ export function MeasurementOptions({
     options,
     grid,
     onChange,
+    snap,
     pinned,
     onPin,
 }: {
     options: Options
     grid: Grid
+    snap?: SnapProps
     onChange: (patch: Partial<Options>) => void
     pinned?: boolean
     onPin?: (value: boolean) => void
@@ -30,8 +33,9 @@ export function MeasurementOptions({
     return (
         <section
             aria-label="Opções de medição"
-            className="pointer-events-auto absolute left-2 top-14 z-20 max-h-[55%] overflow-auto max-w-[calc(100%-6rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
+            className="pointer-events-auto absolute left-16 top-2 z-20 max-h-[calc(100%-2rem)] w-80 overflow-auto max-w-[calc(100%-6rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
         >
+            {snap && <SnapOptions {...snap} />}
             <div role="group" aria-label="Tipo de medição" className="flex flex-wrap gap-1">
                 {measureModes.map((mode: MeasureMode) => (
                     <Button
@@ -48,7 +52,7 @@ export function MeasurementOptions({
             {onPin && (
                 <label className="flex items-center gap-2">
                     <Checkbox checked={!!pinned} onCheckedChange={(v) => onPin(v === true)} />
-                    Fixar medição ao soltar
+                    Manter como desenho
                 </label>
             )}
             {options.mode === "path" && <p>F adiciona um ponto · Backspace remove o último</p>}
@@ -139,14 +143,6 @@ export function MeasurementOptions({
                     />
                 </div>
             )}
-            <label className="flex items-center gap-2">
-                <Checkbox
-                    checked={options.snap}
-                    onCheckedChange={(checked) => onChange({ snap: checked })}
-                    aria-label="Encaixar na grade"
-                />
-                Encaixar na grade · Shift suspende o encaixe
-            </label>
         </section>
     )
 }

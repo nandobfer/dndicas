@@ -1,18 +1,42 @@
 import { requirePermissionActor } from "@/features/auth/server/actor"
 import { withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
+import { TableOps } from "@/features/campaigns/models/table-operations"
 import { TokenOps } from "@/features/campaigns/models/tokens"
 import { DrawingOps } from "@/features/campaigns/models/drawings"
 import { missing, requireCampaignMember, requireActiveCampaign } from "@/features/campaigns/server/access"
 import { z } from "zod"
-export const GET = withRoute<{ id: string; operationId: string }>(async ({ params }) => {
+export const GET = withRoute<{ id: string; operationId: string }>(async ({ params, req }) => {
     const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
-    const { campaign } = await requireCampaignMember(params.id, actor)
+    const { campaign, member } = await requireCampaignMember(params.id, actor)
     requireActiveCampaign(campaign.status)
     const sceneId = campaign.table?.activeScene?.sceneId,
         version = campaign.table?.version
     if (!sceneId || !z.uuid().safeParse(params.operationId).success) throw missing()
     const scope = { campaignId: params.id, sceneId, actor, operation: params.operationId }
+    const current = await TableOps.findOne({ campaignId: params.id, operation: params.operationId }).lean()
+    if (current) {
+        const allowed =
+            current.sceneId === sceneId &&
+            current.memberId === String(member._id) &&
+            current.actor === actor &&
+            current.realUserId === realUserId &&
+            current.version === version &&
+            current.accessVersion === campaign.accessVersion
+        const detail = current.kind === "group" || new URL(req.url).searchParams.get("editor") === "1"
+        return ok(
+            {
+                result: allowed
+                    ? {
+                          kind: current.kind,
+                          revision: current.revision,
+                          ...(detail ? { created: current.created, sequence: current.sequence } : {}),
+                      }
+                    : null,
+            },
+            { headers: { "Cache-Control": "private, no-store" } },
+        )
+    }
     const token = await TokenOps.findOne({ ...scope, draft: false })
         .select("command sequence")
         .lean()

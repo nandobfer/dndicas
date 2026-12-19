@@ -1,0 +1,353 @@
+import mongoose from "mongoose"
+import { createHash } from "node:crypto"
+import { isDeepStrictEqual as same } from "node:util"
+import { z } from "zod"
+import { requirePermissionActor } from "@/features/auth/server/actor"
+import { invalidateRooms } from "@/features/hocuspocus/server/lifecycle"
+import { recordAudit } from "@/lib/db"
+import { ok } from "@/lib/api/responses"
+import { DomainError, withRoute } from "@/lib/api/route"
+import { Changes, TableOps, type DrawingChange } from "../models/table-operations"
+import { Tokens, TokenOps, type Change } from "../models/tokens"
+import { Drawings, DrawingOps } from "../models/drawings"
+import { Scenes } from "../models/scenes"
+import { edit, type Edit, type Ref } from "../table/editor/schema"
+import { newToken, point, type Token } from "../tokens/schema"
+import { shape, type Drawing } from "../drawings/schema"
+import { canEdit } from "../drawings/permissions"
+import { add } from "../maps/geometry"
+import { visible } from "../tokens/permissions"
+import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
+import { invalid, forbidden } from "./preparation"
+import { privateHeaders } from "./table"
+import { conflict } from "./token-scenes"
+import { reverse } from "./token-history"
+import { drawingFields, tokenFields, reverseDrawing, tableStack, retire } from "./table-history"
+import { executeCommand, authorizeChanges } from "./token-commands"
+import { drawingChanges } from "./drawing-commands"
+import { tokenAccess } from "./token-access"
+import { invalidatePreviews, notifyTokens } from "./token-realtime"
+import { notify } from "./tool-realtime"
+
+export const commands = withRoute<{ id: string }>(async ({ params, req }) => {
+    const actor = await requirePermissionActor("campaigns.play")
+    const input = edit.safeParse(await req.json().catch(() => null)).data
+    if (!input || !req.headers.has("X-Access-Version")) throw invalid()
+    return commitTable(params.id, req.headers, actor, input)
+})
+
+export async function commitTable(
+    id: string,
+    headers: Headers,
+    { id: actor, realUserId }: { id: string; realUserId?: string },
+    input: Edit,
+    live = false,
+) {
+    const operation = z.uuid().safeParse(headers.get("X-Operation")).data
+    if (!operation) throw invalid()
+    const campaignId = String((await requireCampaignMember(id, actor)).campaign._id)
+    const { kind, cmd } = input
+    const accessVersion = headers.get("X-Access-Version")
+    const result = await mongoose.connection
+        .transaction(
+            async (session) => {
+                const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
+                requireActiveCampaign(campaign.status)
+                const active = campaign.table?.activeScene,
+                    version = campaign.table?.version
+                if (!active || !version) throw missing()
+                if (
+                    String(version) !== headers.get("If-Match") ||
+                    (accessVersion !== null && String(campaign.accessVersion) !== accessVersion)
+                )
+                    throw conflict()
+                const { sceneId, grid } = active,
+                    owner = member.role === "owner" && campaign.ownerId === actor,
+                    memberId = String(member._id)
+                const scope = { campaignId, sceneId },
+                    who = { ...scope, actor, memberId, realUserId, version },
+                    key = { campaignId, operation }
+                const signature = createHash("sha256")
+                    .update(JSON.stringify([who, kind, cmd, campaign.accessVersion]))
+                    .digest("hex")
+                const old = await TableOps.findOne(key).session(session).lean()
+                if (old) {
+                    if (old.signature !== signature) throw conflict()
+                    return { repeat: true as const, revision: old.revision, created: old.created }
+                }
+                const legacy = await TokenOps.findOne(key).session(session).lean()
+                if (legacy) {
+                    if (
+                        kind !== "tokens" ||
+                        legacy.command !==
+                            JSON.stringify([
+                                actor,
+                                realUserId,
+                                false,
+                                undefined,
+                                String(version),
+                                cmd,
+                                ...(accessVersion ? [accessVersion] : []),
+                            ])
+                    )
+                        throw conflict()
+                    return { repeat: true as const, revision: legacy.sequence, created: [] }
+                }
+                const previous = await DrawingOps.findOne(key).session(session).lean()
+                if (previous) {
+                    if (
+                        kind !== "drawings" ||
+                        previous.signature !==
+                            createHash("sha256")
+                                .update(JSON.stringify([actor, realUserId, scope, version, cmd, ...(accessVersion ? [accessVersion] : [])]))
+                                .digest("hex")
+                    )
+                        throw conflict()
+                    return { repeat: true as const, revision: previous.revision, created: [] }
+                }
+                const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session)
+                if (!scene) throw missing()
+                const sequence = campaign.revision + 1,
+                    dr = scene.drawingRevision ?? 0
+                const stack = await tableStack(who, session)
+                const reversing = cmd.action === "undo" || cmd.action === "redo"
+                const entry = reversing ? stack[cmd.action] : undefined
+                if (reversing && entry?.operation !== cmd.operation) throw conflict()
+                const deltas = entry ? await Changes.find({ campaignId, operation: entry.operation }).session(session).lean() : []
+                const tokens = new Map<string, Token>(),
+                    drawings = new Map<string, Drawing>()
+                const needTokens = entry
+                    ? deltas.some((d) => d.token)
+                    : kind === "tokens" || (kind === "group" && cmd.targets.some((t) => t.type === "token"))
+                if (needTokens)
+                    for (const row of await Tokens.find({
+                        ...scope,
+                        ...(!owner ? { "live.hidden": false, "live.layer": { $ne: "master" }, "live.kind": { $ne: "pseudo" } } : {}),
+                    })
+                        .select("live")
+                        .session(session)
+                        .lean())
+                        if (row.live) tokens.set(row.live.id, row.live)
+                if (entry ? deltas.some((d) => d.drawing) : kind !== "tokens")
+                    for (const { _id, author, shape, revision } of await Drawings.find(scope).session(session).lean())
+                        drawings.set(String(_id), { id: String(_id), author, shape, revision })
+                let tc: Change[] = [],
+                    dc: DrawingChange[] = []
+                if (needTokens) {
+                    const list = [...tokens.values()]
+                    if (kind === "tokens" && cmd.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
+                    for (const d of deltas) if (d.token) for (const t of [d.token.before, d.token.after]) if (t) list.push(t)
+                    const access = await tokenAccess(campaignId, memberId, owner, list, session, "", version)
+                    if (!owner) for (const t of list) if (!access(t).public) tokens.delete(t.id)
+                    if (entry)
+                        tc = reverse(
+                            deltas.flatMap((d) => (d.token ? [d.token] : [])),
+                            cmd.action === "undo",
+                            tokens,
+                        )
+                    else if (kind === "tokens") tc = executeCommand(cmd, tokens, access, owner, grid, sequence)
+                    else if (kind === "group") {
+                        const targets = cmd.targets.filter((t) => t.type === "token"),
+                            anchor = tokens.get(targets[0].id)
+                        if (!anchor) throw conflict()
+                        tc = executeCommand(
+                            cmd.action === "move"
+                                ? { action: "move", targets, position: add(anchor.position, cmd.delta!), free: true }
+                                : { action: cmd.action === "delete" ? "delete" : "duplicate", targets },
+                            tokens,
+                            access,
+                            owner,
+                            grid,
+                            sequence,
+                        )
+                        if (cmd.action === "paste")
+                            tc.forEach((c, i) => {
+                                if (c.after) c.after.position = add(tokens.get(targets[i].id)!.position, cmd.delta!)
+                            })
+                    }
+                    if (entry && tc.some((c) => c.before?.locked && c.after && !same(c.before.position, c.after.position)))
+                        throw forbidden()
+                    authorizeChanges(tc, owner, access)
+                    for (const c of tc)
+                        if (c.after) {
+                            point.parse(c.after.position)
+                            if (entry && access(c.after).missing) throw conflict()
+                        }
+                }
+                if (entry)
+                    dc = deltas.flatMap(({ drawing: d }) =>
+                        d ? [reverseDrawing(d, cmd.action === "undo", drawings.get(d.id) ?? null)] : [],
+                    )
+                else if (kind !== "tokens") dc = drawingChanges(cmd, drawings, memberId, owner, dr, grid.size)
+                if (drawings.size + dc.reduce((n, d) => n + Number(!!d.after) - Number(!!d.before), 0) > 500)
+                    throw new DomainError(400, "Limite de 500 desenhos por cena atingido.")
+                for (const c of dc) {
+                    if (!canEdit((c.before ?? c.after)!, memberId, owner)) throw forbidden()
+                    if (c.after) shape.parse(c.after.shape)
+                }
+                tc = tc.filter((c) => !same(c.before, c.after))
+                dc = dc.filter((c) => !same(c.before, c.after))
+                if (!tc.length && !dc.length) throw invalid()
+                const fields = drawingFields(dc)
+                const tokenKeys = tokenFields(tc)
+                if (
+                    entry &&
+                    (fields.length || tokenKeys.length) &&
+                    (await TableOps.exists({
+                        ...scope,
+                        version,
+                        sequence: { $gt: entry.sequence },
+                        $and: [
+                            { $or: [{ drawingFields: { $in: fields } }, { tokenFields: { $in: tokenKeys } }] },
+                            { $or: [{ memberId: { $ne: memberId } }, { realUserId: { $ne: realUserId ?? null } }] },
+                        ],
+                    }).session(session))
+                )
+                    throw conflict()
+                campaign.revision = sequence
+                await campaign.save({ session, timestamps: false })
+                if (tc.length) scene.tokenRevision = sequence
+                if (dc.length) scene.drawingRevision = dr + 1
+                await scene.save({ session, timestamps: false })
+                const created: Ref[] = []
+                for (const c of tc) {
+                    if (c.after) c.after.revision = sequence
+                    if (!c.before) created.push({ type: "token", id: c.id, revision: sequence })
+                }
+                if (tc.length)
+                    await Tokens.bulkWrite(
+                        tc.map((c) => ({
+                            updateOne: { filter: { ...scope, id: c.id }, update: { $set: { live: c.after } }, upsert: true },
+                        })),
+                        { session },
+                    )
+                for (const c of dc) {
+                    if (c.after) c.after.revision = dr + 1
+                    if (!c.before) created.push({ type: "drawing", id: c.id, revision: dr + 1 })
+                }
+                if (dc.length)
+                    await Drawings.bulkWrite(
+                        dc.map((c) =>
+                            c.after
+                                ? {
+                                      updateOne: {
+                                          filter: { ...scope, _id: c.id },
+                                          update: { $set: { shape: c.after.shape, author: c.after.author, revision: dr + 1 } },
+                                          upsert: true,
+                                      },
+                                  }
+                                : { deleteOne: { filter: { ...scope, _id: c.id } } },
+                        ),
+                        { session },
+                    )
+                if (entry)
+                    await TableOps.updateOne({ _id: entry._id }, { $set: { state: cmd.action === "undo" ? "redo" : "undo" } }, { session })
+                else {
+                    const stale = stack.rows
+                        .filter((r) => r.state === "redo")
+                        .concat(stack.rows.filter((r) => r.state === "undo").slice(49))
+                    if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
+                    const header = { ...scope, version, operation }
+                    await Changes.insertMany(
+                        [...tc.map((token) => ({ ...header, token })), ...dc.map((drawing) => ({ ...header, drawing }))],
+                        { session, ordered: true },
+                    )
+                }
+                const revision = kind === "drawings" ? dr + 1 : sequence
+                await new TableOps({
+                    ...who,
+                    operation,
+                    sequence,
+                    signature,
+                    kind,
+                    revision,
+                    created,
+                    drawingFields: fields.length ? fields : undefined,
+                    tokenFields: tokenKeys.length ? tokenKeys : undefined,
+                    state: entry ? "done" : "undo",
+                    accessVersion: campaign.accessVersion,
+                }).save({ session })
+                if (kind === "drawings")
+                    await new DrawingOps({
+                        ...scope,
+                        actor,
+                        realUserId,
+                        version,
+                        operation,
+                        signature,
+                        revision,
+                        accessVersion: campaign.accessVersion,
+                    }).save({ session })
+                const next = await tableStack(who, session)
+                return {
+                    repeat: false as const,
+                    ownerId: campaign.ownerId,
+                    tc,
+                    dc,
+                    sceneId,
+                    revision,
+                    created,
+                    tokenRevision: scene.tokenRevision,
+                    drawingRevision: scene.drawingRevision,
+                    cursor: { sequence, undo: next.undo?.operation, redo: next.redo?.operation },
+                }
+            },
+            { readConcern: { level: "snapshot" } },
+        )
+        .catch((e) => {
+            if (e instanceof z.ZodError) throw invalid()
+            throw e
+        })
+    if (result.repeat)
+        return ok(
+            { operation, revision: result.revision, created: result.created, synced: true, repeated: true },
+            { headers: privateHeaders },
+        )
+    const { tc, dc, cursor, sceneId, revision, created, tokenRevision, drawingRevision } = result
+    if (!live) invalidateRooms(campaignId)
+    if (tc.length) invalidatePreviews(campaignId, cursor.sequence)
+    await recordAudit({
+        userId: actor,
+        entidade: tc.length ? "TokenCena" : "DesenhoCena",
+        entidadeId: sceneId,
+        acao: "ATUALIZAR",
+        depois: {
+            campaignId,
+            realUserId,
+            operation,
+            action: cmd.action,
+            revision,
+            draft: false,
+            ids: tc.map((t) => t.id),
+            drawingIds: dc.map((d) => d.id),
+        },
+    })
+    let synced = true
+    if (!live && tc.length)
+        synced = await notifyTokens(
+            campaignId,
+            tc.every((c) => [c.before, c.after].every((t) => !t || !visible(t))) ? result.ownerId : undefined,
+            false,
+        )
+    if (!live && dc.length) synced = (await notify(campaignId)) && synced
+    const moved =
+        cmd.action === "move"
+            ? tc.flatMap(({ after: t }) => (t ? [{ id: t.id, revision: t.revision, position: t.position }] : []))
+            : undefined
+    return ok(
+        {
+            operation,
+            revision,
+            created,
+            cursor,
+            tokenRevision,
+            drawingRevision,
+            synced,
+            moved,
+            refreshTokens: live && !!tc.length && !moved,
+            updates: live ? dc.map(({ id, after }) => ({ id, after })) : undefined,
+            item: kind === "drawings" ? (dc[0]?.after ?? undefined) : undefined,
+        },
+        { headers: privateHeaders },
+    )
+}

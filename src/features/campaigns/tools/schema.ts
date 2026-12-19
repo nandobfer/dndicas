@@ -3,12 +3,16 @@ import { point, shape } from "../drawings/schema"
 import { options } from "./measure-options"
 export { modes, options } from "./measure-options"
 export type Options = z.infer<typeof options>
+const style = z
+    .strictObject({ color: z.string().regex(/^#[a-f\d]{6}$/i), stroke: z.number().min(1).max(40), opacity: z.number().min(0.1).max(1) })
+    .optional()
 export const frame = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.enum(["pointer", "ping", "focus"]), at: point }),
     z.strictObject({
         kind: z.literal("measure"),
         points: z.array(point).min(2).max(128),
         options,
+        style,
     }),
     z.strictObject({ kind: z.literal("preview"), shape }),
 ])
@@ -18,6 +22,7 @@ export const gestureFrame = z.discriminatedUnion("kind", [
         kind: z.literal("measure"),
         points: z.array(point).min(2).max(128),
         options,
+        style,
     }),
     z.strictObject({ kind: z.literal("preview"), shape }),
 ])

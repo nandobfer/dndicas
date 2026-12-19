@@ -16,6 +16,7 @@ export type DrawingBoard = {
     items: Drawing[]
 }
 export type DrawingResult = {
+    created?: import("../table/editor/schema").Ref[]
     revision: number
     synced: boolean
     item?: Drawing
@@ -52,7 +53,7 @@ function applyBoard(board: DrawingBoard, cmd: Command, memberId: string, tempId?
     }
 }
 
-export function useCampaignDrawings(c: Campaign, publication: number, draft: boolean, paused: boolean) {
+export function useCampaignDrawings(c: Campaign, publication: number, draft: boolean, paused: boolean, created?: (id: string) => void) {
     const room = useRoom()
     const section = "table",
         url = `/campaigns/${c.id}/${section}/drawings`,
@@ -98,7 +99,7 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
                 : unwrapApi(
                       (
                           await api.post<ApiResponse<DrawingResult>>(url + "/commands", cmd, {
-                              headers: { "X-Operation": operation, "If-Match": publication },
+                              headers: { "X-Operation": operation, "If-Match": publication, "X-Access-Version": c.accessVersion },
                           })
                       ).data,
                   ),
@@ -111,6 +112,10 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
             const current = client.getQueryData<DrawingBoard>(key)
             if (current && context && current.revision + 1 === result.revision)
                 client.setQueryData<DrawingBoard>(key, applyBoard(current, context.cmd, memberId, undefined, result))
+            if (context?.cmd.action === "create") {
+                const id = result.item?.id ?? result.created?.[0]?.id
+                if (id) created?.(id)
+            }
             if (!result.synced) toast.warning("Desenho salvo. A sincronização da mesa pode demorar.")
         },
         onError: (e) => {
@@ -118,19 +123,16 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
                 return void toast.error("O desenho ou a publicação mudou. Revise a mesa antes de continuar.")
             toast.error(apiErrorMessage(e, "Não foi possível salvar o desenho. Confira a mesa e tente novamente."))
         },
-        onSettled: async () => {
-            if (room?.ready) return
+        onSettled: async (_, error) => {
+            if (room?.ready && !error) return
+            await client.invalidateQueries({ queryKey: ["campaigns", user, id, "tokens", "table"] })
             await client.invalidateQueries({ queryKey: key })
         },
     })
     const blocked = draft || paused || room?.ready === false || !data || query.isError || mutation.isPending
     const pending = mutation.variables
     const preview =
-        data &&
-        pending &&
-        room?.drawingOperation !== pending.operation &&
-        (mutation.isPending || mutation.isError) &&
-        pending.cmd.action === "create"
+        data && pending && room?.drawingOperation !== pending.operation && mutation.isPending && pending.cmd.action === "create"
             ? applyBoard(data, pending.cmd, memberId, pending.tempId)
             : data
     return {
