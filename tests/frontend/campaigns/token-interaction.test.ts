@@ -52,6 +52,17 @@ it("preserva captura e distância do grupo, lê Shift até o último evento e co
     })
     expect(state.local).toEqual([])
 })
+it("não redimensiona por clique e mede deltas nos eixos do retrato a 45°", () => {
+    const { tool, a } = setup()
+    a.selected = [{ ...t, circle: true, rotation: 45, size: { width: 2, height: 2 } }]
+    const p = { x: 36, y: 35 + 70 * Math.SQRT2 }
+    tool.start(p, new PointerEvent("pointerdown"))
+    tool.finish(p, new PointerEvent("pointerup"))
+    expect(a.commit).not.toHaveBeenCalled()
+    tool.start(p, new PointerEvent("pointerdown"))
+    tool.finish({ ...p, y: p.y + 35 * Math.SQRT2 }, new PointerEvent("pointerup"))
+    expect(a.commit).toHaveBeenCalledWith(expect.objectContaining({ patch: { size: { width: 3, height: 3 } } }))
+})
 it("revogação invalida o grupo, cancelamento limpa prévia e seleção aceita Ctrl", () => {
     const { tool, a, stale, state } = setup()
     tool.start(t.position, new PointerEvent("pointerdown"))

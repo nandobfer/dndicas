@@ -36,8 +36,9 @@ export function useCampaignTokens(
         retry: false,
         structuralSharing: (a, b) => latestBoard(a as Board | undefined, b as Board),
     })
-    const data = denied(query.error) || (!draft && query.data?.version !== publication) ? undefined : query.data
-    const version = data?.version ?? publication
+    const outdated = !!query.data && query.data.version !== publication
+    const data = denied(query.error) || outdated ? undefined : query.data
+    const version = publication
     const realtime = useTokenRealtime(c, sceneId, version, draft, refresh)
     const mutation = useMutation({
         gcTime: 0,
@@ -67,6 +68,7 @@ export function useCampaignTokens(
         data: pendingBoard(data, mutation.isPending ? mutation.variables : undefined),
         realtime,
         blocked,
+        outdated,
         error: query.isError,
         commit: (cmd: Command) => {
             if (!blocked) mutation.mutate(cmd)

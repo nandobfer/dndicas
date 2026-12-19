@@ -44,6 +44,24 @@ it("permite localizar token oculto e bloqueado", () => {
     fireEvent.click(screen.getByText(/Oculto · Oculto · Bloqueado/))
     expect(select).toHaveBeenCalledWith("a")
 })
+it.each([
+    [100, 300, 240, 720],
+    [300, 100, 360, 120],
+])("mantém a imagem inteira %i × %i até o recorte", (w, h, width, height) => {
+    render(
+        <TokenFramingEditor
+            item={{ ...t, circle: true, size: { width: 2, height: 1 }, framing: { scale: 2, offsetX: 0.25, offsetY: 0.5 } }}
+            save={vi.fn()}
+        />,
+    )
+    const img = screen.getByAltText(t.name)
+    Object.defineProperties(img, { naturalWidth: { value: w }, naturalHeight: { value: h } })
+    fireEvent.load(img)
+    expect(img.style.width).toBe(`${width}px`)
+    expect(img.style.height).toBe(`${height}px`)
+    expect(img.style.left).toBe(`${90 - width / 2}px`)
+    expect(img.style.top).toBe(`${60 - height / 2}px`)
+})
 it("salva o recorte separado da imagem e restaura os valores", () => {
     const save = vi.fn()
     render(<TokenFramingEditor item={t} save={save} />)

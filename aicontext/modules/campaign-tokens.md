@@ -20,6 +20,8 @@ Após 24 horas, cada novo upload verifica até cinco arquivos antigos. A limpeza
 
 `tokens/geometry.ts` usa coordenadas do mundo e as funções do mapa calibrado. A referência do grupo recebe o encaixe, os demais recebem o mesmo deslocamento. Shift ignora apenas o encaixe. `tokens/renderer.ts` desenha nas camadas do Canvas e `tokens/animation.ts` compõe GIFs com `gifuct-js`, incluindo descarte e transparência.
 
-`POST /table/tokens/gestures` usa `X-Sequence` crescente e `X-Cancel: 1` para encerrar. `campaigns.tokens.preview`, `.cancelled` e `.changed` usam canais privados individuais. O servidor filtra seleções mistas; a presença não transporta tokens. O limite de 20 Hz e a validade de 1,5 s usam `gestureScope` em memória do processo. A confirmação final passa pela API mesmo sem prévias. TanStack Query revalida ao recuperar a conexão, no foco e a cada 15 s.
+`POST /table/tokens/gestures` usa `X-Sequence` crescente e `X-Cancel: 1` para encerrar, inclusive antes do primeiro quadro. Os canais individuais recebem avisos sem IDs ou posições dos tokens. `GET /table/tokens/gestures/[memberId]` entrega o último quadro após validar vínculo, visibilidade, publicação, revisão e `accessVersion`. O limite de 20 Hz e a validade de 1,5 s usam `gestureScope` em memória do processo. A entrega requer o mesmo processo para POST e GET. A confirmação final passa pela API mesmo sem prévias. TanStack Query revalida ao recuperar a conexão, no foco e a cada 15 s.
+
+A câmera acompanha a cena e a revisão da imagem. Republicar reinicia os gestos. A preparação usa a revisão do mapa exibido em `If-Match`; se a consulta divergir, o mestre deve revisar a cena antes de editar os tokens, mantendo o rascunho local. Minimizar a preparação esconde os painéis de tokens.
 
 [Validação e laboratório](../../docs/campaigns/validacao-dnd-88.md).

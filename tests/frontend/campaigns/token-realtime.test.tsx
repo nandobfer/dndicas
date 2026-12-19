@@ -10,22 +10,27 @@ vi.mock("@/lib/pusher/client", () => ({
     releaseChannel: vi.fn(),
     isPusherClientAvailable: () => true,
 }))
-it("ignora publicação e sequência antigas e encerra a prévia no cancelamento e no desmonte", () => {
+const get = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/api", () => ({ api: { get } }))
+it("ignora publicação e sequência antigas e encerra a prévia no cancelamento e no desmonte", async () => {
     vi.useFakeTimers()
     try {
         const refresh = vi.fn(),
             c = { id: "c", me: { id: "b", userId: "b" } } as Campaign
         const { result, unmount } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
         const e = { campaignId: "c", sceneId: "s", version: 1, memberId: "a", kind: "move", sequence: 2, at: Date.now(), items: [] }
-        act(() => listeners.get(events.preview)!({ ...e, version: 0 }))
+        await act(async () => listeners.get(events.preview)!({ ...e, version: 0 }))
         expect(result.current.frames).toHaveLength(0)
-        act(() => listeners.get(events.preview)!(e))
+        get.mockResolvedValueOnce({ data: { data: e } })
+        await act(async () => listeners.get(events.preview)!(e))
+        expect(get).toHaveBeenCalledWith("/campaigns/c/table/tokens/gestures/a", expect.anything())
         expect(result.current.frames).toHaveLength(1)
         act(() => listeners.get(events.cancelled)!({ ...e, sequence: 4 }))
         act(() => vi.advanceTimersByTime(90))
-        act(() => listeners.get(events.preview)!({ ...e, sequence: 3 }))
+        await act(async () => listeners.get(events.preview)!({ ...e, sequence: 3 }))
         expect(result.current.frames).toHaveLength(0)
-        act(() => listeners.get(events.preview)!({ ...e, sequence: 5 }))
+        get.mockResolvedValueOnce({ data: { data: { ...e, sequence: 5 } } })
+        await act(async () => listeners.get(events.preview)!({ ...e, sequence: 5 }))
         expect(result.current.frames).toHaveLength(1)
         unmount()
         expect(listeners.size).toBe(0)

@@ -2,7 +2,7 @@ import { portraitInitials } from "@/features/campaign-shared/components/visuals"
 import type { Frame } from "../maps/renderer"
 import type { View } from "./schema"
 import type { imagePool } from "./animation"
-import { tokenBounds } from "./geometry"
+import { framedImage, resizeHandle, tokenBounds } from "./geometry"
 import { worldToScreen } from "../maps/geometry"
 export function inView(t: View, f: Frame) {
     const b = tokenBounds(t, f.grid.size),
@@ -29,11 +29,10 @@ export function drawToken(ctx: CanvasRenderingContext2D, t: View, f: Frame, pool
     ctx.textAlign = "center"
     ctx.textBaseline = "middle"
     if (img) {
-        const { scale, offsetX, offsetY } = t.framing,
-            k = (t.circle ? Math.max : Math.min)(w / img.width, h / img.height) * scale
-        ctx.translate(offsetX * w, offsetY * h)
+        const { x, y, width, height } = framedImage(w, h, img, t.circle, t.framing)
+        ctx.translate(x, y)
         if (t.flipX) ctx.scale(-1, 1)
-        ctx.drawImage(img, (-img.width * k) / 2, (-img.height * k) / 2, img.width * k, img.height * k)
+        ctx.drawImage(img, -width / 2, -height / 2, width, height)
     } else {
         ctx.fillStyle = "#19263b"
         ctx.fill()
@@ -73,7 +72,7 @@ export function drawSelection(ctx: CanvasRenderingContext2D, t: View, f: Frame, 
     ctx.strokeRect(min.x, min.y, max.x - min.x, max.y - min.y)
     if (handles) {
         ctx.fillStyle = "#fff"
-        for (const p of [max, { x: t.position.x, y: min.y - 18 * u }]) {
+        for (const p of [resizeHandle(t, f.grid.size), { x: t.position.x, y: min.y - 18 * u }]) {
             ctx.beginPath()
             ctx.arc(p.x, p.y, 6 * u, 0, Math.PI * 2)
             ctx.fill()

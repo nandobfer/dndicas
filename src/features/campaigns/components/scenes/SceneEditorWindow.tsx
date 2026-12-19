@@ -92,6 +92,13 @@ export function SceneEditorWindow({
                         {base && base.mapVersionId === map.mapVersionId ? (
                             <TokenWorkspace
                                 draft
+                                publication={base.revision}
+                                reload={async () => {
+                                    block(true)
+                                    const latest = await reload()
+                                    compare(latest)
+                                    if (!latest) fail("Cena indisponível. Confira a biblioteca.")
+                                }}
                                 map={base}
                                 campaign={campaign}
                                 paused={locked || !visible}

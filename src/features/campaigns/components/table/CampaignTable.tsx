@@ -75,7 +75,7 @@ export default function CampaignTable({
             )}
             {scene ? (
                 <TokenWorkspace
-                    key={`${scene.id}:${table.data?.version}`}
+                    key={`${scene.id}:${scene.imageRevision}`}
                     map={scene}
                     campaign={campaign}
                     publication={table.data?.version}

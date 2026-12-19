@@ -48,8 +48,9 @@ export function executeCommand(
             return [inserted(tok)]
         }
         case "edit":
-            return selected.map((item) => {
+            return selected.map((item, index) => {
                 const next = update(item, cmd.patch)
+                if (item.layer !== next.after.layer) next.after.order = order + index
                 if (
                     (item.kind === "pseudo" && (!next.after.hidden || next.after.layer !== "master")) ||
                     (item.kind !== "image" && !next.after.circle)
@@ -75,6 +76,12 @@ export function executeCommand(
                 d = cmd.direction
             if (d === "front" || d === "back") return [update(t, { order: d === "front" ? order : group[0].order - 1 })]
             const neighbor = group[i + (d === "up" ? 1 : -1)]
+            if (neighbor && group.some((item, j) => item.order === group[j - 1]?.order)) {
+                const j = group.indexOf(neighbor)
+                group[i] = neighbor
+                group[j] = t
+                return group.flatMap((item, index) => (item.order === index + 1 ? [] : [update(item, { order: index + 1 })]))
+            }
             return neighbor ? [update(t, { order: neighbor.order }), update(neighbor, { order: t.order })] : []
         }
         default:

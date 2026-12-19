@@ -1,29 +1,43 @@
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
-import { normalizeFraming } from "../../tokens/geometry"
+import { framedImage, normalizeFraming } from "../../tokens/geometry"
+import { rotate, add } from "../../maps/geometry"
 import { initialFrame, type View } from "../../tokens/schema"
 export function TokenFramingEditor({ item, save }: { item: View; save: (frame: View["framing"]) => void }) {
     const [frame, set] = useState(item.framing),
         drag = useRef<{ x: number; y: number } | null>(null)
+    const [image, loaded] = useState({ width: 1, height: 1 })
+    const unit = 120 / Math.max(item.size.width, item.size.height)
+    const width = unit * item.size.width,
+        height = unit * item.size.height
+    const rect = framedImage(width, height, image, item.circle, frame)
     return (
         <div className="grid gap-2">
             <div
-                className="mx-auto size-32 touch-none overflow-hidden rounded-full border-4 bg-black/30"
-                style={{ borderColor: item.color }}
+                className="relative mx-auto my-7 touch-none overflow-hidden bg-black/30"
+                style={{
+                    width,
+                    height,
+                    borderRadius: item.circle ? "50%" : 0,
+                    outline: `2px solid ${item.color}`,
+                    transform: `rotate(${item.rotation}deg)`,
+                }}
                 onPointerDown={(e) => {
                     e.currentTarget.setPointerCapture(e.pointerId)
-                    drag.current = { x: e.clientX - frame.offsetX * 120, y: e.clientY - frame.offsetY * 120 }
+                    drag.current = add(rotate({ x: e.clientX, y: e.clientY }, -item.rotation), rect, -1)
                 }}
                 onLostPointerCapture={() => (drag.current = null)}
                 onPointerMove={(e) => {
-                    if (drag.current)
+                    if (drag.current) {
+                        const p = rotate({ x: e.clientX, y: e.clientY }, -item.rotation)
                         set(
                             normalizeFraming({
                                 ...frame,
-                                offsetX: (e.clientX - drag.current.x) / 120,
-                                offsetY: (e.clientY - drag.current.y) / 120,
+                                offsetX: (p.x - drag.current.x) / width,
+                                offsetY: (p.y - drag.current.y) / height,
                             }),
                         )
+                    }
                 }}
             >
                 {/* eslint-disable-next-line @next/next/no-img-element -- imagem autenticada */}
@@ -31,8 +45,15 @@ export function TokenFramingEditor({ item, save }: { item: View; save: (frame: V
                     alt={item.name}
                     draggable={false}
                     src={item.image}
-                    className="size-full cursor-move object-cover"
-                    style={{ transform: `translate(${100 * frame.offsetX}%,${100 * frame.offsetY}%) scale(${frame.scale})` }}
+                    className="absolute max-w-none cursor-move"
+                    onLoad={({ currentTarget }) => loaded({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
+                    style={{
+                        width: rect.width,
+                        height: rect.height,
+                        left: (width - rect.width) / 2 + rect.x,
+                        top: (height - rect.height) / 2 + rect.y,
+                        transform: item.flipX ? "scaleX(-1)" : undefined,
+                    }}
                 />
             </div>
             <label>

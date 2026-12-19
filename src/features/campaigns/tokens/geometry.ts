@@ -39,11 +39,18 @@ export function translateTokenGroup<T extends Shape>(items: T[], g: Grid, p: Poi
     return items.map((t) => ({ ...t, position: add(t.position, delta) }))
 }
 export const rotateToken = (t: Shape, p: Point) => (450 + (Math.atan2(p.y - t.position.y, p.x - t.position.x) * 180) / Math.PI) % 360
-export function resizeToken(t: Shape, p: Point, s: number) {
-    const q = add(p, t.position, -1),
-        side = (v: number) => Math.max(0.1, Math.min(100, Math.round((Math.abs(v) * 20) / s) / 10))
-    const width = side(q.x)
-    return { width, height: t.circle ? width : side(q.y) }
+export function resizeHandle(t: Shape, s: number) {
+    return add(t.position, rotate({ x: (t.size.width * s) / 2, y: (t.size.height * s) / 2 }, t.rotation))
+}
+export function resizeToken(t: Shape, p: Point, s: number, start = resizeHandle(t, s)) {
+    const delta = rotate(add(p, start, -1), -t.rotation)
+    const side = (v: number, d: number) => Math.max(0.1, Math.min(100, v + Math.round((d * 20) / s) / 10))
+    const width = side(t.size.width, delta.x)
+    return { width, height: t.circle ? side(t.size.height, delta.x) : side(t.size.height, delta.y) }
+}
+export function framedImage(w: number, h: number, image: Shape["size"], circle: boolean, frame: Shape["framing"]) {
+    const k = (circle ? Math.max : Math.min)(w / image.width, h / image.height) * frame.scale
+    return { width: image.width * k, height: image.height * k, x: frame.offsetX * w, y: frame.offsetY * h }
 }
 export function normalizeFraming(f: Shape["framing"]) {
     const limit = (f.scale - 1) / 2,

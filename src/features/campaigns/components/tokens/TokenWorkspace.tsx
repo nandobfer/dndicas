@@ -1,4 +1,6 @@
-import { useEffect, useState, type MouseEvent } from "react"
+import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
+import { PreparationVisible } from "../table/PreparationWindow"
+import type { Camera } from "../../maps/geometry"
 import { createPortal } from "react-dom"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
@@ -16,7 +18,13 @@ import { TokenLibrary } from "./TokenLibrary"
 import { TokenLayers } from "./TokenLayers"
 import { TokenInspector } from "./TokenInspector"
 const position = { x: 42, y: 0 }
-export function TokenWorkspace({
+export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camera">) {
+    const camera = useRef<Camera | null>(null)
+    return <Session key={props.draft ? "draft" : props.publication} {...props} camera={camera} />
+}
+function Session({
+    camera,
+    reload,
     campaign,
     map,
     publication = 0,
@@ -25,6 +33,8 @@ export function TokenWorkspace({
     saved,
 }: {
     campaign: Campaign
+    camera: RefObject<Camera | null>
+    reload?: () => void
     map: Preview & { id: string }
     publication?: number
     draft?: boolean
@@ -39,7 +49,15 @@ export function TokenWorkspace({
         [ids, select] = useState<string[]>([]),
         [confirm, ask] = useState<Command>(),
         [mini, minimize] = useState(false)
-    const { data, blocked, error, realtime, commit } = useCampaignTokens(campaign, map.id, draft, publication, paused, saved)
+    const visible = useContext(PreparationVisible)
+    const { data, blocked, error, realtime, commit, outdated } = useCampaignTokens(
+        campaign,
+        map.id,
+        draft,
+        publication,
+        paused || !visible,
+        saved,
+    )
     const owner = campaign.me.role === "owner",
         items = data?.items ?? [],
         selected = items.filter((t) => ids.includes(t.id)),
@@ -127,7 +145,12 @@ export function TokenWorkspace({
                 }
             }}
         >
-            <SceneViewport map={map} onControl={attach} />
+            <SceneViewport map={map} onControl={attach} retained={camera} />
+            {draft && outdated && (
+                <Button className="absolute bottom-8 left-2" onClick={reload}>
+                    Cena alterada · Revisar sem perder rascunho
+                </Button>
+            )}
             {control && (
                 <TokenToolbar
                     owner={owner}
@@ -182,7 +205,8 @@ export function TokenWorkspace({
                     Conflito · Manter versão da mesa
                 </Button>
             ) : null}
-            {panel &&
+            {visible &&
+                panel &&
                 title &&
                 data &&
                 !mini &&
@@ -241,7 +265,7 @@ export function TokenWorkspace({
                     Restaurar · {title}
                 </Button>
             )}
-            {confirm && (
+            {visible && confirm && (
                 <ConfirmDialog
                     open
                     onOpenChange={() => ask(undefined)}

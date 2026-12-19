@@ -7,6 +7,7 @@ import { recordAudit } from "@/lib/db"
 import { getFileObject } from "@/lib/storage/s3"
 import { publicProxyContentType } from "@/lib/storage/public-proxy"
 import { Scenes } from "../models/scenes"
+import { CampaignModel } from "../models"
 import { Tokens, TokenOps, type Change } from "../models/tokens"
 import { command, newToken, type Token, type Board } from "../tokens/schema"
 import { resolveTokenOrder } from "../tokens/geometry"
@@ -18,7 +19,7 @@ import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
 import { history, reverse } from "./token-history"
-import { notifyTokens, preview } from "./token-realtime"
+import { notifyTokens, pendingPreview, preview } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
 
 function route(draft: boolean) {
@@ -28,7 +29,8 @@ function route(draft: boolean) {
             write = req.method === "POST",
             gesture = !draft && path[0] === "gestures",
             image = !write && path.length === 2 && path[1] === "image"
-        if (write ? path.length !== 1 || (!gesture && path[0] !== "commands") : path.length && !image) throw missing()
+        const delivery = !write && gesture && path.length === 2 && objectId.safeParse(path[1]).success
+        if (write ? path.length !== 1 || (!gesture && path[0] !== "commands") : path.length && !image && !delivery) throw missing()
         const campaignId = String((await requireCampaignMember(params.id, actor)).campaign._id)
         const body = write ? await req.json().catch(() => null) : null
         const cmd = write ? command.safeParse(body).data : undefined
@@ -61,10 +63,22 @@ function route(draft: boolean) {
             }
             if (cmd && String(version) !== req.headers.get("If-Match")) throw conflict()
             if (image && String(version) !== new URL(req.url).searchParams.get("v")) throw missing()
+            const frame = delivery ? pendingPreview(campaignId, version, path[1]) : undefined
+            if (
+                delivery &&
+                (!frame || frame.data.sceneId !== sceneId || frame.revision !== revision || frame.accessVersion !== campaign.accessVersion)
+            )
+                return { type: "delivery" as const, frame: undefined, items: [] }
             const rows = await Tokens.find({
                 ...scope,
                 ...(!owner ? { "live.hidden": false, "live.layer": { $ne: "master" }, "live.kind": { $ne: "pseudo" } } : {}),
-                ...(image ? { id: path[0] } : gesture && cmd?.action === "move" ? { id: { $in: cmd.targets.map((t) => t.id) } } : {}),
+                ...(frame
+                    ? { id: { $in: frame.data.items.map((t) => t.id) } }
+                    : image
+                      ? { id: path[0] }
+                      : gesture && cmd?.action === "move"
+                        ? { id: { $in: cmd.targets.map((t) => t.id) } }
+                        : {}),
             })
                 .select(draft ? "id live base draft" : "id live")
                 .session(session)
@@ -81,6 +95,8 @@ function route(draft: boolean) {
             if (cmd?.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
             const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version)
             if (!owner) for (const t of list) if (!access(t).public) items.delete(t.id)
+            if (frame)
+                return { type: "delivery" as const, frame, items: frame.data.items.filter((t) => items.get(t.id)?.revision === t.revision) }
             if (image) {
                 const item = items.get(path[0]),
                     key = item && access(item).key
@@ -97,6 +113,7 @@ function route(draft: boolean) {
                 )
                 return {
                     type: "gesture" as const,
+                    accessVersion: campaign.accessVersion,
                     revision,
                     owner: campaign.ownerId,
                     privateIds: new Set(moved.filter((t) => !access(items.get(t.id)!).public).map((t) => t.id)),
@@ -204,7 +221,24 @@ function route(draft: boolean) {
                 throw e
             }
         }
-        if (result.type === "gesture") await preview(result.data, result.owner, result.privateIds, result.revision)
+        if (result.type === "delivery") {
+            const { frame, items } = result
+            const current =
+                frame &&
+                items.length &&
+                (await CampaignModel.exists({
+                    _id: campaignId,
+                    status: "active",
+                    revision: frame.revision,
+                    accessVersion: frame.accessVersion,
+                    "table.version": frame.data.version,
+                }))
+            return ok(
+                current && frame && pendingPreview(campaignId, frame.data.version, path[1]) === frame ? { ...frame.data, items } : null,
+                { headers: privateHeaders },
+            )
+        }
+        if (result.type === "gesture") await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion)
         if (result.type === "write") {
             await recordAudit({
                 userId: actor,

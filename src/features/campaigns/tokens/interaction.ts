@@ -1,7 +1,16 @@
 import { add, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { TableTool } from "../table/extensions"
-import { hitTestToken, resizeToken, rotateToken, snapTokenPosition, tokenBounds, tokensInSelection, translateTokenGroup } from "./geometry"
+import {
+    hitTestToken,
+    resizeHandle,
+    resizeToken,
+    rotateToken,
+    snapTokenPosition,
+    tokenBounds,
+    tokensInSelection,
+    translateTokenGroup,
+} from "./geometry"
 import { newToken, references, type Command, type Origin, type View } from "./schema"
 export type Actions = {
     items: View[]
@@ -60,7 +69,12 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (e.type !== "pointerup") a.send(cmd)
             }
             if (mode === "resize" || mode === "rotate") {
-                const patch = mode === "resize" ? { size: resizeToken(t, p, a.grid.size) } : { rotation: rotateToken(t, p) }
+                if (Math.hypot(p.x - start.x, p.y - start.y) * zoom() <= 3) {
+                    cmd = undefined
+                    state.local = []
+                    return paint()
+                }
+                const patch = mode === "resize" ? { size: resizeToken(t, p, a.grid.size, start) } : { rotation: rotateToken(t, p) }
                 cmd = { action: "edit", targets: references(group), patch }
                 state.local = [{ ...t, ...patch }]
             }
@@ -82,7 +96,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const s = a.grid.size,
                 first = a.selected[0]
             if (a.owner && a.selected.length === 1 && !first.locked) {
-                const { min, max } = tokenBounds(first, s)
+                const { min } = tokenBounds(first, s),
+                    max = resizeHandle(first, s)
                 if (near(max, p) || near({ x: first.position.x, y: min.y - 18 / zoom() }, p)) {
                     group = [first]
                     mode = near(max, p) ? "resize" : "rotate"

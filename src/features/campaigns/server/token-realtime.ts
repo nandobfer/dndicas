@@ -32,7 +32,13 @@ export type Preview = {
     kind: string
     items: Pick<Shape, "id" | "revision" | "position">[]
 }
-export async function preview(data: Preview, owner: string, privateIds: Set<string>, revision: number) {
+type Pending = { data: Preview; revision: number; accessVersion: number; timer: ReturnType<typeof setTimeout> }
+const pending = new Map<string, Pending>()
+export function pendingPreview(campaignId: string, version: number, memberId: string) {
+    const frame = pending.get(`${campaignId}:${version}:${memberId}`)
+    if (frame && Date.now() - frame.data.at < GESTURE_TTL) return frame
+}
+export async function preview(data: Preview, owner: string, privateIds: Set<string>, revision: number, accessVersion: number) {
     const { campaignId, sceneId, version } = data,
         now = Date.now(),
         key = campaignId + ":" + version
@@ -45,14 +51,24 @@ export async function preview(data: Preview, owner: string, privateIds: Set<stri
     scopes.set(key, { scope, at: now })
     const cancel = !data.items.length
     if (cancel) {
-        if (!scope.cancel(data.memberId, data.kind)) return
+        if (!scope.cancel(data.memberId, data.kind, data.sequence, now)) return
     } else if (!scope.accept(data, now)) return
+    const slot = `${key}:${data.memberId}`
+    clearTimeout(pending.get(slot)?.timer)
+    if (cancel) pending.delete(slot)
+    else {
+        const timer = setTimeout(() => {
+            if (pending.get(slot)?.data === data) pending.delete(slot)
+        }, GESTURE_TTL).unref()
+        pending.set(slot, { data, revision, accessVersion, timer })
+    }
     const users = await authorizedUsers(campaignId)
-    if (!(await CampaignModel.exists({ _id: campaignId, revision, status: "active", "table.version": version }))) return
+    if (!(await CampaignModel.exists({ _id: campaignId, revision, accessVersion, status: "active", "table.version": version }))) return
+    const signal = { campaignId, sceneId, version, memberId: data.memberId, kind: data.kind, sequence: data.sequence, at: data.at }
     for (const admin of [false, true]) {
         const channels = users.filter((u) => (u === owner) === admin).map(campaignsUserChannel)
         const items = data.items.filter((i) => admin || !privateIds.has(i.id))
         if (channels.length && (items.length || (cancel && (admin || !privateIds.size))))
-            await publishToChannels(channels, cancel ? events.cancelled : events.preview, { ...data, items })
+            await publishToChannels(channels, cancel ? events.cancelled : events.preview, signal)
     }
 }

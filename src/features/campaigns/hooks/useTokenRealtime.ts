@@ -22,6 +22,8 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
             scope = gestureScope(sceneId, version),
             timers = new Map<string, ReturnType<typeof setTimeout>>()
         const cancelled = new Map<string, number>()
+        const requests = new AbortController()
+        let generation = 0
         const clear = (key: string) => {
             clearTimeout(timers.get(key))
             timers.delete(key)
@@ -29,13 +31,37 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         }
         const update = (e: { campaignId: string }) => {
             if (e.campaignId === id) {
+                generation++
                 set([])
                 refresh()
             }
         }
-        const preview = (e: Preview) => {
+        const preview = async (signal: Omit<Preview, "items">) => {
             if (
                 draft ||
+                signal.campaignId !== id ||
+                signal.sceneId !== sceneId ||
+                signal.version !== version ||
+                signal.memberId === member ||
+                signal.sequence <= (cancelled.get(signal.memberId) ?? 0)
+            )
+                return
+            const epoch = generation
+            const response = await api
+                .get<{ data: Preview | null }>(`/campaigns/${id}/table/tokens/gestures/${encodeURIComponent(signal.memberId)}`, {
+                    signal: requests.signal,
+                })
+                .catch(() => undefined)
+            if (requests.signal.aborted || epoch !== generation) return
+            if (!response) {
+                fail(true)
+                refresh()
+                return
+            }
+            const e = response.data.data
+            if (
+                !e ||
+                e.memberId !== signal.memberId ||
                 e.campaignId !== id ||
                 e.memberId === member ||
                 e.sequence <= (cancelled.get(e.memberId) ?? 0) ||
@@ -59,6 +85,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         channel.bind(events.preview, preview)
         channel.bind(events.cancelled, cancel)
         return () => {
+            requests.abort()
             timers.forEach(clearTimeout)
             scope.destroy()
             channel.unbind(events.tokens, update)

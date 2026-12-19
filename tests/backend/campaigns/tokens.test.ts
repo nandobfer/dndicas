@@ -9,7 +9,8 @@ import { TokenOps, Tokens, TokenAssets } from "@/features/campaigns/models/token
 import { collectOrphans } from "@/features/campaigns/server/token-assets"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { tableTokens, draftTokens } from "@/features/campaigns/server/tokens"
-import { sceneTokens } from "@/features/campaigns/server/token-scenes"
+import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
+import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
 import { references, type Board } from "@/features/campaigns/tokens/schema"
 const m = vi.hoisted(() => ({ actor: "gm", publish: vi.fn(), audit: vi.fn(), get: vi.fn(), remove: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
@@ -38,6 +39,18 @@ beforeEach(async () => {
     sceneId = oid()
     npcId = oid()
     const scene = { name: "Praça", mapId: oid(), mapVersionId: oid(), grid: initialGrid }
+    const entry = { campaignId: id, operation: "map", createdBy: "gm" }
+    const asset = await MapAssets.create({ ...entry, width: 640, height: 480, state: "ready", storageKey: "secret", mimeType: "image/png" })
+    await Maps.create({ ...entry, _id: scene.mapId, currentVersionId: scene.mapVersionId, status: "active", name: "Mapa" })
+    await MapVersions.create({
+        ...entry,
+        _id: scene.mapVersionId,
+        mapId: scene.mapId,
+        version: 1,
+        assetId: String(asset._id),
+        grid: initialGrid,
+        calibrated: true,
+    })
     await CampaignModel.create({
         _id: id,
         name: "Mesa",
@@ -66,16 +79,38 @@ beforeEach(async () => {
         masterNotes: "privado",
     })
 })
+function sceneAction(action: "duplicate" | "activate" | "delete", target = sceneId, revision = 2, version = 1) {
+    const path = action === "delete" ? [target] : [target, action]
+    return scenes(
+        new NextRequest("http://localhost/", {
+            method: action === "delete" ? "DELETE" : "POST",
+            headers: { "X-Operation": crypto.randomUUID(), "If-Match": String(revision), "X-Table-Version": String(version) },
+        }),
+        { params: Promise.resolve({ id, path }) },
+    )
+}
 function call(
     body?: unknown,
-    { draft = false, path = body ? ["commands"] : [], version = 1, operation = crypto.randomUUID() as string } = {},
+    {
+        draft = false,
+        path = body ? ["commands"] : [],
+        version = 1,
+        operation = crypto.randomUUID() as string,
+        sequence = 1,
+        cancel = false,
+    } = {},
 ) {
     const params = { id, sceneId, path }
     return (draft ? draftTokens : tableTokens)(
         new NextRequest("http://localhost/?v=1", {
             method: body ? "POST" : "GET",
             body: JSON.stringify(body),
-            headers: { "X-Operation": operation, "If-Match": String(version), "X-Sequence": "1" },
+            headers: {
+                "X-Operation": operation,
+                "If-Match": String(version),
+                "X-Sequence": String(sequence),
+                "X-Cancel": cancel ? "1" : "0",
+            },
         }),
         { params: Promise.resolve(params) },
     )
@@ -105,9 +140,12 @@ it("filtra lista, gestos mistos e imagem; revalida controle de movimento sem lei
         cmd = { action: "move", targets, position, free: true }
     expect((await call(cmd, { path: ["gestures"] })).status).toBe(200)
     const events = m.publish.mock.calls.filter(([channels]) => channels.includes("private-campaigns-u-p"))
-    expect(JSON.stringify(events)).toContain(targets[0].id)
+    expect(JSON.stringify(events)).not.toContain(targets[0].id)
+    expect(JSON.stringify(events)).not.toContain("position")
     expect(JSON.stringify(events)).not.toContain(targets[1].id)
     m.actor = "p"
+    const path = ["gestures", events.at(-1)![2].memberId]
+    expect((await (await call(undefined, { path })).json()).data.items).toEqual([{ ...targets[0], position }])
     const b = await read()
     expect(b.items).toHaveLength(1)
     expect(b.items[0]).toMatchObject({ canMove: true, canFrame: false })
@@ -148,19 +186,16 @@ it("serializa a disputa, deduplica o comando e conserva campos de terceiros ao d
 it("mantém preparação isolada, copia com outro id e remove somente os tokens da cena excluída", async () => {
     expect((await call(add(), { draft: true })).status).toBe(200)
     expect((await read()).items).toEqual([])
-    const original = (await read(true)).items[0],
-        copy = oid()
-    await mongoose.connection.transaction(async (session) => {
-        await sceneTokens(id, sceneId, "duplicate", copy, 8, session)
-        const clone = await Tokens.findOne({ campaignId: id, sceneId: copy }).session(session)
-        expect(clone?.live).toMatchObject({ npcId })
-        expect(clone?.id).not.toBe(original.id)
-        await sceneTokens(id, sceneId, "activate", sceneId, 9, session)
-        await sceneTokens(id, copy, "delete", copy, 10, session)
-    })
+    const original = (await read(true)).items[0]
+    const copy = (await (await sceneAction("duplicate")).json()).data.id
+    const clone = await Tokens.findOne({ campaignId: id, sceneId: copy })
+    expect(clone?.live).toMatchObject({ npcId })
+    expect(clone?.id).not.toBe(original.id)
+    expect((await sceneAction("activate")).status).toBe(200)
+    expect((await sceneAction("delete", copy, 1, 2)).ok).toBe(true)
     expect((await read()).items[0].id).toBe(original.id)
     expect(await Tokens.countDocuments({ campaignId: id, sceneId: copy })).toBe(0)
-    expect((await call(add({ kind: "npc", name: "Outro", npcId: oid() }))).status).toBe(400)
+    expect((await call(add({ kind: "npc", name: "Outro", npcId: oid() }), { version: 2 })).status).toBe(400)
 })
 it("revoga a imagem quando a visibilidade muda durante a abertura do arquivo", async () => {
     await call(add())
@@ -180,11 +215,54 @@ it("não aceita publicar uma posição conflitante e permite manter a versão da
         cmd = { action: "move", targets, position, free: true }
     expect((await call(cmd, { draft: true })).status).toBe(200)
     expect((await call({ ...cmd, position: { x: 200, y: 300 } })).status).toBe(200)
-    await expect(
-        mongoose.connection.transaction((session) => sceneTokens(id, sceneId, "activate", sceneId, 8, session)),
-    ).rejects.toMatchObject({ status: 409 })
+    const before = await read()
+    expect((await sceneAction("activate")).status).toBe(409)
+    expect(await read()).toEqual(before)
     const b = await read(true)
     expect(b.conflicts).toEqual([targets[0].id])
     expect((await call({ action: "discard", targets: references(b.items) }, { version: b.version, draft: true })).status).toBe(200)
     expect((await read(true)).items[0].position.x).toBe(200)
+})
+it.each(["remoção", "ocultação"])("revalida a entrega após %s durante a publicação", async (reason) => {
+    await call(add())
+    const targets = references((await read()).items)
+    m.publish.mockImplementationOnce(async () => {
+        if (reason === "remoção") {
+            await MemberModel.updateOne({ campaignId: id, userId: "p" }, { status: "removed" })
+            await CampaignModel.updateOne({ _id: id }, { $inc: { accessVersion: 1 } })
+        } else await call({ action: "edit", targets, patch: { hidden: true } })
+    })
+    expect((await call({ action: "move", targets, position, free: true }, { path: ["gestures"] })).ok).toBe(true)
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    expect(signal).not.toHaveProperty("items")
+    m.actor = "p"
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    expect(response.status).toBe(reason === "remoção" ? 404 : 200)
+    expect(await response.text()).not.toContain(targets[0].id)
+})
+it.each([true, false])("encerra o gesto mesmo com cancelamento primeiro: %s", async (first) => {
+    await call(add())
+    const targets = references((await read()).items)
+    for (const cancel of [first, !first])
+        await call({ action: "move", targets, position, free: true }, { path: ["gestures"], cancel, sequence: cancel ? 2 : 1 })
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2]
+    expect(signal.sequence).toBe(2)
+    expect(m.publish.mock.calls.some(([, event]) => event === "campaigns.tokens.preview")).toBe(!first)
+    expect((await (await call(undefined, { path: ["gestures", signal.memberId] })).json()).data).toBeNull()
+})
+it("troca vizinhos sobrepostos após mudar de camada e resolve empates antigos", async () => {
+    await call(add())
+    await call(add())
+    const [a, b] = (await read()).items
+    async function edit(id: string, layer: string) {
+        const targets = references((await read()).items.filter((t) => t.id === id))
+        expect((await call({ action: "edit", targets, patch: { layer } })).ok).toBe(true)
+    }
+    await edit(b.id, "objects")
+    await edit(b.id, "creatures")
+    expect((await read()).items[1].order).toBeGreaterThan(Math.max(a.order, b.order))
+    await Tokens.updateMany({ campaignId: id }, { "live.order": 0 })
+    const [first, second] = references((await read()).items)
+    expect((await call({ action: "order", target: first, direction: "up" })).ok).toBe(true)
+    expect((await read()).items.map((t) => t.id)).toEqual([second.id, first.id])
 })
