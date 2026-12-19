@@ -50,7 +50,10 @@ Em 19/12/2026, `python3 dev/campaign-maps/check-wss.py` executou os arquivos de 
 | `/ws`, sem origem, origem recusada e domínio com sufixo adicional | 403 nas três | `origin-rejected` |
 | `/internal` e `/health` | 404 em ambas | ausente |
 
-**F2 e F8 continuam sem aceite público.** A mesa retornou `previa: null`, a rede contém apenas `hocuspocus`, e não foi localizada rota para a porta 3011 nos sites disponíveis do nginx do host. As ferramentas da mesa só consultam dados. O ensaio não consumiu ingressos e não comprova o isolamento entre implantações. Faltam a instalação da regra no proxy público, o diagnóstico pelo card e o ensaio simultâneo com bancos e canais independentes, mesmos IDs de campanha e verificação de documentos, presença e gestos em ambos os sentidos. Consulte o [procedimento público](hocuspocus.md#proxy-wss-e-recusa-de-origem).
+## Rodada 4 · bloqueios para o aceite público
+
+- **F2:** `get_workbench` retornou `previa: null`. As operações disponíveis da mesa são de leitura. `docker ps -a --filter name=dndicas` mostrou somente `dndicas`, e a rede compartilhada continha apenas `hocuspocus`. Não havia duas prévias para consumir ingressos em navegadores e comparar documentos, presença e gestos nos dois sentidos com os mesmos IDs de campanha, bancos e canais independentes.
+- **F8:** não foi identificado o domínio WSS na tarefa nem uma rota para a porta 3011 em `/etc/nginx`. Os arquivos `snippets/hocuspocus-server.conf` e `hocuspocus-origins.map` estavam ausentes nesse diretório. O acesso administrativo ao nginx exigiu autenticação interativa. Nenhuma configuração do host foi alterada. A repetição local confirmou a tabela acima. Falta verificar o cabeçalho na borda e o diagnóstico do card com a origem de uma prévia temporariamente removida e depois restaurada, conforme o [procedimento público](hocuspocus.md#proxy-wss-e-recusa-de-origem).
 
 ## Limites
 
