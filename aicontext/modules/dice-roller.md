@@ -1,6 +1,8 @@
 # Modulo: Dice Roller
 
-[Campanhas com mestre humano](campaign-dice.md) usam `rollDice` diretamente no servidor e uma `mountSharedSurface` por mapa publicado. A espera em SVG é independente: `standby()` limparia os grupos em andamento.
+[Campanhas com mestre humano](campaign-dice.md) usam `rollDice` diretamente no servidor e uma `mountSharedSurface` por mapa publicado. A opção `table` ativa escala e acabamento da mesa. A preparação usa `mountPreview` em outro motor do pool: `standby()` limparia os grupos em andamento. `DiceFactory.create` cria somente os modelos da cena local, sem registrar corpos, tocar sons ou sortear. As transições por unidade usam quadros sob demanda; o modo reduzido aplica logo a posição final. Ao desmontar, cancelar o quadro, remover modelos, liberar materiais individuais e restaurar o tema. Geometrias e texturas pertencem ao motor; contexto perdido invalida a instância.
+
+`resolveDiceAppearance` usa luminância sRGB e escolhe preto/branco para contraste nominal mínimo de 4,5:1. O Lambersond fornece o material base; `matte` aplica acabamento opaco de luz difusa em espaço de câmera apenas nos materiais da mesa. O cache distingue versão, cor e numeração. A barra usa máscaras de corpo, sombra e algarismos em `public/dice/engine/`. Para regenerar após mudar a pose ou atualizar o Lambersond, execute `node dev/campaign-maps/dice-thumbnails.cjs` com Playwright, Chromium e esbuild do laboratório. O gerador renderiza cada modelo sobre fundo transparente com duas cores de inscrição e extrai a diferença. O botão d100 combina os modelos de dezenas e unidades.
 
 ## Objetivo
 

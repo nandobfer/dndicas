@@ -211,12 +211,12 @@ export function preloadDiceBoxAssets() {
 }
 
 /** Pega um motor já pronto, sem esperar nada; `null` quando o pool está vazio. */
-export function acquireWarmDiceBox(): SharedDiceBox | null {
+export function acquireWarmDiceBox(replenish = true): SharedDiceBox | null {
     if (typeof window === "undefined") return null
     const shared = pool.idle.shift()
     if (!shared) return null
     pool.inUse.add(shared)
-    scheduleReplenish()
+    if (replenish) scheduleReplenish()
     return shared
 }
 
@@ -224,12 +224,12 @@ export function acquireWarmDiceBox(): SharedDiceBox | null {
  * Motor para um palco: um parado do pool, senão um que já está aquecendo, senão um criado na hora (sem esperar o
  * idle; módulo e assets já estão em cache depois do preload).
  */
-export function getSharedDiceBox(): Promise<SharedDiceBox> {
+export function getSharedDiceBox(replenish = true): Promise<SharedDiceBox> {
     if (typeof window === "undefined") {
         return Promise.reject(new Error("Server side"))
     }
 
-    const warm = acquireWarmDiceBox()
+    const warm = acquireWarmDiceBox(replenish)
     if (warm) return Promise.resolve(warm)
 
     const pending = pool.warming.find((entry) => !entry.claimed)
@@ -241,7 +241,7 @@ export function getSharedDiceBox(): Promise<SharedDiceBox> {
     } else {
         promise = buildDiceBox()
     }
-    scheduleReplenish()
+    if (replenish) scheduleReplenish()
     return promise.then((shared) => {
         pool.inUse.add(shared)
         return shared

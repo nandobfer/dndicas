@@ -2,7 +2,7 @@ import type { DiceBoxDie } from "../dice-box-static-standby"
 
 /** Grupos independentes não colidem no Cannon. Procura a vaga mais próxima
  * no repouso sem reposicionar nenhum dos dados já publicados. */
-export function placeSettled(die: DiceBoxDie, settled: Set<DiceBoxDie>, world: { x: number; y: number }) {
+export function placeSettled(die: DiceBoxDie, settled: Set<DiceBoxDie>, world: { x: number; y: number }, reserveBottom = 0): boolean {
     const body = die.body
     const position = body?.position
     const x = position?.x
@@ -11,7 +11,11 @@ export function placeSettled(die: DiceBoxDie, settled: Set<DiceBoxDie>, world: {
     if (!position || x === undefined || y === undefined || !radius) return false
     const limitX = Math.max(0, world.x * 0.94 - radius)
     const limitY = Math.max(0, world.y * 0.94 - radius)
+    // A superfície já desconta barras laterais, resultados e seletor. A faixa
+    // inferior adicional dá espaço para uma nova composição durante o repouso.
+    const floor = Math.min(0, -limitY + 2 * world.y * reserveBottom)
     const fits = (a: number, b: number) => {
+        if (b < floor) return false
         if (Math.abs(a) > limitX || Math.abs(b) > limitY) return false
         for (const other of settled) {
             const pos = other.body?.position
@@ -34,7 +38,7 @@ export function placeSettled(die: DiceBoxDie, settled: Set<DiceBoxDie>, world: {
             target = { x: a, y: b }
         }
     }
-    if (!Number.isFinite(nearest)) return false
+    if (!Number.isFinite(nearest)) return reserveBottom > 0 && placeSettled(die, settled, world)
     Object.assign(position, target)
     if (die.position) Object.assign(die.position, target)
     return true

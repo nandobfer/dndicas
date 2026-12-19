@@ -10,7 +10,7 @@ export function mountSharedSurface(host: HTMLElement, events: SurfaceEvents) {
         return { box, release: invalid => releaseSharedDiceBox(shared, invalid) }
     }
     return mountDiceSurface(host, "lambersond", () => {
-        const warm = acquireWarmDiceBox()
-        return warm ? attach(warm) : getSharedDiceBox().then(attach)
+        const warm = acquireWarmDiceBox(!events.table)
+        return warm ? attach(warm) : getSharedDiceBox(!events.table).then(attach)
     }, events)
 }

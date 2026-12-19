@@ -1,13 +1,12 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react"
 import { mountSharedSurface } from "@/features/dice-roller/visual/shared-surface"
-import { DiceResultTooltip } from "@/features/dice-roller/components/dice-result-tooltip"
-import { diceFormula } from "@/features/dice-roller/dice-breakdown"
+import { MotionConfig, useReducedMotion } from "framer-motion"
+import { TableDiceResults } from "./TableDiceResults"
 import { DiceContext, useCampaignDice, type TableDice } from "../../hooks/useCampaignDice"
 import { useRoom } from "../../table/realtime/session"
 import type { Campaign } from "../../types"
 import type { Entry } from "../../dice/schema"
-import { TableDiceBar } from "./TableDiceBar"
-import { authorStyle } from "./author-style"
+import { TableDiceBar } from "@/features/campaigns/components/dice/TableDiceBar"
 
 export function DiceProvider({ campaign, children }: { campaign: Campaign; children: React.ReactNode }) {
     const dice = useCampaignDice(campaign, useRoom())
@@ -15,7 +14,13 @@ export function DiceProvider({ campaign, children }: { campaign: Campaign; child
 }
 export function TableDiceOverlay() {
     const d = useContext(DiceContext)
-    return d && <Stage d={d} />
+    return (
+        d && (
+            <MotionConfig reducedMotion="user">
+                <Stage d={d} />
+            </MotionConfig>
+        )
+    )
 }
 const dwellMs = 5000
 function Stage({ d }: { d: TableDice }) {
@@ -23,23 +28,33 @@ function Stage({ d }: { d: TableDice }) {
         [rows, set] = useState<Entry[]>([]),
         [error, warn] = useState("")
     const { play, mark } = d
+    const reduced = useReducedMotion()
+    const instant = useRef(reduced)
+    useLayoutEffect(() => {
+        instant.current = reduced
+    }, [reduced])
     useLayoutEffect(() => {
         const timers = new Set<number>()
+        function reveal(rollId: string) {
+            mark((prev) => prev.filter((id) => id !== rollId))
+            const timer = window.setTimeout(() => {
+                timers.delete(timer)
+                set((prev) => prev.filter((r) => r.result.rollId !== rollId))
+            }, dwellMs)
+            timers.add(timer)
+        }
         const surface = mountSharedSurface(host.current!, {
+            table: true,
             error: warn,
             ready: () => warn(""),
             settled: ({ rollId }, _, faces) => {
                 if (!faces) warn("Visual 3D indisponível. Confira o resultado numérico.")
-                mark((prev) => prev.filter((id) => id !== rollId))
-                const timer = window.setTimeout(() => {
-                    timers.delete(timer)
-                    set((prev) => prev.filter((r) => r.result.rollId !== rollId))
-                }, dwellMs)
-                timers.add(timer)
+                reveal(rollId)
             },
         })
         play.current = (entry) => {
             set((prev) => [entry, ...prev])
+            if (instant.current) return reveal(entry.result.rollId)
             surface.roll(entry.result, { color: entry.author.primaryColor, dwellMs })
         }
         return () => {
@@ -51,33 +66,9 @@ function Stage({ d }: { d: TableDice }) {
     }, [play, mark])
     return (
         <>
-            <div ref={host} className="absolute inset-0" />
-            <div
-                aria-live="polite"
-                className="absolute inset-x-16 top-2 z-10 flex max-h-[30%] flex-wrap justify-center gap-1 overflow-hidden"
-            >
-                {error && <p className="rounded-lg bg-black/80 p-1 text-xs text-white">{error}</p>}
-                {rows.map(({ author, result }) => (
-                    <div
-                        key={result.rollId}
-                        data-launch={result.rollId}
-                        style={authorStyle(author.primaryColor)}
-                        className="flex max-w-full items-center gap-2 rounded-xl px-3 py-1 text-sm font-semibold shadow-lg"
-                    >
-                        <span className="truncate" title={`${author.name} · ${diceFormula(result)}`}>{author.name} · {diceFormula(result)}</span>
-                        {d.rolling.includes(result.rollId) ? (
-                            "Rolando…"
-                        ) : (
-                            <span className="pointer-events-auto shrink-0">
-                                <DiceResultTooltip roll={result}>
-                                    <b className="text-xl">{result.total}</b>
-                                </DiceResultTooltip>
-                            </span>
-                        )}
-                    </div>
-                ))}
-            </div>
-            <TableDiceBar d={d} />
+            <div ref={host} data-official className="absolute inset-x-16 top-[18%] bottom-[min(36%,14rem)]" />
+            <TableDiceResults rows={rows} error={error} rolling={d.rolling} />
+            <TableDiceBar d={d} active={!!rows.length} />
         </>
     )
 }

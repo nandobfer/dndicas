@@ -11,6 +11,7 @@ import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { DICE_TYPES } from "@/features/dice-roller/types"
 import { api } from "@/lib/api"
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
+vi.mock('@/features/dice-roller/visual/preview-surface',()=>({mountPreview:()=>({update:vi.fn(),dispose:vi.fn()})}))
 let events: SurfaceEvents
 const surface = vi.hoisted(() => ({ roll: vi.fn(), dispose: vi.fn() }))
 vi.mock("@/features/dice-roller/visual/shared-surface", () => ({
@@ -69,9 +70,9 @@ it("compõe, remove e limpa sem disparar; restringe o seletor e envia as parcela
     click("Adicionar d6")
     expect(screen.queryByText("Vantagem")).toBeNull()
     click("Remover d6")
-    fireEvent.click(screen.getByText(/± Mod/))
     click("Adicionar modificador")
-    fireEvent.change(screen.getByLabelText("Valor 1"), { target: { value: "-2" } })
+    fireEvent.change(screen.getByLabelText("Valor"), { target: { value: "-2" } })
+    click('Adicionar')
     click("Jogar dados · d20")
     click("Jogar")
     expect(send).toHaveBeenCalledOnce()
@@ -132,6 +133,17 @@ it("HTTP antes do evento não consome a animação; o corte da admissão exclui 
     expect(surface.roll).toHaveBeenCalledOnce()
     expect(surface.roll.mock.calls[0][0]).toEqual(live.result)
     expect(document.querySelectorAll("[data-roll]")).toHaveLength(2)
+})
+it("preserva a nova seleção até quando chega o ack da anterior durante a preparação", () => {
+    setup()
+    click("Adicionar d6")
+    click("Jogar")
+    const operation = send.mock.calls[0][0].operation
+    click("Adicionar d12")
+    act(() => room.receive({ type: "dice-ack", operation, entry: entry(1) }))
+    expect(screen.getByText("1d12")).toBeTruthy()
+    click("Jogar")
+    expect(send.mock.calls[1][0].terms).toEqual([{ dice: "d12", quantity: 1 }])
 })
 it("recupera o UUID após perda do ack sem novo sorteio nem animação", async () => {
     vi.useFakeTimers()

@@ -49,6 +49,16 @@ describe("pool de motores (DND-61)", () => {
         vi.useRealTimers()
     })
 
+    it('liberar a preparação não limpa a instância oficial',async()=>{
+        const official=await getSharedDiceBox(),preview=await getSharedDiceBox()
+        const clear=vi.fn()
+        official.box.clearDice=clear
+        releaseSharedDiceBox(preview)
+        expect(clear).not.toHaveBeenCalled()
+        expect(acquireWarmDiceBox()).toBe(preview)
+        releaseSharedDiceBox(preview);releaseSharedDiceBox(official)
+    })
+
     it("reaproveita o motor aquecido: nenhuma construção nova ao pegar", async () => {
         await warmDiceBoxPool(1)
         expect(constructed).toHaveBeenCalledTimes(1)

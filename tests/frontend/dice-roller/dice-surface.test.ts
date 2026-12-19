@@ -10,11 +10,11 @@ function result(id: string, value: number): DiceRollResponse {
 const blue = result("blue", 19)
 const red = result("red", 1)
 
-function setup(acquire?: () => Promise<Lease>) {
+function setup(acquire?: () => Promise<Lease>,table=false) {
     const host = document.createElement("div")
     const canvas = document.createElement("canvas")
     host.appendChild(canvas)
-    const events = { error: vi.fn(), settled: vi.fn(), started: vi.fn(), ready: vi.fn() }
+    const events = { table,error: vi.fn(), settled: vi.fn(), started: vi.fn(), ready: vi.fn() }
     const release = vi.fn()
     const pending: (() => void)[] = []
     const diceList: { getFaceValue: () => { value: number } }[] = []
@@ -34,6 +34,13 @@ function setup(acquire?: () => Promise<Lease>) {
 afterEach(() => vi.useRealTimers())
 
 describe("superfície de dados", () => {
+    it('aplica temas independentes por autor na mesa',async()=>{
+        const {surface,roll,pending}=setup(undefined,true)
+        surface.roll(blue,{color:'#60a5fa'});surface.roll(red,{color:'#340011'})
+        await vi.waitFor(()=>expect(pending).toHaveLength(2))
+        expect(roll.mock.calls.map(c=>c[1])).toMatchObject([{theme:{theme_customColorset:{background:'#60a5fa',foreground:'#000000'}}},{theme:{theme_customColorset:{background:'#340011',foreground:'#ffffff'}}}])
+        pending.forEach(done=>done());surface.dispose()
+    })
     it("mantém dois grupos, resolve fora de ordem, deduplica e retira só o grupo escolhido", async () => {
         const { surface, events, pending, roll, values, release } = setup()
         surface.roll(blue, { color: "#0000ff" })

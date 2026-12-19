@@ -11,6 +11,12 @@ const roll: DiceRollResponse = {
 }
 
 describe("adaptadores 3D", () => {
+    it('reserva espaço inferior sem deslocar o dado que já cabe',()=>{
+        const body={position:{x:0,y:-70},boundingRadius:12}
+        expect(placeSettled({body},new Set(),{x:200,y:100},.25)).toBe(true)
+        expect(body.position.y).toBeGreaterThanOrEqual(-32)
+        expect(placeSettled({body},new Set(),{x:200,y:100},.25)).toBe(false)
+    })
     it("envia ao Iagows somente opções compatíveis com o contrato fechado do construtor", async () => {
         const initialize = vi.fn()
         const ctor = vi.fn(function () { return { initialize } })
