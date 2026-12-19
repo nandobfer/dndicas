@@ -19,6 +19,8 @@ Base `/api/campaigns/[id]/table`. Exige `campaigns.play`, identidade efetiva, v�
 [Validação e evidências](../../docs/campaigns/validacao-dnd-89.md)
 ### Recuperação e entrega dos gestos
 
-Na reserva inicial, o cliente envia `requestId`. Para recuperar um gesto ainda pressionado, envia também `previous` com a última sessão confirmada. Se o POST falhar, repete os mesmos identificadores com `retry: true`. O servidor devolve a sessão já criada para aquele pedido ou aplica a reserva se a anterior ainda corresponder. Uma repetição inicial só cria sessão na ausência de outra reserva. Uma tentativa substituída recebe `superseded` e para. Ao expirar em 1,5 s, o gesto perde a geometria; a identificação da reserva fica disponível por mais 30 s para recuperação. Cancelar elimina a reserva.
+Na reserva inicial, o cliente envia `requestId` e `order` (identificador da instância da mesa e geração local do gesto). Para recuperar um gesto ainda pressionado, envia também `previous` com a última sessão confirmada. Se o POST falhar, repete os mesmos identificadores com `retry: true` por até 30 s. O servidor devolve a sessão já criada para aquele pedido ou aplica a reserva se a anterior ainda corresponder. Uma repetição inicial pode substituir uma reserva anterior da mesma aba, inclusive um ping expirado. A ordem local nunca é comparada entre abas. Uma tentativa substituída recebe `superseded` e para.
+
+Ao expirar em 1,5 s, o gesto perde a geometria; a identificação da reserva fica disponível por mais 30 s para recuperação. Cancelar descarta imediatamente o quadro e mantém por 30 s o marcador de ordem, sem permitir a recuperação da sessão cancelada.
 
 Na entrega de gestos e foco, a consulta final do Perfix do emissor ocorre fora do snapshot dos vínculos. Só se entrega o quadro vigente se ele ainda corresponder ao mesmo membro, identidade real e contexto de simulação.

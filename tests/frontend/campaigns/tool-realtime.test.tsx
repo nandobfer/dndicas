@@ -104,6 +104,32 @@ it.each(["antes", "depois"])("continua o gesto se a reserva falhar %s da gravaç
     expect(h.result.current.offline).toBe(false)
     h.unmount()
 })
+it("mantém a ordem da régua na repetição após o ping da mesma aba", async () => {
+    vi.useFakeTimers()
+    let attempts = 0
+    m.post.mockImplementation(async (_, body) => {
+        if (body.session !== "reserve") return { data: { data: { synced: true } } }
+        if (++attempts === 2) throw Error("sem envio")
+        return { data: { data: { session: `s${attempts}` } } }
+    })
+    const h = setup()
+    await act(async () => h.result.current.begin(visual))
+    act(() => h.result.current.end({ kind: "ping", at }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1800) })
+    const measure = {
+        kind: "measure" as const,
+        points: [at, { x: 120, y: 30 }],
+        options: { mode: "ruler" as const, angle: 60, range: 0, width: 1, snap: false },
+    }
+    await act(async () => h.result.current.begin(measure))
+    await act(async () => { await vi.advanceTimersByTimeAsync(800) })
+    const [ping, ruler, retry] = m.post.mock.calls.filter(([, body]) => body.session === "reserve").map(([, body]) => body)
+    expect(ruler.order.tab).toBe(ping.order.tab)
+    expect(ruler.order.generation).toBeGreaterThan(ping.order.generation)
+    expect(retry).toEqual({ ...ruler, retry: true })
+    expect(m.post.mock.lastCall?.[1]).toMatchObject({ session: "s3", visual: measure })
+    h.unmount()
+})
 it("preserva a última sessão confirmada quando a reserva de recuperação falha", async () => {
     vi.useFakeTimers()
     m.post.mockResolvedValueOnce({ data: { data: { session: "s1" } } })

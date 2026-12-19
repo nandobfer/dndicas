@@ -18,7 +18,11 @@ type Context = {
 // Apenas para revalidação no servidor. Nunca integrar ao Signal ou ao DTO.
 type Sender = { realUserId: string; viewAsHeader: string }
 type Entry = { signal: Signal; visual: Visual; at: number; expires: number; sender?: Sender }
+type Order = { tab: string; generation: number }
+type Reservation = { session: string; rejected?: never } | { rejected: "limited" | "superseded"; session?: never }
 type Session = {
+    order?: Order
+    cancelled?: boolean
     id: string
     requestId?: string
     ctx: Context
@@ -106,13 +110,20 @@ function expired(f: Focus, now = Date.now()) {
 }
 
 /** Reserva uma sessão temporária por participante. Uma nova sessão substitui a anterior. */
-export function reserve(c: Context, previous?: string, requestId?: string, retry = false) {
+export function reserve(c: Context, previous?: string, requestId?: string, retry = false, order?: Order): Reservation {
     const key = slot(c),
         old = sessions.get(key)
     // Se só a resposta se perdeu, devolva a mesma reserva sem apagar o quadro ou zerar a sequência.
-    if (requestId && old?.requestId === requestId) return { session: old.id }
-    if (retry && !previous && old) return { rejected: "superseded" as const }
-    if (previous && (!old || (old.id !== previous && old.requestId !== previous))) return { rejected: "superseded" as const }
+    const superseded = { rejected: "superseded" as const }
+    if (requestId && old?.requestId === requestId) return old.cancelled ? superseded : { session: old.id }
+    if (previous) {
+        if (!old || old.cancelled || (old.id !== previous && old.requestId !== previous)) return superseded
+    } else if (old) {
+        // Uma repetição inicial só pode ultrapassar um gesto anterior da própria aba.
+        if (order && old.order?.tab === order.tab) {
+            if (order.generation <= old.order.generation) return superseded
+        } else if (retry) return superseded
+    }
     if (old) {
         if (old.entry) expireSession(key, old)
         removeSession(key, old)
@@ -123,6 +134,7 @@ export function reserve(c: Context, previous?: string, requestId?: string, retry
     const s: Session = {
         id,
         requestId,
+        order,
         ctx: c,
         sequence: 0,
         lastAt: 0,
@@ -136,13 +148,16 @@ export function reserve(c: Context, previous?: string, requestId?: string, retry
 export function update(c: Context, session: string, seq: number, visual: GestureVisual | undefined, now = Date.now(), sender?: Sender) {
     const key = slot(c),
         s = sessions.get(key)
-    if (s && (s.id !== session || !Number.isSafeInteger(seq) || seq <= s.sequence)) return { rejected: "superseded" as const }
+    if (s && (s.cancelled || s.id !== session || !Number.isSafeInteger(seq) || seq <= s.sequence)) return { rejected: "superseded" as const }
     if (!s || s.expires <= now) return { rejected: "expired" as const }
     if (!visual) {
         s.sequence = seq
         s.lastAt = now
         const signal: Signal = { ...c, sequence: nextSequence(now), cancel: true }
-        removeSession(key, s)
+        // O próprio chamador publica o cancelamento. Retenha a ordem sem quadro recuperável.
+        s.cancelled = true
+        s.entry = undefined
+        expireSession(key, s)
         return { signal }
     }
     const limit = limits.get(key)

@@ -34,6 +34,7 @@ type ServerGesture = {
     latest: Visual
     session?: string
     requestId?: string
+    requestedAt?: number
     previous?: string
     seq: number
     lastAt: number
@@ -107,6 +108,7 @@ export function useToolRealtime({
     const pendingFocus = useRef<{ at: Point; expires: number } | null>(null)
     const active = useRef<ServerGesture | null>(null)
     const generation = useRef(0)
+    const tab = useRef<string | null>(null)
     const reservation = useRef(Promise.resolve())
     const mounted = useRef(true)
     const localTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -156,13 +158,21 @@ export function useToolRealtime({
                     if (!g.session) {
                         if (wanted === CANCEL) break
                         const retry = !!g.requestId
+                        // Não repetir depois que o servidor já pode ter descartado a ordem das reservas.
+                        if (retry && g.requestedAt !== undefined && now - g.requestedAt >= 30_000) {
+                            g.done = true
+                            break
+                        }
+                        if (!retry) g.requestedAt = now
+                        tab.current ??= randomId()
+                        const order = { tab: tab.current, generation: g.generation }
                         g.requestId ??= randomId()
                         // Uma reserva antiga não pode substituir uma sessão iniciada depois dela.
                         const request = reservation.current.then(() =>
                             g.generation === generation.current && !g.done && readDesired(g) !== CANCEL
                                 ? api.post<{ data: { session?: string; rejected?: string } }>(
                                       `${cfg.base}/gestures`,
-                                      { session: "reserve", requestId: g.requestId, previous: g.previous, retry },
+                                      { session: "reserve", requestId: g.requestId, previous: g.previous, retry, order },
                                       { headers: cfg.headers },
                                   )
                                 : undefined,

@@ -52,7 +52,13 @@ export type Packet = Signal & {
     deliveredAt: number
 }
 export const gestureBody = z.union([
-    z.strictObject({ session: z.literal("reserve"), previous: z.uuid().optional(), requestId: z.uuid().optional(), retry: z.boolean().optional() }),
+    z.strictObject({
+        session: z.literal("reserve"),
+        previous: z.uuid().optional(),
+        requestId: z.uuid().optional(),
+        retry: z.boolean().optional(),
+        order: z.strictObject({ tab: z.uuid(), generation: z.int().positive() }).optional(),
+    }),
     z.strictObject({
         session: z.uuid(),
         sequence: z.int().positive(),

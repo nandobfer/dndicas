@@ -108,7 +108,7 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
     }
     const input = body as z.infer<typeof gestureBody>
     if (!("sequence" in input)) {
-        const result = reserve(ctx, input.previous, input.requestId, input.retry)
+        const result = reserve(ctx, input.previous, input.requestId, input.retry, input.order)
         if (result.rejected === "superseded") return reply(result)
         if ("rejected" in result) throw new DomainError(429, "Muitos gestos simultâneos. Tente novamente.")
         return reply(result)

@@ -32,6 +32,33 @@ it("limita frequência, substitui sessão, cancela e expira", () => {
     update(ctx, reserve(ctx).session!, 1, v)
     expect(current(ctx, now + 2000)).toBeUndefined()
 })
+it("publica a régua na repetição inicial após expirar o ping da mesma aba", () => {
+    vi.useFakeTimers()
+    const c = { ...ctx, campaignId: "ping-ruler" }
+    try {
+        const tab = crypto.randomUUID()
+        const ping = reserve(c, undefined, crypto.randomUUID(), false, { tab, generation: 1 }).session!
+        expect(update(c, ping, 1, { kind: "ping", at }).signal).toBeTruthy()
+        vi.advanceTimersByTime(1600)
+        expect(current(c)).toBeUndefined()
+        // O primeiro POST da régua não chegou ao servidor.
+        const id = crypto.randomUUID(), order = { tab, generation: 2 }
+        const ruler = reserve(c, undefined, id, true, order).session!
+        expect(ruler).toBeTruthy()
+        const measure = {
+            kind: "measure" as const,
+            points: [at, { x: 99, y: 100 }],
+            options: { mode: "ruler" as const, angle: 60, range: 0, width: 1, snap: false },
+        }
+        expect(update(c, ruler, 1, measure).signal).toBeTruthy()
+        expect(reserve(c, undefined, id, true, order).session).toBe(ruler)
+        expect(reserve(c, undefined, crypto.randomUUID(), true, { tab, generation: 1 }).rejected).toBe("superseded")
+        expect(current(c)?.visual).toEqual(measure)
+    } finally {
+        clearTools(c.campaignId)
+        vi.useRealTimers()
+    }
+})
 it("recupera somente a última reserva expirada e nunca uma cancelada", () => {
     const ctx = { campaignId: "recovery", sceneId: "s", memberId: "m", version: 1, accessVersion: 1 }
     vi.useFakeTimers()

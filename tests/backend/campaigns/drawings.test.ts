@@ -259,6 +259,20 @@ it("repete reservas antes e depois da gravação sem substituir a outra aba", as
     expect(await post(recovery)).toEqual({ rejected: "superseded" })
     expect(await post({ ...other, retry: true })).toEqual(b)
 })
+it("recusa a resposta perdida de A mesmo após B cancelar e apagar a geometria", async () => {
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const request = (generation: number) => ({ session: "reserve", requestId: crypto.randomUUID(), order: { tab: crypto.randomUUID(), generation } })
+    const a = request(9), b = request(1)
+    const lost = await post(a)
+    expect(lost.session).toBeTruthy()
+    const active = await post(b)
+    expect((await post({ session: active.session, sequence: 1, visual: { kind: "pointer", at } })).synced).toBe(true)
+    expect((await post({ session: active.session, sequence: 2 })).synced).toBe(true)
+    for (const body of [a, b]) expect(await post({ ...body, retry: true })).toEqual({ rejected: "superseded" })
+    expect((await post({ session: lost.session, sequence: 1, visual: { kind: "pointer", at } })).rejected).toBe("superseded")
+    m.user = "q"
+    expect((await (await call(undefined, ["gestures", player])).json()).data).toBeNull()
+})
 it("a recuperação da aba A não substitui a reserva mais recente da aba B", async () => {
     const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
     const a = await post({ session: "reserve" })
