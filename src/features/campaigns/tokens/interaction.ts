@@ -19,6 +19,7 @@ export type Actions = {
     owner: boolean
     blocked: boolean
     pan: boolean
+    inactive?: boolean
     placing?: Origin
     preview?: string
     select: (ids: string[]) => void
@@ -84,7 +85,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     const tool: TableTool = {
         start(p, e) {
             const a = read()
-            if (a.pan || a.blocked) return false
+            if (a.pan || a.blocked || a.inactive) return false
             start = p
             mode = "click"
             cmd = undefined
@@ -143,6 +144,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             reset()
         },
         key(e) {
+            if (read().inactive) return false
             if (e.key === "Escape") {
                 reset()
                 read().escape()

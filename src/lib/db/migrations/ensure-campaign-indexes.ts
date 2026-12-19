@@ -1,6 +1,7 @@
+import { Drawings, DrawingOps } from "@/features/campaigns/models/drawings"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
-import { Tokens, TokenOps, TokenAssets } from '@/features/campaigns/models/tokens'
-import { Scenes, SceneOperations } from '@/features/campaigns/models/scenes'
+import { Tokens, TokenOps, TokenAssets } from "@/features/campaigns/models/tokens"
+import { Scenes, SceneOperations } from "@/features/campaigns/models/scenes"
 import { Maps, MapVersions, MapAssets } from "@/features/campaigns/models/maps"
 import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/preparation"
 
@@ -8,6 +9,8 @@ import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/prepar
 export async function ensureCampaignIndexes(): Promise<void> {
     await Promise.all([
         CampaignModel.createIndexes(),
+        Drawings.createIndexes(),
+        DrawingOps.createIndexes(),
         Tokens.createIndexes(),
         TokenOps.createIndexes(),
         TokenAssets.createIndexes(),

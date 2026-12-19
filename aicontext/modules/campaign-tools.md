@@ -1,0 +1,19 @@
+# Ferramentas da mesa publicada · DND-89
+
+`TokenWorkspace` conserva a câmera e reinicia a sessão por versão da publicação. A preparação privada usa apenas a barra de tokens. `useTableToolCanvas` registra a interação depois dos tokens com `addTool`; `toolScope` encaminha movimento, fim e cancelamento ao responsável pela captura. A camada `tools` desenha vetores antes dos gestos e `selection` destaca a seleção. Preserve a sobreposição `dice` livre de eventos.
+
+Com o mapa em foco: V seleciona tokens, H move a câmera, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto e depois volta à seleção. Delete pede confirmação. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste.
+
+## Coordenadas e medidas
+
+Compartilhe pontos do mundo. `createProjector` converte o evento bruto para a vista e aplica a câmera. `measurePath` acumula as diagonais entre trechos, inclusive com rotação; sem grade a distância é euclidiana. As áreas usam escala calibrada, cone inicial de 60°, círculo com raio e diâmetro, linha com largura e quadrado por lado. Arredonde apenas os rótulos em m ou ft.
+
+## Contratos
+
+Base `/api/campaigns/[id]/table`. Exige `campaigns.play`, identidade efetiva, vínculo `joined`, campanha ativa e publicação vigente. O mestre deve ser o proprietário e ter papel `owner`.
+
+- `GET drawings` retorna versão, revisão e itens. `POST drawings/commands` exige `X-Operation` UUID e `If-Match` da publicação. `create`, `edit`, `delete` e `clear` serializam com `campaign.revision` em transação. A revisão individual protege edição e remoção. `clear` usa a revisão da coleção ao pedir confirmação. O autor é o vínculo original, inclusive após edição pelo mestre. Texto simples até 2.000 caracteres; até 1.024 pontos e 500 desenhos por cena. Em 409 revise a versão antes de reenviar. TanStack Query reconcilia por evento, foco, reconexão e a cada 15 s.
+- `campaign_scene_drawings` e `campaign_drawing_operations` sobrevivem à republicação. A duplicação copia os vetores com novos IDs. A exclusão remove também as operações. Trocar o mapa mantém coordenadas e exige confirmação no editor. `drawingRevision` ausente equivale a zero.
+- `POST tools/gestures` reserva sessão e recebe sequência e visual; omitir visual cancela. `POST tools/focus` recebe `at`. Envie `If-Match` e `X-Access-Version`. O aviso no canal privado identifica o recurso; `GET tools/gestures/:memberId` ou `GET tools/focus/:commandId` entrega a geometria autorizada. Validade de 1,5 s, atualizações até 20 Hz, renovação do gesto parado a cada 500 ms. Os gestos vivem na memória de um processo. Escala horizontal requer um armazenamento temporário compartilhado. Não reproduza comandos após reconexão.
+
+[Validação e evidências](../../docs/campaigns/validacao-dnd-89.md)

@@ -9,28 +9,42 @@ export interface TableTool {
 }
 export function toolScope() {
     let active: TableTool | undefined, pointer: number | undefined
+    const tools = new Set<TableTool>()
     function cancel() {
         if (pointer === undefined) return false
         pointer = undefined
-        active?.cancel()
+        const current = active
+        active = undefined
+        current?.cancel()
         return true
+    }
+    function remove(tool: TableTool) {
+        if (active === tool && pointer !== undefined) cancel()
+        if (active === tool) active = undefined
+        tools.delete(tool)
     }
     function clear() {
         cancel()
         active = undefined
+        tools.clear()
     }
     return {
         cancel,
         clear,
+        /** Substitui o conjunto de ferramentas (contrato histórico de uma única ferramenta ativa). */
         register(tool: TableTool) {
             clear()
-            active = tool
-            return () => {
-                if (tool === active) clear()
-            }
+            tools.add(tool)
+            return () => remove(tool)
+        },
+        /** Compõe uma ferramenta adicional sem remover as já registradas. */
+        add(tool: TableTool) {
+            tools.add(tool)
+            return () => remove(tool)
         },
         key(e: KeyboardEvent) {
-            return active?.key?.(e)
+            for (const tool of [...tools].reverse()) if (tool.key?.(e)) return true
+            return false
         },
         dispatch(e: PointerEvent, p: Point) {
             if (pointer !== undefined) {
@@ -42,10 +56,17 @@ export function toolScope() {
                 }
                 return true
             }
-            if (e.type === "pointermove") active?.hover?.(p, e)
-            if (e.type === "pointerdown" && active?.start(p, e)) {
-                pointer = e.pointerId
-                return true
+            if (e.type === "pointermove") {
+                for (const tool of tools) tool.hover?.(p, e)
+                return false
+            }
+            if (e.type === "pointerdown") {
+                for (const tool of tools)
+                    if (tool.start(p, e)) {
+                        active = tool
+                        pointer = e.pointerId
+                        return true
+                    }
             }
             return false
         },

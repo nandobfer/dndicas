@@ -40,7 +40,8 @@ export function SceneEditorWindow({
         [error, fail] = useState(""),
         [discard, ask] = useState<() => void>(),
         [conflict, block] = useState(false),
-        [remote, compare] = useState<Scene>()
+        [remote, compare] = useState<Scene>(),
+        [replaceMap, setReplaceMap] = useState(false)
     const lib = useCampaignMaps(campaign, locked),
         op = useRef("")
     const dirty = name !== (base?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
@@ -52,7 +53,7 @@ export function SceneEditorWindow({
     const parentGuard = useContext(PreparationCloseGuard)
     useImperativeHandle(parentGuard, () => requestClose)
     const leave = () => requestClose(close)
-    async function submit() {
+    async function persist() {
         if (!map) return
         op.current ||= randomId()
         try {
@@ -60,13 +61,25 @@ export function SceneEditorWindow({
                 action: base ? "edit" : "create",
                 scene: base,
                 operation: op.current,
-                input: { name: name.trim(), mapId: map.mapId, mapVersionId: map.mapVersionId },
+                input: {
+                    name: name.trim(),
+                    mapId: map.mapId,
+                    mapVersionId: map.mapVersionId,
+                },
             })
             close()
         } catch (e) {
             block(isAxiosError(e) && e.response?.status === 409)
             fail(apiErrorMessage(e, "Falha ao salvar. Tente novamente."))
         }
+    }
+    function submit() {
+        if (!map) return
+        if (base && map.mapVersionId !== base.mapVersionId) {
+            setReplaceMap(true)
+            return
+        }
+        void persist()
     }
     return (
         <PreparationWindow editor hidden={!visible} title={`Preparando: ${name || "Nova cena"}`} close={leave}>
@@ -133,7 +146,13 @@ export function SceneEditorWindow({
                             aria-pressed={map?.mapVersionId === m.versionId}
                             className="w-36 shrink-0 overflow-hidden rounded-xl border bg-black/20 text-xs disabled:opacity-50 aria-pressed:border-primary"
                             onClick={() => {
-                                pick({ ...m, mapId: m.id, mapVersionId: m.versionId, mapVersion: m.version, mapName: m.name })
+                                pick({
+                                    ...m,
+                                    mapId: m.id,
+                                    mapVersionId: m.versionId,
+                                    mapVersion: m.version,
+                                    mapName: m.name,
+                                })
                                 op.current = ""
                                 if (!base) block(false)
                             }}
@@ -206,6 +225,19 @@ export function SceneEditorWindow({
                     </Button>
                 </div>
             </div>
+            <ConfirmDialog
+                open={replaceMap}
+                onOpenChange={(open) => {
+                    if (!open) setReplaceMap(false)
+                }}
+                title="Trocar o mapa desta cena?"
+                description="Os desenhos, textos e anotações existentes manterão as coordenadas atuais e não serão redimensionados nem removidos."
+                confirmLabel="Salvar com novo mapa"
+                onConfirm={() => {
+                    setReplaceMap(false)
+                    void persist()
+                }}
+            />
             <ConfirmDialog
                 open={!!discard}
                 onOpenChange={(open) => {

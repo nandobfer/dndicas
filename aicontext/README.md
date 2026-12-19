@@ -1,5 +1,7 @@
 # Documentação de Contexto para IA
 
+- [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
+
 Esta pasta contém documentação estruturada para desenvolvimento assistido por inteligência artificial no Dungeons & Dicas.
 
 ## 📋 Índice de Arquivos

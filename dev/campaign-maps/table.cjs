@@ -6,7 +6,8 @@ const fs = require("node:fs"),
 const { chromium } = require("playwright"),
     { build } = require("esbuild")
 const tokens = process.argv.includes('--tokens') ? require('./tokens.cjs') : null
-const out = tokens ? 'docs/campaigns/dnd-88' : "docs/campaigns/dnd-87"
+const tools = process.argv.includes('--tools') ? require('./tools.cjs') : null
+const out = tools ? 'docs/campaigns/dnd-89' : tokens ? 'docs/campaigns/dnd-88' : "docs/campaigns/dnd-87"
 const users = ["u", "p", "q"],
     members = users.map((userId, i) => ({
         userId,
@@ -46,6 +47,7 @@ const lab = {
     async init(app, id) {
         for (const m of members.slice(1)) await app.MemberModel.create({ ...m, campaignId: id })
         await tokens?.seed(app,id)
+        if(tools) for(const m of members) m.id=String((await app.MemberModel.findOne({campaignId:id,userId:m.userId}))._id)
     },
     async serve({ req, res, app, url, id, NextRequest, css }) {
         if (url.pathname === "/campanhas/mesa-offline.js") {
@@ -83,7 +85,7 @@ const lab = {
             }
             res.setHeader("Content-Type", "text/html; charset=utf-8")
             res.end(
-                `<style>${css}</style><body class="dark bg-slate-950 text-white"><header style="height:64px"></header><main class="p-4 lg:p-6"></main><script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.id === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
+                `<style>${css}</style><body class="dark bg-slate-950 text-white"><header style="height:64px"></header><main class="p-4 lg:p-6"></main><script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.userId === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
             )
             return true
         }
@@ -101,7 +103,7 @@ const lab = {
             return true
         }
         const sceneId=section==='scenes'&&parts[1]==='tokens'?parts[0]:undefined
-        const handler = sceneId?app.draftTokens:section==='token-assets'?app.uploadToken:section==='table'&&parts[0]==='tokens'?app.tableTokens:section==='npcs'||section==='characters'?app[section]:
+        const handler = section==='table'&&['drawings','tools'].includes(parts[0])?app[parts.shift()]:sceneId?app.draftTokens:section==='token-assets'?app.uploadToken:section==='table'&&parts[0]==='tokens'?app.tableTokens:section==='npcs'||section==='characters'?app[section]:
             section === "presence"
                 ? app.presence
                 : section === "maps"
@@ -125,6 +127,7 @@ const lab = {
         return true
     },
 }
+lab.exports += `;export * from '@/features/campaigns/server/tools';export * from '@/features/campaigns/server/drawings'`
 async function main() {
     const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
     const css = (
@@ -173,7 +176,7 @@ async function main() {
         const pages = await Promise.all(
             users.map(async (value, i) => {
                 const p = await browser.newPage({
-                    ...(tokens&&i===2?{recordVideo:{dir:out,size:{width:980,height:720}}}:{}),
+                    ...((tools||tokens)&&i===2?{recordVideo:{dir:out,size:{width:980,height:720}}}:{}),
                     viewport: [
                         { width: 1366, height: 768 },
                         { width: 1920, height: 1080 },
@@ -221,6 +224,7 @@ async function main() {
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
         await command("/scenes/" + a.id + "/activate", {})
+        if(tools)return await tools.run({pages,route,base,out,command,scene:a.id,map})
         if(tokens)return await tokens.run({pages,route,base,out,command,scene:a.id})
         const shot = async (page, name) => {
             await page.waitForFunction(() =>

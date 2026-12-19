@@ -1,0 +1,66 @@
+import { z } from "zod"
+const coord = z.number().min(-100000).max(100000)
+export const point = z.strictObject({ x: coord, y: coord })
+export const shapes = {
+    pen: "Livre",
+    line: "Linha",
+    arrow: "Seta",
+    rect: "Retângulo",
+    square: "Quadrado",
+    circle: "Círculo",
+    ellipse: "Elipse",
+    polygon: "Polígono",
+    text: "Texto",
+    note: "Anotação",
+}
+export const defaults = {
+    color: "#ffffff",
+    stroke: 4,
+    opacity: 1,
+    fill: false,
+    font: 24,
+    rotation: 0,
+}
+export const shape = z
+    .strictObject({
+        kind: z.enum(Object.keys(shapes) as (keyof typeof shapes)[]),
+        points: z.array(point).min(1).max(1024),
+        text: z.string().max(2000),
+        color: z.string().regex(/^#[a-f\d]{6}$/i),
+        stroke: z.number().min(1).max(40),
+        opacity: z.number().min(0.1).max(1),
+        fill: z.boolean(),
+        font: z.number().min(8).max(128),
+        rotation: z.number().min(-360).max(360),
+    })
+    .refine(({ kind, points: p, text }) => {
+        if (kind === "text" || kind === "note") return p.length === 1 && !!text.trim()
+        return (
+            !text &&
+            (kind === "polygon" ? p.length >= 3 : kind === "pen" ? p.length >= 2 : p.length === 2) &&
+            p.some((q) => q.x !== p[0].x || q.y !== p[0].y)
+        )
+    })
+const target = {
+    id: z.string().regex(/^[a-f\d]{24}$/),
+    revision: z.int().positive(),
+}
+export const command = z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("create"), shape }),
+    z.strictObject({ action: z.literal("edit"), ...target, shape }),
+    z.strictObject({ action: z.literal("delete"), ...target }),
+    z.strictObject({
+        action: z.literal("clear"),
+        all: z.boolean(),
+        revision: z.int().nonnegative(),
+    }),
+])
+export type Shape = z.infer<typeof shape>
+export type Drawing = {
+    id: string
+    author: string
+    revision: number
+    shape: Shape
+}
+export type Board = { version: number; revision: number; items: Drawing[] }
+export type Command = z.infer<typeof command>

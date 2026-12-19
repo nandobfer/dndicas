@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { api } from "@/lib/api"
+import { acquireChannel, releaseChannel, getPusherClient, isPusherClientAvailable } from "@/lib/pusher/client"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { CAMPAIGN_EVENTS as events } from "../constants"
+import { GESTURE_TTL } from "../table/gestures"
+import type { Point } from "../maps/geometry"
+import type { Control } from "../components/maps/MapViewport"
+import type { Campaign } from "../types"
+import type { Signal, Visual } from "../tools/schema"
+
+type FocusFrame = Signal & { point: Point; at: number; deliveredAt: number }
+type GestureFrame = Signal & {
+    visual: Visual
+    at: number
+    deliveredAt: number
+}
+export type IncomingVisual = {
+    id: string
+    memberId: string
+    visual: Visual
+    at: number
+    expires: number
+    sequence: number
+}
+export type LocalVisual = { visual: Visual; at: number; expires: number }
+const CANCEL = Symbol("cancel")
+const NONE = Symbol("none")
+type Desired = Visual | typeof CANCEL | typeof NONE
+type ServerGesture = {
+    generation: number
+    desired: Desired
+    session?: string
+    seq: number
+    lastAt: number
+    pumping: boolean
+    done: boolean
+    closingFinal: boolean
+    disposed: boolean
+}
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+const readDesired = (g: ServerGesture): Desired => g.desired
+
+export function useToolRealtime({
+    campaign,
+    sceneId,
+    publication,
+    draft,
+    paused,
+    control,
+    onDrawingsChanged,
+}: {
+    campaign: Campaign
+    sceneId: string
+    publication: number
+    draft: boolean
+    paused: boolean
+    control: Control | null
+    onDrawingsChanged?: () => void
+}) {
+    const user = campaign.me.userId,
+        member = campaign.me.id,
+        id = campaign.id,
+        accessVersion = campaign.accessVersion,
+        base = `/campaigns/${id}/table/tools`,
+        headers = {
+            "If-Match": String(publication),
+            "X-Access-Version": String(accessVersion),
+        }
+    const available = isPusherClientAvailable()
+    const [frames, setFrames] = useState<IncomingVisual[]>([])
+    const [local, setLocal] = useState<LocalVisual | null>(null)
+    const [localFocus, setLocalFocus] = useState<LocalVisual | null>(null)
+    const [offline, setOffline] = useState(false)
+    const config = useRef({
+        id,
+        member,
+        sceneId,
+        publication,
+        accessVersion,
+        base,
+        headers,
+        control,
+        draft,
+        paused,
+        onDrawingsChanged,
+    })
+    config.current = {
+        id,
+        member,
+        sceneId,
+        publication,
+        accessVersion,
+        base,
+        headers,
+        control,
+        draft,
+        paused,
+        onDrawingsChanged,
+    }
+    const controlRef = useRef<Control | null>(control)
+    controlRef.current = control
+    const pendingFocus = useRef<{ at: Point; expires: number } | null>(null)
+    const active = useRef<ServerGesture | null>(null)
+    const generation = useRef(0)
+    const reservation = useRef(Promise.resolve())
+    const mounted = useRef(true)
+    const localTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+    useEffect(() => {
+        mounted.current = true
+        return () => {
+            mounted.current = false
+        }
+    }, [])
+    useEffect(() => {
+        if (!control || !pendingFocus.current) return
+        const f = pendingFocus.current
+        if (f.expires <= Date.now()) {
+            pendingFocus.current = null
+            return
+        }
+        pendingFocus.current = null
+        control.centerOn(f.at, f.expires)
+    }, [control])
+
+    const pump = useCallback(async (g: ServerGesture) => {
+        if (g.pumping || g.done) return
+        g.pumping = true
+        try {
+            while (!g.done && g.desired !== NONE && (g.generation === generation.current || (g.desired === CANCEL && g.session))) {
+                const now = performance.now()
+                if (!g.lastAt || now - g.lastAt >= 50 || g.desired === CANCEL) {
+                    let wanted: Desired = g.desired
+                    g.desired = NONE
+                    const cfg = config.current
+                    if (!g.session) {
+                        // Uma reserva antiga não pode substituir uma sessão iniciada depois dela.
+                        const request = reservation.current.then(() =>
+                            g.generation === generation.current && !g.done
+                                ? api.post<{ data: { session?: string } }>(
+                                      `${cfg.base}/gestures`,
+                                      { session: "reserve" },
+                                      { headers: cfg.headers },
+                                  )
+                                : undefined,
+                        )
+                        reservation.current = request.then(
+                            () => undefined,
+                            () => undefined,
+                        )
+                        const response = await request
+                        if (!response) break
+                        if (g.done || g.disposed || g.generation !== generation.current) break
+                        if (!response.data.data.session) {
+                            if (mounted.current) setOffline(true)
+                            break
+                        }
+                        g.session = response.data.data.session
+                        g.seq = 0
+                        const latest: Desired = readDesired(g)
+                        if (latest !== NONE) {
+                            wanted = latest
+                            g.desired = NONE
+                        }
+                    }
+                    if (g.done || g.disposed) break
+                    g.lastAt = performance.now()
+                    const sequence = ++g.seq,
+                        body = wanted === CANCEL ? { session: g.session, sequence } : { session: g.session, sequence, visual: wanted }
+                    const response = await api.post<{
+                        data: { synced: boolean; rejected?: string }
+                    }>(`${cfg.base}/gestures`, body, { headers: cfg.headers })
+                    if (g.done) break
+                    const data = response.data.data
+                    if (data.rejected === "superseded") {
+                        g.done = true
+                        break
+                    }
+                    if (data.rejected === "expired") {
+                        g.done = true
+                        break
+                    }
+                    if (data.rejected === "limited") {
+                        g.lastAt = 0
+                        if (wanted !== CANCEL) g.desired = g.desired === NONE ? wanted : g.desired
+                        await sleep(48)
+                        continue
+                    }
+                    if (mounted.current) setOffline(!data.synced && wanted !== CANCEL)
+                    if (wanted === CANCEL || g.closingFinal) {
+                        if (g.desired === NONE) {
+                            g.done = true
+                            if (active.current === g) active.current = null
+                            break
+                        }
+                    }
+                    continue
+                }
+                await sleep(Math.max(1, 50 - (performance.now() - g.lastAt)))
+            }
+        } catch {
+            if (mounted.current && !g.disposed) setOffline(true)
+            g.done = true
+        } finally {
+            g.pumping = false
+            if (!g.done && !g.disposed && g.generation === generation.current && g.desired !== NONE) void pump(g)
+        }
+    }, [])
+
+    const begin = useCallback(
+        (visual: Visual) => {
+            const old = active.current
+            if (old && !old.done) {
+                old.desired = CANCEL
+                old.closingFinal = false
+                void pump(old)
+            }
+            const g: ServerGesture = {
+                generation: ++generation.current,
+                desired: visual,
+                seq: 0,
+                lastAt: 0,
+                pumping: false,
+                done: false,
+                closingFinal: false,
+                disposed: false,
+            }
+            active.current = g
+            clearTimeout(localTimer.current)
+            setLocalFocus(null)
+            setLocal({ visual, at: Date.now(), expires: Date.now() + GESTURE_TTL })
+            void pump(g)
+        },
+        [pump],
+    )
+    const update = useCallback(
+        (visual: Visual) => {
+            const g = active.current
+            setLocal({ visual, at: Date.now(), expires: Date.now() + GESTURE_TTL })
+            if (!g || g.done || g.closingFinal) return
+            g.desired = visual
+            void pump(g)
+        },
+        [pump],
+    )
+    const end = useCallback(
+        (final?: Visual) => {
+            const g = active.current
+            if (!g || g.done) {
+                setLocal(null)
+                active.current = null
+                return
+            }
+            active.current = null
+            if (final) {
+                clearTimeout(localTimer.current)
+                setLocal({
+                    visual: final,
+                    at: Date.now(),
+                    expires: Date.now() + GESTURE_TTL,
+                })
+                localTimer.current = setTimeout(() => {
+                    if (mounted.current) setLocal((old) => (old?.visual === final ? null : old))
+                }, GESTURE_TTL)
+                g.desired = final
+                g.closingFinal = true
+                void pump(g)
+            } else {
+                g.desired = CANCEL
+                g.closingFinal = false
+                setLocal(null)
+                void pump(g)
+            }
+        },
+        [pump],
+    )
+    const cancelActive = useCallback(() => {
+        const g = active.current
+        active.current = null
+        setLocal(null)
+        if (!g || g.done) return
+        if (!g.session) {
+            g.done = true
+            return
+        }
+        g.done = true
+        g.disposed = true
+        g.desired = CANCEL
+        g.closingFinal = false
+        const cfg = config.current,
+            sequence = ++g.seq
+        void api.post(`${cfg.base}/gestures`, { session: g.session, sequence }, { headers: cfg.headers }).catch(() => undefined)
+    }, [])
+
+    useEffect(() => {
+        if (draft || paused || !available) return
+        const heartbeat = setInterval(() => {
+            const g = active.current
+            if (g && !g.done && !g.pumping && local && performance.now() - g.lastAt >= 450) {
+                g.desired = local.visual
+                void pump(g)
+            }
+        }, 500)
+        return () => clearInterval(heartbeat)
+    }, [draft, paused, available, local, pump])
+
+    useEffect(() => {
+        if (draft || paused || !available) return
+        const connection = getPusherClient().connection,
+            channel = acquireChannel(campaignsUserChannel(user)),
+            seen = new Map<string, number>(),
+            focusSeen = new Set<string>(),
+            requestTimers = new Map<string, ReturnType<typeof setTimeout>>()
+        let newestFocus = 0,
+            disconnected = false,
+            disposed = false,
+            epoch = 0
+        const clearTimer = (key: string) => {
+            clearTimeout(requestTimers.get(key))
+            requestTimers.delete(key)
+        }
+        const clearFrame = (frameId: string) => {
+            clearTimer(frameId)
+            if (mounted.current) setFrames((old) => old.filter((f) => f.id !== frameId))
+        }
+        const clearAll = () => {
+            for (const timer of requestTimers.values()) clearTimeout(timer)
+            requestTimers.clear()
+            if (mounted.current) setFrames([])
+        }
+        const addFrame = (entry: IncomingVisual) => {
+            clearTimer(entry.id)
+            if (mounted.current) setFrames((old) => [...old.filter((f) => f.id !== entry.id), entry])
+            requestTimers.set(
+                entry.id,
+                setTimeout(() => clearFrame(entry.id), Math.max(1, entry.expires - Date.now())),
+            )
+        }
+        const onSignal = (signal: Signal) => {
+            const cfg = config.current
+            if (
+                disposed ||
+                disconnected ||
+                signal.campaignId !== cfg.id ||
+                signal.sceneId !== cfg.sceneId ||
+                signal.version !== cfg.publication ||
+                signal.accessVersion !== cfg.accessVersion ||
+                signal.memberId === cfg.member
+            )
+                return
+            if (!signal.focus && signal.sequence <= (seen.get(signal.memberId) ?? 0)) return
+            if (signal.cancel) {
+                seen.set(signal.memberId, Math.max(seen.get(signal.memberId) ?? 0, signal.sequence))
+                clearFrame(signal.memberId)
+                return
+            }
+            if (signal.focus) {
+                if (focusSeen.has(signal.focus) || signal.sequence <= newestFocus) return
+                newestFocus = signal.sequence
+                focusSeen.clear()
+                focusSeen.add(signal.focus)
+                const commandId = signal.focus,
+                    currentEpoch = epoch
+                viFocusFetch(commandId, currentEpoch, signal.memberId)
+                return
+            }
+            const memberId = signal.memberId,
+                requestEpoch = epoch,
+                requested = performance.now(),
+                expectedSequence = signal.sequence
+            void api
+                .get<{ data: GestureFrame | null }>(`${cfg.base}/gestures/${encodeURIComponent(memberId)}`)
+                .then(({ data }) => {
+                    if (disposed || requestEpoch !== epoch) return
+                    const f = data.data
+                    if (
+                        !f ||
+                        f.campaignId !== cfg.id ||
+                        f.sceneId !== cfg.sceneId ||
+                        f.version !== cfg.publication ||
+                        f.accessVersion !== cfg.accessVersion ||
+                        f.memberId !== memberId ||
+                        f.cancel ||
+                        !f.visual ||
+                        f.sequence <= (seen.get(memberId) ?? 0) ||
+                        f.sequence < expectedSequence
+                    )
+                        return
+                    const age = Math.max(performance.now() - requested, f.deliveredAt - f.at),
+                        remaining = GESTURE_TTL - age
+                    if (!Number.isFinite(remaining) || remaining <= 0) return
+                    seen.set(memberId, f.sequence)
+                    addFrame({
+                        id: memberId,
+                        memberId,
+                        visual: f.visual,
+                        at: Date.now(),
+                        expires: Date.now() + remaining,
+                        sequence: f.sequence,
+                    })
+                })
+                .catch(() => {
+                    if (!disposed && mounted.current) setOffline(true)
+                })
+        }
+        const viFocusFetch = (commandId: string, currentEpoch: number, sender: string) => {
+            const cfg = config.current,
+                requested = performance.now()
+            void api
+                .get<{ data: FocusFrame | null }>(`${cfg.base}/focus/${commandId}`)
+                .then(({ data }) => {
+                    if (disposed || currentEpoch !== epoch || !focusSeen.has(commandId)) return
+                    const f = data.data
+                    if (
+                        !f ||
+                        f.campaignId !== cfg.id ||
+                        f.sceneId !== cfg.sceneId ||
+                        f.version !== cfg.publication ||
+                        f.accessVersion !== cfg.accessVersion ||
+                        f.focus !== commandId ||
+                        f.memberId !== sender
+                    )
+                        return
+                    const age = Math.max(performance.now() - requested, f.deliveredAt - f.at),
+                        remaining = GESTURE_TTL - age
+                    if (!Number.isFinite(remaining) || remaining <= 0) return
+                    const now = Date.now(),
+                        expires = now + remaining
+                    clearTimer("focus")
+                    if (mounted.current)
+                        setFrames((old) => [
+                            ...old.filter((x) => !x.id.startsWith("focus:")),
+                            {
+                                id: `focus:${commandId}`,
+                                memberId: f.memberId,
+                                visual: { kind: "focus", at: f.point },
+                                at: now,
+                                expires,
+                                sequence: f.sequence,
+                            },
+                        ])
+                    requestTimers.set(
+                        "focus",
+                        setTimeout(() => {
+                            if (mounted.current) setFrames((old) => old.filter((f) => !f.id.startsWith("focus:")))
+                        }, remaining),
+                    )
+                    const ctrl = controlRef.current
+                    if (ctrl) ctrl.centerOn(f.point, expires)
+                    else pendingFocus.current = { at: f.point, expires }
+                })
+                .catch(() => {
+                    if (!disposed && mounted.current) setOffline(true)
+                })
+        }
+        const drawingsChanged = () => {
+            if (!disposed) config.current.onDrawingsChanged?.()
+        }
+        const synchronized = () => {
+            disconnected = false
+            epoch++
+            clearAll()
+            drawingsChanged()
+            if (mounted.current) setOffline(false)
+        }
+        const lost = () => {
+            disconnected = true
+            epoch++
+            generation.current++
+            pendingFocus.current = null
+            controlRef.current?.discardFocus?.()
+            controlRef.current?.cancel?.()
+            setLocalFocus(null)
+            cancelActive()
+            clearAll()
+            setOffline(true)
+        }
+        connection.bind("state_change", lost)
+        channel.bind("pusher:subscription_error", lost)
+        channel.bind(events.tools, onSignal)
+        channel.bind(events.drawings, drawingsChanged)
+        channel.bind("pusher:subscription_succeeded", synchronized)
+        return () => {
+            disposed = true
+            connection.unbind("state_change", lost)
+            channel.unbind("pusher:subscription_error", lost)
+            epoch++
+            clearAll()
+            channel.unbind(events.tools, onSignal)
+            channel.unbind(events.drawings, drawingsChanged)
+            channel.unbind("pusher:subscription_succeeded", synchronized)
+            releaseChannel(campaignsUserChannel(user))
+        }
+    }, [user, draft, paused, available, id, member, sceneId, publication, accessVersion, cancelActive])
+
+    useEffect(() => {
+        return () => {
+            generation.current++
+            pendingFocus.current = null
+            controlRef.current?.discardFocus?.()
+            setLocalFocus(null)
+            cancelActive()
+            clearTimeout(localTimer.current)
+            clearTimeout(focusTimer.current)
+        }
+    }, [cancelActive, sceneId, publication, accessVersion, draft, paused])
+
+    const sendFocus = useCallback(
+        async (at: Point) => {
+            if (draft || paused) return false
+            const epoch = generation.current
+            try {
+                const response = await api.post<{
+                    data: { commandId: string; synced: boolean }
+                }>(`${base}/focus`, { at }, { headers })
+                if (epoch !== generation.current || !mounted.current) return false
+                const now = Date.now()
+                clearTimeout(focusTimer.current)
+                setLocalFocus({
+                    visual: { kind: "focus", at },
+                    at: now,
+                    expires: now + GESTURE_TTL,
+                })
+                focusTimer.current = setTimeout(() => {
+                    if (mounted.current) setLocalFocus(null)
+                }, GESTURE_TTL)
+                if (mounted.current) setOffline(!response.data.data.synced)
+                return response.data.data.synced
+            } catch {
+                if (mounted.current) setOffline(true)
+                return false
+            }
+        },
+        [base, draft, paused, headers],
+    )
+
+    return {
+        frames,
+        local,
+        localFocus,
+        offline: !available || offline,
+        begin,
+        update,
+        end,
+        sendFocus,
+    }
+}

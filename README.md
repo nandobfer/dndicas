@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Na mesa publicada, clique no mapa para usar os atalhos. **P** marca um ponto (segure para apontar), **R** mede distâncias e áreas, **D** desenha, **T** insere texto e **N** posiciona uma anotação. Em trajetórias e polígonos, mantenha o botão pressionado e use **F** para adicionar vértices ou **Backspace** para corrigir. **E** abre a lista de desenhos compartilhados. O autor ou o mestre pode alterá-los. **V** volta aos tokens, **H** move a câmera e **C** permite ao mestre centralizar a visão do grupo uma vez, preservando o zoom de cada pessoa.
+
 Em uma campanha com mestre humano, use **Entrar na mesa** mesmo sem personagem ou sem o mestre conectado. O mestre pode calibrar um mapa em **Mapas**, criar uma cena em **Cenas** e escolher **Ativar cena**. Para mudar uma cena em jogo, salve a preparação e escolha **Publicar alterações** quando o grupo puder vê-la. **Voltar ao lobby** mantém seu vínculo com a campanha.
 
 Dungeons & Dicas é uma plataforma web para mestres e jogadores de Dungeons & Dragons 5e. O projeto reúne catálogo, fichas de personagem, NPCs, rolagem de dados, integração com Owlbear Rodeo e recursos de IA em uma experiência pensada para campanhas em português.

@@ -4,8 +4,14 @@ import { fireEvent } from "@testing-library/react"
 import { attachMap } from "@/features/campaigns/maps/interaction"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Frame } from "@/features/campaigns/maps/renderer"
-const renderer = vi.hoisted(() => ({ load: vi.fn(), draw: vi.fn<(frame: Frame) => void>(), destroy: vi.fn() }))
-vi.mock("@/features/campaigns/maps/renderer", () => ({ createRenderer: () => renderer }))
+const renderer = vi.hoisted(() => ({
+    load: vi.fn(),
+    draw: vi.fn<(frame: Frame) => void>(),
+    destroy: vi.fn(),
+}))
+vi.mock("@/features/campaigns/maps/renderer", () => ({
+    createRenderer: () => renderer,
+}))
 afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -20,7 +26,10 @@ function mount() {
     let width = 800,
         resize = () => {},
         draw = () => {}
-    Object.defineProperties(canvas, { clientWidth: { get: () => width }, clientHeight: { value: 600 } })
+    Object.defineProperties(canvas, {
+        clientWidth: { get: () => width },
+        clientHeight: { value: 600 },
+    })
     canvas.getBoundingClientRect = () => new DOMRect(0, 0, width, 600)
     const disconnect = vi.fn(),
         commit = vi.fn(),
@@ -58,6 +67,25 @@ function mount() {
         },
     }
 }
+it("adia o foco até soltar o ponteiro e ignora pedidos vencidos", () => {
+    const { control, canvas } = mount()
+    const p = { x: 200, y: 100 }
+    control.zoom(2)
+    fireEvent.pointerDown(canvas, {
+        button: 1,
+        pointerId: 1,
+        clientX: 50,
+        clientY: 60,
+    })
+    const before = control.camera()
+    control.centerOn(p)
+    expect(control.camera()).toEqual(before)
+    fireEvent.pointerUp(canvas, { button: 1, pointerId: 1 })
+    expect(control.toScreen(p)).toEqual({ x: 400, y: 300 })
+    expect(control.camera().zoom).toBe(2)
+    expect(control.centerOn({ x: 0, y: 0 }, Date.now() - 1)).toBe(false)
+    control.destroy()
+})
 it("minimizar e restaurar preserva a câmera e o último desenho em tamanho útil", () => {
     const { control, frame, resize } = mount()
     const before = structuredClone(frame())
@@ -75,7 +103,13 @@ it("mantém câmeras independentes e respeita foco, Escape e descarte", () => {
     a.control.zoom(2)
     expect(a.control.camera().zoom).toBe(2)
     expect(b.control.camera().zoom).toBe(1)
-    const tool = { start: () => true, move: vi.fn(), finish: vi.fn(), key: vi.fn(() => true), cancel: vi.fn() }
+    const tool = {
+        start: () => true,
+        move: vi.fn(),
+        finish: vi.fn(),
+        key: vi.fn(() => true),
+        cancel: vi.fn(),
+    }
     a.control.registerTool(tool)
     b.canvas.focus()
     fireEvent.keyDown(b.canvas, { key: "a" })
@@ -91,12 +125,27 @@ it("mantém câmeras independentes e respeita foco, Escape e descarte", () => {
 it("usa deslocamento de mundo no ajuste, confirma uma vez e cancela o gesto seguinte", () => {
     const { canvas, control, frame, commit } = mount()
     frame()
-    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 290, clientY: 10 })
-    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 310, clientY: 10, ctrlKey: true })
+    fireEvent.pointerDown(canvas, {
+        pointerId: 1,
+        button: 0,
+        clientX: 290,
+        clientY: 10,
+    })
+    fireEvent.pointerMove(canvas, {
+        pointerId: 1,
+        clientX: 310,
+        clientY: 10,
+        ctrlKey: true,
+    })
     expect(frame().grid.size).toBe(70.5)
     fireEvent.pointerUp(canvas, { pointerId: 1 })
     expect(commit).toHaveBeenCalledTimes(1)
-    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 10, clientY: 10 })
+    fireEvent.pointerDown(canvas, {
+        pointerId: 1,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+    })
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 29, clientY: 19 })
     expect(frame().grid.x).toBe(19)
     expect(control.cancel()).toBe(true)

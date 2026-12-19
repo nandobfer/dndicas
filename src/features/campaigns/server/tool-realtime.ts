@@ -1,0 +1,214 @@
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { publishToChannels } from "@/lib/pusher/channels"
+import { logger } from "@/lib/logger"
+import { CAMPAIGN_EVENTS } from "../constants"
+import { gestureScope, GESTURE_TTL } from "../table/gestures"
+import { CampaignModel } from "../models"
+import type { Point } from "../maps/geometry"
+import type { GestureVisual, Signal, Visual } from "../tools/schema"
+import { authorizedUsers } from "./table-realtime"
+
+type Context = {
+    campaignId: string
+    version: number
+    sceneId: string
+    accessVersion: number
+    memberId: string
+}
+type Entry = { signal: Signal; visual: Visual; at: number; expires: number }
+type Session = {
+    id: string
+    ctx: Context
+    sequence: number
+    lastAt: number
+    expires: number
+    entry?: Entry
+    timer?: ReturnType<typeof setTimeout>
+}
+type Focus = {
+    commandId: string
+    ctx: Context
+    signal: Signal
+    point: Point
+    at: number
+    expires: number
+    timer?: ReturnType<typeof setTimeout>
+}
+const sessions = new Map<string, Session>()
+const focuses = new Map<string, Focus>()
+const limits = new Map<
+    string,
+    {
+        scope: ReturnType<typeof gestureScope>
+        timer: ReturnType<typeof setTimeout>
+    }
+>()
+const MAX_SESSIONS = 4096
+let sequence = 0
+
+export async function notify(campaignId: string, signal?: Signal) {
+    try {
+        const users = await authorizedUsers(campaignId)
+        if (
+            signal &&
+            !(await CampaignModel.exists({
+                _id: campaignId,
+                status: "active",
+                accessVersion: signal.accessVersion,
+                "table.version": signal.version,
+            }))
+        )
+            return false
+        await publishToChannels(
+            users.map(campaignsUserChannel),
+            signal ? CAMPAIGN_EVENTS.tools : CAMPAIGN_EVENTS.drawings,
+            signal ?? { campaignId },
+        )
+        return true
+    } catch {
+        logger.warn({ campaignId }, "Falha ao sincronizar ferramentas da mesa")
+        return false
+    }
+}
+
+const slot = (c: Context) => `${c.campaignId}:${c.version}:${c.sceneId}:${c.accessVersion}:${c.memberId}`
+function nextSequence(now = Date.now()) {
+    sequence = Math.max(sequence + 1, now * 1000)
+    return sequence
+}
+function removeSession(key: string, s: Session) {
+    clearTimeout(s.timer)
+    if (sessions.get(key) === s) sessions.delete(key)
+}
+function removeFocus(f: Focus) {
+    clearTimeout(f.timer)
+    if (focuses.get(f.commandId) === f) focuses.delete(f.commandId)
+}
+function expireSession(key: string, s: Session) {
+    removeSession(key, s)
+    if (s.entry)
+        void notify(s.ctx.campaignId, {
+            ...s.ctx,
+            sequence: nextSequence(),
+            cancel: true,
+        })
+}
+function expired(f: Focus, now = Date.now()) {
+    return f.expires <= now
+}
+
+/** Reserva uma sessão temporária por participante. Uma nova sessão substitui a anterior. */
+export function reserve(c: Context) {
+    const key = slot(c),
+        old = sessions.get(key)
+    if (old) expireSession(key, old)
+    if (sessions.size >= MAX_SESSIONS) return { rejected: "limited" as const }
+    const now = Date.now(),
+        id = crypto.randomUUID()
+    const s: Session = {
+        id,
+        ctx: c,
+        sequence: 0,
+        lastAt: 0,
+        expires: now + GESTURE_TTL,
+    }
+    s.timer = setTimeout(() => expireSession(key, s), GESTURE_TTL).unref()
+    sessions.set(key, s)
+    return { session: id }
+}
+
+export function update(c: Context, session: string, seq: number, visual: GestureVisual | undefined, now = Date.now()) {
+    const key = slot(c),
+        s = sessions.get(key)
+    if (s && (s.id !== session || !Number.isSafeInteger(seq) || seq <= s.sequence)) return { rejected: "superseded" as const }
+    if (!s || s.expires <= now) return { rejected: "expired" as const }
+    if (!visual) {
+        s.sequence = seq
+        s.lastAt = now
+        const signal: Signal = { ...c, sequence: nextSequence(now), cancel: true }
+        removeSession(key, s)
+        return { signal }
+    }
+    const limit = limits.get(key)
+    if (!limit && limits.size >= MAX_SESSIONS) return { rejected: "limited" as const }
+    const scope = limit?.scope ?? gestureScope(c.sceneId, c.version)
+    const order = nextSequence(now)
+    if (!scope.accept({ ...c, kind: "tools", sequence: order, at: now }, now)) return { rejected: "limited" as const }
+    clearTimeout(limit?.timer)
+    limits.set(key, {
+        scope,
+        timer: setTimeout(() => limits.delete(key), GESTURE_TTL).unref(),
+    })
+    s.sequence = seq
+    s.lastAt = now
+    s.expires = now + GESTURE_TTL
+    clearTimeout(s.timer)
+    s.timer = setTimeout(() => expireSession(key, s), GESTURE_TTL).unref()
+    const signal: Signal = { ...c, sequence: order, cancel: false }
+    s.entry = { signal, visual, at: now, expires: s.expires }
+    return { signal }
+}
+
+/** Recupera o gesto vigente; a autorização e a publicação atuais são conferidas pelo chamador. */
+export function current(c: Context, now = Date.now()) {
+    const key = slot(c),
+        s = sessions.get(key)
+    if (!s) return
+    if (s.expires <= now || (s.entry && s.entry.expires <= now)) {
+        expireSession(key, s)
+        return
+    }
+    const e = s.entry
+    return e && { ...e.signal, visual: e.visual, at: e.at, deliveredAt: Date.now() }
+}
+
+export function publishFocus(c: Context, point: Point, now = Date.now()) {
+    // Só existe uma chamada de atenção vigente por campanha: a mais recente substitui a anterior.
+    for (const f of focuses.values()) if (f.ctx.campaignId === c.campaignId) removeFocus(f)
+    const commandId = crypto.randomUUID()
+    const at = now
+    const signal: Signal = {
+        ...c,
+        sequence: nextSequence(now),
+        cancel: false,
+        focus: commandId,
+    }
+    const f: Focus = {
+        commandId,
+        ctx: c,
+        signal,
+        point,
+        at,
+        expires: now + GESTURE_TTL,
+    }
+    f.timer = setTimeout(() => removeFocus(f), GESTURE_TTL).unref()
+    focuses.set(commandId, f)
+    return { commandId, signal }
+}
+
+export function focusCommand(commandId: string, c: Omit<Context, "memberId">, now = Date.now()) {
+    const f = focuses.get(commandId)
+    if (!f || expired(f, now)) {
+        if (f) removeFocus(f)
+        return
+    }
+    if (
+        f.ctx.campaignId !== c.campaignId ||
+        f.ctx.version !== c.version ||
+        f.ctx.sceneId !== c.sceneId ||
+        f.ctx.accessVersion !== c.accessVersion
+    )
+        return
+    return {
+        ...f.signal,
+        point: f.point,
+        at: f.at,
+        deliveredAt: Date.now(),
+    }
+}
+
+/** Encerra sessões e chamadas antigas; sem versão, encerra tudo da campanha. */
+export function clearTools(campaignId: string, beforeVersion = Infinity) {
+    for (const [key, s] of [...sessions]) if (s.ctx.campaignId === campaignId && s.ctx.version < beforeVersion) removeSession(key, s)
+    for (const f of [...focuses.values()]) if (f.ctx.campaignId === campaignId && f.ctx.version < beforeVersion) removeFocus(f)
+}

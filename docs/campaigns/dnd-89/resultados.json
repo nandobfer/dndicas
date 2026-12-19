@@ -1,0 +1,115 @@
+{
+  "results": [
+    {
+      "viewport": [
+        1366,
+        768
+      ],
+      "zoom": 1,
+      "center": [
+        800.0000152587891,
+        500
+      ],
+      "rotulos": [
+        "Rui",
+        "Ada",
+        "0 m",
+        "1.5 m",
+        "3 m",
+        "0 m · 60°",
+        "1.5 m · 60°",
+        "3.35 m · 60°",
+        "Raio 0 m · Diâmetro 0 m",
+        "Raio 1.5 m · Diâmetro 3 m",
+        "Raio 3.35 m · Diâmetro 6.71 m",
+        "0 m × 1 m",
+        "1.5 m × 1 m",
+        "3.35 m × 1 m",
+        "Privado · Sentinela",
+        "P R D T N E C",
+        "Atenção · Lia"
+      ],
+      "quadros": 187,
+      "duration": 11.113599999997765,
+      "visible": "visible",
+      "dpr": 1,
+      "canvasHz": 8.008206161821363,
+      "pageHz": 23.39475957386016
+    },
+    {
+      "viewport": [
+        1920,
+        1080
+      ],
+      "zoom": 0.75,
+      "center": [
+        850.0000406901041,
+        551.0000203450521
+      ],
+      "rotulos": [
+        "Rui",
+        "Ada",
+        "0 m",
+        "1.5 m",
+        "3 m",
+        "0 m · 60°",
+        "1.5 m · 60°",
+        "3.35 m · 60°",
+        "Raio 0 m · Diâmetro 0 m",
+        "Raio 1.5 m · Diâmetro 3 m",
+        "Raio 3.35 m · Diâmetro 6.71 m",
+        "0 m × 1 m",
+        "1.5 m × 1 m",
+        "3.35 m × 1 m",
+        "P R D T N E C",
+        "Atenção · Lia"
+      ],
+      "quadros": 155,
+      "duration": 11.115400000002236,
+      "visible": "visible",
+      "dpr": 1,
+      "canvasHz": 8.546700973422539,
+      "pageHz": 21.951526710685258
+    },
+    {
+      "viewport": [
+        980,
+        720
+      ],
+      "zoom": 1.5000001192092896,
+      "center": [
+        850.0000138282765,
+        550.9999969005587
+      ],
+      "rotulos": [
+        "Rui",
+        "Ada",
+        "0 m",
+        "1.5 m",
+        "3 m",
+        "0 m · 60°",
+        "1.5 m · 60°",
+        "3.35 m · 60°",
+        "Raio 0 m · Diâmetro 0 m",
+        "Raio 1.5 m · Diâmetro 3 m",
+        "Raio 3.35 m · Diâmetro 6.71 m",
+        "0 m × 1 m",
+        "1.5 m × 1 m",
+        "3.35 m × 1 m",
+        "P R D T N E C",
+        "Atenção · Lia"
+      ],
+      "quadros": 162,
+      "duration": 11.108900000002235,
+      "visible": "visible",
+      "dpr": 1,
+      "canvasHz": 9.271845097172472,
+      "pageHz": 23.314639613278352
+    }
+  ],
+  "target": [
+    850.0000152587891,
+    551
+  ],
+  "exclusao": 403
+}

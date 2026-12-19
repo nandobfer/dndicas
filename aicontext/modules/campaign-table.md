@@ -1,4 +1,6 @@
-# Mesa de Campanhas · DND-87 e DND-88
+# Mesa de Campanhas · DND-87 a DND-89
+
+Veja [ferramentas](campaign-tools.md). Ao duplicar ou excluir, execute `sceneDrawings` na transação da cena. A revisão de desenhos independe da de tokens e da publicação.
 
 O `TokenWorkspace` envolve o `SceneViewport` tanto na preparação de uma cena salva quanto na mesa. [Tokens](campaign-tokens.md) têm consulta e revisão próprias. Ao publicar, duplicar ou excluir, mantenha `sceneTokens` na mesma transação da cena. As ferramentas recebem o `PointerEvent` em `start`, `move`, `hover` e `finish`.
 
