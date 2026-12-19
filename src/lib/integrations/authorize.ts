@@ -66,15 +66,21 @@ async function accessContext(): Promise<AccessContext | Response> {
     }
 }
 
-/** Chaveiro de um provedor (`/api/ai/providers/<provedor>/keys...`), rota que a biblioteca pendura no hub. */
 /**
  * Dono das rotas do chaveiro (`providers/<provedor>/keys...` no ponto de montagem `ai`). Elas pertencem ao hub
  * "Provedores de IA" na biblioteca, mas mexem nas chaves de UM provedor: o catch-all `/api/ai` resolve o provedor a
  * partir dos MESMOS segmentos (já decodificados) que o roteador usa para escolher o handler e registra o dono aqui,
  * pela própria `Request`; a autorização usa a definição do provedor (os antigos têm chaves próprias,
  * `integrations.ai_<provedor>.*`). Nunca há recaída para a permissão do hub.
+ *
+ * O mapa fica em `globalThis`, como o runtime da biblioteca: o bundler duplica este módulo entre as rotas e o
+ * `instrumentation`, e o `authorize` que a biblioteca chama é o da última cópia que configurou o runtime, não
+ * necessariamente a do catch-all `/api/ai` que registrou o dono. Com um mapa por cópia, o dono registrado não era
+ * encontrado e todo o chaveiro respondia 403, inclusive para o administrador (`*`).
  */
-const keyRingOwners = new WeakMap<Request, IntegrationDefinition>()
+const KEY_RING_OWNERS_KEY = Symbol.for("dndicas/integrations/key-ring-owners")
+const keyRingStore = globalThis as typeof globalThis & { [KEY_RING_OWNERS_KEY]?: WeakMap<Request, IntegrationDefinition> }
+const keyRingOwners = (keyRingStore[KEY_RING_OWNERS_KEY] ??= new WeakMap<Request, IntegrationDefinition>())
 
 /** É uma operação do chaveiro? (`providers/<provedor>/keys` e abaixo, como o roteador compara os segmentos.) */
 export function isKeyRingPath(segments: readonly string[]): boolean {

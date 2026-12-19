@@ -79,6 +79,17 @@ describe("chaveiro dos provedores autorizado pelo provedor da URL", () => {
         expect((await callRaw(GET, "GET", "providers/%67emini/%6Beys")).status).toBe(200)
     })
 
+    it("módulos duplicados pelo bundler: o administrador abre o chaveiro mesmo com o runtime configurado por outra cópia", async () => {
+        // Em produção, cada rota (e o instrumentation) carrega a própria cópia de `runtime.ts`/`authorize.ts`; o runtime da
+        // biblioteca vive em `globalThis` e fica com o `authorize` da última cópia carregada, não a do catch-all `/api/ai`.
+        vi.resetModules()
+        await import("@/lib/integrations/runtime")
+        as("*")
+        for (const provider of ["openai", "gemini", "anthropic"]) {
+            expect((await call(GET, "GET", ["providers", provider, "keys"])).status, provider).toBe(200)
+        }
+    })
+
     it("provedor inválido no chaveiro responde 404 sem recorrer à permissão do hub", async () => {
         as("integrations.access", "integrations.ai.view", "integrations.ai.edit")
         expect((await call(GET, "GET", ["providers", "nao-existe", "keys"])).status).toBe(404)
