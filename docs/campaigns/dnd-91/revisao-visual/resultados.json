@@ -1,0 +1,411 @@
+{
+  "browser": "161.0.8219.4",
+  "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "stats": [
+    {
+      "events": 16,
+      "assets": 104,
+      "prepareMs": 1078,
+      "diceCanvases": 2,
+      "faces": {
+        "81ee59f7-f552-4136-a1a4-5274c8539077": [
+          40,
+          8,
+          1
+        ],
+        "aa84c124-20f4-4371-aac0-a9b3e20161f8": [
+          18,
+          15
+        ]
+      },
+      "maxMs": 893,
+      "assetsDuringPalette": 0
+    },
+    {
+      "events": 16,
+      "assets": 192,
+      "faces": {
+        "81ee59f7-f552-4136-a1a4-5274c8539077": [
+          40,
+          8,
+          1
+        ],
+        "aa84c124-20f4-4371-aac0-a9b3e20161f8": [
+          18,
+          15
+        ],
+        "77c14962-c008-45e1-ad45-97f1509206e4": [
+          2
+        ],
+        "03c57250-49a2-4df8-9b74-95c508142132": [
+          1
+        ],
+        "34270ce8-4f5c-4076-b388-3efb7f7b3913": [
+          6
+        ],
+        "28a0380b-b132-4314-87b9-91b283448795": [
+          4
+        ],
+        "a9237df2-c8d1-4446-865e-ff21327b7200": [
+          3
+        ],
+        "6d38f291-2a6b-4561-b8a1-f9876510287e": [
+          17
+        ],
+        "37438713-9ba9-49b3-9178-e5249dba59a3": [
+          60,
+          3
+        ]
+      },
+      "batch": [
+        4,
+        2,
+        4,
+        5,
+        3,
+        4,
+        2,
+        2,
+        4,
+        3,
+        5,
+        6,
+        1,
+        1,
+        2,
+        1,
+        6,
+        6,
+        2,
+        6
+      ]
+    },
+    {
+      "events": 9,
+      "assets": 0
+    }
+  ],
+  "retry": {
+    "attempts": [
+      {
+        "operation": "6f35eca5-c589-4bdb-83cc-a783329811a5",
+        "socket": 1,
+        "admitted": true
+      },
+      {
+        "operation": "6f35eca5-c589-4bdb-83cc-a783329811a5",
+        "socket": 2,
+        "admitted": true
+      }
+    ],
+    "resent": "2f9bfb82-c9dc-425d-b1d6-c4bea11deae4",
+    "animations": [
+      1,
+      1
+    ],
+    "draws": 1
+  },
+  "recovered": "1096d7a6-f8be-426f-b650-212c1f21a0a1",
+  "results": [
+    {
+      "rollId": "87ee930e-cae5-4bc6-afce-849d3d23def4",
+      "terms": [
+        {
+          "dice": "d4",
+          "quantity": 1,
+          "results": [
+            4
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 4,
+      "modifier": 0,
+      "total": 4,
+      "createdAt": "2026-12-19T23:45:53.296Z"
+    },
+    {
+      "rollId": "1096d7a6-f8be-426f-b650-212c1f21a0a1",
+      "terms": [
+        {
+          "dice": "d12",
+          "quantity": 1,
+          "results": [
+            7
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 7,
+      "modifier": 0,
+      "total": 7,
+      "createdAt": "2026-12-19T23:45:49.243Z"
+    },
+    {
+      "rollId": "2f9bfb82-c9dc-425d-b1d6-c4bea11deae4",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            6
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 6,
+      "modifier": 0,
+      "total": 6,
+      "createdAt": "2026-12-19T23:45:44.456Z"
+    },
+    {
+      "rollId": "de45e0a0-96cc-4cbe-9dac-36a91fdc6262",
+      "terms": [
+        {
+          "dice": "d6",
+          "quantity": 20,
+          "results": [
+            4,
+            2,
+            4,
+            5,
+            3,
+            4,
+            2,
+            2,
+            4,
+            3,
+            5,
+            6,
+            1,
+            1,
+            2,
+            1,
+            6,
+            6,
+            2,
+            6
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 69,
+      "modifier": 0,
+      "total": 69,
+      "createdAt": "2026-12-19T23:45:38.081Z"
+    },
+    {
+      "rollId": "81a228a6-1d89-47ee-bba6-1368a9da2063",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            8
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 8,
+      "modifier": 0,
+      "total": 8,
+      "createdAt": "2026-12-19T23:45:33.882Z"
+    },
+    {
+      "rollId": "def73ae8-6c63-4a26-b194-cf9b7d296ad2",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            8
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 8,
+      "modifier": 0,
+      "total": 8,
+      "createdAt": "2026-12-19T23:45:33.394Z"
+    },
+    {
+      "rollId": "aa84c124-20f4-4371-aac0-a9b3e20161f8",
+      "terms": [
+        {
+          "dice": "d20",
+          "quantity": 1,
+          "results": [
+            18
+          ]
+        }
+      ],
+      "mode": "advantage",
+      "selectedD20": {
+        "kept": 18,
+        "discarded": 15,
+        "reason": "advantage"
+      },
+      "modifierParts": [
+        {
+          "label": "Força",
+          "value": 3
+        },
+        {
+          "label": "Proficiência",
+          "value": 2
+        }
+      ],
+      "diceTotal": 18,
+      "modifier": 5,
+      "total": 23,
+      "createdAt": "2026-12-19T23:45:26.191Z"
+    },
+    {
+      "rollId": "81ee59f7-f552-4136-a1a4-5274c8539077",
+      "terms": [
+        {
+          "dice": "d100",
+          "quantity": 1,
+          "results": [
+            48
+          ]
+        },
+        {
+          "dice": "d10",
+          "quantity": 1,
+          "results": [
+            1
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 49,
+      "modifier": 0,
+      "total": 49,
+      "createdAt": "2026-12-19T23:45:26.171Z"
+    },
+    {
+      "rollId": "77c14962-c008-45e1-ad45-97f1509206e4",
+      "terms": [
+        {
+          "dice": "d4",
+          "quantity": 1,
+          "results": [
+            2
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 2,
+      "modifier": 0,
+      "total": 2,
+      "createdAt": "2026-12-19T23:46:18.751Z"
+    },
+    {
+      "rollId": "03c57250-49a2-4df8-9b74-95c508142132",
+      "terms": [
+        {
+          "dice": "d6",
+          "quantity": 1,
+          "results": [
+            1
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 1,
+      "modifier": 0,
+      "total": 1,
+      "createdAt": "2026-12-19T23:46:29.174Z"
+    },
+    {
+      "rollId": "34270ce8-4f5c-4076-b388-3efb7f7b3913",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            6
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 6,
+      "modifier": 0,
+      "total": 6,
+      "createdAt": "2026-12-19T23:46:39.860Z"
+    },
+    {
+      "rollId": "28a0380b-b132-4314-87b9-91b283448795",
+      "terms": [
+        {
+          "dice": "d10",
+          "quantity": 1,
+          "results": [
+            4
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 4,
+      "modifier": 0,
+      "total": 4,
+      "createdAt": "2026-12-19T23:46:53.139Z"
+    },
+    {
+      "rollId": "a9237df2-c8d1-4446-865e-ff21327b7200",
+      "terms": [
+        {
+          "dice": "d12",
+          "quantity": 1,
+          "results": [
+            3
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 3,
+      "modifier": 0,
+      "total": 3,
+      "createdAt": "2026-12-19T23:47:05.036Z"
+    },
+    {
+      "rollId": "6d38f291-2a6b-4561-b8a1-f9876510287e",
+      "terms": [
+        {
+          "dice": "d20",
+          "quantity": 1,
+          "results": [
+            17
+          ]
+        }
+      ],
+      "mode": "normal",
+      "selectedD20": {
+        "kept": 17,
+        "reason": "normal"
+      },
+      "diceTotal": 17,
+      "modifier": 0,
+      "total": 17,
+      "createdAt": "2026-12-19T23:47:18.509Z"
+    },
+    {
+      "rollId": "37438713-9ba9-49b3-9178-e5249dba59a3",
+      "terms": [
+        {
+          "dice": "d100",
+          "quantity": 1,
+          "results": [
+            63
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 63,
+      "modifier": 0,
+      "total": 63,
+      "createdAt": "2026-12-19T23:47:29.008Z"
+    }
+  ]
+}
