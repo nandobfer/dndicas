@@ -10,7 +10,8 @@ import { Npcs } from "@/features/campaigns/models/preparation"
 import { TokenOps, Tokens, TokenAssets } from "@/features/campaigns/models/tokens"
 import { collectOrphans } from "@/features/campaigns/server/token-assets"
 import { initialGrid } from "@/features/campaigns/maps/schema"
-import { tableTokens, draftTokens } from "@/features/campaigns/server/tokens"
+import { tableTokens, draftTokens,tokenService } from "@/features/campaigns/server/tokens"
+import { GET as operationResult } from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'
 import { clearTokenGestures, pendingPreview, reserveDrag, startDrag } from "@/features/campaigns/server/token-realtime"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
@@ -134,6 +135,22 @@ function call(
         { params: Promise.resolve(params) },
     )
 }
+it('entrega movimento sem eco e resolve o UUID confirmado sem divulgar o token privado',async()=>{
+    permission.mockResolvedValue({id:'gm',realUserId:'gm'})
+    await call({action:'create',origin:pseudo,position:point,free:true})
+    const board:Board=(await (await call()).json()).data
+    const operationId=crypto.randomUUID(),params={id,path:['commands']}
+    const req=()=>new NextRequest('http://localhost/',{method:'POST',headers:{'If-Match':'1','X-Operation':operationId,'X-Access-Version':'1'},body:JSON.stringify({action:'move',targets:references(board.items),position,free:true})})
+    m.audit.mockClear();m.publish.mockClear()
+    const result=await tokenService(false,params,req(),{id:'gm',realUserId:'gm'},true)
+    const {data}=await result.json()
+    expect(data.moved).toEqual([{id:board.items[0].id,position,revision:data.revision}])
+    expect((await tableTokens(req(),{params:Promise.resolve(params)})).status).toBe(200)
+    expect(m.audit).toHaveBeenCalledOnce();expect(m.publish).not.toHaveBeenCalled()
+    const lookup=async()=> (await (await operationResult(new NextRequest('http://localhost/'),{params:Promise.resolve({id,operationId})})).json()).data.result
+    expect(await lookup()).toEqual({kind:'tokens',revision:data.revision})
+    permission.mockResolvedValue({id:'p',realUserId:'p'});expect(await lookup()).toBeNull()
+})
 async function reserve(cmd: object): Promise<string> {
     const response = await call(cmd, { path: ["gestures"], drag: "reserve" })
     expect(response.status).toBe(200)

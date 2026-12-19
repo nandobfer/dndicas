@@ -15,6 +15,7 @@ import { appIaServerHooks } from "./ia-hooks"
 import type { IntegrationConfigMap } from "./config"
 import { authorizeIntegrationRequest, integrationPermissions } from "./authorize"
 import { legacyEnv } from "./legacy-env"
+import { scopedPersistence } from '@/features/hocuspocus/server/persistence'
 import { withLegacyEnvDecrypt, withLegacyEnvKeys } from "./legacy-ai-keys"
 
 /**
@@ -35,6 +36,7 @@ const centralLogger: IntegrationsLogger = {
 let mongoosePersistence: Promise<IntegrationsPersistence> | null = null
 const basePersistence = () => (mongoosePersistence ??= import("@nandobfer/integracoes/mongoose").then((module) => module.mongoosePersistence()))
 
+const scoped = scopedPersistence(basePersistence)
 export const integrations = createIntegrationsServer<IntegrationConfigMap>({
     registry: integrationsRegistry,
     adapters: APP_SERVER_ADAPTERS,
@@ -43,7 +45,7 @@ export const integrations = createIntegrationsServer<IntegrationConfigMap>({
     },
     // `GOOGLE_API_KEY` do `.env` legado continua valendo para o Gemini sem chaveiro salvo (lida em memória, nunca gravada).
     secretBox: withLegacyEnvDecrypt(secretBox),
-    persistence: extendPersistence({ configs: { list: async () => withLegacyEnvKeys(await (await basePersistence()).configs.list()) } }, basePersistence),
+    persistence: extendPersistence({ configs: { list: async () => withLegacyEnvKeys(await scoped.configs.list()) } }, async()=>scoped),
     audit: (entry) => recordAudit({ userId: entry.userId, entidade: entry.entidade, entidadeId: entry.entidadeId, acao: entry.acao as AcaoAuditoriaTipo, antes: entry.antes, depois: entry.depois }),
     logger: centralLogger,
     realtime: {

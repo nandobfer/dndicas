@@ -115,6 +115,12 @@ const testExternalApps: IntegrationTester = async ({ emit }) => {
 }
 
 export const APP_TESTERS: Partial<Record<IntegrationId, IntegrationTester>> = {
+    hocuspocus:async()=>{
+        const {controller}=await import('@/features/hocuspocus/server/controller')
+        const link=await controller('diagnostic',()=>{},()=>{})
+        link.close()
+        return 'Saúde e controlador interno verificados. Teste a conexão pública no navegador.'
+    },
     opex: testOpex,
     apps_externos: testExternalApps,
     internal_api: testDndicasApi,

@@ -1,0 +1,49 @@
+import { z } from "zod"
+import { move } from "../../tokens/schema"
+import { frame } from "../../tools/schema"
+
+const common = { session: z.uuid(), sequence: z.int().positive() }
+export const packet = z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive() }),
+    z.strictObject({ type: z.literal("frame"), ...common, value: z.union([move, frame]) }),
+    z.strictObject({ type: z.literal("cancel"), ...common }),
+    z.strictObject({ type: z.literal("command"), operation: z.uuid(), kind: z.enum(["tokens", "drawings"]), cmd: z.unknown() }),
+])
+export const RETENTION = 30000
+export class Gestures {
+    attempts = new Map<string, { session: string; until: number }>()
+    orders = new Map<string, number>()
+    rates = new Map<string, { since: number; count: number }>()
+    allowed(member: string, now = Date.now()) {
+        let rate = this.rates.get(member)
+        if (!rate || now - rate.since >= 1000) {
+            rate = { since: now, count: 0 }
+            this.rates.set(member, rate)
+        }
+        return ++rate.count <= 120
+    }
+    current = new Map<string, { connection: string; session: string; seq: number; last: number; until: number; cancelled: boolean }>()
+    reserve(member: string, connection: string, id: string, order: number, now = Date.now()) {
+        for (const [k, v] of this.attempts) if (v.until <= now) this.attempts.delete(k)
+        const key = connection + ":" + id,
+            old = this.attempts.get(key)
+        if (old) return old.session
+        if (order <= (this.orders.get(connection) ?? 0) || this.attempts.size >= 4096) return
+        const session = crypto.randomUUID(),
+            prev = this.current.get(member)
+        this.attempts.set(key, { session, until: now + RETENTION })
+        this.orders.set(connection, order)
+        this.current.set(member, { connection, session, seq: 0, last: prev?.last ?? -Infinity, until: now + 1500, cancelled: false })
+        return session
+    }
+    accept(member: string, connection: string, session: string, seq: number, cancel: boolean, now = Date.now()) {
+        const g = this.current.get(member)
+        if (!g || g.connection !== connection || g.session !== session || seq <= g.seq || g.cancelled || now >= g.until) return false
+        g.seq = seq
+        if (!cancel && now - g.last < 40) return false
+        g.cancelled = cancel
+        g.until = now + 1500
+        if (!cancel) g.last = now
+        return true
+    }
+}

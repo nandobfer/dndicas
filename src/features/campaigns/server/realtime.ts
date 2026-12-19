@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger"
 import type { RecordAuditInput } from "@/lib/audit/record"
 import { MemberModel } from "../models"
 import { CAMPAIGN_EVENTS } from "../constants"
+import {invalidateRooms} from '@/features/hocuspocus/server/lifecycle'
 
 /** Efeitos externos somente depois do commit, inclusive nos retries da transação. */
 export async function changed(
@@ -15,6 +16,7 @@ export async function changed(
     event: keyof Omit<typeof CAMPAIGN_EVENTS, "revoked" | "scenes" | "table"> = "changed",
     revoked?: string,
 ) {
+    invalidateRooms(campaignId)
     await recordAudit({ userId, entidade: "Campanha", entidadeId: campaignId, acao, depois })
     if (revoked) await publishToChannels([campaignsUserChannel(revoked)], CAMPAIGN_EVENTS.revoked, { campaignId })
     try {

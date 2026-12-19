@@ -1,5 +1,7 @@
 # Ferramentas da mesa publicada · DND-89
 
+DND-110: na sala publicada, `useToolRealtime` usa mensagens dirigidas e `useCampaignDrawings` lê o mapa Yjs preenchido pelo controlador. O cliente mantém a prévia local. O caminho HTTP de gestos descrito abaixo é legado. A confirmação de desenho usa `drawingService` em ambos os transportes.
+
 `TokenWorkspace` conserva a câmera e reinicia a sessão por versão da publicação. A preparação privada usa apenas a barra de tokens. `useTableToolCanvas` registra a interação depois dos tokens com `addTool`; `toolScope` encaminha movimento, fim e cancelamento ao responsável pela captura. A camada `tools` desenha vetores antes dos gestos e `selection` destaca a seleção. Preserve a sobreposição `dice` livre de eventos.
 
 Com o mapa em foco: V seleciona tokens, H move a câmera, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto e depois volta à seleção. Delete pede confirmação. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste.

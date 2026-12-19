@@ -38,7 +38,8 @@ it("preserva captura e distância do grupo, lê Shift até o último evento e co
     tool.start({ x: 38, y: 34 }, new PointerEvent("pointerdown"))
     const p = { x: 126, y: 42 }
     tool.move(p, new PointerEvent("pointermove"))
-    expect(state.local.map((i) => i.position.x)).toEqual([105, 175])
+    expect(state.local.map((i) => i.position.x)).toEqual([123, 193])
+    expect(state.destination.map((i) => i.position.x)).toEqual([105, 175])
     expect(a.commit).not.toHaveBeenCalled()
     tool.finish(p, new PointerEvent("pointerup", { shiftKey: true }))
     expect(a.commit).toHaveBeenCalledExactlyOnceWith({

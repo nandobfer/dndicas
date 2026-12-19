@@ -8,6 +8,7 @@ import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign } from "../types"
 import type { Command, Drawing } from "../drawings/schema"
 import { denied } from "./useCampaignTable"
+import { useRoom } from "../table/realtime/session"
 
 export type DrawingBoard = {
     version: number
@@ -52,6 +53,7 @@ function applyBoard(board: DrawingBoard, cmd: Command, memberId: string, tempId?
 }
 
 export function useCampaignDrawings(c: Campaign, publication: number, draft: boolean, paused: boolean) {
+    const room = useRoom()
     const section = "table",
         url = `/campaigns/${c.id}/${section}/drawings`,
         client = useQueryClient(),
@@ -69,7 +71,7 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
         enabled: !draft,
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<DrawingBoard>>(url, { signal })).data),
         gcTime: 0,
-        refetchInterval: 15000,
+        refetchInterval: room?.ready ? false : 15000,
         refetchOnReconnect: "always",
         refetchOnWindowFocus: "always",
         retry: false,
@@ -82,13 +84,15 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
         networkMode: "always",
         retry: false,
         mutationFn: async ({ cmd, operation }: { cmd: Command; operation: string; tempId?: string }) =>
-            unwrapApi(
-                (
-                    await api.post<ApiResponse<DrawingResult>>(url + "/commands", cmd, {
-                        headers: { "X-Operation": operation, "If-Match": publication },
-                    })
-                ).data,
-            ),
+            room
+                ? room.command("drawings", cmd, operation)
+                : unwrapApi(
+                      (
+                          await api.post<ApiResponse<DrawingResult>>(url + "/commands", cmd, {
+                              headers: { "X-Operation": operation, "If-Match": publication },
+                          })
+                      ).data,
+                  ),
         onMutate: async ({ cmd, tempId }) => {
             await client.cancelQueries({ queryKey: key })
             const previous = client.getQueryData<DrawingBoard>(key)
@@ -106,13 +110,18 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
             toast.error(apiErrorMessage(e, "Não foi possível salvar o desenho. Confira a mesa e tente novamente."))
         },
         onSettled: async () => {
+            if (room?.ready) return
             await client.invalidateQueries({ queryKey: key })
         },
     })
     const blocked = draft || paused || !data || query.isError || mutation.isPending
     const pending = mutation.variables
     const preview =
-        data && pending && (mutation.isPending || mutation.isError) && pending.cmd.action === "create"
+        data &&
+        pending &&
+        room?.drawingOperation !== pending.operation &&
+        (mutation.isPending || mutation.isError) &&
+        pending.cmd.action === "create"
             ? applyBoard(data, pending.cmd, memberId, pending.tempId)
             : data
     return {

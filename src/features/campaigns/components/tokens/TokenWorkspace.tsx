@@ -428,7 +428,7 @@ function Session({
                     Posicionar {placing.name} · Cancelar
                 </Button>
             )}
-            {(error || tokenRealtime.offline) && (
+            {(error || (tokenRealtime.offline && !realtime.offline)) && (
                 <span
                     role="status"
                     className="pointer-events-none absolute bottom-8 right-2 rounded bg-black/80 p-2 text-xs text-amber-300"

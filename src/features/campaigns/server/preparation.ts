@@ -144,6 +144,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         }
         const { effect, id } = result
         if (effect) {
+            if(action==='control'||req.method==='DELETE') (await import('@/features/hocuspocus/server/lifecycle')).invalidateRooms(id)
             if (effect.previous) await cleanup(effect.previous)
             await recordAudit({
                 userId,

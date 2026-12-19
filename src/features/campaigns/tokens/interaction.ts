@@ -33,11 +33,12 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         group: View[] = [],
         mode: "move" | "resize" | "rotate" | "box" | "place" | "click" = "click",
         cmd: Command | undefined
-    const state: { local: View[]; box?: [Point, Point] } = { local: [] }
+    const state: { local: View[]; destination: View[]; box?: [Point, Point] } = { local: [], destination: [] }
     const reset = () => {
         start = undefined
         cmd = undefined
         group = []
+        state.destination = []
         state.local = []
         state.box = undefined
         paint()
@@ -65,9 +66,10 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             if (mode === "box") state.box = [start, p]
             if (mode === "move" && (cmd || Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)) {
                 const position = add(t.position, add(p, start, -1))
-                state.local = translateTokenGroup(group, a.grid, position, free)
+                state.local = translateTokenGroup(group, a.grid, position, true)
+                state.destination = translateTokenGroup(group, a.grid, position, free)
                 cmd = { action: "move", position, free, targets: references(group) }
-                if (e.type !== "pointerup") a.send(cmd)
+                if (e.type !== "pointerup") a.send({ ...cmd, free: true })
             }
             if (mode === "resize" || mode === "rotate") {
                 if (Math.hypot(p.x - start.x, p.y - start.y) * zoom() <= 3) {
@@ -133,7 +135,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             move(p, e)
             if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
             if (cmd && !a.blocked) {
-                a.commit(cmd.action === "move" ? { ...cmd, position: state.local[0].position } : cmd)
+                a.commit(cmd.action === "move" ? { ...cmd, position: state.destination[0].position } : cmd)
                 a.send(cmd, true)
                 if (cmd.action === "create") a.escape()
             }
@@ -146,6 +148,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         key(e) {
             if (read().inactive) return false
             if (e.key === "Escape") {
+                if (cmd) read().send(cmd, true)
                 reset()
                 read().escape()
                 return true
@@ -157,6 +160,19 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
-        stale: () => group.some((t) => !read().items.some((i) => i.id === t.id && i.revision === t.revision && i.canMove === t.canMove)),
+        stale: () =>
+            group.some((t) => {
+                const current = read().items.find((i) => i.id === t.id)
+                if (!current || current.canMove !== t.canMove) return true
+                if (
+                    current.revision !== t.revision &&
+                    mode === "move" &&
+                    current.position.x === t.position.x &&
+                    current.position.y === t.position.y
+                )
+                    group = group.map((i) => (i === t ? current : i))
+                else if (current.revision !== t.revision) return true
+                return false
+            }),
     }
 }

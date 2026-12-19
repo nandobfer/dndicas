@@ -1,4 +1,6 @@
-# Mesa de Campanhas · DND-87 a DND-89
+# Mesa de Campanhas
+
+DND-110: `CampaignTable` fornece `TableContext` exclusivamente ao `TokenWorkspace` da publicação. `useTableSession` vincula a sessão à campanha, membro, versão de acesso e publicação. Mantenha a câmera fora do ciclo de reconexão. Veja [Hocuspocus](hocuspocus.md).
 
 Veja [ferramentas](campaign-tools.md). Ao duplicar ou excluir, execute `sceneDrawings` na transação da cena. A revisão de desenhos independe da de tokens e da publicação.
 

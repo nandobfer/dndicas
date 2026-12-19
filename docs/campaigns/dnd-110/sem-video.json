@@ -1,0 +1,53 @@
+{
+  "stats": [
+    {
+      "http": 0,
+      "background": 2,
+      "received": 115,
+      "sent": 0,
+      "bytes": 25621,
+      "frames": 60,
+      "ack": 0,
+      "pageFPS": 43,
+      "canvasFPS": 42,
+      "first": 197,
+      "p95": 119,
+      "p50": 88
+    },
+    {
+      "http": 0,
+      "background": 2,
+      "received": 57,
+      "sent": 117,
+      "bytes": 37671,
+      "frames": 0,
+      "ack": 97,
+      "pageFPS": 44,
+      "canvasFPS": 13,
+      "first": null
+    },
+    {
+      "http": 0,
+      "background": 2,
+      "received": 115,
+      "sent": 0,
+      "bytes": 25621,
+      "frames": 60,
+      "ack": 0,
+      "pageFPS": 44,
+      "canvasFPS": 42,
+      "first": 197,
+      "p95": 119,
+      "p50": 91
+    }
+  ],
+  "duration": 5997,
+  "before": {
+    "x": 385,
+    "y": 455
+  },
+  "after": {
+    "x": 805,
+    "y": 385
+  }
+}

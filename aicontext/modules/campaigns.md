@@ -1,4 +1,6 @@
-# Campanhas com mestre humano (DND-84 a DND-89)
+# Campanhas com mestre humano
+
+Na publicação, [Hocuspocus](hocuspocus.md) mantém a presença e os gestos. Invalide a sala quando o vínculo mudar, inclusive se o Pusher estiver fora do ar. Preparação e lobby mantêm seus transportes.
 
 As [ferramentas da mesa](campaign-tools.md) usam `campaigns.play`. Remover um membro invalida os gestos e conserva seus desenhos sob administração do mestre.
 

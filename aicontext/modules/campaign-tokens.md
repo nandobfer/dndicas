@@ -1,5 +1,7 @@
 # Tokens da mesa · DND-88
 
+DND-110: com `TableContext`, o arraste mostra `local` livre e `destination` encaixado. `PendingMoves` serializa grupos com alvos em comum. O controlador envia posições somente para quem recebeu o objeto em seu `Board`. `tokenService` valida a soltura. O protocolo HTTP de gestos descrito abaixo permanece para compatibilidade.
+
 `TokenWorkspace` também monta as [ferramentas colaborativas](campaign-tools.md) na publicação. Registre primeiro os tokens e componha as demais interações com `addTool`. O token continua visível quando a interação está inativa.
 
 ## Uso

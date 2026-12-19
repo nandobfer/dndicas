@@ -36,6 +36,7 @@
         "@dnd-kit/utilities": "^3.2.2",
         "@engramind/client": "0.14.0",
         "@google-cloud/translate": "^9.3.0",
+        "@hocuspocus/provider": "4.11.0",
         "@hookform/resolvers": "^5.9.1",
         "@iagows/3d-dice-ts": "0.4.1",
         "@lambersond/3d-dice-engine": "0.4.0",
@@ -112,6 +113,8 @@
         "tailwind-merge": "^3.4.0",
         "terminal-kit": "^3.1.2",
         "tippy.js": "^6.3.7",
+        "y-protocols": "1.0.7",
+        "yjs": "13.6.33",
         "zod": "^4.3.6"
     },
     "devDependencies": {
