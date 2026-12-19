@@ -105,3 +105,27 @@ it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async (
     expect(api.get).toHaveBeenCalledOnce()
     expect(api.post).not.toHaveBeenCalled()
 })
+it("recupera a colagem gravada quando a resposta do POST de fallback se perde", async () => {
+    vi.clearAllMocks()
+    const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+    room.ready = true
+    vi.spyOn(room, "send").mockImplementation(() => {})
+    const operation = crypto.randomUUID(),
+        created = [{ type: "drawing", id: "new", revision: 2 }]
+    const commits = new Map<string, object>()
+    vi.mocked(api.get).mockImplementation(async (url) => ({ data: { data: { result: commits.get(url) } } }))
+    vi.mocked(api.post).mockImplementationOnce(async (_url, _data, config) => {
+        commits.set(`/campaigns/a/table/operations/${config?.headers?.["X-Operation"]}`, { kind: "group", revision: 2, created })
+        throw Error("Resposta perdida")
+    })
+    const result = room.command(
+        "group",
+        { action: "paste", targets: [{ type: "drawing", id: "d", revision: 1 }], delta: { x: 20, y: 10 } },
+        operation,
+    )
+    room.disconnect()
+    await expect(result).resolves.toMatchObject({ created, synced: true })
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(commits.size).toBe(1)
+})

@@ -22,7 +22,7 @@ import { invalid, forbidden } from "./preparation"
 import { privateHeaders } from "./table"
 import { conflict } from "./token-scenes"
 import { reverse } from "./token-history"
-import { reverseDrawing, tableStack, retire } from "./table-history"
+import { drawingFields, reverseDrawing, tableStack, retire } from "./table-history"
 import { executeCommand, authorizeChanges } from "./token-commands"
 import { drawingChanges } from "./drawing-commands"
 import { tokenAccess } from "./token-access"
@@ -188,6 +188,19 @@ export async function commitTable(
                 tc = tc.filter((c) => !same(c.before, c.after))
                 dc = dc.filter((c) => !same(c.before, c.after))
                 if (!tc.length && !dc.length) throw invalid()
+                const fields = drawingFields(dc)
+                if (
+                    entry &&
+                    fields.length &&
+                    (await TableOps.exists({
+                        ...scope,
+                        version,
+                        sequence: { $gt: entry.sequence },
+                        drawingFields: { $in: fields },
+                        $or: [{ memberId: { $ne: memberId } }, { realUserId: { $ne: realUserId ?? null } }],
+                    }).session(session))
+                )
+                    throw conflict()
                 campaign.revision = sequence
                 await campaign.save({ session, timestamps: false })
                 if (tc.length) scene.tokenRevision = sequence
@@ -246,6 +259,7 @@ export async function commitTable(
                     kind,
                     revision,
                     created,
+                    drawingFields: fields.length ? fields : undefined,
                     state: entry ? "done" : "undo",
                     accessVersion: campaign.accessVersion,
                 }).save({ session })

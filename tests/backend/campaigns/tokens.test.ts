@@ -313,6 +313,34 @@ function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID())
     )
 }
 const area = newShape("measure", [point, position], { options: { ...initialOptions, mode: "radius", range: 6 } })!
+it.each([true, false])("confere escritas posteriores no campo revertido (mesma cor: %s)", async (overlap) => {
+    m.actor = "p"
+    const create = await publishEdit("drawings", { action: "create", shape: newShape("note", [point], { color: "#ffffff" }, "Nota") })
+    const { item } = (await create.json()).data
+    const edit = async (patch: object) => {
+        const response = await publishEdit("drawings", {
+            action: "edit",
+            id: item.id,
+            revision: item.revision,
+            shape: { ...item.shape, ...patch },
+        })
+        expect(response.status).toBe(200)
+        const data = (await response.json()).data
+        Object.assign(item, data.item)
+        return data.operation
+    }
+    const operation = await edit({ color: "#0000ff" })
+    m.actor = "gm"
+    if (overlap) {
+        await edit({ color: "#ff0000" })
+        await edit({ color: "#0000ff" })
+    }
+    await edit({ text: "Do mestre" })
+    m.actor = "p"
+    expect((await call({ action: "undo", operation })).status).toBe(overlap ? 409 : 200)
+    expect((await Drawings.findById(item.id))!.shape).toMatchObject({ text: "Do mestre", color: overlap ? "#0000ff" : "#ffffff" })
+    if (overlap) expect((await read()).undo).toBe(operation)
+})
 it("percorre cinco operações intercaladas, restaura autoria e recusa o topo errado", async () => {
     await call(add())
     const start = (await read()).items[0]

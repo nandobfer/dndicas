@@ -1,5 +1,15 @@
 /** @vitest-environment happy-dom */
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, renderHook, act, waitFor } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { DrawingOptions } from "@/features/campaigns/components/tools/DrawingOptions"
+import { useTableEditor } from "@/features/campaigns/hooks/useTableEditor"
+import { useTableTools } from "@/features/campaigns/hooks/useTableTools"
+import { TableContext, TableSession, UnconfirmedOperation } from "@/features/campaigns/table/realtime/session"
+import { api } from "@/lib/api"
+import { newShape } from "@/features/campaigns/drawings/geometry"
+import { newToken } from "@/features/campaigns/tokens/schema"
+import { drawingRef, tokenRef } from "@/features/campaigns/table/editor/selection"
+import type { Campaign } from "@/features/campaigns/types"
 import { expect, it, vi } from "vitest"
 import { commands, shortcut } from "@/features/campaigns/table/editor/commands"
 import { TableContextMenu } from "@/features/campaigns/components/tools/TableContextMenu"
@@ -7,6 +17,106 @@ import { shortcutMode } from "@/features/campaigns/tools/shortcuts"
 import { MeasurementOptions } from "@/features/campaigns/components/tools/MeasurementOptions"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { initialGrid } from "@/features/campaigns/maps/schema"
+it.each(["draw", "text", "note"] as const)("oferece um único encaixe em %s", (mode) => {
+    render(
+        <DrawingOptions
+            mode={mode}
+            drawKind="line"
+            onKind={vi.fn()}
+            onChange={vi.fn()}
+            style={{ color: "#ffffff", stroke: 2, fill: false, opacity: 1, font: 16, rotation: 0 }}
+            snap={{ value: "center", enabled: true, change: vi.fn() }}
+        />,
+    )
+    expect(screen.getAllByText("Arestas")).toHaveLength(1)
+})
+
+function setupEditor() {
+    const client = new QueryClient(),
+        canvas = document.createElement("canvas")
+    const c = { id: "c", me: { id: "m", userId: "u" }, accessVersion: 1 } as Campaign
+    const room = new TableSession(c, "s", 1, client, vi.fn())
+    const command = vi.spyOn(room, "command").mockResolvedValue({ revision: 2, synced: true })
+    const origin = { x: 0, y: 0 }
+    const token = { ...newToken({ kind: "npc", npcId: "n", name: "A" }, "t", 1, origin, 1), canMove: true, canFrame: false, color: "#fff" }
+    const drawing = { id: "d", revision: 1, author: "m", shape: newShape("line", [origin, { x: 20, y: 20 }])! }
+    const toWorldClient = vi.fn((x: number, y: number) => ({ x, y }))
+    type Args = Parameters<typeof useTableEditor>
+    const control = { element: () => canvas, toWorldClient, cancel: vi.fn() } as unknown as Args[3]
+    const h = renderHook(
+        () => {
+            const tools = useTableTools(true, "#fff")
+            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, {} as Args[8])
+        },
+        {
+            wrapper: ({ children }) => (
+                <QueryClientProvider client={client}>
+                    <TableContext.Provider value={room}>{children}</TableContext.Provider>
+                </QueryClientProvider>
+            ),
+        },
+    )
+    return { ...h, canvas, command, toWorldClient, token, drawing }
+}
+it("projeta o cursor parado com a câmera atual ao colar", async () => {
+    const { result, canvas, command, toWorldClient, drawing } = setupEditor()
+    act(() => result.current.editor.select([drawingRef(drawing)]))
+    act(() => result.current.common[0].run!())
+    fireEvent.pointerMove(canvas, { clientX: 80, clientY: 90 })
+    toWorldClient.mockImplementation((x, y) => ({ x: x + 120, y: y - 30 }))
+    act(() => result.current.shortcut(new KeyboardEvent("keydown", { code: "KeyV", ctrlKey: true })))
+    await waitFor(() =>
+        expect(command).toHaveBeenCalledWith(
+            "group",
+            expect.objectContaining({ action: "paste", delta: { x: 190, y: 50 } }),
+            expect.any(String),
+        ),
+    )
+})
+it("repete o mesmo UUID e deslocamento quando a confirmação fica indisponível", async () => {
+    const { result, command, drawing } = setupEditor()
+    const get = vi.spyOn(api, "get").mockResolvedValueOnce({ data: { data: { result: null } } })
+    try {
+        command.mockRejectedValueOnce(new UnconfirmedOperation())
+        const paste = (x: number) =>
+            act(() => result.current.editor.commit({ action: "paste", targets: [drawingRef(drawing)], delta: { x, y: 0 } }))
+        paste(10)
+        await waitFor(() => expect(command).toHaveBeenCalledOnce())
+        await waitFor(() => expect(result.current.working).toBe(false))
+        paste(20)
+        await waitFor(() => expect(command).toHaveBeenCalledTimes(2))
+        expect(command.mock.calls[1]).toEqual(command.mock.calls[0])
+        expect(get).toHaveBeenCalledWith(`/campaigns/c/table/operations/${command.mock.calls[0][2]}`)
+    } finally {
+        get.mockRestore()
+    }
+})
+it.each([true, false])("mantém o destino até as duas projeções ou recusa (sucesso: %s)", async (ok) => {
+    const { result, command, token, drawing, rerender } = setupEditor()
+    const pending = Promise.withResolvers<{ revision: number; synced: boolean }>()
+    command.mockReturnValueOnce(pending.promise)
+    const delta = { x: 30, y: 40 }
+    act(() => {
+        result.current.editor.commit({ action: "move", targets: [tokenRef(token), drawingRef(drawing)], delta })
+        result.current.editor.preview([])
+    })
+    expect(result.current.tokenItems[0].position).toEqual(delta)
+    expect(result.current.preview[0].shape.points[0]).toEqual(delta)
+    await waitFor(() => expect(command).toHaveBeenCalledOnce())
+    if (ok) {
+        await act(async () => pending.resolve({ revision: 2, synced: true }))
+        token.revision = 2
+        token.position = delta
+        rerender()
+        expect(result.current.tokenItems[0].position).toEqual(delta)
+        expect(result.current.preview[0].shape.points[0]).toEqual(delta)
+        drawing.revision = 2
+        rerender()
+    } else pending.reject(Error("recusado"))
+    await waitFor(() => expect(result.current.working).toBe(false))
+    expect(result.current.preview).toHaveLength(0)
+    expect(result.current.tokenItems[0].position).toEqual(ok ? delta : { x: 0, y: 0 })
+})
 it("ações do menu e do teclado têm as mesmas permissões", async () => {
     const copy = vi.fn(),
         redo = vi.fn(),

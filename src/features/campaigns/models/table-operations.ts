@@ -13,6 +13,7 @@ type Op = Scope & {
     kind: string
     revision: number
     created: Ref[]
+    drawingFields?: string[]
 }
 const keys = { campaignId: String, sceneId: String, version: Number, operation: String }
 const ops = new Schema<Op>(
@@ -28,10 +29,15 @@ const ops = new Schema<Op>(
         kind: String,
         revision: Number,
         created: [Schema.Types.Mixed],
+        drawingFields: { type: [String], default: undefined },
     },
     { collection: "campaign_table_operations" },
 )
 ops.index({ campaignId: 1, operation: 1 }, { unique: true })
+ops.index(
+    { campaignId: 1, sceneId: 1, version: 1, drawingFields: 1, sequence: 1 },
+    { partialFilterExpression: { drawingFields: { $exists: true } } },
+)
 ops.index({ campaignId: 1, sceneId: 1, version: 1, actor: 1, memberId: 1, state: 1, sequence: -1 })
 type Delta = Pick<Op, "campaignId" | "sceneId" | "version" | "operation"> & { token?: Change; drawing?: DrawingChange }
 const changes = new Schema<Delta>(

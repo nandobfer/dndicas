@@ -5,7 +5,7 @@ import { conflict } from "./token-scenes"
 import type { Drawing } from "../drawings/schema"
 export async function tableStack(scope: Scope, session: ClientSession) {
     const rows = await TableOps.find({ ...scope, state: { $in: ["undo", "redo"] } })
-        .select("operation state")
+        .select("operation state sequence")
         .sort({ sequence: -1 })
         .session(session)
         .lean()
@@ -19,6 +19,27 @@ export async function retire(
     await Changes.deleteMany(filter, { session })
     if (remove) await TableOps.deleteMany(filter, { session })
     else await TableOps.updateMany({ ...filter, state: { $ne: "done" } }, { $set: { state: "done" } }, { session })
+}
+// Guardar apenas os nomes dos campos permite detectar azul → vermelho → azul
+// mesmo depois que o histórico reversível do outro participante expirar.
+export function drawingFields(changes: DrawingChange[]) {
+    return changes.flatMap(({ id, before, after }) => {
+        const a = before?.shape,
+            b = after?.shape
+        const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]) as Set<keyof Drawing["shape"]>
+        const fields: string[] = []
+        for (const key of keys) {
+            if (same(a?.[key], b?.[key])) continue
+            if (key !== "options") fields.push(`${id}:${key}`)
+            else {
+                const options = new Set([...Object.keys(a?.options ?? {}), ...Object.keys(b?.options ?? {})])
+                for (const option of options as Set<keyof NonNullable<Drawing["shape"]["options"]>>) {
+                    if (!same(a?.options?.[option], b?.options?.[option])) fields.push(`${id}:options.${option}`)
+                }
+            }
+        }
+        return fields
+    })
 }
 export function reverseDrawing(change: DrawingChange, undo: boolean, current: Drawing | null): DrawingChange {
     const base = undo ? change.after : change.before,

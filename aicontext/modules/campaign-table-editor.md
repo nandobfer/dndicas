@@ -10,6 +10,10 @@ Ctrl/Cmd + C, V e D copiam, colam e duplicam. A cópia guarda referências e cen
 
 ## Contratos e privacidade
 
+Ao colar pelo teclado, o editor projeta a posição de tela com a câmera atual. Se a resposta HTTP se perder, consulta o UUID antes de repetir. Enquanto a confirmação continuar incerta, uma nova tentativa com as mesmas origens reutiliza o UUID e o deslocamento original. Ao soltar um grupo, o editor mantém cada posição local até receber a revisão oficial daquele objeto ou a recusa do grupo.
+
+`TableOps.drawingFields` registra os campos alterados por desenho, inclusive nas reversões, sem guardar valores nesse índice. Uma escrita posterior de outro participante no mesmo campo impede a reversão mesmo que o valor volte a coincidir. O registro sobrevive ao descarte dos estados reversíveis.
+
 `table/editor/schema.ts` valida `{kind,cmd}`. O socket e `POST /api/campaigns/[id]/table/commands` usam `commitTable`, assim como os comandos publicados das rotas de tokens e desenhos. HTTP usa `X-Operation` (UUID), `If-Match` (publicação) e `X-Access-Version`. O servidor resolve a cena ativa, o ator e o vínculo. `group` aceita `move`, `duplicate`, `paste` e `delete`, com referências `{type,id,revision}` e `delta` apenas para mover e colar. O servidor gera os IDs e lê as origens. Uma revisão vencida invalida o conjunto. A duplicação mantém o vínculo do token e atribui a autoria dos desenhos novos ao participante.
 
 Exige `campaigns.play`, campanha ativa e vínculo vigente. Poderes de mestre exigem proprietário e papel `owner`. Jogador pode editar desenhos próprios, mover quando `canMove` e enquadrar quando `canFrame`. Apenas o mestre cria, duplica e exclui tokens. Mutações e reversões validam o grupo completo antes de gravar. A transação MongoDB disputa `campaign.revision`, atualiza cada coleção afetada uma vez e grava a operação. Auditoria e sincronização seguem a confirmação.

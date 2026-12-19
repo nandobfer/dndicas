@@ -78,7 +78,6 @@ export function DrawingOptions({
                 </label>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-                {snap && <SnapOptions {...snap} />}
                 {!textOnly && (
                     <>
                         <label className="flex items-center gap-1">

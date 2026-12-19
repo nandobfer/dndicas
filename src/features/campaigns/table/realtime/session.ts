@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, useState } from "react"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { api } from "@/lib/api"
+import { isAxiosError } from "axios"
 import type { Campaign } from "../../types"
 import type { Board, Command } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
@@ -12,6 +13,24 @@ import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 
 type Sample = Extract<Command, { action: "move" }> | Visual
+export class UnconfirmedOperation extends Error {}
+
+export async function postWithRecovery(kind: string, send: () => Promise<DrawingResult>, lookup: () => Promise<DrawingResult | undefined>) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            return await send()
+        } catch (error) {
+            if (isAxiosError(error) && error.response && error.response.status < 500 && error.response.status !== 408) throw error
+            try {
+                const confirmed = await lookup()
+                if (confirmed) return confirmed
+            } catch {
+                break
+            }
+        }
+    }
+    throw new UnconfirmedOperation(`Confirmação pendente: ${kind}`)
+}
 type Message = {
     cursor: import("../editor/schema").Cursor
     type: string
@@ -242,6 +261,10 @@ export class TableSession {
     async command(kind: "tokens" | "drawings" | "group", cmd: unknown, operation: string, finish?: { session: string; sequence: number }) {
         if (!this.ready) throw Error("Aguarde a reconexão da mesa.")
         const data = { type: "command", kind, cmd, operation, finish }
+        const lookup = async () => {
+            const found = (await api.get(`${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`)).data.data.result
+            return found?.kind === kind ? ({ ...found, synced: true } as DrawingResult) : undefined
+        }
         if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
             const result = await new Promise<DrawingResult | null | undefined>((resolve) => {
                 const timer = setTimeout(() => this.pending.get(operation)?.(undefined), 9000)
@@ -254,21 +277,34 @@ export class TableSession {
             })
             if (result) return result
             if (result === null) throw Error("A seleção mudou ou você não tem permissão. Confira a mesa e tente novamente.")
-            const found = (await api.get(`${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`)).data.data.result
-            if (found?.kind === kind) {
+            const found = await lookup().catch(() => {
+                throw new UnconfirmedOperation()
+            })
+            if (found) {
                 await Promise.all([this.key, this.drawingKey].map((queryKey) => this.client.invalidateQueries({ queryKey })))
                 return { ...found, synced: true } as DrawingResult
             }
         }
-        const response = await api.post(
-            kind === "group" ? `${this.base}/commands` : `${this.base}/${kind}/commands`,
-            kind === "group" ? { kind, cmd } : cmd,
-            {
-                headers: { "X-Operation": operation, "If-Match": this.version, "X-Access-Version": this.campaign.accessVersion },
-            },
+        const result = await postWithRecovery(
+            kind,
+            async () =>
+                (
+                    await api.post(
+                        kind === "group" ? `${this.base}/commands` : `${this.base}/${kind}/commands`,
+                        kind === "group" ? { kind, cmd } : cmd,
+                        {
+                            headers: {
+                                "X-Operation": operation,
+                                "If-Match": this.version,
+                                "X-Access-Version": this.campaign.accessVersion,
+                            },
+                        },
+                    )
+                ).data.data as DrawingResult,
+            lookup,
         )
         await Promise.all([this.key, this.drawingKey].map((queryKey) => this.client.invalidateQueries({ queryKey })))
-        return response.data.data as DrawingResult
+        return result
     }
     finalizePreview() {
         const g = this.gesture

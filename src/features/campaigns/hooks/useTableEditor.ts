@@ -3,7 +3,8 @@ import { toast } from "sonner"
 import type { Campaign } from "../types"
 import type { Control } from "../components/maps/MapViewport"
 import type { Grid } from "../maps/schema"
-import type { Point } from "../maps/geometry"
+import { add, type Point } from "../maps/geometry"
+import { translateShape } from "../drawings/geometry"
 import { shapes, type Drawing } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
 import { layers, references, type View, type Command } from "../tokens/schema"
@@ -41,6 +42,7 @@ export function useTableEditor(
     const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[] }>(),
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
+    const [moving, hold] = useState<Group>()
     const cursor = useRef<Point | undefined>(undefined),
         placeAt = useRef<Point | undefined>(undefined),
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
@@ -51,6 +53,7 @@ export function useTableEditor(
         ask(undefined)
         select([])
         show([])
+        hold(undefined)
         cursor.current = placeAt.current = undefined
     }, [c.id, c.me.id, c.accessVersion, version, select])
     const tokens = items.filter((t) => selection.some((r) => r.type === "token" && r.id === t.id)),
@@ -62,7 +65,19 @@ export function useTableEditor(
         tools.setMode("select")
         select(refs)
     })
-    const blocked = busy || mutation.isPending
+    // O quadro privado e o documento Yjs podem chegar em momentos diferentes.
+    // Projete somente as revisões de origem, inclusive se o ACK chegar primeiro.
+    const pending = (type: Ref["type"], item: View | Drawing) =>
+        moving?.targets.some((r) => r.type === type && r.id === item.id && r.revision === item.revision)
+    const heldDrawings = moving
+        ? drawings.items.filter((d) => pending("drawing", d)).map((d) => ({ ...d, shape: translateShape(d.shape, moving.delta!) }))
+        : []
+    const heldTokens = moving ? items.filter((t) => pending("token", t)) : []
+    const waiting = !!(heldDrawings.length || heldTokens.length)
+    useEffect(() => {
+        if (moving && !waiting) hold(undefined)
+    }, [moving, waiting])
+    const blocked = busy || mutation.isPending || waiting
     const editor: Editor = {
         items: drawings.items,
         refs,
@@ -71,7 +86,10 @@ export function useTableEditor(
         select,
         canEdit: allowed,
         preview: show,
-        commit: mutation.mutate,
+        commit: (cmd) => {
+            if (cmd.action === "move") hold(cmd)
+            mutation.mutate(cmd, { onError: () => hold(undefined) })
+        },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),
         warn: () =>
             toast.warning(
@@ -100,7 +118,8 @@ export function useTableEditor(
         paste && control
             ? () => {
                   const b = control.element().getBoundingClientRect()
-                  mutation.mutate(paste(menu?.at ?? cursor.current ?? control.toWorldClient(b.left + b.width / 2, b.top + b.height / 2)))
+                  const client = cursor.current ?? { x: b.left + b.width / 2, y: b.top + b.height / 2 }
+                  mutation.mutate(paste(menu?.at ?? control.toWorldClient(client.x, client.y)))
               }
             : undefined,
         editable ? () => mutation.mutate({ action: "duplicate", targets: refs }) : undefined,
@@ -186,7 +205,7 @@ export function useTableEditor(
         if (!control?.element) return
         const el = control.element(),
             move = (e: PointerEvent) => {
-                cursor.current = e.type === "pointerleave" ? undefined : control.toWorldClient(e.clientX, e.clientY)
+                cursor.current = e.type === "pointerleave" ? undefined : { x: e.clientX, y: e.clientY }
             }
         el.addEventListener("pointermove", move)
         el.addEventListener("pointerleave", move)
@@ -217,8 +236,9 @@ export function useTableEditor(
         placeAt,
         confirm,
         ask,
-        preview,
-        working: mutation.isPending,
+        preview: moving ? heldDrawings : preview,
+        tokenItems: moving ? items.map((t) => (heldTokens.includes(t) ? { ...t, position: add(t.position, moving.delta!) } : t)) : items,
+        working: mutation.isPending || waiting,
         shortcut: (e: KeyboardEvent) => !blocked && !menu && !confirm && shortcut(common, e),
     }
 }

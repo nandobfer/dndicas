@@ -58,9 +58,13 @@ exports.run = async ({ pages, base, out }) => {
         }
         gm.on("request", record)
         await drag(x, y, x + 120, y + 90)
+        if (process.argv.includes("--rtt150")) await shot("grupo-ao-soltar")
         await wait(async () => (await get("drawings")).revision === 2)
         const after = (await get("tokens")).items[0]
         assert.notDeepEqual(after.position, token.position)
+        // O GET local vê a gravação antes de a projeção atravessar o socket com latência.
+        await wait(() => button("Desfazer").isEnabled())
+        if (process.argv.includes("--rtt150")) await shot("grupo-confirmado")
         await gm.keyboard.press("Control+c")
         await gm.mouse.move(x + 400, y)
         await gm.keyboard.press("Control+v")

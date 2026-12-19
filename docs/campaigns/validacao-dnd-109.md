@@ -8,6 +8,8 @@
 - [Escolha entre token e medição](dnd-109/sobrepostos.jpg) · [seleção mista](dnd-109/grupo.jpg). O roteiro move o conjunto, copia, cola, confere os dois tokens e dois desenhos, desfaz, refaz e recarrega a cena.
 - [Barra com rolagem em 460 × 550](dnd-109/estreita.jpg) · [seis modalidades](dnd-109/medicoes.jpg) · [outro zoom](dnd-109/zoom.jpg) · [origem pelo menu](dnd-109/origem.jpg). O roteiro verifica os limites do menu perto dos quatro cantos e o fechamento por Esc.
 
+Com `--editor --no-video --rtt150`, o token de Lia e a área de 6 m aparecem no mesmo destino [ao soltar](dnd-109/grupo-ao-soltar.jpg) e [após a confirmação](dnd-109/grupo-confirmado.jpg). O roteiro espera o botão Desfazer voltar a ficar disponível antes de copiar, pois o banco local já pode mostrar a gravação enquanto a resposta ainda está em trânsito.
+
 ## Testes de regressão
 
 `table-selection.test.ts` cobre `candidates`, `selectHit`, `marquee`, geometria das medições e deslocamento do conjunto. `tool-snapping.test.ts` exercita `snapPoint` e `createProjector` com grade rotacionada, coordenadas negativas, escala CSS e zoom de 0,05, 1 e 16. A troca da prioridade dos preenchimentos, a remoção da atração para cruzamentos e a omissão de `rect.left` provocaram quatro falhas nos dois arquivos. As mutações foram revertidas.

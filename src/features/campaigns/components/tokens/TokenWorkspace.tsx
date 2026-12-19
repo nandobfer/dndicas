@@ -221,7 +221,7 @@ function Session({
             owner,
             selected,
             editor: draft ? undefined : table.editor,
-            items,
+            items: draft ? items : table.tokenItems,
             select,
             pan: pan && (draft || tools.mode === "pan"),
             inactive: !draft && tools.mode !== "select" && tools.mode !== "pan",
