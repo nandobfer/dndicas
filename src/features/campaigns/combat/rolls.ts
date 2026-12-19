@@ -41,13 +41,13 @@ export function damage(text: string) {
         .replace(/<\/?(?:p|strong|em|span|b|i)\b[^>]*>/gi, " ")
         .replace(/&nbsp;/g, " ")
         .trim()
-        .replace(/\s+(?:de\s+)?(?:dano\s+)?(?:de\s+)?([\p{L}]+)\.?$/iu, (suffix, type: string) =>
+        .replace(/(?<=\d)\s+(?:de\s+)?(?:dano\s+)?(?:de\s+)?([\p{L}]+)\.?(?=\s*\+|$)/giu, (suffix, type: string) =>
             getDamageColorByKey(type) || type.toLowerCase() === "dano" ? "" : suffix,
         )
     if (/\d\s+\d/.test(raw)) return null
     const parsed = parseDiceExpression(raw)
     if (!parsed || parsed.terms.reduce((n, t) => n + t.quantity, 0) > MAX_DICE) return null
-    if (!parsed.terms.length) return /^\d+$/.test(raw) && Number.isSafeInteger(parsed.modifier) ? parsed : null
+    if (!parsed.terms.length) return /^\d+(?:\s*\+\s*\d+)*$/.test(raw) && Number.isSafeInteger(parsed.modifier) ? parsed : null
     return Math.abs(parsed.modifier) <= 100 ? parsed : null
 }
 type Sheet = Pick<

@@ -122,9 +122,13 @@ it("recupera dano sem ACK, serializa cura e turno e mantém recursos após o fim
         resourceCharges: [{ used: 1 }],
     })
 })
-it("registra uma vez no histórico o dano fixo do bloco sem sortear dados", async () => {
+it("registra uma vez cada dano do bloco, fixo e composto do catálogo", async () => {
     const npcId = other.split(":")[1]
-    await Npcs.updateOne({ _id: npcId }, { $set: { "statBlock.actions": [{ name: "Arco", hitRoll: "5 perfurante" }] } })
+    const actions = [
+        { name: "Arco", hitRoll: "5 perfurante" },
+        { name: "Wind Staff", hitRoll: "1d8 + 3 concussão + 2d10 elétrico" },
+    ]
+    await Npcs.updateOne({ _id: npcId }, { $set: { "statBlock.actions": actions } })
     await Tokens.create({
         campaignId: scope.id, sceneId: scope.sceneId, id: oid(),
         live: { id: oid(), kind: "npc", npcId, name: "Goblin", layer: "creatures" },
@@ -132,8 +136,10 @@ it("registra uma vez no histórico o dano fixo do bloco sem sortear dados", asyn
     const input = { key: other, operation: uuid(), mode: "normal", revision: 1, roll: "damage", group: "actions", choice: "0" }
     await commitRoll(scope, gm, input)
     expect((await commitRoll(scope, gm, input)).repeated).toBe(true)
-    expect(await DiceRolls.find({ campaignId: scope.id }).lean()).toMatchObject([
+    await commitRoll(scope, gm, { ...input, operation: uuid(), choice: "1" })
+    expect(await DiceRolls.find({ campaignId: scope.id }).sort({ sequence: 1 }).lean()).toMatchObject([
         { label: "Dano · Goblin", result: { terms: [], total: 5, diceTotal: 0 } },
+        { label: "Dano · Goblin", result: { terms: [{ dice: "d8", quantity: 1 }, { dice: "d10", quantity: 2 }], modifier: 3 } },
     ])
 })
 it("revalida vínculos e ocultação e só a primeira iniciativa autorizada preenche a ordem", async () => {

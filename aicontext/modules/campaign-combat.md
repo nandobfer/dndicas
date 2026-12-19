@@ -30,7 +30,9 @@ Quando a sala desconecta, a mesa suspende as janelas e os indicadores até reval
 
 O cabeçalho da ficha enfileira **Tirar** e **Curar** com o autosave. Na mesa usa o comando de estado; no lobby usa `PATCH /api/campaigns/[id]/characters/[personagem]/hp` com `If-Match` e `{ action: "damage" | "heal", amount }`. Ambos aplicam `adjust` no saldo persistido. O campo de quantidade é limpo após confirmação. O autosave adota o valor oficial mesmo quando limitado pelo servidor e preserva edições locais posteriores ao envio.
 
-O bloco de monstro aceita expressões com tipo de dano, como `1d6 + 2 de dano perfurante`. Dano fixo (`5 perfurante`) gera um resultado sem dados, com parcela fixa no histórico e sem animação 3D. Fórmulas incompatíveis recebem orientação junto à ação.
+O bloco de monstro aceita expressões com tipo de dano, inclusive somas do catálogo como `1d8 + 3 concussão + 2d10 elétrico`, em um único lançamento. Dano fixo (`5 perfurante`) gera um resultado sem dados, com parcela fixa no histórico e sem animação 3D. Alternativas e condicionais exigem composição manual.
+
+**Rolar pendentes** vincula a fila ao encontro atual. Antes de cada lançamento, o painel confere se o combatente ainda está na ordem com iniciativa pendente. Encerrar ou trocar o encontro descarta o restante do lote, inclusive quando falta a confirmação de uma rolagem.
 
 `GET /api/campaigns/[id]/table/combat` entrega a visão individual sem cache. `combat-watch` solicita o estado na sala; partes anteriores a `combat-state` pertencem à mesma entrega serial. `sequence` usa a revisão da campanha para descartar respostas antigas. Alterações privadas não disparam a entrega se a projeção permanece igual. O Canvas lê o mapa de indicadores em memória.
 

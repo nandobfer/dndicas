@@ -28,7 +28,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     const [panel, show] = useState<"fight" | "sheets" | "prepare">(),
         [key, select] = useState<string>(),
         [mode, setMode] = useState<Linked["mode"]>("normal")
-    const [queue, batch] = useState<string[]>([]),
+    const [queue, batch] = useState<{ encounter: string; keys: string[] }>(),
         [adjust, expand] = useState(false)
     const current = key && view?.actors.find((a) => a.key === key),
         owner = campaign.me.role === "owner"
@@ -51,11 +51,17 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         })
     }
     useEffect(() => {
-        if (suspended || !queue.length || !dice?.enabled || !view) return
-        const a = view.actors.find((x) => x.key === queue[0])
-        batch(queue.slice(1))
-        if (a) launch(a, { roll: "initiative" }, "normal")
-    }, [queue, dice?.enabled, view, suspended])
+        if (!queue) return
+        if (!view || view.status === "ended" || view.encounter !== queue.encounter) {
+            batch(undefined)
+            return
+        }
+        if (suspended || busy || !dice?.enabled) return
+        const [next, ...keys] = queue.keys
+        const actor = view.actors.find((a) => a.key === next && a.initiative === null)
+        batch(keys.length ? { encounter: queue.encounter, keys } : undefined)
+        if (actor) launch(actor, { roll: "initiative" }, "normal")
+    }, [queue, dice?.enabled, view, suspended, busy])
     useEffect(() => {
         if (key && !current && !suspended) {
             select(undefined)
@@ -177,9 +183,12 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                                     send={send}
                                     open={open}
                                     disabled={busy}
-                                    rollsDisabled={!dice.enabled || !!queue.length}
+                                    rollsDisabled={!dice.enabled || !!queue}
                                     prepare={() => show("prepare")}
-                                    roll={(rows) => batch(rows.map((a) => a.key!))}
+                                    roll={(rows) => {
+                                        if (rows.length === 1) launch(rows[0], { roll: "initiative" }, "normal")
+                                        else batch({ encounter: view.encounter, keys: rows.map((a) => a.key!) })
+                                    }}
                                 />
                             )}
                         </PreparationWindow>
@@ -195,7 +204,7 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                                 expand(false)
                             }}
                         >
-                            <SheetRollContext.Provider value={current.public && dice.enabled && !queue.length && !suspended ? (choice) => launch(current, choice) : null}>
+                            <SheetRollContext.Provider value={current.public && dice.enabled && !queue && !suspended ? (choice) => launch(current, choice) : null}>
                                 {current.kind === "character" ? (
                                     <CampaignSheetEditor
                                         campaign={campaign}
