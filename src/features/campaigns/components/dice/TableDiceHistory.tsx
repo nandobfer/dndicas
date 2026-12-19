@@ -6,12 +6,11 @@ import { TableDiceHistoryCard } from "./TableDiceHistoryCard"
 
 export function SceneLessHistory({ campaign, close }: { campaign: Campaign; close: () => void }) {
     const history = useCampaignDiceHistory(campaign, "")
-    if (history.lost) return null
     return <TableDiceHistory d={{ history, rolling: [] }} close={close} />
 }
 
 export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | "rolling">; close: () => void }) {
-    const { query, items } = d.history
+    const { query, items, lost } = d.history
     return (
         <aside
             aria-label="Histórico de dados"
@@ -27,7 +26,9 @@ export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | 
                 </Button>
             </div>
             <div className="space-y-2 overflow-y-auto overscroll-contain touch-pan-y">
-                {query.isLoading ? (
+                {lost ? (
+                    <p role="alert">Acesso ao histórico indisponível</p>
+                ) : query.isLoading ? (
                     "Carregando histórico…"
                 ) : query.isError || d.history.failure ? (
                     <Button onClick={d.history.refresh}>Falha ao carregar. Tentar novamente</Button>
@@ -37,7 +38,7 @@ export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | 
                 {items.map((entry) => (
                     <TableDiceHistoryCard key={entry.result.rollId} entry={entry} rolling={d.rolling.includes(entry.result.rollId)} />
                 ))}
-                {query.hasNextPage && (
+                {!lost && query.hasNextPage && (
                     <Button disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>
                         Carregar anteriores
                     </Button>

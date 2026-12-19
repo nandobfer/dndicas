@@ -23,4 +23,6 @@ Uma nova operação produz `dice-result` para a sala e `dice-ack` para o autor. 
 
 O primeiro `roster` de cada conexão informa `diceSince`, a revisão da campanha no ingresso pela fila da sala. Só animar `dice-result` com sequência superior a esse corte, uma vez por `rollId`. A consulta HTTP pode incluir o mesmo lançamento antes da entrega ao vivo e nunca marca animações como executadas. Sem cena publicada, mestre e jogadores podem abrir **Histórico de dados** na mesa vazia, sem conectar o palco.
 
+Na mesa sem cena, se a consulta inicial ou a paginação receber HTTP 401, 403 ou 404, o painel permanece aberto com “Acesso ao histórico indisponível” e **Fechar**. O hook oculta os registros em cache e o painel esconde a paginação.
+
 Veja [validação e reprodução](../../docs/campaigns/validacao-dnd-91.md).
