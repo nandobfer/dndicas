@@ -11,6 +11,7 @@ import { TokenOps, Tokens, TokenAssets } from "@/features/campaigns/models/token
 import { collectOrphans } from "@/features/campaigns/server/token-assets"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { tableTokens, draftTokens } from "@/features/campaigns/server/tokens"
+import { pendingPreview } from "@/features/campaigns/server/token-realtime"
 import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
 import { references, type Board } from "@/features/campaigns/tokens/schema"
@@ -299,6 +300,46 @@ it.each(["ocultação", "revogação"])("bloqueia %s concorrente durante a reval
     expect(body.data ?? null).toBeNull()
     expect(JSON.stringify(body)).not.toContain(targets[0].id)
 })
+it("relê a revisão após o snapshot mesmo quando o quadro continua pendente no processo", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    m.actor = "p"
+    snapshotAccess.mockImplementationOnce(async (_user, _marker, session: mongoose.ClientSession) => {
+        await CampaignModel.findById(id).session(session)
+        await CampaignModel.updateOne({ _id: id }, { $inc: { revision: 1 } })
+        return { userId: "p", allowed: true }
+    })
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    expect(pendingPreview(id, 1, signal.memberId)).toBeDefined()
+    expect((await response.json()).data).toBeNull()
+})
+it("descarta a prévia quando a republicação oculta o token após a primeira leitura do snapshot", async () => {
+    await call(add())
+    const targets = references((await read()).items)
+    expect((await call({ action: "edit", targets, patch: { hidden: true } }, { draft: true })).status).toBe(200)
+    const cmd = { action: "move", targets, position, free: true }
+    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    m.actor = "p"
+    const versions: number[] = []
+    snapshotAccess.mockImplementationOnce(async (_user, _marker, session: mongoose.ClientSession) => {
+        const version = async () => (await CampaignModel.findById(id).session(session))!.table!.version
+        versions.push(await version())
+        m.actor = "gm"
+        const published = await sceneAction("activate")
+        m.actor = "p"
+        versions.push((await published.json()).data.version, await version())
+        return { userId: "p", allowed: true }
+    })
+    const response = await call(undefined, { path: ["gestures", signal.memberId] })
+    expect(versions).toEqual([1, 2, 1])
+    expect(response.status).toBe(200)
+    expect((await response.json()).data).toBeNull()
+    expect(pendingPreview(id, 1, signal.memberId)).toBeUndefined()
+    expect((await read()).items).toHaveLength(0)
+})
 it("preserva a abertura mais recente e seus quadros quando a anterior chega depois", async () => {
     await call(add())
     const cmd = { action: "move", targets: references((await read()).items), position, free: true }
@@ -314,7 +355,11 @@ it("preserva a abertura mais recente e seus quadros quando a anterior chega depo
         await call(cmd, { path, drag, sequence: 4 })
         expect((await observe()).sequence).toBe(4)
         clock.mockReturnValue(Date.now() + GESTURE_TTL + 1)
+        expect((await (await call(cmd, { path, drag: "start", sequence: 1 })).json()).data.drag).toBeNull()
         expect((await (await call(cmd, { path, drag, sequence: 5 })).json()).data).toEqual({ synced: false, rejected: "expired" })
+        const next = (await (await call(cmd, { path, drag: "start", sequence: 6 })).json()).data.drag
+        await call(cmd, { path, drag: next, sequence: 6 })
+        expect((await observe()).sequence).toBe(6)
     } finally {
         clock.mockRestore()
     }
@@ -334,7 +379,9 @@ it("não reabre o arrasto cancelado após o TTL para quem acabou de entrar", asy
         const readPath = ["gestures", signal.memberId]
         expect((await (await call(undefined, { path: readPath })).json()).data).toBeNull()
         m.actor = "gm"
-        await call(cmd, { path, drag: await begin(cmd), sequence: 3 })
+        expect((await (await call(cmd, { path, drag: "start", sequence: 1 })).json()).data.drag).toBeNull()
+        const next = (await (await call(cmd, { path, drag: "start", sequence: 3 })).json()).data.drag
+        await call(cmd, { path, drag: next, sequence: 3 })
         m.actor = "p"
         expect((await (await call(undefined, { path: readPath })).json()).data.sequence).toBe(3)
     } finally {

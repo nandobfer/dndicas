@@ -34,6 +34,8 @@ export type Preview = {
 }
 type Pending = { data: Preview; revision: number; accessVersion: number; timer: ReturnType<typeof setTimeout> }
 const pending = new Map<string, Pending>()
+// A ordem sobrevive ao TTL e ao cancelamento, até a troca de publicação.
+const openings = new Map<string, { version: number; sequences: Map<string, number> }>()
 // Só a abertura cria uma sessão. Um quadro atrasado nunca reabre um arrasto encerrado.
 const drags = new Map<string, { id: string; sequence: number; expires: number; timer: ReturnType<typeof setTimeout> }>()
 function dragSlot(data: Preview) {
@@ -44,11 +46,33 @@ function renew(slot: string, id: string, sequence: number) {
     const timer = setTimeout(() => drags.delete(slot), GESTURE_TTL).unref()
     drags.set(slot, { id, sequence, expires: Date.now() + GESTURE_TTL, timer })
 }
+export function advanceTokenPublication(campaignId: string, version: number) {
+    const prior = openings.get(campaignId)
+    if (!prior || prior.version >= version) return
+    const key = `${campaignId}:${prior.version}`
+    for (const memberId of prior.sequences.keys()) {
+        const slot = `${key}:${memberId}`
+        clearTimeout(pending.get(slot)?.timer)
+        pending.delete(slot)
+        clearTimeout(drags.get(slot)?.timer)
+        drags.delete(slot)
+    }
+    scopes.get(key)?.scope.destroy()
+    scopes.delete(key)
+    prior.sequences.clear()
+    prior.version = version
+}
 export function startDrag(data: Preview) {
-    const id = crypto.randomUUID()
+    const { campaignId, version, memberId, sequence } = data
+    advanceTokenPublication(campaignId, version)
+    const publication = openings.get(campaignId) ?? { version, sequences: new Map<string, number>() }
+    if (publication.version !== version || (publication.sequences.get(memberId) ?? 0) >= sequence) return null
     const slot = dragSlot(data)
     const active = drags.get(slot)
     if (active && active.expires > Date.now() && active.sequence >= data.sequence) return null
+    const id = crypto.randomUUID()
+    publication.sequences.set(memberId, sequence)
+    openings.set(campaignId, publication)
     clearTimeout(pending.get(slot)?.timer)
     pending.delete(slot)
     renew(slot, id, data.sequence)

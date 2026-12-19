@@ -227,21 +227,24 @@ function route(draft: boolean) {
             const { requireAccess, resolveAccess, requirePermissions } = await import("@/features/perfix/server/access")
             const effective = await requireAccess("campaigns.play")
             if (effective.userId !== actor || effective.realUserId !== realUserId) throw missing()
-            const current = await mongoose.connection.transaction(
+            const publication = {
+                _id: campaignId,
+                status: "active" as const,
+                revision: frame.revision,
+                accessVersion: frame.accessVersion,
+                "table.version": frame.data.version,
+            }
+            const authorized = await mongoose.connection.transaction(
                 async (session) => {
                     const access = await resolveAccess(effective.realUserId, effective.viewAsHeader, session)
                     requirePermissions(access, "campaigns.play")
                     if (access.userId !== actor || access.realUserId !== realUserId) throw missing()
-                    return CampaignModel.exists({
-                        _id: campaignId,
-                        status: "active",
-                        revision: frame.revision,
-                        accessVersion: frame.accessVersion,
-                        "table.version": frame.data.version,
-                    }).session(session)
+                    return CampaignModel.exists(publication).session(session)
                 },
                 { readConcern: { level: "snapshot" } },
             )
+            // O snapshot do Perfix pode anteceder uma republicação já confirmada.
+            const current = authorized && (await CampaignModel.exists(publication).read("primary"))
             return ok(current && pendingPreview(campaignId, frame.data.version, path[1]) === frame ? { ...frame.data, items } : null, {
                 headers: privateHeaders,
             })
