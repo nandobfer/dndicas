@@ -1,6 +1,8 @@
 /** @vitest-environment happy-dom */
 import { expect, it, vi, afterEach } from "vitest"
 import { act, renderHook } from "@testing-library/react"
+import { TableSession, TableContext } from "@/features/campaigns/table/realtime/session"
+import { QueryClient } from "@tanstack/react-query"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { useToolRealtime } from "@/features/campaigns/hooks/useToolRealtime"
 import type { Campaign } from "@/features/campaigns/types"
@@ -27,6 +29,42 @@ const campaign = {
 } as Campaign
 const at = { x: 10, y: 20 },
     visual = { kind: "pointer", at } as const
+it("mantém a prévia até a revisão renderizada e descarta só a operação recusada", () => {
+    vi.useFakeTimers()
+    const room = new TableSession(campaign, "s", 1, new QueryClient(), vi.fn())
+    const control = {cancel: vi.fn()} as unknown as Control
+    const h = renderHook((revision: number) => useToolRealtime({campaign, control, sceneId:"s", publication:1, draft:false, paused:false, drawingRevision:revision}), {initialProps: 1, wrapper: ({children}) => <TableContext.Provider value={room}>{children}</TableContext.Provider>})
+    const send = (m: object) => room.receive({member:"q", ...m} as Parameters<TableSession["receive"]>[0])
+    act(() => {
+        for (const operation of ["a", "b"]) {
+            send({type:"frame", session: operation, visual:{kind:"preview", shape:{kind:"line"}}})
+            send({type:"finishing", operation, session: operation, visual:{kind:"preview", shape:{kind:"line"}}})
+        }
+        vi.advanceTimersByTime(3000)
+    })
+    expect(h.result.current.frames).toHaveLength(2)
+    act(() => send({type:"discard", operation:"b"}))
+    expect(h.result.current.frames.map(f=>f.id)).toEqual(["operation:a"])
+    room.confirmDrawing("a", 2)
+    h.rerender(2)
+    expect(h.result.current.frames).toEqual([])
+    const final = {kind:"preview", shape:{kind:"line", points:[at, {x:40,y:80}]}}
+    act(() => {
+        send({type:"frame", session:"s", visual:{kind:"preview", shape:{kind:"line"}}})
+        vi.advanceTimersByTime(1800)
+    })
+    expect(h.result.current.frames).toEqual([])
+    act(() => send({type:"finishing", operation:"c", session:"s", visual:final}))
+    expect(h.result.current.frames[0].visual).toEqual(final)
+    h.rerender(3) // HTTP antes de Yjs, sem nova mudança de revisão.
+    act(() => room.confirmDrawing("c", 3))
+    expect(h.result.current.frames).toEqual([])
+    act(() => send({type:"finishing", operation:"c", session:"s", visual:final}))
+    expect(h.result.current.frames).toEqual([])
+    act(() => room.disconnect())
+    expect(control.cancel).toHaveBeenCalled()
+    h.unmount()
+})
 const setup = () => {
     const centerOn = vi.fn(),
         control = { centerOn } as unknown as Control

@@ -1,20 +1,7 @@
 import { z } from "zod"
 import { point, shape } from "../drawings/schema"
-export const modes = {
-    ruler: "Régua",
-    path: "Trajetória",
-    cone: "Cone",
-    radius: "Raio",
-    beam: "Linha",
-    area: "Quadrado",
-}
-export const options = z.strictObject({
-    mode: z.enum(Object.keys(modes) as (keyof typeof modes)[]),
-    angle: z.number().min(1).max(360),
-    range: z.number().min(0).max(1e6),
-    width: z.number().positive().max(1e6),
-    snap: z.boolean(),
-})
+import { options } from "./measure-options"
+export { modes, options } from "./measure-options"
 export type Options = z.infer<typeof options>
 export const frame = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.enum(["pointer", "ping", "focus"]), at: point }),

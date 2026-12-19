@@ -1,0 +1,71 @@
+{
+  "stats": [
+    {
+      "http": 0,
+      "background": 2,
+      "received": 163,
+      "sent": 0,
+      "bytes": 36672,
+      "frames": 89,
+      "ack": 0,
+      "pageFPS": 58,
+      "canvasFPS": 56,
+      "first": 362,
+      "p95": 93,
+      "p50": 51
+    },
+    {
+      "http": 0,
+      "background": 2,
+      "received": 76,
+      "sent": 166,
+      "bytes": 53299,
+      "frames": 0,
+      "ack": 227,
+      "pageFPS": 58,
+      "canvasFPS": 27,
+      "first": null
+    },
+    {
+      "http": 0,
+      "background": 2,
+      "received": 163,
+      "sent": 0,
+      "bytes": 36672,
+      "frames": 89,
+      "ack": 0,
+      "pageFPS": 58,
+      "canvasFPS": 56,
+      "first": 362,
+      "p95": 96,
+      "p50": 51
+    }
+  ],
+  "mongo": {
+    "campaigns.findOne": 18,
+    "campaign_members.findOne": 18,
+    "campaign_members.distinct": 6,
+    "campaign_scenes.findOne": 1,
+    "campaign_drawing_operations.findOne": 1,
+    "campaign_token_operations.findOne": 1,
+    "campaign_scene_tokens.find": 1,
+    "campaign_members.find": 1,
+    "campaign_characters.find": 1,
+    "campaign_npcs.find": 1,
+    "campaign_token_assets.find": 1,
+    "campaign_token_operations.find": 1,
+    "campaigns.updateOne": 1,
+    "campaign_scenes.updateOne": 1,
+    "campaign_scene_tokens.updateOne": 1,
+    "campaign_token_operations.insertOne": 1
+  },
+  "duration": 5934,
+  "before": {
+    "x": 385,
+    "y": 455
+  },
+  "after": {
+    "x": 805,
+    "y": 385
+  }
+}

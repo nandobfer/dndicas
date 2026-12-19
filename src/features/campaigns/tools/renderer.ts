@@ -4,7 +4,7 @@ import { drawShape } from "../drawings/renderer"
 import { evaluateMeasurement, measurementPolygons } from "./measurements"
 import type { Visual } from "./schema"
 
-export type VisualMeta = { memberId: string; name: string; color: string }
+export type VisualMeta = { memberId: string; name: string; color: string; stroke?: number; opacity?: number }
 export type VisualEntry = { memberId: string; visual: Visual; at: number }
 
 export function drawLabel(ctx: CanvasRenderingContext2D, text: string, at: Point, color: string, zoom: number) {
@@ -79,39 +79,41 @@ export function drawVisual(ctx: CanvasRenderingContext2D, frame: Frame, entry: V
         ctx.save()
         ctx.fillStyle = color
         ctx.strokeStyle = color
-        ctx.lineWidth = 2.5 * u
+        ctx.lineWidth = meta.stroke ?? 2.5 * u
+        const opacity = meta.opacity ?? 1
+        ctx.globalAlpha = opacity
         if (g.cone) {
             const pts = g.cone
-            ctx.globalAlpha = 0.18
+            ctx.globalAlpha = 0.18 * opacity
             ctx.beginPath()
             ctx.moveTo(pts[0].x, pts[0].y)
             for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y)
             ctx.closePath()
             ctx.fill()
-            ctx.globalAlpha = 1
+            ctx.globalAlpha = opacity
             ctx.beginPath()
             ctx.moveTo(pts[0].x, pts[0].y)
             for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y)
             ctx.closePath()
             ctx.stroke()
         } else if (g.radius !== undefined && g.center) {
-            ctx.globalAlpha = 0.18
+            ctx.globalAlpha = 0.18 * opacity
             ctx.beginPath()
             ctx.arc(g.center.x, g.center.y, g.radius, 0, Math.PI * 2)
             ctx.fill()
-            ctx.globalAlpha = 1
+            ctx.globalAlpha = opacity
             ctx.beginPath()
             ctx.arc(g.center.x, g.center.y, g.radius, 0, Math.PI * 2)
             ctx.stroke()
         }
         for (const p of g.cone || g.radius !== undefined ? [] : measurementPolygons(frame.grid, g)) {
-            ctx.globalAlpha = 0.18
+            ctx.globalAlpha = 0.18 * opacity
             ctx.beginPath()
             ctx.moveTo(p[0].x, p[0].y)
             for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y)
             ctx.closePath()
             ctx.fill()
-            ctx.globalAlpha = 1
+            ctx.globalAlpha = opacity
         }
         for (const p of g.paths) {
             if (p.points.length === 1 && p.closed) continue

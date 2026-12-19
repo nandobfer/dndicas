@@ -1,0 +1,107 @@
+/** @vitest-environment happy-dom */
+import { expect, it, vi } from "vitest"
+import { QueryClient } from "@tanstack/react-query"
+import { TableSession, interpolate, useTableSession } from "@/features/campaigns/table/realtime/session"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { createElement } from "react"
+import { renderHook } from "@testing-library/react"
+import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
+import type { Campaign } from "@/features/campaigns/types"
+import type { Board } from "@/features/campaigns/tokens/schema"
+import { api } from "@/lib/api"
+vi.mock("@/lib/api", () => ({ api: { post: vi.fn(), get: vi.fn() } }))
+const move = (...ids: string[]) => ({
+    action: "move" as const,
+    position: { x: 32, y: 99 },
+    free: true,
+    targets: ids.map((id) => ({ id, revision: 1 })),
+})
+it("atualiza nome e cor do cursor sem recriar a conexão", () => {
+    const connect = vi.spyOn(TableSession.prototype, "connect").mockReturnValue(() => {})
+    const client = new QueryClient()
+    const campaign = (primaryColor: string) =>
+        ({ id: "c", me: { id: "m", userId: "u" }, members: [{ id: "q", name: primaryColor, primaryColor }] }) as unknown as Campaign
+    try {
+        const h = renderHook((c: Campaign) => useTableSession(c, "s", 1), {
+            initialProps: campaign("#111111"),
+            wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children),
+        })
+        const room = h.result.current.room!
+        room.paint = vi.fn()
+        h.rerender(campaign("#222222"))
+        expect(h.result.current.room).toBe(room)
+        expect(room.campaign.members[0]).toMatchObject({ primaryColor: "#222222", name: "#222222" })
+        expect(room.paint).toHaveBeenCalled()
+        expect(connect).toHaveBeenCalledOnce()
+        h.unmount()
+    } finally {
+        connect.mockRestore()
+    }
+})
+it("interpola sem extrapolar antes nem depois da janela", () => {
+    const a = { x: -2, y: 4 },
+        b = { x: 12, y: -4 }
+    expect(interpolate(a, b, -10)).toEqual(a)
+    expect(interpolate(a, b, 32.5)).toEqual({ x: 5, y: 0 })
+    expect(interpolate(a, b, 100)).toEqual(b)
+})
+it("aplica lotes da mesa juntos e limpa o gesto apenas na saída da última aba", () => {
+    const client = new QueryClient()
+    const room = new TableSession({ id: "a", me: { userId: "b" } } as Campaign, "scene", 5, client, vi.fn())
+    const receive = (packet: object) => room.receive(packet as Parameters<TableSession["receive"]>[0])
+    receive({ type: "boardPart", part: [{ id: "first" }] })
+    expect(client.getQueryData(room.key)).toBeUndefined()
+    receive({ type: "board", board: { items: [{ id: "last" }], version: 5 } })
+    expect(client.getQueryData<Board>(room.key)?.items.map((i) => i.id)).toEqual(["first", "last"])
+    const roster = (...tabs: string[]) => receive({ type: "roster", members: tabs.map((id) => ({ id, member: "player" })) })
+    roster("1", "2")
+    receive({ type: "frame", member: "player", items: [{ id: "first", position: { x: 0, y: 0 } }] })
+    roster("2")
+    expect(room.frames()).toHaveLength(1)
+    roster()
+    expect(room.frames()).toHaveLength(0)
+})
+it("aguarda só os alvos compartilhados e interrompe a cadeia recusada", async () => {
+    const first = Promise.withResolvers<{ revision: number }>(),
+        second = Promise.withResolvers<{ revision: number }>(),
+        failure = vi.fn()
+    const send = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce({ revision: 2 }).mockReturnValueOnce(second.promise)
+    const queue = new PendingMoves(send, vi.fn(), failure)
+    queue.push(move("a"))
+    queue.push(move("a", "b"))
+    queue.push(move("b"))
+    queue.push(move("c"))
+    expect(send.mock.calls.map(([m]) => m.targets[0].id)).toEqual(["a", "c"])
+    first.resolve({ revision: 3 })
+    await first.promise
+    expect(send.mock.calls[2][0].targets).toEqual([
+        { id: "a", revision: 3 },
+        { id: "b", revision: 1 },
+    ])
+    second.reject(Error())
+    await second.promise.catch(() => {})
+    expect(failure).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledTimes(3)
+    expect(queue.entries).toHaveLength(0)
+})
+it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async () => {
+    const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
+    room.ready = true
+    const send = vi.spyOn(room, "send").mockImplementation(() => {})
+    const id = crypto.randomUUID(),
+        p = room.command("tokens", move("i"), id)
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ operation: id }))
+    room.pending.get(id)?.({ revision: 2, synced: true })
+    await p
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { data: { result: { kind: "tokens", revision: 2 } } } })
+    const retry = room.command("tokens", move("i"), id)
+    room.disconnect()
+    expect(await retry).toMatchObject({ revision: 2 })
+    expect(api.post).not.toHaveBeenCalled()
+    expect(api.get).toHaveBeenCalledWith(`/campaigns/a/table/operations/${id}`)
+    await expect(room.command("tokens", move("i"), crypto.randomUUID())).rejects.toThrow("reconexão")
+    expect(api.get).toHaveBeenCalledOnce()
+    expect(api.post).not.toHaveBeenCalled()
+})

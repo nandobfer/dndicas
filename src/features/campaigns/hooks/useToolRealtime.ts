@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { api } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { acquireChannel, releaseChannel, getPusherClient, isPusherClientAvailable } from "@/lib/pusher/client"
@@ -9,6 +9,7 @@ import type { Point } from "../maps/geometry"
 import type { Control } from "../components/maps/MapViewport"
 import type { Campaign } from "../types"
 import type { Signal, Visual } from "../tools/schema"
+import { useRoom } from "../table/realtime/session"
 
 type FocusFrame = Signal & { point: Point; at: number; deliveredAt: number }
 type GestureFrame = Signal & {
@@ -18,6 +19,7 @@ type GestureFrame = Signal & {
 }
 export type IncomingVisual = {
     id: string
+    session?: string
     memberId: string
     visual: Visual
     at: number
@@ -54,6 +56,7 @@ export function useToolRealtime({
     paused,
     control,
     onDrawingsChanged,
+    drawingRevision = 0,
 }: {
     campaign: Campaign
     sceneId: string
@@ -62,6 +65,7 @@ export function useToolRealtime({
     paused: boolean
     control: Control | null
     onDrawingsChanged?: () => void
+    drawingRevision?: number
 }) {
     const user = campaign.me.userId,
         member = campaign.me.id,
@@ -72,7 +76,8 @@ export function useToolRealtime({
             "If-Match": String(publication),
             "X-Access-Version": String(accessVersion),
         }
-    const available = isPusherClientAvailable()
+    const room = useRoom()
+    const available = !room && isPusherClientAvailable()
     const [frames, setFrames] = useState<IncomingVisual[]>([])
     const [local, setLocal] = useState<LocalVisual | null>(null)
     const [localFocus, setLocalFocus] = useState<LocalVisual | null>(null)
@@ -578,6 +583,86 @@ export function useToolRealtime({
         [base, draft, paused, headers],
     )
 
+    useEffect(() => {
+        if (!room || paused) return
+        const timers = new Map<string, ReturnType<typeof setTimeout>>()
+        room.cancelCapture = () => {
+            controlRef.current?.cancel()
+            controlRef.current?.discardFocus?.()
+            clearTimeout(localTimer.current)
+            setLocal(null)
+            setLocalFocus(null)
+        }
+        room.finishVisual = (operation, entry) => {
+            const key = `operation:${operation}`
+            setFrames((old) => {
+                const remaining = old.filter((f) => f.id !== key && !(entry && f.id === entry.memberId && f.session === entry.session))
+                return entry ? [...remaining, entry] : remaining.length === old.length ? old : remaining
+            })
+        }
+        room.visual = (entry, id) => {
+            if (!id) {
+                setFrames([])
+                return
+            }
+            clearTimeout(timers.get(id))
+            setFrames((old) => [...old.filter((f) => f.id !== id), ...(entry ? [entry] : [])])
+            if (entry?.visual.kind === "focus") controlRef.current?.centerOn(entry.visual.at, entry.expires)
+            if (entry)
+                timers.set(
+                    id,
+                    setTimeout(() => setFrames((old) => old.filter((f) => f !== entry)), 1500),
+                )
+        }
+        return () => {
+            room.visual = undefined
+            room.cancelCapture = undefined
+            room.finishVisual = undefined
+            room.end()
+            timers.forEach(clearTimeout)
+            setFrames([])
+        }
+    }, [room, paused])
+    // Aguarde o render com a revisão oficial antes de retirar o traço do Canvas.
+    useLayoutEffect(() => {
+        room?.drawingsRendered(drawingRevision)
+    }, [room, drawingRevision])
+    if (room) {
+        const show = (visual: Visual) => {
+            clearTimeout(localTimer.current)
+            setLocal({ visual, at: Date.now(), expires: Date.now() + 1500 })
+        }
+        const pulse = (visual: Visual) => {
+            show(visual)
+            room.begin(visual)
+            localTimer.current = setTimeout(() => setLocal(null), 1500)
+        }
+        return {
+            frames,
+            local,
+            localFocus,
+            offline: !room.ready,
+            begin: (v: Visual) => {
+                show(v)
+                room.begin(v)
+            },
+            update: (v: Visual) => {
+                show(v)
+                room.update(v)
+            },
+            end: (v?: Visual) => {
+                if (v) pulse(v)
+                else {
+                    setLocal(null)
+                    room.end()
+                }
+            },
+            sendFocus: async (at: Point) => {
+                pulse({ kind: "focus", at })
+                return room.ready
+            },
+        }
+    }
     return {
         frames,
         local,

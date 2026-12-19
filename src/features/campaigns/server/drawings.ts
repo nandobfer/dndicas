@@ -6,6 +6,7 @@ import { withRoute, DomainError } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { recordAudit } from "@/lib/db"
 import { Drawings, DrawingOps } from "../models/drawings"
+import { TokenOps } from "../models/tokens"
 import { Scenes } from "../models/scenes"
 import { command, type Shape } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
@@ -14,7 +15,16 @@ import { privateHeaders } from "./table"
 import { notify } from "./tool-realtime"
 const conflict = () => new DomainError(409, "A mesa ou o desenho mudou. Confira antes de editar novamente.")
 export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
-    const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
+    return drawingService(params, req, await requirePermissionActor("campaigns.play"))
+})
+import { invalidateRooms } from "@/features/hocuspocus/server/lifecycle"
+export async function drawingService(
+    params: { id: string; path?: string[] },
+    req: Pick<Request, "headers" | "method" | "json">,
+    { id: actor, realUserId }: { id: string; realUserId?: string },
+    live = false,
+) {
+    const accessVersion = req.headers.get("X-Access-Version")
     const path = (params as { path?: string[] }).path ?? [],
         write = req.method === "POST"
     if (write ? path.length !== 1 || path[0] !== "commands" : path.length) throw missing()
@@ -26,6 +36,7 @@ export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
         async (session) => {
             const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
             requireActiveCampaign(campaign.status)
+            if (accessVersion && String(campaign.accessVersion) !== accessVersion) throw conflict()
             const sceneId = campaign.table?.activeScene?.sceneId,
                 version = campaign.table?.version
             if (!sceneId || !version) throw missing()
@@ -52,8 +63,9 @@ export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
             }
             if (String(version) !== req.headers.get("If-Match")) throw conflict()
             const signature = createHash("sha256")
-                .update(JSON.stringify([actor, realUserId, scope, version, cmd]))
+                .update(JSON.stringify([actor, realUserId, scope, version, cmd, ...(accessVersion ? [accessVersion] : [])]))
                 .digest("hex")
+            if (await TokenOps.exists({ campaignId, operation }).session(session)) throw conflict()
             const old = await DrawingOps.findOne({ campaignId, operation }).session(session)
             if (old) {
                 if (old.signature !== signature) throw conflict()
@@ -108,6 +120,10 @@ export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
                 ...scope,
                 operation,
                 signature,
+                actor,
+                realUserId,
+                version,
+                accessVersion: campaign.accessVersion,
                 revision: next,
             }).save({ session })
             return {
@@ -124,16 +140,21 @@ export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
         { readConcern: { level: "snapshot" } },
     )
     if (result.board) {
-        const latest = await requirePermissionActor("campaigns.play")
+        const latest = live ? { id: actor, realUserId } : await requirePermissionActor("campaigns.play")
         if (latest.id !== actor || latest.realUserId !== realUserId) throw missing()
         const { campaign } = await requireCampaignMember(campaignId, actor)
         requireActiveCampaign(campaign.status)
-        if (campaign.accessVersion !== result.accessVersion || campaign.table?.version !== result.board.version ||
-            campaign.table.activeScene?.sceneId !== result.sceneId) throw conflict()
+        if (
+            campaign.accessVersion !== result.accessVersion ||
+            campaign.table?.version !== result.board.version ||
+            campaign.table.activeScene?.sceneId !== result.sceneId
+        )
+            throw conflict()
         return ok(result.board, { headers: privateHeaders })
     }
     let synced = true
     if (result.change) {
+        if (!live) invalidateRooms(campaignId)
         await recordAudit({
             userId: actor,
             entidade: "DesenhoCena",
@@ -146,7 +167,7 @@ export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
                 revision: result.revision,
             },
         })
-        synced = await notify(campaignId)
+        synced = live || (await notify(campaignId))
     }
-    return ok({ revision: result.revision, synced, item: result.item }, { headers: privateHeaders })
-})
+    return ok({ revision: result.revision, synced, item: result.item, repeated: result.change ? undefined : true }, { headers: privateHeaders })
+}

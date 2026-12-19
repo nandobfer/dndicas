@@ -268,7 +268,7 @@ export function renewSessionWindow(token: { sessionRenewedAt?: unknown; iat?: un
 }
 
 /** Versão das sessões do usuário (0 sem o campo). */
-async function currentSessionVersion(userId: string): Promise<number> {
+export async function currentSessionVersion(userId: string): Promise<number> {
     const mongoose = (await import("mongoose")).default
     if (!mongoose.isObjectIdOrHexString(userId)) return 0
     await dbConnect()

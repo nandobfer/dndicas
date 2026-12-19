@@ -1,0 +1,17 @@
+# Hocuspocus · DND-110
+
+`environment.ts` exige os dois marcadores da prévia e projeto separado. Sem os marcadores, uma imagem de produção só aceita o projeto Compose `dndicas` com origem `https://dndicas.com.br`. Qualquer outra identidade bloqueia a resolução do registro de produção.
+
+O diagnóstico administrativo devolve códigos fechados de `diagnostics.ts`. Depois de falha pública opaca, `server/probe.ts` verifica TLS e upgrade em `/ws` sem ingresso nem cookies, apenas em domínio público IPv4 na porta padrão. Uma resposta inconclusiva mantém a orientação geral. A mesa continua com erro genérico.
+
+O card só atribui recusa de origem no WebSocket ao motivo explícito `origin-rejected` ou ao HTTP 403 com `X-WebSocket-Error: origin-rejected`. Um 403 isolado é inconclusivo. HTTP 200 ou 426 sem upgrade indica que a negociação não se completou.
+
+O proxy dedicado em `deploy/nginx/hocuspocus-{http,server}.conf` exige a lista efetiva `hocuspocus-origins.map` e emite o sinal na regra de recusa. Valide o contrato com `dev/campaign-maps/check-wss.py` localmente e com `--public` após a publicação. O upgrade antecede a autenticação com ingresso.
+
+`src/features/hocuspocus/server` implementa o protocolo 1 do serviço compartilhado. A configuração é resolvida em runtime. Só o controlador recebe `serverKey`. Produção usa o registro lógico; prévia e desenvolvimento usam sufixo derivado de ambiente, projeto e origem. A troca de configuração invalida controladores por `lifecycle.ts`.
+
+`src/features/campaigns/server/realtime/room.ts` compartilha uma abertura por publicação no processo Node. A rota de ingresso verifica origem, JWT, acesso real e efetivo, vínculo e publicação. Aguarde `ready`, sincronização e confirmação dos updates antes de `grant`. O serviço associa o `id` opaco ao participante e filtra Awareness. Nunca aceite autoria, papel ou destinatários do payload.
+
+O `Y.Doc` contém somente desenhos públicos confirmados e metadados. O controlador usa `tokenService` e `drawingService` sobre MongoDB. Cada cliente recebe seu quadro de tokens privadamente. As amostras são transitórias, com autorização pelo quadro e sessão de gesto; revogue a sala ao alterar as capacidades. Em caso de perda da confirmação, consulte `table/operations/[operationId]` e preserve o UUID na recuperação HTTP.
+
+`table/realtime/session.ts` mantém uma conexão por mesa, sincroniza o cache e descarta o documento ao reconectar. Preserve o carregamento tardio de Yjs e do provider. A preparação não herda o contexto. [Operação e reversão](../../docs/campaigns/hocuspocus.md).

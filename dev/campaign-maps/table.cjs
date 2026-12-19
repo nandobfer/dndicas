@@ -7,7 +7,8 @@ const { chromium } = require("playwright"),
     { build } = require("esbuild")
 const tokens = process.argv.includes('--tokens') ? require('./tokens.cjs') : null
 const tools = process.argv.includes('--tools') ? require('./tools.cjs') : null
-const out = tools ? 'docs/campaigns/dnd-89' : tokens ? 'docs/campaigns/dnd-88' : "docs/campaigns/dnd-87"
+const live=process.argv.includes('--realtime')?require('./realtime.cjs'):null
+const out = live?'docs/campaigns/dnd-110':tools ? 'docs/campaigns/dnd-89' : tokens ? 'docs/campaigns/dnd-88' : "docs/campaigns/dnd-87"
 const users = ["u", "p", "q"],
     members = users.map((userId, i) => ({
         userId,
@@ -47,6 +48,7 @@ const lab = {
     async init(app, id) {
         for (const m of members.slice(1)) await app.MemberModel.create({ ...m, campaignId: id })
         await tokens?.seed(app,id)
+        if(live){await live.seed(app,id);for(const m of members)m.id=String((await app.MemberModel.findOne({campaignId:id,userId:m.userId}))._id)}
         if(tools) for(const m of members) m.id=String((await app.MemberModel.findOne({campaignId:id,userId:m.userId}))._id)
     },
     async serve({ req, res, app, url, id, NextRequest, css }) {
@@ -96,6 +98,7 @@ const lab = {
         }
         if (!url.pathname.startsWith(`/api/campaigns/${id}/`)) return false
         const [section, ...parts] = url.pathname.split("/").slice(4)
+        if(live&&section==='table'&&parts[0]==='realtime')return live.access(req,res,app,id,user)
         if (section === "remove" && user === "u") {
             const member = await app.MemberModel.findOne({ campaignId: id, userId: "q" })
             await app.removeMember(id, user, String(member._id))
@@ -128,6 +131,7 @@ const lab = {
     },
 }
 lab.exports += `;export * from '@/features/campaigns/server/tools';export * from '@/features/campaigns/server/drawings'`
+if(live){lab.live=true;lab.exports+=`;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`;lab.fixtures['@/features/auth/auth-options']='export const currentSessionVersion=async()=>0'}
 async function main() {
     const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
     const css = (
@@ -159,6 +163,7 @@ async function main() {
             {
                 name: "local",
                 setup(b) {
+                    if(live?.baseline)b.onLoad({filter:/\/src\/features\/campaigns\/.*\.tsx?$/},({path:file})=>({contents:fs.readFileSync(path.resolve(process.env.LAB_BASE_ROOT,path.relative(process.cwd(),file)),'utf8'),loader:file.endsWith('tsx')?'tsx':'ts'}))
                     b.onResolve({ filter: /.*/ }, (a) => (Object.hasOwn(fixtures, a.path) ? { path: a.path, namespace: "local" } : undefined))
                     b.onLoad({ filter: /.*/, namespace: "local" }, (a) => ({ contents: fixtures[a.path], resolveDir: process.cwd() }))
                 },
@@ -175,14 +180,15 @@ async function main() {
             route = local.origin + "/campanhas/" + local.id + "?mesa=1"
         const pages = await Promise.all(
             users.map(async (value, i) => {
-                const p = await browser.newPage({
-                    ...((tools||tokens)&&i===2?{recordVideo:{dir:out,size:{width:980,height:720}}}:{}),
+                const context = await browser.newContext({
+                    ...(live&&!process.argv.includes('--no-video')||(tools||tokens)&&i===2?{recordVideo:{dir:live?require('node:os').tmpdir():out,size:{width:980,height:720}}}:{}),
                     viewport: [
                         { width: 1366, height: 768 },
                         { width: 1920, height: 1080 },
                         { width: 980, height: 720 },
                     ][i],
                 })
+                const p = await context.newPage()
                 await p.context().addCookies([{ name: "account", value, url: local.origin }])
                 p.on("pageerror", (e) => console.error(e.message))
                 p.on("response", (r) => {
@@ -224,6 +230,7 @@ async function main() {
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
         await command("/scenes/" + a.id + "/activate", {})
+        if(live)return await live.run({pages,route,base,out,command,scene:a.id})
         if(tools)return await tools.run({pages,route,base,out,command,scene:a.id,map})
         if(tokens)return await tokens.run({pages,route,base,out,command,scene:a.id})
         const shot = async (page, name) => {
@@ -363,6 +370,7 @@ async function main() {
         await p.getByText("Aguardando uma cena.").waitFor()
         await shot(p, "vazia")
     } finally {
+        live?.stop()
         await browser?.close()
         await local.close()
     }

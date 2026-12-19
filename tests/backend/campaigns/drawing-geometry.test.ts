@@ -1,4 +1,6 @@
 import { it, expect } from "vitest"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { initialOptions } from "@/features/campaigns/tools/measurements"
 import {
     newShape,
     shapeWorldPoints,
@@ -7,11 +9,23 @@ import {
     transformDrag,
     translateShape,
     hitTestShape,
+    hitTestDrawing,
     scaleShape,
     simplifyStroke,
 } from "@/features/campaigns/drawings/geometry"
 const a = { x: 0, y: 0 },
     b = { x: 30, y: 30 }
+it.each(["radius", "cone", "area", "beam"] as const)("seleciona %s fixado sobre o desenho de fundo", (mode) => {
+    const grid = { ...initialGrid, distance: 1, size: 100 }
+    const options = { ...initialOptions, mode, range: 1, width: 1 }
+    const shape = newShape("measure", [a, { x: 100, y: 0 }], { options })!
+    const point = mode === "radius" ? { x: 0, y: -100 } : { x: 75, y: 30 }
+    const front = { id: "m", author: "p", revision: 1, shape }
+    const back = { ...front, id: "b", shape: newShape("line", [a, point])! }
+    expect(hitTestDrawing([back, front], point, 1, grid)).toBe(front)
+    expect(hitTestShape(shape, { x: 0, y: -110 }, 1, grid)).toBe(false)
+    if (mode === "radius") expect(hitTestShape(shape, point, 1, { ...grid, size: 50 })).toBe(false)
+})
 it("rejeita degenerados, conteúdo excessivo e coordenadas inválidas", () => {
     expect(newShape("pen", [a, a])).toBeNull()
     expect(newShape("note", [a], {}, "x".repeat(2001))).toBeNull()

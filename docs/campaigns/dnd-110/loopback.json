@@ -1,0 +1,47 @@
+{
+  "stats": [
+    {
+      "http": 0,
+      "background": 2,
+      "received": 66,
+      "sent": 0,
+      "bytes": 14493,
+      "frames": 32,
+      "ack": 0,
+      "first": 329,
+      "p95": 283,
+      "p50": 158
+    },
+    {
+      "http": 0,
+      "background": 2,
+      "received": 36,
+      "sent": 67,
+      "bytes": 21737,
+      "frames": 0,
+      "ack": 342,
+      "first": null
+    },
+    {
+      "http": 0,
+      "background": 2,
+      "received": 66,
+      "sent": 0,
+      "bytes": 14493,
+      "frames": 32,
+      "ack": 0,
+      "first": 329,
+      "p95": 292,
+      "p50": 169
+    }
+  ],
+  "duration": 6023,
+  "before": {
+    "x": 385,
+    "y": 455
+  },
+  "after": {
+    "x": 805,
+    "y": 385
+  }
+}

@@ -5,6 +5,18 @@ import { evaluateMeasurement, initialOptions } from "@/features/campaigns/tools/
 import { gestureBody } from "@/features/campaigns/tools/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { defaults } from "@/features/campaigns/drawings/schema"
+it("fixa a trajetória com as opções e pontos antes de encerrar a prévia", () => {
+    const commit = vi.fn(), end = vi.fn()
+    const options = {...initialOptions, mode: "path", snap: false}
+    const {tool} = createToolInteraction(() => ({mode: "measure", pinned: true, options, grid: initialGrid, style: defaults, zoom: () => 1, begin: vi.fn(), update: vi.fn(), commit, end} as unknown as ToolActions))
+    const e = new PointerEvent("pointermove"), points = [0, 50, 100].map(x => ({x, y: 5}))
+    tool.start(points[0], e)
+    tool.move(points[1], e)
+    tool.key?.(new KeyboardEvent("keydown", {code: "KeyF"}))
+    tool.finish(points[2], e)
+    expect(commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({kind: "measure", points, options}))
+    expect(commit.mock.invocationCallOrder[0]).toBeLessThan(end.mock.invocationCallOrder[0])
+})
 it.each(["cone", "radius"])("envia direção válida para %s de 3.000 m", (mode) => {
     const update = vi.fn()
     const { tool } = createToolInteraction(() => ({

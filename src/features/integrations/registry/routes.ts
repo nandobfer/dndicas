@@ -6,6 +6,10 @@ import type { IntegrationId } from "@/lib/integrations/catalog"
  * autorização da própria central (a ação da rota, conferida no Perfix por `authorize`).
  */
 export const APP_ROUTES: Partial<Record<IntegrationId, readonly IntegrationRoute[]>> = {
+    hocuspocus:[
+        route('GET','hocuspocus/environment',async()=>okResponse((await import('@/features/hocuspocus/server/environment')).environment().label),{action:'view'}),
+        route('POST','hocuspocus/diagnostic',async({request})=>(await import('@/features/hocuspocus/server/controller')).diagnostic(request),{action:'test'}),
+    ],
     internal_api: [
         // Card "Servidor MCP" da API dndicas: endpoint e tokens MCP ativos (nunca os tokens).
         route("GET", "internal_api/mcp", async () => okResponse(await (await import("@/features/integrations/services/mcp-overview")).getMcpServerOverview()), { action: "view" }),

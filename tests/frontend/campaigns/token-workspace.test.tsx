@@ -40,7 +40,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
             cameras.push(camera)
-            onControl({ toScreen: () => ({ x: 10, y: 10 }), focus: vi.fn() })
+            onControl({ toScreen: () => ({ x: 10, y: 10 }), focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn() })
         }, [camera, onControl])
         return <canvas aria-label={map.image} />
     },

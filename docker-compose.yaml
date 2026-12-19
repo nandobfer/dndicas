@@ -8,7 +8,7 @@ services:
         - AUTH_URL=${AUTH_URL}
         - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL}
     image: nandoburgos/dndicas
-    container_name: dndicas
+    container_name: ${COMPOSE_PROJECT_NAME:-dndicas}
     restart: always
     ports:
       - "${PORT:-4005}:4005"
@@ -21,12 +21,18 @@ services:
       - PUSHER_HOST=soketi
       - PUSHER_PORT=6001
       - PUSHER_SCHEME=http
+      - OPEX_PREVIEW=${OPEX_PREVIEW:-}
+      - OPEX_PREVIEW_URL=${OPEX_PREVIEW_URL:-}
+      - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:?Informe o projeto Compose}
     networks:
       - mongodb-network
       - minio-network
       - soketi-network
+      - hocuspocus-network
 
 networks:
+  hocuspocus-network:
+    external: true
   mongodb-network:
     external: true
   minio-network:

@@ -1,0 +1,411 @@
+import { createContext, useContext, useEffect, useMemo, useReducer, useState } from "react"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { api } from "@/lib/api"
+import type { Campaign } from "../../types"
+import type { Board, Command } from "../../tokens/schema"
+import type { Drawing } from "../../drawings/schema"
+import type { Visual } from "../../tools/schema"
+import type { Preview } from "../../server/token-realtime"
+import type { DrawingResult } from "../../hooks/useCampaignDrawings"
+import type { Point } from "../../maps/geometry"
+import type { HocuspocusProvider } from "@hocuspocus/provider"
+import type { IncomingVisual } from "../../hooks/useToolRealtime"
+
+type Sample = Extract<Command, { action: "move" }> | Visual
+type Message = {
+    type: string
+    members: { id: string; member: string }[]
+    member: string
+    requestId: string
+    session: string
+    operation: string
+    result: DrawingResult
+    board: Board
+    part: Board["items"]
+    revision: number
+    items: Preview["items"]
+    sequence: number
+    visual: Visual
+}
+type Gesture = {
+    requestId: string
+    order: number
+    seq: number
+    session?: string
+    value: Sample
+    last: number
+    dirty: boolean
+    requested: number
+    attempts: number
+}
+export function interpolate(a: Point, b: Point, elapsed: number) {
+    const t = Math.max(0, Math.min(1, elapsed / 65))
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+export class TableSession {
+    provider?: HocuspocusProvider
+    ready = false
+    hidden = false
+    members = new Map<string, string>()
+    cursors = new Map<string, { point: Point; at: number; from: Point }>()
+    moves = new Map<string, { frame: Preview; previous: Preview["items"] }>()
+    visual?: (v?: IncomingVisual, member?: string) => void
+    paint?: () => void
+    cancelCapture?: () => void
+    finishVisual?: (operation: string, entry?: IncomingVisual) => void
+    readonly confirmedDrawings = new Map<string, number>()
+    private renderedRevision = 0
+    confirmDrawing(operation: string, revision: number) {
+        this.confirmedDrawings.set(operation, revision)
+        if (revision <= this.renderedRevision) this.finishVisual?.(operation)
+        // Guarde confirmações recentes para uma finalização entregue fora de ordem.
+        if (this.confirmedDrawings.size > 512) this.confirmedDrawings.delete(this.confirmedDrawings.keys().next().value!)
+    }
+    drawingsRendered(revision: number) {
+        const previous = this.renderedRevision
+        this.renderedRevision = revision
+        for (const [operation, confirmed] of this.confirmedDrawings)
+            if (confirmed > previous && confirmed <= revision) this.finishVisual?.(operation)
+    }
+    pending = new Map<string, (result: DrawingResult | null | undefined) => void>()
+    gesture?: Gesture
+    order = 0
+    lastCursor = 0
+    drawingOperation?: string
+    private boardParts: Board["items"] = []
+    readonly base: string
+    readonly key: unknown[]
+    readonly drawingKey: unknown[]
+    constructor(
+        public campaign: Campaign,
+        readonly sceneId: string,
+        readonly version: number,
+        readonly client: QueryClient,
+        readonly changed: () => void,
+    ) {
+        const prefix = ["campaigns", campaign.me.userId, campaign.id]
+        this.base = `/campaigns/${campaign.id}/table`
+        this.key = [...prefix, "tokens", "table", sceneId, version]
+        this.drawingKey = [...prefix, "drawings", "table", version]
+    }
+    send(data: unknown) {
+        this.provider?.sendStateless(JSON.stringify(data))
+    }
+    begin(value: Sample) {
+        if (!this.ready) return
+        this.end()
+        const requestId = crypto.randomUUID(),
+            order = ++this.order
+        this.gesture = { requestId, order, value, seq: 0, last: 0, dirty: true, requested: Date.now(), attempts: 1 }
+        this.send({ type: "reserve", requestId, order })
+    }
+    update(value: Sample) {
+        if (!this.gesture) this.begin(value)
+        else Object.assign(this.gesture, { value, dirty: true })
+    }
+    end() {
+        const g = this.gesture
+        this.gesture = undefined
+        if (g?.session) this.send({ type: "cancel", session: g.session, sequence: ++g.seq })
+    }
+    tick() {
+        const g = this.gesture,
+            now = Date.now()
+        if (g && !g.session && now - g.requested >= 400 && g.attempts < 3) {
+            this.send({ type: "reserve", requestId: g.requestId, order: g.order })
+            g.attempts++
+            g.requested = now
+        }
+        if (g?.session && now - g.last >= (g.dirty ? 50 : 500)) {
+            this.send({ type: "frame", session: g.session, sequence: ++g.seq, value: g.value })
+            g.last = now
+            g.dirty = false
+            if ("kind" in g.value && ["ping", "focus"].includes(g.value.kind)) this.gesture = undefined
+        }
+        for (const [id, m] of this.moves)
+            if (now - m.frame.at > 1500) {
+                this.moves.delete(id)
+                this.paint?.()
+            }
+        for (const [id, c] of this.cursors)
+            if (now - c.at > 3000) {
+                this.cursors.delete(id)
+                this.paint?.()
+            }
+    }
+    frames() {
+        return Array.from(this.moves.values(), ({ frame, previous }) => {
+            const elapsed = Date.now() - frame.at
+            if (elapsed < 65) this.paint?.()
+            return {
+                ...frame,
+                items: frame.items.map((i) => ({
+                    ...i,
+                    position: interpolate(previous.find((t) => t.id === i.id)?.position ?? i.position, i.position, elapsed),
+                })),
+            }
+        })
+    }
+    cursor(point: Point | null) {
+        if (point && Date.now() - this.lastCursor < 50) return
+        this.lastCursor = Date.now()
+        this.provider?.awareness?.setLocalState({ cursor: point })
+    }
+    receive(m: Message) {
+        if (m.type === "finishing") {
+            const confirmed = this.confirmedDrawings.get(m.operation)
+            this.finishVisual?.(m.operation, {
+                id: `operation:${m.operation}`,
+                memberId: m.member,
+                session: m.session,
+                sequence: m.sequence,
+                at: Date.now(),
+                expires: Infinity,
+                visual: m.visual,
+            })
+            if (confirmed !== undefined && confirmed <= this.renderedRevision) this.finishVisual?.(m.operation)
+        }
+        if (m.type === "discard") this.finishVisual?.(m.operation)
+        if (m.type === "boardPart") this.boardParts.push(...m.part)
+        if (m.type === "board") {
+            this.client.setQueryData(this.key, { ...m.board, items: [...this.boardParts, ...m.board.items] })
+            this.boardParts = []
+        }
+        if (m.type === "roster") {
+            const previous = new Set(this.members.values())
+            this.members = new Map(m.members.map((i) => [i.id, i.member]))
+            for (const member of this.members.values()) previous.delete(member)
+            for (const member of previous) {
+                this.moves.delete(member)
+                this.visual?.(undefined, member)
+            }
+            this.ready = true
+            this.changed()
+            for (const id of this.cursors.keys()) if (!this.members.has(id)) this.cursors.delete(id)
+            this.paint?.()
+        }
+        if (m.type === "reserved" && this.gesture?.requestId === m.requestId && this.gesture && !this.gesture.session) {
+            this.gesture.session = m.session
+            this.tick()
+        }
+        if (m.type === "frame") {
+            const at = Date.now(),
+                memberId = m.member
+            if (m.items) {
+                const previous = this.frames().find((f) => f.memberId === memberId)?.items ?? []
+                this.moves.set(memberId, {
+                    previous,
+                    frame: {
+                        items: m.items,
+                        at,
+                        memberId,
+                        kind: "move",
+                        sequence: m.sequence,
+                        campaignId: this.campaign.id,
+                        sceneId: this.sceneId,
+                        version: this.version,
+                    },
+                })
+            } else this.moves.delete(memberId)
+            if (!m.items)
+                this.visual?.(
+                    m.visual
+                        ? { memberId, id: memberId, session: m.session, visual: m.visual, at, expires: at + 1500, sequence: m.sequence }
+                        : undefined,
+                    memberId,
+                )
+            this.paint?.()
+        }
+        if (m.type === "move") {
+            this.moves.delete(m.member)
+            this.client.setQueryData<Board>(this.key, (b) =>
+                !b || b.revision >= m.revision
+                    ? b
+                    : {
+                          ...b,
+                          revision: m.revision,
+                          ...(m.operation ? { undo: m.operation, redo: undefined } : {}),
+                          items: b.items.map((t) => ({ ...t, ...m.items.find((i) => i.id === t.id) })),
+                      },
+            )
+            this.paint?.()
+        }
+        if (m.type === "ack" || m.type === "refused") this.pending.get(m.operation)?.(m.type === "ack" ? m.result : null)
+    }
+    async command(kind: "tokens" | "drawings", cmd: unknown, operation: string, finish?: { session: string; sequence: number }) {
+        if (!this.ready) throw Error("Aguarde a reconexão da mesa.")
+        const data = { type: "command", kind, cmd, operation, finish }
+        if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
+            const result = await new Promise<DrawingResult | null | undefined>((resolve) => {
+                const timer = setTimeout(() => this.pending.get(operation)?.(undefined), 9000)
+                this.pending.set(operation, (r) => {
+                    clearTimeout(timer)
+                    this.pending.delete(operation)
+                    resolve(r)
+                })
+                this.send(data)
+            })
+            if (result) return result
+            if (result === null) throw Error("Alteração recusada.")
+            const found = (await api.get(`${this.base}/operations/${operation}`)).data.data.result
+            if (found?.kind === kind) {
+                await this.client.invalidateQueries({ queryKey: kind === "tokens" ? this.key : this.drawingKey })
+                return { ...found, synced: true } as DrawingResult
+            }
+        }
+        const response = await api.post(`${this.base}/${kind}/commands`, cmd, {
+            headers: { "X-Operation": operation, "If-Match": this.version, "X-Access-Version": this.campaign.accessVersion },
+        })
+        await this.client.invalidateQueries({ queryKey: kind === "tokens" ? this.key : this.drawingKey })
+        return response.data.data as DrawingResult
+    }
+    finalizePreview() {
+        const g = this.gesture
+        if (!g || !("kind" in g.value) || !["preview", "measure"].includes(g.value.kind)) return
+        this.gesture = undefined
+        if (g.session) return { session: g.session, sequence: ++g.seq }
+    }
+    disconnect() {
+        this.ready = false
+        this.provider = undefined
+        this.members.clear()
+        this.boardParts = []
+        this.cursors.clear()
+        this.moves.clear()
+        this.confirmedDrawings.clear()
+        this.gesture = undefined
+        this.cancelCapture?.()
+        this.visual?.()
+        this.paint?.()
+        for (const fn of this.pending.values()) fn(undefined)
+    }
+    connect(cursor: boolean) {
+        let stopped = false,
+            attempt = 0,
+            dispose = () => {},
+            timer: ReturnType<typeof setTimeout>
+        const open = async () => {
+            const abort = new AbortController()
+            let done = false,
+                cleanup = () => {}
+            const close = () => {
+                if (done) return
+                done = true
+                abort.abort()
+                clearTimeout(timer)
+                cleanup()
+                if (this.ready && !stopped) {
+                    // Uma revogação pode chegar sem aviso Pusher. Confira o acesso
+                    // antes de conservar uma projeção durante a reconexão.
+                    void this.client.invalidateQueries({ queryKey: this.key })
+                    void this.client.invalidateQueries({ queryKey: this.drawingKey })
+                }
+                this.disconnect()
+                if (!stopped) {
+                    this.changed()
+                    timer = setTimeout(open, Math.min(30000, 1000 * 2 ** attempt++))
+                }
+            }
+            dispose = close
+            timer = setTimeout(close, 15000)
+            try {
+                const [{ Doc }, { HocuspocusProvider }] = await Promise.all([import("yjs"), import("@hocuspocus/provider")])
+                if (done) return
+                const doc = new Doc()
+                cleanup = () => doc.destroy()
+                const { data: g } = (
+                    await api.post(
+                        this.base + "/realtime/access",
+                        {
+                            sceneId: this.sceneId,
+                            version: this.version,
+                            accessVersion: this.campaign.accessVersion,
+                            clientId: doc.clientID,
+                            cursor,
+                        },
+                        { signal: abort.signal },
+                    )
+                ).data
+                if (done) return
+                const meta = doc.getMap("metadata"),
+                    drawings = doc.getMap<Drawing>("drawings")
+                doc.on("afterTransaction", () => {
+                    if (done || meta.get("version") !== this.version) return
+                    this.drawingOperation = meta.get("operation") as string | undefined
+                    if (this.drawingOperation) this.confirmDrawing(this.drawingOperation, Number(meta.get("revision")))
+                    this.client.setQueryData(this.drawingKey, {
+                        version: this.version,
+                        revision: meta.get("revision"),
+                        items: [...drawings.values()],
+                    })
+                })
+                const provider = (this.provider = new HocuspocusProvider({
+                    document: doc,
+                    url: g.url,
+                    name: g.name,
+                    token: g.token,
+                    onClose: close,
+                    onAuthenticationFailed: close,
+                    onStateless: ({ payload }) => {
+                        if (done) return
+                        this.receive(JSON.parse(payload))
+                        if (this.ready) {
+                            attempt = 0
+                            clearTimeout(timer)
+                        }
+                    },
+                    onAwarenessChange: ({ states }) => {
+                        for (const state of states) {
+                            const { id, cursor: point } = state as unknown as { id: string; cursor: Point | null }
+                            if (!id) continue
+                            if (!point) this.cursors.delete(id)
+                            else if (this.cursors.get(id)?.point !== point)
+                                this.cursors.set(id, { point, from: this.cursors.get(id)?.point ?? point, at: Date.now() })
+                        }
+                        this.paint?.()
+                    },
+                }))
+                cleanup = () => {
+                    provider.destroy()
+                    doc.destroy()
+                }
+            } catch {
+                close()
+            }
+        }
+        const tick = setInterval(() => this.tick(), 25)
+        void open()
+        return () => {
+            stopped = true
+            clearTimeout(timer)
+            clearInterval(tick)
+            dispose()
+        }
+    }
+}
+export const TableContext = createContext<TableSession | null>(null)
+export const useRoom = () => useContext(TableContext)
+export function useTableSession(c: Campaign, id?: string, version?: number) {
+    const client = useQueryClient(),
+        [, changed] = useReducer((n) => n + 1, 0)
+    const [publish, toggle] = useState(c.me.role !== "owner"),
+        [hidden, hide] = useState(false)
+    const room = useMemo(
+        () => (id && version ? new TableSession(c, id, version, client, changed) : null),
+        [id, version, c.id, c.me.id, c.accessVersion, client],
+    )
+    useEffect(() => room?.connect(publish), [room, publish])
+    useEffect(() => {
+        if (room) {
+            room.campaign = c
+            room.paint?.()
+        }
+    }, [room, c, c.members])
+    useEffect(() => {
+        if (room) {
+            room.hidden = hidden
+            room.paint?.()
+        }
+    }, [room, hidden])
+    return { room, publish, toggle, hidden, hide }
+}

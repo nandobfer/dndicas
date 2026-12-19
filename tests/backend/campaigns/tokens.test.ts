@@ -3,6 +3,8 @@ import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { NextRequest } from "next/server"
 import { DomainError } from "@/lib/api/route"
+import { closers } from "@/features/hocuspocus/server/lifecycle"
+import { Gestures } from "@/features/campaigns/server/realtime/gestures"
 import { GESTURE_TTL } from "@/features/campaigns/table/gestures"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Scenes } from "@/features/campaigns/models/scenes"
@@ -10,7 +12,8 @@ import { Npcs } from "@/features/campaigns/models/preparation"
 import { TokenOps, Tokens, TokenAssets } from "@/features/campaigns/models/tokens"
 import { collectOrphans } from "@/features/campaigns/server/token-assets"
 import { initialGrid } from "@/features/campaigns/maps/schema"
-import { tableTokens, draftTokens } from "@/features/campaigns/server/tokens"
+import { tableTokens, draftTokens,tokenService } from "@/features/campaigns/server/tokens"
+import { GET as operationResult } from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'
 import { clearTokenGestures, pendingPreview, reserveDrag, startDrag } from "@/features/campaigns/server/token-realtime"
 import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
@@ -94,6 +97,21 @@ beforeEach(async () => {
         masterNotes: "privado",
     })
 })
+it("preserva a sala e o gesto do jogador ao editar o rascunho privado", async () => {
+    const gestures = new Gestures()
+    const session = gestures.reserve("p", "tab", "r", 1, 0)!
+    const close = vi.fn(() => gestures.current.clear())
+    closers.set(close, id)
+    try {
+        expect(gestures.accept("p", "tab", session, 1, false, 10)).toBe(true)
+        const cmd = { action: "create", origin: pseudo, position, free: true }
+        expect((await call(cmd, { draft: true })).status).toBe(200)
+        expect(close).not.toHaveBeenCalled()
+        expect(gestures.accept("p", "tab", session, 2, false, 80)).toBe(true)
+        expect((await call(cmd)).status).toBe(200)
+        expect(close).toHaveBeenCalled()
+    } finally { closers.delete(close) }
+})
 function sceneAction(action: "duplicate" | "activate" | "delete", target = sceneId, revision = 2, version = 1) {
     const path = action === "delete" ? [target] : [target, action]
     return scenes(
@@ -134,6 +152,22 @@ function call(
         { params: Promise.resolve(params) },
     )
 }
+it('entrega movimento sem eco e resolve o UUID confirmado sem divulgar o token privado',async()=>{
+    permission.mockResolvedValue({id:'gm',realUserId:'gm'})
+    await call({action:'create',origin:pseudo,position:point,free:true})
+    const board:Board=(await (await call()).json()).data
+    const operationId=crypto.randomUUID(),params={id,path:['commands']}
+    const req=()=>new NextRequest('http://localhost/',{method:'POST',headers:{'If-Match':'1','X-Operation':operationId,'X-Access-Version':'1'},body:JSON.stringify({action:'move',targets:references(board.items),position,free:true})})
+    m.audit.mockClear();m.publish.mockClear()
+    const result=await tokenService(false,params,req(),{id:'gm',realUserId:'gm'},true)
+    const {data}=await result.json()
+    expect(data.moved).toEqual([{id:board.items[0].id,position,revision:data.revision}])
+    expect((await tableTokens(req(),{params:Promise.resolve(params)})).status).toBe(200)
+    expect(m.audit).toHaveBeenCalledOnce();expect(m.publish).not.toHaveBeenCalled()
+    const lookup=async()=> (await (await operationResult(new NextRequest('http://localhost/'),{params:Promise.resolve({id,operationId})})).json()).data.result
+    expect(await lookup()).toEqual({kind:'tokens',revision:data.revision})
+    permission.mockResolvedValue({id:'p',realUserId:'p'});expect(await lookup()).toBeNull()
+})
 async function reserve(cmd: object): Promise<string> {
     const response = await call(cmd, { path: ["gestures"], drag: "reserve" })
     expect(response.status).toBe(200)

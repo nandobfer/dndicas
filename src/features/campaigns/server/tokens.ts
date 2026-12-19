@@ -10,6 +10,7 @@ import { publicProxyContentType } from "@/lib/storage/public-proxy"
 import { Scenes } from "../models/scenes"
 import { CampaignModel } from "../models"
 import { Tokens, TokenOps, type Change } from "../models/tokens"
+import { DrawingOps } from "../models/drawings"
 import { command, newToken, type Token, type Board } from "../tokens/schema"
 import { resolveTokenOrder } from "../tokens/geometry"
 import { visible } from "../tokens/permissions"
@@ -25,268 +26,291 @@ import { notifyScenes } from "./table-realtime"
 
 function route(draft: boolean) {
     return withRoute<{ id: string; sceneId?: string }>(async ({ req, params }) => {
-        const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
-        const path = (params as { path?: string[] }).path ?? [],
-            write = req.method === "POST",
-            gesture = !draft && path[0] === "gestures",
-            image = !write && path.length === 2 && path[1] === "image"
-        const delivery = !write && gesture && path.length === 2 && objectId.safeParse(path[1]).success
-        if (write ? path.length !== 1 || (!gesture && path[0] !== "commands") : path.length && !image && !delivery) throw missing()
-        const campaignId = String((await requireCampaignMember(params.id, actor)).campaign._id)
-        const body = write ? await req.json().catch(() => null) : null
-        const cmd = write ? command.safeParse(body).data : undefined
-        const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
-        if (write && (!cmd || (!gesture && !operation) || (gesture && cmd.action !== "move"))) throw invalid()
-        const signature = JSON.stringify([actor, realUserId, draft, params.sceneId, req.headers.get("If-Match"), cmd])
-        async function run(session: ClientSession) {
-            const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
-            requireActiveCampaign(campaign.status)
-            const owner = member.role === "owner" && actor === campaign.ownerId,
-                memberId = String(member._id)
-            if (draft && !owner) throw forbidden()
-            const active = campaign.table?.activeScene,
-                sceneId = draft ? params.sceneId : active?.sceneId
-            if (!sceneId || !objectId.safeParse(sceneId).success) throw missing()
-            const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session)
-            if (!scene) throw missing()
-            const grid = draft ? scene?.grid : active?.grid,
-                version = draft ? scene?.revision : campaign.table?.version
-            if (!grid || !version) throw missing()
-            const scope = { campaignId, sceneId },
-                filter = { ...scope, actor, draft },
-                revision = campaign.revision
-            if (cmd && !gesture) {
-                const old = await TokenOps.findOne({ campaignId, operation }).session(session)
-                if (old) {
-                    if (old.command !== signature || old.sceneId !== sceneId) throw conflict()
-                    return { type: "repeat" as const }
-                }
-            }
-            if (cmd && String(version) !== req.headers.get("If-Match")) throw conflict()
-            if (image && String(version) !== new URL(req.url).searchParams.get("v")) throw missing()
-            const frame = delivery ? pendingPreview(campaignId, version, path[1]) : undefined
-            if (
-                delivery &&
-                (!frame || frame.data.sceneId !== sceneId || frame.revision !== revision || frame.accessVersion !== campaign.accessVersion)
-            )
-                return { type: "delivery" as const, frame: undefined, items: [] }
-            const rows = await Tokens.find({
-                ...scope,
-                ...(!owner ? { "live.hidden": false, "live.layer": { $ne: "master" }, "live.kind": { $ne: "pseudo" } } : {}),
-                ...(frame
-                    ? { id: { $in: frame.data.items.map((t) => t.id) } }
-                    : image
-                      ? { id: path[0] }
-                      : gesture && cmd?.action === "move"
-                        ? { id: { $in: cmd.targets.map((t) => t.id) } }
-                        : {}),
-            })
-                .select(draft ? "id live base draft" : "id live")
-                .session(session)
-                .lean()
-            const conflicts: string[] = [],
-                items = new Map<string, Token>()
-            for (const row of rows) {
-                const current = draft ? prepared(row) : { value: row.live, conflict: false }
-                if (current.conflict) conflicts.push(row.id)
-                if (current.value) items.set(row.id, current.value)
-            }
-            const base = `/api/campaigns/${campaignId}/${draft ? "scenes/" + sceneId : "table"}/tokens`
-            const list = [...items.values()]
-            if (cmd?.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
-            const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version)
-            if (!owner) for (const t of list) if (!access(t).public) items.delete(t.id)
-            if (frame)
-                return { type: "delivery" as const, frame, items: frame.data.items.filter((t) => items.get(t.id)?.revision === t.revision) }
-            if (image) {
-                const item = items.get(path[0]),
-                    key = item && access(item).key
-                if (!key) throw missing()
-                return { type: "image" as const, key }
-            }
-            if (gesture && cmd?.action === "move") {
-                const changes = executeCommand(cmd, items, access, owner, grid, revision)
-                const sequence = Number(req.headers.get("X-Sequence")),
-                    cancel = req.headers.get("X-Cancel") === "1"
-                if (!Number.isSafeInteger(sequence) || sequence < 1) throw invalid()
-                const moved = changes.flatMap(({ after }) =>
-                    after ? [{ id: after.id, revision: after.revision, position: after.position }] : [],
-                )
-                return {
-                    type: "gesture" as const,
-                    accessVersion: campaign.accessVersion,
-                    revision,
-                    owner: campaign.ownerId,
-                    privateIds: new Set(moved.filter((t) => !access(items.get(t.id)!).public).map((t) => t.id)),
-                    data: { ...scope, version, memberId, sequence, kind: "move", at: Date.now(), items: cancel ? [] : moved },
-                }
-            }
-            const stack = await history(filter, session)
-            if (!cmd) {
-                const board: Board = {
-                    items: [...items.values()].sort(resolveTokenOrder).map((t) => access(t).view),
-                    version,
-                    revision: scene.tokenRevision ?? 0,
-                    conflicts,
-                    undo: stack.undo?.operation,
-                    redo: stack.redo?.operation,
-                }
-                return { type: "read" as const, board }
-            }
-            const sequence = revision + 1
-            let changes: Change[] = [],
-                state = "done"
-            if (cmd.action === "undo" || cmd.action === "redo") {
-                const entry = stack[cmd.action]
-                if (!entry || entry.operation !== cmd.operation) throw conflict()
-                changes = reverse(entry.changes, cmd.action === "undo", items)
-                entry.state = cmd.action === "undo" ? "redo" : "undo"
-                await entry.save({ session })
-            } else if (cmd.action === "discard") {
-                if (!draft) throw forbidden()
-                for (const t of cmd.targets) {
-                    const row = rows.find((r) => r.id === t.id)
-                    if (!row || row.draft === undefined || (row.draft?.revision ?? row.live?.revision) !== t.revision) throw conflict()
-                    await Tokens.updateOne({ _id: row._id }, { $unset: { base: 1, draft: 1 } }, { session })
-                }
-                await TokenOps.updateMany(filter, { $set: { state: "done", changes: [] } }, { session })
-            } else {
-                changes = executeCommand(cmd, items, access, owner, grid, sequence)
-                if (!changes.length) throw invalid()
-                state = "undo"
-                const stale = [...stack.stack.filter((o) => o.state === "redo"), ...stack.stack.filter((o) => o.state === "undo").slice(49)]
-                if (stale.length)
-                    await TokenOps.updateMany(
-                        { _id: { $in: stale.map((o) => o._id) } },
-                        { $set: { state: "done", changes: [] } },
-                        { session },
-                    )
-            }
-            authorizeChanges(changes, owner, access)
-            campaign.revision = sequence
-            await campaign.save({ session, timestamps: false })
-            scene.tokenRevision = sequence
-            if (draft) {
-                scene.revision++
-                scene.updatedBy = actor
-            }
-            await scene.save({ session, timestamps: draft })
-            for (const change of changes) {
-                const { id, after } = change,
-                    row = rows.find((r) => r.id === id)
-                if (after) after.revision = sequence
-                if (draft && conflicts.includes(id)) throw conflict()
-                const fields = draft ? { draft: after, base: row?.live ?? null } : { live: after }
-                await Tokens.updateOne(
-                    { ...scope, id },
-                    { $set: fields, ...(draft && !row ? { $setOnInsert: { live: null } } : {}) },
-                    { upsert: true, session },
-                )
-            }
-            await new TokenOps({
-                ...filter,
-                operation,
-                sequence,
-                state,
-                command: signature,
-                changes: state === "undo" ? changes : [],
-            }).save({ session })
-            return {
-                type: "write" as const,
-                sequence,
-                sceneId,
-                action: cmd.action,
-                ids: cmd.action === "discard" ? cmd.targets.map((t) => t.id) : changes.map((c) => c.id),
-                privateOnly: draft || changes.every((c) => [c.before, c.after].every((t) => !t || !visible(t))),
-                owner: campaign.ownerId,
-                sceneRevision: scene.revision,
-            }
-        }
-        const execute = () => mongoose.connection.transaction(run, { readConcern: { level: "snapshot" } })
-        const result = await execute().catch((e) => {
-            if (e instanceof z.ZodError) throw invalid()
-            throw e
-        })
-        if (result.type === "read") return ok(result.board, { headers: privateHeaders })
-        if (result.type === "image") {
-            const file = await getFileObject(result.key)
-            try {
-                if ((await requirePermissionActor("campaigns.play")).id !== actor) throw missing()
-                const check = await execute()
-                if (check.type !== "image" || check.key !== result.key) throw missing()
-                return new Response(file.body, {
-                    headers: { ...privateHeaders, "Content-Type": publicProxyContentType(file.contentType).contentType },
-                })
-            } catch (e) {
-                await file.body?.cancel().catch(() => undefined)
-                throw e
-            }
-        }
-        if (result.type === "delivery") {
-            const { frame, items } = result
-            if (!frame || !items.length) return ok(null, { headers: privateHeaders })
-            const { requireAccess, resolveAccess, requirePermissions } = await import("@/features/perfix/server/access")
-            const effective = await requireAccess("campaigns.play")
-            if (effective.userId !== actor || effective.realUserId !== realUserId) throw missing()
-            const publication = {
-                _id: campaignId,
-                status: "active" as const,
-                revision: frame.revision,
-                accessVersion: frame.accessVersion,
-                "table.version": frame.data.version,
-            }
-            const authorized = await mongoose.connection.transaction(
-                async (session) => {
-                    const access = await resolveAccess(effective.realUserId, effective.viewAsHeader, session)
-                    requirePermissions(access, "campaigns.play")
-                    if (access.userId !== actor || access.realUserId !== realUserId) throw missing()
-                    return CampaignModel.exists(publication).session(session)
-                },
-                { readConcern: { level: "snapshot" } },
-            )
-            // O snapshot do Perfix pode anteceder uma republicação já confirmada.
-            const current = authorized && (await CampaignModel.exists(publication).read("primary"))
-            return ok(
-                current && pendingPreview(campaignId, frame.data.version, path[1]) === frame
-                    ? { ...frame.data, items, deliveredAt: Date.now() }
-                    : null,
-                {
-                    headers: privateHeaders,
-                },
-            )
-        }
-        if (result.type === "gesture") {
-            const drag = req.headers.get("X-Gesture")
-            if (drag === "reserve" && result.data.items.length) return ok({ ticket: reserveDrag(result.data) }, { headers: privateHeaders })
-            if (drag === "start" && result.data.items.length) {
-                const session = startDrag(result.data, req.headers.get("X-Reservation") ?? "")
-                if (!session) return ok({ drag: null, accepted: false }, { headers: privateHeaders })
-                const first = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, session)
-                if (typeof first === "string") return ok({ drag: session, accepted: false }, { headers: privateHeaders })
-                // O registro já é consultável. O aviso não pode bloquear a posse da sessão nem seu cancelamento.
-                void first.delivery.catch(() => logger.warn({ campaignId }, "Falha ao avisar sobre a prévia inicial do arrasto"))
-                return ok({ drag: session, accepted: true }, { headers: privateHeaders })
-            }
-            if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
-            const frame = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
-            if (typeof frame === "string") return ok({ synced: false, rejected: frame }, { headers: privateHeaders })
-            await frame.delivery
-        }
-        if (result.type === "write") {
-            invalidatePreviews(campaignId, result.sequence)
-            await recordAudit({
-                userId: actor,
-                entidade: "TokenCena",
-                entidadeId: result.sceneId,
-                acao: "ATUALIZAR",
-                depois: { campaignId, realUserId, action: result.action, ids: result.ids, revision: result.sequence, draft },
-            })
-            if (draft) await notifyScenes(campaignId, actor)
-            const synced = await notifyTokens(campaignId, result.privateOnly ? result.owner : undefined)
-            return ok({ synced, ...(draft ? { sceneRevision: result.sceneRevision } : {}) }, { headers: privateHeaders })
-        }
-        return ok({ synced: true }, { headers: privateHeaders })
+        return tokenService(draft, params, req, await requirePermissionActor("campaigns.play"))
     })
 }
+export async function tokenService(
+    draft: boolean,
+    params: { id: string; sceneId?: string; path?: string[] },
+    req: Pick<Request, "headers" | "method" | "json" | "url">,
+    { id: actor, realUserId }: { id: string; realUserId?: string },
+    live = false,
+) {
+    const path = (params as { path?: string[] }).path ?? [],
+        write = req.method === "POST",
+        gesture = !draft && path[0] === "gestures",
+        image = !write && path.length === 2 && path[1] === "image"
+    const delivery = !write && gesture && path.length === 2 && objectId.safeParse(path[1]).success
+    if (write ? path.length !== 1 || (!gesture && path[0] !== "commands") : path.length && !image && !delivery) throw missing()
+    const campaignId = String((await requireCampaignMember(params.id, actor)).campaign._id)
+    const body = write ? await req.json().catch(() => null) : null
+    const cmd = write ? command.safeParse(body).data : undefined
+    const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
+    if (write && (!cmd || (!gesture && !operation) || (gesture && cmd.action !== "move"))) throw invalid()
+    const accessVersion = req.headers.get("X-Access-Version")
+    const signature = JSON.stringify([
+        actor,
+        realUserId,
+        draft,
+        params.sceneId,
+        req.headers.get("If-Match"),
+        cmd,
+        ...(accessVersion ? [accessVersion] : []),
+    ])
+    async function run(session: ClientSession) {
+        const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
+        requireActiveCampaign(campaign.status)
+        if (accessVersion && String(campaign.accessVersion) !== accessVersion) throw conflict()
+        const owner = member.role === "owner" && actor === campaign.ownerId,
+            memberId = String(member._id)
+        if (draft && !owner) throw forbidden()
+        const active = campaign.table?.activeScene,
+            sceneId = draft ? params.sceneId : active?.sceneId
+        if (!sceneId || !objectId.safeParse(sceneId).success) throw missing()
+        const scene = await Scenes.findOne({ campaignId, _id: sceneId }).session(session)
+        if (!scene) throw missing()
+        const grid = draft ? scene?.grid : active?.grid,
+            version = draft ? scene?.revision : campaign.table?.version
+        if (!grid || !version) throw missing()
+        const scope = { campaignId, sceneId },
+            filter = { ...scope, actor, draft },
+            revision = campaign.revision
+        if (cmd && !gesture) {
+            if (!draft && (await DrawingOps.exists({ campaignId, operation }).session(session))) throw conflict()
+            const old = await TokenOps.findOne({ campaignId, operation }).session(session)
+            if (old) {
+                if (old.command !== signature || old.sceneId !== sceneId) throw conflict()
+                return { type: "repeat" as const, sequence: old.sequence }
+            }
+        }
+        if (cmd && String(version) !== req.headers.get("If-Match")) throw conflict()
+        if (image && String(version) !== new URL(req.url).searchParams.get("v")) throw missing()
+        const frame = delivery ? pendingPreview(campaignId, version, path[1]) : undefined
+        if (
+            delivery &&
+            (!frame || frame.data.sceneId !== sceneId || frame.revision !== revision || frame.accessVersion !== campaign.accessVersion)
+        )
+            return { type: "delivery" as const, frame: undefined, items: [] }
+        const rows = await Tokens.find({
+            ...scope,
+            ...(!owner ? { "live.hidden": false, "live.layer": { $ne: "master" }, "live.kind": { $ne: "pseudo" } } : {}),
+            ...(frame
+                ? { id: { $in: frame.data.items.map((t) => t.id) } }
+                : image
+                  ? { id: path[0] }
+                  : gesture && cmd?.action === "move"
+                    ? { id: { $in: cmd.targets.map((t) => t.id) } }
+                    : {}),
+        })
+            .select(draft ? "id live base draft" : "id live")
+            .session(session)
+            .lean()
+        const conflicts: string[] = [],
+            items = new Map<string, Token>()
+        for (const row of rows) {
+            const current = draft ? prepared(row) : { value: row.live, conflict: false }
+            if (current.conflict) conflicts.push(row.id)
+            if (current.value) items.set(row.id, current.value)
+        }
+        const base = `/api/campaigns/${campaignId}/${draft ? "scenes/" + sceneId : "table"}/tokens`
+        const list = [...items.values()]
+        if (cmd?.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
+        const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version)
+        if (!owner) for (const t of list) if (!access(t).public) items.delete(t.id)
+        if (frame)
+            return { type: "delivery" as const, frame, items: frame.data.items.filter((t) => items.get(t.id)?.revision === t.revision) }
+        if (image) {
+            const item = items.get(path[0]),
+                key = item && access(item).key
+            if (!key) throw missing()
+            return { type: "image" as const, key }
+        }
+        if (gesture && cmd?.action === "move") {
+            const changes = executeCommand(cmd, items, access, owner, grid, revision)
+            const sequence = Number(req.headers.get("X-Sequence")),
+                cancel = req.headers.get("X-Cancel") === "1"
+            if (!Number.isSafeInteger(sequence) || sequence < 1) throw invalid()
+            const moved = changes.flatMap(({ after }) =>
+                after ? [{ id: after.id, revision: after.revision, position: after.position }] : [],
+            )
+            return {
+                type: "gesture" as const,
+                accessVersion: campaign.accessVersion,
+                revision,
+                owner: campaign.ownerId,
+                privateIds: new Set(moved.filter((t) => !access(items.get(t.id)!).public).map((t) => t.id)),
+                data: { ...scope, version, memberId, sequence, kind: "move", at: Date.now(), items: cancel ? [] : moved },
+            }
+        }
+        const stack = await history(filter, session)
+        if (!cmd) {
+            const board: Board = {
+                items: [...items.values()].sort(resolveTokenOrder).map((t) => access(t).view),
+                version,
+                revision: scene.tokenRevision ?? 0,
+                conflicts,
+                undo: stack.undo?.operation,
+                redo: stack.redo?.operation,
+            }
+            return { type: "read" as const, board }
+        }
+        const sequence = revision + 1
+        let changes: Change[] = [],
+            state = "done"
+        if (cmd.action === "undo" || cmd.action === "redo") {
+            const entry = stack[cmd.action]
+            if (!entry || entry.operation !== cmd.operation) throw conflict()
+            changes = reverse(entry.changes, cmd.action === "undo", items)
+            entry.state = cmd.action === "undo" ? "redo" : "undo"
+            await entry.save({ session })
+        } else if (cmd.action === "discard") {
+            if (!draft) throw forbidden()
+            for (const t of cmd.targets) {
+                const row = rows.find((r) => r.id === t.id)
+                if (!row || row.draft === undefined || (row.draft?.revision ?? row.live?.revision) !== t.revision) throw conflict()
+                await Tokens.updateOne({ _id: row._id }, { $unset: { base: 1, draft: 1 } }, { session })
+            }
+            await TokenOps.updateMany(filter, { $set: { state: "done", changes: [] } }, { session })
+        } else {
+            changes = executeCommand(cmd, items, access, owner, grid, sequence)
+            if (!changes.length) throw invalid()
+            state = "undo"
+            const stale = [...stack.stack.filter((o) => o.state === "redo"), ...stack.stack.filter((o) => o.state === "undo").slice(49)]
+            if (stale.length)
+                await TokenOps.updateMany({ _id: { $in: stale.map((o) => o._id) } }, { $set: { state: "done", changes: [] } }, { session })
+        }
+        authorizeChanges(changes, owner, access)
+        campaign.revision = sequence
+        await campaign.save({ session, timestamps: false })
+        scene.tokenRevision = sequence
+        if (draft) {
+            scene.revision++
+            scene.updatedBy = actor
+        }
+        await scene.save({ session, timestamps: draft })
+        for (const change of changes) {
+            const { id, after } = change,
+                row = rows.find((r) => r.id === id)
+            if (after) after.revision = sequence
+            if (draft && conflicts.includes(id)) throw conflict()
+            const fields = draft ? { draft: after, base: row?.live ?? null } : { live: after }
+            await Tokens.updateOne(
+                { ...scope, id },
+                { $set: fields, ...(draft && !row ? { $setOnInsert: { live: null } } : {}) },
+                { upsert: true, session },
+            )
+        }
+        await new TokenOps({
+            ...filter,
+            operation,
+            sequence,
+            state,
+            command: signature,
+            changes: state === "undo" ? changes : [],
+        }).save({ session })
+        return {
+            type: "write" as const,
+            sequence,
+            sceneId,
+            action: cmd.action,
+            ids: cmd.action === "discard" ? cmd.targets.map((t) => t.id) : changes.map((c) => c.id),
+            privateOnly: draft || changes.every((c) => [c.before, c.after].every((t) => !t || !visible(t))),
+            owner: campaign.ownerId,
+            sceneRevision: scene.revision,
+            moved:
+                cmd.action === "move"
+                    ? changes.flatMap(({ after }) => (after ? [{ id: after.id, position: after.position, revision: sequence }] : []))
+                    : undefined,
+        }
+    }
+    const execute = () => mongoose.connection.transaction(run, { readConcern: { level: "snapshot" } })
+    const result = await execute().catch((e) => {
+        if (e instanceof z.ZodError) throw invalid()
+        throw e
+    })
+    if (result.type === "read") return ok(result.board, { headers: privateHeaders })
+    if (result.type === "image") {
+        const file = await getFileObject(result.key)
+        try {
+            if ((await requirePermissionActor("campaigns.play")).id !== actor) throw missing()
+            const check = await execute()
+            if (check.type !== "image" || check.key !== result.key) throw missing()
+            return new Response(file.body, {
+                headers: { ...privateHeaders, "Content-Type": publicProxyContentType(file.contentType).contentType },
+            })
+        } catch (e) {
+            await file.body?.cancel().catch(() => undefined)
+            throw e
+        }
+    }
+    if (result.type === "delivery") {
+        const { frame, items } = result
+        if (!frame || !items.length) return ok(null, { headers: privateHeaders })
+        const { requireAccess, resolveAccess, requirePermissions } = await import("@/features/perfix/server/access")
+        const effective = await requireAccess("campaigns.play")
+        if (effective.userId !== actor || effective.realUserId !== realUserId) throw missing()
+        const publication = {
+            _id: campaignId,
+            status: "active" as const,
+            revision: frame.revision,
+            accessVersion: frame.accessVersion,
+            "table.version": frame.data.version,
+        }
+        const authorized = await mongoose.connection.transaction(
+            async (session) => {
+                const access = await resolveAccess(effective.realUserId, effective.viewAsHeader, session)
+                requirePermissions(access, "campaigns.play")
+                if (access.userId !== actor || access.realUserId !== realUserId) throw missing()
+                return CampaignModel.exists(publication).session(session)
+            },
+            { readConcern: { level: "snapshot" } },
+        )
+        // O snapshot do Perfix pode anteceder uma republicação já confirmada.
+        const current = authorized && (await CampaignModel.exists(publication).read("primary"))
+        return ok(
+            current && pendingPreview(campaignId, frame.data.version, path[1]) === frame
+                ? { ...frame.data, items, deliveredAt: Date.now() }
+                : null,
+            {
+                headers: privateHeaders,
+            },
+        )
+    }
+    if (result.type === "gesture") {
+        const drag = req.headers.get("X-Gesture")
+        if (drag === "reserve" && result.data.items.length) return ok({ ticket: reserveDrag(result.data) }, { headers: privateHeaders })
+        if (drag === "start" && result.data.items.length) {
+            const session = startDrag(result.data, req.headers.get("X-Reservation") ?? "")
+            if (!session) return ok({ drag: null, accepted: false }, { headers: privateHeaders })
+            const first = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, session)
+            if (typeof first === "string") return ok({ drag: session, accepted: false }, { headers: privateHeaders })
+            // O registro já é consultável. O aviso não pode bloquear a posse da sessão nem seu cancelamento.
+            void first.delivery.catch(() => logger.warn({ campaignId }, "Falha ao avisar sobre a prévia inicial do arrasto"))
+            return ok({ drag: session, accepted: true }, { headers: privateHeaders })
+        }
+        if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
+        const frame = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
+        if (typeof frame === "string") return ok({ synced: false, rejected: frame }, { headers: privateHeaders })
+        await frame.delivery
+    }
+    if (result.type === "write") {
+        if (!draft && (!live || !result.moved)) invalidateRooms(campaignId)
+        if (!draft) invalidatePreviews(campaignId, result.sequence)
+        await recordAudit({
+            userId: actor,
+            entidade: "TokenCena",
+            entidadeId: result.sceneId,
+            acao: "ATUALIZAR",
+            depois: { campaignId, realUserId, action: result.action, ids: result.ids, revision: result.sequence, draft },
+        })
+        if (draft) await notifyScenes(campaignId, actor)
+        if (live && result.moved) return ok({ synced: true, moved: result.moved, revision: result.sequence })
+        const synced = await notifyTokens(campaignId, result.privateOnly ? result.owner : undefined, draft)
+        return ok({ synced, ...(draft ? { sceneRevision: result.sceneRevision } : { revision: result.sequence }) }, { headers: privateHeaders })
+    }
+    if (result.type === "repeat" && !draft) return ok({ synced: true, revision: result.sequence, repeated: true }, { headers: privateHeaders })
+    return ok({ synced: true }, { headers: privateHeaders })
+}
+import { invalidateRooms } from "@/features/hocuspocus/server/lifecycle"
 export const tableTokens = route(false),
     draftTokens = route(true)

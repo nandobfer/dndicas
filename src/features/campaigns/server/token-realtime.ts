@@ -8,7 +8,9 @@ import { Tokens } from "../models/tokens"
 import { CampaignModel } from "../models"
 import type { Shape } from "../tokens/schema"
 const scopes = new Map<string, { scope: ReturnType<typeof gestureScope>; timer: ReturnType<typeof setTimeout> }>()
-export async function notifyTokens(campaignId: string, ownerOnly?: string) {
+import {invalidateRooms} from '@/features/hocuspocus/server/lifecycle'
+export async function notifyTokens(campaignId: string, ownerOnly?: string, draft = false) {
+    if (!draft) invalidateRooms(campaignId)
     try {
         const users = ownerOnly ? [ownerOnly] : await authorizedUsers(campaignId)
         await publishToChannels(users.map(campaignsUserChannel), events.tokens, { campaignId })

@@ -6,7 +6,10 @@ import { imagePool } from "../tokens/animation"
 import { drawSelection, drawToken, inView } from "../tokens/renderer"
 import { projected } from "../tokens/reconciliation"
 import type { Preview } from "../server/token-realtime"
+import { useRoom, interpolate } from "../table/realtime/session"
+import { visible } from "../tokens/permissions"
 export function useTokenInteraction(control: Control | null, actions: Actions, frames: Preview[]) {
+    const room = useRoom()
     const latest = useRef({ actions, frames }),
         active = useRef<ReturnType<typeof tokenTool> | null>(null)
     useLayoutEffect(() => {
@@ -26,20 +29,27 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         active.current = tool
         const { state } = tool
         const items = () => [
-            ...projected(latest.current.actions.items, latest.current.frames).map((t) => state.local.find((i) => i.id === t.id) ?? t),
+            ...projected(latest.current.actions.items, room?.frames() ?? latest.current.frames).map(
+                (t) => state.local.find((i) => i.id === t.id) ?? t,
+            ),
             ...state.local.filter((t) => t.id === "preview"),
         ]
         const remove = control.registerTool(tool.tool)
         const layers = (["objects", "tokens"] as const).map((slot) =>
             control.register(slot, (ctx, f) => {
                 const visible = items().filter((t) => inView(t, f))
-                if (slot === "objects") pool.retain(new Set(visible.flatMap((t) => (t.image ? [t.image] : []))))
+                if (slot === "objects") pool.retain(new Set(items().flatMap((t) => (t.image ? [t.image] : []))))
                 for (const t of visible)
                     if ((slot === "objects") === (t.layer === "decoration" || t.layer === "objects")) drawToken(ctx, t, f, pool)
             }),
         )
         const selection = control.register("selection", (ctx, f) => {
             const { selected, owner } = latest.current.actions
+            ctx.save()
+            ctx.globalAlpha = 0.7
+            ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
+            for (const t of state.destination) drawSelection(ctx, t, f, false)
+            ctx.restore()
             for (const t of items())
                 if (selected.some((s) => s.id === t.id)) drawSelection(ctx, t, f, owner && selected.length === 1 && !t.locked)
             if (state.box) {
@@ -50,12 +60,61 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
             }
         })
+        const pointer = (e: PointerEvent) => {
+            if (!room) return
+            const a = latest.current.actions
+            const privateAction = a.owner && (a.placing || a.selected.some((t) => !visible(t)) || state.local.some((t) => !visible(t)))
+            room.cursor(privateAction || e.type === "pointerleave" || a.blocked ? null : control.toWorldClient(e.clientX, e.clientY))
+        }
+        if (room) {
+            room.paint = control.invalidate
+            control.element().addEventListener("pointermove", pointer)
+            control.element().addEventListener("pointerleave", pointer)
+        }
+        const cursors = room
+            ? control.register("selection", (ctx, f) => {
+                  if (room.hidden) return
+                  const seen = new Set<string>()
+                  for (const [id, c] of [...room.cursors].sort((a, b) => b[1].at - a[1].at)) {
+                      const member = room.campaign.members.find((m) => m.id === room.members.get(id))
+                      if (!member || member.id === room.campaign.me.id || seen.has(member.id)) continue
+                      seen.add(member.id)
+                      const age = Date.now() - c.at,
+                          p = interpolate(c.from, c.point, age)
+                      if (age < 65) control.invalidate()
+                      ctx.save()
+                      ctx.translate(p.x, p.y)
+                      ctx.scale(1 / f.camera.zoom, 1 / f.camera.zoom)
+                      ctx.fillStyle = member.primaryColor
+                      ctx.beginPath()
+                      ctx.moveTo(0, 0)
+                      ctx.lineTo(5, 18)
+                      ctx.lineTo(15, 11)
+                      ctx.fill()
+                      ctx.font = "bold 13px sans-serif"
+                      ctx.textAlign = "left"
+                      ctx.textBaseline = "middle"
+                      ctx.fillStyle = "#121521"
+                      ctx.fillRect(12, 12, ctx.measureText(member.name).width + 12, 22)
+                      ctx.fillStyle = "white"
+                      ctx.fillText(member.name, 18, 23)
+                      ctx.restore()
+                  }
+              })
+            : undefined
         return () => {
+            if (room) {
+                room.paint = undefined
+                control.element().removeEventListener("pointermove", pointer)
+                control.element().removeEventListener("pointerleave", pointer)
+                room.cursor(null)
+                cursors?.()
+            }
             active.current = null
             remove()
             selection()
             layers.forEach((off) => off())
             pool.destroy()
         }
-    }, [control])
+    }, [control, room])
 }

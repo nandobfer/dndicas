@@ -38,6 +38,7 @@ export const userAccounts: PasswordResetAccounts & { findById(id: string): Promi
         if (!user) return null
         const passwordHash = await hash(password, BCRYPT_ROUNDS)
         const result = await User.updateOne({ _id: user._id, ...activeUser }, { $set: { passwordHash, passwordSetupRequired: false }, ...(endSessions ? { $inc: { sessionVersion: 1 } } : {}) })
+        if (endSessions && result.matchedCount) (await import('@/features/hocuspocus/server/lifecycle')).invalidateRooms()
         return result.matchedCount > 0 ? { hadPassword: Boolean(user.passwordHash) } : null
     },
 }

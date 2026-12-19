@@ -11,6 +11,7 @@ import type { CronJobConfig, IntegrationId } from "./catalog"
  */
 
 export type IntegrationConfigMap = {
+    hocuspocus: {internalUrl?:string;publicUrl?:string;namespace?:string;serverKey?:string}
     auth: {
         emailPasswordEnabled: boolean
         googleEnabled: boolean

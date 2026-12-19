@@ -7,6 +7,7 @@ import type { Campaign } from "../types"
 import type { Command } from "../tokens/schema"
 import { GESTURE_TTL } from "../table/gestures"
 import type { Preview } from "../server/token-realtime"
+import { useRoom } from "../table/realtime/session"
 type DragSession = { id: string; firstSequence: number }
 export function useTokenRealtime(c: Campaign, sceneId: string, version: number, draft: boolean, refresh: () => void) {
     const [frames, set] = useState<Preview[]>([]),
@@ -19,7 +20,8 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
     const user = c.me.userId,
         id = c.id,
         member = c.me.id
-    const available = isPusherClientAvailable()
+    const room = useRoom()
+    const available = !room && isPusherClientAvailable()
     useEffect(() => {
         if (!available) return
         const name = campaignsUserChannel(user),
@@ -114,6 +116,11 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         }
     }, [user, id, member, sceneId, version, draft, refresh, available])
     function send(cmd: Command, cancel = false, retry?: "limited" | "expired") {
+        if (room) {
+            if (cancel) room.end()
+            else if (cmd.action === "move") room.update(cmd)
+            return
+        }
         const now = performance.now()
         if (cancel) {
             clearTimeout(resend.current)
@@ -189,5 +196,5 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                 }
             })
     }
-    return { frames, offline: offline || !available, send }
+    return { frames, offline: room ? !room.ready : offline || !available, send }
 }

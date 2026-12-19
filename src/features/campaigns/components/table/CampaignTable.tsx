@@ -12,6 +12,7 @@ import { presenceLabel, type useCampaignPresence } from "../../hooks/useCampaign
 import { useCampaignResource } from "../../hooks/useCampaignTable"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
+import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
 
 export default function CampaignTable({
@@ -28,6 +29,7 @@ export default function CampaignTable({
         scene = table.data?.activeScene
     const [panel, open] = useState<"scenes" | "create">()
     const disconnected = paused || table.paused
+    const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
     useEffect(() => {
         if (navigator.serviceWorker) {
             void navigator.serviceWorker.register(withBasePath("/campanhas/mesa-offline.js")).catch(() => {
@@ -54,11 +56,30 @@ export default function CampaignTable({
                             <StaticMemberAvatar name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} className="size-8" />
                             <div>
                                 <p style={{ color: m.primaryColor }}>{m.name}</p>
-                                {presenceLabel(presence, m.userId)}
+                                {room?.ready && Array.from(room.members.values()).includes(m.id)
+                                    ? "Na mesa"
+                                    : presenceLabel(room?.ready && presence ? { ...presence, table: [] } : presence, m.userId)}
                             </div>
                         </div>
                     ))}
                 </div>
+                {room && (
+                    <>
+                        {!room.ready && (
+                            <span role="status" className="text-xs text-amber-400">
+                                Reconectando à mesa…
+                            </span>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => hide(!hidden)}>
+                            {hidden ? "Mostrar cursores" : "Ocultar cursores"}
+                        </Button>
+                        {owner && (
+                            <Button size="sm" variant="ghost" onClick={() => toggle(!publish)}>
+                                {publish ? "Ocultar meu cursor" : "Compartilhar meu cursor"}
+                            </Button>
+                        )}
+                    </>
+                )}
                 {owner && (
                     <Button size="sm" onClick={() => open("scenes")} disabled={!!panel || !table.data}>
                         <Layers />
@@ -75,13 +96,15 @@ export default function CampaignTable({
                 </p>
             )}
             {scene ? (
-                <TokenWorkspace
-                    key={`${scene.id}:${scene.imageRevision}`}
-                    map={scene}
-                    campaign={campaign}
-                    publication={table.data?.version}
-                    paused={disconnected}
-                />
+                <TableContext.Provider value={room}>
+                    <TokenWorkspace
+                        key={`${scene.id}:${scene.imageRevision}`}
+                        map={scene}
+                        campaign={campaign}
+                        publication={table.data?.version}
+                        paused={disconnected}
+                    />
+                </TableContext.Provider>
             ) : (
                 <div className="grid flex-1 place-content-center justify-items-center gap-3 rounded-2xl border border-dashed bg-black/15 p-4 text-center">
                     <MapIcon className="size-10 text-primary" />

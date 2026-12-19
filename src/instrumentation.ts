@@ -11,6 +11,8 @@
  */
 export async function register() {
     if (process.env.NEXT_RUNTIME !== "nodejs") return
+    const {invalidateRooms}=await import('@/features/hocuspocus/server/lifecycle')
+    process.once('exit',()=>invalidateRooms())
 
     const [{ dbConnect }, { logger }] = await Promise.all([import("@/lib/db"), import("@/lib/logger")])
     try {

@@ -126,6 +126,7 @@ export async function authorizeIntegrationRequest(request: Request, action: Inte
         def = keyRingOwner ?? owner
     }
     if (!def) return can(context.effective, CENTRAL_ACCESS_PERMISSION) ? { id: context.userId } : forbidden()
+    if (def.id === 'hocuspocus' && action === 'reveal') return notFound()
     if (canOnIntegration(context.effective, action, def)) return { id: context.userId }
     return canOnIntegration(context.effective, "view", def) ? forbidden() : notFound()
 }

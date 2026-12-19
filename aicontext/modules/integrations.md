@@ -1,5 +1,7 @@
 # Módulo: Integrações (`/integracoes`)
 
+O [Hocuspocus](hocuspocus.md) tem armazenamento por ambiente em `scopedPersistence`. O teste interno é agendável; o card adicional testa o navegador com ingresso descartável. A chave permite substituição e tem revelação desativada.
+
 Central administrativa das integrações do DnDicas. Desde a **DND-79**, ela é a biblioteca
 **`@nandobfer/integracoes` v0.24.0** (`github:nandobfer/integracoes#v0.24.0`), a mesma do Opex e do Zaturno CRM: o
 núcleo (catálogo, resolvedor, cofre, store, debug, logs, teste de conexão em NDJSON, explorador OpenAPI, agendador,

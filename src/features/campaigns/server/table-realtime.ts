@@ -6,9 +6,11 @@ import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { publishToChannels } from "@/lib/pusher/channels"
 import { logger } from "@/lib/logger"
 import { MemberModel } from "../models"
+import {invalidateRooms} from '@/features/hocuspocus/server/lifecycle'
 import { CAMPAIGN_EVENTS, CAMPAIGNS_PLAY_PERMISSION } from "../constants"
 
 export async function notifyScenes(campaignId: string, owner: string, version?: number) {
+    if(version!==undefined)invalidateRooms(campaignId)
     try {
         const events = [publishToChannels([campaignsUserChannel(owner)], CAMPAIGN_EVENTS.scenes, { campaignId })]
         if (version !== undefined) events.push(notifyTable(campaignId, version))

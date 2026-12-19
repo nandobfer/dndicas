@@ -1,0 +1,9 @@
+{
+  "origem": "loopback, sem vídeo, antes da instrumentação de FPS",
+  "stats": [
+    {"http":0,"background":2,"received":176,"sent":0,"bytes":39898,"frames":100,"first":67,"p95":54,"p50":50},
+    {"http":0,"background":2,"received":78,"sent":177,"bytes":56774,"frames":0,"ack":41},
+    {"http":0,"background":2,"received":176,"sent":0,"bytes":39898,"frames":100,"first":67,"p95":53,"p50":50}
+  ],
+  "before":{"x":385,"y":455},"after":{"x":805,"y":385}
+}

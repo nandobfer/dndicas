@@ -1,0 +1,43 @@
+{
+  "stats": [
+    {
+      "http": 75,
+      "background": 2,
+      "received": 0,
+      "sent": 0,
+      "bytes": 0,
+      "frames": 0,
+      "ack": 0,
+      "first": null
+    },
+    {
+      "http": 79,
+      "background": 2,
+      "received": 0,
+      "sent": 0,
+      "bytes": 0,
+      "frames": 0,
+      "ack": 0,
+      "first": null
+    },
+    {
+      "http": 75,
+      "background": 2,
+      "received": 0,
+      "sent": 0,
+      "bytes": 0,
+      "frames": 0,
+      "ack": 0,
+      "first": null
+    }
+  ],
+  "duration": 5943,
+  "before": {
+    "x": 385,
+    "y": 455
+  },
+  "after": {
+    "x": 805,
+    "y": 385
+  }
+}

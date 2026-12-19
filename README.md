@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Na mesa de campanhas humanas, arraste pelo ponto em que pegou o token. O contorno indica o destino; segure Shift para soltar sem encaixe. Use **Ocultar cursores** para limpar a visão local. O mestre começa com o próprio cursor oculto. A colaboração depende da [configuração do Hocuspocus compartilhado](docs/campaigns/hocuspocus.md).
+
 Na mesa publicada, clique no mapa para usar os atalhos. **P** marca um ponto (segure para apontar), **R** mede distâncias e áreas, **D** desenha, **T** insere texto e **N** posiciona uma anotação. Em trajetórias e polígonos, mantenha o botão pressionado e use **F** para adicionar vértices ou **Backspace** para corrigir. **E** abre a lista de desenhos compartilhados. O autor ou o mestre pode alterá-los. **V** volta aos tokens, **H** move a câmera e **C** permite ao mestre centralizar a visão do grupo uma vez, preservando o zoom de cada pessoa.
 
 Em uma campanha com mestre humano, use **Entrar na mesa** mesmo sem personagem ou sem o mestre conectado. O mestre pode calibrar um mapa em **Mapas**, criar uma cena em **Cenas** e escolher **Ativar cena**. Para mudar uma cena em jogo, salve a preparação e escolha **Publicar alterações** quando o grupo puder vê-la. **Voltar ao lobby** mantém seu vínculo com a campanha.

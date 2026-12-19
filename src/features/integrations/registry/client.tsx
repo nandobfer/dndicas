@@ -28,6 +28,7 @@ import { MaddoxTab } from "@/features/maddox/components/settings/MaddoxTab"
 import { EngramindEditorForm } from "@/features/engramind/components/integration/EngramindEditorForm"
 import { ExternalAppsEditor } from "@/features/external-apps/components/ExternalAppsEditor"
 import { McpServerCard } from "../components/internal-api/McpServerCard"
+import {HocuspocusCard} from '@/features/hocuspocus/Card'
 
 /**
  * Partes de cliente das integrações do DnDicas sobre a central `@nandobfer/integracoes` (DND-79): os módulos da
@@ -53,6 +54,7 @@ export function appClientAdapters(): readonly IntegrationClientAdapter[] {
             adapter.id === "ai_gemini" && adapter.editor ? extendIntegrationClient(adapter, { editor: withLegacyEnvKeyNotice("ai_gemini", adapter.editor) }) : adapter,
         ),
         authClient(),
+        defineIntegrationClient({id:'hocuspocus',cards:HocuspocusCard}),
         perfixClient({
             texts: {
                 globalRolesHref: `${INTEGRATIONS_BASE_PATH}/perfix/perfis`,

@@ -5,6 +5,7 @@ import { expandPermissions, readViewAs, resolveViewAs, VIEW_AS_COOKIE, VIEW_AS_T
 import { authOptions } from "@/features/auth/auth-options"
 import { User } from "@/features/users/models/user"
 import { dbConnect } from "@/lib/db"
+import { invalidateRooms } from '@/features/hocuspocus/server/lifecycle'
 import { DomainError } from "@/lib/api/route"
 import { AccessRole, RoleHierarchy, AccessAudit } from "./models"
 import { catalog, can, normalizeRolePermissions } from "../catalog"
@@ -89,13 +90,15 @@ export async function requireAccess(...keys: string[]) {
 export async function authorityTransaction<T>(initial: AccessContext, keys: string[], action: (context: AccessContext, session: ClientSession) => Promise<T>): Promise<T> {
     requirePermissions(initial, ...keys)
     await assertTransactionsSupported()
-    return mongoose.connection.transaction(async session => {
+    const result = await mongoose.connection.transaction(async session => {
         const fence = await RoleHierarchy.updateOne({ _id: "global" }, { $inc: { fence: 1 } }, { session })
         if (!fence.matchedCount) throw new DomainError(503, "Hierarquia de acesso indisponível. Execute a migração do Perfix.", "PERFIX_UNAVAILABLE")
         const current = await resolveAccess(initial.realUserId, initial.viewAsHeader, session)
         requirePermissions(current, ...keys)
         return action(current, session)
     })
+    if(keys.includes('roles.edit')||keys.includes('users.edit'))invalidateRooms()
+    return result
 }
 export const REPLICA_SET_REQUIRED_MESSAGE = "A administração de acessos exige MongoDB com replica set (transações). Inicie o mongod com --replSet e execute rs.initiate() antes de usar o Perfix."
 /** Mutações de autoridade usam transações, disponíveis só em replica set ou cluster shardeado. */

@@ -1,4 +1,6 @@
-import { useCallback } from "react"
+import { useCallback, useMemo, useReducer } from "react"
+import { useRoom } from "../table/realtime/session"
+import { PendingMoves } from "../table/realtime/pending"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, unwrapApi, apiErrorMessage } from "@/lib/api"
@@ -23,14 +25,30 @@ export function useCampaignTokens(
         user = c.me.userId,
         id = c.id
     const key = ["campaigns", user, id, "tokens", section, sceneId, publication]
+    const room = useRoom(),
+        [, changed] = useReducer((n) => n + 1, 0)
     const refresh = useCallback(() => {
         void client.invalidateQueries({ queryKey: ["campaigns", user, id, "tokens"] })
     }, [client, user, id])
+    const queue = useMemo(
+        () =>
+            room
+                ? new PendingMoves(
+                      (cmd, operation) => room.command("tokens", cmd, operation),
+                      changed,
+                      () => {
+                          toast.error("A posição mudou. Confira a mesa antes de mover novamente.")
+                          refresh()
+                      },
+                  )
+                : null,
+        [room, refresh],
+    )
     const query = useQuery({
         queryKey: key,
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Board>>(url, { signal })).data),
         gcTime: 0,
-        refetchInterval: 15000,
+        refetchInterval: room?.ready ? false : 15000,
         refetchOnReconnect: "always",
         refetchOnWindowFocus: "always",
         retry: false,
@@ -63,15 +81,17 @@ export function useCampaignTokens(
             if (draft) await client.invalidateQueries({ queryKey: ["campaigns", user, id, "scenes"] })
         },
     })
-    const blocked = paused || !data || query.isError || mutation.isPending
+    const blocked = paused || room?.ready === false || !data || query.isError || mutation.isPending
     return {
-        data: pendingBoard(data, mutation.isPending ? mutation.variables : undefined),
+        data: queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined),
         realtime,
         blocked,
         outdated,
         error: query.isError,
         commit: (cmd: Command) => {
-            if (!blocked) mutation.mutate(cmd)
+            if (blocked) return
+            if (queue && cmd.action === "move") queue.push(cmd)
+            else mutation.mutate(cmd)
         },
     }
 }

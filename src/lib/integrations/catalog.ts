@@ -46,6 +46,7 @@ export {
 export type { ExplorerAdapterDef, FieldCondition, FieldOption, PublicFieldDef, PublicFieldKind, PublicFieldValue, SecretFieldDef, CronJobKind, CronJobScope } from "@nandobfer/integracoes"
 
 export const INTEGRATION_IDS = [
+    "hocuspocus",
     "auth",
     "perfix",
     "opex",
@@ -244,6 +245,16 @@ const AI_DEFINITIONS: ReadonlyMap<string, IntegrationDefinition> = (() => {
 })()
 
 const APP_DEFINITIONS: readonly IntegrationDefinition[] = [
+    {
+        id: "hocuspocus", name: "Hocuspocus", description: "Presença, desenhos e movimentos na mesa de campanhas humanas",
+        streamsDebugOverPusher:false,
+        publicFields: [
+            {key:"internalUrl",label:"URL interna do serviço",kind:"url",required:true,description:"Ex.: http://hocuspocus:1234"},
+            {key:"publicUrl",label:"URL WebSocket pública",kind:"text",required:true,description:"Endereço WSS público terminado em /ws."},
+            {key:"namespace",label:"Namespace da aplicação",kind:"text",required:true,description:"dndicas em produção ou dndicaspreview nas prévias e no desenvolvimento."},
+        ],
+        secretFields:[{key:"serverKey",label:"Chave do servidor",required:true,description:"Chave privada deste ambiente. Substitua para rotacionar."}],
+    },
     authIntegration({
         // "Autenticação Google" (`google_auth`) até a DND-79: os links antigos levam à Autenticação.
         legacyPaths: ["google_auth"],

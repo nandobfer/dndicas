@@ -1,5 +1,7 @@
 # Módulo: Perfix
 
+DND-110: `integrations.hocuspocus.{view,edit,test,logs,explore}` protegem a integração. A mesa usa `campaigns.play` e vínculo ativo. Alterar atribuições ou perfis encerra as salas para forçar nova admissão. Veja [Hocuspocus](hocuspocus.md).
+
 ## Autoridade e referência
 
 Porte do módulo de acesso do Ciliar, com `@nandobfer/perfix` fixado no commit

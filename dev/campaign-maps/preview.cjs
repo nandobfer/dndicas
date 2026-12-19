@@ -39,6 +39,7 @@ exports.preview = async function (css, table) {
             "@/lib/integrations/config": `export const getIntegration=async()=>({version:'local',values:{endpoint:'http://127.0.0.1:${port}',bucket:'mapas',region:'us-east-1',accessKey:'S3RVER',secretKey:'S3RVER'}})`,
         }
         if(table)Object.assign(fixtures,table.fixtures)
+        if(table?.live)fixtures['@/lib/integrations/config']+=';export const getIntegrationConfig=()=>global.labHocusConfig()'
         const outfile = join(dir, "routes.cjs")
         await build({
             stdin: {

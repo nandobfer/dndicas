@@ -1,5 +1,11 @@
 # Ferramentas da mesa publicada · DND-89
 
+DND-110: na sala publicada, `useToolRealtime` usa mensagens dirigidas e `useCampaignDrawings` lê o mapa Yjs preenchido pelo controlador. O cliente mantém a prévia local. O caminho HTTP de gestos descrito abaixo é legado. A confirmação de desenho usa `drawingService` em ambos os transportes.
+
+“Fixar medição ao soltar” é opcional e começa desligado. A medida vira um desenho `measure` com pontos e opções validados, autoria, operação e revisão; o Canvas aplica a escala da grade ao renderizá-la. A finalização de um desenho ou medida leva a sessão e sequência no comando. `finishing` vincula o traço ao UUID até o render da revisão Yjs, `discard` retira o recusado, e o cancelamento comum continua efêmero.
+
+O controlador envia a geometria final validada antes da fila de gravações. A confirmação Yjs e a revisão exibida (inclusive por HTTP) acionam a conciliação em `TableSession` em qualquer ordem. A seleção usa `hitMeasurement` com a mesma grade, pontos transformados e `evaluateMeasurement` do Canvas. Nas medidas fixadas, `stroke` está em unidades do mundo e `opacity` modula o traço, os rótulos e o preenchimento.
+
 `TokenWorkspace` conserva a câmera e reinicia a sessão por versão da publicação. A preparação privada usa apenas a barra de tokens. `useTableToolCanvas` registra a interação depois dos tokens com `addTool`; `toolScope` encaminha movimento, fim e cancelamento ao responsável pela captura. A camada `tools` desenha vetores antes dos gestos e `selection` destaca a seleção. Preserve a sobreposição `dice` livre de eventos.
 
 Com o mapa em foco: V seleciona tokens, H move a câmera, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto e depois volta à seleção. Delete pede confirmação. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste.
