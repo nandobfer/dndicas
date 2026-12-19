@@ -1,5 +1,7 @@
 # Hocuspocus · DND-110
 
+[Dados da mesa](campaign-dice.md): `dice-roll` segue pela fila serial; `dice-result`, `dice-ack` e `dice-refused` são mensagens stateless dirigidas. A recuperação consulta o MongoDB por HTTP. Yjs e Awareness não contêm rolagens.
+
 O [editor da mesa](campaign-table-editor.md) envia comandos `tokens`, `drawings` e `group` pela fila da sala. A mensagem `history` é privada para o mesmo vínculo e identidade real. Aplique o lote confirmado de desenhos em uma transação Yjs. Recalcule os quadros privados ao mudar a composição dos tokens.
 
 `environment.ts` exige os dois marcadores da prévia e projeto separado. Sem os marcadores, uma imagem de produção só aceita o projeto Compose `dndicas` com origem `https://dndicas.com.br`. Qualquer outra identidade bloqueia a resolução do registro de produção.

@@ -6,6 +6,8 @@ import { admit } from "@/features/campaigns/server/realtime/room"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
+const commit = vi.hoisted(() => vi.fn())
+vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit }))
 
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: vi.fn(async () => 1) }))
@@ -35,10 +37,14 @@ vi.mock("@/features/campaigns/server/drawings", () => ({
 vi.mock("@/features/campaigns/server/table-commands", () => ({
     commitTable: async (_: string, headers: Headers, actor: { id: string }, { cmd }: { cmd: { shape: unknown } }) => {
         const item = { id: "d", author: actor.id, shape: cmd.shape }
-        return Response.json({ data: {
-            revision: 2, drawingRevision: 2, updates: [{ id: item.id, after: item }],
-            cursor: { sequence: 2, undo: headers.get("X-Operation") },
-        } })
+        return Response.json({
+            data: {
+                revision: 2,
+                drawingRevision: 2,
+                updates: [{ id: item.id, after: item }],
+                cursor: { sequence: 2, undo: headers.get("X-Operation") },
+            },
+        })
     },
 }))
 
@@ -68,6 +74,59 @@ async function joined() {
     for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster" })))
 }
+it("entrega cada lançamento aos dois, confirma repetição só ao autor e não escreve no Yjs", async () => {
+    await joined()
+    const before = encodeStateAsUpdate(doc)
+    const packet = {
+        type: "dice-roll",
+        operation: crypto.randomUUID(),
+        mode: "normal",
+        terms: [{ dice: "d20", quantity: 1 }],
+        modifierParts: [],
+    }
+    const entry = { result: { rollId: "a" } }
+    commit
+        .mockResolvedValueOnce({ entry })
+        .mockResolvedValueOnce({ entry: { result: { rollId: "b" } } })
+        .mockResolvedValueOnce({ entry, repeated: true })
+    message("1", packet)
+    message("2", { ...packet, operation: crypto.randomUUID() })
+    message("1", packet)
+    await vi.waitFor(() => expect(send.mock.calls.filter(([, m]) => m.type === "dice-ack")).toHaveLength(3))
+    for (const peer of ["1", "2"])
+        expect(send.mock.calls.filter(([id, m]) => id === peer && m.type === "dice-result").map(([, m]) => m.entry.result.rollId)).toEqual([
+            "a",
+            "b",
+        ])
+    expect(encodeStateAsUpdate(doc)).toEqual(before)
+})
+it("omite o resultado de quem perdeu o acesso durante o commit e rejeita pacotes adulterados", async () => {
+    await joined()
+    const packet = {
+        type: "dice-roll",
+        operation: crypto.randomUUID(),
+        mode: "normal",
+        terms: [{ dice: "d4", quantity: 1 }],
+        modifierParts: [],
+    }
+    commit.mockImplementationOnce(async () => {
+        vi.mocked(requirePermissions).mockImplementation((access) => {
+            if (access.userId === "p") throw Error("revogado")
+        })
+        return { entry: { result: { rollId: "x" } } }
+    })
+    try {
+        message("1", { ...packet, extra: "x".repeat(66000) })
+        message("1", packet)
+        await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("2"))
+        expect(send).not.toHaveBeenCalledWith("2", expect.objectContaining({ type: "dice-result" }))
+        message("1", { ...packet, total: 99 })
+        await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("1"))
+        expect(commit).toHaveBeenCalledOnce()
+    } finally {
+        vi.mocked(requirePermissions).mockReset()
+    }
+})
 it("abre uma vez, aguarda a confirmação da projeção e filtra movimento misto", async () => {
     await joined()
     expect(controller).toHaveBeenCalledOnce()
@@ -116,7 +175,9 @@ it("associa a medição à operação e projeta os pontos e opções no document
         session,
         sequence: 2,
         visual: {
-            kind: "measure", points, options: initialOptions,
+            kind: "measure",
+            points,
+            options: initialOptions,
             style: { color: shape!.color, stroke: shape!.stroke, opacity: shape!.opacity },
         },
     })

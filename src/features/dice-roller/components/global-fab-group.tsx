@@ -38,7 +38,7 @@ function SortableFab({ id, disabled, children, suppressClick }: { id: FabId; dis
             ref={setNodeRef}
             data-fab-id={id}
             style={{ transform: CSS.Translate.toString(transform), transition }}
-            className={cn("relative touch-manipulation", isDragging && "z-10 cursor-grabbing opacity-80")}
+            className={cn("relative touch-manipulation", id === "dice" && "[body:has([data-campaign-table])_&]:hidden", isDragging && "z-10 cursor-grabbing opacity-80")}
             // O clique que encerra um arraste não deve abrir o botão.
             onClickCapture={(event) => {
                 if (!suppressClick.current) return

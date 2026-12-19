@@ -11,6 +11,7 @@ import type { DrawingResult } from "../../hooks/useCampaignDrawings"
 import type { Point } from "../../maps/geometry"
 import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
+import type { DiceEvent } from "../../dice/schema"
 
 type Sample = Extract<Command, { action: "move" }> | Visual
 export class UnconfirmedOperation extends Error {}
@@ -63,6 +64,8 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
 }
 export class TableSession {
+    dice?: (event: DiceEvent) => void
+    admission = 0
     provider?: HocuspocusProvider
     ready = false
     hidden = false
@@ -171,7 +174,14 @@ export class TableSession {
         this.lastCursor = Date.now()
         this.provider?.awareness?.setLocalState({ cursor: point })
     }
-    receive(m: Message) {
+    receive(m: Message | DiceEvent) {
+        if (m.type === "dice-result" || m.type === "dice-ack" || m.type === "dice-refused") {
+            if (this.ready) this.dice?.(m as DiceEvent)
+            return
+        }
+        this.receiveTable(m as Message)
+    }
+    private receiveTable(m: Message) {
         if (m.type === "finishing") {
             const confirmed = this.confirmedDrawings.get(m.operation)
             this.finishVisual?.(m.operation, {
@@ -199,6 +209,7 @@ export class TableSession {
                 this.moves.delete(member)
                 this.visual?.(undefined, member)
             }
+            if (!this.ready) this.admission++
             this.ready = true
             this.changed()
             for (const id of this.cursors.keys()) if (!this.members.has(id)) this.cursors.delete(id)
@@ -346,6 +357,7 @@ export class TableSession {
                     // antes de conservar uma projeção durante a reconexão.
                     void this.client.invalidateQueries({ queryKey: this.key })
                     void this.client.invalidateQueries({ queryKey: this.drawingKey })
+                    void this.client.invalidateQueries({ queryKey: ["campaigns", this.campaign.me.userId, this.campaign.id, "rolls"] })
                 }
                 this.disconnect()
                 if (!stopped) {

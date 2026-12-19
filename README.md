@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Na mesa publicada, escolha dados na barra inferior, ajuste as parcelas em **± Mod.** e clique nos dados centrais ou em **Jogar**. Com um único d20, escolha vantagem ou desvantagem. O botão de relógio abre o [histórico compartilhado da campanha](aicontext/modules/campaign-dice.md).
+
 Na mesa publicada, use **V** para selecionar tokens e desenhos juntos. Clique com o botão direito para escolher entre objetos sobrepostos. Em **Medir (R)**, marque **Manter como desenho** para guardar a área. [Atalhos e histórico da mesa](aicontext/modules/campaign-table-editor.md).
 
 Na mesa de campanhas humanas, arraste pelo ponto em que pegou o token. O contorno indica o destino; segure Shift para soltar sem encaixe. Use **Ocultar cursores** para limpar a visão local. O mestre começa com o próprio cursor oculto. A colaboração depende da [configuração do Hocuspocus compartilhado](docs/campaigns/hocuspocus.md).

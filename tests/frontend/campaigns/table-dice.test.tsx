@@ -1,0 +1,150 @@
+/** @vitest-environment happy-dom */
+import { it, expect, vi, beforeEach, afterEach } from "vitest"
+import { act, render, fireEvent, screen, cleanup, waitFor } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { DiceContext, useCampaignDice } from "@/features/campaigns/hooks/useCampaignDice"
+import { TableSession } from "@/features/campaigns/table/realtime/session"
+import { TableDiceOverlay } from "@/features/campaigns/components/dice/TableDiceOverlay"
+import type { Campaign } from "@/features/campaigns/types"
+import type { SurfaceEvents } from "@/features/dice-roller/visual/dice-surface"
+import { rollDice } from "@/features/dice-roller/server/dice-engine"
+import { DICE_TYPES } from "@/features/dice-roller/types"
+import { api } from "@/lib/api"
+vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
+let events: SurfaceEvents
+const surface = vi.hoisted(() => ({ roll: vi.fn(), dispose: vi.fn() }))
+vi.mock("@/features/dice-roller/visual/shared-surface", () => ({
+    mountSharedSurface: (_: unknown, e: SurfaceEvents) => {
+        events = e
+        return surface
+    },
+}))
+const c = { id: "c", me: { id: "m", userId: "p", primaryColor: "#eeeeee" } } as Campaign
+const entry = (sequence: number) => ({
+    sequence,
+    author: { name: `Pessoa ${sequence}`, memberId: "m", primaryColor: "#fedcba" },
+    result: rollDice(
+        { terms: [{ dice: "d20", quantity: 1 }], mode: "advantage", modifier: 3, modifierParts: [{ label: "Força", value: 3 }] },
+        { randomInt: () => 7 },
+    ),
+})
+let room: TableSession
+const send = vi.fn()
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
+function Table() {
+    const dice = useCampaignDice(c, room)
+    return (
+        <DiceContext.Provider value={dice}>
+            <TableDiceOverlay />
+        </DiceContext.Provider>
+    )
+}
+function setup() {
+    const client = new QueryClient()
+    room = new TableSession(c, "s", 1, client, vi.fn())
+    room.send = send
+    room.ready = true
+    return render(
+        <QueryClientProvider client={client}>
+            <Table />
+        </QueryClientProvider>,
+    )
+}
+beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { items: [], more: false } } })
+})
+afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+})
+it("compõe, remove e limpa sem disparar; restringe o seletor e envia as parcelas", () => {
+    setup()
+    for (const die of DICE_TYPES) click("Adicionar " + die)
+    click("Remover d4")
+    click("Limpar")
+    expect(send).not.toHaveBeenCalled()
+    click("Adicionar d20")
+    click("Vantagem")
+    click("Adicionar d6")
+    expect(screen.queryByText("Vantagem")).toBeNull()
+    click("Remover d6")
+    fireEvent.click(screen.getByText(/± Mod/))
+    click("Adicionar modificador")
+    fireEvent.change(screen.getByLabelText("Valor 1"), { target: { value: "-2" } })
+    click("Jogar dados · d20")
+    click("Jogar")
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0][0]).toMatchObject({ mode: "normal", modifierParts: [{ label: "Modificador 1", value: -2 }] })
+    click("Limpar")
+    click("Adicionar d8")
+    act(() => room.receive({ type: "dice-ack", operation: send.mock.calls[0][0].operation, entry: entry(1) }))
+    expect(screen.getByLabelText("Remover d8")).toBeTruthy()
+})
+it("revela e retira separadamente, ignora eco e continua sem WebGL", () => {
+    vi.useFakeTimers()
+    const view = setup(),
+        a = entry(1),
+        b = entry(2)
+    act(() => {
+        for (const row of [a, b, a]) room.receive({ type: "dice-result", entry: row })
+    })
+    expect(surface.roll).toHaveBeenCalledTimes(2)
+    expect(surface.roll).toHaveBeenCalledWith(a.result, { color: a.author.primaryColor, dwellMs: 5000 })
+    act(() => events.settled(b.result, 1, [7, 7]))
+    act(() => vi.advanceTimersByTime(1000))
+    act(() => events.settled(a.result, 1))
+    expect(screen.getByText(/3D indisponível/)).toBeTruthy()
+    act(() => vi.advanceTimersByTime(4000))
+    expect(document.querySelectorAll("[data-launch]")).toHaveLength(1)
+    click("Adicionar d6")
+    click("Jogar")
+    expect(send).toHaveBeenCalledOnce()
+    expect(surface.dispose).not.toHaveBeenCalled()
+    view.unmount()
+    expect(surface.dispose).toHaveBeenCalledOnce()
+})
+it("mescla HTTP atrasado com a sala, abre a conta pelo teclado e não anima o histórico", async () => {
+    const old = entry(1),
+        live = entry(2)
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { items: [old, live], more: false } } })
+    setup()
+    act(() => room.receive({ type: "dice-result", entry: live }))
+    click("Histórico de dados")
+    await waitFor(() => expect(document.querySelectorAll("[data-roll]")).toHaveLength(2))
+    expect(surface.roll).toHaveBeenCalledOnce()
+    expect(screen.getByText("Força +3")).toBeTruthy()
+    fireEvent.focus(screen.getByLabelText(/Total 10/))
+    expect(await screen.findByTestId("dice-tooltip-d20-kept")).toBeTruthy()
+})
+it("recupera o UUID após perda do ack sem novo sorteio nem animação", async () => {
+    vi.useFakeTimers()
+    setup()
+    click("Adicionar d4")
+    click("Jogar")
+    const lookup = `/campaigns/c/table/rolls/${send.mock.calls[0][0].operation}`
+    vi.mocked(api.get).mockImplementation(async (url) => ({
+        data: { data: url === lookup ? { entry: entry(1) } : { items: [], more: false } },
+    }))
+    await act(() => vi.advanceTimersByTimeAsync(9001))
+    expect(screen.queryByText(/Aguardando confirmação/)).toBeNull()
+    expect(send).toHaveBeenCalledOnce()
+    expect(surface.roll).not.toHaveBeenCalled()
+})
+it("só reenvia a mesma composição quando a operação está comprovadamente ausente", async () => {
+    vi.useFakeTimers()
+    setup()
+    click("Adicionar d8")
+    click("Jogar")
+    let offline = true
+    vi.mocked(api.get).mockImplementation(async (url) => {
+        if (!url.endsWith("/rolls") && offline) throw Error("queda")
+        return { data: { data: { entry: null, items: [], more: false } } }
+    })
+    await act(() => vi.advanceTimersByTimeAsync(9001))
+    expect(send).toHaveBeenCalledOnce()
+    offline = false
+    click("Tentar novamente")
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
+})

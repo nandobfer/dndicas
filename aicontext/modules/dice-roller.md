@@ -1,5 +1,7 @@
 # Modulo: Dice Roller
 
+[Campanhas com mestre humano](campaign-dice.md) usam `rollDice` diretamente no servidor e uma `mountSharedSurface` por mapa publicado. A espera em SVG é independente: `standby()` limparia os grupos em andamento.
+
 ## Objetivo
 
 O dice roller fornece rolagens manuais e originadas de ficha/Owlbear com resultado autoritativo no backend e visualizacao 3D no frontend.

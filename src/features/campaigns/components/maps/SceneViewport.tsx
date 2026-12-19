@@ -10,10 +10,12 @@ export function SceneViewport({
     map,
     onControl,
     retained,
+    dice,
 }: {
     map: Preview
     onControl?: (control: Control | null) => void
     retained?: RefObject<Camera | null>
+    dice?: React.ReactNode
 }) {
     const camera = useRef<Camera | null>(null),
         control = useRef<Control | null>(null),
@@ -23,6 +25,7 @@ export function SceneViewport({
         <div className="relative flex h-full min-h-48 min-w-0 flex-1">
             <MapViewport
                 key={map.image}
+                dice={dice}
                 map={map}
                 grid={map.grid}
                 tool="move"

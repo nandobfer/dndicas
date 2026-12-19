@@ -1,0 +1,225 @@
+{
+  "browser": "161.0.8219.4",
+  "gpu": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "stats": [
+    {
+      "events": 7,
+      "assets": 184,
+      "faces": {
+        "1830f076-8c5e-477e-97b2-93d9b1275128": [
+          70,
+          3,
+          10
+        ],
+        "a2e1a199-cefa-47ba-931f-cfcb8251d753": [
+          7,
+          6
+        ]
+      }
+    },
+    {
+      "events": 7,
+      "assets": 116,
+      "faces": {
+        "1830f076-8c5e-477e-97b2-93d9b1275128": [
+          70,
+          3,
+          10
+        ],
+        "a2e1a199-cefa-47ba-931f-cfcb8251d753": [
+          7,
+          6
+        ]
+      },
+      "batch": [
+        3,
+        5,
+        5,
+        6,
+        2,
+        6,
+        6,
+        4,
+        3,
+        1,
+        6,
+        2,
+        3,
+        2,
+        6,
+        4,
+        1,
+        1,
+        3,
+        5
+      ]
+    },
+    {
+      "events": 1,
+      "assets": 0
+    }
+  ],
+  "recovered": "88f8d575-a7b0-4869-b7db-cab8147cc2e3",
+  "results": [
+    {
+      "rollId": "60ae2d05-fc61-4566-a2e0-fed2e00d87b9",
+      "terms": [
+        {
+          "dice": "d4",
+          "quantity": 1,
+          "results": [
+            2
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 2,
+      "modifier": 0,
+      "total": 2,
+      "createdAt": "2026-12-19T22:16:52.027Z"
+    },
+    {
+      "rollId": "88f8d575-a7b0-4869-b7db-cab8147cc2e3",
+      "terms": [
+        {
+          "dice": "d12",
+          "quantity": 1,
+          "results": [
+            4
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 4,
+      "modifier": 0,
+      "total": 4,
+      "createdAt": "2026-12-19T22:16:47.229Z"
+    },
+    {
+      "rollId": "3c9afe78-35cd-47fe-b7d8-e1d01d7b4a7b",
+      "terms": [
+        {
+          "dice": "d6",
+          "quantity": 20,
+          "results": [
+            3,
+            5,
+            5,
+            6,
+            2,
+            6,
+            6,
+            4,
+            3,
+            1,
+            6,
+            2,
+            3,
+            2,
+            6,
+            4,
+            1,
+            1,
+            3,
+            5
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 74,
+      "modifier": 0,
+      "total": 74,
+      "createdAt": "2026-12-19T22:16:39.773Z"
+    },
+    {
+      "rollId": "6ae8d790-5514-41ef-b280-01d2374adf2e",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            2
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 2,
+      "modifier": 0,
+      "total": 2,
+      "createdAt": "2026-12-19T22:16:34.765Z"
+    },
+    {
+      "rollId": "cdf080cb-c669-44fe-95f0-4ded7970db06",
+      "terms": [
+        {
+          "dice": "d8",
+          "quantity": 1,
+          "results": [
+            4
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 4,
+      "modifier": 0,
+      "total": 4,
+      "createdAt": "2026-12-19T22:16:32.470Z"
+    },
+    {
+      "rollId": "a2e1a199-cefa-47ba-931f-cfcb8251d753",
+      "terms": [
+        {
+          "dice": "d20",
+          "quantity": 1,
+          "results": [
+            7
+          ]
+        }
+      ],
+      "mode": "advantage",
+      "selectedD20": {
+        "kept": 7,
+        "discarded": 6,
+        "reason": "advantage"
+      },
+      "modifierParts": [
+        {
+          "label": "Força",
+          "value": 2
+        },
+        {
+          "label": "Proficiência",
+          "value": 3
+        }
+      ],
+      "diceTotal": 7,
+      "modifier": 5,
+      "total": 12,
+      "createdAt": "2026-12-19T22:16:20.073Z"
+    },
+    {
+      "rollId": "1830f076-8c5e-477e-97b2-93d9b1275128",
+      "terms": [
+        {
+          "dice": "d100",
+          "quantity": 1,
+          "results": [
+            73
+          ]
+        },
+        {
+          "dice": "d10",
+          "quantity": 1,
+          "results": [
+            10
+          ]
+        }
+      ],
+      "mode": "normal",
+      "diceTotal": 83,
+      "modifier": 0,
+      "total": 83,
+      "createdAt": "2026-12-19T22:16:20.030Z"
+    }
+  ]
+}

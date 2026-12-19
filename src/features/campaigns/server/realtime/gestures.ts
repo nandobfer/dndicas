@@ -1,9 +1,11 @@
 import { z } from "zod"
 import { move } from "../../tokens/schema"
 import { frame } from "../../tools/schema"
+import { intent } from "../../dice/schema"
 
 const common = { session: z.uuid(), sequence: z.int().positive() }
 export const packet = z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("dice-roll"), ...intent.shape }),
     z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive() }),
     z.strictObject({ type: z.literal("frame"), ...common, value: z.union([move, frame]) }),
     z.strictObject({ type: z.literal("cancel"), ...common }),

@@ -13,6 +13,7 @@ import { command } from "../../drawings/schema"
 import { add } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
+import { commitRoll } from "../dice-rolls"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
@@ -192,6 +193,34 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             return
         }
         if (!m || !valid(p)) return discard?.()
+        if (m.type === "dice-roll") {
+            const { operation, terms, modifierParts, mode } = m
+            let saved
+            try {
+                await verify(p)
+                if (closed || !valid(p) || peers.get(id) !== p) return
+                saved = await commitRoll(s, p.actor, { terms, modifierParts, mode, operation })
+            } catch (error) {
+                if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "dice-refused", operation })
+                else link.close()
+                return
+            }
+            const { entry, repeated } = saved
+            await Promise.all(
+                [...peers].map(async ([peer, q]) => {
+                    if (!valid(q) || (repeated && peer !== id)) return
+                    try {
+                        await verify(q)
+                    } catch {
+                        return drop(peer)
+                    }
+                    if (closed || peers.get(peer) !== q || !valid(q)) return
+                    if (!repeated) link.send(peer, { type: "dice-result", entry })
+                    if (peer === id) link.send(peer, { type: "dice-ack", operation, entry })
+                }),
+            )
+            return
+        }
         if (m.type === "command") {
             const { operation, kind } = m
             let committed = false

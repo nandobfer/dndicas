@@ -38,7 +38,7 @@ export default function CampaignTable({
         }
     }, [])
     return (
-        <section className={`flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
+        <section data-campaign-table className={`flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
             <header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">
                 <Button asChild variant="ghost" size="sm">
                     <Link href={campaignRoutes.detail(campaign.id)}>

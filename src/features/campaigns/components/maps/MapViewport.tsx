@@ -18,6 +18,7 @@ export function MapViewport({
     onControl,
     ready,
     autoFocus = false,
+    dice,
 }: {
     map: Preview
     tool: Tool
@@ -29,6 +30,7 @@ export function MapViewport({
     coords: RefObject<HTMLSpanElement | null>
     onControl?: (control: Control | null) => void
     autoFocus?: boolean
+    dice?: React.ReactNode
     ready: (loaded: boolean) => void
 }) {
     const canvas = useRef<HTMLCanvasElement>(null),
@@ -104,7 +106,7 @@ export function MapViewport({
                 tabIndex={0}
                 className={`absolute inset-0 size-full touch-none outline-none ${tool === "move" ? "cursor-grab active:cursor-grabbing" : tool === "select" ? "cursor-default" : "cursor-crosshair"}`}
             />
-            <div data-map-overlay="dice" className="pointer-events-none absolute inset-0" />
+            <div data-map-overlay="dice" className="pointer-events-none absolute inset-0">{dice}</div>
             {state !== "ready" ? (
                 <div className="absolute inset-0 grid place-items-center">
                     {state === "failed" ? (

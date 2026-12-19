@@ -1,5 +1,7 @@
 # Mesa de Campanhas
 
+O `DiceProvider` da publicação alimenta o [rolador compartilhado](campaign-dice.md) no overlay de `MapViewport`. A preparação privada usa o mesmo viewport sem esse conteúdo. As rolagens ficam fora da pilha de edição.
+
 O [editor da publicação](campaign-table-editor.md) reúne a seleção e o histórico de tokens e desenhos. A preparação mantém controles e histórico de rascunho próprios.
 
 DND-110: `CampaignTable` fornece `TableContext` exclusivamente ao `TokenWorkspace` da publicação. `useTableSession` vincula a sessão à campanha, membro, versão de acesso e publicação. Mantenha a câmera fora do ciclo de reconexão. Veja [Hocuspocus](hocuspocus.md).

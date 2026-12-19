@@ -59,7 +59,7 @@ exports.access = async (req, res, app, id, user) => {
     res.end(JSON.stringify({ success: true, data: grant }))
     return true
 }
-exports.run = async ({ pages, route, base, out, command, scene }) => {
+exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionId }) => {
     origin = new URL(route).origin
     process.env.NEXT_PUBLIC_APP_URL = origin
     if (baseline) out += "/base"
@@ -82,6 +82,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         free: false,
     })
     await command(`/scenes/${scene}/activate`, {}, 2, 1)
+    if(process.argv.includes('--dice')) return require('./table-dice.cjs').run({pages,route,base,out,command,mapId,mapVersionId})
     const [m, p, q] = pages,
         stats = pages.map(() => ({ http: 0, background: 0, received: 0, sent: 0, bytes: 0, frames: [], ack: 0 }))
     let recording = false,

@@ -1,0 +1,40 @@
+import { Button } from "@/components/ui/opex/button"
+import type { TableDice } from "../../hooks/useCampaignDice"
+import { TableDiceHistoryCard } from "./TableDiceHistoryCard"
+
+export function TableDiceHistory({ d, close }: { d: TableDice; close: () => void }) {
+    const { query, items } = d.history
+    return (
+        <aside
+            aria-label="Histórico de dados"
+            className="pointer-events-auto absolute right-3 top-2 z-30 flex max-h-[min(80dvh,95%)] w-80 max-w-[calc(100%-5rem)] flex-col rounded-2xl border border-white/20 bg-slate-950/90 p-3 text-white shadow-xl backdrop-blur-xl"
+            onKeyDown={(e) => {
+                if (e.key === "Escape") close()
+            }}
+        >
+            <div className="mb-2 flex items-center justify-between">
+                <strong>Histórico de dados</strong>
+                <Button size="sm" variant="ghost" onClick={close}>
+                    Fechar
+                </Button>
+            </div>
+            <div className="space-y-2 overflow-y-auto overscroll-contain touch-pan-y">
+                {query.isLoading ? (
+                    "Carregando histórico…"
+                ) : query.isError || d.history.failure ? (
+                    <Button onClick={d.history.refresh}>Falha ao carregar. Tentar novamente</Button>
+                ) : !items.length ? (
+                    "Nenhuma rolagem nesta campanha."
+                ) : null}
+                {items.map((entry) => (
+                    <TableDiceHistoryCard key={entry.result.rollId} entry={entry} rolling={d.rolling.includes(entry.result.rollId)} />
+                ))}
+                {query.hasNextPage && (
+                    <Button disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>
+                        Carregar anteriores
+                    </Button>
+                )}
+            </div>
+        </aside>
+    )
+}
