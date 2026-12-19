@@ -1,5 +1,4 @@
 import { z } from "zod"
-import { requirePermissionActor } from "@/features/auth/server/actor"
 import { withRoute, DomainError } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import mongoose from "mongoose"
@@ -7,12 +6,14 @@ import { CampaignModel, MemberModel } from "../models"
 import { focusBody, gestureBody } from "../tools/schema"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { privateHeaders } from "./table"
-import { current, focusCommand, notify, publishFocus, reserve, update } from "./tool-realtime"
+import { current, focusCommand, frameSender, notify, publishFocus, reserve, update } from "./tool-realtime"
 
 const reject = () => new DomainError(409, "Atualize a mesa antes de usar as ferramentas.")
 const bad = () => new DomainError(400, "Confira o gesto da ferramenta.")
 export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
-    const actor = await requirePermissionActor("campaigns.play"),
+    const { requireAccess, resolveAccess, requirePermissions } = await import("@/features/perfix/server/access")
+    const initial = await requireAccess("campaigns.play"),
+        actor = { id: initial.userId, realUserId: initial.realUserId },
         write = req.method === "POST",
         path = (params as { path?: string[] }).path ?? [],
         [kind, target] = path,
@@ -45,7 +46,8 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
         const read = () => (focus ? focusCommand(target!, ctx) : current({ ...ctx, memberId: target! }))
         const frame = read()
         if (!frame) return reply(null)
-        const { requireAccess, resolveAccess, requirePermissions } = await import("@/features/perfix/server/access")
+        const origin = frameSender(frame)
+        if (!origin) return reply(null)
         const effective = await requireAccess("campaigns.play")
         if (effective.userId !== actor.id || effective.realUserId !== actor.realUserId) throw missing()
         const publication = {
@@ -68,6 +70,14 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
                     .session(session)
                     .lean()
                 if (!sender || (focus && (sender.userId !== campaign.ownerId || sender.role !== "owner"))) return false
+                try {
+                    const source = await resolveAccess(origin.realUserId, origin.viewAsHeader, session)
+                    if (source.userId !== sender.userId || source.realUserId !== origin.realUserId) return false
+                    requirePermissions(source, "campaigns.play")
+                } catch (error) {
+                    if (error instanceof DomainError && [401, 403].includes(error.status)) return false
+                    throw error
+                }
                 return MemberModel.exists({
                     _id: member._id,
                     campaignId,
@@ -78,15 +88,19 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
             { readConcern: { level: "snapshot" } },
         )
         if (!authorized || !(await CampaignModel.exists(publication).read("primary"))) return reply(null)
-        return reply(read() ?? null)
+        // Um movimento mais recente pode chegar durante a consulta de permissões.
+        const latest = read(), source = latest && frameSender(latest)
+        if (!source || source.realUserId !== origin.realUserId || source.viewAsHeader !== origin.viewAsHeader) return reply(null)
+        return reply(latest)
     }
     if (String(version) !== req.headers.get("If-Match") || String(accessVersion) !== req.headers.get("X-Access-Version")) throw reject()
+    const origin = { realUserId: initial.realUserId, viewAsHeader: initial.viewAsHeader }
     if (focus) {
         const owner = campaign.ownerId === actor.id && member.role === "owner"
         if (!owner) throw new DomainError(403, "Somente o mestre pode chamar a atenção da mesa.")
         const { at } = body as z.infer<typeof focusBody>
         if (at.x < 0 || at.y < 0 || at.x > 1e8 || at.y > 1e8) throw bad()
-        const result = publishFocus(ctx, at),
+        const result = publishFocus(ctx, at, Date.now(), origin),
             synced = await notify(campaignId, result.signal)
         return reply({ commandId: result.commandId, synced })
     }
@@ -96,7 +110,7 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
         if ("rejected" in result) throw new DomainError(429, "Muitos gestos simultâneos. Tente novamente.")
         return reply(result)
     }
-    const result = update(ctx, input.session, input.sequence, input.visual)
+    const result = update(ctx, input.session, input.sequence, input.visual, Date.now(), origin)
     if ("rejected" in result) return reply({ synced: false, rejected: result.rejected })
     return reply({ synced: await notify(campaignId, result.signal) })
 })

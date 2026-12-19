@@ -36,6 +36,8 @@ export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
             if (!cmd || !operation) {
                 const rows = await Drawings.find(scope).sort({ _id: 1 }).session(session).lean()
                 return {
+                    sceneId,
+                    accessVersion: campaign.accessVersion,
                     board: {
                         version,
                         revision,
@@ -121,7 +123,15 @@ export const drawings = withRoute<{ id: string }>(async ({ req, params }) => {
         },
         { readConcern: { level: "snapshot" } },
     )
-    if (result.board) return ok(result.board, { headers: privateHeaders })
+    if (result.board) {
+        const latest = await requirePermissionActor("campaigns.play")
+        if (latest.id !== actor || latest.realUserId !== realUserId) throw missing()
+        const { campaign } = await requireCampaignMember(campaignId, actor)
+        requireActiveCampaign(campaign.status)
+        if (campaign.accessVersion !== result.accessVersion || campaign.table?.version !== result.board.version ||
+            campaign.table.activeScene?.sceneId !== result.sceneId) throw conflict()
+        return ok(result.board, { headers: privateHeaders })
+    }
     let synced = true
     if (result.change) {
         await recordAudit({

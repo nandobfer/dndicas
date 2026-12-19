@@ -15,7 +15,9 @@ type Context = {
     accessVersion: number
     memberId: string
 }
-type Entry = { signal: Signal; visual: Visual; at: number; expires: number }
+// Apenas para revalidação no servidor. Nunca integrar ao Signal ou ao DTO.
+type Sender = { realUserId: string; viewAsHeader: string }
+type Entry = { signal: Signal; visual: Visual; at: number; expires: number; sender?: Sender }
 type Session = {
     id: string
     ctx: Context
@@ -26,6 +28,7 @@ type Session = {
     timer?: ReturnType<typeof setTimeout>
 }
 type Focus = {
+    sender?: Sender
     commandId: string
     ctx: Context
     signal: Signal
@@ -117,7 +120,7 @@ export function reserve(c: Context) {
     return { session: id }
 }
 
-export function update(c: Context, session: string, seq: number, visual: GestureVisual | undefined, now = Date.now()) {
+export function update(c: Context, session: string, seq: number, visual: GestureVisual | undefined, now = Date.now(), sender?: Sender) {
     const key = slot(c),
         s = sessions.get(key)
     if (s && (s.id !== session || !Number.isSafeInteger(seq) || seq <= s.sequence)) return { rejected: "superseded" as const }
@@ -145,7 +148,7 @@ export function update(c: Context, session: string, seq: number, visual: Gesture
     clearTimeout(s.timer)
     s.timer = setTimeout(() => expireSession(key, s), GESTURE_TTL).unref()
     const signal: Signal = { ...c, sequence: order, cancel: false }
-    s.entry = { signal, visual, at: now, expires: s.expires }
+    s.entry = { signal, visual, at: now, expires: s.expires, sender }
     return { signal }
 }
 
@@ -162,7 +165,12 @@ export function current(c: Context, now = Date.now()) {
     return e && { ...e.signal, visual: e.visual, at: e.at, deliveredAt: Date.now() }
 }
 
-export function publishFocus(c: Context, point: Point, now = Date.now()) {
+export function frameSender(frame: Signal) {
+    const entry = frame.focus ? focuses.get(frame.focus) : sessions.get(slot(frame))?.entry
+    return entry?.signal.sequence === frame.sequence ? entry.sender : undefined
+}
+
+export function publishFocus(c: Context, point: Point, now = Date.now(), sender?: Sender) {
     // Só existe uma chamada de atenção vigente por campanha: a mais recente substitui a anterior.
     for (const f of focuses.values()) if (f.ctx.campaignId === c.campaignId) removeFocus(f)
     const commandId = crypto.randomUUID()
@@ -174,6 +182,7 @@ export function publishFocus(c: Context, point: Point, now = Date.now()) {
         focus: commandId,
     }
     const f: Focus = {
+        sender,
         commandId,
         ctx: c,
         signal,

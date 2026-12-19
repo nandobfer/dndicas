@@ -48,6 +48,35 @@ afterEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
 })
+it.each(["expired", "rede", "cancelado", "substituído", "pausado"])("recuperação do gesto: %s", async (reason) => {
+    vi.useFakeTimers()
+    let reservations = 0
+    m.post.mockImplementation(async (_, body) => {
+        if (body.session === "reserve") return { data: { data: { session: `s${++reservations}` } } }
+        if (body.session === "s1" && body.visual) {
+            await new Promise(resolve => setTimeout(resolve, 1700))
+            if (reason === "rede") throw Error("rede")
+            return { data: { data: { rejected: reason === "substituído" ? "superseded" : "expired" } } }
+        }
+        return { data: { data: { synced: true } } }
+    })
+    const h = setup(), latest = { ...visual, at: { x: 123, y: 456 } }
+    await act(async () => h.result.current.begin(visual))
+    act(() => h.result.current.update(latest))
+    if (reason === "cancelado") act(() => h.result.current.end())
+    if (reason === "pausado") {
+        h.rerender(true)
+        h.rerender(false)
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(2600) })
+    if (reason === "cancelado" || reason === "substituído" || reason === "pausado") expect(reservations).toBe(1)
+    else {
+        expect(reservations).toBe(2)
+        expect(m.post.mock.calls.find(([, body]) => body.session === "s2")?.[1]).toEqual({ session: "s2", sequence: 1, visual: latest })
+        expect(h.result.current.offline).toBe(false)
+    }
+    h.unmount()
+})
 it("renova o apontador parado e encerra ao desconectar", async () => {
     vi.useFakeTimers()
     m.post.mockResolvedValue({

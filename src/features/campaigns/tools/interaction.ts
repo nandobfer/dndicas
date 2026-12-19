@@ -12,7 +12,7 @@ import {
     hitTestDrawing,
     type DrawKind,
 } from "../drawings/geometry"
-import { measureToWorld, snapMeasurePoint } from "./measurements"
+import { snapMeasurePoint } from "./measurements"
 import type { Options, Visual } from "./schema"
 import type { ToolMode } from "./shortcuts"
 
@@ -81,20 +81,6 @@ export function createToolInteraction(read: () => ToolActions) {
         state = undefined
     }
     const snap = (a: ToolActions, p: Point, free: boolean) => snapToGrid(a.grid, p, free)
-    const measurePoint = (a: ToolActions, p: Point, origin: Point) => {
-        if ((a.options.mode === "cone" || a.options.mode === "radius") && a.options.range > 0) {
-            const dx = p.x - origin.x,
-                dy = p.y - origin.y,
-                len = Math.hypot(dx, dy),
-                fixed = measureToWorld(a.grid, a.options.range)
-            if (len > 1e-9)
-                return {
-                    x: origin.x + (dx / len) * fixed,
-                    y: origin.y + (dy / len) * fixed,
-                }
-        }
-        return p
-    }
     const currentShape = (a: ToolActions): Shape | null => {
         if (!state || state.kind !== "draw" || !state.drawKind) return null
         const style = { ...a.style }
@@ -133,15 +119,14 @@ export function createToolInteraction(read: () => ToolActions) {
                 return true
             }
             if (a.mode === "measure") {
-                const q = snapMeasurePoint(a.grid, p, free, a.options.snap),
-                    target = measurePoint(a, q, q)
+                const q = snapMeasurePoint(a.grid, p, free, a.options.snap)
                 state = {
                     kind: "measure",
                     start: q,
-                    last: target,
+                    last: q,
                     downAt: now,
                     moved: false,
-                    points: [q, target],
+                    points: [q, q],
                 }
                 a.begin(measureVisual(state.points, a.options))
                 return true
@@ -215,14 +200,9 @@ export function createToolInteraction(read: () => ToolActions) {
             if (state.kind === "pointer") {
                 a.update({ kind: "pointer", at: p })
             } else if (state.kind === "measure") {
-                const q = snapMeasurePoint(a.grid, p, free, a.options.snap),
-                    target = measurePoint(a, q, state.start)
-                if (a.options.mode === "path") {
-                    state.points[state.points.length - 1] = q
-                } else {
-                    state.points = [state.start, target]
-                }
-                state.last = a.options.mode === "path" ? q : target
+                const q = snapMeasurePoint(a.grid, p, free, a.options.snap)
+                state.points[state.points.length - 1] = q
+                state.last = q
                 a.update(measureVisual(state.points, a.options))
             } else if (state.kind === "draw") {
                 const q = state.drawKind === "pen" ? p : snap(a, p, free)

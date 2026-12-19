@@ -35,9 +35,9 @@ global.notify = (channels, event, data) => {
 }
 const lab = {
     fixtures: {
-        "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:global.actorScope.getStore()})`,
+        "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:global.actorScope.getStore(),realUserId:global.actorScope.getStore()})`,
         "@/features/users/models/user": `export const User={find:()=>({select:()=>({lean:()=>['u','p','q'].map(_id=>({_id,roles:['r']}))})})}`,
-        "@/features/perfix/server/access": `export const roleRows=async()=>[{id:'r',ativo:true,permissoes:['campaigns.play']}]; export const requireAccess=async()=>({userId:global.actorScope.getStore()}), resolveAccess=requireAccess, requirePermissions=()=>{}`,
+        "@/features/perfix/server/access": `export const roleRows=async()=>[{id:'r',ativo:true,permissoes:['campaigns.play']}]; export const resolveAccess=async id=>({userId:id,realUserId:id,viewAsHeader:'none'}), requireAccess=()=>resolveAccess(global.actorScope.getStore()), requirePermissions=()=>{}`,
         "@/lib/pusher/channels": `export const publishToChannels=global.notify`,
         "@/lib/pusher/server": `export const pusher={},getRawPusherServer=()=>({get:global.broker})`,
         "@/lib/db": `export const AcaoAuditoria={};export async function dbConnect(){};export async function recordAudit(){}`,

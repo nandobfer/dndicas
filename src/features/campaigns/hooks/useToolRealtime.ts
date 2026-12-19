@@ -30,6 +30,7 @@ type Desired = Visual | typeof CANCEL | typeof NONE
 type ServerGesture = {
     generation: number
     desired: Desired
+    latest: Visual
     session?: string
     seq: number
     lastAt: number
@@ -128,6 +129,15 @@ export function useToolRealtime({
     const pump = useCallback(async (g: ServerGesture) => {
         if (g.pumping || g.done) return
         g.pumping = true
+        const recover = () => {
+            if (active.current !== g || g.generation !== generation.current || g.disposed || g.done || !mounted.current) {
+                g.done = true
+                return
+            }
+            g.session = undefined
+            g.desired = g.latest
+            g.lastAt = performance.now()
+        }
         try {
             while (!g.done && g.desired !== NONE && (g.generation === generation.current || (g.desired === CANCEL && g.session))) {
                 const now = performance.now()
@@ -136,9 +146,10 @@ export function useToolRealtime({
                     g.desired = NONE
                     const cfg = config.current
                     if (!g.session) {
+                        if (wanted === CANCEL) break
                         // Uma reserva antiga não pode substituir uma sessão iniciada depois dela.
                         const request = reservation.current.then(() =>
-                            g.generation === generation.current && !g.done
+                            g.generation === generation.current && !g.done && readDesired(g) !== CANCEL
                                 ? api.post<{ data: { session?: string } }>(
                                       `${cfg.base}/gestures`,
                                       { session: "reserve" },
@@ -179,8 +190,8 @@ export function useToolRealtime({
                         break
                     }
                     if (data.rejected === "expired") {
-                        g.done = true
-                        break
+                        recover()
+                        continue
                     }
                     if (data.rejected === "limited") {
                         g.lastAt = 0
@@ -200,9 +211,14 @@ export function useToolRealtime({
                 }
                 await sleep(Math.max(1, 50 - (performance.now() - g.lastAt)))
             }
-        } catch {
+        } catch (error) {
             if (mounted.current && !g.disposed) setOffline(true)
-            g.done = true
+            const status = (error as { response?: { status?: number } } | null)?.response?.status
+            if (status && status < 500 && status !== 408 && status !== 429) g.done = true
+            else {
+                await sleep(500)
+                recover()
+            }
         } finally {
             g.pumping = false
             if (!g.done && !g.disposed && g.generation === generation.current && g.desired !== NONE) void pump(g)
@@ -220,6 +236,7 @@ export function useToolRealtime({
             const g: ServerGesture = {
                 generation: ++generation.current,
                 desired: visual,
+                latest: visual,
                 seq: 0,
                 lastAt: 0,
                 pumping: false,
@@ -241,6 +258,7 @@ export function useToolRealtime({
             setLocal({ visual, at: Date.now(), expires: Date.now() + GESTURE_TTL })
             if (!g || g.done || g.closingFinal) return
             g.desired = visual
+            g.latest = visual
             void pump(g)
         },
         [pump],

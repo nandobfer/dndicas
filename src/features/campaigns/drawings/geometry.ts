@@ -154,15 +154,11 @@ export function simplifyStroke(points: Point[], tolerance = 2): Point[] {
     while (stack.length) {
         const [a, b] = stack.pop()!,
             p = clean[a],
-            q = clean[b],
-            dx = q.x - p.x,
-            dy = q.y - p.y,
-            len = Math.hypot(dx, dy)
+            q = clean[b]
         let max = 0,
             index = -1
         for (let i = a + 1; i < b; i++) {
-            const r = clean[i],
-                d = len > 0 ? Math.abs(dy * r.x - dx * r.y + q.x * p.y - q.y * p.x) / len : Math.hypot(r.x - p.x, r.y - p.y)
+            const d = segmentDistance(clean[i], p, q)
             if (d > max) {
                 max = d
                 index = i

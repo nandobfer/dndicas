@@ -10,10 +10,13 @@ import { sceneDrawings } from "@/features/campaigns/server/drawing-scenes"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { drawings } from "@/features/campaigns/server/drawings"
 import { tools } from "@/features/campaigns/server/tools"
+import { DELETE } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 const m = vi.hoisted(() => ({
     user: "p",
     allowed: true,
+    revoked: new Set<string>(),
+    beforeAuth: vi.fn(),
     publish: vi.fn(),
     audit: vi.fn(),
 }))
@@ -21,17 +24,24 @@ vi.mock("@/lib/db", () => ({ recordAudit: m.audit, dbConnect: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/features/campaigns/server/table-realtime", () => ({
     authorizedUsers: async () => ["gm", "p", "q"],
+    notifyScenes: vi.fn(),
 }))
 vi.mock("@/features/auth/server/actor", () => ({
     requirePermissionActor: async (key: string) => {
+        await m.beforeAuth()
         if (!m.allowed || key !== "campaigns.play") throw new DomainError(403, "Negado")
         return { id: m.user, realUserId: m.user }
     },
 }))
 vi.mock("@/features/perfix/server/access", () => ({
-    requireAccess: async () => ({ userId: m.user, realUserId: m.user }),
-    resolveAccess: async () => ({ userId: m.user, realUserId: m.user }),
-    requirePermissions: vi.fn(),
+    requireAccess: async () => {
+        if (!m.allowed || m.revoked.has(m.user)) throw new DomainError(403, "Negado")
+        return { userId: m.user, realUserId: m.user, viewAsHeader: "none" }
+    },
+    resolveAccess: async (userId: string) => ({ userId, realUserId: userId }),
+    requirePermissions: ({ userId }: { userId: string }, key: string) => {
+        if (key !== "campaigns.play" || m.revoked.has(userId)) throw new DomainError(403, "Negado")
+    },
 }))
 const oid = () => String(new mongoose.Types.ObjectId()),
     at = { x: 12, y: 15 },
@@ -51,6 +61,8 @@ beforeEach(async () => {
     vi.clearAllMocks()
     m.user = "p"
     m.allowed = true
+    m.revoked.clear()
+    m.beforeAuth.mockReset()
     id = oid()
     sceneId = oid()
     const scene = {
@@ -133,6 +145,18 @@ it("rejeita falsificação, versão antiga, usuário sem vínculo ou permissão"
     m.allowed = false
     expect((await call()).status).toBe(403)
 })
+it.each(["remoção", "publicação", "permissão", "identidade"])("bloqueia desenhos se mudar %s depois do snapshot", async (change) => {
+    expect((await call(create)).status).toBe(200)
+    m.beforeAuth.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+        if (change === "remoção") await MemberModel.updateOne({ _id: player }, { status: "removed" })
+        if (change === "publicação") await CampaignModel.updateOne({ _id: id }, { "table.version": 2, "table.activeScene.sceneId": oid() })
+        if (change === "permissão") m.allowed = false
+        if (change === "identidade") m.user = "q"
+    })
+    const response = await call()
+    expect(response.status).toBe(change === "publicação" ? 409 : change === "permissão" ? 403 : 404)
+    expect(await response.text()).not.toContain(shape.text)
+})
 it("copia e remove na transação da cena e reverte em falha", async () => {
     await call(create)
     const copy = oid()
@@ -145,7 +169,15 @@ it("copia e remove na transação da cena e reverte em falha", async () => {
     expect(await Drawings.countDocuments({ campaignId: id })).toBe(2)
     await expect(action("delete")).rejects.toThrow("rollback")
     expect(await Drawings.countDocuments({ sceneId })).toBe(1)
-    await mongoose.connection.transaction((s) => sceneDrawings(id, sceneId, "delete", copy, s))
+    expect(await DrawingOps.countDocuments({ sceneId })).toBe(1)
+    m.user = "gm"
+    const response = await DELETE(new NextRequest(`http://localhost/api/campaigns/${id}/scenes/${sceneId}`, {
+        method: "DELETE",
+        headers: { "X-Operation": crypto.randomUUID(), "If-Match": "1", "X-Table-Version": "1" },
+    }), { params: Promise.resolve({ id, path: [sceneId] }) })
+    expect(response.status).toBe(200)
+    expect(await Scenes.exists({ _id: sceneId })).toBeNull()
+    expect(await Drawings.countDocuments({ sceneId: copy })).toBe(1)
     expect(await DrawingOps.countDocuments({ sceneId })).toBe(0)
     expect(await Drawings.countDocuments({ sceneId })).toBe(0)
 })
@@ -175,6 +207,23 @@ it("só o mestre centraliza e a revogação bloqueia a entrega", async () => {
     await MemberModel.updateOne({ campaignId: id, userId: "q" }, { status: "removed" })
     expect((await call(undefined, ["gestures", player])).status).toBe(404)
     expect((await call(undefined, ["focus", commandId])).status).toBe(404)
+})
+it.each(["focus", "gestures"])("revalida campaigns.play do emissor de %s ainda presente", async (kind) => {
+    const sender = kind === "focus" ? "gm" : "p"
+    m.user = sender
+    let target = player
+    if (kind === "focus") target = (await (await call({ at }, [kind])).json()).data.commandId
+    else {
+        const { session } = (await (await call({ session: "reserve" }, [kind])).json()).data
+        await call({ session, sequence: 1, visual: { kind: "pointer", at } }, [kind])
+    }
+    m.user = "q"
+    const fetchFrame = async () => (await (await call(undefined, [kind, target])).json()).data
+    expect(await fetchFrame()).toBeTruthy()
+    m.revoked.add(sender)
+    expect(await fetchFrame()).toBeNull()
+    expect(await MemberModel.exists({ campaignId: id, userId: sender, status: "joined" })).toBeTruthy()
+    expect(JSON.stringify(m.publish.mock.calls)).not.toContain("realUserId")
 })
 it("mantém gravação em falha de entrega e recupera o canal", async () => {
     m.publish.mockRejectedValueOnce(Error("marcador-privado"))
