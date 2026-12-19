@@ -1,0 +1,58 @@
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { publishToChannels } from "@/lib/pusher/channels"
+import { logger } from "@/lib/logger"
+import { CAMPAIGN_EVENTS as events } from "../constants"
+import { gestureScope, GESTURE_TTL } from "../table/gestures"
+import { authorizedUsers } from "./table-realtime"
+import { Tokens } from "../models/tokens"
+import { CampaignModel } from "../models"
+import type { Shape } from "../tokens/schema"
+const scopes = new Map<string, { scope: ReturnType<typeof gestureScope>; at: number }>()
+export async function notifyTokens(campaignId: string, ownerOnly?: string) {
+    try {
+        const users = ownerOnly ? [ownerOnly] : await authorizedUsers(campaignId)
+        await publishToChannels(users.map(campaignsUserChannel), events.tokens, { campaignId })
+        return true
+    } catch {
+        logger.warn({ campaignId }, "Falha ao sincronizar tokens")
+        return false
+    }
+}
+export async function notifyLink(campaignId: string, kind: string, id: string) {
+    const key = kind === "characters" ? "characterId" : "npcId"
+    if (await Tokens.exists({ campaignId, ["live." + key]: id })) await notifyTokens(campaignId)
+}
+export type Preview = {
+    campaignId: string
+    sceneId: string
+    version: number
+    memberId: string
+    sequence: number
+    at: number
+    kind: string
+    items: Pick<Shape, "id" | "revision" | "position">[]
+}
+export async function preview(data: Preview, owner: string, privateIds: Set<string>, revision: number) {
+    const { campaignId, sceneId, version } = data,
+        now = Date.now(),
+        key = campaignId + ":" + version
+    for (const [k, v] of scopes)
+        if (now - v.at >= GESTURE_TTL) {
+            v.scope.destroy()
+            scopes.delete(k)
+        }
+    const scope = scopes.get(key)?.scope ?? gestureScope(sceneId, version)
+    scopes.set(key, { scope, at: now })
+    const cancel = !data.items.length
+    if (cancel) {
+        if (!scope.cancel(data.memberId, data.kind)) return
+    } else if (!scope.accept(data, now)) return
+    const users = await authorizedUsers(campaignId)
+    if (!(await CampaignModel.exists({ _id: campaignId, revision, status: "active", "table.version": version }))) return
+    for (const admin of [false, true]) {
+        const channels = users.filter((u) => (u === owner) === admin).map(campaignsUserChannel)
+        const items = data.items.filter((i) => admin || !privateIds.has(i.id))
+        if (channels.length && (items.length || (cancel && (admin || !privateIds.size))))
+            await publishToChannels(channels, cancel ? events.cancelled : events.preview, { ...data, items })
+    }
+}

@@ -1,0 +1,87 @@
+import { useEffect, useRef, useState } from "react"
+import { api } from "@/lib/api"
+import { acquireChannel, releaseChannel, isPusherClientAvailable } from "@/lib/pusher/client"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { CAMPAIGN_EVENTS as events } from "../constants"
+import type { Campaign } from "../types"
+import type { Command } from "../tokens/schema"
+import { gestureScope, GESTURE_TTL } from "../table/gestures"
+import type { Preview } from "../server/token-realtime"
+export function useTokenRealtime(c: Campaign, sceneId: string, version: number, draft: boolean, refresh: () => void) {
+    const [frames, set] = useState<Preview[]>([]),
+        [offline, fail] = useState(false),
+        last = useRef(0)
+    const user = c.me.userId,
+        id = c.id,
+        member = c.me.id
+    const available = isPusherClientAvailable()
+    useEffect(() => {
+        if (!available) return
+        const name = campaignsUserChannel(user),
+            channel = acquireChannel(name),
+            scope = gestureScope(sceneId, version),
+            timers = new Map<string, ReturnType<typeof setTimeout>>()
+        const cancelled = new Map<string, number>()
+        const clear = (key: string) => {
+            clearTimeout(timers.get(key))
+            timers.delete(key)
+            set((old) => old.filter((f) => f.memberId !== key))
+        }
+        const update = (e: { campaignId: string }) => {
+            if (e.campaignId === id) {
+                set([])
+                refresh()
+            }
+        }
+        const preview = (e: Preview) => {
+            if (
+                draft ||
+                e.campaignId !== id ||
+                e.memberId === member ||
+                e.sequence <= (cancelled.get(e.memberId) ?? 0) ||
+                !scope.accept(e, Date.now())
+            )
+                return
+            clear(e.memberId)
+            set((old) => [e, ...old])
+            timers.set(
+                e.memberId,
+                setTimeout(() => clear(e.memberId), Math.max(0, e.at + GESTURE_TTL - Date.now())),
+            )
+        }
+        const cancel = (e: Preview) => {
+            if (e.campaignId === id && e.sceneId === sceneId && e.version === version) {
+                cancelled.set(e.memberId, Math.max(cancelled.get(e.memberId) ?? 0, e.sequence))
+                set((old) => old.filter((f) => f.memberId !== e.memberId || f.sequence > e.sequence))
+            }
+        }
+        channel.bind(events.tokens, update)
+        channel.bind(events.preview, preview)
+        channel.bind(events.cancelled, cancel)
+        return () => {
+            timers.forEach(clearTimeout)
+            scope.destroy()
+            channel.unbind(events.tokens, update)
+            channel.unbind(events.preview, preview)
+            channel.unbind(events.cancelled, cancel)
+            releaseChannel(name)
+        }
+    }, [user, id, member, sceneId, version, draft, refresh, available])
+    function send(cmd: Command, cancel = false) {
+        const now = Date.now()
+        if (draft || !isPusherClientAvailable() || cmd.action !== "move" || (!cancel && now - last.current < 50)) return
+        last.current = Math.max(now, last.current + 1)
+        void api
+            .post(`/campaigns/${id}/table/tokens/gestures`, cmd, {
+                headers: { "If-Match": version, "X-Sequence": last.current, "X-Cancel": cancel ? "1" : "0" },
+            })
+            .then(() => fail(false))
+            .catch(() => {
+                if (!cancel) {
+                    fail(true)
+                    refresh()
+                }
+            })
+    }
+    return { frames, offline: offline || !available, send }
+}

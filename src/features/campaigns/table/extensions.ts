@@ -1,8 +1,9 @@
 import type { Point } from "../maps/geometry"
 export interface TableTool {
     start(point: Point, event: PointerEvent): boolean
-    move(point: Point): void
-    finish(point: Point): void
+    move(point: Point, event: PointerEvent): void
+    finish(point: Point, event: PointerEvent): void
+    hover?(point: Point, event: PointerEvent): void
     cancel(): void
     key?(event: KeyboardEvent): boolean
 }
@@ -36,11 +37,12 @@ export function toolScope() {
                 if (pointer === e.pointerId) {
                     if (e.type === "pointerup") {
                         pointer = undefined
-                        active?.finish(p)
-                    } else active?.move(p)
+                        active?.finish(p, e)
+                    } else active?.move(p, e)
                 }
                 return true
             }
+            if (e.type === "pointermove") active?.hover?.(p, e)
             if (e.type === "pointerdown" && active?.start(p, e)) {
                 pointer = e.pointerId
                 return true

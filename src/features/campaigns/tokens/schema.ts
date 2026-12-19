@@ -1,0 +1,79 @@
+import { z } from "zod"
+import { objectId } from "../scenes/schema"
+export const layers = ["decoration", "objects", "creatures", "master"] as const
+const coordinate = z.number().min(-1e8).max(1e8)
+export const point = z.strictObject({ x: coordinate, y: coordinate })
+const side = z.number().min(0.1).max(100)
+export const framing = z.strictObject({
+    offsetX: z.number().min(-5).max(5),
+    offsetY: z.number().min(-5).max(5),
+    scale: z.number().min(1).max(10),
+})
+const name = z.string().trim().min(1).max(120)
+const props = z.strictObject({
+    name,
+    layer: z.enum(layers),
+    hidden: z.boolean(),
+    locked: z.boolean(),
+    size: z.strictObject({ width: side, height: side }),
+    rotation: z.number().min(-360).max(360),
+    flipX: z.boolean(),
+    circle: z.boolean(),
+    ring: z.number().min(0).max(12),
+})
+export const origin = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("character"), characterId: objectId, name }),
+    z.strictObject({ kind: z.literal("npc"), npcId: objectId, name }),
+    z.strictObject({ kind: z.literal("image"), assetId: objectId, name }),
+    z.strictObject({ kind: z.literal("pseudo"), name }),
+])
+export type Origin = z.infer<typeof origin>
+export type Shape = z.infer<typeof props> & {
+    id: string
+    position: z.infer<typeof point>
+    order: number
+    revision: number
+    framing: z.infer<typeof framing>
+    kind: Origin["kind"]
+}
+export type Token = Shape & Origin
+export type View = Shape & { color: string; canMove: boolean; canFrame: boolean; image?: string; missing?: boolean; gif?: boolean }
+export type Board = { items: View[]; revision: number; version: number; undo?: string; redo?: string; conflicts: string[] }
+const ref = z.strictObject({ id: objectId, revision: z.int().positive() })
+const targets = z
+    .array(ref)
+    .min(1)
+    .max(100)
+    .refine((a) => new Set(a.map((t) => t.id)).size === a.length)
+export const move = z.strictObject({ action: z.literal("move"), targets, position: point, free: z.boolean() })
+export const command = z.discriminatedUnion("action", [
+    move,
+    z.strictObject({ action: z.literal("create"), origin, position: point, free: z.boolean() }),
+    z.strictObject({ action: z.literal("edit"), targets, patch: props.partial() }),
+    z.strictObject({ action: z.literal("frame"), target: ref, framing }),
+    z.strictObject({ action: z.enum(["delete", "duplicate", "discard"]), targets }),
+    z.strictObject({ action: z.literal("order"), target: ref, direction: z.enum(["front", "back", "up", "down"]) }),
+    z.strictObject({ action: z.enum(["undo", "redo"]), operation: z.uuid() }),
+])
+export type Command = z.infer<typeof command>
+export const initialFrame = { scale: 1, offsetX: 0, offsetY: 0 }
+export const references = (items: Shape[]) => items.map(({ id, revision }) => ({ id, revision }))
+export function newToken(origin: Origin, id: string, revision: number, position: Shape["position"], order: number): Token {
+    const pseudo = origin.kind === "pseudo"
+    return {
+        ...origin,
+        id,
+        position,
+        revision,
+        order,
+        layer: pseudo ? "master" : "creatures",
+        hidden: pseudo,
+        locked: false,
+        rotation: 0,
+        flipX: false,
+        circle: origin.kind !== "image",
+        ring: 3,
+        size: { width: 1, height: 1 },
+        framing: initialFrame,
+    }
+}

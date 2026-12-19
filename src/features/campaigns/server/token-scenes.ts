@@ -1,0 +1,61 @@
+import { Types, type ClientSession } from "mongoose"
+import { isDeepStrictEqual as equal } from "node:util"
+import { DomainError } from "@/lib/api/route"
+import { Tokens, TokenOps, type Row } from "../models/tokens"
+import type { Token } from "../tokens/schema"
+export const conflict = () => new DomainError(409, "O token ou a cena mudou. Confira a posição atual e tente novamente.")
+// Merge por campo: não reproduzir uma posição antiga ao publicar só uma mudança visual.
+export function mergeFields(base: Token | null, next: Token | null, current: Token | null) {
+    const result = current && { ...current }
+    const same = (a: Token | null, b: Token | null) => equal(a && { ...a, revision: 0 }, b && { ...b, revision: 0 })
+    if (!base || !next || !result) return { value: next, conflict: !same(base, current) }
+    let collision = false
+    for (const k of Object.keys(base) as (keyof Token)[]) {
+        if (k === "revision" || equal(base[k], next[k])) continue
+        if (!equal(result[k], base[k])) collision = true
+        Object.assign(result, { [k]: next[k] })
+    }
+    result.revision = Math.max(next.revision, result.revision)
+    return { value: result, conflict: collision }
+}
+export function prepared(row: Row) {
+    if (row.draft === undefined) return { value: row.live, conflict: false }
+    const result = mergeFields(row.base ?? null, row.draft, row.live)
+    if (result.conflict) return { value: row.draft ?? row.live, conflict: true }
+    return result
+}
+export async function sceneTokens(
+    campaignId: string,
+    sceneId: string,
+    action: string,
+    id: string,
+    revision: number,
+    session: ClientSession,
+) {
+    const filter = { campaignId, sceneId }
+    if (action === "delete") {
+        await Tokens.deleteMany(filter, { session })
+        await TokenOps.deleteMany(filter, { session })
+        return
+    }
+    if (action !== "duplicate" && action !== "activate") return
+    const rows = await Tokens.find(filter).session(session).lean()
+    for (const row of rows) {
+        const { value, conflict: collision } = prepared(row)
+        if (action === "duplicate") {
+            if (value) {
+                const key = String(new Types.ObjectId())
+                await new Tokens({ campaignId, sceneId: id, id: key, live: { ...value, id: key, revision } }).save({ session })
+            }
+        } else if (row.draft !== undefined) {
+            if (collision) throw new DomainError(409, "Há alterações conflitantes. Revise os tokens na preparação antes de publicar.")
+            await Tokens.updateOne(
+                { _id: row._id },
+                { $set: { live: value && { ...value, revision } }, $unset: { draft: 1, base: 1 } },
+                { session },
+            )
+        }
+    }
+    if (action === "activate")
+        await TokenOps.updateMany({ ...filter, draft: true, state: { $ne: "done" } }, { $set: { state: "done", changes: [] } }, { session })
+}

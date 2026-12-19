@@ -1,0 +1,97 @@
+import { Types } from "mongoose"
+import { isDeepStrictEqual } from "node:util"
+import type { Grid } from "../maps/schema"
+import { newToken, point, type Command, type Token } from "../tokens/schema"
+import { normalizeFraming, resolveTokenOrder, snapTokenPosition, translateTokenGroup } from "../tokens/geometry"
+import { conflict } from "./token-scenes"
+import { forbidden, invalid } from "./preparation"
+import type { tokenAccess } from "./token-access"
+import type { Change } from "../models/tokens"
+const uuid = () => String(new Types.ObjectId())
+export function executeCommand(
+    cmd: Command,
+    items: Map<string, Token>,
+    access: Awaited<ReturnType<typeof tokenAccess>>,
+    owner: boolean,
+    grid: Grid,
+    revision: number,
+): Change[] {
+    const all = [...items.values()].sort(resolveTokenOrder)
+    const order = 1 + Math.max(0, ...all.map((t) => t.order))
+    const refs = "targets" in cmd ? cmd.targets : "target" in cmd ? [cmd.target] : []
+    const selected = refs.map((ref) => {
+        const t = items.get(ref.id)
+        if (!t || ref.revision !== t.revision) throw conflict()
+        return t
+    })
+    const inserted = (after: Token) => ({ id: after.id, before: null, after })
+    const update = (before: Token, patch: Partial<Omit<Token, "kind">>) => ({ id: before.id, before, after: { ...before, ...patch } })
+    const t = selected[0]
+    if (cmd.action === "move") {
+        if (selected.some((item) => !access(item).view.canMove)) throw forbidden()
+        return translateTokenGroup(selected, grid, cmd.position, cmd.free).map((after, i) =>
+            update(selected[i], { position: point.parse(after.position) }),
+        )
+    }
+    if (cmd.action === "frame") {
+        if (!access(t).view.canFrame) throw forbidden()
+        return [update(t, { framing: normalizeFraming(cmd.framing) })]
+    }
+    if (!owner) throw forbidden()
+    switch (cmd.action) {
+        case "create": {
+            const tok = newToken(cmd.origin, uuid(), revision, cmd.position, order),
+                link = access(tok)
+            if (link.missing) throw invalid()
+            if (link.asset) tok.size.height = Math.max(0.1, Math.min(100, link.asset.ratio))
+            tok.position = snapTokenPosition(grid, cmd.position, tok.size, cmd.free)
+            return [inserted(tok)]
+        }
+        case "edit":
+            return selected.map((item) => {
+                const next = update(item, cmd.patch)
+                if (
+                    (item.kind === "pseudo" && (!next.after.hidden || next.after.layer !== "master")) ||
+                    (item.kind !== "image" && !next.after.circle)
+                )
+                    throw invalid()
+                return next
+            })
+        case "delete":
+            return selected.map((before) => ({ id: before.id, before, after: null }))
+        case "duplicate":
+            return selected.map((item, i) => {
+                if (access(item).missing) throw invalid()
+                return inserted({
+                    ...item,
+                    id: uuid(),
+                    order: order + i,
+                    position: { x: item.position.x + grid.size, y: item.position.y + grid.size },
+                })
+            })
+        case "order": {
+            const group = all.filter((a) => a.layer === t.layer),
+                i = group.indexOf(t),
+                d = cmd.direction
+            if (d === "front" || d === "back") return [update(t, { order: d === "front" ? order : group[0].order - 1 })]
+            const neighbor = group[i + (d === "up" ? 1 : -1)]
+            return neighbor ? [update(t, { order: neighbor.order }), update(neighbor, { order: t.order })] : []
+        }
+        default:
+            throw invalid()
+    }
+}
+export function authorizeChanges(changes: Change[], owner: boolean, access: Awaited<ReturnType<typeof tokenAccess>>) {
+    if (owner) return
+    for (const { before, after } of changes) {
+        if (!before || !after || !access(before).public) throw forbidden()
+        const { canFrame, canMove } = access(before).view
+        const allowed = {
+            ...before,
+            revision: after.revision,
+            position: canMove ? after.position : before.position,
+            framing: canFrame ? after.framing : before.framing,
+        }
+        if (!isDeepStrictEqual(allowed, after)) throw forbidden()
+    }
+}

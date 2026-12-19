@@ -87,6 +87,7 @@
         "dotenv": "^17.2.3",
         "framer-motion": "^12.43.0",
         "fuse.js": "^7.5.0",
+        "gifuct-js": "^2.1.2",
         "lucide-react": "^0.563.0",
         "mini-svg-data-uri": "^1.4.4",
         "mongoose": "^9.13.1",

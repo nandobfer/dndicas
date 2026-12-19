@@ -6,7 +6,9 @@ Dungeons & Dicas é uma plataforma web para mestres e jogadores de Dungeons & Dr
 
 No menu **Campanhas**, escolha **Campanhas** (`/campanhas`) para criar um lobby de D&D com mestre humano, convidar jogadores e escolher sua cor, ou **Campanhas Maddox** (`/campanhas-maddox`) para jogar com o narrador de IA. Cada modalidade tem sua própria permissão. Para uma campanha Maddox existente, copie o convite novamente no lobby: o endereço mudou, o token continua válido.
 
-No lobby com mestre humano, **Personagens** permite criar fichas exclusivas da campanha ou vincular cópias independentes de Minhas Fichas. O mestre pode editar as fichas do grupo e preparar criaturas em **NPCs**, inclusive várias instâncias do mesmo monstro com retratos e pontos de vida próprios. Em **Gerenciar controle**, escolha quem pode consultar, editar ou mover cada criatura. A movimentação fica reservada para a mesa virtual.
+No lobby com mestre humano, **Personagens** permite criar fichas exclusivas da campanha ou vincular cópias independentes de Minhas Fichas. O mestre pode editar as fichas do grupo e preparar criaturas em **NPCs**, inclusive várias instâncias do mesmo monstro com retratos e pontos de vida próprios. Em **Gerenciar controle**, escolha quem pode consultar, editar ou mover cada criatura.
+
+Em **Cenas → Preparar**, salve o mapa e use **Adicionar token** para posicionar personagens, NPCs, imagens e marcadores privados. Publique quando estiver pronto. Na mesa ativa, as mudanças são imediatas. Arraste para mover, segure Shift para ignorar o encaixe ou Espaço para mover a câmera. Ctrl/Cmd + clique seleciona vários elementos. **Camadas** permite selecionar elementos sobrepostos. Consulte o [guia de tokens](aicontext/modules/campaign-tokens.md).
 
 A ideia é simples: reduzir atrito na mesa. Consultar uma magia, entender uma regra, preparar um NPC, rolar dados, acompanhar iniciativa ou vincular uma ficha a um token no VTT não deveria quebrar o ritmo do jogo.
 

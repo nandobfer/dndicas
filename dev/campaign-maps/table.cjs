@@ -5,7 +5,8 @@ const fs = require("node:fs"),
     assert = require("node:assert/strict")
 const { chromium } = require("playwright"),
     { build } = require("esbuild")
-const out = "docs/campaigns/dnd-87"
+const tokens = process.argv.includes('--tokens') ? require('./tokens.cjs') : null
+const out = tokens ? 'docs/campaigns/dnd-88' : "docs/campaigns/dnd-87"
 const users = ["u", "p", "q"],
     members = users.map((userId, i) => ({
         userId,
@@ -26,6 +27,7 @@ global.broker = ({ params }) =>
 let dropEvents = false
 let recoveryRequests
 global.notify = (channels, event, data) => {
+    tokens?.event(channels,event,data)
     if (dropEvents) return
     for (const [res, user] of streams)
         if (channels.includes("private-campaigns-u-" + user)) res.write(`data: ${JSON.stringify({ event, data })}\n\n`)
@@ -36,11 +38,14 @@ const lab = {
         "@/features/users/models/user": `export const User={find:()=>({select:()=>({lean:()=>['u','p','q'].map(_id=>({_id,roles:['r']}))})})}`,
         "@/features/perfix/server/access": `export const roleRows=async()=>[{id:'r',ativo:true,permissoes:['campaigns.play']}]`,
         "@/lib/pusher/channels": `export const publishToChannels=global.notify`,
-        "@/lib/pusher/server": `export const getRawPusherServer=()=>({get:global.broker})`,
+        "@/lib/pusher/server": `export const pusher={},getRawPusherServer=()=>({get:global.broker})`,
+        "@/lib/db": `export const AcaoAuditoria={};export async function dbConnect(){};export async function recordAudit(){}`,
+        "@/lib/pusher/public-config": `export async function getPusherPublicConfig(){return null}`,
     },
-    exports: `export * from '@/features/campaigns/server/scenes';export * from '@/features/campaigns/server/table';export * from '@/features/campaigns/server/members';export {GET as presence} from '@/app/api/campaigns/[id]/presence/route'`,
+    exports: `export * from '@/features/campaigns/server/scenes';export * from '@/features/campaigns/server/table';export * from '@/features/campaigns/server/members';export {GET as presence} from '@/app/api/campaigns/[id]/presence/route';export * from '@/features/campaigns/server/tokens';export * from '@/features/campaigns/server/token-assets';export * from '@/features/campaigns/models/preparation';export * from '@/features/campaigns/models/tokens';export {GET as npcs} from '@/app/api/campaigns/[id]/npcs/[[...path]]/route';export {GET as characters} from '@/app/api/campaigns/[id]/characters/[[...path]]/route';export {uploadFile} from '@/lib/storage/s3'`,
     async init(app, id) {
         for (const m of members.slice(1)) await app.MemberModel.create({ ...m, campaignId: id })
+        await tokens?.seed(app,id)
     },
     async serve({ req, res, app, url, id, NextRequest, css }) {
         if (url.pathname === "/campanhas/mesa-offline.js") {
@@ -95,7 +100,8 @@ const lab = {
             res.end()
             return true
         }
-        const handler =
+        const sceneId=section==='scenes'&&parts[1]==='tokens'?parts[0]:undefined
+        const handler = sceneId?app.draftTokens:section==='token-assets'?app.uploadToken:section==='table'&&parts[0]==='tokens'?app.tableTokens:section==='npcs'||section==='characters'?app[section]:
             section === "presence"
                 ? app.presence
                 : section === "maps"
@@ -112,7 +118,7 @@ const lab = {
             duplex: "half",
         })
         const response = await global.actorScope.run(user, () =>
-            handler(request, { params: Promise.resolve({ id, path: parts, version: parts[1] }) }),
+            handler(request, { params: Promise.resolve({ id,sceneId,path:sceneId?parts.slice(2):handler===app.tableTokens?parts.slice(1):parts, version: parts[1] }) }),
         )
         res.writeHead(response.status, Object.fromEntries(response.headers))
         res.end(Buffer.from(await response.arrayBuffer()))
@@ -167,6 +173,7 @@ async function main() {
         const pages = await Promise.all(
             users.map(async (value, i) => {
                 const p = await browser.newPage({
+                    ...(tokens&&i===2?{recordVideo:{dir:out,size:{width:980,height:720}}}:{}),
                     viewport: [
                         { width: 1366, height: 768 },
                         { width: 1920, height: 1080 },
@@ -214,6 +221,7 @@ async function main() {
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
         await command("/scenes/" + a.id + "/activate", {})
+        if(tokens)return await tokens.run({pages,route,base,out,command,scene:a.id})
         const shot = async (page, name) => {
             await page.waitForFunction(() =>
                 [...document.querySelectorAll("canvas")].every(

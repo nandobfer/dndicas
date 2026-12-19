@@ -13,6 +13,7 @@ import { missing, requireCampaignOwner, requireReadingOwner } from "./access"
 import { snapshot } from "./maps"
 import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
+import { sceneTokens } from './token-scenes'
 
 const conflict = () => new DomainError(409, "A cena ou a mesa mudou. Confira a versão atual antes de tentar novamente.", "SCENE_CONFLICT")
 const invalid = () => new DomainError(400, "Confira os dados da cena.")
@@ -142,6 +143,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         const creating = action === "duplicate" || action === "create"
         const scene = creating ? new Scenes({ campaignId, createdBy: actor, revision: 0 }) : source!
         const id = String(scene._id)
+        if (target) await sceneTokens(campaignId, target, action, id, campaign.revision, session)
         if (action === "delete") await scene.deleteOne({ session })
         else {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)

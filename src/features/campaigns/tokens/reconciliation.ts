@@ -1,0 +1,21 @@
+import type { Board, View, Command } from "./schema"
+import { add } from "../maps/geometry"
+import type { Preview } from "../server/token-realtime"
+export function latestBoard(prev: Board | undefined, next: Board) {
+    return prev && prev.revision > next.revision ? prev : next
+}
+export function projected(items: View[], events: Preview[]) {
+    const positions = events.flatMap((e) => e.items)
+    return items.map((t) => {
+        const target = positions.find((i) => i.id === t.id && i.revision === t.revision)
+        return target ? { ...t, position: target.position } : t
+    })
+}
+export function pendingBoard(board: Board | undefined, cmd?: Command) {
+    if (!board || cmd?.action !== "move") return board
+    const group = cmd.targets.map((ref) => board.items.find((t) => t.id === ref.id && t.revision === ref.revision && t.canMove))
+    const anchor = group[0]
+    if (!anchor || group.includes(undefined)) return board
+    const delta = add(cmd.position, anchor.position, -1)
+    return { ...board, items: board.items.map((t) => (group.includes(t) ? { ...t, position: add(t.position, delta) } : t)) }
+}

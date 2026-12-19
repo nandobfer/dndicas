@@ -10,6 +10,7 @@ import type { Scene } from "../../scenes/schema"
 import type { Command } from "../../hooks/useCampaignScenes"
 import { useCampaignMaps } from "../../hooks/useCampaignMaps"
 import { SceneViewport } from "../maps/SceneViewport"
+import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 
 export function SceneEditorWindow({
@@ -88,9 +89,20 @@ export function SceneEditorWindow({
                 />
                 {map && (
                     <>
-                        <SceneViewport key={map.mapVersionId} map={map} />
+                        {base && base.mapVersionId === map.mapVersionId ? (
+                            <TokenWorkspace
+                                draft
+                                map={base}
+                                campaign={campaign}
+                                paused={locked || !visible}
+                                saved={(from, to) => setBase((prev) => (prev?.revision === from ? { ...prev, revision: to } : prev))}
+                            />
+                        ) : (
+                            <SceneViewport key={map.mapVersionId} map={map} />
+                        )}
                         <p className="text-sm">
                             {map.mapName} · v{map.mapVersion}
+                            {(!base || base.mapVersionId !== map.mapVersionId) && " · Salve a cena para posicionar tokens."}
                         </p>
                     </>
                 )}

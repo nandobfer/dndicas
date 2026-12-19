@@ -10,7 +10,7 @@ import { campaignRoutes } from "../../routes"
 import { presenceLabel, type useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { useCampaignResource } from "../../hooks/useCampaignTable"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
-import { SceneViewport } from "../maps/SceneViewport"
+import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { PreparationWindow } from "./PreparationWindow"
 
 export default function CampaignTable({
@@ -74,7 +74,13 @@ export default function CampaignTable({
                 </p>
             )}
             {scene ? (
-                <SceneViewport key={`${scene.id}:${scene.imageRevision}`} map={scene} />
+                <TokenWorkspace
+                    key={`${scene.id}:${table.data?.version}`}
+                    map={scene}
+                    campaign={campaign}
+                    publication={table.data?.version}
+                    paused={disconnected}
+                />
             ) : (
                 <div className="grid flex-1 place-content-center justify-items-center gap-3 rounded-2xl border border-dashed bg-black/15 p-4 text-center">
                     <MapIcon className="size-10 text-primary" />
@@ -101,7 +107,7 @@ export default function CampaignTable({
                 </div>
             )}
             {owner && panel && !table.lost && (
-                <PreparationWindow title={`Preparação · Na mesa: ${scene?.name ?? '—'}`} close={() => open(undefined)}>
+                <PreparationWindow title={`Preparação · Na mesa: ${scene?.name ?? "—"}`} close={() => open(undefined)}>
                     <CampaignPreparation campaign={campaign} paused={disconnected} start={panel} />
                 </PreparationWindow>
             )}
