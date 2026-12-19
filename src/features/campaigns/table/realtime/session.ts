@@ -66,6 +66,8 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
 }
 export class TableSession {
     dice?: (event: DiceEvent) => void
+    combat?: (event:import('../../combat/schema').CombatEvent)=>void
+    indicators=new Map<string,import('../../combat/schema').ActorView>()
     admission = 0
     diceSince = 0
     provider?: HocuspocusProvider
@@ -177,6 +179,10 @@ export class TableSession {
         this.provider?.awareness?.setLocalState({ cursor: point })
     }
     receive(m: Message | DiceEvent | { type: "roster"; members: Message["members"]; diceSince: number }) {
+        if(m.type.startsWith('combat-')){
+            if(this.ready)this.combat?.(m as unknown as import('../../combat/schema').CombatEvent)
+            return
+        }
         if (m.type === "dice-result" || m.type === "dice-ack" || m.type === "dice-refused") {
             if (this.ready) this.dice?.(m as DiceEvent)
             return

@@ -1,0 +1,110 @@
+import mongoose, { type ClientSession } from "mongoose"
+import { createHash, randomUUID } from "node:crypto"
+import { recordAudit } from "@/lib/db"
+import { requirePermissionActor } from "@/features/auth/server/actor"
+import { withRoute } from "@/lib/api/route"
+import { ok } from "@/lib/api/responses"
+import { Combats, CombatOps } from "../models/combats"
+import { request, type Fight } from "../combat/schema"
+import { step } from "../combat/rules"
+import { requireActiveCampaign, requireCampaignMember, missing } from "./access"
+import { conflict, forbidden, notifySheet } from "./preparation"
+import { roster, snapshot } from "./combat-dto"
+import { updateState } from "./combat-state"
+import { privateHeaders } from "./table"
+import { z } from "zod"
+
+export async function saveFight(campaignId: string, fight: Fight, updatedBy: string, session: ClientSession) {
+    await Combats.updateOne({ campaignId }, { $set: { fight, updatedBy } }, { upsert: true, session })
+}
+export async function detach(campaignId: string, key: string, user: string, session: ClientSession) {
+    const row = await Combats.findOne({ campaignId }).session(session).lean()
+    if (row && step(row.fight, { action: "remove", key }, new Map(), "")) await saveFight(campaignId, row.fight, user, session)
+}
+export async function commitCombat(
+    scope: { id: string; sceneId: string; version: number; accessVersion: number },
+    actor: { id: string; realUserId: string },
+    input: unknown,
+) {
+    const msg = request.parse(input),
+        { cmd, operation } = msg
+    const saved = await mongoose.connection.transaction(async (session) => {
+        const { campaign, member } = await requireCampaignMember(scope.id, actor.id, session)
+        requireActiveCampaign(campaign.status)
+        if (
+            campaign.accessVersion !== scope.accessVersion ||
+            campaign.table?.version !== scope.version ||
+            campaign.table.activeScene?.sceneId !== scope.sceneId
+        )
+            throw conflict()
+        const campaignId = String(campaign._id),
+            owner = campaign.ownerId === actor.id && member.role === "owner"
+        const who = { actor: actor.id, realUserId: actor.realUserId, memberId: String(member._id) }
+        const signature = createHash("sha256")
+            .update(JSON.stringify([scope, who, msg]))
+            .digest("hex")
+        const old = await CombatOps.findOne({ campaignId, operation }).session(session)
+        if (old) {
+            if (old.signature !== signature) throw conflict()
+            return { revision: old.revision!, repeat: true }
+        }
+        campaign.revision++
+        await campaign.save({ session, timestamps: false })
+        let effect, revision: number
+        if (cmd.action === "state") {
+            effect = await updateState(campaignId, { ...who, owner }, cmd.key, msg.revision, cmd.change, session)
+            revision = effect.revision
+        } else {
+            if (!owner) throw forbidden()
+            const { fight, dex } = await roster(campaignId, scope.sceneId, session)
+            if (fight.revision !== msg.revision || !step(fight, cmd, dex, randomUUID())) throw conflict()
+            await saveFight(campaignId, fight, actor.id, session)
+            revision = fight.revision
+        }
+        await new CombatOps({ ...who, campaignId, operation, signature, revision }).save({ session })
+        return { revision, repeat: false, effect, campaignId, ownerId: campaign.ownerId }
+    })
+    if (!saved.repeat) {
+        const e = saved.effect
+        if (e) await notifySheet(saved.campaignId!, saved.ownerId!, e.kind, [e.member])
+        await recordAudit({
+            userId: actor.id,
+            entidade: "Campanha",
+            entidadeId: scope.id,
+            acao: "ATUALIZAR",
+            depois: {
+                operation,
+                realUserId: actor.realUserId,
+                revision: saved.revision,
+                action: cmd.action === "state" ? cmd.change.action : cmd.action,
+                target: "key" in cmd ? cmd.key : undefined,
+            },
+        })
+    }
+    return saved.revision
+}
+export const combatRoute = withRoute<{ id: string; operationId?: string }>(async ({ params }) => {
+    const actor = await requirePermissionActor("campaigns.play")
+    const { member, campaign } = await requireCampaignMember(params.id, actor.id)
+    requireActiveCampaign(campaign.status)
+    if (params.operationId && !z.uuid().safeParse(params.operationId).success) throw missing()
+    const row = params.operationId
+        ? await CombatOps.findOne({
+              campaignId: String(campaign._id),
+              operation: params.operationId,
+              memberId: String(member._id),
+              actor: actor.id,
+              realUserId: actor.realUserId ?? actor.id,
+          }).lean()
+        : null
+    const result = params.operationId ? { revision: row?.revision ?? null } : await snapshot(params.id, actor.id)
+    const current = await requireCampaignMember(params.id, actor.id)
+    if (
+        String(current.member._id) !== String(member._id) ||
+        current.campaign.revision !== campaign.revision ||
+        current.campaign.accessVersion !== campaign.accessVersion ||
+        current.campaign.table?.version !== campaign.table?.version
+    )
+        throw conflict()
+    return ok(result, { headers: privateHeaders })
+})

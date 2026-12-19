@@ -25,21 +25,25 @@ function Stage({ d }: { d: TableDice }) {
     const { play, mark } = d
     useLayoutEffect(() => {
         const timers = new Set<number>()
+        function reveal(rollId: string) {
+            mark((prev) => prev.filter((id) => id !== rollId))
+            const timer = window.setTimeout(() => {
+                timers.delete(timer)
+                set((prev) => prev.filter((r) => r.result.rollId !== rollId))
+            }, dwellMs)
+            timers.add(timer)
+        }
         const surface = mountSharedSurface(host.current!, {
             error: warn,
             ready: () => warn(""),
             settled: ({ rollId }, _, faces) => {
                 if (!faces) warn("Visual 3D indisponível. Confira o resultado numérico.")
-                mark((prev) => prev.filter((id) => id !== rollId))
-                const timer = window.setTimeout(() => {
-                    timers.delete(timer)
-                    set((prev) => prev.filter((r) => r.result.rollId !== rollId))
-                }, dwellMs)
-                timers.add(timer)
+                reveal(rollId)
             },
         })
         play.current = (entry) => {
             set((prev) => [entry, ...prev])
+            if (!entry.result.terms.length) return reveal(entry.result.rollId)
             surface.roll(entry.result, { color: entry.author.primaryColor, dwellMs })
         }
         return () => {
@@ -57,14 +61,14 @@ function Stage({ d }: { d: TableDice }) {
                 className="absolute inset-x-16 top-2 z-10 flex max-h-[30%] flex-wrap justify-center gap-1 overflow-hidden"
             >
                 {error && <p className="rounded-lg bg-black/80 p-1 text-xs text-white">{error}</p>}
-                {rows.map(({ author, result }) => (
+                {rows.map(({ author, result,label }) => (
                     <div
                         key={result.rollId}
                         data-launch={result.rollId}
                         style={authorStyle(author.primaryColor)}
                         className="flex max-w-full items-center gap-2 rounded-xl px-3 py-1 text-sm font-semibold shadow-lg"
                     >
-                        <span className="truncate" title={`${author.name} · ${diceFormula(result)}`}>{author.name} · {diceFormula(result)}</span>
+                        <span className="truncate" title={`${author.name} · ${diceFormula(result)}`}>{label&&`${label} · `}{author.name} · {diceFormula(result)}</span>
                         {d.rolling.includes(result.rollId) ? (
                             "Rolando…"
                         ) : (

@@ -29,6 +29,7 @@ const schema = new Schema<RecordRoll>(
         createdAt: Date,
         sequence: Number,
         sessionId: String,
+        label:String,
         author: { memberId: String, name: String, primaryColor: String },
         result: Schema.Types.Mixed,
     },

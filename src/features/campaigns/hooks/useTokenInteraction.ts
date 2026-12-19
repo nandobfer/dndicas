@@ -40,7 +40,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 const visible = items().filter((t) => inView(t, f))
                 if (slot === "objects") pool.retain(new Set(items().flatMap((t) => (t.image ? [t.image] : []))))
                 for (const t of visible)
-                    if ((slot === "objects") === (t.layer === "decoration" || t.layer === "objects")) drawToken(ctx, t, f, pool)
+                    if ((slot === "objects") === (t.layer === "decoration" || t.layer === "objects")) drawToken(ctx, t, f, pool,room?.indicators?.get(t.id))
             }),
         )
         const selection = control.register("selection", (ctx, f) => {

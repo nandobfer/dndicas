@@ -1,5 +1,7 @@
 # Dados da mesa publicada · DND-91
 
+`sheet-roll` leva uma escolha mecânica e a revisão da instância. `resolveRoll` lê a origem oficial e exige ao menos uma representação pública. `commitRoll` salva a iniciativa pendente e o lançamento juntos. O histórico guarda o tipo e o nome do token público em `label`, sem chave da ficha. Veja [combate](campaign-combat.md).
+
 ## Preparação e apresentação
 
 `src/features/campaigns/components/dice/` contém a barra, o palco e o histórico. Em `?mesa=1`, a barra substitui o FAB geral de dados. O rascunho de `useCampaignDice` é local. Clique nas miniaturas para somar até 20 dados lógicos; o X remove uma unidade. Cada uma das 12 parcelas aceita nome de até 60 caracteres e inteiro não nulo de −100 a +100. Nomes vazios recebem numeração. Apenas 1d20 admite vantagem ou desvantagem; alterar o bônus preserva o modo. Adicionar outro dado volta a Normal.

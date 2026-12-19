@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { SceneViewport } from "../maps/SceneViewport"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
+import {CombatProvider} from '../combat/CombatProvider'
 import type { Control } from "../maps/MapViewport"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
@@ -58,7 +59,7 @@ export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camer
     const { campaign, publication } = props
     return (
         <DiceProvider key={`${campaign.id}:${campaign.me.id}:${campaign.accessVersion}:${publication}`} campaign={campaign}>
-            {session}
+            <CombatProvider campaign={campaign}>{session}</CombatProvider>
         </DiceProvider>
     )
 }

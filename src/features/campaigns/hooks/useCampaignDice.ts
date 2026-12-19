@@ -12,7 +12,7 @@ import { denied } from "./useCampaignTable"
 export type Part = { label: string; value: string }
 type Draft = { dice: DiceType[]; parts: Part[]; mode: DiceRollMode }
 const empty: Draft = { dice: [], parts: [], mode: "normal" }
-type Pending = { draft: Draft; input: Intent; room: TableSession; admission: number }
+type Pending = { draft?: Draft; input: Intent | import("../combat/schema").Linked; room: TableSession; admission: number }
 export const DiceContext = createContext<ReturnType<typeof useCampaignDice> | null>(null)
 
 export function useCampaignDice(c: Campaign, room: TableSession | null) {
@@ -55,7 +55,12 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
             add(entry)
             edit((prev) => (prev === request.draft ? empty : prev))
             warn("")
-        } else warn("Rolagem recusada. Confira a mesa e tente novamente.")
+        } else
+            warn(
+                request.draft
+                    ? "Rolagem recusada. Confira a mesa e tente novamente."
+                    : "Confira a ficha e a visibilidade. Para fórmulas incompatíveis, use a barra manual.",
+            )
     }
     useEffect(() => {
         if (lost) {
@@ -124,6 +129,15 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         terms,
         modifierParts,
         launch,
+        sheet(input: import("../combat/schema").Linked) {
+            if (!room?.ready || current.current || lost) return
+            const request = { input, room, admission: room.admission }
+            current.current = request
+            setPending(request)
+            again(0)
+            warn("")
+            sendRoll(room, input)
+        },
         clear: () => {
             edit(empty)
             if (!pending) warn("")

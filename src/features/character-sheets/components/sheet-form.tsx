@@ -25,7 +25,7 @@ import type { PatchSheetBody } from "../types/character-sheet.types"
 
 interface SheetFormProps {
     sheet: CharacterSheetFull
-    layoutMode?: "responsive" | "desktop"
+    layoutMode?: "responsive" | "desktop" | "compact"
     editMode?: "auto" | "editable" | "read-only"
     onSlugChange?: (newSlug: string) => void
     onFieldPatch?: (field: keyof PatchSheetBody, value: unknown, updated?: CharacterSheet) => void
@@ -79,7 +79,7 @@ export function SheetForm({
     const config = useSheetConfig()
     useCharacterSheetRealtime({ sheetId: config.transport ? "" : sheet._id, currentSlug: sheet.slug, navigateOnSlugChange })
 
-    const shouldRenderDesktop = layoutMode === "desktop" ? true : hasHydrated ? isDesktop : true
+    const shouldRenderDesktop = layoutMode === "desktop" || (layoutMode !== 'compact' && (!hasHydrated || isDesktop))
     const forceDesktopLayout = layoutMode === "desktop"
     const shouldUseOwlbearLayout = isOwlbear ?? runtimeContext === "owlbear"
 

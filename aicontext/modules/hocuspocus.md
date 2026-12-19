@@ -1,5 +1,7 @@
 # Hocuspocus · DND-110
 
+O cliente assina [combate](campaign-combat.md) com `combat-watch` a cada admissão. A fila da sala recebe `combat` e `sheet-roll`, envia `combat-part`/`combat-state` por destinatário e confirma só ao autor. Escritas externas usam `server/combat-refresh.ts` para entrar na mesma fila.
+
 [Dados da mesa](campaign-dice.md): `dice-roll` segue pela fila serial; `dice-result`, `dice-ack` e `dice-refused` são mensagens stateless dirigidas. A recuperação consulta o MongoDB por HTTP. Yjs e Awareness não contêm rolagens.
 
 O [editor da mesa](campaign-table-editor.md) envia comandos `tokens`, `drawings` e `group` pela fila da sala. A mensagem `history` é privada para o mesmo vínculo e identidade real. Aplique o lote confirmado de desenhos em uma transação Yjs. Recalcule os quadros privados ao mudar a composição dos tokens.

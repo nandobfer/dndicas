@@ -1,0 +1,43 @@
+# Combate da mesa humana · DND-92
+
+Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** acompanha a montagem e a rodada. O mestre pode adicionar, remover, ordenar por iniciativa ou arrastar e usar as setas. A vez é informativa. As regras vivem em `src/features/campaigns/combat/`.
+
+## Estado e escrita
+
+- `campaign_characters.sheet` e `campaign_npcs` guardam os PV da campanha. Cargas, espaços e exaustão do personagem ficam na ficha. `conditions` guarda chaves do catálogo; exaustão do personagem deriva do nível. `focus` ausente ou nulo significa sem concentração, texto vazio significa concentração sem nome e outro texto identifica o efeito. A característica de concentração no cadastro da magia não ativa esse estado.
+- Dano consome temporários antes dos atuais. Cura respeita o máximo. Zero preserva vez, condições e concentração. Ajustes absolutos e alterações de recursos exigem a revisão atual. O PATCH legado de NPC com delta e temporários juntos define os dois saldos; um delta negativo isolado aplica dano.
+- `campaign_combats` contém um documento por campanha. `fight` identifica o encontro, revisão, fase, rodada, vez e lista ordenada de referências `character:id` ou `npc:id`. A lista é independente da publicação. Só existe uma entrada por instância. Iniciativa `null` está pendente; zero e negativos são válidos. A ordem automática considera total, Destreza, personagem e entrada. Mover uma linha liga o modo manual até ordenar novamente.
+- O primeiro turno começa na rodada 1. Remover o ativo seleciona o sucessor, passando à próxima rodada se necessário. Sem participantes, volta à montagem. Encerrar limpa a ordem e mantém os recursos. A pilha de desfazer do mapa não inclui esses comandos.
+
+## Acesso e projeção
+
+`campaigns.play`, vínculo ativo, identidade efetiva e identidade real são verificados pela infraestrutura da mesa. Administrar o combate exige o dono com papel de mestre. Personagem próprio ou NPC com leitura permite consultar e rolar; editar NPC exige leitura e edição. Movimento é independente.
+
+| Informação | Mestre | Responsável com leitura | Demais jogadores |
+|---|---|---|---|
+| Ordem e destaque | Todos | Só representações públicas | Só representações públicas |
+| PV de personagem público | Exatos | Exatos | Exatos |
+| PV de criatura pública | Exatos | Exatos | Ileso, Ferido, Muito ferido ou Caído |
+| Condições e indicador de concentração | Sim | Sim | Sim, para visíveis |
+| Ficha, CA e nome do efeito | Sim | Sim | Não |
+| Notas do mestre | Só no editor de NPC | Não | Não |
+
+`server/combat-dto.ts` carrega instâncias e tokens em lote. `project` usa somente tokens públicos para terceiros. Acesso previamente concedido à ficha permanece; sem token público a criatura sai da ordem dos jogadores e a rolagem vinculada é recusada inclusive ao mestre. Use iniciativa manual. A barra livre continua pública. A vez oculta fica sem destaque público.
+
+## Entrega e recuperação
+
+Quando a sala desconecta, a mesa suspende as janelas e os indicadores até revalidar a projeção por HTTP. A verificação se repete a cada 15 segundos enquanto o socket estiver indisponível. Perder a chave de leitura fecha a ficha. A pendência de confirmação de uma rolagem bloqueia apenas novas rolagens.
+
+O cabeçalho da ficha enfileira **Tirar** e **Curar** com o autosave. Na mesa usa o comando de estado; no lobby usa `PATCH /api/campaigns/[id]/characters/[personagem]/hp` com `If-Match` e `{ action: "damage" | "heal", amount }`. Ambos aplicam `adjust` no saldo persistido. O campo de quantidade é limpo após confirmação. O autosave adota o valor oficial mesmo quando limitado pelo servidor e preserva edições locais posteriores ao envio.
+
+O bloco de monstro aceita expressões com tipo de dano, inclusive somas do catálogo como `1d8 + 3 concussão + 2d10 elétrico`, em um único lançamento. Dano fixo (`5 perfurante`) gera um resultado sem dados, com parcela fixa no histórico e sem animação 3D. Alternativas e condicionais exigem composição manual.
+
+**Rolar pendentes** vincula a fila ao encontro atual. Antes de cada lançamento, o painel confere se o combatente ainda está na ordem com iniciativa pendente. Encerrar ou trocar o encontro descarta o restante do lote, inclusive quando falta a confirmação de uma rolagem.
+
+`GET /api/campaigns/[id]/table/combat` entrega a visão individual sem cache. `combat-watch` solicita o estado na sala; partes anteriores a `combat-state` pertencem à mesma entrega serial. `sequence` usa a revisão da campanha para descartar respostas antigas. Alterações privadas não disparam a entrega se a projeção permanece igual. O Canvas lê o mapa de indicadores em memória.
+
+`combat` carrega UUID, revisão do alvo e comando estrito. A transação disputa a revisão da campanha e grava a alteração e `campaign_combat_operations` juntos. Uma assinatura divergente gera conflito. Após confirmação há auditoria e aviso do lobby. Na perda de ACK, `useCampaignCombat` consulta `GET .../combat/operations/[operationId]` antes de reenviar. A revisão do encontro é independente da revisão de PV. O editor serializa o autosave, rejeita resposta obsoleta e preserva rascunho em conflito.
+
+`sheet-roll` usa a deduplicação do [rolador](campaign-dice.md). A ficha atual fornece bônus e dados; o servidor valida tipo, quantidade, faces e modo. Fórmulas ambíguas devem ser compostas manualmente. Iniciativa só preenche uma posição pendente no encontro indicado. Rolar não aplica dano nem consome recursos. O histórico preserva a identificação pública no momento do lançamento.
+
+Alterações de preparação confirmadas avisam a fila da sala independentemente do Pusher. Controle, remoção e mudanças de autorização exigem nova admissão. Nunca grave estado de combate em Yjs ou Awareness. [Roteiro de validação](../../docs/campaigns/validacao-dnd-92.md).

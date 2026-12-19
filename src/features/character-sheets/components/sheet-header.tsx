@@ -106,7 +106,9 @@ export function buildCharacterPortraitAIPayload(sheet: CharacterSheet, items: Ch
 
 export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = false, isOwlbear = false }: UseSheetHeaderSectionsProps) {
   const { watch, setFieldLocally, patchField } = form
-  const {portrait} = useSheetConfig()
+  const {portrait,adjustHp,hpBusy} = useSheetConfig()
+  const [adjusting, setAdjusting] = useState(false)
+  const [hpError, setHpError] = useState("")
   const hitDiceValue = (watch("hitDiceTotal") || "d8") as DiceType
   const level = watch("level") ?? sheet.level ?? 1
   const hpCurrent = watch("hpCurrent") ?? 0
@@ -181,7 +183,7 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
   const armorClassBonuses = watch("armorClassBonuses") ?? sheet.armorClassBonuses ?? []
   const hpHealCap = hpMax > 0 ? hpMax : 0
   const parsedHpAdjustment = parseInt(hpAdjustmentValue, 10)
-  const isHpAdjustmentValid = Number.isFinite(parsedHpAdjustment) && parsedHpAdjustment > 0
+  const isHpAdjustmentValid = !adjusting && !hpBusy && Number.isFinite(parsedHpAdjustment) && parsedHpAdjustment > 0
 
   const handleDeathSaveToggle = (field: "deathSavesSuccess" | "deathSavesFailure", index: number) => {
     if (isReadOnly) return
@@ -209,8 +211,21 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
     closeTimeoutRef.current = setTimeout(() => setIsProgressionOpen(false), 120)
   }
 
-  const handleHitPointAdjustment = (mode: "damage" | "heal") => {
+  const handleHitPointAdjustment = async (mode: "damage" | "heal") => {
     if (isReadOnly || !isHpAdjustmentValid) return
+    if (adjustHp) {
+      setAdjusting(true)
+      setHpError("")
+      try {
+        await adjustHp(mode, parsedHpAdjustment)
+        setHpAdjustmentValue("0")
+      } catch {
+        setHpError("Ajuste de PV não confirmado. Confira o saldo antes de tentar novamente.")
+      } finally {
+        setAdjusting(false)
+      }
+      return
+    }
 
     const nextValue = mode === "damage"
       ? Math.max(0, hpCurrent - parsedHpAdjustment)
@@ -255,7 +270,7 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
                   onRemove={() => portrait ? void portrait(null).then(()=>setFieldLocally('photo',null)).catch(()=>undefined) : patchField("photo", null)}
                   aspectRatio="portrait"
                   disabled={isReadOnly}
-                  className="min-h-0 flex-1 [&>div]:h-full"
+                  className={adjustHp ? 'min-h-0 w-full [&>div]:w-full' : 'min-h-0 flex-1 [&>div]:h-full'}
                   getAIPayload={() => buildCharacterPortraitAIPayload(currentSheet, items)}
                   aiContextLabel="Personagem"
                 />
@@ -500,6 +515,7 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
               <SheetInput
                 type="number"
                 label="Atual"
+                aria-label="PV atuais da ficha"
                 value={hpCurrent}
                 onChangeValue={(val) => patchField("hpCurrent", parseInt(val) || 0)}
                 showControls
@@ -561,6 +577,8 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
               type="number"
               min={0}
               value={hpAdjustmentValue}
+              disabled={adjusting || hpBusy}
+              aria-label="Valor do ajuste de PV"
               onChange={(event) => setHpAdjustmentValue(event.target.value)}
               onChangeValue={(val) => setHpAdjustmentValue(val)}
               debounceMs={0}
@@ -586,6 +604,7 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
             >
               Curar
             </motion.button>
+            {hpError && <p role="alert" className="col-span-full text-xs text-red-300">{hpError}</p>}
           </motion.div>
         </div>
       </GlassCardContent>

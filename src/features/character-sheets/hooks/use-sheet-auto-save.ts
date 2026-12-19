@@ -13,8 +13,6 @@ interface UseSheetAutoSaveOptions {
 }
 
 export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSaveOptions) {
-    const { mutate: patch, isPending } = usePatchSheet(sheet?._id, sheet?.slug)
-
     const form = useForm<PatchSheetBody>({
         defaultValues: sheet as PatchSheetBody,
     })
@@ -26,19 +24,24 @@ export function useSheetAutoSave(sheet: CharacterSheet, options?: UseSheetAutoSa
         draft?.(dirty)
     }, [draft, dirty])
 
-    // Sync external value changes
-    useEffect(() => {
-        if (sheet) {
-            if (draft && dirty) {
-                const pending = Object.entries(form.getValues()).some(
-                    ([key, value]) =>
-                        form.getFieldState(key as keyof PatchSheetBody).isDirty &&
-                        JSON.stringify(value) !== JSON.stringify(sheet[key as keyof CharacterSheet]),
-                )
-                if (pending) return
-            }
-            reset(sheet as PatchSheetBody)
+    // A confirmação pode normalizar o valor enviado. Preserve só o que ainda é local.
+    function reconcile(official: CharacterSheet, sent: PatchSheetBody = {}) {
+        const values = form.getValues()
+        const keep = (Object.keys(values) as (keyof PatchSheetBody)[]).filter((key) => {
+            if (!form.getFieldState(key).isDirty) return false
+            const value = JSON.stringify(values[key])
+            return value !== JSON.stringify(official[key]) && !(Object.hasOwn(sent, key) && value === JSON.stringify(sent[key]))
+        })
+        reset(official as PatchSheetBody)
+        for (const key of keep) {
+            setValue(key, values[key], { shouldDirty: true, shouldTouch: true })
         }
+    }
+    const { mutate: patch, isPending } = usePatchSheet(sheet?._id, sheet?.slug, draft ? reconcile : undefined)
+    useEffect(() => {
+        if (!sheet) return
+        if (draft) reconcile(sheet)
+        else reset(sheet as PatchSheetBody)
     }, [reset, sheet])
 
     /**

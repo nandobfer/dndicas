@@ -11,6 +11,8 @@ import { CharacterTrait } from "@/features/character-sheets/models/character-tra
 import { loadLevelUpContext, LevelUpError, type LevelUpSheetDoc } from "@/features/character-sheets/level-up/level-up-context"
 import { levelUpChoicesSchema } from "@/features/character-sheets/level-up/level-up-schemas"
 import { Characters } from "../models/preparation"
+import { hpAdjustment } from "../combat/schema"
+import { adjust } from "../combat/rules"
 import { missing } from "./access"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
 
@@ -24,7 +26,10 @@ const collections = {
 type Collection = keyof typeof collections
 type Character = InstanceType<typeof Characters>
 const kinds = Object.keys(collections) as Collection[]
-const create = z.union([z.strictObject({ operation, sourceSheetId: objectId }), schemas.CreateAssistedSheetSchema.extend({ operation }).strict()])
+const create = z.union([
+    z.strictObject({ operation, sourceSheetId: objectId }),
+    schemas.CreateAssistedSheetSchema.extend({ operation }).strict(),
+])
 export function characterAccess(owner: boolean, memberId: string, responsible: string) {
     return owner || memberId === responsible
 }
@@ -212,6 +217,10 @@ export async function characters(ctx: Context): Promise<Result> {
             data = { success: true }
         } else throw invalid()
     } else if (row) throw missing()
+    else if (action === "hp" && method === "PATCH") {
+        const change = hpAdjustment.parse(ctx.body)
+        if (!adjust(doc.sheet, change.action === "damage" ? -change.amount : change.amount)) throw invalid()
+    }
     else if (action === "level-up" && ["GET", "POST"].includes(method)) data = await levelUp(doc, ctx)
     else if (action === "portrait" && ["GET", "POST", "DELETE"].includes(method)) {
         if (!ctx.write) return { data: null, key: doc.portraitKey }
@@ -225,6 +234,7 @@ export async function characters(ctx: Context): Promise<Result> {
         data = { success: true }
     } else if (method === "PATCH") {
         doc.sheet.set(schemas.PatchSheetSchema.omit({ photo: true }).strict().parse(ctx.body))
+        if (doc.sheet.hpCurrent != null) doc.sheet.hpCurrent = Math.max(0, Math.min(doc.sheet.hpCurrent, doc.sheet.hpMax ?? Infinity))
     } else if (ctx.write) throw invalid()
     if (!ctx.write) return { data: data ?? dto(doc, ctx), revision: doc.revision }
     doc.revision++
@@ -236,6 +246,13 @@ export async function characters(ctx: Context): Promise<Result> {
     await doc.save({ session })
     return {
         data: data ?? dto(doc, ctx),
-        effect: { id: resource, members: [doc.memberId], revision: doc.revision, previous, before, after: { ...summary(), fields, recordId } },
+        effect: {
+            id: resource,
+            members: [doc.memberId],
+            revision: doc.revision,
+            previous,
+            before,
+            after: { ...summary(), fields, recordId },
+        },
     }
 }

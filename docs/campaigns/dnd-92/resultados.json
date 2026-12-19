@@ -1,0 +1,80 @@
+{
+  "recovered": 2,
+  "externalHp": 17,
+  "ended": "ended",
+  "revoked": true,
+  "blockedReadmission": true,
+  "pendingRollTurn": true,
+  "clampedHp": 25,
+  "watched": 27,
+  "leaked": false,
+  "rolls": [
+    [
+      "Dano · Goblin 1",
+      3
+    ],
+    [
+      "Dano · Goblin 1",
+      5
+    ],
+    [
+      "Ataque · Goblin 1",
+      15
+    ],
+    [
+      "Percepção · Lia",
+      15
+    ],
+    [
+      "Salvaguarda de Sabedoria · Lia",
+      12
+    ],
+    [
+      "Dano · Lia",
+      10
+    ],
+    [
+      "Ataque · Lia",
+      12
+    ],
+    [
+      "Iniciativa · Lobo",
+      12
+    ],
+    [
+      "Iniciativa · Goblin 1",
+      8
+    ],
+    [
+      "Iniciativa · Lia",
+      12
+    ]
+  ],
+  "seq": [
+    21,
+    28
+  ],
+  "pv": {
+    "max": 25,
+    "current": 16,
+    "temp": 0
+  },
+  "order": [
+    [
+      "Goblin 2",
+      40
+    ],
+    [
+      "Lia de Ferro",
+      12
+    ],
+    [
+      "Lobo",
+      12
+    ],
+    [
+      "Goblin 1",
+      8
+    ]
+  ]
+}

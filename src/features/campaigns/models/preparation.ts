@@ -7,6 +7,8 @@ import { CharacterTrait } from "@/features/character-sheets/models/character-tra
 import { CharacterFeat } from "@/features/character-sheets/models/character-feat"
 
 const common = {
+    conditions: [String],
+    focus: String,
     campaignId: { type: String, required: true },
     createdBy: { type: String, required: true },
     updatedBy: String,
@@ -21,6 +23,8 @@ function embedded<T>(schema: Schema<T>) {
     return child
 }
 interface CharacterAggregate {
+    conditions: string[]
+    focus?: string | null
     campaignId: string
     memberId: string
     createdBy: string
