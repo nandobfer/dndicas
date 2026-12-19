@@ -57,14 +57,14 @@ function Stage({ d }: { d: TableDice }) {
                 className="absolute inset-x-16 top-2 z-10 flex max-h-[30%] flex-wrap justify-center gap-1 overflow-hidden"
             >
                 {error && <p className="rounded-lg bg-black/80 p-1 text-xs text-white">{error}</p>}
-                {rows.map(({ author, result }) => (
+                {rows.map(({ author, result,label }) => (
                     <div
                         key={result.rollId}
                         data-launch={result.rollId}
                         style={authorStyle(author.primaryColor)}
                         className="flex max-w-full items-center gap-2 rounded-xl px-3 py-1 text-sm font-semibold shadow-lg"
                     >
-                        <span className="truncate" title={`${author.name} · ${diceFormula(result)}`}>{author.name} · {diceFormula(result)}</span>
+                        <span className="truncate" title={`${author.name} · ${diceFormula(result)}`}>{label&&`${label} · `}{author.name} · {diceFormula(result)}</span>
                         {d.rolling.includes(result.rollId) ? (
                             "Rolando…"
                         ) : (

@@ -1,6 +1,7 @@
 "use client"
 
 import { cn } from "@/core/utils"
+import {SheetRoll} from '@/features/campaign-shared/components/sheet-roll'
 import { attributeColors, rarityColors } from "@/lib/config/colors"
 import { CalcTooltip } from "./calc-tooltip"
 import { SheetInput } from "./sheet-input"
@@ -102,6 +103,7 @@ export function AttributeBlock({
             <div className="flex items-center justify-between">
                 <span className={cn("text-[9px] font-black uppercase tracking-widest", colors.text)}>{label}</span>
                 <span className="text-[8px] font-bold uppercase text-white/30">{abbr}</span>
+                <SheetRoll roll="ability" choice={attributeKey} label={label}/>
             </div>
 
             {/* Modifier circle + value input row */}
@@ -152,6 +154,7 @@ export function AttributeBlock({
                             {formatMod(savingThrow.value)}
                         </span>
                         <span className="text-[9px] text-white/50 group-hover/st:text-white/80 transition-colors">Salvaguarda</span>
+                        <SheetRoll roll="save" choice={attributeKey} label={`salvaguarda de ${label}`}/>
                     </div>
                 </CalcTooltip>
             </div>
@@ -176,6 +179,7 @@ export function AttributeBlock({
                                     <span className="text-[9px] text-white/50 group-hover/sk:text-white/80 transition-colors leading-tight">
                                         {skill.name}
                                     </span>
+                                    <SheetRoll roll="skill" choice={skill.name} label={skill.name}/>
                                 </div>
                             </CalcTooltip>
                         </div>

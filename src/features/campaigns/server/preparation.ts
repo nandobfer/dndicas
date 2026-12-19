@@ -17,6 +17,14 @@ import { cleanup, copyCatalogPortrait, uploadCampaignImage } from "./covers"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
 
 type Kind = "characters" | "npcs"
+export async function notifySheet(id: string, ownerId: string, event: Kind | "control", members: Effect["members"]) {
+    try {
+        const users = await MemberModel.distinct("userId", { campaignId: id, status: "joined", _id: { $in: members.filter(Boolean) } })
+        await publishToChannels([...new Set([ownerId, ...users])].map(campaignsUserChannel), CAMPAIGN_EVENTS[event], { campaignId: id })
+    } catch (err) {
+        logger.warn({ err, campaignId: id }, "Falha ao notificar alterações no lobby")
+    }
+}
 export const objectId = z.string().regex(/^[a-f\d]{24}$/)
 export const operation = z.string().uuid()
 export const forbidden = () => new DomainError(403, "Sem permissão para esta ação.")
@@ -72,7 +80,8 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         const { id: userId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
         const path = (params as { path?: string[] }).path ?? []
         const [resource, action, row] = path
-        if (path.length > 3 || (resource && !objectId.safeParse(resource).success) || (row && !objectId.safeParse(row).success)) throw missing()
+        if (path.length > 3 || (resource && !objectId.safeParse(resource).success) || (row && !objectId.safeParse(row).success))
+            throw missing()
         const write = req.method !== "GET",
             portrait = action === "portrait"
         const body = write && !portrait && req.method !== "DELETE" ? await req.json().catch(() => null) : null
@@ -107,6 +116,8 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 preflight,
                 originalKey,
             })
+            if (result.effect && resource && !action && req.method === "DELETE")
+                await (await import("./combat")).detach(id, `${kind === "characters" ? "character" : "npc"}:${resource}`, userId, session)
             return { ...result, id, ownerId: campaign.ownerId }
         }
         async function prepare() {
@@ -127,7 +138,8 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         const result = await prepare().catch(async (err) => {
             if (portraitKey) await cleanup(portraitKey)
             if (err instanceof LevelUpError) throw new DomainError(err.status, err.message)
-            if (err instanceof z.ZodError || err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError) throw invalid()
+            if (err instanceof z.ZodError || err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError)
+                throw invalid()
             throw err
         })
         if (portraitKey && !result.effect) await cleanup(portraitKey)
@@ -144,7 +156,9 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         }
         const { effect, id } = result
         if (effect) {
-            if(action==='control'||req.method==='DELETE') (await import('@/features/hocuspocus/server/lifecycle')).invalidateRooms(id)
+            if (action === "control" || (req.method === "DELETE" && !action))
+                (await import("@/features/hocuspocus/server/lifecycle")).invalidateRooms(id)
+            else (await import("./combat-refresh")).refreshCombat(id)
             if (effect.previous) await cleanup(effect.previous)
             await recordAudit({
                 userId,
@@ -164,14 +178,13 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                     const { notifyLink } = await import("./token-realtime")
                     await notifyLink(id, kind, effect.id)
                 }
-                const users = await MemberModel.distinct("userId", { campaignId: id, status: "joined", _id: { $in: effect.members.filter(Boolean) } })
-                await publishToChannels([...new Set([result.ownerId, ...users])].map(campaignsUserChannel), CAMPAIGN_EVENTS[effect.event ?? kind], {
-                    campaignId: id,
-                })
+                await notifySheet(id, result.ownerId, effect.event ?? kind, effect.members)
             } catch (err) {
                 logger.warn({ err, campaignId: id }, "Falha ao notificar alterações no lobby")
             }
         }
-        return ok(result.data, { headers: { "Cache-Control": "private, no-store", "X-Revision": String(effect?.revision ?? result.revision ?? 0) } })
+        return ok(result.data, {
+            headers: { "Cache-Control": "private, no-store", "X-Revision": String(effect?.revision ?? result.revision ?? 0) },
+        })
     })
 }

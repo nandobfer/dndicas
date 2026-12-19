@@ -10,7 +10,8 @@ export function inView(t: View, f: Frame) {
         z = worldToScreen(f.camera, b.max)
     return z.x >= 0 && z.y >= 0 && a.x <= f.view.width && a.y <= f.view.height
 }
-export function drawToken(ctx: CanvasRenderingContext2D, t: View, f: Frame, pool: ReturnType<typeof imagePool>) {
+import {drawCombat} from './combat-renderer'
+export function drawToken(ctx: CanvasRenderingContext2D, t: View, f: Frame, pool: ReturnType<typeof imagePool>,actor?:import('../combat/schema').ActorView) {
     const w = t.size.width * f.grid.size,
         h = t.size.height * f.grid.size,
         u = 1 / f.camera.zoom,
@@ -51,6 +52,7 @@ export function drawToken(ctx: CanvasRenderingContext2D, t: View, f: Frame, pool
         ctx.stroke()
     }
     ctx.restore()
+    if(actor&&!t.missing)drawCombat(ctx,actor,w,h,u,t.circle,t.rotation)
     if (t.layer === "creatures" || secret || t.locked || t.missing) {
         ctx.textAlign = "center"
         ctx.font = `600 ${12 * u}px sans-serif`

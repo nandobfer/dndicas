@@ -1,4 +1,5 @@
 "use client"
+import {SheetRoll} from '@/features/campaign-shared/components/sheet-roll'
 
 import { motion, AnimatePresence } from "framer-motion"
 import { Plus, Trash2, Wand2 } from "lucide-react"
@@ -193,6 +194,7 @@ export function SpellList({ sheet, form, isReadOnly = false }: SpellListProps) {
                     <CalcTooltip formula={spellAttackBonus.formula} parts={spellAttackBonus.parts} result={spellAttackBonus.result}>
                         <div className="flex flex-col items-center gap-0.5 cursor-help">
                             <span className="text-xl font-black text-white">{formatMod(spellAttackBonus.value)}</span>
+                            <SheetRoll roll="magic" label="ataque mágico"/>
                             <span className="text-[8px] font-black uppercase tracking-widest text-white/30">Atq de Magia</span>
                         </div>
                     </CalcTooltip>

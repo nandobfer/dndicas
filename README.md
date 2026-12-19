@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Na mesa publicada, abra **Fichas** para consultar um personagem ou NPC e lançar dados pelos valores da ficha. O mestre monta o encontro em **Combate**, adiciona participantes e pode ajustar a iniciativa, a vez e a rodada. A ordem não bloqueia movimentos nem rolagens. [Regras de visibilidade e acompanhamento](aicontext/modules/campaign-combat.md).
+
 Na mesa publicada, escolha dados na barra inferior, ajuste as parcelas em **± Mod.** e clique nos dados centrais ou em **Jogar**. Com um único d20, escolha vantagem ou desvantagem. O botão de relógio abre o [histórico compartilhado da campanha](aicontext/modules/campaign-dice.md).
 
 Na mesa publicada, use **V** para selecionar tokens e desenhos juntos. Clique com o botão direito para escolher entre objetos sobrepostos. Em **Medir (R)**, marque **Manter como desenho** para guardar a área. [Atalhos e histórico da mesa](aicontext/modules/campaign-table-editor.md).

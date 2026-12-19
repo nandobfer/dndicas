@@ -24,7 +24,10 @@ const collections = {
 type Collection = keyof typeof collections
 type Character = InstanceType<typeof Characters>
 const kinds = Object.keys(collections) as Collection[]
-const create = z.union([z.strictObject({ operation, sourceSheetId: objectId }), schemas.CreateAssistedSheetSchema.extend({ operation }).strict()])
+const create = z.union([
+    z.strictObject({ operation, sourceSheetId: objectId }),
+    schemas.CreateAssistedSheetSchema.extend({ operation }).strict(),
+])
 export function characterAccess(owner: boolean, memberId: string, responsible: string) {
     return owner || memberId === responsible
 }
@@ -225,6 +228,7 @@ export async function characters(ctx: Context): Promise<Result> {
         data = { success: true }
     } else if (method === "PATCH") {
         doc.sheet.set(schemas.PatchSheetSchema.omit({ photo: true }).strict().parse(ctx.body))
+        if (doc.sheet.hpCurrent != null) doc.sheet.hpCurrent = Math.max(0, Math.min(doc.sheet.hpCurrent, doc.sheet.hpMax ?? Infinity))
     } else if (ctx.write) throw invalid()
     if (!ctx.write) return { data: data ?? dto(doc, ctx), revision: doc.revision }
     doc.revision++
@@ -236,6 +240,13 @@ export async function characters(ctx: Context): Promise<Result> {
     await doc.save({ session })
     return {
         data: data ?? dto(doc, ctx),
-        effect: { id: resource, members: [doc.memberId], revision: doc.revision, previous, before, after: { ...summary(), fields, recordId } },
+        effect: {
+            id: resource,
+            members: [doc.memberId],
+            revision: doc.revision,
+            previous,
+            before,
+            after: { ...summary(), fields, recordId },
+        },
     }
 }

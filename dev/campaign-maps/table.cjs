@@ -8,9 +8,10 @@ const { chromium } = require("playwright"),
 const tokens = process.argv.includes("--tokens") ? require("./tokens.cjs") : null
 const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
 const dice = process.argv.includes('--dice')
-const editor = process.argv.includes("--editor") || dice
+const combat=process.argv.includes('--combat')
+const editor = process.argv.includes("--editor") || dice || combat
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = dice ? 'docs/campaigns/dnd-91' : editor
+const out = combat?'docs/campaigns/dnd-92':dice ? 'docs/campaigns/dnd-91' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -40,7 +41,7 @@ let dropEvents = false
 let recoveryRequests
 global.notify = (channels, event, data) => {
     tokens?.event(channels, event, data)
-    if (dropEvents) return
+    if (dropEvents || global.combatOffline) return
     for (const [res, user] of streams)
         if (channels.includes("private-campaigns-u-" + user)) res.write(`data: ${JSON.stringify({ event, data })}\n\n`)
 }
@@ -66,7 +67,7 @@ const lab = {
         if (tools) for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
     },
     async serve({ req, res, app, url, id, NextRequest, css }) {
-        if(/^\/(sounds|textures|dice)\/[\w./-]+$/.test(url.pathname)){
+        if(url.pathname==='/papel.webp'||/^\/(sounds|textures|dice)\/[\w./-]+$/.test(url.pathname)){
             res.end(fs.readFileSync('public'+url.pathname))
             return true
         }
@@ -125,6 +126,7 @@ const lab = {
         }
         const sceneId = section === "scenes" && parts[1] === "tokens" ? parts[0] : undefined
         const handler =
+            section==='table'&&parts[0]==='combat'?(parts.splice(0,2),app.combatRoute):
             section==='table' && parts[0]==='rolls' ? (parts.shift(),parts.length?app.lookupRoute:app.historyRoute) :
             section === "table" && ["drawings", "tools", "commands", "operations"].includes(parts[0])
                 ? app[parts.shift()]
@@ -168,6 +170,7 @@ const lab = {
     },
 }
 lab.exports += `;export * from '@/features/campaigns/server/tools';export * from '@/features/campaigns/server/drawings'`
+lab.exports += `;export * from '@/features/campaigns/server/combat'`
 if (editor)
     lab.exports += `;export {commands} from '@/features/campaigns/server/table-commands';export {GET as operations} from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'`
 if (live) {
@@ -184,6 +187,7 @@ async function main() {
         })
     ).css
     const fixtures = {
+        '@/core/hooks/useAuth':`export const useAuth=()=>({userId:campaign.me.userId,isSignedIn:true,isLoaded:true})`,
         "next/navigation": `export const useRouter=()=>({replace:()=>document.body.innerText='Acesso revogado'})`,
         "next/link": 'export default "a"',
         "@/features/rules/components/entity-renderers": "export function renderEntity(){}",
@@ -192,11 +196,14 @@ async function main() {
         "../hooks/useCampaigns": `import {useCampaignRealtime} from '@/features/campaigns/hooks/useCampaignRealtime';export function useCampaign(){useCampaignRealtime(campaign.me.userId,campaign.id);return {data:campaign}};export const useCampaignAction=()=>({}),useSaveCampaign=()=>({}),useInviteLink=()=>({link:{data:{}},rotate:{}})`,
         "@/lib/pusher/client": `const events=new EventSource('/events'+location.search),listeners=new Map();events.onmessage=e=>{const {event,data}=JSON.parse(e.data);listeners.get(event)?.(data)};const c={bind:(k,v)=>listeners.set(k,v),unbind:k=>listeners.delete(k)};export const isPusherClientAvailable=()=>true,acquireChannel=name=>name.startsWith('presence-')?{bind:(k,v)=>{if(k==='pusher:subscription_succeeded')queueMicrotask(v)},unbind(){}}:c,releaseChannel=()=>{},getPusherClient=()=>({connection:c})`,
     }
+    fixtures['@/lib/pusher/client']+=';export function resetPusherClient(){}'
+    fixtures['@/features/rules/components/entity-renderers']+=';export const ENTITY_RENDERERS={}'
+    if(combat){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
     const js = await build({
         stdin: {
             loader: "tsx",
             resolveDir: process.cwd(),
-            contents: `import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {CampaignPage} from '@/features/campaigns/components/CampaignPage';createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}><CampaignPage campaignId={campaign.id} table={location.search==='?mesa=1'}/></QueryClientProvider>)`,
+            contents: `import {WindowProvider} from '@/core/context/window-context';import {GlassTooltipProvider} from '@/components/ui/glass-tooltip';import {createRoot} from 'react-dom/client';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {CampaignPage} from '@/features/campaigns/components/CampaignPage';createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}><WindowProvider><GlassTooltipProvider><CampaignPage campaignId={campaign.id} table={location.search==='?mesa=1'}/></GlassTooltipProvider></WindowProvider></QueryClientProvider>)`,
         },
         bundle: true,
         jsx: "automatic",

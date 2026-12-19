@@ -1,5 +1,7 @@
 # Mesa de Campanhas
 
+Na publicação, `CombatProvider` dentro de `DiceProvider` liga os botões Fichas e Combate, o menu do token e a iniciativa ao mesmo editor flutuante. A minimização mantém o conteúdo montado. Veja [combate](campaign-combat.md).
+
 O `DiceProvider` da publicação alimenta o [rolador compartilhado](campaign-dice.md) no overlay de `MapViewport`. A preparação privada usa o mesmo viewport sem esse conteúdo. As rolagens ficam fora da pilha de edição.
 
 O [editor da publicação](campaign-table-editor.md) reúne a seleção e o histórico de tokens e desenhos. A preparação mantém controles e histórico de rascunho próprios.

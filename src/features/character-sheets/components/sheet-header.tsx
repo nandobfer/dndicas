@@ -106,7 +106,7 @@ export function buildCharacterPortraitAIPayload(sheet: CharacterSheet, items: Ch
 
 export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = false, isOwlbear = false }: UseSheetHeaderSectionsProps) {
   const { watch, setFieldLocally, patchField } = form
-  const {portrait} = useSheetConfig()
+  const {portrait,adjustHp} = useSheetConfig()
   const hitDiceValue = (watch("hitDiceTotal") || "d8") as DiceType
   const level = watch("level") ?? sheet.level ?? 1
   const hpCurrent = watch("hpCurrent") ?? 0
@@ -211,6 +211,11 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
 
   const handleHitPointAdjustment = (mode: "damage" | "heal") => {
     if (isReadOnly || !isHpAdjustmentValid) return
+    if (adjustHp) {
+      adjustHp(mode, parsedHpAdjustment)
+      setHpAdjustmentValue("0")
+      return
+    }
 
     const nextValue = mode === "damage"
       ? Math.max(0, hpCurrent - parsedHpAdjustment)
@@ -255,7 +260,7 @@ export function useSheetHeaderSections({ sheet, form, items = [], isReadOnly = f
                   onRemove={() => portrait ? void portrait(null).then(()=>setFieldLocally('photo',null)).catch(()=>undefined) : patchField("photo", null)}
                   aspectRatio="portrait"
                   disabled={isReadOnly}
-                  className="min-h-0 flex-1 [&>div]:h-full"
+                  className={adjustHp ? 'min-h-0 w-full [&>div]:w-full' : 'min-h-0 flex-1 [&>div]:h-full'}
                   getAIPayload={() => buildCharacterPortraitAIPayload(currentSheet, items)}
                   aiContextLabel="Personagem"
                 />

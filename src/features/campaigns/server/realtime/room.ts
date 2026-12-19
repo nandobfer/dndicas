@@ -14,10 +14,22 @@ import { add } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { commitRoll } from "../dice-rolls"
+import { listeners } from "../combat-refresh"
+import { roomProjection } from "../combat-dto"
+import { commitCombat } from "../combat"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
-type Peer = { actor: Identity; member: string; owner: boolean; active: boolean; until: number; board: Board; checked: number; revision: number }
+type Peer = {
+    actor: Identity
+    member: string
+    owner: boolean
+    active: boolean
+    until: number
+    board: Board
+    checked: number
+    revision: number
+}
 type Position = Pick<View, "id" | "position" | "revision">
 async function check(s: Scope, a: Identity) {
     if (a.expires <= Date.now() || (await currentSessionVersion(a.realUserId)) !== (a.sessionVersion ?? 0)) throw missing()
@@ -59,6 +71,43 @@ export function allowedPositions(board: Board, items: Position[]) {
 async function open(s: Scope, first: Identity, remove: () => void) {
     const peers = new Map<string, Peer>(),
         gestures = new Gestures()
+    const watching = new Map<string, string>()
+    async function distribute(only?: string) {
+        let project: Awaited<ReturnType<typeof roomProjection>> | undefined
+        for (const [id, last] of watching) {
+            const q = peers.get(id)
+            if (!q || !valid(q) || (only && only !== id)) continue
+            try {
+                project ??= await roomProjection(s, q.actor.id)
+                await verify(q)
+            } catch (error) {
+                if (!(error instanceof DomainError)) throw error
+                drop(id)
+                continue
+            }
+            const view = project(q.member, q.owner)
+            if (closed || peers.get(id) !== q || !valid(q)) continue
+            const signature = JSON.stringify({ ...view, sequence: 0 })
+            if (last === signature && !only) continue
+            watching.set(id, signature)
+            let size = 0,
+                batch: typeof view.actors = []
+            for (const a of view.actors) {
+                const bytes = Buffer.byteLength(JSON.stringify(a))
+                if (size + bytes > 24000 && batch.length) {
+                    link.send(id, { type: "combat-part", actors: batch })
+                    batch = []
+                    size = 0
+                }
+                batch.push(a)
+                size += bytes
+            }
+            link.send(id, { type: "combat-state", snapshot: { ...view, actors: batch } })
+        }
+    }
+    function refresh(id: string) {
+        if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(() => link.close())
+    }
     let closed = false,
         timer: ReturnType<typeof setInterval> | undefined,
         idle = Date.now(),
@@ -104,6 +153,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         },
         () => {
             closed = true
+            listeners.delete(refresh)
             clearInterval(timer)
             remove()
         },
@@ -122,6 +172,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         for (const { id } of members) link.send(id, { type: "roster", members, diceSince: peers.get(id)!.revision })
     }
     function drop(id: string) {
+        watching.delete(id)
         peers.delete(id)
         gestures.orders.delete(id)
         link.revoke(id)
@@ -195,19 +246,44 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             return
         }
         if (!m || !valid(p)) return discard?.()
-        if (m.type === "dice-roll") {
-            const { operation, terms, modifierParts, mode } = m
+        if (m.type === "combat-watch") {
+            await verify(p)
+            watching.set(id, "")
+            await distribute(id)
+            return
+        }
+        if (m.type === "combat") {
+            await verify(p)
+            if (closed || !valid(p) || peers.get(id) !== p) return
+            const { operation, cmd, revision } = m
+            let confirmed: number
+            try {
+                confirmed = await commitCombat(s, p.actor, { operation, cmd, revision })
+            } catch (error) {
+                if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "combat-refused", operation })
+                else link.close()
+                return
+            }
+            await distribute()
+            await verify(p)
+            if (!closed && valid(p)) link.send(id, { type: "combat-ack", operation, revision: confirmed })
+            return
+        }
+        if (m.type === "dice-roll" || m.type === "sheet-roll") {
+            const { type: kind, ...input } = m
+            const { operation } = input
             let saved
             try {
                 await verify(p)
                 if (closed || !valid(p) || peers.get(id) !== p) return
-                saved = await commitRoll(s, p.actor, { terms, modifierParts, mode, operation })
+                saved = await commitRoll(s, p.actor, input)
             } catch (error) {
                 if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "dice-refused", operation })
                 else link.close()
                 return
             }
             const { entry, repeated } = saved
+            if (kind === "sheet-roll") await distribute()
             await Promise.all(
                 [...peers].map(async ([peer, q]) => {
                     if (!valid(q) || (repeated && peer !== id)) return
@@ -242,6 +318,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                         if (valid(q) && q.member === p.member && q.actor.realUserId === p.actor.realUserId)
                             link.send(peer, { type: "history", cursor: result.cursor })
                 if (result.refreshTokens) {
+                    await distribute()
                     // Cada aba recebe apenas o quadro autorizado para o seu vínculo.
                     for (const [peer, q] of peers) {
                         if (!valid(q)) continue
@@ -344,6 +421,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         link.close()
         throw e
     }
+    listeners.add(refresh)
     timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()

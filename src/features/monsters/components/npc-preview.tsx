@@ -13,6 +13,9 @@ import type { Monster } from "../types/monsters.types"
 import { formatMonsterHitPointAverage, formatSigned, getMonsterHitPointAverage, getMonsterPassivePerception, getMonsterProficiencyBonus, getMonsterSavingThrowBonus, getMonsterSkillBonus, getMonsterXp, isMonsterHitPointFormulaStatic } from "../utils/monster-calculations"
 import { ALIGNMENT_LABELS, ATTRIBUTE_KEYS, ATTRIBUTE_LABELS, CONDITION_LABELS, MONSTER_SIZE_LABELS, MONSTER_TYPE_LABELS, SKILL_NAMES } from "./monster-options"
 import { NpcParamPreview } from "./npc-param-preview"
+import {SheetRoll,SheetRollContext} from '@/features/campaign-shared/components/sheet-roll'
+import {useContext} from 'react'
+import type {Choice} from '@/features/campaigns/combat/schema'
 import { EntityAIUnderstandButton } from "@/features/entity-understanding/components/entity-ai-understand-button"
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -24,11 +27,12 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     )
 }
 
-function ParamList({ title, items }: { title: string; items?: Monster["actions"] }) {
+function ParamList({ title, items,group }: { title: string; items?: Monster["actions"];group?:Choice['group'] }) {
+    const launch=useContext(SheetRollContext)
     if (!items || items.length === 0) return null
     return (
         <Section title={title}>
-            <div className="grid gap-2">{items.map((item, index) => <NpcParamPreview key={item._id || `${title}-${index}`} param={item} />)}</div>
+            <div className="grid gap-2">{items.map((item, index) => <div key={item._id || `${title}-${index}`} className="contents"><NpcParamPreview param={item} />{launch&&group&&(item.attackRoll!=null||item.hitRoll)&&<div className="flex items-center gap-2 text-xs">{item.attackRoll!=null&&<>Ataque <SheetRoll roll="attack" label="ataque" group={group} choice={String(index)}/></>}{item.hitRoll&&<>Dano <SheetRoll roll="damage" label="dano" group={group} choice={String(index)}/></>}</div>}</div>)}</div>
         </Section>
     )
 }
@@ -164,6 +168,7 @@ export function NpcPreview({ monster, instance, showStatus = true, hideStatusChi
                             <div className={cn("text-[10px] font-bold", color.text)}>{label}</div>
                             <div className="flex items-baseline justify-center gap-1">
                                 <span className="text-base font-bold text-white">{formatSigned(mod)}</span>
+                                <SheetRoll roll="ability" choice={attribute} label={ATTRIBUTE_LABELS[attribute]}/>
                                 <span className="text-[10px] text-white/45">({monster.attributes[attribute]})</span>
                             </div>
                         </div>
@@ -227,12 +232,12 @@ export function NpcPreview({ monster, instance, showStatus = true, hideStatusChi
                 {monster.image && <div className="w-full md:w-[30%] shrink-0"><GlassImage src={monster.image} alt={monster.name} /></div>}
             </div>
 
-            <ParamList title="Traços" items={monster.traits} />
-            <ParamList title="Ações" items={monster.actions} />
-            <ParamList title="Ações Bônus" items={monster.bonusActions} />
-            <ParamList title="Reações" items={monster.reactions} />
-            <ParamList title={`Ações Lendárias${monster.legendaryActionUses ? ` (${monster.legendaryActionUses}/rodada)` : ""}`} items={monster.legendaryActions} />
-            <ParamList title={`Ações de Covil${monster.lairActionInitiative ? ` (iniciativa ${monster.lairActionInitiative})` : ""}`} items={monster.lairActions} />
+            <ParamList group="traits" title="Traços" items={monster.traits} />
+            <ParamList group="actions" title="Ações" items={monster.actions} />
+            <ParamList group="bonusActions" title="Ações Bônus" items={monster.bonusActions} />
+            <ParamList group="reactions" title="Reações" items={monster.reactions} />
+            <ParamList group="legendaryActions" title={`Ações Lendárias${monster.legendaryActionUses ? ` (${monster.legendaryActionUses}/rodada)` : ""}`} items={monster.legendaryActions} />
+            <ParamList group="lairActions" title={`Ações de Covil${monster.lairActionInitiative ? ` (iniciativa ${monster.lairActionInitiative})` : ""}`} items={monster.lairActions} />
             <ParamList title="Efeitos Regionais" items={monster.regionalEffects} />
 
             <EntitySource source={monster.source} originalName={monster.originalName} />

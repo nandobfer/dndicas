@@ -88,13 +88,23 @@ function MaximumHp({ value, save, pending }: { value: number; save: (maximum: nu
         </div>
     )
 }
-export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?: boolean }) {
+export function CampaignNpcs({
+    campaign,
+    paused,
+    only,
+    apply,
+}: {
+    campaign: Campaign
+    paused?: boolean
+    only?: string
+    apply?: (c: import("../../combat/schema").Change) => void
+}) {
     const { rows, query, save, submit, pending } = usePreparation<Npc>(campaign, "npcs", paused)
     const blocked = paused || query.isError
     const owner = campaign.me.role === "owner",
         manage = owner && campaign.status === "active"
     const [search, setSearch] = useState(""),
-        [expanded, expand] = useState<string>(),
+        [expanded, expand] = useState<string | undefined>(only),
         [picker, pick] = useState<PickerMode>(),
         [draft, prepare] = useState<Draft>()
     const [form, edit] = useState<"new" | Npc>(),
@@ -153,15 +163,19 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
             await saveImage(result, monster.image).catch(() => toast.error("NPC criado. Reenvie o retrato em Editar NPC."))
         return result
     }
-    const filtered = rows.filter((n) => n.source.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+    const filtered = rows.filter((n) =>
+        only ? n.id === only : n.source.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+    )
     return (
         <div className="space-y-4 pt-4">
-            <div className="flex flex-wrap items-center gap-3 rounded-3xl border border-white/10 bg-black/20 p-3">
-                <div className="min-w-44 flex-1">
-                    <SearchInput value={search} onChange={setSearch} placeholder="Buscar NPCs da campanha..." />
+            {!only && (
+                <div className="flex flex-wrap items-center gap-3 rounded-3xl border border-white/10 bg-black/20 p-3">
+                    <div className="min-w-44 flex-1">
+                        <SearchInput value={search} onChange={setSearch} placeholder="Buscar NPCs da campanha..." />
+                    </div>
+                    {manage && <AddNpcMenu onCreate={() => edit("new")} onPick={pick} />}
                 </div>
-                {manage && <AddNpcMenu onCreate={() => edit("new")} onPick={pick} />}
-            </div>
+            )}
             {query.isLoading ? (
                 <p>Carregando NPCs…</p>
             ) : query.isError ? (
@@ -183,8 +197,10 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                             isExpanded={expanded === n.id}
                             isPending={pending}
                             onToggle={() => expand(expanded === n.id ? undefined : n.id)}
-                            onApplyHpDelta={(_, delta) => hp({ delta })}
-                            onCommitTempHp={(_, hpTemp) => hp({ hpTemp })}
+                            onApplyHpDelta={(_, delta) =>
+                                apply ? apply({ action: delta < 0 ? "damage" : "heal", amount: Math.abs(delta) }) : hp({ delta })
+                            }
+                            onCommitTempHp={(_, hpTemp) => (apply ? apply({ action: "set", fields: { hpTemp } }) : hp({ hpTemp }))}
                             onRequestRemove={manage ? unlink : undefined}
                         />
                         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -207,7 +223,11 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                                 <MaximumHp
                                     value={n.hpMax}
                                     pending={pending || blocked}
-                                    save={(hpMax) => save({ method: "PATCH", suffix: `/${n.id}/hp`, body: { hpMax } })}
+                                    save={async (hpMax) =>
+                                        apply
+                                            ? apply({ action: "set", fields: { hpMax } })
+                                            : save({ method: "PATCH", suffix: `/${n.id}/hp`, body: { hpMax } })
+                                    }
                                 />
                             )}
                         </div>
@@ -216,7 +236,9 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                             (manage ? (
                                 <Notes
                                     npc={n}
-                                    save={(masterNotes, revision) => save({ method: "PATCH", suffix: `/${n.id}`, revision, body: { masterNotes } })}
+                                    save={(masterNotes, revision) =>
+                                        save({ method: "PATCH", suffix: `/${n.id}`, revision, body: { masterNotes } })
+                                    }
                                 />
                             ) : (
                                 <p>{n.masterNotes}</p>
@@ -242,7 +264,11 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                 <NpcFormModal
                     isOpen
                     title={form === "new" ? "Criar NPC" : "Editar NPC"}
-                    subtitle={blocked ? "Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido." : "NPC exclusivo desta campanha."}
+                    subtitle={
+                        blocked
+                            ? "Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido."
+                            : "NPC exclusivo desta campanha."
+                    }
                     npc={form === "new" ? null : form.source}
                     isSubmitting={pending || blocked}
                     onClose={() => edit(undefined)}
@@ -255,15 +281,21 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                     onSave={async (data) => {
                         prepare({ operation: randomId(), sourceKind: "custom", monster: { ...data, _id: "draft" } as Monster })
                     }}
-                    onSaveChanges={form === "new" ? undefined : async (changes, image) => {
-                        const updated = await save({
-                            method: "PATCH",
-                            suffix: `/${form.id}`,
-                            revision: form.revision,
-                            body: { statBlock: changes },
-                        })
-                        await saveImage(updated, image).catch(() => toast.error("Ficha salva. Abra a edição para reenviar o retrato."))
-                    }}
+                    onSaveChanges={
+                        form === "new"
+                            ? undefined
+                            : async (changes, image) => {
+                                  const updated = await save({
+                                      method: "PATCH",
+                                      suffix: `/${form.id}`,
+                                      revision: form.revision,
+                                      body: { statBlock: changes },
+                                  })
+                                  await saveImage(updated, image).catch(() =>
+                                      toast.error("Ficha salva. Abra a edição para reenviar o retrato."),
+                                  )
+                              }
+                    }
                 />
             )}
             {draft && (
@@ -291,13 +323,18 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                     onConfirm={async (_, __, value, method = "manual", animationId) => {
                         if (blocked || confirming.current || withoutPortrait) return
                         const selected = method === "roll" ? roll.current : null
-                        if (method === "roll" && (!selected?.previewId || selected.operation !== draft.operation || selected.animationId !== animationId)) return
+                        if (
+                            method === "roll" &&
+                            (!selected?.previewId || selected.operation !== draft.operation || selected.animationId !== animationId)
+                        )
+                            return
                         confirming.current = true
                         try {
                             await link(method, value, false, selected?.previewId)
                             prepare(undefined)
                         } catch (err) {
-                            if (err instanceof Error && err.cause === "PORTRAIT_UNAVAILABLE") offerSkip({ method, value, rollId: selected?.previewId })
+                            if (err instanceof Error && err.cause === "PORTRAIT_UNAVAILABLE")
+                                offerSkip({ method, value, rollId: selected?.previewId })
                         } finally {
                             confirming.current = false
                             roll.current = null
@@ -312,7 +349,9 @@ export function CampaignNpcs({ campaign, paused }: { campaign: Campaign; paused?
                     description="Você pode voltar e tentar novamente ou vincular sem retrato e adicionar uma imagem depois em Editar NPC."
                     confirmLabel="Vincular sem retrato"
                     pending={pending || blocked}
-                    onOpenChange={(open) => { if (!open) offerSkip(undefined) }}
+                    onOpenChange={(open) => {
+                        if (!open) offerSkip(undefined)
+                    }}
                     onConfirm={async () => {
                         if (confirming.current || blocked) return
                         confirming.current = true

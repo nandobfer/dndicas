@@ -7,6 +7,7 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { intent } from "../dice/schema"
+import { linked } from "../combat/schema"
 import { DiceRolls, type RecordRoll } from "../models/dice-rolls"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { userLabels } from "./dto"
@@ -18,11 +19,11 @@ const conflict = () => new DomainError(409, "A mesa ou a rolagem mudou. Confira 
 
 /** Entrada exclusiva da sala, após verificar sessão e Perfix do remetente. */
 export async function commitRoll(scope: Scope, actor: { id: string; realUserId: string }, input: unknown) {
-    const { operation, ...formula } = intent.parse(input)
+    const parsed = z.union([intent, linked]).parse(input)
+    const { operation, ...formula } = parsed
     const { sceneId, version, accessVersion } = scope
     const campaignId = String((await requireCampaignMember(scope.id, actor.id)).campaign._id)
     const key = { campaignId, operation }
-    const modifier = formula.modifierParts.reduce((sum, p) => sum + p.value, 0)
     let result: ReturnType<typeof rollDice> | undefined
     const transact = (readWinner = false) =>
         mongoose.connection.transaction(
@@ -49,11 +50,28 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
                 const sequence = ++campaign.revision
                 await campaign.save({ session, timestamps: false })
                 const name = (await userLabels([actor.id])).get(actor.id)?.name ?? "Usuário"
-                result ??= rollDice({ ...formula, modifier })
+                const origin =
+                    "key" in parsed
+                        ? await (
+                              await import("./combat-rolls")
+                          ).resolveRoll(
+                              campaignId,
+                              sceneId,
+                              who.memberId,
+                              campaign.ownerId === actor.id && member.role === "owner",
+                              parsed,
+                              session,
+                          )
+                        : null
+                const { terms, mode, modifierParts } = "terms" in parsed ? parsed : origin!.formula
+                const modifier = modifierParts.reduce((n, p) => n + p.value, 0)
+                result ??= rollDice({ terms, mode, modifierParts, modifier })
+                await origin?.apply(result.total, actor.id)
                 const row: RecordRoll = {
                     ...key,
                     ...who,
                     signature,
+                    label: origin?.label,
                     sequence,
                     result,
                     rollId: result.rollId,

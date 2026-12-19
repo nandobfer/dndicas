@@ -1,7 +1,16 @@
 import type { CharacterSheetClientConfig } from "@/features/character-sheets/api/character-sheet-client-config"
 import type { Campaign } from "../types"
 
-export function campaignSheetClient(campaign: Campaign, id: string, revision: number, report: (message: string) => void, refresh: () => void) {
+import { fields, type Change } from "../combat/schema"
+export type StateWriter = (change: Change, revision: number) => Promise<number | undefined>
+export function campaignSheetClient(
+    campaign: Campaign,
+    id: string,
+    revision: number,
+    report: (message: string) => void,
+    refresh: () => void,
+    apply?: StateWriter,
+) {
     const scope = ["campaigns", campaign.me.userId, campaign.id, "editor", id],
         apiBase = `/api/campaigns/${campaign.id}/characters`
     const controls = new Set<string>()
@@ -18,7 +27,9 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
         const write = !!init.method && init.method !== "GET"
         async function request() {
             while (write && paused && !stopped && !conflict) {
-                await new Promise<void>((resolve) => { resume = resolve })
+                await new Promise<void>((resolve) => {
+                    resume = resolve
+                })
             }
             if (stopped || conflict) throw new Error("Edição interrompida.")
             // O evento pode chegar antes do X-Revision do PATCH anterior. Só agora a fila já processou essa resposta.
@@ -28,6 +39,22 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
                 throw new Error("Conflito de edição.")
             }
             const headers = new Headers(init.headers)
+            if (apply && input === `${apiBase}/${id}` && init.method === "PATCH" && typeof init.body === "string") {
+                const parsed = fields.safeParse(JSON.parse(init.body))
+                if (parsed.success) {
+                    const next = await apply({ action: "set", fields: parsed.data }, revision)
+                    if (!next || stopped) {
+                        conflict = true
+                        report("A ficha mudou. Guarde seu rascunho e reabra para continuar.")
+                        throw Error("Conflito de edição.")
+                    }
+                    revision = next
+                    refresh()
+                    const res = await fetch(input)
+                    if (!res.ok || Number(res.headers.get("X-Revision")) !== next) throw Error("A ficha mudou durante o salvamento.")
+                    return Response.json((await res.json()).data)
+                }
+            }
             if (write) headers.set("If-Match", String(revision))
             const response = await fetch(input, { ...init, headers })
             const payload = await response.json()
@@ -44,7 +71,7 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
                 revision = version
                 refresh()
             } else if (input === `${apiBase}/${id}`) {
-                if (version < revision) throw new Error("Resposta desatualizada.")
+                if (version < Math.max(revision, resumeRevision)) throw new Error("Resposta desatualizada.")
                 if ((dirty || pending || controls.size) && version > revision) {
                     conflict = true
                     report("Outra pessoa alterou a ficha. Guarde seu rascunho e reabra para continuar.")
@@ -73,6 +100,11 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
         return task
     }
     const config: CharacterSheetClientConfig = {
+        adjustHp: apply
+            ? (action, amount) => {
+                  void apply({ action, amount }, revision)
+              }
+            : undefined,
         scope,
         apiBase,
         transport,
@@ -86,7 +118,10 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
         portrait: async (file) => {
             const form = new FormData()
             if (file) form.set("file", file)
-            const response = await transport(`${apiBase}/${id}/portrait`, { method: file ? "POST" : "DELETE", body: file ? form : undefined })
+            const response = await transport(`${apiBase}/${id}/portrait`, {
+                method: file ? "POST" : "DELETE",
+                body: file ? form : undefined,
+            })
             return (await response.json()).photo ?? ""
         },
     }
@@ -102,6 +137,7 @@ export function campaignSheetClient(campaign: Campaign, id: string, revision: nu
             stopped = false
         },
         pause: (value: boolean, latestRevision = revision) => {
+            if (apply) resumeRevision = Math.max(resumeRevision, latestRevision)
             if (paused && !value && (pending || controls.size)) {
                 resumeRevision = Math.max(resumeRevision, latestRevision)
             }

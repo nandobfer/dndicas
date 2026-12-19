@@ -1,4 +1,5 @@
 "use client"
+import {SheetRoll} from '@/features/campaign-shared/components/sheet-roll'
 
 import { useCallback, useState } from "react"
 import { Plus, Trash2 } from "lucide-react"
@@ -76,6 +77,7 @@ export function useSheetAttacksAndTraitsSections({ sheet, form, isReadOnly = fal
                 <span className="text-[8px] font-black uppercase tracking-widest text-white/40 text-center">Iniciativa</span>
                 <CalcTooltip formula={calc.initiative.formula} parts={calc.initiative.parts} result={calc.initiative.result}>
                     <span className="text-xl font-black text-white">{formatMod(calc.initiative.value)}</span>
+                    <SheetRoll roll="initiative" label="iniciativa"/>
                 </CalcTooltip>
             </div>
 
@@ -153,15 +155,19 @@ export function useSheetAttacksAndTraitsSections({ sheet, form, isReadOnly = fal
                                 focusToken={!isReadOnly && focusAttackId === rowKey ? rowKey : null}
                                 onAutoFocusApplied={clearFocusAttackId}
                             />
+                            <div className="flex items-center">
                             <SheetInput
                                 compact
                                 value={String(attack.attackBonus ?? "")}
                                 onChangeValue={(v) => patchAttack.mutate({ attackId: attack._id, data: { attackBonus: v } })}
                                 placeholder="+7"
                                 inputClassName="text-center text-xs"
-                                className="w-[80px]"
+                                className="min-w-0 flex-1"
                                 readOnlyMode={isReadOnly}
                             />
+                            <SheetRoll roll="attack" label="ataque" choice={attack._id}/>
+                            </div>
+                            <div className="flex min-w-0 items-center"><div className="min-w-0 flex-1">
                             <CompactRichInput
                                 value={attack.damageType}
                                 onChange={() => {}}
@@ -170,6 +176,7 @@ export function useSheetAttacksAndTraitsSections({ sheet, form, isReadOnly = fal
                                 editorClassName="text-xs"
                                 disabled={isReadOnly}
                             />
+                            </div><SheetRoll roll="damage" label="dano" choice={attack._id}/></div>
                             <button
                                 type="button"
                                 disabled={isReadOnly}
