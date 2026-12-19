@@ -2,7 +2,7 @@ import { Schema, model, models, type Model, type InferSchemaType } from "mongoos
 import type { SceneInput } from "../scenes/schema"
 import type { Grid } from "../maps/schema"
 
-type Draft = SceneInput & { campaignId: string; revision: number; tokenRevision?:number; grid: Grid; createdBy: string; updatedBy: string }
+type Draft = SceneInput & { campaignId: string; revision: number; drawingRevision?:number; tokenRevision?:number; grid: Grid; createdBy: string; updatedBy: string }
 const draft = new Schema<Draft>(
     {
         campaignId: String,
@@ -12,6 +12,7 @@ const draft = new Schema<Draft>(
         grid: Schema.Types.Mixed,
         revision: Number,
         tokenRevision:Number,
+        drawingRevision:Number,
         createdBy: String,
         updatedBy: String,
     },

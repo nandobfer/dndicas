@@ -14,7 +14,9 @@ import { snapshot } from "./maps"
 import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
 import { clearTokenGestures } from "./token-realtime"
-import { sceneTokens } from './token-scenes'
+import { sceneTokens } from "./token-scenes"
+import { sceneDrawings } from "./drawing-scenes"
+import { clearTools } from "./tool-realtime"
 
 const conflict = () => new DomainError(409, "A cena ou a mesa mudou. Confira a versão atual antes de tentar novamente.", "SCENE_CONFLICT")
 const invalid = () => new DomainError(400, "Confira os dados da cena.")
@@ -24,19 +26,32 @@ async function library(campaignId: string, actor: string, target?: string) {
     const data = await mongoose.connection.transaction(
         async (session) => {
             const campaign = await requireReadingOwner(campaignId, actor, session)
-            const rows = await Scenes.find({ campaignId, ...(target ? { _id: target } : {}) })
+            const rows = await Scenes.find({
+                campaignId,
+                ...(target ? { _id: target } : {}),
+            })
                 .sort({ updatedAt: -1 })
                 .session(session)
                 .lean()
             const a = target ? null : campaign.table?.activeScene
             const links = a ? [...rows, a] : rows
-            const maps = await Maps.find({ campaignId, _id: { $in: links.map((r) => r.mapId) } })
+            const maps = await Maps.find({
+                campaignId,
+                _id: { $in: links.map((r) => r.mapId) },
+            })
                 .session(session)
                 .lean()
-            const versions = await MapVersions.find({ campaignId, _id: { $in: links.map((r) => r.mapVersionId) } })
+            const versions = await MapVersions.find({
+                campaignId,
+                _id: { $in: links.map((r) => r.mapVersionId) },
+            })
                 .session(session)
                 .lean()
-            const assets = await MapAssets.find({ campaignId, state: "ready", _id: { $in: versions.map((v) => v.assetId) } })
+            const assets = await MapAssets.find({
+                campaignId,
+                state: "ready",
+                _id: { $in: versions.map((v) => v.assetId) },
+            })
                 .session(session)
                 .lean()
             const items = rows.map((r): Scene => {
@@ -88,7 +103,15 @@ async function library(campaignId: string, actor: string, target?: string) {
 async function calibrated(campaignId: string, mapId: string, version: string, newLink: boolean, session: ClientSession) {
     const { v } = await snapshot(campaignId, mapId, version, session)
     if (!v.calibrated) throw new DomainError(400, "Confirme a calibração do mapa antes de criar a cena.")
-    if (newLink && !(await Maps.exists({ campaignId, _id: mapId, status: "active", currentVersionId: version }).session(session)))
+    if (
+        newLink &&
+        !(await Maps.exists({
+            campaignId,
+            _id: mapId,
+            status: "active",
+            currentVersionId: version,
+        }).session(session))
+    )
         throw new DomainError(409, "O mapa mudou. Selecione novamente uma versão ativa e calibrada.")
     return v.grid
 }
@@ -124,10 +147,19 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
     const result = await mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, actor, session)
-        const old = await SceneOperations.findOne({ campaignId, operation }).session(session)
+        const old = await SceneOperations.findOne({
+            campaignId,
+            operation,
+        }).session(session)
         if (old) {
             if (old.command !== command) throw conflict()
-            return { changed: false, id: old.sceneId, revision: old.revision, version: old.version, publish: false }
+            return {
+                changed: false,
+                id: old.sceneId,
+                revision: old.revision,
+                version: old.version,
+                publish: false,
+            }
         }
         const prior = campaign.table?.activeScene
         let version = campaign.table?.version ?? 0
@@ -144,7 +176,9 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         const creating = action === "duplicate" || action === "create"
         const scene = creating ? new Scenes({ campaignId, createdBy: actor, revision: 0 }) : source!
         const id = String(scene._id)
+        if (action === "duplicate" && source?.drawingRevision) scene.drawingRevision = 1
         if (target) await sceneTokens(campaignId, target, action, id, campaign.revision, session)
+        if (target) await sceneDrawings(campaignId, target, action, id, session)
         if (action === "delete") await scene.deleteOne({ session })
         else {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)
@@ -171,27 +205,52 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                 activeScene:
                     action === "delete"
                         ? null
-                        : { sceneId: id, sceneRevision: scene.revision, name: scene.name, mapId, mapVersionId, grid: scene.grid, imageRevision },
+                        : {
+                              sceneId: id,
+                              sceneRevision: scene.revision,
+                              name: scene.name,
+                              mapId,
+                              mapVersionId,
+                              grid: scene.grid,
+                              imageRevision,
+                          },
             })
             await campaign.save({ session })
         }
-        await new SceneOperations({ campaignId, operation, command, sceneId: id, revision: scene.revision, version }).save({ session })
+        await new SceneOperations({
+            campaignId,
+            operation,
+            command,
+            sceneId: id,
+            revision: scene.revision,
+            version,
+        }).save({ session })
         return { changed: true, id, revision: scene.revision, version, publish }
     })
     const created = result.changed && ["create", "duplicate"].includes(action)
     if (result.changed) {
         if (result.publish) clearTokenGestures(campaignId, result.version)
+        if (result.publish) clearTools(campaignId, result.version)
         await recordAudit({
             userId: actor,
             entidade: "CenaCampanha",
             entidadeId: result.id,
             acao: created ? "CRIAR" : action === "delete" ? "EXCLUIR" : "ATUALIZAR",
-            depois: { campaignId, action, revision: result.revision, version: result.version, realUserId },
+            depois: {
+                campaignId,
+                action,
+                revision: result.revision,
+                version: result.version,
+                realUserId,
+            },
         })
         await notifyScenes(campaignId, actor, result.publish ? result.version : undefined)
     }
     return ok(
         { id: result.id, revision: result.revision, version: result.version },
-        { status: created ? 201 : 200, headers: { ...privateHeaders, "X-Revision": String(result.revision) } },
+        {
+            status: created ? 201 : 200,
+            headers: { ...privateHeaders, "X-Revision": String(result.revision) },
+        },
     )
 })

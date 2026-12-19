@@ -7,13 +7,23 @@ import { requireCampaignOwner } from "./access"
 import { getCampaignDetail } from "./dto"
 import { changed } from "./realtime"
 import { clearTokenGestures } from "./token-realtime"
+import { clearTools } from "./tool-realtime"
 
 export async function createCampaign(input: CampaignInput, userId: string) {
     await dbConnect()
     const id = await mongoose.connection.transaction(async (session) => {
-        const campaign = new CampaignModel({ name: input.name, description: input.description, ownerId: userId })
+        const campaign = new CampaignModel({
+            name: input.name,
+            description: input.description,
+            ownerId: userId,
+        })
         await campaign.save({ session })
-        await new MemberModel({ campaignId: campaign._id, userId, role: "owner", primaryColor: CAMPAIGN_COLORS[0] }).save({ session })
+        await new MemberModel({
+            campaignId: campaign._id,
+            userId,
+            role: "owner",
+            primaryColor: CAMPAIGN_COLORS[0],
+        }).save({ session })
         return String(campaign._id)
     })
     await changed(id, userId, "CRIAR", { name: input.name })
@@ -41,6 +51,7 @@ export async function archiveCampaign(id: string, userId: string) {
         await c.save({ session })
     })
     clearTokenGestures(id.toLowerCase())
+    clearTools(id.toLowerCase())
     await changed(id, userId, "ATUALIZAR", { status: "archived" })
     return { archived: true }
 }

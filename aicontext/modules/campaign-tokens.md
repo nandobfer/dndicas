@@ -1,5 +1,7 @@
 # Tokens da mesa · DND-88
 
+`TokenWorkspace` também monta as [ferramentas colaborativas](campaign-tools.md) na publicação. Registre primeiro os tokens e componha as demais interações com `addTool`. O token continua visível quando a interação está inativa.
+
 ## Uso
 
 O mestre escolhe um personagem ou uma instância de NPC na biblioteca e clica na posição do mapa ou arrasta o cartão. Também pode enviar uma imagem avulsa ou colocar um pseudo-token privado. Duplicar uma representação preserva o vínculo e os PV da instância. Para PV independentes, prepare outro NPC no lobby.

@@ -1,6 +1,8 @@
 import {
     add,
     calibrateFromAnchors,
+    centerCamera,
+    createProjector,
     fitToViewport,
     handles,
     hitTest,
@@ -14,7 +16,14 @@ import {
 import { createRenderer, type Frame, type Tool, type Renderer } from "./renderer"
 import type { Dimensions, Grid } from "./schema"
 import { toolScope } from "../table/extensions"
-type Drag = { start: Point; camera: Camera; grid: Grid; handle?: Handle; span?: number }
+import { GESTURE_TTL } from "../table/gestures"
+type Drag = {
+    start: Point
+    camera: Camera
+    grid: Grid
+    handle?: Handle
+    span?: number
+}
 export function attachMap(
     canvas: HTMLCanvasElement,
     map: Dimensions,
@@ -29,7 +38,10 @@ export function attachMap(
     const renderer = createRenderer(canvas)
     const tools = toolScope()
     renderer.load(image)
-    const size = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight) })
+    const size = () => ({
+        width: Math.max(1, canvas.clientWidth),
+        height: Math.max(1, canvas.clientHeight),
+    })
     const visible = () => canvas.clientWidth > 0 && canvas.clientHeight > 0
     let needsFit = !memory.current && !visible()
     const frame: Frame = {
@@ -45,7 +57,9 @@ export function attachMap(
     let drag: Drag | undefined,
         space = false,
         raf = 0,
-        lost = false
+        lost = false,
+        capturing = false,
+        pendingCenter: { at: Point; expires: number } | undefined
     const pointers = new Map<number, Point>(),
         abort = new AbortController(),
         signal = abort.signal
@@ -60,6 +74,44 @@ export function attachMap(
         if (!signal.aborted && !raf) raf = requestAnimationFrame(render)
     }
     const center = () => ({ x: frame.view.width / 2, y: frame.view.height / 2 })
+    const projector = () => {
+        const r = canvas.getBoundingClientRect()
+        return createProjector(
+            {
+                rect: {
+                    left: r.left,
+                    top: r.top,
+                    width: Math.max(1e-9, r.width),
+                    height: Math.max(1e-9, r.height),
+                },
+                css: size(),
+                resolution: { width: canvas.width, height: canvas.height },
+            },
+            frame.camera,
+        )
+    }
+    const busy = () => !!drag || capturing || pointers.size > 0
+    function applyPendingCenter() {
+        if (!pendingCenter) return
+        if (pendingCenter.expires <= Date.now()) {
+            pendingCenter = undefined
+            return
+        }
+        if (busy()) return
+        frame.camera = centerCamera(frame.camera, pendingCenter.at, size())
+        pendingCenter = undefined
+        paint()
+    }
+    function centerOn(p: Point, expires = Date.now() + GESTURE_TTL) {
+        if (!Number.isFinite(expires) || expires <= Date.now()) return false
+        if (busy()) {
+            pendingCenter = { at: p, expires }
+            return true
+        }
+        frame.camera = centerCamera(frame.camera, p, size())
+        paint()
+        return true
+    }
     const observer = new ResizeObserver(() => {
         // Uma janela minimizada mede 0×0. Preserve o último quadro até restaurar.
         if (!visible()) return
@@ -67,12 +119,12 @@ export function attachMap(
         frame.view = size()
         frame.camera = needsFit ? fitToViewport(frame.view, map) : { ...frame.camera, ...add(frame.camera, add(center(), old, -1)) }
         needsFit = false
+        applyPendingCenter()
         paint()
     })
     observer.observe(canvas)
     function point(e: MouseEvent) {
-        const b = canvas.getBoundingClientRect()
-        return { x: ((e.clientX - b.left) * canvas.clientWidth) / b.width, y: ((e.clientY - b.top) * canvas.clientHeight) / b.height }
+        return projector().toView({ x: e.clientX, y: e.clientY })
     }
     function zoom(value: number, p = center()) {
         frame.camera = zoomAtPoint(frame.camera, p, value)
@@ -80,11 +132,17 @@ export function attachMap(
     }
     function pinch() {
         const [a, b] = pointers.values()
-        return { start: add(a, add(b, a, -1), 0.5), span: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
+        return {
+            start: add(a, add(b, a, -1), 0.5),
+            span: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        }
     }
     function cancel() {
+        for (const id of pointers.keys()) if (canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id)
         if (tools.cancel()) {
             pointers.clear()
+            capturing = false
+            applyPendingCenter()
             return true
         }
         if (!drag) return false
@@ -92,6 +150,8 @@ export function attachMap(
         frame.camera = drag.camera
         drag = undefined
         pointers.clear()
+        capturing = false
+        applyPendingCenter()
         paint()
         return true
     }
@@ -111,6 +171,7 @@ export function attachMap(
             canvas.setPointerCapture(e.pointerId)
             const start = point(e)
             if (!space && e.button === 0 && !drag && !pointers.size && tools.dispatch(e, screenToWorld(frame.camera, start))) {
+                capturing = true
                 pointers.set(e.pointerId, start)
                 return
             }
@@ -175,9 +236,16 @@ export function attachMap(
         "pointerup",
         (e) => {
             pointers.delete(e.pointerId)
-            if (tools.dispatch(e, screenToWorld(frame.camera, point(e)))) return
+            if (tools.dispatch(e, screenToWorld(frame.camera, point(e)))) {
+                pointers.delete(e.pointerId)
+                capturing = false
+                applyPendingCenter()
+                return
+            }
             if (drag?.handle) commit(frame.grid)
             drag = undefined
+            capturing = false
+            applyPendingCenter()
             paint()
         },
         { signal },
@@ -187,6 +255,7 @@ export function attachMap(
         () => {
             cancel()
             pointers.clear()
+            capturing = false
         },
         { signal },
     )
@@ -265,9 +334,25 @@ export function attachMap(
         invalidate: paint,
         focus: () => canvas.focus({ preventScroll: true }),
         registerTool: tools.register,
+        addTool: tools.add,
         camera: () => ({ ...frame.camera }),
         toWorld: (p: Point) => screenToWorld(frame.camera, p),
         toScreen: (p: Point) => worldToScreen(frame.camera, p),
+        toWorldClient: (clientX: number, clientY: number) => projector().toWorld({ x: clientX, y: clientY }),
+        project: (client: Point) => {
+            const p = projector()
+            return {
+                view: p.toView(client),
+                internal: p.toInternal(client),
+                world: p.toWorld(client),
+            }
+        },
+        element: () => canvas,
+        focused: () => document.activeElement === canvas,
+        centerOn,
+        discardFocus: () => {
+            pendingCenter = undefined
+        },
         zoom: (factor: number) => zoom(factor ? frame.camera.zoom * factor : 1),
         fit() {
             frame.camera = fitToViewport(size(), map)

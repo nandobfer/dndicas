@@ -5,6 +5,7 @@ import { MemberModel } from "../models"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { changed } from "./realtime"
 import { Npcs } from "../models/preparation"
+import { clearTools } from "./tool-realtime"
 
 export async function setMyColor(id: string, userId: string, primaryColor: string) {
     await dbConnect()
@@ -32,7 +33,11 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             if (campaign.ownerId !== userId || member.role !== "owner") throw new DomainError(403, "Só o mestre pode remover jogadores.")
             requireActiveCampaign(campaign.status)
             if (!mongoose.isObjectIdOrHexString(memberId)) throw missing()
-            const player = await MemberModel.findOne({ _id: memberId, campaignId: id, status: "joined" }).session(session)
+            const player = await MemberModel.findOne({
+                _id: memberId,
+                campaignId: id,
+                status: "joined",
+            }).session(session)
             if (!player) throw missing()
             target = player
         }
@@ -48,11 +53,23 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         const controls = await Npcs.distinct("_id", filter).session(session)
         await Npcs.updateMany(
             filter,
-            { $unset: { controllerMemberId: 1, permissions: 1 }, $inc: { revision: 1 }, $set: { updatedBy: userId } },
+            {
+                $unset: { controllerMemberId: 1, permissions: 1 },
+                $inc: { revision: 1 },
+                $set: { updatedBy: userId },
+            },
             { session },
         )
         return { id, userId: target.userId, controls }
     })
-    await changed(revoked.id, userId, "ATUALIZAR", { member: revoked.userId, status, revokedControls: revoked.controls }, "members", revoked.userId)
+    clearTools(revoked.id)
+    await changed(
+        revoked.id,
+        userId,
+        "ATUALIZAR",
+        { member: revoked.userId, status, revokedControls: revoked.controls },
+        "members",
+        revoked.userId,
+    )
     return { status }
 }

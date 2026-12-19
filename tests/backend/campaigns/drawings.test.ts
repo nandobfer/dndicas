@@ -1,0 +1,322 @@
+import { beforeAll, beforeEach, afterAll, vi, it, expect } from "vitest"
+import { NextRequest } from "next/server"
+import mongoose from "mongoose"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import { DomainError } from "@/lib/api/route"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { Scenes } from "@/features/campaigns/models/scenes"
+import { DrawingOps, Drawings } from "@/features/campaigns/models/drawings"
+import { sceneDrawings } from "@/features/campaigns/server/drawing-scenes"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { drawings } from "@/features/campaigns/server/drawings"
+import { GET as getTool, POST as postTool } from "@/app/api/campaigns/[id]/table/tools/[[...path]]/route"
+import { DELETE } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
+import { newShape } from "@/features/campaigns/drawings/geometry"
+const m = vi.hoisted(() => ({
+    user: "p",
+    allowed: true,
+    revoked: new Set<string>(),
+    revokeDuringRead: "",
+    beforeAuth: vi.fn(),
+    publish: vi.fn(),
+    audit: vi.fn(),
+}))
+vi.mock("@/lib/db", () => ({ recordAudit: m.audit, dbConnect: vi.fn() }))
+vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({
+    authorizedUsers: async () => ["gm", "p", "q"],
+    notifyScenes: vi.fn(),
+}))
+vi.mock("@/features/auth/server/actor", () => ({
+    requirePermissionActor: async (key: string) => {
+        await m.beforeAuth()
+        if (!m.allowed || key !== "campaigns.play") throw new DomainError(403, "Negado")
+        return { id: m.user, realUserId: m.user }
+    },
+}))
+vi.mock("@/features/perfix/server/access", () => ({
+    requireAccess: async () => {
+        if (!m.allowed || m.revoked.has(m.user)) throw new DomainError(403, "Negado")
+        return { userId: m.user, realUserId: m.user, viewAsHeader: "none" }
+    },
+    resolveAccess: async (userId: string, _marker: string, session?: mongoose.ClientSession) => {
+        const permissions = mongoose.connection.collection("test_tool_permissions")
+        const revoked = await permissions.findOne({ campaignId: id, userId }, { session })
+        if (session && m.revokeDuringRead && userId === "q") {
+            // Escrita concorrente após a primeira leitura que fixa o snapshot do destinatário.
+            await permissions.insertOne({ campaignId: id, userId: m.revokeDuringRead })
+            m.revokeDuringRead = ""
+        }
+        return { userId, realUserId: userId, revoked: !!revoked }
+    },
+    requirePermissions: ({ userId, revoked }: { userId: string; revoked: boolean }, key: string) => {
+        if (key !== "campaigns.play" || revoked || m.revoked.has(userId)) throw new DomainError(403, "Negado")
+    },
+}))
+const oid = () => String(new mongoose.Types.ObjectId()),
+    at = { x: 12, y: 15 },
+    shape = newShape("note", [at], {}, "marcador-privado")!,
+    create = { action: "create", shape }
+let db: MongoMemoryReplSet, id: string, sceneId: string, player: string
+beforeAll(async () => {
+    db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    await mongoose.connect(db.getUri())
+    await mongoose.connection.createCollection("test_tool_permissions")
+    await Promise.all([DrawingOps, Drawings, CampaignModel, MemberModel, Scenes].map((model) => model.createIndexes()))
+}, 180000)
+afterAll(async () => {
+    await mongoose.disconnect()
+    await db?.stop()
+}, 30000)
+beforeEach(async () => {
+    vi.clearAllMocks()
+    m.user = "p"
+    m.allowed = true
+    m.revoked.clear()
+    m.revokeDuringRead = ""
+    m.beforeAuth.mockReset()
+    id = oid()
+    sceneId = oid()
+    const scene = {
+        name: "Sala",
+        grid: initialGrid,
+        mapId: oid(),
+        mapVersionId: oid(),
+    }
+    await CampaignModel.create({
+        _id: id,
+        name: "Grupo",
+        ownerId: "gm",
+        table: {
+            version: 1,
+            activeScene: { sceneId, sceneRevision: 1, imageRevision: 1, ...scene },
+        },
+    })
+    await Scenes.create({
+        _id: sceneId,
+        campaignId: id,
+        createdBy: "gm",
+        revision: 1,
+        ...scene,
+    })
+    for (const userId of ["gm", "p", "q"]) {
+        const member = await MemberModel.create({
+            campaignId: id,
+            userId,
+            primaryColor: "#abcdef",
+            role: userId === "gm" ? "owner" : "player",
+        })
+        if (userId === "p") player = String(member._id)
+    }
+})
+function call(body?: unknown, path = body ? ["commands"] : [], operation = crypto.randomUUID(), version = 1) {
+    const handler = path[0] === "gestures" || path[0] === "focus" ? (body ? postTool : getTool) : drawings
+    return handler(
+        new NextRequest("http://localhost/", {
+            method: body ? "POST" : "GET",
+            body: JSON.stringify(body),
+            headers: {
+                "X-Operation": operation,
+                "If-Match": String(version),
+                "X-Access-Version": "1",
+            },
+        }),
+        { params: Promise.resolve({ id, path }) },
+    )
+}
+it("serializa repetições, preserva autoria e nega escrita alheia", async () => {
+    const op = crypto.randomUUID()
+    const responses = await Promise.all([call(create, undefined, op), call(create, undefined, op)])
+    expect(responses.map((r) => r.status)).toEqual([200, 200])
+    expect(m.audit).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(m.publish.mock.calls)).not.toContain(shape.text)
+    const [item] = (await (await call()).json()).data.items
+    expect(item.author).toBe(player)
+    const edit = {
+        action: "edit",
+        id: item.id,
+        revision: 1,
+        shape: { ...shape, text: "outra" },
+    }
+    m.user = "q"
+    expect((await call(edit)).status).toBe(403)
+    expect((await call({ action: "delete", id: item.id, revision: 1 })).status).toBe(403)
+    expect((await call({ action: "clear", all: true, revision: 1 })).status).toBe(403)
+    m.user = "gm"
+    expect((await call(edit)).status).toBe(200)
+    expect((await call(edit)).status).toBe(409)
+    expect((await call({ action: "clear", all: true, revision: 1 })).status).toBe(409)
+    expect((await Drawings.findOne({ sceneId }))?.author).toBe(player)
+    expect((await call({ action: "clear", all: true, revision: 2 })).status).toBe(200)
+})
+it("rejeita falsificação, versão antiga, usuário sem vínculo ou permissão", async () => {
+    expect((await call({ ...create, author: "gm" })).status).toBe(400)
+    expect((await call(create, undefined, undefined, 2)).status).toBe(409)
+    m.user = "admin"
+    expect((await call()).status).toBe(404)
+    m.allowed = false
+    expect((await call()).status).toBe(403)
+})
+it.each(["remoção", "publicação", "permissão", "identidade"])("bloqueia desenhos se mudar %s depois do snapshot", async (change) => {
+    expect((await call(create)).status).toBe(200)
+    m.beforeAuth.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+        if (change === "remoção") await MemberModel.updateOne({ _id: player }, { status: "removed" })
+        if (change === "publicação") await CampaignModel.updateOne({ _id: id }, { "table.version": 2, "table.activeScene.sceneId": oid() })
+        if (change === "permissão") m.allowed = false
+        if (change === "identidade") m.user = "q"
+    })
+    const response = await call()
+    expect(response.status).toBe(change === "publicação" ? 409 : change === "permissão" ? 403 : 404)
+    expect(await response.text()).not.toContain(shape.text)
+})
+it("copia e remove na transação da cena e reverte em falha", async () => {
+    await call(create)
+    const copy = oid()
+    const action = (kind: string) =>
+        mongoose.connection.transaction(async (s) => {
+            await sceneDrawings(id, sceneId, kind, copy, s)
+            if (kind === "delete") throw Error("rollback")
+        })
+    await action("duplicate")
+    expect(await Drawings.countDocuments({ campaignId: id })).toBe(2)
+    await expect(action("delete")).rejects.toThrow("rollback")
+    expect(await Drawings.countDocuments({ sceneId })).toBe(1)
+    expect(await DrawingOps.countDocuments({ sceneId })).toBe(1)
+    m.user = "gm"
+    const response = await DELETE(new NextRequest(`http://localhost/api/campaigns/${id}/scenes/${sceneId}`, {
+        method: "DELETE",
+        headers: { "X-Operation": crypto.randomUUID(), "If-Match": "1", "X-Table-Version": "1" },
+    }), { params: Promise.resolve({ id, path: [sceneId] }) })
+    expect(response.status).toBe(200)
+    expect(await Scenes.exists({ _id: sceneId })).toBeNull()
+    expect(await Drawings.countDocuments({ sceneId: copy })).toBe(1)
+    expect(await DrawingOps.countDocuments({ sceneId })).toBe(0)
+    expect(await Drawings.countDocuments({ sceneId })).toBe(0)
+})
+it("só o mestre centraliza e a revogação bloqueia a entrega", async () => {
+    expect((await call({ at }, ["focus"])).status).toBe(403)
+    m.user = "gm"
+    const { commandId } = (await (await call({ at }, ["focus"])).json()).data
+    m.user = "p"
+    expect((await (await call(undefined, ["focus", commandId])).json()).data.point).toEqual(at)
+    const { session } = (await (await call({ session: "reserve" }, ["gestures"])).json()).data
+    expect(
+        (
+            await call(
+                {
+                    session,
+                    sequence: 1,
+                    visual: { kind: "pointer", at, color: "#ffffff" },
+                },
+                ["gestures"],
+            )
+        ).status,
+    ).toBe(400)
+    await call({ session, sequence: 1, visual: { kind: "pointer", at } }, ["gestures"])
+    expect(JSON.stringify(m.publish.mock.calls)).not.toContain('"x"')
+    m.user = "q"
+    expect((await (await call(undefined, ["gestures", player])).json()).data.visual.at).toEqual(at)
+    await MemberModel.updateOne({ campaignId: id, userId: "q" }, { status: "removed" })
+    expect((await call(undefined, ["gestures", player])).status).toBe(404)
+    expect((await call(undefined, ["focus", commandId])).status).toBe(404)
+})
+it.each(["focus", "gestures"])("revalida campaigns.play antes e durante a entrega de %s", async (kind) => {
+    const sender = kind === "focus" ? "gm" : "p"
+    m.user = sender
+    let target = player
+    if (kind === "focus") target = (await (await call({ at }, [kind])).json()).data.commandId
+    else {
+        const { session } = (await (await call({ session: "reserve" }, [kind])).json()).data
+        await call({ session, sequence: 1, visual: { kind: "pointer", at } }, [kind])
+    }
+    m.user = "q"
+    const fetchFrame = async () => (await (await call(undefined, [kind, target])).json()).data
+    expect(await fetchFrame()).toBeTruthy()
+    m.revoked.add(sender)
+    expect(await fetchFrame()).toBeNull()
+    m.revoked.clear()
+    m.revokeDuringRead = sender
+    expect(await fetchFrame()).toBeNull()
+    expect(m.revokeDuringRead).toBe("")
+    expect(await MemberModel.exists({ campaignId: id, userId: sender, status: "joined" })).toBeTruthy()
+    expect(JSON.stringify(m.publish.mock.calls)).not.toContain("realUserId")
+})
+it("repete reservas antes e depois da gravação sem substituir a outra aba", async () => {
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const initial = { session: "reserve", requestId: crypto.randomUUID(), retry: true }
+    // A primeira transmissão não chegou. A segunda foi aplicada e perdeu a resposta.
+    const a = await post(initial)
+    expect(a.session).toBeTruthy()
+    expect(await post(initial)).toEqual(a)
+    const recovery = { ...initial, previous: a.session, requestId: crypto.randomUUID() }
+    const resumed = await post(recovery)
+    expect(resumed.session).toBeTruthy()
+    expect(resumed.session).not.toBe(a.session)
+    expect(await post(recovery)).toEqual(resumed)
+    const other = { session: "reserve", requestId: crypto.randomUUID() }
+    const b = await post(other)
+    expect(await post(initial)).toEqual({ rejected: "superseded" })
+    expect(await post(recovery)).toEqual({ rejected: "superseded" })
+    expect(await post({ ...other, retry: true })).toEqual(b)
+})
+it("entrega a outro jogador a régua recuperada após expirar o ping da mesma aba", async () => {
+    const tab = crypto.randomUUID()
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const read = async () => (await (await call(undefined, ["gestures", player])).json()).data
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now())
+    try {
+        const ping = await post({ session: "reserve", requestId: crypto.randomUUID(), order: { tab, generation: 1 } })
+        const visual = { kind: "ping", at }
+        expect(await post({ session: ping.session, sequence: 1, visual })).toMatchObject({ synced: true })
+        m.user = "q"
+        expect((await read()).visual).toEqual(visual)
+        clock.mockReturnValue(Date.now() + 1600)
+        expect(await read()).toBeNull()
+
+        // O primeiro POST da régua se perdeu antes de chegar à rota. Só a repetição chega.
+        m.user = "p"
+        const retry = await post({ session: "reserve", requestId: crypto.randomUUID(), order: { tab, generation: 2 }, retry: true })
+        expect(retry).toEqual({ session: expect.any(String) })
+        expect(retry.session).not.toBe(ping.session)
+        const ruler = {
+            kind: "measure",
+            points: [at, { x: 152, y: 85 }],
+            options: { mode: "ruler", angle: 60, range: 0, width: 1, snap: false },
+        }
+        expect(await post({ session: retry.session, sequence: 1, visual: ruler })).toMatchObject({ synced: true })
+        m.user = "q"
+        expect((await read()).visual).toEqual(ruler)
+    } finally {
+        clock.mockRestore()
+    }
+})
+it("recusa a resposta perdida de A mesmo após B cancelar e apagar a geometria", async () => {
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const request = (generation: number) => ({ session: "reserve", requestId: crypto.randomUUID(), order: { tab: crypto.randomUUID(), generation } })
+    const a = request(9), b = request(1)
+    const lost = await post(a)
+    expect(lost.session).toBeTruthy()
+    const active = await post(b)
+    expect((await post({ session: active.session, sequence: 1, visual: { kind: "pointer", at } })).synced).toBe(true)
+    expect((await post({ session: active.session, sequence: 2 })).synced).toBe(true)
+    for (const body of [a, b]) expect(await post({ ...body, retry: true })).toEqual({ rejected: "superseded" })
+    expect((await post({ session: lost.session, sequence: 1, visual: { kind: "pointer", at } })).rejected).toBe("superseded")
+    m.user = "q"
+    expect((await (await call(undefined, ["gestures", player])).json()).data).toBeNull()
+})
+it("a recuperação da aba A não substitui a reserva mais recente da aba B", async () => {
+    const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
+    const a = await post({ session: "reserve" })
+    await post({ session: a.session, sequence: 1, visual: { kind: "pointer", at } })
+    const b = await post({ session: "reserve" })
+    expect(await post({ session: "reserve", previous: a.session })).toEqual({ rejected: "superseded" })
+    const refreshed = await post({ session: "reserve", previous: b.session })
+    expect(refreshed.session).toBeTruthy()
+    expect(refreshed.session).not.toBe(b.session)
+})
+it("mantém gravação em falha de entrega e recupera o canal", async () => {
+    m.publish.mockRejectedValueOnce(Error("marcador-privado"))
+    expect((await (await call(create)).json()).data.synced).toBe(false)
+    expect((await (await call(create)).json()).data.synced).toBe(true)
+    expect(await Drawings.countDocuments({ sceneId })).toBe(2)
+})

@@ -1,0 +1,138 @@
+import { useCallback } from "react"
+import { isAxiosError } from "axios"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { toast } from "sonner"
+import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
+import { randomId } from "@/lib/random-id"
+import type { ApiResponse } from "@/lib/types/api"
+import type { Campaign } from "../types"
+import type { Command, Drawing } from "../drawings/schema"
+import { denied } from "./useCampaignTable"
+
+export type DrawingBoard = {
+    version: number
+    revision: number
+    items: Drawing[]
+}
+export type DrawingResult = {
+    revision: number
+    synced: boolean
+    item?: Drawing
+}
+const latestDrawings = (prev: DrawingBoard | undefined, next: DrawingBoard) =>
+    prev && prev.version === next.version && prev.revision > next.revision ? prev : next
+
+function applyBoard(board: DrawingBoard, cmd: Command, memberId: string, tempId?: string, result?: DrawingResult): DrawingBoard {
+    let items = board.items
+    if (cmd.action === "create") {
+        const item = result?.item
+        if (item) items = tempId ? items.map((d) => (d.id === tempId ? item : d)) : [...items.filter((d) => d.id !== item.id), item]
+        else if (tempId)
+            items = [
+                ...items,
+                {
+                    id: tempId,
+                    author: memberId,
+                    revision: board.revision + 1,
+                    shape: cmd.shape,
+                },
+            ]
+    } else if (cmd.action === "edit") {
+        items = items.map((d) => (d.id === cmd.id ? (result?.item ?? { ...d, shape: cmd.shape }) : d))
+    } else if (cmd.action === "delete") {
+        items = items.filter((d) => d.id !== cmd.id)
+    } else {
+        items = cmd.all ? [] : items.filter((d) => d.author !== memberId)
+    }
+    return {
+        version: board.version,
+        revision: result?.revision ?? board.revision + 1,
+        items,
+    }
+}
+
+export function useCampaignDrawings(c: Campaign, publication: number, draft: boolean, paused: boolean) {
+    const section = "table",
+        url = `/campaigns/${c.id}/${section}/drawings`,
+        client = useQueryClient(),
+        user = c.me.userId,
+        id = c.id,
+        memberId = c.me.id
+    const key = ["campaigns", user, id, "drawings", section, publication]
+    const refresh = useCallback(() => {
+        void client.invalidateQueries({
+            queryKey: ["campaigns", user, id, "drawings"],
+        })
+    }, [client, user, id])
+    const query = useQuery({
+        queryKey: key,
+        enabled: !draft,
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<DrawingBoard>>(url, { signal })).data),
+        gcTime: 0,
+        refetchInterval: 15000,
+        refetchOnReconnect: "always",
+        refetchOnWindowFocus: "always",
+        retry: false,
+        structuralSharing: (a, b) => latestDrawings(a as DrawingBoard | undefined, b as DrawingBoard),
+    })
+    const outdated = !!query.data && query.data.version !== publication
+    const data = draft || denied(query.error) || outdated ? undefined : query.data
+    const mutation = useMutation({
+        gcTime: 0,
+        networkMode: "always",
+        retry: false,
+        mutationFn: async ({ cmd, operation }: { cmd: Command; operation: string; tempId?: string }) =>
+            unwrapApi(
+                (
+                    await api.post<ApiResponse<DrawingResult>>(url + "/commands", cmd, {
+                        headers: { "X-Operation": operation, "If-Match": publication },
+                    })
+                ).data,
+            ),
+        onMutate: async ({ cmd, tempId }) => {
+            await client.cancelQueries({ queryKey: key })
+            const previous = client.getQueryData<DrawingBoard>(key)
+            return { previous, cmd, tempId }
+        },
+        onSuccess: (result, _vars, context) => {
+            const current = client.getQueryData<DrawingBoard>(key)
+            if (current && context && current.revision + 1 === result.revision)
+                client.setQueryData<DrawingBoard>(key, applyBoard(current, context.cmd, memberId, undefined, result))
+            if (!result.synced) toast.warning("Desenho salvo. A sincronização da mesa pode demorar.")
+        },
+        onError: (e) => {
+            if (isAxiosError(e) && e.response?.status === 409)
+                return void toast.error("O desenho ou a publicação mudou. Revise a mesa antes de continuar.")
+            toast.error(apiErrorMessage(e, "Não foi possível salvar o desenho. Confira a mesa e tente novamente."))
+        },
+        onSettled: async () => {
+            await client.invalidateQueries({ queryKey: key })
+        },
+    })
+    const blocked = draft || paused || !data || query.isError || mutation.isPending
+    const pending = mutation.variables
+    const preview =
+        data && pending && (mutation.isPending || mutation.isError) && pending.cmd.action === "create"
+            ? applyBoard(data, pending.cmd, memberId, pending.tempId)
+            : data
+    return {
+        data,
+        items: preview?.items ?? [],
+        failed: mutation.isError ? pending?.cmd : undefined,
+        retry: () => {
+            if (pending && !blocked) mutation.mutate(pending)
+        },
+        discard: mutation.reset,
+        revision: data?.revision ?? 0,
+        blocked,
+        outdated,
+        error: query.isError,
+        refresh,
+        realtimeOffline: false,
+        commit(cmd: Command) {
+            if (blocked) return
+            const tempId = cmd.action === "create" ? randomId() : undefined
+            mutation.mutate({ cmd, tempId, operation: randomId() })
+        },
+    }
+}

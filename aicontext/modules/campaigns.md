@@ -1,4 +1,6 @@
-# Campanhas com mestre humano (DND-84 a DND-88)
+# Campanhas com mestre humano (DND-84 a DND-89)
+
+As [ferramentas da mesa](campaign-tools.md) usam `campaigns.play`. Remover um membro invalida os gestos e conserva seus desenhos sob administração do mestre.
 
 Os [tokens de cena](campaign-tokens.md) usam a instância da campanha e a cor atual do membro responsável. `permissions.move` funciona independentemente de `read` e `edit`. Preserve a invalidação dos tokens ao trocar controle, remover um vínculo ou alterar um retrato.
 

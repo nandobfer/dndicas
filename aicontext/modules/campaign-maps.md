@@ -1,5 +1,7 @@
 # Mapas de campanhas humanas · DND-86
 
+As [ferramentas da mesa](campaign-tools.md) usam `createProjector` com o retângulo atual, dimensões CSS e câmera. O DPR afeta só a resolução interna. `centerOn` espera o fim da captura e descarta pedidos expirados.
+
 Desde a DND-87, `MapViewport` é compartilhado pelo editor e pelas [cenas](campaign-table.md). Preserve versões e arquivos referenciados por preparações e pelo estado publicado, inclusive após arquivamento. A URL de imagem da mesa é independente das URLs privadas desta biblioteca.
 
 `src/features/campaigns/` reúne o domínio. A preparação monta `components/maps/CampaignMaps` somente para o mestre. `useCampaignMaps` consulta por usuário efetivo, campanha, status, página e busca. `campaigns.maps.changed` leva só `campaignId` ao canal privado do mestre, com invalidação na reconexão e consulta periódica de 15 s. Perda de acesso desmonta o editor; falha transitória pausa gravações. A campanha arquivada permite consulta pelo mestre.
