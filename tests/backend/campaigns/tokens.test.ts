@@ -140,10 +140,67 @@ async function reserve(cmd: object): Promise<string> {
     return (await response.json()).data.ticket
 }
 async function begin(cmd: object, sequence = 1): Promise<string> {
+    const offset = m.publish.mock.calls.length
     const response = await call(cmd, { path: ["gestures"], drag: "start", ticket: await reserve(cmd), sequence })
     expect(response.status).toBe(200)
+    await vi.waitFor(
+        () =>
+            expect(
+                m.publish.mock.calls
+                    .slice(offset)
+                    .some(([channels, event]) => event === "campaigns.tokens.preview" && channels.includes("private-campaigns-u-gm")),
+            ).toBe(true),
+        { interval: 5 },
+    )
     return (await response.json()).data.drag
 }
+it("confirma a sessão separadamente do quadro inicial limitado após cancelamento em outra aba", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    const path = ["gestures"]
+    const drag = await begin(cmd)
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60)
+    try {
+        await call(cmd, { path, drag, sequence: 2, cancel: true })
+        const member = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2].memberId
+        clock.mockReturnValue(Date.now() + 40)
+        const start = await call(cmd, { path, drag: "start", ticket: await reserve(cmd) })
+        const { data } = await start.json()
+        expect(data).toMatchObject({ drag: expect.any(String), accepted: false })
+        expect(pendingPreview(id, 1, member)).toBeUndefined()
+        clock.mockReturnValue(Date.now() + 50)
+        await call(cmd, { path, drag: data.drag, sequence: 2 })
+        expect(pendingPreview(id, 1, member)?.data.items[0].position).toEqual(position)
+    } finally {
+        clock.mockRestore()
+    }
+})
+it("permite cancelar enquanto o aviso inicial ao mestre ainda aguarda o Pusher", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    const path = ["gestures"]
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    m.publish.mockResolvedValueOnce(undefined).mockReturnValueOnce(blocked)
+    try {
+        const started = call(cmd, { path, drag: "start", ticket: await reserve(cmd) }).then((r) => r.json())
+        const ready = vi.fn()
+        void started.then(ready)
+        await vi.waitFor(() => expect(ready).toHaveBeenCalled(), { interval: 5 })
+        const { data } = await started
+        expect(data.accepted).toBe(true)
+        await vi.waitFor(() => expect(m.publish.mock.results.some((r) => r.value === blocked)).toBe(true), { interval: 5 })
+        const member = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2].memberId
+        expect(pendingPreview(id, 1, member)).toBeDefined()
+        await call(cmd, { path, drag: data.drag, sequence: 2, cancel: true })
+        expect(pendingPreview(id, 1, member)).toBeUndefined()
+        expect(m.publish.mock.calls.some(([, event]) => event === "campaigns.tokens.cancelled")).toBe(true)
+    } finally {
+        release()
+    }
+})
 it("limpa apenas imagens sem referência na cena ou no histórico reversível", async () => {
     const keys = ["livre", "compartilhado", "historico"]
     for (const key of keys) {

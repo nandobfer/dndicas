@@ -13,6 +13,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         [offline, fail] = useState(false),
         last = useRef(-Infinity),
         counter = useRef(0),
+        resend = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
         latest = useRef<Command | null>(null),
         drag = useRef<Promise<DragSession | null> | null>(null)
     const user = c.me.userId,
@@ -100,6 +101,8 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         channel.bind(events.preview, preview)
         channel.bind(events.cancelled, cancel)
         return () => {
+            clearTimeout(resend.current)
+            resend.current = undefined
             drag.current = null
             latest.current = null
             requests.abort()
@@ -112,13 +115,17 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
     }, [user, id, member, sceneId, version, draft, refresh, available])
     function send(cmd: Command, cancel = false, retry = false) {
         const now = performance.now()
-        if (cancel) latest.current = null
+        if (cancel) {
+            clearTimeout(resend.current)
+            resend.current = undefined
+            latest.current = null
+        }
         if (draft || !isPusherClientAvailable() || cmd.action !== "move") {
             if (cancel) drag.current = null
             return
         }
         if (!cancel) latest.current = cmd
-        if (!cancel && !retry && now - last.current < 50) return
+        if (!cancel && (resend.current !== undefined || (!retry && now - last.current < 50))) return
         const url = `/campaigns/${id}/table/tokens/gestures`
         const sequence = ++counter.current
         const headers = { "If-Match": version, "X-Sequence": sequence }
@@ -128,10 +135,17 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                 .then(async ({ data }) => {
                     if (drag.current !== opening || !data.data.ticket || !latest.current) return null
                     const firstSequence = counter.current
-                    const response = await api.post<{ data: { drag: string | null } }>(url, latest.current, {
+                    const response = await api.post<{ data: { drag: string | null; accepted: boolean } }>(url, latest.current, {
                         headers: { ...headers, "X-Sequence": firstSequence, "X-Gesture": "start", "X-Reservation": data.data.ticket },
                     })
-                    const id = response.data.data.drag
+                    const { drag: id, accepted } = response.data.data
+                    if (id && !accepted && drag.current === opening) {
+                        // Agrupa movimentos durante o intervalo, inclusive quando o ponteiro já parou.
+                        resend.current = setTimeout(() => {
+                            resend.current = undefined
+                            if (drag.current === opening && latest.current) send(latest.current, false, true)
+                        }, 50)
+                    }
                     return id ? { id, firstSequence } : null
                 })
             drag.current = opening
@@ -149,7 +163,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                     }
                     return
                 }
-                if (!cancel && (session !== drag.current || counter.current !== sequence)) return
+                if (!cancel && (session !== drag.current || counter.current !== sequence || resend.current !== undefined)) return
                 if (!cancel && sequence === gesture.firstSequence) {
                     fail(false)
                     return

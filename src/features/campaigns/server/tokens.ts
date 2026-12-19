@@ -4,6 +4,7 @@ import { requirePermissionActor } from "@/features/auth/server/actor"
 import { withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { recordAudit } from "@/lib/db"
+import { logger } from "@/lib/logger"
 import { getFileObject } from "@/lib/storage/s3"
 import { publicProxyContentType } from "@/lib/storage/public-proxy"
 import { Scenes } from "../models/scenes"
@@ -259,12 +260,17 @@ function route(draft: boolean) {
             if (drag === "reserve" && result.data.items.length) return ok({ ticket: reserveDrag(result.data) }, { headers: privateHeaders })
             if (drag === "start" && result.data.items.length) {
                 const session = startDrag(result.data, req.headers.get("X-Reservation") ?? "")
-                if (session) await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, session)
-                return ok({ drag: session }, { headers: privateHeaders })
+                if (!session) return ok({ drag: null, accepted: false }, { headers: privateHeaders })
+                const first = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, session)
+                if (typeof first === "string") return ok({ drag: session, accepted: false }, { headers: privateHeaders })
+                // O registro já é consultável. O aviso não pode bloquear a posse da sessão nem seu cancelamento.
+                void first.delivery.catch(() => logger.warn({ campaignId }, "Falha ao avisar sobre a prévia inicial do arrasto"))
+                return ok({ drag: session, accepted: true }, { headers: privateHeaders })
             }
             if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
-            const rejected = await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
-            if (rejected) return ok({ synced: false, rejected }, { headers: privateHeaders })
+            const frame = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
+            if (typeof frame === "string") return ok({ synced: false, rejected: frame }, { headers: privateHeaders })
+            await frame.delivery
         }
         if (result.type === "write") {
             invalidatePreviews(campaignId, result.sequence)

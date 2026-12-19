@@ -103,7 +103,7 @@ export function pendingPreview(campaignId: string, version: number, memberId: st
     const frame = pending.get(`${campaignId}:${version}:${memberId}`)
     if (frame && Date.now() - frame.data.at < GESTURE_TTL) return frame
 }
-export async function preview(
+export function preview(
     data: Preview,
     owner: string,
     privateIds: Set<string>,
@@ -131,10 +131,10 @@ export async function preview(
     scopes.set(key, { scope, timer: expiry })
     const cancel = !data.items.length
     if (cancel) {
-        if (!scope.cancel(data.memberId, data.kind, data.sequence, now)) return
+        if (!scope.cancel(data.memberId, data.kind, data.sequence, now)) return "limited"
         clearTimeout(drag.timer)
         drags.delete(slot)
-    } else if (!scope.accept(data, now)) return
+    } else if (!scope.accept(data, now)) return "limited"
     else renew(slot, dragId, localSequence)
     clearTimeout(pending.get(slot)?.timer)
     if (cancel) pending.delete(slot)
@@ -144,6 +144,12 @@ export async function preview(
         }, GESTURE_TTL).unref()
         pending.set(slot, { data, revision, accessVersion, timer })
     }
+    return { delivery: publishPreview(data, owner, privateIds, revision, accessVersion) }
+}
+
+async function publishPreview(data: Preview, owner: string, privateIds: Set<string>, revision: number, accessVersion: number) {
+    const { campaignId, sceneId, version } = data
+    const cancel = !data.items.length
     const users = await authorizedUsers(campaignId)
     if (!(await CampaignModel.exists({ _id: campaignId, revision, accessVersion, status: "active", "table.version": version }))) return
     const signal = { campaignId, sceneId, version, memberId: data.memberId, kind: data.kind, sequence: data.sequence, at: data.at }

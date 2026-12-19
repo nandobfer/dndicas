@@ -36,13 +36,13 @@ it("cancela a sessão mesmo com a abertura em trânsito e usa outra no próximo 
             clock.mockReturnValue(5300)
             result.current.send(cmd, true)
             clock.mockReturnValue(5320)
-            activate({ data: { data: { drag: "a" } } })
+            activate({ data: { data: { drag: "a", accepted: true } } })
         })
         expect(post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])).toEqual(["reserve", "start", "a"])
         expect(post.mock.calls[2][2].headers["X-Cancel"]).toBe("1")
         clock.mockReturnValue(5400)
         post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } })
-            .mockResolvedValueOnce({ data: { data: { drag: "b" } } })
+            .mockResolvedValueOnce({ data: { data: { drag: "b", accepted: true } } })
             .mockResolvedValueOnce({ data: { data: { synced: true } } })
         await act(async () => result.current.send(cmd))
         expect(post.mock.calls[4][2].headers["X-Reservation"]).toBe("second")
@@ -67,7 +67,7 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
     })
     try {
         post.mockResolvedValueOnce({ data: { data: { ticket: "first" } } })
-            .mockResolvedValueOnce({ data: { data: { drag: "a" } } })
+            .mockResolvedValueOnce({ data: { data: { drag: "a", accepted: true } } })
             .mockReturnValue(suspended)
         await act(async () => result.current.send(cmd))
         for (const x of [5700, 6400, 7100]) {
@@ -75,7 +75,9 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
             await act(async () => result.current.send({ ...cmd, position: { x, y: 2 } }))
         }
         if (cancelled) await act(async () => result.current.send(cmd, true))
-        post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } }).mockResolvedValueOnce({ data: { data: { drag: "b" } } })
+        post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } }).mockResolvedValueOnce({
+            data: { data: { drag: "b", accepted: true } },
+        })
         await act(async () => resume({ data: { data: { synced: false, rejected: "expired" } } }))
         const sessions = post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])
         expect(sessions.filter((id) => id === "start")).toHaveLength(cancelled ? 1 : 2)
@@ -88,6 +90,39 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
         post.mockReset()
     }
 })
+it.each(["parado", "atualizado", "cancelado", "desmontado"])(
+    "reenvia a primeira prévia limitada apenas no arrasto ativo: %s",
+    async (mode) => {
+        vi.useFakeTimers()
+        post.mockReset()
+        try {
+            const c = { id: "c", me: { id: "b", userId: "b" } } as Campaign
+            const refresh = vi.fn()
+            const { result, unmount } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
+            const cmd = { action: "move" as const, targets: [{ id: "t", revision: 1 }], position: { x: 1, y: 2 }, free: false }
+            post.mockResolvedValueOnce({ data: { data: { ticket: "t" } } })
+                .mockResolvedValueOnce({ data: { data: { drag: "a", accepted: false } } })
+                .mockResolvedValue({ data: { data: { synced: true } } })
+            await act(async () => result.current.send(cmd))
+            act(() => vi.advanceTimersByTime(49))
+            expect(post).toHaveBeenCalledTimes(2)
+            if (mode === "atualizado") result.current.send({ ...cmd, position: { x: 42, y: 2 } })
+            if (mode === "cancelado") await act(async () => result.current.send(cmd, true))
+            if (mode === "desmontado") unmount()
+            if (mode === "cancelado" || mode === "desmontado") expect(vi.getTimerCount()).toBe(0)
+            await act(async () => vi.advanceTimersByTime(100))
+            const frames = post.mock.calls.filter(([, , config]) => config.headers["X-Cancel"] === "0")
+            if (mode === "cancelado" || mode === "desmontado") expect(frames).toHaveLength(0)
+            else {
+                expect(frames).toHaveLength(1)
+                expect(frames[0][1].position.x).toBe(mode === "parado" ? 1 : 42)
+            }
+        } finally {
+            vi.useRealTimers()
+            post.mockReset()
+        }
+    },
+)
 it("aceita a maior sequência mesmo quando o GET mais antigo termina por último e desconta a idade do TTL", async () => {
     vi.useFakeTimers()
     try {
