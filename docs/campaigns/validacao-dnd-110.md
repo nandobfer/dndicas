@@ -40,6 +40,18 @@ node dev/campaign-maps/table.cjs --realtime --no-video --rtt150 --rapid
 node dev/campaign-maps/table.cjs --realtime
 ```
 
+## Rodada 3 · contrato de origem do proxy
+
+Em 19/12/2026, `python3 dev/campaign-maps/check-wss.py` executou os arquivos de `deploy/nginx/` no nginx 1.28.3 com certificado temporário validado em loopback e upstream compartilhado Hocuspocus 4.11.0, protocolo 1. O processo temporário foi encerrado após o teste.
+
+| Requisição de upgrade TLS | HTTP | X-WebSocket-Error |
+|---|---:|---|
+| `/ws`, duas origens locais autorizadas | 101 em ambas | ausente |
+| `/ws`, sem origem, origem recusada e domínio com sufixo adicional | 403 nas três | `origin-rejected` |
+| `/internal` e `/health` | 404 em ambas | ausente |
+
+**F2 e F8 continuam sem aceite público.** A mesa retornou `previa: null`, a rede contém apenas `hocuspocus`, e não foi localizada rota para a porta 3011 nos sites disponíveis do nginx do host. As ferramentas da mesa só consultam dados. O ensaio não consumiu ingressos e não comprova o isolamento entre implantações. Faltam a instalação da regra no proxy público, o diagnóstico pelo card e o ensaio simultâneo com bancos e canais independentes, mesmos IDs de campanha e verificação de documentos, presença e gestos em ambos os sentidos. Consulte o [procedimento público](hocuspocus.md#proxy-wss-e-recusa-de-origem).
+
 ## Limites
 
 Rodada 2 (19/12/2026): a nova consulta à mesa da DND-110 ainda retornou `previa: null`, e `docker network inspect hocuspocus-network` listou apenas `hocuspocus`. A interface disponível da mesa é somente leitura e não oferece publicação. O teste do card simula o WebSocket e a resposta da sonda. A validação pública com duas implantações permanece bloqueada.
