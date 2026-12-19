@@ -219,7 +219,12 @@ it("isola a assinatura mantida aberta sem aviso e recusa até a leitura em curso
     expect(sockets.has(campaignsPresenceChannel(id, 1, player))).toBe(true)
     expect(stale.receive).not.toHaveBeenCalled()
     brokerGet.mockImplementationOnce(snapshot)
-    expect((await (await read()).json()).data).toEqual({ version: 2, online: [owner] })
+    expect((await (await read()).json()).data).toEqual({ version: 2, online: [owner], table: [] })
+    const table = campaignsPresenceChannel(id, 2, owner) + '-table'
+    expect(await subscribe(table)).toBe(200)
+    sockets.set(table, new Set())
+    brokerGet.mockImplementationOnce(snapshot)
+    expect((await (await read()).json()).data).toEqual({version:2,online:[owner],table:[owner]})
     brokerGet.mockRejectedValueOnce(new Error("indisponível"))
     expect((await (await read()).json()).data).toBeNull()
 })

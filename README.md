@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Em uma campanha com mestre humano, use **Entrar na mesa** mesmo sem personagem ou sem o mestre conectado. O mestre pode calibrar um mapa em **Mapas**, criar uma cena em **Cenas** e escolher **Ativar cena**. Para mudar uma cena em jogo, salve a preparação e escolha **Publicar alterações** quando o grupo puder vê-la. **Voltar ao lobby** mantém seu vínculo com a campanha.
+
 Dungeons & Dicas é uma plataforma web para mestres e jogadores de Dungeons & Dragons 5e. O projeto reúne catálogo, fichas de personagem, NPCs, rolagem de dados, integração com Owlbear Rodeo e recursos de IA em uma experiência pensada para campanhas em português.
 
 No menu **Campanhas**, escolha **Campanhas** (`/campanhas`) para criar um lobby de D&D com mestre humano, convidar jogadores e escolher sua cor, ou **Campanhas Maddox** (`/campanhas-maddox`) para jogar com o narrador de IA. Cada modalidade tem sua própria permissão. Para uma campanha Maddox existente, copie o convite novamente no lobby: o endereço mudou, o token continua válido.

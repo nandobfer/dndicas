@@ -30,10 +30,10 @@ export async function requireReadingOwner(id: string, userId: string, session: C
     return campaign
 }
 
-export async function isActiveCampaignMember(id: string, userId: string, version: number) {
+export async function isActiveCampaignMember(id: string, userId: string, version: number, table = false) {
     try {
         const { campaign } = await requireCampaignMember(id, userId)
-        return campaign.accessVersion === version
+        return campaign.accessVersion === version && (!table || campaign.status === 'active')
     } catch (error) {
         if (error instanceof DomainError && error.status === 404) return false
         throw error

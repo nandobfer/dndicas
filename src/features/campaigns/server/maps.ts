@@ -30,7 +30,7 @@ async function resource(campaignId: string, mapId: string, session: ClientSessio
     if (!map) throw missing()
     return map
 }
-async function snapshot(campaignId: string, mapId: string, versionId: string, session: ClientSession | null = null) {
+export async function snapshot(campaignId: string, mapId: string, versionId: string, session: ClientSession | null = null) {
     const v = await MapVersions.findOne({ campaignId, mapId, _id: versionId }).session(session)
     if (!v) throw missing()
     const asset = await MapAssets.findOne({ campaignId, _id: v.assetId, state: "ready" }).session(session)

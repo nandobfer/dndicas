@@ -1,0 +1,57 @@
+import { Schema, model, models, type Model, type InferSchemaType } from "mongoose"
+import type { SceneInput } from "../scenes/schema"
+import type { Grid } from "../maps/schema"
+
+type Draft = SceneInput & { campaignId: string; revision: number; grid: Grid; createdBy: string; updatedBy: string }
+const draft = new Schema<Draft>(
+    {
+        campaignId: String,
+        name: String,
+        mapId: String,
+        mapVersionId: String,
+        grid: Schema.Types.Mixed,
+        revision: Number,
+        createdBy: String,
+        updatedBy: String,
+    },
+    { timestamps: true, collection: "campaign_scenes" },
+)
+draft.index({ campaignId: 1, updatedAt: -1 })
+const operation = new Schema(
+    {
+        campaignId: { type: String, required: true },
+        operation: { type: String, required: true },
+        command: { type: String, required: true },
+        sceneId: { type: String, required: true },
+        revision: { type: Number, required: true },
+        version: { type: Number, required: true },
+    },
+    { timestamps: true, collection: "campaign_scene_operations" },
+)
+operation.index({ campaignId: 1, operation: 1 }, { unique: true })
+export const Scenes = (models.CampaignScene as Model<Draft>) || model("CampaignScene", draft)
+export const SceneOperations = (models.SceneOperation as Model<InferSchemaType<typeof operation>>) || model("SceneOperation", operation)
+
+export const tableSchema = new Schema(
+    {
+        version: { type: Number, required: true },
+        publishedAt: Date,
+        publishedBy: String,
+        activeScene: {
+            type: new Schema(
+                {
+                    sceneId: { type: String, required: true },
+                    sceneRevision: Number,
+                    name: String,
+                    mapId: { type: String, required: true },
+                    mapVersionId: { type: String, required: true },
+                    grid: Schema.Types.Mixed,
+                    imageRevision: Number,
+                },
+                { _id: false },
+            ),
+            default: null,
+        },
+    },
+    { _id: false },
+)

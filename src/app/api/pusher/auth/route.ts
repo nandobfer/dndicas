@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
         const parsed = parseChannel(channel)
         if (parsed.kind === "campaigns-presence") {
             const { isActiveCampaignMember } = await import("@/features/campaigns/server/access")
-            if (!actor || !(await isActiveCampaignMember(parsed.campaignId, actor.id, parsed.version))) return NextResponse.json({ error: "Acesso negado" }, { status: 403 })
+            if (!actor || !(await isActiveCampaignMember(parsed.campaignId, actor.id, parsed.version, parsed.table))) return NextResponse.json({ error: "Acesso negado" }, { status: 403 })
             return NextResponse.json(pusher.authorizeChannel(socketId, channel, { user_id: actor.id, user_info: {} }))
         }
         const campaignId = requiresCampaignMembership(channel)

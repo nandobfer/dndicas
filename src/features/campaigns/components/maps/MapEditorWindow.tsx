@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, useCallback, type RefObject } from "react"
+import { useState, useRef, useEffect, useCallback } from "react"
 import { createPortal } from "react-dom"
 import { Hand, MousePointer2, Scan, Grid2X2, Magnet, SlidersHorizontal, Undo2, Redo2 } from "lucide-react"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -11,134 +11,16 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { gridSchema, type Grid, type MapItem } from "../../maps/schema"
 import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
-import { attachMap } from "../../maps/interaction"
+import { MapViewport, type Control } from "./MapViewport"
 import { GridSettings } from "./GridSettings"
 
-export type Control = ReturnType<typeof attachMap>
+export type { Control } from "./MapViewport"
 const tools = [
     ["select", "Selecionar", MousePointer2],
     ["move", "Mover", Hand],
     ["align", "Alinhar grade", Grid2X2],
     ["snap", "Testar encaixe", Magnet],
 ] as const
-function MapViewport({
-    map,
-    tool,
-    grid,
-    change,
-    control,
-    camera,
-    zoom,
-    coords,
-    onControl,
-    ready,
-}: {
-    map: MapItem
-    tool: Tool
-    grid: Grid
-    change: (g: Grid) => void
-    control: RefObject<Control | null>
-    camera: RefObject<Camera | null>
-    zoom: RefObject<HTMLButtonElement | null>
-    coords: RefObject<HTMLSpanElement | null>
-    onControl?: (control: Control | null) => void
-    ready: (loaded: boolean) => void
-}) {
-    const canvas = useRef<HTMLCanvasElement>(null),
-        [retry, again] = useState(0),
-        [state, update] = useState("loading")
-    const inputs = useRef({ grid, tool })
-    const notify = useRef(onControl)
-    useLayoutEffect(() => {
-        notify.current = onControl
-    }, [onControl])
-    useEffect(() => {
-        inputs.current = { grid, tool }
-        control.current?.update(grid, tool)
-    }, [grid, tool, control])
-    const { width, height, image } = map
-    useEffect(() => {
-        const el = canvas.current!,
-            img = new Image()
-        let active = true
-        img.src = image
-        void img
-            .decode()
-            .then(() => {
-                if (!active) return
-                control.current = attachMap(
-                    el,
-                    { width, height },
-                    img,
-                    inputs.current.grid,
-                    inputs.current.tool,
-                    camera,
-                    change,
-                    (p, z) => {
-                        if (zoom.current) zoom.current.textContent = `${+(100 * z).toFixed(1)}%`
-                        if (coords.current) coords.current.textContent = `X: ${p.x.toFixed(1)}   Y: ${p.y.toFixed(1)}`
-                    },
-                    (available) => {
-                        update(available ? "ready" : "failed")
-                        ready(available)
-                    },
-                )
-                notify.current?.(control.current)
-                ready(true)
-                update("ready")
-                el.focus({ preventScroll: true })
-            })
-            .catch(() => {
-                if (active) {
-                    update("failed")
-                    ready(false)
-                }
-            })
-        return () => {
-            active = false
-            if (control.current) notify.current?.(null)
-            control.current?.destroy()
-            control.current = null
-            img.removeAttribute("src")
-        }
-    }, [camera, change, control, coords, zoom, width, height, image, retry, ready])
-    return (
-        <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl bg-slate-950">
-            <canvas
-                key={retry}
-                ref={canvas}
-                aria-label="Mapa"
-                tabIndex={0}
-                className={`absolute inset-0 size-full touch-none outline-none ${tool === "move" ? "cursor-grab active:cursor-grabbing" : tool === "select" ? "cursor-default" : "cursor-crosshair"}`}
-            />
-            <div data-map-overlay="dice" className="pointer-events-none absolute inset-0" />
-            {state !== "ready" ? (
-                <div className="absolute inset-0 grid place-items-center">
-                    {state === "failed" ? (
-                        <Button
-                            onClick={() => {
-                                update("loading")
-                                again(retry + 1)
-                            }}
-                        >
-                            Falha ao abrir. Tentar novamente
-                        </Button>
-                    ) : (
-                        "Carregando mapa…"
-                    )}
-                </div>
-            ) : (
-                <div className="pointer-events-none absolute inset-x-2 bottom-1 mx-auto w-fit rounded-lg bg-black/70 px-3 py-1 text-center text-xs text-white/90">
-                    {tool === "align"
-                        ? "Laranja: origem · Azul: 4 células · Verde: ajuste distante · Roxo: girar · Ctrl/⌘: precisão"
-                        : tool === "snap"
-                          ? "Segure Shift para mover livremente"
-                          : "Roda: zoom · Espaço + arrastar: mover"}
-                </div>
-            )}
-        </div>
-    )
-}
 export default function MapEditorWindow({
     map,
     save,
@@ -361,6 +243,7 @@ export default function MapEditorWindow({
                         <div className="relative flex min-h-0 flex-1 gap-3">
                             <div className={`flex min-w-0 flex-1 ${busy ? "pointer-events-none" : ""}`}>
                                 <MapViewport
+                                    autoFocus
                                     key={displayed.versionId}
                                     map={displayed}
                                     grid={compare && current ? current.grid : grid}

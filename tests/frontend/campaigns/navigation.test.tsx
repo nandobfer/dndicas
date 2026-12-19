@@ -7,6 +7,10 @@ import HumanLobby from "@/app/(dashboard)/campanhas/[id]/page"
 import MaddoxLobby from "@/app/(dashboard)/campanhas-maddox/[id]/page"
 
 const access = vi.hoisted(() => vi.fn())
+it('preserva a entrada direta na mesa no login',async()=>{
+ access.mockResolvedValue(null)
+ await expect(HumanLobby({params:Promise.resolve({id:'abc'}),searchParams:Promise.resolve({mesa:'1'})})).rejects.toThrow(encodeURIComponent('/campanhas/abc?mesa=1'))
+})
 vi.mock("@/features/perfix/server/access", () => ({ requestAccess: access }))
 vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error(url) } }))
 vi.mock("@/features/campaigns/components/InviteAcceptPage", () => ({ InviteAcceptPage: () => <div>Humana</div> }))

@@ -1,0 +1,205 @@
+import { beforeAll, beforeEach, afterAll, it, vi, expect } from "vitest"
+import mongoose from "mongoose"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import { NextRequest } from "next/server"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
+import { Scenes, SceneOperations } from "@/features/campaigns/models/scenes"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
+import { GET as table } from "@/app/api/campaigns/[id]/table/route"
+import { GET as image } from "@/app/api/campaigns/[id]/table/image/[version]/route"
+import { DomainError } from "@/lib/api/route"
+import { archiveCampaign } from "@/features/campaigns/server/campaigns"
+const m = vi.hoisted(() => ({ publish: vi.fn(), audit: vi.fn(), get: vi.fn() }))
+vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
+vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
+vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.get }))
+vi.mock("@/features/auth/server/actor", () => ({
+    requirePermissionActor: async (key: string) => {
+        if (!actor || actor === "blocked" || key !== "campaigns.play") throw new DomainError(actor ? 403 : 401, "Acesso negado")
+        return { id: actor }
+    },
+}))
+vi.mock("@/features/perfix/server/access", () => ({ roleRows: async () => [{ id: "r", ativo: true, permissoes: ["campaigns.play"] }] }))
+vi.mock("@/features/users/models/user", () => ({
+    User: {
+        find: () => ({
+            select: () => ({
+                lean: async () => [
+                    { _id: "owner", roles: ["r"] },
+                    { _id: "player", roles: ["r"] },
+                    { _id: "blocked", roles: [] },
+                ],
+            }),
+        }),
+    },
+}))
+let db: MongoMemoryReplSet, id: string, actor: string, mapId: string, mapVersionId: string
+beforeAll(async () => {
+    db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    await mongoose.connect(db.getUri())
+    await Promise.all([Scenes, SceneOperations, Maps, MapAssets, MapVersions, CampaignModel, MemberModel].map((m) => m.createIndexes()))
+}, 180000)
+afterAll(async () => {
+    await mongoose.disconnect()
+    await db?.stop()
+}, 30000)
+beforeEach(async () => {
+    vi.resetAllMocks()
+    actor = "owner"
+    id = String((await CampaignModel.create({ name: "Mesa", ownerId: actor }))._id)
+    await MemberModel.create(
+        ["owner", "player", "blocked"].map(
+            (userId) => ({ userId, campaignId: id, role: userId === "owner" ? "owner" : "player", primaryColor: "#ffffff" }) as const,
+        ),
+    )
+    const entry = { campaignId: id, operation: "map", createdBy: actor }
+    const asset = await MapAssets.create({ ...entry, width: 640, height: 480, state: "ready", storageKey: "secret", mimeType: "image/png" })
+    const map = new Maps({ ...entry, status: "active", name: "mapa secreto" })
+    mapId = String(map._id)
+    mapVersionId = String(
+        (await MapVersions.create({ ...entry, mapId, version: 1, assetId: String(asset._id), grid: initialGrid, calibrated: true }))._id,
+    )
+    map.currentVersionId = mapVersionId
+    await map.save()
+})
+const req = () => new NextRequest("http://localhost/")
+const state = () => table(req(), { params: Promise.resolve({ id }) })
+const file = (version = "1") => image(req(), { params: Promise.resolve({ id, version }) })
+function call(path = "", method = "GET", name = "A", version = 0, revision = 1, operation: string = crypto.randomUUID()) {
+    return scenes(
+        new NextRequest("http://localhost/", {
+            method,
+            headers: { "X-Operation": operation, "If-Match": String(revision), "X-Table-Version": String(version) },
+            body: method === "GET" ? undefined : JSON.stringify({ name, mapId, mapVersionId }),
+        }),
+        { params: Promise.resolve({ id, path: path ? path.split("/") : [] }) },
+    )
+}
+async function create() {
+    const res = await call("", "POST")
+    expect(res.status).toBe(201)
+    return String((await res.json()).data.id)
+}
+it("preserva publicação, cópia e versão imutável até exclusão explícita", async () => {
+    expect((await (await state()).json()).data).toEqual({ version: 0, activeScene: null })
+    const a = await create()
+    expect((await call(a + "/activate", "POST")).status).toBe(200)
+    expect(m.publish).toHaveBeenCalledWith(
+        expect.arrayContaining(["private-campaigns-u-owner", "private-campaigns-u-player"]),
+        "campaigns.table.changed",
+        { campaignId: id, version: 1 },
+    )
+    await Maps.updateOne({ _id: mapId }, { status: "archived", currentVersionId: "outra" })
+    m.publish.mockClear()
+    const b = (await (await call(a + "/duplicate", "POST")).json()).data.id
+    expect((await call(b, "PATCH", "Segredo B")).status).toBe(200)
+    expect((await (await call(a)).json()).data).toMatchObject({ name: "A", mapVersionId })
+    await call(a, "PATCH", "Segredo A")
+    expect(JSON.stringify(m.publish.mock.calls)).not.toMatch(/Segredo|player|blocked/)
+    actor = "player"
+    const dto = (await (await state()).json()).data
+    expect(dto).toMatchObject({ version: 1, activeScene: { name: "A", id: a, width: 640 } })
+    expect(JSON.stringify(dto)).not.toMatch(new RegExp(`Segredo|${b}|${mapId}|secret|${mapVersionId}`))
+    actor = "owner"
+    expect((await call(b, "DELETE", "", 1, 2)).status).toBe(200)
+    expect((await call(a + "/activate", "POST", "", 1, 2)).status).toBe(200)
+    expect((await file()).status).toBe(404)
+    const op = crypto.randomUUID()
+    for (let j = 0; j < 2; j++) expect((await call(a, "DELETE", "", 2, 2, op)).status).toBe(200)
+    expect((await (await state()).json()).data).toEqual({ version: 3, activeScene: null })
+})
+it("recusa calibração pendente, mapa estranho e campanha arquivada", async () => {
+    await MapVersions.updateOne({ _id: mapVersionId }, { calibrated: false })
+    expect((await call("", "POST")).status).toBe(400)
+    await MapVersions.updateOne({ _id: mapVersionId }, { campaignId: "outra" })
+    expect((await call("", "POST")).status).toBe(404)
+    await CampaignModel.updateOne({ _id: id }, { status: "archived" })
+    expect((await call("", "POST")).status).toBe(409)
+    expect(m.audit).not.toHaveBeenCalled()
+    expect(m.publish).not.toHaveBeenCalled()
+})
+it("serializa repetições, edições e ativações", async () => {
+    const op = crypto.randomUUID()
+    const pair = await Promise.all([1, 2].map(() => call("", "POST", "A", 0, 1, op)))
+    expect(pair.map((r) => r.status).sort()).toEqual([200, 201])
+    expect(m.audit).toHaveBeenCalledTimes(1)
+    expect(m.publish).toHaveBeenCalledTimes(1)
+    const a = (await pair[0].json()).data.id,
+        b = await create()
+    expect((await Promise.all([a, b].map((x) => call(x + "/activate", "POST")))).map((r) => r.status).sort()).toEqual([200, 409])
+    expect((await Promise.all(["X", "Y"].map((x) => call(a, "PATCH", x)))).map((r) => r.status).sort()).toEqual([200, 409])
+    const race = await Promise.all([call(b + "/activate", "POST", "", 1), call(b, "DELETE", "", 1)])
+    expect(race.map((r) => r.status).sort()).toEqual([200, 409])
+})
+it("nega acesso sem permissão ou vínculo e reserva preparação ao mestre", async () => {
+    const a = await create()
+    for (const [user, status] of [
+        ["", 401],
+        ["blocked", 403],
+        ["admin", 404],
+        ["player", 403],
+    ] as const) {
+        actor = user
+        expect((await call()).status).toBe(status)
+        expect((await call(a + "/activate", "POST")).status).toBe(status)
+        if (user !== "player") expect((await state()).status).toBe(status)
+    }
+    for (const status of ["left", "removed"]) {
+        await MemberModel.updateOne({ campaignId: id, userId: "player" }, { status })
+        expect((await state()).status).toBe(404)
+    }
+})
+it("protege o arquivo inclusive durante a leitura", async () => {
+    const a = await create()
+    await call(a + "/activate", "POST")
+    actor = "player"
+    m.get.mockResolvedValueOnce({ body: new Response("png").body })
+    const response = await file()
+    expect(response.headers.get("Cache-Control")).toContain("no-store")
+    expect(await response.text()).toBe("png")
+    const cancel = vi.fn()
+    m.get.mockImplementationOnce(async () => {
+        await MemberModel.updateOne({ campaignId: id, userId: "player" }, { status: "removed" })
+        return { body: new ReadableStream({ cancel }) }
+    })
+    expect((await file()).status).toBe(404)
+    expect(cancel).toHaveBeenCalled()
+})
+it("serializa publicação com arquivamento e recusa novas gravações", async () => {
+    const a = await create()
+    const [published] = await Promise.all([call(a + "/activate", "POST"), archiveCampaign(id, actor)])
+    expect([200, 409]).toContain(published.status)
+    const archived = await CampaignModel.findById(id)
+    expect(archived?.status).toBe("archived")
+    expect(archived?.table?.version ?? 0).toBe(published.ok ? 1 : 0)
+    expect((await state()).status).toBe(409)
+    expect((await call(a, "PATCH", "Bloqueado")).status).toBe(409)
+})
+it("não desfaz a publicação se o transporte falhar e exclui perfis sem permissão", async () => {
+    const a = await create()
+    m.publish.mockClear()
+    m.publish.mockImplementation(async (_: string[], event: string) => {
+        if (event === "campaigns.table.changed") throw Error("broker")
+    })
+    expect((await call(a + "/activate", "POST")).status).toBe(200)
+    const event = m.publish.mock.calls.find(([, name]) => name === "campaigns.table.changed")!
+    expect(event[0]).not.toContain("private-campaigns-u-blocked")
+    expect(event[2]).toEqual({ campaignId: id, version: 1 })
+    expect((await (await state()).json()).data.version).toBe(1)
+})
+it("reverte a publicação quando o registro da operação falha", async () => {
+    const a = await create()
+    m.publish.mockClear()
+    m.audit.mockClear()
+    const spy = vi.spyOn(SceneOperations.prototype, "save").mockRejectedValueOnce(new Error("falha simulada"))
+    try {
+        expect((await call(a + "/activate", "POST")).status).toBe(500)
+    } finally {
+        spy.mockRestore()
+    }
+    expect((await (await state()).json()).data.version).toBe(0)
+    expect(m.publish).not.toHaveBeenCalled()
+    expect(m.audit).not.toHaveBeenCalled()
+})

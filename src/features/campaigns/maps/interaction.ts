@@ -5,6 +5,7 @@ import {
     handles,
     hitTest,
     screenToWorld,
+    worldToScreen,
     zoomAtPoint,
     type Camera,
     type Handle,
@@ -12,6 +13,7 @@ import {
 } from "./geometry"
 import { createRenderer, type Frame, type Tool, type Renderer } from "./renderer"
 import type { Dimensions, Grid } from "./schema"
+import { toolScope } from "../table/extensions"
 type Drag = { start: Point; camera: Camera; grid: Grid; handle?: Handle; span?: number }
 export function attachMap(
     canvas: HTMLCanvasElement,
@@ -25,8 +27,11 @@ export function attachMap(
     availability: (ready: boolean) => void,
 ) {
     const renderer = createRenderer(canvas)
+    const tools = toolScope()
     renderer.load(image)
     const size = () => ({ width: Math.max(1, canvas.clientWidth), height: Math.max(1, canvas.clientHeight) })
+    const visible = () => canvas.clientWidth > 0 && canvas.clientHeight > 0
+    let needsFit = !memory.current && !visible()
     const frame: Frame = {
         view: size(),
         map,
@@ -46,7 +51,7 @@ export function attachMap(
         signal = abort.signal
     const render = () => {
         raf = 0
-        if (lost) return
+        if (lost || !visible()) return
         memory.current = frame.camera
         renderer.draw(frame)
         status(screenToWorld(frame.camera, frame.pointer), frame.camera.zoom)
@@ -56,9 +61,12 @@ export function attachMap(
     }
     const center = () => ({ x: frame.view.width / 2, y: frame.view.height / 2 })
     const observer = new ResizeObserver(() => {
+        // Uma janela minimizada mede 0×0. Preserve o último quadro até restaurar.
+        if (!visible()) return
         const old = center()
         frame.view = size()
-        frame.camera = { ...frame.camera, ...add(frame.camera, add(center(), old, -1)) }
+        frame.camera = needsFit ? fitToViewport(frame.view, map) : { ...frame.camera, ...add(frame.camera, add(center(), old, -1)) }
+        needsFit = false
         paint()
     })
     observer.observe(canvas)
@@ -75,6 +83,7 @@ export function attachMap(
         return { start: add(a, add(b, a, -1), 0.5), span: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
     }
     function cancel() {
+        if (tools.cancel()) return true
         if (!drag) return false
         frame.grid = drag.grid
         frame.camera = drag.camera
@@ -98,6 +107,8 @@ export function attachMap(
             canvas.focus({ preventScroll: true })
             canvas.setPointerCapture(e.pointerId)
             const start = point(e)
+            if (!space && e.button === 0 && !drag && tools.dispatch(e, screenToWorld(frame.camera, start))) return
+            tools.cancel()
             frame.pointer = start
             frame.free = e.shiftKey
             pointers.set(e.pointerId, start)
@@ -121,6 +132,7 @@ export function attachMap(
         "pointermove",
         (e) => {
             const p = point(e)
+            if (tools.dispatch(e, screenToWorld(frame.camera, p))) return
             frame.pointer = p
             frame.free = e.shiftKey
             if (!drag && frame.tool !== "snap") {
@@ -153,6 +165,7 @@ export function attachMap(
     canvas.addEventListener(
         "pointerup",
         (e) => {
+            if (tools.dispatch(e, screenToWorld(frame.camera, point(e)))) return
             pointers.delete(e.pointerId)
             if (drag?.handle) commit(frame.grid)
             drag = undefined
@@ -170,6 +183,8 @@ export function attachMap(
     )
     function key(e: KeyboardEvent) {
         if (e.type === "keydown" && document.activeElement !== canvas) return
+        if (e.type === "keydown" && !e.defaultPrevented && e.code !== "Space" && (e.key === "Escape" ? cancel() : tools.key(e)))
+            e.preventDefault()
         if (e.key === "Shift") {
             frame.free = e.type === "keydown"
             paint()
@@ -180,6 +195,15 @@ export function attachMap(
         }
     }
     window.addEventListener("keydown", key, { signal })
+    canvas.addEventListener(
+        "blur",
+        () => {
+            space = frame.free = false
+            cancel()
+            pointers.clear()
+        },
+        { signal },
+    )
     window.addEventListener("keyup", key, { signal })
     window.addEventListener(
         "blur",
@@ -225,6 +249,10 @@ export function attachMap(
             }
         },
         invalidate: paint,
+        registerTool: tools.register,
+        camera: () => ({ ...frame.camera }),
+        toWorld: (p: Point) => screenToWorld(frame.camera, p),
+        toScreen: (p: Point) => worldToScreen(frame.camera, p),
         zoom: (factor: number) => zoom(factor ? frame.camera.zoom * factor : 1),
         fit() {
             frame.camera = fitToViewport(size(), map)
@@ -238,6 +266,7 @@ export function attachMap(
             paint()
         },
         destroy() {
+            tools.clear()
             abort.abort()
             observer.disconnect()
             cancelAnimationFrame(raf)

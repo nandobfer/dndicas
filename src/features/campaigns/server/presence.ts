@@ -1,5 +1,5 @@
 import { getRawPusherServer } from "@/lib/pusher/server"
-import { campaignsPresenceChannel, campaignsPresencePrefix } from "@/lib/pusher/channel-names"
+import { campaignsPresenceChannel, campaignsPresencePrefix, tablePresenceChannel } from "@/lib/pusher/channel-names"
 import { MemberModel } from "../models"
 import { requireCampaignMember } from "./access"
 
@@ -13,7 +13,7 @@ export async function lobbyPresence(id: string, userId: string) {
         const pusher = await getRawPusherServer()
         const response = await pusher.get({ path: "/channels", params: { filter_by_prefix: campaignsPresencePrefix(campaignId, version) } })
         if (!response.ok) return null
-        const body = await response.json() as { channels?: Record<string, unknown> }
+        const body = (await response.json()) as { channels?: Record<string, unknown> }
         if (!body.channels) return null
         channels = body.channels
     } catch {
@@ -23,5 +23,15 @@ export async function lobbyPresence(id: string, userId: string) {
     // A consulta ao broker pode ter atravessado uma remoção.
     const current = await requireCampaignMember(campaignId, userId)
     if (current.campaign.accessVersion !== version) return null
-    return { version, online: members.filter(member => Object.hasOwn(channels, campaignsPresenceChannel(campaignId, version, member))) }
+    const table =
+        current.campaign.status === "active"
+            ? members.filter((member) => Object.hasOwn(channels, tablePresenceChannel(campaignId, version, member)))
+            : []
+    return {
+        version,
+        table,
+        online: members.filter(
+            (member) => table.includes(member) || Object.hasOwn(channels, campaignsPresenceChannel(campaignId, version, member)),
+        ),
+    }
 }

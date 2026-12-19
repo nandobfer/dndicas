@@ -1,4 +1,6 @@
-# Campanhas com mestre humano (DND-84, DND-85, DND-86)
+# Campanhas com mestre humano (DND-84 a DND-87)
+
+O lobby e a [mesa](campaign-table.md) compartilham `CampaignPage`. O parâmetro `mesa=1` entra na mesa de uma campanha ativa. Sair para o lobby libera a presença específica da mesa; apenas a ação de desvinculação altera o membro. A quarta aba da preparação, Cenas, pertence ao mestre.
 
 ## Preparação no lobby
 

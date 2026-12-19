@@ -1,14 +1,16 @@
 "use client"
-import { useState } from "react"
-import { Users, Shield, Map as MapIcon } from "lucide-react"
+import { useState, lazy, Suspense } from "react"
+import { Layers, Users, Shield, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
 import { CampaignCharacters } from "./CampaignCharacters"
 import { CampaignNpcs } from "./CampaignNpcs"
 
-export function CampaignPreparation({ campaign, paused }: { campaign: Campaign; paused?: boolean }) {
-    const [tab, setTab] = useState<"characters" | "npcs" | "maps">("characters")
+const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
+export function CampaignPreparation({ campaign, paused, start }: { campaign: Campaign; paused?: boolean; start?: "scenes" | "create" }) {
+    const [tab, setTab] = useState<"characters" | "npcs" | "maps" | "scenes">(start ? "scenes" : "characters")
+    const [scenes, visitScenes] = useState(!!start)
     const [visited, setVisited] = useState(false)
     const owner = campaign.me.role === "owner"
     return (
@@ -18,12 +20,14 @@ export function CampaignPreparation({ campaign, paused }: { campaign: Campaign; 
                     { id: "characters", label: "Personagens", icon: Users },
                     { id: "npcs", label: "NPCs", icon: Shield },
                     ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
+                    ...(owner ? [{ id: "scenes" as const, label: "Cenas", icon: Layers }] : []),
                 ]}
                 label="Preparação da campanha"
                 active={tab}
                 onSelect={(next) => {
                     setTab(next)
                     if (next === "maps") setVisited(true)
+                    if (next === "scenes") visitScenes(true)
                 }}
                 pendingTab={null}
                 onConfirmDiscard={() => undefined}
@@ -36,6 +40,20 @@ export function CampaignPreparation({ campaign, paused }: { campaign: Campaign; 
                 ) : null}
             </IntegrationTabs>
             {owner && visited && <CampaignMaps campaign={campaign} paused={!!paused} visible={tab === "maps"} />}
+            {owner && scenes && (
+                <Suspense fallback="Carregando cenas…">
+                    <Scenes
+                        campaign={campaign}
+                        paused={!!paused}
+                        create={start === "create"}
+                        visible={tab === "scenes"}
+                        maps={() => {
+                            setVisited(true)
+                            setTab("maps")
+                        }}
+                    />
+                </Suspense>
+            )}
         </section>
     )
 }

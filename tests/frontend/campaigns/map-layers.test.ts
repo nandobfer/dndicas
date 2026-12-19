@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { it, expect, vi, afterEach } from "vitest"
+import { it, expect, vi, beforeEach, afterEach } from "vitest"
 import { createElement, useState, type ReactNode } from "react"
 import { cleanup, render, waitFor } from "@testing-library/react"
 import MapEditorWindow, { type Control } from "@/features/campaigns/components/maps/MapEditorWindow"
@@ -7,6 +7,11 @@ import { attachMap } from "@/features/campaigns/maps/interaction"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 
 vi.mock("@/components/ui/glass-window", () => ({ GlassWindow: ({ children }: { children: ReactNode }) => children }))
+beforeEach(() => {
+    // O happy-dom não calcula layout. Uma área nula suspende os desenhos da janela minimizada.
+    vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(800)
+    vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(600)
+})
 afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()

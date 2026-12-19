@@ -1,6 +1,6 @@
 // Prévia em loopback. Usa o handler da aplicação e o cliente de storage contra serviços descartáveis.
 const id = "0123456789abcdef12345678"
-exports.preview = async function (css) {
+exports.preview = async function (css, table) {
     const { createServer } = await import("node:http")
     const { mkdtempSync, rmSync } = await import("node:fs")
     const { join, resolve } = await import("node:path")
@@ -38,11 +38,12 @@ exports.preview = async function (css) {
             "@/lib/integrations/debug": `export const integrationDebug=()=>({step(){},request(){},success(){},error(){}})`,
             "@/lib/integrations/config": `export const getIntegration=async()=>({version:'local',values:{endpoint:'http://127.0.0.1:${port}',bucket:'mapas',region:'us-east-1',accessKey:'S3RVER',secretKey:'S3RVER'}})`,
         }
+        if(table)Object.assign(fixtures,table.fixtures)
         const outfile = join(dir, "routes.cjs")
         await build({
             stdin: {
                 resolveDir: process.cwd(),
-                contents: `export * from '@/app/api/campaigns/[id]/maps/[[...path]]/route';export * from '@/features/campaigns/models';export * from '@/features/campaigns/models/maps'`,
+                contents: `export * from '@/app/api/campaigns/[id]/maps/[[...path]]/route';export * from '@/features/campaigns/models';export * from '@/features/campaigns/models/maps';${table?.exports??''}`,
             },
             bundle: true,
             platform: "node",
@@ -64,10 +65,12 @@ exports.preview = async function (css) {
         await app.CampaignModel.create({ _id: id, name: "Mesa", ownerId: "u" })
         await app.MemberModel.create({ campaignId: id, userId: "u", role: "owner", primaryColor: "#ffffff" })
         await Promise.all([app.Maps.init(), app.MapAssets.init(), app.MapVersions.init()])
+        if(table)await table.init(app,id)
         const prefix = `/api/campaigns/${id}/maps`
         server = createServer(async (req, res) => {
             try {
                 const url = new URL(req.url, "http://127.0.0.1")
+                if(table&&await table.serve({req,res,app,url,id,NextRequest,css}))return
                 if (url.pathname === "/") {
                     res.setHeader("Content-Type", "text/html; charset=utf-8")
                     return res.end(
