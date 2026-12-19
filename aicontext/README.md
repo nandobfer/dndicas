@@ -20,6 +20,8 @@ Esta pasta contém documentação estruturada para desenvolvimento assistido por
 
 ## 📋 Índice de Arquivos
 
+- [CI/CD e recuperação do deploy](modules/deployment.md): publicação por digest, SSH e healthcheck.
+
 ### Diretrizes Gerais
 
 **[use-sempre-que-desenvolver.md](./use-sempre-que-desenvolver.md)**
