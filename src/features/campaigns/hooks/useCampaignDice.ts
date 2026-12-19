@@ -1,5 +1,6 @@
 import { createContext, useEffect, useRef, useState } from "react"
-import type { DiceType, DiceRollMode } from "@/features/dice-roller/types"
+import type { DiceRollMode } from "@/features/dice-roller/types"
+import type { Unit } from "../dice/preview"
 import { randomId } from "@/lib/random-id"
 import { groupDice, singleD20 } from "../dice/composition"
 import { intent, type Entry, type Intent } from "../dice/schema"
@@ -10,7 +11,7 @@ import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
 
 export type Part = { label: string; value: string }
-type Draft = { dice: DiceType[]; parts: Part[]; mode: DiceRollMode }
+type Draft = { dice: Unit[]; parts: Part[]; mode: DiceRollMode }
 const empty: Draft = { dice: [], parts: [], mode: "normal" }
 type Pending = { draft?: Draft; input: Intent | import("../combat/schema").Linked; room: TableSession; admission: number }
 export const DiceContext = createContext<ReturnType<typeof useCampaignDice> | null>(null)
@@ -27,14 +28,14 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
     const ready = !!room?.ready
     const history = useCampaignDiceHistory(c, ready ? `${room.sceneId}:${room.version}:${room.admission}` : "")
     const { base, lost, add } = history
-    const terms = groupDice(draft.dice)
+    const terms = groupDice(draft.dice.map((u) => u.die))
     const modifierParts = draft.parts.map((p, i) => ({ label: p.label.trim() || `Modificador ${i + 1}`, value: Number(p.value) }))
-    function changeDice(dice: DiceType[]) {
+    function changeDice(dice: Unit[]) {
         const next =
             current.current?.draft === draft && dice.length > draft.dice.length
                 ? { ...empty, dice: dice.slice(draft.dice.length) }
                 : { ...draft, dice }
-        edit({ ...next, mode: singleD20(groupDice(next.dice)) ? next.mode : "normal" })
+        edit({ ...next, mode: singleD20(groupDice(next.dice.map((u) => u.die))) ? next.mode : "normal" })
     }
     function launch() {
         if (!room?.ready || current.current || lost) return
@@ -149,6 +150,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         rolling,
         error,
         pending: !!pending,
+        submitting: pending?.draft === draft,
         enabled: ready && !pending && !lost,
         retry: () => {
             warn("")

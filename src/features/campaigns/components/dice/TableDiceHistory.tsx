@@ -1,3 +1,4 @@
+import { motion } from "framer-motion"
 import { Button } from "@/components/ui/opex/button"
 import type { TableDice } from "../../hooks/useCampaignDice"
 import { useCampaignDiceHistory } from "../../hooks/useCampaignDiceHistory"
@@ -12,7 +13,11 @@ export function SceneLessHistory({ campaign, close }: { campaign: Campaign; clos
 export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | "rolling">; close: () => void }) {
     const { query, items, lost } = d.history
     return (
-        <aside
+        <motion.aside
+            initial={{ opacity: 0, x: 10 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 10 }}
+            transition={{ duration: 0.18 }}
             aria-label="Histórico de dados"
             className="pointer-events-auto absolute right-3 top-2 z-30 flex max-h-[min(80dvh,95%)] w-80 max-w-[calc(100%-5rem)] flex-col rounded-2xl border border-white/20 bg-slate-950/90 p-3 text-white shadow-xl backdrop-blur-xl"
             onKeyDown={(e) => {
@@ -44,6 +49,6 @@ export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | 
                     </Button>
                 )}
             </div>
-        </aside>
+        </motion.aside>
     )
 }

@@ -4,6 +4,8 @@ Na publicação, `CombatProvider` dentro de `DiceProvider` liga os botões Ficha
 
 O `DiceProvider` da publicação alimenta o [rolador compartilhado](campaign-dice.md) no overlay de `MapViewport`. A preparação privada usa o mesmo viewport sem esse conteúdo. As rolagens ficam fora da pilha de edição.
 
+O palco oficial reserva as bordas para as ferramentas, o zoom, a barra e os resultados. A composição central acompanha o tamanho da barra e se desloca quando há lançamentos. As superfícies transparentes deixam passar os eventos do mapa. Somente os controles e os alvos de cada unidade preparada capturam o ponteiro. O formulário de modificadores isola as teclas dos atalhos da mesa.
+
 O [editor da publicação](campaign-table-editor.md) reúne a seleção e o histórico de tokens e desenhos. A preparação mantém controles e histórico de rascunho próprios.
 
 DND-110: `CampaignTable` fornece `TableContext` exclusivamente ao `TokenWorkspace` da publicação. `useTableSession` vincula a sessão à campanha, membro, versão de acesso e publicação. Mantenha a câmera fora do ciclo de reconexão. Veja [Hocuspocus](hocuspocus.md).

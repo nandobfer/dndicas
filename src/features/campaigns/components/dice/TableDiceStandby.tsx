@@ -1,50 +1,52 @@
-import { useId } from "react"
 import { X } from "lucide-react"
-import { diceAssetRegistry } from "@/features/dice-roller/components/dice-asset-registry"
-import type { DiceType } from "@/features/dice-roller/types"
+import { motion, useIsPresent } from "framer-motion"
+import { DiceEngineThumbnail } from "@/features/dice-roller/components/dice-engine-thumbnail"
+import { useTableDicePreview } from "../../hooks/useTableDicePreview"
 import type { TableDice } from "../../hooks/useCampaignDice"
-import { authorStyle } from "./author-style"
 
-export function Die({ die, color }: { die: DiceType; color: string }) {
-    const asset = diceAssetRegistry[die],
-        gradientId = useId()
-    return (
-        <svg aria-hidden viewBox={asset.viewBox} className="size-full drop-shadow-md">
-            <defs>
-                <linearGradient id={gradientId} x2="1" y2="1">
-                    <stop stopColor="white" stopOpacity=".55" />
-                    <stop offset="1" stopColor={color} />
-                </linearGradient>
-            </defs>
-            {asset.render({ color, gradientId })}
-        </svg>
-    )
-}
 export function TableDiceStandby({ d }: { d: TableDice }) {
+    const { host, groups, status, highlight } = useTableDicePreview(d)
+    const present = useIsPresent()
     return (
-        <div className="absolute inset-x-16 top-[32%] z-10 flex max-h-[36%] -translate-y-1/2 flex-wrap justify-center gap-2 overflow-y-auto py-2 sm:top-1/2">
-            {d.draft.dice.map((die, i) => (
-                <div key={i} className="pointer-events-auto relative">
+        <motion.div inert={!present} exit={{ opacity: 0, scale: 0.85 }} transition={{ duration: 0.16 }} className="absolute inset-0 z-[2]">
+            <div ref={host} data-preview={status} className="absolute inset-0 drop-shadow-[0_5px_5px_rgba(0,0,0,.45)]" />
+            {groups.map(({ id, die, x, y, width, height }) => (
+                <div
+                    key={id}
+                    data-unit={id}
+                    onMouseEnter={() => highlight(id)}
+                    onMouseLeave={() => highlight("")}
+                    className="group pointer-events-auto absolute"
+                    style={{ width, height, left: x - width / 2, top: y - height / 2 }}
+                >
                     <button
                         aria-label={`Jogar dados · ${die}`}
                         disabled={!d.enabled}
                         onClick={d.launch}
-                        className="grid size-16 place-items-center rounded-full bg-slate-950/65 p-1 shadow-lg hover:bg-slate-950/90 md:size-20"
+                        className="absolute inset-0 flex items-center justify-center rounded-xl cursor-pointer"
                     >
-                        <Die die={die} color={d.color} />
-                        <strong style={authorStyle(d.color)} className="absolute rounded-md px-1 text-sm">
-                            {die}
-                        </strong>
+                        {status !== "ready" &&
+                            Array.from({ length: die === "d20" && d.draft.mode !== "normal" ? 2 : 1 }, (_, i) => (
+                                <span key={i} className="h-full flex-1">
+                                    <DiceEngineThumbnail die={die} color={d.color} />
+                                </span>
+                            ))}
                     </button>
                     <button
                         aria-label={`Remover ${die}`}
-                        className="absolute -right-1 -top-1 grid size-6 place-items-center rounded-full border border-white/30 bg-slate-950 text-white"
-                        onClick={() => d.changeDice(d.draft.dice.filter((_, j) => j !== i))}
+                        disabled={d.submitting}
+                        className="absolute top-0 right-0 grid size-7 max-h-[50%] max-w-[50%] place-items-center rounded-full border border-white/25 bg-slate-950/85 text-white transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                        onClick={() => d.changeDice(d.draft.dice.filter((u) => u.id !== id))}
                     >
                         <X size={14} />
                     </button>
                 </div>
             ))}
-        </div>
+            {status === "failed" && (
+                <span role="status" className="absolute bottom-0 rounded bg-black/80 p-1 text-xs text-white">
+                    Prévia 3D indisponível. Usando miniaturas.
+                </span>
+            )}
+        </motion.div>
     )
 }

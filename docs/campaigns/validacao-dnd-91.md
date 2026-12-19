@@ -1,6 +1,32 @@
 # DND-91 · Dados multiplayer sobre o mapa
 
-## Ensaio de 19/12/2026
+## Revisão visual · versão 2
+
+Referência: `image.png` anexada à DND-91. A [mesma seleção azul de d12, d20 e d10](dnd-91/revisao-visual/composicao.png) mostra as faces da fábrica Lambersond. O mapa do ensaio é sintético. Compare também o [preparo anterior](dnd-91/preparo.jpg) com o [novo preparo](dnd-91/revisao-visual/preparo.png): a vantagem agora mostra dois d20 e os campos de edição saem da barra.
+
+| Cenários | Evidências e verificação |
+| --- | --- |
+| V01–V03 | [Barra](dnd-91/revisao-visual/barra.png), [composição](dnd-91/revisao-visual/composicao.png) e `preparo-d*.png` individuais. O número em exposição é uma pose fixa. |
+| V04–V06 | [Paleta](dnd-91/revisao-visual/paleta.png), da esquerda para a direita: azul, amarelo, verde, rosa, roxo, vermelho, ciano, laranja, branco, preto, marinho e vinho. O laboratório alterna o brilho do mapa e injeta a cor da preparação no cliente. Os testes calculam o contraste sobre a cor nominal. |
+| V07–V10 | [Editor](dnd-91/revisao-visual/editor.png), Força +3 e Proficiência +2 confirmadas com Enter; inclusão, edição e remoção de penalidade. [Desvantagem](dnd-91/revisao-visual/desvantagem.png), [vantagem](dnd-91/revisao-visual/preparo.png) e [d100 ao lado do d10](dnd-91/revisao-visual/percentil.png). |
+| V11–V15 | [Mestre](dnd-91/revisao-visual/mesa-0.webm) usa Jogar, [jogador](dnd-91/revisao-visual/mesa-1.webm) clica no centro. [Repouso](dnd-91/revisao-visual/repouso.png), [outra preparação](dnd-91/revisao-visual/concorrente.png) e mais dois d8. Comparação das faces dos dois primeiros resultados nas duas telas com o histórico. |
+| V16–V17 | [20d6](dnd-91/revisao-visual/vinte-d6.png) com comparação de todas as faces, [20d100](dnd-91/revisao-visual/maximo.png) com 40 modelos preparados; zoom, arraste, medição e [desenho](dnd-91/revisao-visual/desenho.png). Os gestos são inspecionados na tela, sem consultar as coordenadas no banco. |
+| V18–V20 | WebGL desativado antes da abertura: [resultado numérico](dnd-91/revisao-visual/sem-webgl.png), [histórico](dnd-91/revisao-visual/historico.png), [360 × 844](dnd-91/revisao-visual/tela-360.png), [390 × 844](dnd-91/revisao-visual/tela-390.png), [460 × 550](dnd-91/revisao-visual/tela-460.png). Histórico reaberto após recarga, mudança de cena e [sem cena](dnd-91/revisao-visual/sem-cena.png). Tooltip detalhado coberto por teste de teclado. |
+| V21–V22 | Movimento reduzido emulado antes da recarga: total direto e zero inícios de animação física. Queda antes do envio e perda de confirmação após gravação: mesmo UUID, uma operação persistida, sem repetição de sorteio. Ver `retry` e `recovered` no [registro](dnd-91/revisao-visual/resultados.json). |
+
+O ensaio compara `getFaceValue()` com os resultados lidos por HTTP, incluindo 100 para `00` e 10 para `0`. Os arquivos `face-d*.png` preservam a resolução da página; `zoom-d*.png` ampliam o recorte 2×. O d4 é lido pelo vértice comum, e o ponto ao lado do algarismo distingue 6 de 9.
+
+Para reproduzir, use o ambiente descrito abaixo. `node dev/campaign-maps/dice-thumbnails.cjs` regenera as 21 máscaras a partir do motor instalado. `node dev/campaign-maps/table.cjs --dice` grava em `dnd-91/revisao-visual/`; use `DICE_OUT` para outra pasta. O ensaio usa três contextos de navegador com usuários de teste. A mesa do Opex retornou `previa: null` nesta revisão. A validação foi local com SwiftShader; toque físico, GPU dedicada e WSS público continuam fora da medição.
+
+### Leitura das capturas e medições
+
+Na rodada registrada, a leitura das ampliações coincidiu com o histórico: [d4: 2](dnd-91/revisao-visual/zoom-d4.png), [d6: 1](dnd-91/revisao-visual/zoom-d6.png), [d8: 6](dnd-91/revisao-visual/zoom-d8.png), [d10: 4](dnd-91/revisao-visual/zoom-d10.png), [d12: 3](dnd-91/revisao-visual/zoom-d12.png), [d20: 17](dnd-91/revisao-visual/zoom-d20.png) e [d100: 60 + 3](dnd-91/revisao-visual/zoom-d100.png). Os dígitos do tetraedro são menores e mais inclinados. Na cena simultânea, Lia manteve 18, descartou 15 e somou 5; Rui obteve 40 + 8 + 1.
+
+Em Chromium 161 com SwiftShader, o primeiro clique até o canvas pronto levou 1.078 ms. Os vinte cliques programáticos de d100 até a última unidade visível levaram 893 ms. As medidas incluem automação e não medem FPS. O laboratório contou dois canvases de dados montados e nenhuma requisição adicional de sons ou texturas durante a sequência de paleta e 20d100. Antes de desativar a reposição automática da reserva para a mesa, uma rodada registrou 359 requisições nessa janela. A contagem exclui os PNGs das miniaturas e motores ociosos fora da mesa.
+
+`pnpm exec tsc --noEmit --pretty false` passou. A seleção focada passou em 209 testes (22 arquivos) e `vitest related --run` em 280 (22 arquivos com sobreposição), incluindo consumidores do motor. O happy-dom reportou seu aviso conhecido de carregamento de iframe desativado. Os 404 no fim do ensaio ocorreram após excluir a cena e revogar o vínculo.
+
+## Ensaio inicial de 19/12/2026
 
 Três contextos independentes de Chromium 161.0.8219.4 no Linux. Lia (mestre, 1366 × 768) e Rui (jogador, 1920 × 1080) usaram o motor da T07 com WebGL via ANGLE/Vulkan SwiftShader, em software. Ada entrou depois, em 460 × 550, com `getContext` de WebGL desabilitado. O laboratório usa MongoMemoryReplSet e S3rver descartáveis. Identidade, Perfix, auditoria e Pusher são simulados. O Hocuspocus compartilhado recebeu WebSockets reais em loopback no namespace de prévia.
 

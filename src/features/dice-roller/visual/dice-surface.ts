@@ -13,6 +13,7 @@ export interface VisualOptions {
 }
 
 export interface SurfaceEvents {
+    table?: boolean
     ready?: (ms: number) => void
     started?: (result: DiceRollResponse) => void
     settled: (result: DiceRollResponse, elapsed: number, faces?: number[]) => void
@@ -135,7 +136,7 @@ export function mountDiceSurface(host: HTMLElement, engine: Engine, acquire: () 
             window.clearTimeout(loadTimer)
             loading = false
             lease = next
-            visual = adapter(engine, next.box)
+            visual = adapter(engine, next.box, events.table)
             resize()
             if (failed) return
             events.ready?.(performance.now() - before)

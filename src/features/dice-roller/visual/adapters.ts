@@ -4,6 +4,7 @@ import { DICE_BOX_CONFIG } from "./config"
 import { expandVisualResult, physicalDice, physicalNotation } from "../dice-box-notation"
 import { orientFace, type DiceBoxDie } from "../dice-box-static-standby"
 import { placeSettled } from "./placement"
+import { matte, resolveDiceAppearance } from "./dice-appearance"
 import type { DiceRollResponse } from "../types"
 
 export const engines = { original: "Dice Box", lambersond: "Lambersond", iagows: "Iagows" }
@@ -85,7 +86,7 @@ function releaseMeshes(box: Runtime, dice: Mesh[]) {
     }
 }
 
-export function adapter(engine: Engine, box: Runtime) {
+export function adapter(engine: Engine, box: Runtime, table = false) {
     const groups = new Map<string, Mesh[]>()
     const settled = new Set<Mesh>()
     const baseColors = box.DiceFactory?.colordata
@@ -93,12 +94,15 @@ export function adapter(engine: Engine, box: Runtime) {
     let preparing = 0
     let world: { x: number; y: number } | undefined
     let bounds = ""
+    let scale = 1
     function draw() {
         box.renderer?.render(box.scene, box.camera)
         box.sceneManager?.render()
     }
     function resize(width: number, height: number) {
         if (!width || !height || !box.setDimensions) return
+        width /= scale
+        height /= scale
         // Uma mudança de proporção durante a física não pode mover as paredes
         // para dentro da trajetória pré-calculada. Reencaixe os corpos no repouso.
         if (!world || !groups.size || !box.diceList?.length) world = { x: width, y: height }
@@ -113,7 +117,7 @@ export function adapter(engine: Engine, box: Runtime) {
                     position.x *= width / previous.x
                     position.y *= height / previous.y
                     die.position?.copy?.(position)
-                    placeSettled(die, settled, world)
+                    placeSettled(die, settled, world, table ? 0.24 : 0)
                 }
                 settled.add(die)
             }
@@ -129,6 +133,18 @@ export function adapter(engine: Engine, box: Runtime) {
             if (physics) for (const material of [...physics.contactmaterials]) physics.removeContactMaterial(material)
         }
         box.setDimensions(world)
+        // O motor monta uma câmera nova a cada resize. Preserve a área projetada
+        // no chão, reduzindo a paralaxe que ocultava a face no extremo da tela.
+        if (table && engine === "lambersond") {
+            const camera = box.camera as { position: { z: number }; far: number; fov: number; updateProjectionMatrix(): void } | undefined
+            if (camera?.fov) {
+                const factor = Math.tan(camera.fov * Math.PI / 360) / Math.tan(2 * Math.PI / 180)
+                camera.fov = 4
+                camera.position.z *= factor
+                camera.far *= factor
+                camera.updateProjectionMatrix()
+            }
+        }
         draw()
     }
     function fitResting() {
@@ -166,8 +182,17 @@ export function adapter(engine: Engine, box: Runtime) {
         const dice: Mesh[] = []
         groups.set(id, dice)
         const custom = { background: color, edge: color, outline: "#101018", foreground: "#ffffff" }
-        const theme = color ? { theme_customColorset: { ...custom, name: `cor-${color}`, texture: "none", material: "glass" } } : undefined
+        const theme = color ? {
+            theme_customColorset: table ? resolveDiceAppearance(color) : { ...custom, name: `cor-${color}`, texture: "none", material: "glass" },
+        } : undefined
         const count = expanded.length
+        // Ajustar o mundo inteiro antes da simulação mantém as colisões na escala visual.
+        if (table && groups.size === 1 && box.container) {
+            const { clientWidth: w, clientHeight: h } = box.container
+            const perDie = Math.sqrt(w * h / physicalDice(expanded).length)
+            scale = Math.max(0.44, Math.min(1.55, Math.min(w, h) / 170, perDie / 110))
+            resize(w, h)
+        }
         // Serializa apenas a aplicação de material e criação dos meshes. A física segue concorrente.
         const start = spawning.then(async () => {
             if (groups.get(id) !== dice) return
@@ -184,6 +209,7 @@ export function adapter(engine: Engine, box: Runtime) {
                 if (!dice.length && box.diceList) {
                     const created = existing ? box.diceList.filter(die => !existing.has(die)) : box.diceList.slice(-count)
                     dice.push(...created)
+                    if (table) for (const mesh of created) matte(mesh.material)
                 }
                 if (groups.get(id) !== dice && box.removeDie) {
                     box.detachFromGroups?.(dice)
@@ -231,7 +257,7 @@ export function adapter(engine: Engine, box: Runtime) {
                         }
                         changed = true
                     }
-                    if (world && placeSettled(die, settled, world)) changed = true
+                    if (world && placeSettled(die, settled, world, table ? 0.24 : 0)) changed = true
                     settled.add(die)
                 }
                 fitResting()

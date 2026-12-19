@@ -11,7 +11,7 @@ const dice = process.argv.includes('--dice')
 const combat=process.argv.includes('--combat')
 const editor = process.argv.includes("--editor") || dice || combat
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = combat?'docs/campaigns/dnd-92':dice ? 'docs/campaigns/dnd-91' : editor
+const out = combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -26,7 +26,7 @@ const users = ["u", "p", "q"],
         id: userId,
         name: ["Lia", "Rui", "Ada"][i],
         role: i ? "player" : "owner",
-        primaryColor: ["#ffcb80", "#83f3c1", "#a7bfff"][i],
+        primaryColor: [dice?'#60a5fa':"#ffcb80", "#83f3c1", "#a7bfff"][i],
     }))
 global.actorScope = new (require("node:async_hooks").AsyncLocalStorage)()
 const streams = new Map()
@@ -58,6 +58,7 @@ const lab = {
     },
     exports: `export * from '@/features/campaigns/server/scenes';export * from '@/features/campaigns/server/table';export * from '@/features/campaigns/server/members';export {GET as presence} from '@/app/api/campaigns/[id]/presence/route';export * from '@/features/campaigns/server/tokens';export * from '@/features/campaigns/server/token-assets';export * from '@/features/campaigns/models/preparation';export * from '@/features/campaigns/models/tokens';export {GET as npcs} from '@/app/api/campaigns/[id]/npcs/[[...path]]/route';export {GET as characters} from '@/app/api/campaigns/[id]/characters/[[...path]]/route';export {uploadFile} from '@/lib/storage/s3'`,
     async init(app, id) {
+        if(dice)await app.MemberModel.updateOne({campaignId:id,userId:'u'},{$set:{primaryColor:members[0].primaryColor}})
         for (const m of members.slice(1)) await app.MemberModel.create({ ...m, campaignId: id })
         await tokens?.seed(app, id)
         if (live) {
@@ -214,6 +215,9 @@ async function main() {
             {
                 name: "local",
                 setup(b) {
+                    if(dice)b.onLoad({filter:/\/hooks\/useCampaignDice\.ts$/},({path:file})=>({
+                        contents:fs.readFileSync(file,'utf8').replace('color: c.me.primaryColor','color: window.labColor ?? c.me.primaryColor'),loader:'ts'
+                    }))
                     if(dice) b.onLoad({filter:/\/visual\/dice-surface\.ts$/},({path:file})=>({
                         contents:fs.readFileSync(file,'utf8')
                             .replace('events.started?.(launch.result)', ';(window.labStarts ??= []).push(launch.result.rollId); events.started?.(launch.result)')
@@ -243,7 +247,7 @@ async function main() {
         const pages = await Promise.all(
             users.map(async (value, i) => {
                 const context = await browser.newContext({
-                    ...((live && !process.argv.includes("--no-video")) || ((tools || tokens) && i === 2)
+                    ...((live && (!dice || i < 2) && !process.argv.includes("--no-video")) || ((tools || tokens) && i === 2)
                         ? { recordVideo: { dir: live ? require("node:os").tmpdir() : out, size: { width: 980, height: 720 } } }
                         : {}),
                     viewport: [
