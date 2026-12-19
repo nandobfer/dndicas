@@ -10,7 +10,8 @@ import type { Preview } from "../server/token-realtime"
 export function useTokenRealtime(c: Campaign, sceneId: string, version: number, draft: boolean, refresh: () => void) {
     const [frames, set] = useState<Preview[]>([]),
         [offline, fail] = useState(false),
-        last = useRef(0),
+        last = useRef(-Infinity),
+        counter = useRef(0),
         latest = useRef<Command | null>(null),
         drag = useRef<Promise<string | null> | null>(null)
     const user = c.me.userId,
@@ -49,10 +50,14 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
             )
                 return
             const epoch = generation
+            const requested = performance.now()
             const response = await api
-                .get<{ data: Preview | null }>(`/campaigns/${id}/table/tokens/gestures/${encodeURIComponent(signal.memberId)}`, {
-                    signal: requests.signal,
-                })
+                .get<{ data: (Preview & { deliveredAt: number }) | null }>(
+                    `/campaigns/${id}/table/tokens/gestures/${encodeURIComponent(signal.memberId)}`,
+                    {
+                        signal: requests.signal,
+                    },
+                )
                 .catch(() => undefined)
             if (requests.signal.aborted || epoch !== generation) return
             if (!response) {
@@ -61,20 +66,22 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
                 return
             }
             const e = response.data.data
+            if (!e) return
+            const now = performance.now()
+            const age = Math.max(now - requested, e.deliveredAt - e.at)
             if (
-                !e ||
                 e.memberId !== signal.memberId ||
                 e.campaignId !== id ||
                 e.memberId === member ||
                 e.sequence <= (cancelled.get(e.memberId) ?? 0) ||
-                !scope.accept(e, Date.now())
+                !scope.accept({ ...e, at: now - age }, now)
             )
                 return
             clear(e.memberId)
             set((old) => [e, ...old])
             timers.set(
                 e.memberId,
-                setTimeout(() => clear(e.memberId), Math.max(0, e.at + GESTURE_TTL - Date.now())),
+                setTimeout(() => clear(e.memberId), GESTURE_TTL - age),
             )
         }
         const cancel = (e: Preview) => {
@@ -99,7 +106,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         }
     }, [user, id, member, sceneId, version, draft, refresh, available])
     function send(cmd: Command, cancel = false, retry = false) {
-        const now = Date.now()
+        const now = performance.now()
         if (cancel) latest.current = null
         if (draft || !isPusherClientAvailable() || cmd.action !== "move") {
             if (cancel) drag.current = null
@@ -108,20 +115,34 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         if (!cancel) latest.current = cmd
         if (!cancel && !retry && now - last.current < 50) return
         const url = `/campaigns/${id}/table/tokens/gestures`
-        const sequence = Math.max(now, last.current + 1)
+        const sequence = ++counter.current
         const headers = { "If-Match": version, "X-Sequence": sequence }
         if (!cancel && (!drag.current || now - last.current >= GESTURE_TTL)) {
-            drag.current = api
-                .post<{ data: { drag: string | null } }>(url, cmd, { headers: { ...headers, "X-Gesture": "start" } })
-                .then((response) => response.data.data.drag)
+            const opening: Promise<string | null> = api
+                .post<{ data: { ticket: string | null } }>(url, cmd, { headers: { ...headers, "X-Gesture": "reserve" } })
+                .then(async ({ data }) => {
+                    if (drag.current !== opening || !data.data.ticket) return null
+                    const response = await api.post<{ data: { drag: string | null } }>(url, cmd, {
+                        headers: { ...headers, "X-Gesture": "start", "X-Reservation": data.data.ticket },
+                    })
+                    return response.data.data.drag
+                })
+            drag.current = opening
         }
         const session = drag.current
         if (!session) return
-        last.current = sequence
+        last.current = now
         if (cancel) drag.current = null
         void session
             .then(async (gesture) => {
-                if (!gesture || (!cancel && (session !== drag.current || last.current !== sequence))) return
+                if (!gesture) {
+                    if (session === drag.current) {
+                        drag.current = null
+                        fail(true)
+                    }
+                    return
+                }
+                if (!cancel && (session !== drag.current || counter.current !== sequence)) return
                 const response = await api.post<{ data: { rejected?: string } }>(url, cmd, {
                     headers: { ...headers, "X-Gesture": gesture, "X-Cancel": cancel ? "1" : "0" },
                 })

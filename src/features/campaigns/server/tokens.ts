@@ -19,7 +19,7 @@ import { tokenAccess } from "./token-access"
 import { authorizeChanges, executeCommand } from "./token-commands"
 import { prepared, conflict } from "./token-scenes"
 import { history, reverse } from "./token-history"
-import { invalidatePreviews, notifyTokens, pendingPreview, preview, startDrag } from "./token-realtime"
+import { invalidatePreviews, notifyTokens, pendingPreview, preview, reserveDrag, startDrag } from "./token-realtime"
 import { notifyScenes } from "./table-realtime"
 
 function route(draft: boolean) {
@@ -245,13 +245,20 @@ function route(draft: boolean) {
             )
             // O snapshot do Perfix pode anteceder uma republicação já confirmada.
             const current = authorized && (await CampaignModel.exists(publication).read("primary"))
-            return ok(current && pendingPreview(campaignId, frame.data.version, path[1]) === frame ? { ...frame.data, items } : null, {
-                headers: privateHeaders,
-            })
+            return ok(
+                current && pendingPreview(campaignId, frame.data.version, path[1]) === frame
+                    ? { ...frame.data, items, deliveredAt: Date.now() }
+                    : null,
+                {
+                    headers: privateHeaders,
+                },
+            )
         }
         if (result.type === "gesture") {
             const drag = req.headers.get("X-Gesture")
-            if (drag === "start" && result.data.items.length) return ok({ drag: startDrag(result.data) }, { headers: privateHeaders })
+            if (drag === "reserve" && result.data.items.length) return ok({ ticket: reserveDrag(result.data) }, { headers: privateHeaders })
+            if (drag === "start" && result.data.items.length)
+                return ok({ drag: startDrag(result.data, req.headers.get("X-Reservation") ?? "") }, { headers: privateHeaders })
             if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
             const rejected = await preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
             if (rejected) return ok({ synced: false, rejected }, { headers: privateHeaders })

@@ -18,19 +18,25 @@ it("cancela a sessão mesmo com a abertura em trânsito e usa outra no próximo 
     const refresh = vi.fn()
     const { result } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
     const cmd = { action: "move" as const, targets: [{ id: "t", revision: 1 }], position: { x: 1, y: 2 }, free: false }
-    const clock = vi.spyOn(Date, "now").mockReturnValue(5000)
+    const clock = vi.spyOn(performance, "now").mockReturnValue(5000)
     try {
-        post.mockResolvedValueOnce({ data: { data: { drag: "a" } } }).mockResolvedValueOnce({})
+        post.mockResolvedValueOnce({ data: { data: { ticket: "first" } } })
+            .mockResolvedValueOnce({ data: { data: { drag: "a" } } })
+            .mockResolvedValueOnce({})
         await act(async () => {
             result.current.send(cmd)
+            await Promise.resolve()
             result.current.send(cmd, true)
         })
-        expect(post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])).toEqual(["start", "a"])
-        expect(post.mock.calls[1][2].headers["X-Cancel"]).toBe("1")
+        expect(post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])).toEqual(["reserve", "start", "a"])
+        expect(post.mock.calls[2][2].headers["X-Cancel"]).toBe("1")
         clock.mockReturnValue(5100)
-        post.mockResolvedValueOnce({ data: { data: { drag: "b" } } }).mockResolvedValueOnce({ data: { data: { synced: true } } })
+        post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } })
+            .mockResolvedValueOnce({ data: { data: { drag: "b" } } })
+            .mockResolvedValueOnce({ data: { data: { synced: true } } })
         await act(async () => result.current.send(cmd))
-        expect(post.mock.calls[3][2].headers).toMatchObject({ "X-Gesture": "b", "X-Cancel": "0" })
+        expect(post.mock.calls[4][2].headers["X-Reservation"]).toBe("second")
+        expect(post.mock.calls[5][2].headers).toMatchObject({ "X-Gesture": "b", "X-Cancel": "0" })
     } finally {
         clock.mockRestore()
     }
@@ -41,14 +47,15 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
     const refresh = vi.fn()
     const { result } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
     const cmd = { action: "move" as const, targets: [{ id: "t", revision: 1 }], position: { x: 1, y: 2 }, free: false }
-    const clock = vi.spyOn(Date, "now").mockReturnValue(5000)
+    const clock = vi.spyOn(performance, "now").mockReturnValue(5000)
     let resume!: (value: unknown) => void
     const suspended = new Promise((resolve) => {
         resume = resolve
     })
     const ok = { data: { data: { synced: true } } }
     try {
-        post.mockResolvedValueOnce({ data: { data: { drag: "a" } } })
+        post.mockResolvedValueOnce({ data: { data: { ticket: "first" } } })
+            .mockResolvedValueOnce({ data: { data: { drag: "a" } } })
             .mockResolvedValueOnce(ok)
             .mockReturnValue(suspended)
         await act(async () => result.current.send(cmd))
@@ -57,7 +64,9 @@ it.each([false, true])("retoma apenas o arrasto ativo após expiração no servi
             await act(async () => result.current.send({ ...cmd, position: { x, y: 2 } }))
         }
         if (cancelled) await act(async () => result.current.send(cmd, true))
-        post.mockResolvedValueOnce({ data: { data: { drag: "b" } } }).mockResolvedValueOnce(ok)
+        post.mockResolvedValueOnce({ data: { data: { ticket: "second" } } })
+            .mockResolvedValueOnce({ data: { data: { drag: "b" } } })
+            .mockResolvedValueOnce(ok)
         await act(async () => resume({ data: { data: { synced: false, rejected: "expired" } } }))
         const sessions = post.mock.calls.map(([, , config]) => config.headers["X-Gesture"])
         expect(sessions.filter((id) => id === "start")).toHaveLength(cancelled ? 1 : 2)
@@ -76,7 +85,17 @@ it("ignora publicação e sequência antigas e encerra a prévia no cancelamento
         const refresh = vi.fn(),
             c = { id: "c", me: { id: "b", userId: "b" } } as Campaign
         const { result, unmount } = renderHook(() => useTokenRealtime(c, "s", 1, false, refresh))
-        const e = { campaignId: "c", sceneId: "s", version: 1, memberId: "a", kind: "move", sequence: 2, at: Date.now(), items: [] }
+        const e = {
+            campaignId: "c",
+            sceneId: "s",
+            version: 1,
+            memberId: "a",
+            kind: "move",
+            sequence: 2,
+            at: Date.now() + 600000,
+            deliveredAt: Date.now() + 600000,
+            items: [],
+        }
         await act(async () => listeners.get(events.preview)!({ ...e, version: 0 }))
         expect(result.current.frames).toHaveLength(0)
         get.mockResolvedValueOnce({ data: { data: e } })

@@ -11,7 +11,8 @@ import { TokenOps, Tokens, TokenAssets } from "@/features/campaigns/models/token
 import { collectOrphans } from "@/features/campaigns/server/token-assets"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { tableTokens, draftTokens } from "@/features/campaigns/server/tokens"
-import { pendingPreview } from "@/features/campaigns/server/token-realtime"
+import { clearTokenGestures, pendingPreview, reserveDrag, startDrag } from "@/features/campaigns/server/token-realtime"
+import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { GET as scenes } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { Maps, MapAssets, MapVersions } from "@/features/campaigns/models/maps"
 import { references, type Board } from "@/features/campaigns/tokens/schema"
@@ -113,6 +114,7 @@ function call(
         sequence = 1,
         cancel = false,
         drag = "",
+        ticket = "",
     } = {},
 ) {
     const params = { id, sceneId, path }
@@ -126,13 +128,19 @@ function call(
                 "X-Sequence": String(sequence),
                 "X-Cancel": cancel ? "1" : "0",
                 "X-Gesture": drag,
+                "X-Reservation": ticket,
             },
         }),
         { params: Promise.resolve(params) },
     )
 }
-async function begin(cmd: object): Promise<string> {
-    const response = await call(cmd, { path: ["gestures"], drag: "start" })
+async function reserve(cmd: object): Promise<string> {
+    const response = await call(cmd, { path: ["gestures"], drag: "reserve" })
+    expect(response.status).toBe(200)
+    return (await response.json()).data.ticket
+}
+async function begin(cmd: object, sequence = 1): Promise<string> {
+    const response = await call(cmd, { path: ["gestures"], drag: "start", ticket: await reserve(cmd), sequence })
     expect(response.status).toBe(200)
     return (await response.json()).data.drag
 }
@@ -340,26 +348,62 @@ it("descarta a prévia quando a republicação oculta o token após a primeira l
     expect(pendingPreview(id, 1, signal.memberId)).toBeUndefined()
     expect((await read()).items).toHaveLength(0)
 })
-it("preserva a abertura mais recente e seus quadros quando a anterior chega depois", async () => {
+it("limita reservas, libera timers e rejeita a reserva antiga mesmo após expirar a sessão", () => {
+    const data = { campaignId: id, memberId: "m", sceneId, version: 1, sequence: 1, at: Date.now(), kind: "move", items: [] }
+    vi.useFakeTimers()
+    try {
+        const first = reserveDrag(data)!
+        const second = reserveDrag(data)!
+        expect(startDrag(data, second)).toBeTruthy()
+        expect(vi.getTimerCount()).toBe(1)
+        vi.advanceTimersByTime(GESTURE_TTL + 1)
+        expect(vi.getTimerCount()).toBe(0)
+        expect(startDrag(data, first)).toBeNull()
+        expect(startDrag(data, second)).toBeNull()
+        for (let i = 0; i < 4096; i++) reserveDrag(data)
+        expect(reserveDrag(data)).toBeNull()
+        clearTokenGestures(id)
+        expect(vi.getTimerCount()).toBe(0)
+        expect(reserveDrag(data)).toBeTruthy()
+    } finally {
+        clearTokenGestures(id)
+        vi.useRealTimers()
+    }
+})
+it("libera a sessão, a prévia e a reserva pendente ao arquivar a campanha", async () => {
+    await call(add())
+    const cmd = { action: "move", targets: references((await read()).items), position, free: true }
+    await call(cmd, { path: ["gestures"], drag: await begin(cmd) })
+    const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
+    const ticket = await reserve(cmd)
+    const frame = pendingPreview(id, 1, signal.memberId)!.data
+    await archiveCampaign(id, "gm")
+    expect(pendingPreview(id, 1, signal.memberId)).toBeUndefined()
+    expect(startDrag(frame, ticket)).toBeNull()
+})
+it("troca de dispositivo com relógio dez minutos atrás sem aceitar abertura anterior atrasada", async () => {
     await call(add())
     const cmd = { action: "move", targets: references((await read()).items), position, free: true }
     const path = ["gestures"]
-    const drag = (await (await call(cmd, { path, drag: "start", sequence: 3 })).json()).data.drag
-    await call(cmd, { path, drag, sequence: 3 })
+    const ticket = await reserve(cmd)
+    const ahead = Date.now() + 600000
+    const drag = await begin(cmd, ahead)
+    await call(cmd, { path, drag, sequence: ahead })
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.preview")![2]
     const observe = async () => (await (await call(undefined, { path: ["gestures", signal.memberId] })).json()).data
-    expect((await (await call(cmd, { path, drag: "start", sequence: 1 })).json()).data.drag).toBeNull()
-    expect((await observe()).sequence).toBe(3)
+    expect((await (await call(cmd, { path, drag: "start", ticket, sequence: ahead - 1 })).json()).data.drag).toBeNull()
+    expect((await observe()).sequence).toBe(signal.sequence)
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 70)
     try {
-        await call(cmd, { path, drag, sequence: 4 })
-        expect((await observe()).sequence).toBe(4)
+        await call(cmd, { path, drag, sequence: ahead + 1 })
+        const second = (await observe()).sequence
+        expect(second).toBeGreaterThan(signal.sequence)
         clock.mockReturnValue(Date.now() + GESTURE_TTL + 1)
-        expect((await (await call(cmd, { path, drag: "start", sequence: 1 })).json()).data.drag).toBeNull()
-        expect((await (await call(cmd, { path, drag, sequence: 5 })).json()).data).toEqual({ synced: false, rejected: "expired" })
-        const next = (await (await call(cmd, { path, drag: "start", sequence: 6 })).json()).data.drag
-        await call(cmd, { path, drag: next, sequence: 6 })
-        expect((await observe()).sequence).toBe(6)
+        expect((await (await call(cmd, { path, drag: "start", ticket, sequence: ahead - 1 })).json()).data.drag).toBeNull()
+        expect((await (await call(cmd, { path, drag, sequence: ahead + 2 })).json()).data).toEqual({ synced: false, rejected: "expired" })
+        const next = await begin(cmd, Date.now())
+        await call(cmd, { path, drag: next, sequence: Date.now() })
+        expect((await observe()).sequence).toBeGreaterThan(second)
     } finally {
         clock.mockRestore()
     }
@@ -368,6 +412,7 @@ it("não reabre o arrasto cancelado após o TTL para quem acabou de entrar", asy
     await call(add())
     const cmd = { action: "move", targets: references((await read()).items), position, free: true }
     const path = ["gestures"],
+        ticket = await reserve(cmd),
         drag = await begin(cmd)
     await call(cmd, { path, drag, sequence: 2, cancel: true })
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2]
@@ -379,11 +424,11 @@ it("não reabre o arrasto cancelado após o TTL para quem acabou de entrar", asy
         const readPath = ["gestures", signal.memberId]
         expect((await (await call(undefined, { path: readPath })).json()).data).toBeNull()
         m.actor = "gm"
-        expect((await (await call(cmd, { path, drag: "start", sequence: 1 })).json()).data.drag).toBeNull()
-        const next = (await (await call(cmd, { path, drag: "start", sequence: 3 })).json()).data.drag
+        expect((await (await call(cmd, { path, drag: "start", ticket, sequence: 1 })).json()).data.drag).toBeNull()
+        const next = await begin(cmd, 3)
         await call(cmd, { path, drag: next, sequence: 3 })
         m.actor = "p"
-        expect((await (await call(undefined, { path: readPath })).json()).data.sequence).toBe(3)
+        expect((await (await call(undefined, { path: readPath })).json()).data.sequence).toBeGreaterThan(signal.sequence)
     } finally {
         clock.mockRestore()
     }
@@ -395,7 +440,7 @@ it.each([true, false])("encerra o gesto mesmo com cancelamento primeiro: %s", as
         drag = await begin(cmd)
     for (const cancel of [first, !first]) await call(cmd, { path: ["gestures"], drag, cancel, sequence: cancel ? 2 : 1 })
     const signal = m.publish.mock.calls.find(([, event]) => event === "campaigns.tokens.cancelled")![2]
-    expect(signal.sequence).toBe(2)
+    expect(signal.sequence).toBeGreaterThan(0)
     expect(m.publish.mock.calls.some(([, event]) => event === "campaigns.tokens.preview")).toBe(!first)
     expect((await (await call(undefined, { path: ["gestures", signal.memberId] })).json()).data).toBeNull()
 })

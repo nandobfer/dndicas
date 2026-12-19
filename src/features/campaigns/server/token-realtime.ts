@@ -7,7 +7,7 @@ import { authorizedUsers } from "./table-realtime"
 import { Tokens } from "../models/tokens"
 import { CampaignModel } from "../models"
 import type { Shape } from "../tokens/schema"
-const scopes = new Map<string, { scope: ReturnType<typeof gestureScope>; at: number }>()
+const scopes = new Map<string, { scope: ReturnType<typeof gestureScope>; timer: ReturnType<typeof setTimeout> }>()
 export async function notifyTokens(campaignId: string, ownerOnly?: string) {
     try {
         const users = ownerOnly ? [ownerOnly] : await authorizedUsers(campaignId)
@@ -34,8 +34,11 @@ export type Preview = {
 }
 type Pending = { data: Preview; revision: number; accessVersion: number; timer: ReturnType<typeof setTimeout> }
 const pending = new Map<string, Pending>()
-// A ordem sobrevive ao TTL e ao cancelamento, até a troca de publicação.
-const openings = new Map<string, { version: number; sequences: Map<string, number> }>()
+// A ordem de inserção das reservas é a ordem do servidor. Uma reserva consumida ou
+// expirada nunca volta a ser válida, mesmo depois de liberar o estado da campanha.
+const reservations = new Map<string, { slot: string; expires: number; timer: ReturnType<typeof setTimeout> }>()
+const MAX_GESTURES = 4096
+let eventSequence = 0
 // Só a abertura cria uma sessão. Um quadro atrasado nunca reabre um arrasto encerrado.
 const drags = new Map<string, { id: string; sequence: number; expires: number; timer: ReturnType<typeof setTimeout> }>()
 function dragSlot(data: Preview) {
@@ -46,36 +49,47 @@ function renew(slot: string, id: string, sequence: number) {
     const timer = setTimeout(() => drags.delete(slot), GESTURE_TTL).unref()
     drags.set(slot, { id, sequence, expires: Date.now() + GESTURE_TTL, timer })
 }
-export function advanceTokenPublication(campaignId: string, version: number) {
-    const prior = openings.get(campaignId)
-    if (!prior || prior.version >= version) return
-    const key = `${campaignId}:${prior.version}`
-    for (const memberId of prior.sequences.keys()) {
-        const slot = `${key}:${memberId}`
-        clearTimeout(pending.get(slot)?.timer)
-        pending.delete(slot)
-        clearTimeout(drags.get(slot)?.timer)
-        drags.delete(slot)
-    }
-    scopes.get(key)?.scope.destroy()
-    scopes.delete(key)
-    prior.sequences.clear()
-    prior.version = version
+export function clearTokenGestures(campaignId: string, beforeVersion = Infinity) {
+    const outdated = (key: string) => key.startsWith(`${campaignId}:`) && Number(key.split(":")[1]) < beforeVersion
+    for (const [id, entry] of reservations)
+        if (outdated(entry.slot)) {
+            clearTimeout(entry.timer)
+            reservations.delete(id)
+        }
+    for (const store of [pending, drags])
+        for (const [slot, entry] of store)
+            if (outdated(slot)) {
+                clearTimeout(entry.timer)
+                store.delete(slot)
+            }
+    for (const [key, entry] of scopes)
+        if (outdated(key)) {
+            clearTimeout(entry.timer)
+            entry.scope.destroy()
+            scopes.delete(key)
+        }
 }
-export function startDrag(data: Preview) {
-    const { campaignId, version, memberId, sequence } = data
-    advanceTokenPublication(campaignId, version)
-    const publication = openings.get(campaignId) ?? { version, sequences: new Map<string, number>() }
-    if (publication.version !== version || (publication.sequences.get(memberId) ?? 0) >= sequence) return null
+export function reserveDrag(data: Preview) {
+    if (reservations.size + drags.size >= MAX_GESTURES) return null
+    const ticket = crypto.randomUUID()
+    const timer = setTimeout(() => reservations.delete(ticket), GESTURE_TTL).unref()
+    reservations.set(ticket, { slot: dragSlot(data), expires: Date.now() + GESTURE_TTL, timer })
+    return ticket
+}
+export function startDrag(data: Preview, ticket: string) {
     const slot = dragSlot(data)
-    const active = drags.get(slot)
-    if (active && active.expires > Date.now() && active.sequence >= data.sequence) return null
+    const reservation = reservations.get(ticket)
+    if (!reservation || reservation.slot !== slot || reservation.expires <= Date.now()) return null
+    for (const [key, entry] of reservations) {
+        if (entry.slot !== slot) continue
+        clearTimeout(entry.timer)
+        reservations.delete(key)
+        if (key === ticket) break
+    }
     const id = crypto.randomUUID()
-    publication.sequences.set(memberId, sequence)
-    openings.set(campaignId, publication)
     clearTimeout(pending.get(slot)?.timer)
     pending.delete(slot)
-    renew(slot, id, data.sequence)
+    renew(slot, id, data.sequence - 1)
     return id
 }
 export function invalidatePreviews(campaignId: string, revision: number) {
@@ -103,21 +117,25 @@ export async function preview(
     const slot = dragSlot(data),
         drag = drags.get(slot)
     if (!drag || drag.expires <= now) return "expired"
-    if (drag.id !== dragId || data.sequence < drag.sequence) return "superseded"
-    for (const [k, v] of scopes)
-        if (now - v.at >= GESTURE_TTL) {
-            v.scope.destroy()
-            scopes.delete(k)
-        }
-    const scope = scopes.get(key)?.scope ?? gestureScope(sceneId, version)
-    scopes.set(key, { scope, at: now })
+    if (drag.id !== dragId || data.sequence <= drag.sequence) return "superseded"
+    const localSequence = data.sequence
+    eventSequence = Math.max(eventSequence + 1, now * 1000)
+    data = { ...data, sequence: eventSequence }
+    const previous = scopes.get(key)
+    const scope = previous?.scope ?? gestureScope(sceneId, version)
+    clearTimeout(previous?.timer)
+    const expiry = setTimeout(() => {
+        scope.destroy()
+        scopes.delete(key)
+    }, GESTURE_TTL).unref()
+    scopes.set(key, { scope, timer: expiry })
     const cancel = !data.items.length
     if (cancel) {
         if (!scope.cancel(data.memberId, data.kind, data.sequence, now)) return
         clearTimeout(drag.timer)
         drags.delete(slot)
     } else if (!scope.accept(data, now)) return
-    else renew(slot, dragId, data.sequence)
+    else renew(slot, dragId, localSequence)
     clearTimeout(pending.get(slot)?.timer)
     if (cancel) pending.delete(slot)
     else {
