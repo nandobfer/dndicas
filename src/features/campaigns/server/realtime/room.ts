@@ -29,7 +29,7 @@ import type { RoomScene } from "./vision-scene"
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 type Peer = {
-    gesturesSeen?: Set<string>
+    gesturesSeen?: Map<string, string>
     dragging?: Map<string, { connection: string; session: string; moved: Position[] }>
     rendering?: boolean
     pendingLight?: () => Promise<void>
@@ -701,8 +701,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
             if (!valid(q) || q.member === p.member) continue
             const items = moved && allowedPositions(q.board, moved).filter((t) => !q.perspective || q.perspective.sees(t.position))
+            let session = m.session
             if (!value || (items && !items.length)) {
-                if (!q.gesturesSeen?.delete(p.member)) continue
+                // Outra aba pode ter substituído o gesto sem ficar visível para este destinatário.
+                const shown = q.gesturesSeen?.get(p.member)
+                if (!shown) continue
+                session = shown
+                q.gesturesSeen?.delete(p.member)
             }
             if (
                 value &&
@@ -710,11 +715,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 ((q.perspective && !visibleVisual(q.perspective, value)) || (p.perspective && !visibleVisual(p.perspective, value)))
             )
                 continue
-            if (!pulse && value && (!items || items.length)) (q.gesturesSeen ??= new Set()).add(p.member)
+            if (!pulse && value && (!items || items.length)) (q.gesturesSeen ??= new Map()).set(p.member, session)
             link.send(peer, {
                 type: "frame",
                 member: p.member,
-                session: m.session,
+                session,
                 sequence: m.sequence,
                 items,
                 visual: moved ? undefined : value,

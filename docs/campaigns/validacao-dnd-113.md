@@ -1,5 +1,9 @@
 # DND-113 · Soltura de tokens na mesa publicada
 
+## Revisão 4 — substituição de gesto em outra aba
+
+Com duas conexões do mesmo jogador, a primeira mostrou x=21 ao observador e a segunda moveu o token para x=200, fora da visão dele. Antes da correção, `TableSession` mantinha uma prévia após receber o quadro vazio. Agora o observador recebe o encerramento da primeira sessão e fica sem prévia imediatamente, enquanto o mestre recebe x=200 na segunda sessão. Passaram 57 testes em 6 arquivos. O teste usa o controlador simulado da sala e o cliente real `TableSession`, sem nova gravação no navegador.
+
 ## Revisão 3 — cancelamento do segundo arraste
 
 Os dois casos novos do `TokenWorkspace` falharam antes da correção: o cancelamento removia as duas posições e a limpeza de luz antecipada apagava a iluminação da primeira soltura. Com a decodificação da revisão 2 bloqueada, o observador agora mantém x=99 e a primeira luz ao cancelar o segundo gesto. Ao liberar os recortes, vê x=105 sem prévias restantes. Foram aprovados 75 testes em 9 arquivos focados. Validação com Canvas simulado em happy-dom, sem nova gravação.

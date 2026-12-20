@@ -13,6 +13,9 @@ import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
+import { QueryClient } from "@tanstack/react-query"
+import { TableSession } from "@/features/campaigns/table/realtime/session"
+import type { Campaign } from "@/features/campaigns/types"
 import { projectScene, type Perspective } from "@/features/campaigns/server/vision-projection"
 import { daylight } from "@/features/campaigns/vision/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
@@ -178,7 +181,7 @@ async function torchRoom(mode: "pair" | "dark") {
                 action: "move",
                 free: true,
                 position: { x, y: 5 },
-                targets: [{ id: (id === "2" ? "a" : "b").repeat(24), revision: 1 }],
+                targets: [{ id: (id === "3" ? "b" : "a").repeat(24), revision: 1 }],
             },
         })
     const latest = (peer = "2") => send.mock.calls.filter(([id, m]) => id === peer && m.type === "terrain-preview").at(-1)?.[1].chunk
@@ -208,6 +211,27 @@ it.each([false, true])("encerra a prévia de luz junto com o quadro do movimento
         expect(latest("3")).toBeUndefined()
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
     }
+})
+it("retira a prévia da primeira aba quando o gesto da segunda está fora da visão do observador", async () => {
+    const { reserve, move } = await torchRoom("dark")
+    await admit(scope, actor("p"), 4, true)
+    receive({ id: "4", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("4", expect.objectContaining({ type: "roster" })))
+    const observer = new TableSession({ id: scope.id, me: { userId: "novo" } } as Campaign, "scene", 1, new QueryClient(), vi.fn())
+    const frames = (peer: string) => send.mock.calls.filter(([id, m]) => id === peer && m.type === "frame").map(([, m]) => m)
+    const first = await reserve("2")
+    move("2", first, 21, 1)
+    await vi.waitFor(() => expect(frames("3")).toHaveLength(1))
+    observer.receive(frames("3")[0])
+    expect(observer.frames()[0].items[0].position.x).toBe(21)
+    send.mockClear()
+    const second = await reserve("4")
+    move("4", second, 200, 1)
+    await vi.waitFor(() => expect(frames("1").at(-1)).toMatchObject({ session: second, items: [{ position: { x: 200 } }] }))
+    expect(frames("3")).toHaveLength(1)
+    observer.receive(frames("3")[0])
+    expect(observer.frames()).toHaveLength(0)
+    expect(frames("3")[0]).toMatchObject({ session: first, items: [] })
 })
 it("entrega ao autor a prévia da única tocha no escuro e interrompe a prévia do outro jogador", async () => {
     const { reserve, move, latest } = await torchRoom("dark")
