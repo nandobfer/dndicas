@@ -33,6 +33,12 @@ No Chromium local, em 360 × 550, os seis cartões estavam em “Rolando…” q
 
 Com os seis cartões ainda pendentes, o arraste central sobre **Desvantagem** moveu a câmera em 40 px na horizontal e 17 px na vertical. Ao reduzir a pilha a dois cartões que cabiam na faixa, as setas desapareceram.
 
+## Revisão 3 · Roda sobre os cartões e largura da faixa
+
+No Chromium local em 360 × 550 com seis lançamentos pendentes, a roda sobre **Vantagem** e depois sobre **Lia** levou `scrollTop` de 0 a 45 px em cada ensaio. A câmera ficou em (16,2; 152,15), com zoom de 40,95%. No intervalo entre os cartões a roda alterou o zoom para 38,57% e a faixa ficou em 0. Após restaurar o zoom, arrastar sobre **Desvantagem** deslocou a câmera em (40; 17) px. As [setas agora ocupam uma linha própria](dnd-111/rolagens-em-andamento.png).
+
+Em 582 × 320, os dois cartões tinham cerca de 10 px de folga na largura integral. Ao passar de dois para seis e voltar a dois, as setas apareceram e desapareceram. [Os cartões terminaram lado a lado](dnd-111/largura-integral.png), ambos em y = 8 px, como no início, com `overflow-y: visible`.
+
 ## Roteiro de aceite na prévia
 
 1. Abrir a mesma mesa como mestre e jogador e o FAB em outra página. Comparar em movimento normal, vantagem e desvantagem. Verificar modo e autor durante “Rolando…”, depois total, descarte riscado e detalhamento. Conferir selo, pulso, giro e borda nos dois críticos.

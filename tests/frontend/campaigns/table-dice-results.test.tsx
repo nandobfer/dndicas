@@ -63,7 +63,16 @@ it("libera os gestos fora do total e só recorta o halo durante transbordamento 
             author: { name: "Lia", primaryColor: "#60a5fa", memberId: "m" },
             result: rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "advantage" }, { randomInt: () => value }),
         }))
-        const { container, rerender } = render(<TableDiceResults rows={rows} rolling={[rows[1].result.rollId]} error="" reduced={false} />)
+        const zoom = vi.fn()
+        const map = (entries: typeof rows, rolling: string[]) => (
+            <div>
+                <canvas aria-label="Mapa" onWheel={zoom} />
+                <div data-map-overlay="dice">
+                    <TableDiceResults rows={entries} rolling={rolling} error="" reduced={false} />
+                </div>
+            </div>
+        )
+        const { container, rerender } = render(map(rows, [rows[1].result.rollId]))
         const strip = container.querySelector<HTMLElement>("[aria-live]")!
         expect(screen.getByTestId("critical-highlight")).toBeTruthy()
         expect(screen.getByText("Rolando…")).toBeTruthy()
@@ -72,9 +81,14 @@ it("libera os gestos fora do total e só recorta o halo durante transbordamento 
         expect(strip.querySelector(".pointer-events-auto")).toHaveTextContent("20")
         expect(strip).toHaveClass("overflow-visible")
         const pending = Array.from({ length: 6 }, (_, i) => ({ ...rows[0], result: { ...rows[0].result, rollId: String(i) } }))
-        rerender(<TableDiceResults rows={pending} rolling={pending.map((row) => row.result.rollId)} error="" reduced={false} />)
+        rerender(map(pending, pending.map((row) => row.result.rollId)))
         expect(screen.getAllByText("Rolando…")).toHaveLength(6)
-        const height = vi.spyOn(strip.firstElementChild as HTMLElement, "offsetHeight", "get").mockReturnValue(160)
+        const cards = strip.firstElementChild as HTMLElement
+        // Dois cartões cabem por 10 px na largura integral, mas quebrariam com a reserva de 40 px.
+        vi.spyOn(cards, "offsetHeight", "get").mockImplementation(() => {
+            const width = cards.classList.contains("pr-10") ? 310 : 350
+            return Math.ceil(cards.childElementCount / Math.floor(width / 170)) * 80
+        })
         vi.spyOn(strip, "clientHeight", "get").mockReturnValue(128)
         act(resize)
         expect(strip).toHaveClass("overflow-y-auto")
@@ -84,8 +98,25 @@ it("libera os gestos fora do total e só recorta o halo durante transbordamento 
         expect(strip.scrollTop).toBeGreaterThan(0)
         fireEvent.click(screen.getByRole("button", { name: "Ver resultados acima" }))
         expect(strip.scrollTop).toBe(0)
-        height.mockReturnValue(128)
+        const canvas = screen.getByLabelText("Mapa")
+        vi.spyOn(strip, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 350, 128))
+        vi.spyOn(cards.children[0], "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 150, 60))
+        const wheel = (clientX: number) => {
+            // O WheelEvent do happy-dom ignora as coordenadas passadas ao construtor.
+            const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 50 })
+            Object.defineProperties(event, { clientX: { value: clientX }, clientY: { value: 60 } })
+            fireEvent(canvas, event)
+        }
+        wheel(30)
+        expect(strip.scrollTop).toBe(50)
+        expect(zoom).not.toHaveBeenCalled()
+        wheel(10)
+        expect(zoom).toHaveBeenCalledOnce()
+        expect(strip.scrollTop).toBe(50)
+        rerender(map(pending.slice(0, 2), ["0", "1"]))
         act(resize)
+        wheel(30)
+        expect(zoom).toHaveBeenCalledTimes(2)
         expect(down).not.toBeInTheDocument()
         expect(strip).toHaveClass("overflow-visible")
     } finally {
