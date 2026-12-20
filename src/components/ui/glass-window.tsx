@@ -124,7 +124,7 @@ export function GlassWindow({
             ? Math.min(intendedWidth, window.innerWidth * 0.9)
             : windowRef.current?.offsetWidth ?? 0
         const next = getWindowDragBounds({
-            viewportWidth: window.innerWidth,
+            viewportWidth: windowRef.current?.parentElement?.clientWidth || window.innerWidth,
             windowWidth,
             headerBottom: getHeaderBottom(),
         })
@@ -178,7 +178,7 @@ export function GlassWindow({
         const startWidth = windowRef.current?.offsetWidth || 450
         const startHeight = windowRef.current?.offsetHeight || 300
         let lastWidth = startWidth
-        const viewportWidth = window.innerWidth
+        const viewportWidth = windowRef.current?.parentElement?.clientWidth || window.innerWidth
         const maxHeight = Math.max(0, window.innerHeight - bounds.top)
 
         const onPointerMove = (moveEvent: PointerEvent) => {
@@ -270,8 +270,8 @@ export function GlassWindow({
             } : { 
                 scale: 1, 
                 opacity: 1,
-                width: isMobile ? `calc(100vw - ${MOBILE_MARGIN * 2}px)` : size.width,
-                height: isMobile ? `calc(100dvh - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)` : size.height,
+                width: isMobile ? `calc(var(--safe-width) - ${MOBILE_MARGIN * 2}px)` : size.width,
+                height: isMobile ? `calc(var(--safe-height) - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)` : size.height,
                 x: isMobile ? MOBILE_MARGIN : pos.x,
                 y: isMobile ? MOBILE_TOP_MARGIN : bounds.top,
             }}
@@ -284,8 +284,9 @@ export function GlassWindow({
             style={{ 
                 zIndex, 
                 position: isMinimized ? "static" : "absolute",
-                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "fit-content" : isMobile ? `calc(100vw - ${MOBILE_MARGIN * 2}px)` : "90vw",
-                maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? `calc(100dvh - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)` : getMaxWindowHeight(bounds.top),
+                top: isMobile && !isMinimized ? 'var(--safe-top)' : undefined,
+                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "fit-content" : isMobile ? `calc(var(--safe-width) - ${MOBILE_MARGIN * 2}px)` : "min(90vw, var(--safe-width))",
+                maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? `calc(var(--safe-height) - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)` : getMaxWindowHeight(bounds.top),
                 pointerEvents: "auto",
                 userSelect: isResizing ? 'none' : 'auto'
             }}

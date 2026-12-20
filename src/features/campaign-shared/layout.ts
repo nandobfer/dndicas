@@ -5,5 +5,5 @@ export function isCampaignPath(pathname: string | null | undefined): boolean {
 }
 
 // Desconta o padding vertical do main (p-4 / lg:p-6) e as faixas que estiverem visíveis.
-export const campaignDesktopHeight = "lg:h-[calc(100dvh_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]"
-export const campaignHeight = `h-[calc(100dvh_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))] ${campaignDesktopHeight}`
+export const campaignDesktopHeight = "lg:h-[calc(var(--safe-height)_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]"
+export const campaignHeight = `h-[calc(var(--safe-height)_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))] ${campaignDesktopHeight}`

@@ -175,6 +175,44 @@ button {
   cursor: pointer;
 }
 
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
+  --safe-width: calc(100vw - var(--safe-left) - var(--safe-right));
+}
+.safe-frame { padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+.safe-menu {
+  top: calc(.5rem + var(--safe-top)); left: calc(.5rem + var(--safe-left)); right: calc(.5rem + var(--safe-right));
+  max-height: calc(var(--safe-height) - 1rem);
+}
+.safe-floating { bottom: calc(1.5rem + var(--safe-bottom)); right: calc(1.5rem + var(--safe-right)); }
+.safe-dialog { max-height: min(90dvh, var(--safe-height)); min-width: 0; overflow-y: auto; }
+.safe-alert {
+  top: calc(var(--safe-top) + var(--safe-height) / 2); left: calc(var(--safe-left) + var(--safe-width) / 2);
+  width: var(--safe-width); max-height: var(--safe-height); overflow-y: auto;
+}
+@layer base {
+  /* Permite que o limite mais estreito sm:max-w-sm das folhas laterais prevaleça. */
+  .safe-sheet { max-width: var(--safe-width); }
+}
+.safe-sheet {
+  position: fixed; max-height: var(--safe-height); overflow-y: auto;
+  top: var(--safe-top); right: var(--safe-right); bottom: var(--safe-bottom); left: var(--safe-left);
+}
+.safe-sheet[data-side=right] { left: auto; }
+.safe-sheet[data-side=left] { right: auto; }
+.safe-sheet[data-side=top] { bottom: auto; }
+.safe-sheet[data-side=bottom] { top: auto; }
+/* A camada pertence ao WindowProvider do core; o Y das janelas já mede o fim do header. */
+[data-testid=glass-windows-layer], .safe-window-layer { left: var(--safe-left); right: var(--safe-right); }
+[data-testid=glass-windows-taskbar] {
+  margin: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  max-width: calc(var(--safe-width) - 1rem);
+}
+
 /* ===========================
    Liquid Glass Utility Classes
    =========================== */

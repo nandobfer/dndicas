@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
+import { BASE_PATH } from './src/lib/base-path'
 import { CONNECT_PAGE_HEADER_SOURCES, CONNECT_PAGE_SECURITY_HEADERS } from "./src/features/external-apps/security-headers";
 
 const nextConfig: NextConfig = {
+    basePath: BASE_PATH,
     images: {
         unoptimized: true,
         remotePatterns: [

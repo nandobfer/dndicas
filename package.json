@@ -4,6 +4,7 @@
     "private": true,
     "packageManager": "pnpm@11.4.0",
     "scripts": {
+        "pwa:icons": "node --experimental-strip-types scripts/generate-pwa-icons.ts",
         "export:feedbacks": "tsx scripts/export-pending-feedbacks.ts",
         "dev": "next dev --turbo",
         "build": "next build",

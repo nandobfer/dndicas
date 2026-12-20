@@ -76,6 +76,6 @@ describe("getHeaderBottom", () => {
 
 describe("getMaxWindowHeight", () => {
     it("limita a altura ao espaço entre o header e a parte de baixo da tela", () => {
-        expect(getMaxWindowHeight(64)).toBe("calc(100dvh - 64px)")
+        expect(getMaxWindowHeight(64)).toBe("calc(100dvh - 64px - var(--safe-bottom))")
     })
 })

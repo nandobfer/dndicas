@@ -112,6 +112,17 @@ describe("GlassWindow no WindowProvider", () => {
         expect(taskbar.className).not.toContain("md:left-20")
     })
 
+    it('limita a janela móvel à área útil', async () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+        renderWindows()
+        fireEvent.click(screen.getByRole('button', { name: 'abrir' }))
+        await waitFor(() => {
+            expect(windowElement().style.top).toBe('var(--safe-top)')
+            expect(windowElement().style.maxHeight).toContain('var(--safe-height)')
+            expect(windowElement().style.maxWidth).toContain('var(--safe-width)')
+        })
+    })
+
     it("abre com x negativo na borda esquerda e o topo travado no fim do header", async () => {
         renderWindows({ initialPosition: { x: -40, y: 10 } })
         fireEvent.click(screen.getByRole("button", { name: "abrir" }))

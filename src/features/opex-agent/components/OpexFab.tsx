@@ -124,7 +124,7 @@ function OpexFabContent() {
                         {open && (
                             <DialogPrimitive.Portal forceMount>
                                 <DialogPrimitive.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(event) => event.preventDefault()}>
-                                    <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={{ duration: 0.22, ease: "easeOut" }} className="fixed inset-0 z-[70] flex flex-col bg-popover text-popover-foreground">
+                                    <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={{ duration: 0.22, ease: "easeOut" }} className="safe-frame fixed inset-0 z-[70] flex flex-col bg-popover text-popover-foreground">
                                         <VisuallyHidden>
                                             <DialogPrimitive.Title>{LABEL}</DialogPrimitive.Title>
                                         </VisuallyHidden>

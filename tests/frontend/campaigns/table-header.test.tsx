@@ -23,6 +23,7 @@ vi.mock("@/features/campaigns/table/realtime/session", async (original) => ({
 it.each(["owner", "player"])("mostra os ícones de ações disponíveis para %s", (role) => {
     const campaign = { id: "c", me: { role }, members: [] } as unknown as Campaign
     renderWithQueryClient(<CampaignTable campaign={campaign} paused={false} presence={null} />)
+    expect(document.querySelector('[data-campaign-table]')?.className).toContain('var(--safe-height)')
     const button = (name: string) => screen.getByRole("button", { name })
     expect(button("Ocultar cursores").querySelector("svg")).toBeTruthy()
     fireEvent.click(button("Ocultar cursores"))

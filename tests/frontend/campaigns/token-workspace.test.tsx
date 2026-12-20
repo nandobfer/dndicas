@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 import { useLayoutEffect, type RefObject } from "react"
+import { readFileSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { it, expect, vi } from "vitest"
@@ -75,6 +76,17 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     expect(screen.getByDisplayValue("Local")).toBeTruthy()
     fireEvent.click(screen.getByLabelText("Camadas"))
     expect(screen.getByText("Decoração")).toBeTruthy()
+    const style = document.createElement('style')
+    const css = readFileSync('src/app/globals.css', 'utf8')
+    style.textContent = `:root { --safe-left: 44px; --safe-right: 8px; } ${css.match(/\.safe-window-layer\s*\{[^}]+\}/)?.[0]}`
+    document.head.append(style)
+    try {
+        for (const title of ['Preparando: Local', 'Decoração']) {
+            const portal = screen.getByText(title).closest('[data-glass-window]')!.closest('.fixed')!
+            expect(getComputedStyle(portal).left).toBe('44px')
+            expect(getComputedStyle(portal).right).toBe('8px')
+        }
+    } finally { style.remove() }
     fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
     expect(screen.getByText("Decoração").closest("[hidden][inert]")).toBeTruthy()
     fireEvent.click(screen.getByText(/Restaurar · Preparando/))
@@ -137,8 +149,8 @@ it("a mesa ocupa a área útil sem reservar espaço para o cabeçalho do site", 
         </QueryClientProvider>,
     )
     const table = screen.getByRole("link", { name: "Voltar ao lobby" }).closest("section")!
-    expect(table).toHaveClass("h-[calc(100dvh_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
-    expect(table).toHaveClass("lg:h-[calc(100dvh_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
+    expect(table).toHaveClass("h-[calc(var(--safe-height)_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
+    expect(table).toHaveClass("lg:h-[calc(var(--safe-height)_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]")
 })
 it("reinicia a sessão de gestos conservando a câmera apenas na mesma imagem", () => {
     get.mockResolvedValue(board(2))

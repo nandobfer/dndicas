@@ -19,6 +19,8 @@ describe("HeaderMobileMenu", () => {
         renderMenu("/spells/bola-de-fogo")
         fireEvent.click(screen.getByRole("button", { name: "Abrir menu" }))
         const panel = within(screen.getByRole("dialog"))
+        expect(screen.getByRole('dialog')).toHaveClass('safe-menu')
+        expect(panel.getByRole('navigation')).toHaveClass('overflow-y-auto')
         expect(panel.getByRole("link", { name: "Início" })).toHaveAttribute("href", "/")
         expect(panel.getByRole("button", { name: "Fichas" })).toHaveAttribute("aria-expanded", "false")
         expect(panel.getByRole("button", { name: "Catálogo" })).toHaveAttribute("aria-expanded", "true")

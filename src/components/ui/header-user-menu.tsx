@@ -12,6 +12,7 @@ import { ChevronDown, LogOut, MessageSquare, User } from "lucide-react"
 import { cn } from "@/core/utils"
 import { useAuth } from "@/core/hooks/useAuth"
 import { APP_VERSION } from "@/lib/config/version"
+import { withBasePath } from '@/lib/base-path'
 import {
     GlassDropdownMenu,
     GlassDropdownMenuContent,
@@ -43,7 +44,7 @@ export function HeaderUserMenu() {
         if (isSigningOut) return
         setIsSigningOut(true)
         try {
-            await signOut("/sign-in")
+            await signOut(withBasePath('/sign-in'))
             router.replace("/sign-in")
             router.refresh()
         } finally {

@@ -4,6 +4,8 @@ Use este guia sempre que trabalhar em autenticação no Dungeons & Dicas.
 
 ## Decisão Vigente
 
+Em publicação com `NEXT_PUBLIC_BASE_PATH=/app`, configure `NEXTAUTH_URL` com a URL completa do endpoint (`https://dominio/app/api/auth`) e ajuste a URL de retorno do Google para esse prefixo. O `SessionProvider` e os `fetch` de autenticação usam `/app/api/auth`. Passe ao Auth.js o caminho público de retorno e ao router do Next o caminho interno, sem repetir `/app`. O teste `tests/frontend/auth/auth-base-path.test.tsx` usa o cliente real com HTTP simulado.
+
 O projeto usa **next-auth v4** (`NextAuthOptions`, `getServerSession`) com credenciais locais, login Google e MongoDB
 como fonte autoritativa de usuários. Desde a DND-79, a configuração da autenticação é a integração **Autenticação**
 (`auth`, módulo `/auth` da biblioteca `@nandobfer/integracoes`, em `/integracoes/auth`; era a "Autenticação Google",

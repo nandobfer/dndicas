@@ -5,6 +5,7 @@ import { compare } from "bcryptjs"
 import { dbConnect } from "@/lib/db"
 import { User } from "@/features/users/models/user"
 import { logger } from "@/lib/logger"
+import { withBasePath } from '@/lib/base-path'
 
 const DAY_SECONDS = 60 * 60 * 24
 const PERSISTENT_SESSION_MAX_AGE_SECONDS = DAY_SECONDS * 365 * 20
@@ -165,7 +166,7 @@ export const authOptions: NextAuthOptions = {
         updateAge: SESSION_UPDATE_AGE_SECONDS,
     },
     pages: {
-        signIn: "/sign-in",
+        signIn: withBasePath('/sign-in'),
     },
     providers: buildAuthProviders(),
     callbacks: {
@@ -183,13 +184,13 @@ export const authOptions: NextAuthOptions = {
             } catch (error) {
                 if ((error as { code?: unknown } | null)?.code === "SIGNUP_UNAVAILABLE") {
                     logger.warn({ code: "SIGNUP_UNAVAILABLE", provider: "google" }, "Primeiro login Google bloqueado: perfil padrão Perfix indisponível")
-                    return `/sign-in?error=${SIGNUP_UNAVAILABLE_ERROR}`
+                    return withBasePath(`/sign-in?error=${SIGNUP_UNAVAILABLE_ERROR}`)
                 }
                 // O NextAuth engole o erro lançado aqui e cai na página genérica de erro dele. Loga
                 // só metadados (o E11000 carrega o valor duplicado, que pode ser o email) e devolve
                 // o usuário para a nossa tela de login com uma mensagem em pt-BR.
                 logger.error({ provider: "google", ...errorMetadata(error) }, "Falha no login com Google")
-                return `/sign-in?error=${GOOGLE_SIGNIN_FAILED_ERROR}`
+                return withBasePath(`/sign-in?error=${GOOGLE_SIGNIN_FAILED_ERROR}`)
             }
 
             if (!localUser) return false
