@@ -75,17 +75,19 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
 export class TableSession {
     readonly terrain = new TerrainFrame()
     private presented = false
-    private confirming = new Set<Preview>()
+    private confirming = new Map<string, Preview>()
     private assembly = new Assembly()
     private tiles: Record<string, string> = {}
     private visibleDrawings: Drawing[] = []
     terrainPreview?: { at: number; parts: { x: number; y: number; img?: HTMLImageElement }[] }
+    private nextTerrain?: TableSession["terrainPreview"]
     private terrainEpoch = 0
     private terrainData = ""
     private clearTerrain() {
         this.terrainEpoch++
         this.terrainData = ""
         this.terrainPreview = undefined
+        this.nextTerrain = undefined
         this.paint?.()
     }
     private occupants = new Map<string, Board["items"][number]>()
@@ -201,7 +203,7 @@ export class TableSession {
             if ("kind" in g.value && ["ping", "focus"].includes(g.value.kind)) this.gesture = undefined
         }
         for (const [id, m] of this.moves)
-            if (now - m.frame.at > 1500 && !this.confirming.has(m.frame)) {
+            if (now - m.frame.at > 1500) {
                 this.moves.delete(id)
                 this.paint?.()
             }
@@ -213,16 +215,19 @@ export class TableSession {
         if (this.terrainPreview && now - this.terrainPreview.at > 1500 && !this.confirming.size) this.clearTerrain()
     }
     frames() {
-        return Array.from(this.moves.values(), ({ frame }) => frame)
+        // projected escolhe pela revisão que o Canvas já consegue desenhar.
+        return [...this.confirming.values(), ...Array.from(this.moves.values(), ({ frame }) => frame)]
     }
     // O cache é atualizado antes de o React entregar a nova posição ao Canvas.
     private publishedRevision?: number
     renderedTokens(revision: number) {
         if (revision !== this.publishedRevision) return
         this.publishedRevision = undefined
-        for (const [member, { frame }] of this.moves) if (this.confirming.has(frame)) this.moves.delete(member)
+        if (!this.confirming.size) return this.clearTerrain()
         this.confirming.clear()
-        this.clearTerrain()
+        this.terrainPreview = this.nextTerrain
+        this.nextTerrain = undefined
+        this.paint?.()
     }
     cursor(point: Point | null) {
         if (point && Date.now() - this.lastCursor < 50) return
@@ -261,7 +266,9 @@ export class TableSession {
             )
                 .then((parts) => {
                     if (epoch !== this.terrainEpoch) return
-                    this.terrainPreview = { parts, at: Date.now() }
+                    const preview = { parts, at: Date.now() }
+                    if (this.confirming.size) this.nextTerrain = preview
+                    else this.terrainPreview = preview
                     this.paint?.()
                 })
                 .catch(() => {
@@ -317,20 +324,18 @@ export class TableSession {
             const items = this.visibleDrawings
             const previous = this.client.getQueryData<Board>(this.key)
             const protectedChange = !this.presented || previous?.barriers?.stamp !== board.barriers?.stamp
-            // Preserve apenas gestos cujo token avançou de revisão e continua visível.
-            // Um cancelamento explícito ou uma nova prévia ainda substitui o gesto.
+            // O próximo arraste pode chegar antes da pintura desta revisão.
+            // Guarde em separado o gesto ainda visível no quadro anterior.
             this.publishedRevision = undefined
-            this.confirming.clear()
-            for (const [member, { frame }] of this.moves) {
-                if (
-                    !protectedChange &&
-                    !board.vision?.empty &&
-                    frame.items.length &&
-                    frame.items.every((ref) => board.items.some((t) => t.id === ref.id && t.revision > ref.revision))
-                )
-                    this.confirming.add(frame)
-                else this.moves.delete(member)
+            this.nextTerrain = undefined
+            const confirming = new Map<string, Preview>()
+            for (const frame of this.frames()) {
+                if (protectedChange || board.vision?.empty || !frame.items.length || confirming.has(frame.memberId)) continue
+                if (frame.items.every((ref) => board.items.some((t) => t.id === ref.id && t.revision > ref.revision)))
+                    confirming.set(frame.memberId, frame)
             }
+            this.confirming = confirming
+            this.moves.clear()
             this.cursors.clear()
             if (!this.confirming.size || batch.revoked?.length || batch.removed.length) this.clearTerrain()
             else this.terrainEpoch++
@@ -396,6 +401,7 @@ export class TableSession {
         if (m.type === "board") {
             if (this.boardData) m.board.barriers = JSON.parse(this.boardData)
             this.boardData = ""
+            this.confirming.clear()
             this.moves.clear()
             this.client.setQueryData(this.key, { ...m.board, items: [...this.boardParts, ...m.board.items] })
             this.boardParts = []
@@ -405,6 +411,7 @@ export class TableSession {
             this.members = new Map(m.members.map((i) => [i.id, i.member]))
             for (const member of this.members.values()) previous.delete(member)
             for (const member of previous) {
+                if (this.confirming.delete(member)) this.clearTerrain()
                 this.moves.delete(member)
                 this.visual?.(undefined, member)
             }
@@ -424,8 +431,7 @@ export class TableSession {
         if (m.type === "frame") {
             const at = Date.now(),
                 memberId = m.member
-            const previous = this.moves.get(memberId)
-            if (previous && this.confirming.delete(previous.frame)) this.clearTerrain()
+            if (!m.items?.length && this.confirming.delete(memberId)) this.clearTerrain()
             if (m.items) {
                 this.moves.set(memberId, {
                     frame: {
@@ -456,6 +462,7 @@ export class TableSession {
                     : { ...b, sequence: m.cursor.sequence, undo: m.cursor.undo, redo: m.cursor.redo },
             )
         if (m.type === "move") {
+            if (this.confirming.delete(m.member)) this.clearTerrain()
             this.moves.delete(m.member)
             this.client.setQueryData<Board>(this.key, (b) =>
                 !b || b.revision >= m.revision

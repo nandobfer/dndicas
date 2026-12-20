@@ -1,5 +1,9 @@
 # DND-113 · Soltura de tokens na mesa publicada
 
+## Revisão 2 — arrastes consecutivos no observador
+
+Com `TokenWorkspace` montado em happy-dom e a decodificação da revisão 2 suspensa, a prévia do segundo arraste fazia o token voltar de x=99 para x=35. A regressão agora exige x=99 até aplicar os recortes e x=161 depois, ou x=105 se não houver novo gesto. A luz seguinte também foi testada chegando antes dos recortes. Remover temporariamente a chamada de `renderedTokens` no componente fez o teste falhar pela permanência da luz antiga. Foram aprovados 55 testes em 8 arquivos focados e a checagem de tipos. As operações do Canvas foram simuladas; não houve nova gravação nesta rodada.
+
 ## Revisão 1 — regressões automatizadas
 
 73 testes passaram em 9 arquivos focados. Antes da correção, a soltura após obstrução projetava x=135 em vez de x=105 e a prévia do observador voltava de x=99 para x=35 durante a decodificação. Agora a posição autorizada permanece até a troca para x=105. O teste da sala cobre a ordem de comando e encerramento do gesto, além do cancelamento sem comando. Os dois casos do hook com cache real falharam ao remover temporariamente a espera por `confirmedBoard`: o segundo comando saiu antes da atualização do cache. A gravação abaixo é da implementação inicial; esta rodada verificou a sessão observadora com decodificação controlada no Vitest.
