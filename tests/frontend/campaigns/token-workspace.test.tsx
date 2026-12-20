@@ -1,10 +1,11 @@
 /** @vitest-environment happy-dom */
 import { useLayoutEffect, type RefObject } from "react"
 import { readFileSync } from 'node:fs'
-import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { it, expect, vi } from "vitest"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
+import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
 import { TokenWorkspace } from "@/features/campaigns/components/tokens/TokenWorkspace"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
@@ -39,7 +40,11 @@ const get = vi.hoisted(() => vi.fn())
 const post = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", () => ({ api: { get, post }, unwrapApi: (x: unknown) => x }))
 vi.mock("@/features/campaigns/hooks/usePreparation", () => ({ usePreparation: () => ({ rows: [], query: {} }) }))
-vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({ denied: () => false, useCampaignResource: () => ({ data: table }) }))
+const library = vi.hoisted(() => vi.fn())
+vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({
+    denied: () => false,
+    useCampaignResource: (_: Campaign, section: string) => section === "scenes" ? library() : { data: table },
+}))
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
@@ -134,6 +139,57 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         decode.mockRestore()
         room.disconnect()
         client.clear()
+    }
+})
+it.each([false, true])("protege a reabertura durante a recarga iniciada online (desconexão: %s)", async (disconnect) => {
+    const client = new QueryClient()
+    const pending = Promise.withResolvers<void>()
+    const restored = { ...scene, revision: 3, image: "/original", mapVersionId: "v2", grid: { ...initialGrid, size: 90 } }
+    const reading = vi.fn(async () => {
+        await pending.promise
+        return { items: [restored] }
+    })
+    library.mockImplementation(function useLibrary() {
+        return useQuery({ queryKey: ["scenes"], queryFn: reading, initialData: { items: [scene] }, staleTime: Infinity })
+    })
+    get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
+    post.mockImplementationOnce(async () => {
+        get.mockResolvedValue(board(3))
+        return { data: { data: { sceneRevision: 3 } } }
+    })
+    vi.stubGlobal("confirm", () => true)
+    const view = render(<QueryClientProvider client={client}>
+        <CampaignScenes campaign={{ ...campaign, status: "active" }} paused={false} maps={vi.fn()} visible />
+    </QueryClientProvider>)
+    try {
+        fireEvent.click(screen.getByText("Preparar"))
+        fireEvent.click(await screen.findByLabelText("Paredes e portas"))
+        fireEvent.click(screen.getByText("Descartar rascunho"))
+        await waitFor(() => expect(reading).toHaveBeenCalledOnce())
+        expect(onlineManager.isOnline()).toBe(true)
+        if (disconnect) {
+            act(() => onlineManager.setOnline(false))
+            expect(await screen.findByText(/Sem conexão/)).toBeTruthy()
+            expect(screen.getByText("Recarregar sem perder rascunho")).toBeTruthy()
+            fireEvent.click(screen.getByText("Cancelar"))
+            expect(screen.queryByLabelText("Nome da cena")).toBeNull()
+            return
+        }
+        fireEvent.click(screen.getByText("Preparando: Torre").closest("[data-glass-window]")!.querySelector("button:has(.lucide-x)")!)
+        expect(screen.getByText("Cancelar")).toBeDisabled()
+        expect(screen.getByText("Preparar")).toBeDisabled()
+        await act(async () => pending.resolve())
+        await screen.findByLabelText("/original")
+        fireEvent.click(screen.getByText("Cancelar"))
+        fireEvent.click(screen.getByText("Preparar"))
+        expect(screen.getByLabelText("/original")).toHaveAttribute("data-cell", "90")
+        expect(screen.queryByLabelText("/map")).toBeNull()
+    } finally {
+        view.unmount()
+        pending.resolve()
+        onlineManager.setOnline(true)
+        client.clear()
+        vi.unstubAllGlobals()
     }
 })
 it.each([false, true])("permite sair durante a consulta pausada após o descarte (nome alterado: %s)", async (dirty) => {

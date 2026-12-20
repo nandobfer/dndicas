@@ -25,5 +25,5 @@
 
 - Enquanto existir `baseMap`, o editor de cenas permite renomear, mas recusa trocar o mapa ou a versão (409). Para liberar a troca, o mestre pode publicar a preparação ou usar **Descartar rascunho** em **Paredes e portas**, disponível também sem conflito ao vivo. Só a projeção privada recebe `pendingMap`.
 - No descarte, o editor aguarda a cena da revisão confirmada antes de carregar as barreiras restauradas. Imagem e grade acompanham a nova base. Se a consulta falhar ou outra revisão chegar, o mestre pode recarregar sem perder o nome em edição.
-- Se a conexão cair após o descarte, o mestre pode fechar o editor (com confirmação para alterações locais) ou recarregar após reconectar. A edição das barreiras fica bloqueada até conferir a revisão restaurada.
+- Durante a recarga após o descarte, o fechamento aguarda a atualização da biblioteca para evitar reabrir o mapa descartado. Se a conexão cair antes ou durante a leitura, o mestre pode fechar o editor (com confirmação para alterações locais) ou recarregar após reconectar. A edição das barreiras fica bloqueada até conferir a revisão restaurada.
 Ver [ensaios e limitações](../../docs/campaigns/validacao-dnd-99.md).

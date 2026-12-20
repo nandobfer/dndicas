@@ -67,7 +67,7 @@ export function SceneEditorWindow({
     const busy = saving || restore === "loading"
     const dirty = name !== (base?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
     function requestClose(finish: () => void) {
-        if (saving) return
+        if (busy) return
         if (dirty) ask(() => finish)
         else finish()
     }
@@ -285,7 +285,7 @@ export function SceneEditorWindow({
                     </>
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
-                    <Button variant="ghost" onClick={leave}>
+                    <Button variant="ghost" disabled={busy} onClick={leave}>
                         Cancelar
                     </Button>
                     <Button disabled={locked || busy || !dirty || !name.trim() || !map || conflict} onClick={submit}>
