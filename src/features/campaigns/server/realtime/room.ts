@@ -153,6 +153,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(() => link.close())
     }
     const lifetime: { timer?: ReturnType<typeof setInterval> } = {}
+    const committing = new Set<string>()
     let closed = false,
         idle = Date.now(),
         pending = 0,
@@ -179,12 +180,27 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 } catch {
                     return drop(event.id)
                 }
-                if (message.type === "cancel" || (!spatialWrites && message.type === "frame" && "kind" in message.value)) {
+                // A soltura envia comando e logo em seguida encerra o mesmo gesto.
+                // Só esse encerramento aguarda a publicação (ou recusa) do comando.
+                if (
+                    (message.type === "cancel" && !committing.has(message.session)) ||
+                    (!spatialWrites && message.type === "frame" && "kind" in message.value)
+                ) {
                     void handle(event, message).catch(() => link.close())
                     return
                 }
             }
             const deferred = spatialWrites > 0
+            const sender = peers.get(event.id)
+            const gesture = sender && gestures.current.get(sender.member)
+            const finishing =
+                message?.type === "command" &&
+                message.kind === "tokens" &&
+                (message.cmd as { action?: string } | null)?.action === "move" &&
+                gesture?.connection === event.id
+                    ? gesture.session
+                    : undefined
+            if (finishing) committing.add(finishing)
             const discard = !deferred && message?.type === "command" && message.finish ? prepareFinish(event.id, message) : undefined
             const spatial = message?.type === "command" || message?.type === "observe"
             if (spatial) spatialWrites++
@@ -199,6 +215,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 )
                 .catch(() => link.close())
                 .finally(() => {
+                    if (finishing) committing.delete(finishing)
                     pending--
                     if (spatial && --spatialWrites === 0 && !closed) {
                         for (const [peer, q] of peers) if (q.pendingLight && valid(q)) drainLights(peer, q)
@@ -213,11 +230,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         },
     )
     const tiles = tileCache(s.id)
-    function clearLight(id: string, p: Peer) {
+    function clearLight(p: Peer) {
         p.lightEpoch = (p.lightEpoch ?? 0) + 1
         p.pendingLight = undefined
-        if (p.dragging?.size) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
+        const hadPreview = !!p.dragging?.size
         p.dragging?.clear()
+        return hadPreview
     }
     function pruneLights(id: string, p: Peer) {
         if (!p.dragging?.size) return false
@@ -351,7 +369,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
     }
     async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number) {
-        clearLight(id, p)
+        const hadPreview = clearLight(p)
         const previous = p.generation ? p.board : undefined
         const started = performance.now()
         const oldView = p.perspective
@@ -381,7 +399,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         )
             throw missing()
         p.board = board
-        if (!board.vision) return deliver(id, p)
+        if (!board.vision) {
+            if (hadPreview) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
+            return deliver(id, p)
+        }
         const removed = Object.keys(p.tiles ?? {}).filter((k) => !next[k])
         const diff = Object.fromEntries(Object.entries(next).filter(([k, v]) => p.tiles?.[k] !== v))
         p.tiles = next
@@ -410,8 +431,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             JSON.stringify(previous.barriers) === JSON.stringify(board.barriers) &&
             JSON.stringify(previous.vision) === JSON.stringify(board.vision) &&
             !operation
-        )
+        ) {
+            // Sem nova perspectiva, a prévia precisa de uma limpeza explícita.
+            if (hadPreview) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
             return
+        }
         const generation = ++p.generation
         p.gesturesSeen?.clear()
         const batch = {

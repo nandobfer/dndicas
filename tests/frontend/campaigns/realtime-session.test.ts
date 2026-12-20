@@ -1,10 +1,11 @@
 /** @vitest-environment happy-dom */
 import { expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
-import { TableSession, interpolate, useTableSession } from "@/features/campaigns/table/realtime/session"
+import { TableContext, TableSession, interpolate, useTableSession } from "@/features/campaigns/table/realtime/session"
+import { useCampaignTokens } from "@/features/campaigns/hooks/useCampaignTokens"
 import { QueryClientProvider } from "@tanstack/react-query"
 import { createElement } from "react"
-import { renderHook } from "@testing-library/react"
+import { act, renderHook, waitFor } from "@testing-library/react"
 import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
 import type { Campaign } from "@/features/campaigns/types"
 import type { Board } from "@/features/campaigns/tokens/schema"
@@ -15,6 +16,47 @@ const move = (...ids: string[]) => ({
     position: { x: 32, y: 99 },
     free: true,
     targets: ids.map((id) => ({ id, revision: 1 })),
+})
+it.each([false, true])("espera a revisão no cache real antes da segunda soltura (ajuste=%s)", async (adjusted) => {
+    const client = new QueryClient()
+    const campaign = { id: "c", me: { id: "m", userId: "u" } } as Campaign
+    const room = new TableSession(campaign, "s", 1, client, vi.fn())
+    room.ready = true
+    const board = (revision: number, x: number) => ({
+        version: 1,
+        revision,
+        conflicts: [],
+        items: [{ id: "a", canMove: true, revision, position: { x, y: 35 } }],
+    })
+    client.setQueryData(room.key, board(1, 35))
+    const ack = Promise.withResolvers<{ revision: number; synced: boolean }>()
+    const command = vi.spyOn(room, "command").mockReturnValueOnce(ack.promise).mockResolvedValue({ revision: 3, synced: true })
+    const { result, unmount } = renderHook(() => useCampaignTokens(campaign, "s", false, 1, false), {
+        wrapper: ({ children }) =>
+            createElement(QueryClientProvider, { client }, createElement(TableContext.Provider, { value: room }, children)),
+    })
+    const drop = (x: number) => act(() => result.current.commit({ ...move("a"), free: false, position: { x: x - 5, y: 35 } }, { x, y: 35 }))
+    drop(105)
+    drop(175)
+    await act(async () => ack.resolve({ revision: 2, synced: true }))
+    expect(command).toHaveBeenCalledOnce()
+    expect(result.current.data?.items[0].position.x).toBe(175)
+    await act(async () => {
+        client.setQueryData(room.key, board(2, adjusted ? 95 : 105))
+    })
+    if (!adjusted) {
+        await waitFor(() => expect(command).toHaveBeenCalledTimes(2))
+        expect(command.mock.calls[1][1]).toMatchObject({ targets: [{ id: "a", revision: 2 }] })
+        expect(result.current.data?.items[0].position.x).toBe(175)
+        await act(async () => {
+            client.setQueryData(room.key, board(3, 175))
+        })
+    }
+    await waitFor(() => expect(result.current.moving).toBe(false))
+    expect(command).toHaveBeenCalledTimes(adjusted ? 1 : 2)
+    expect(result.current.data?.items[0].position.x).toBe(adjusted ? 95 : 175)
+    unmount()
+    client.clear()
 })
 it("atualiza nome e cor do cursor sem recriar a conexão", () => {
     const connect = vi.spyOn(TableSession.prototype, "connect").mockReturnValue(() => {})
@@ -84,23 +126,24 @@ it("aguarda só os alvos compartilhados e interrompe a cadeia recusada", async (
     expect(send).toHaveBeenCalledTimes(3)
     expect(queue.entries).toHaveLength(0)
 })
-it.each([false,true])("segura o destino após ACK e reconcilia ajuste=%s antes do próximo envio", async adjusted => {
-    const token = {id:"a",revision:1,position:{x:0,y:0},canMove:true} as Board["items"][number]
-    const board = {items:[token],version:1,revision:1,conflicts:[]}
+it.each([false, true])("segura o destino após ACK e reconcilia ajuste=%s antes do próximo envio", async (adjusted) => {
+    const token = { id: "a", revision: 1, position: { x: 0, y: 0 }, canMove: true } as Board["items"][number]
+    const board = { items: [token], version: 1, revision: 1, conflicts: [] }
     const ready = Promise.withResolvers<Board>()
-    const send = vi.fn().mockResolvedValue({revision:2}), failed=vi.fn()
-    const queue = new PendingMoves(send,vi.fn(),failed,()=>ready.promise)
-    queue.push(move("a"),undefined,board)
+    const send = vi.fn().mockResolvedValue({ revision: 2 }),
+        failed = vi.fn()
+    const queue = new PendingMoves(send, vi.fn(), failed, () => ready.promise)
+    queue.push(move("a"), undefined, board)
     await Promise.resolve()
     expect(queue.project(board)?.items[0].position).toEqual(move("a").position)
-    queue.push({...move("a"),position:{x:80,y:99}})
+    queue.push({ ...move("a"), position: { x: 80, y: 99 } })
     expect(send).toHaveBeenCalledOnce()
-    const official={...board,items:[{...token,revision:2,position:adjusted?{x:22,y:99}:move("a").position}]}
+    const official = { ...board, items: [{ ...token, revision: 2, position: adjusted ? { x: 22, y: 99 } : move("a").position }] }
     expect(queue.project(official)?.items[0].position.x).toBe(adjusted ? 22 : 80)
     ready.resolve(official)
-    await vi.waitFor(()=>expect(queue.entries).toHaveLength(0))
-    expect(send).toHaveBeenCalledTimes(adjusted?1:2)
-    expect(failed).toHaveBeenCalledTimes(adjusted?1:0)
+    await vi.waitFor(() => expect(queue.entries).toHaveLength(0))
+    expect(send).toHaveBeenCalledTimes(adjusted ? 1 : 2)
+    expect(failed).toHaveBeenCalledTimes(adjusted ? 1 : 0)
     expect(queue.project(official)).toEqual(official)
 })
 it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async () => {

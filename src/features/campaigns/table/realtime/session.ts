@@ -75,6 +75,7 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
 export class TableSession {
     readonly terrain = new TerrainFrame()
     private presented = false
+    private confirming = new Set<Preview>()
     private assembly = new Assembly()
     private tiles: Record<string, string> = {}
     private visibleDrawings: Drawing[] = []
@@ -96,6 +97,8 @@ export class TableSession {
         this.cancelCapture?.()
         this.switching = true
         this.presented = false
+        this.moves.clear()
+        this.confirming.clear()
         this.terrain.reset()
         this.clearTerrain()
         this.observing = member
@@ -198,7 +201,7 @@ export class TableSession {
             if ("kind" in g.value && ["ping", "focus"].includes(g.value.kind)) this.gesture = undefined
         }
         for (const [id, m] of this.moves)
-            if (now - m.frame.at > 1500) {
+            if (now - m.frame.at > 1500 && !this.confirming.has(m.frame)) {
                 this.moves.delete(id)
                 this.paint?.()
             }
@@ -207,10 +210,19 @@ export class TableSession {
                 this.cursors.delete(id)
                 this.paint?.()
             }
-        if (this.terrainPreview && now - this.terrainPreview.at > 1500) this.clearTerrain()
+        if (this.terrainPreview && now - this.terrainPreview.at > 1500 && !this.confirming.size) this.clearTerrain()
     }
     frames() {
         return Array.from(this.moves.values(), ({ frame }) => frame)
+    }
+    // O cache é atualizado antes de o React entregar a nova posição ao Canvas.
+    private publishedRevision?: number
+    renderedTokens(revision: number) {
+        if (revision !== this.publishedRevision) return
+        this.publishedRevision = undefined
+        for (const [member, { frame }] of this.moves) if (this.confirming.has(frame)) this.moves.delete(member)
+        this.confirming.clear()
+        this.clearTerrain()
     }
     cursor(point: Point | null) {
         if (point && Date.now() - this.lastCursor < 50) return
@@ -303,25 +315,41 @@ export class TableSession {
                 }
             }
             const items = this.visibleDrawings
-            this.moves.clear()
+            const previous = this.client.getQueryData<Board>(this.key)
+            const protectedChange = !this.presented || previous?.barriers?.stamp !== board.barriers?.stamp
+            // Preserve apenas gestos cujo token avançou de revisão e continua visível.
+            // Um cancelamento explícito ou uma nova prévia ainda substitui o gesto.
+            this.publishedRevision = undefined
+            this.confirming.clear()
+            for (const [member, { frame }] of this.moves) {
+                if (
+                    !protectedChange &&
+                    !board.vision?.empty &&
+                    frame.items.length &&
+                    frame.items.every((ref) => board.items.some((t) => t.id === ref.id && t.revision > ref.revision))
+                )
+                    this.confirming.add(frame)
+                else this.moves.delete(member)
+            }
             this.cursors.clear()
-            this.clearTerrain()
+            if (!this.confirming.size || batch.revoked?.length || batch.removed.length) this.clearTerrain()
+            else this.terrainEpoch++
             this.visual?.()
             this.drawingOperation = operation
             if (operation) this.confirmDrawing(operation, revision)
             const publish = () => {
-                this.clearTerrain()
                 for (const queryKey of [this.key, this.drawingKey]) void this.client.cancelQueries({ queryKey }, { revert: false })
                 this.client.setQueryData(this.drawingKey, { items, revision, sequence: board.sequence, version: this.version })
                 this.client.setQueryData(this.key, board)
+                this.publishedRevision = board.revision
+                if (!this.paint || !this.confirming.size) this.renderedTokens(board.revision)
                 this.presented = true
                 this.switching = false
                 this.changed()
                 this.paint?.()
             }
             if (!board.vision || board.barriers?.graph) return publish()
-            const previous = this.client.getQueryData<Board>(this.key)
-            if (!this.presented || previous?.barriers?.stamp !== board.barriers?.stamp) {
+            if (protectedChange) {
                 this.switching = true
                 this.changed()
             }
@@ -396,6 +424,8 @@ export class TableSession {
         if (m.type === "frame") {
             const at = Date.now(),
                 memberId = m.member
+            const previous = this.moves.get(memberId)
+            if (previous && this.confirming.delete(previous.frame)) this.clearTerrain()
             if (m.items) {
                 this.moves.set(memberId, {
                     frame: {
@@ -503,6 +533,7 @@ export class TableSession {
         if (g.session) return { session: g.session, sequence: ++g.seq }
     }
     disconnect() {
+        this.confirming.clear()
         this.terrain.reset()
         this.presented = false
         this.clearTerrain()

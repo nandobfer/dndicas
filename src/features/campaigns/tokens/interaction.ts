@@ -213,7 +213,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (blocked && !full && accepted && group.length === 1 && !a.blocked) {
                     const position = add(group[0].position, path[accepted - 1])
                     const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
-                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit({ ...cmd, position, path: path.slice(0, accepted) }, position)
+                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit({ ...cmd, position, path: path.slice(0, accepted) }, end)
                 }
                 a.send(cmd, true)
                 return reset()

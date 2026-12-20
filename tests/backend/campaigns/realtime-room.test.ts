@@ -8,6 +8,7 @@ vi.mock("@/features/campaigns/server/barrier-scenes", async (importOriginal) => 
 })
 let geometry: ReturnType<typeof corridor> | undefined
 let campaignRevision = 1
+let moved = false
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -85,9 +86,9 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                 items: [
                     {
                         id: "a".repeat(24),
-                        position: { x: 1, y: 2 },
+                        position: moved ? { x: 21, y: 5 } : { x: 1, y: 2 },
                         canMove: true,
-                        revision: 1,
+                        revision: moved ? 2 : 1,
                         rotation: 0,
                         size: { width: 1, height: 1 },
                         circle: true,
@@ -105,7 +106,11 @@ vi.mock("@/features/campaigns/server/drawings", () => ({
     drawingService: async () => Response.json({ data: { items: [], revision: 1 } }),
 }))
 vi.mock("@/features/campaigns/server/table-commands", () => ({
-    commitTable: async (_: string, headers: Headers, actor: { id: string }, { cmd }: { cmd: { shape: unknown } }) => {
+    commitTable: async (_: string, headers: Headers, actor: { id: string }, { cmd }: { cmd: { shape: unknown; action: string } }) => {
+        if (cmd.action === "move") {
+            moved = true
+            return Response.json({ data: { revision: 2, refreshTokens: true } })
+        }
         const item = { id: "d", author: actor.id, shape: cmd.shape }
         campaignRevision = 2
         return Response.json({
@@ -128,6 +133,7 @@ const send = vi.fn(),
     grant = vi.fn(async (clientId: number) => ({ id: String(clientId), token: "", until: Date.now() + 30000, url: "", name: "" }))
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 beforeEach(() => {
+    moved = false
     campaignRevision = 1
     torches = false
     geometry = undefined
@@ -178,6 +184,31 @@ async function torchRoom(mode: "pair" | "dark") {
     const latest = (peer = "2") => send.mock.calls.filter(([id, m]) => id === peer && m.type === "terrain-preview").at(-1)?.[1].chunk
     return { reserve, move, latest }
 }
+it.each([false, true])("encerra a prévia de luz junto com o quadro do movimento (cancelamento=%s)", async (cancel) => {
+    const { reserve, move, latest } = await torchRoom("pair")
+    const session = await reserve("2")
+    move("2", session, 21, 1)
+    await vi.waitFor(() => expect(latest("3")).toBeTruthy())
+    send.mockClear()
+    const operation = crypto.randomUUID()
+    if (!cancel)
+        message("2", {
+            type: "command",
+            kind: "tokens",
+            operation,
+            cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
+        })
+    message("2", { type: "cancel", session, sequence: 2 })
+    if (cancel) {
+        expect(latest("3")).toBe("{}")
+        expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame", items: undefined }))
+    } else {
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "ack", operation })))
+        expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "perspective" }))
+        expect(latest("3")).toBeUndefined()
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
+    }
+})
 it("entrega ao autor a prévia da única tocha no escuro e interrompe a prévia do outro jogador", async () => {
     const { reserve, move, latest } = await torchRoom("dark")
     const session = await reserve("2")

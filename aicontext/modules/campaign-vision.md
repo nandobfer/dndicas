@@ -1,5 +1,7 @@
 # Iluminação e visão · DND-96
 
+Na soltura, a sala processa o encerramento do gesto depois do comando de movimento correspondente. Se houver nova perspectiva, ela substitui a prévia de luz. O observador conserva a posição autorizada de tokens ainda visíveis cuja revisão avançou até `TokenWorkspace` aplicar os recortes e sinalizar a revisão em `renderedTokens`. Um cancelamento sem comando continua imediato.
+
 Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada durante a montagem de fragmentos da mesma sessão. `TerrainFrame` reaproveita imagens por coordenada e conteúdo, decodifica os novos WebP e publica o quadro completo com desenhos e ocupantes. Cada geração invalida a preparação anterior. `mountVision` mantém os Canvas registrados e atualiza terreno e máscara na mesma passagem, cobrindo também os recortes removidos. Troca de observador e desconexão invalidam imagens e prévias; falha de decodificação protege a mesa e provoca reconexão.
 
 ## Edição

@@ -1,5 +1,11 @@
 # DND-113 · Soltura de tokens na mesa publicada
 
+## Revisão 1 — regressões automatizadas
+
+73 testes passaram em 9 arquivos focados. Antes da correção, a soltura após obstrução projetava x=135 em vez de x=105 e a prévia do observador voltava de x=99 para x=35 durante a decodificação. Agora a posição autorizada permanece até a troca para x=105. O teste da sala cobre a ordem de comando e encerramento do gesto, além do cancelamento sem comando. Os dois casos do hook com cache real falharam ao remover temporariamente a espera por `confirmedBoard`: o segundo comando saiu antes da atualização do cache. A gravação abaixo é da implementação inicial; esta rodada verificou a sessão observadora com decodificação controlada no Vitest.
+
+## Ensaio inicial
+
 Validação local em 20/12/2026. Chromium em três contextos independentes (mestre e dois jogadores), MongoDB e storage descartáveis, Hocuspocus de prévia em loopback, atraso adicional de 75 ms por sentido. Cena de 1600 × 1000, grade de 70, iluminação móvel de Lia, escuridão, parede em x=800 e porta fechada. O mestre também entrou e saiu de “Ver como Rui”.
 
 ## Como repetir

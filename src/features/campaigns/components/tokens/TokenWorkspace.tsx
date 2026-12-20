@@ -298,6 +298,10 @@ function Session({
     useLayoutEffect(() => {
         vision.current?.update(tiles)
     }, [tiles, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission])
+    const revision = data?.revision
+    useLayoutEffect(() => {
+        if (revision !== undefined) room?.renderedTokens(revision)
+    }, [room, revision])
     function world(e: MouseEvent) {
         if (!control) return
         return control.toWorldClient(e.clientX, e.clientY)
