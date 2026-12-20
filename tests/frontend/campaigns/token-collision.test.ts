@@ -87,10 +87,10 @@ it("descarta a segunda obstrução do caminho anterior sem perder o desvio autor
     tool.finish({ x: 180, y: 210 }, new PointerEvent("pointerup"))
     expect(actions.commit.mock.calls[0][0].path[1]).toEqual({ x: 20, y: 170 })
 })
-it("mantém o caminho bruto e projeta desenho e token juntos no encaixe autorizado", () => {
+function mixedSetup() {
     const preview = vi.fn(),
         commit = vi.fn()
-    const { actions, tool, movement, state } = setup({
+    const gesture = setup({
         items: [
             {
                 id: "d",
@@ -115,6 +115,34 @@ it("mantém o caminho bruto e projeta desenho e token juntos no encaixe autoriza
         snap: "center",
         warn: vi.fn(),
     })
+    return { ...gesture, preview, commit }
+}
+it.each([0, 3])("mantém a seleção mista unida ao voltar à origem com autorização anterior em trânsito (%i px)", (offset) => {
+    const { actions, move, tool, movement, state, preview, commit } = mixedSetup()
+    move(43, 40)
+    expect(actions.send).not.toHaveBeenCalled()
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    move(180, 40)
+    move(40 + offset, 40)
+    expect(actions.send.mock.calls.at(-1)?.[0]).toMatchObject({
+        position: t.position,
+        path: [{ x: 70, y: 0 }, { x: 140, y: 0 }, { x: offset, y: 0 }],
+    })
+    const check = (delta: number) => {
+        expect(state.local[0].position.x).toBe(t.position.x + delta)
+        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0].x).toBe(delta)
+    }
+    check(70)
+    movement({ x: 140, y: 0 }, 2)
+    check(70)
+    movement({ x: 0, y: 0 }, 3)
+    check(0)
+    tool.finish({ x: 40 + offset, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(commit).not.toHaveBeenCalled()
+})
+it("mantém o caminho bruto e projeta desenho e token juntos no encaixe autorizado", () => {
+    const { actions, tool, movement, state, preview, commit } = mixedSetup()
     tool.move({ x: 100, y: 40 }, new PointerEvent("pointermove"))
     expect(actions.send.mock.calls[0][0]).toMatchObject({ position: { x: 105, y: 35 }, path: [{ x: 60, y: 0 }] })
     expect(preview).not.toHaveBeenCalled()

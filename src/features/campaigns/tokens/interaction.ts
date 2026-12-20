@@ -240,6 +240,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         reset,
         movement(delta?: Point, count = 0, obstructed = !delta) {
             if (!start || (mode !== "move" && !mixed) || !stamp) return
+            if (mixed && !mixed.click && !mixed.accepts(count, obstructed)) return
             if (delta) {
                 if (count > path.length || !count) return
                 if (!mixed && (path[count - 1].x !== delta.x || path[count - 1].y !== delta.y)) return

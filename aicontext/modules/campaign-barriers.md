@@ -17,6 +17,8 @@ Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova 
 
 `campaigns.play`, vínculo ativo e campanha ativa são necessários. Só o proprietário com papel `owner` edita e reposiciona através de paredes. **Permitir que jogadores abram e fechem portas** começa desligado. A interação exige porta conhecida, destrancada, personagem ou NPC visível com `canMove`, a até uma célula da borda ao vão, sem outra parede no caminho. O servidor relê a ficha de controle do token e confere sua revisão.
 
+Na seleção mista do jogador com barreiras, voltar à zona de 3 px após iniciar o arraste registra o percurso bruto com destino na origem. Desenho e token mantêm a última posição autorizada até a resposta do retorno. Autorizações anteriores ao retorno são descartadas; obstruções continuam cortando a trajetória.
+
 Rotas sob `/api/campaigns/[id]`:
 
 - `GET scenes/[sceneId]/barriers` e `POST scenes/[sceneId]/barriers/commands` para o mestre. `replace`, `undo`, `redo` e `discard` usam `stamp`, `X-Operation`, `If-Match` da cena e `X-Access-Version`.
