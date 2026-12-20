@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { createPortal } from "react-dom"
+import { Files, Swords } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { SheetRollContext, SheetRoll } from "@/features/campaign-shared/components/sheet-roll"
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
@@ -158,10 +159,10 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
                     {createPortal(
                         <div hidden={suspended} className="flex gap-1 rounded-xl bg-slate-950/85 p-1">
                             <Button size="sm" variant="ghost" onClick={() => show("sheets")}>
-                                Fichas
+                                <Files /> Fichas
                             </Button>
                             <Button size="sm" variant="ghost" onClick={() => show("fight")}>
-                                Combate{view.round > 0 && ` · ${view.round}`}
+                                <Swords /> Combate{view.round > 0 && ` · ${view.round}`}
                             </Button>
                         </div>,
                         document.getElementById("campaign-combat-controls") ?? document.body,

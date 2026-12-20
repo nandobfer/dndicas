@@ -6,12 +6,12 @@ import type { TableDice } from "../../hooks/useCampaignDice"
 import { TableDicePicker } from "./TableDicePicker"
 import { TableDiceComposition } from "./TableDiceComposition"
 import { TableDiceModifierEditor } from "./TableDiceModifierEditor"
-import { TableDiceHistory } from "./TableDiceHistory"
 import { TableDiceStandby } from "./TableDiceStandby"
 
-export function TableDiceBar({ d, active }: { d: TableDice; active: boolean }) {
+type Props = { d: TableDice; active: boolean; history: boolean; toggleHistory: () => void }
+
+export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
     const [fold, toggle] = useState(false),
-        [history, show] = useState(false),
         [editor, open] = useState<number | null>(null)
     const ref = useRef<HTMLDivElement>(null),
         [height, measure] = useState(0)
@@ -82,7 +82,8 @@ export function TableDiceBar({ d, active }: { d: TableDice; active: boolean }) {
                                             size="icon"
                                             aria-label="Histórico de dados"
                                             title="Histórico de dados"
-                                            onClick={() => show(!history)}
+                                            aria-expanded={history}
+                                            onClick={toggleHistory}
                                         >
                                             <History />
                                         </Button>
@@ -113,7 +114,6 @@ export function TableDiceBar({ d, active }: { d: TableDice; active: boolean }) {
                     </motion.div>
                 </div>
             </div>
-            <AnimatePresence>{history && <TableDiceHistory d={d} close={() => show(false)} />}</AnimatePresence>
         </>
     )
 }

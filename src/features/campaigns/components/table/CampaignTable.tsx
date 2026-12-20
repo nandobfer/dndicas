@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { withBasePath } from "@/lib/base-path"
 import Link from "next/link"
-import { ArrowLeft, Layers, Map as MapIcon } from "lucide-react"
+import { ArrowLeft, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { campaignHeight } from "@/features/campaign-shared/layout"
@@ -14,7 +14,7 @@ import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
-import { SceneLessHistory } from "../dice/TableDiceHistory"
+import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
 
 export default function CampaignTable({
     campaign,
@@ -42,7 +42,6 @@ export default function CampaignTable({
     return (
         <section data-campaign-table className={`relative flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
             <header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">
-                <div id="campaign-combat-controls" className="order-last" />
                 <Button asChild variant="ghost" size="sm">
                     <Link href={campaignRoutes.detail(campaign.id)}>
                         <ArrowLeft />
@@ -66,29 +65,37 @@ export default function CampaignTable({
                         </div>
                     ))}
                 </div>
-                {room && (
-                    <>
-                        {!room.ready && (
-                            <span role="status" className="text-xs text-amber-400">
-                                Reconectando à mesa…
-                            </span>
-                        )}
-                        <Button size="sm" variant="ghost" onClick={() => hide(!hidden)}>
-                            {hidden ? "Mostrar cursores" : "Ocultar cursores"}
-                        </Button>
-                        {owner && (
-                            <Button size="sm" variant="ghost" onClick={() => toggle(!publish)}>
-                                {publish ? "Ocultar meu cursor" : "Compartilhar meu cursor"}
+                <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
+                    {room && (
+                        <>
+                            {!room.ready && (
+                                <span role="status" className="text-xs text-amber-400">
+                                    Reconectando à mesa…
+                                </span>
+                            )}
+                            <Button size="sm" variant="ghost" onClick={() => hide(!hidden)}>
+                                {hidden ? <Eye /> : <EyeOff />}
+                                {hidden ? "Mostrar cursores" : "Ocultar cursores"}
                             </Button>
-                        )}
-                    </>
-                )}
-                {owner && (
-                    <Button size="sm" onClick={() => open("scenes")} disabled={!!panel || !table.data}>
-                        <Layers />
-                        Cenas
-                    </Button>
-                )}
+                            {owner && (
+                                <Button size="sm" variant="ghost" onClick={() => toggle(!publish)}>
+                                    {publish ? <MousePointer2Off /> : <MousePointer2 />}
+                                    {publish ? "Ocultar meu cursor" : "Compartilhar meu cursor"}
+                                </Button>
+                            )}
+                        </>
+                    )}
+                    {owner && (
+                        <Button size="sm" onClick={() => open("scenes")} disabled={!!panel || !table.data}>
+                            <Layers />
+                            Cenas
+                        </Button>
+                    )}
+                    <div id="campaign-combat-controls" className="empty:hidden" />
+                    <div id="campaign-history-controls" className="empty:hidden">
+                        {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
+                    </div>
+                </div>
             </header>
             {disconnected && (
                 <p role="status" className="text-sm text-amber-400">

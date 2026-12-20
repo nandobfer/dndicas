@@ -4,6 +4,10 @@
 
 ## Preparação e apresentação
 
+Na mesa publicada, `Stage` em `TableDiceOverlay` controla a abertura de um único `TableDiceHistory`. O atalho superior é um portal para `campaign-history-controls`; o relógio de `TableDiceBar` usa o mesmo estado. A barra mantém a composição e o recolhimento e esconde a prévia enquanto o painel está aberto. Sem cena, o atalho central e o superior controlam `SceneLessHistory` em `CampaignTable`.
+
+`TableDiceResultCard` usa `resultPresentation` por `rollId`. Durante `rolling`, só o modo colore o cartão. Ao sair de `rolling`, `getDiceCriticalState` no modo padrão do FAB considera o valor natural mantido de exatamente 1d20. O selo e o brilho de `CRITICAL_STAGE_CONFIG` prevalecem sobre a cor do modo. Com movimento reduzido o cartão exibe o selo estático sem montar `CriticalHighlight`. Veja o [roteiro visual da DND-111](../../docs/campaigns/validacao-dnd-111.md).
+
 Com o editor de modificadores aberto, confirme ou cancele antes de jogar. Enquanto a confirmação estiver pendente, as parcelas enviadas ficam bloqueadas. Adicionar um dado abre outra composição, cujos campos em edição sobrevivem à confirmação anterior. Com resultados simultâneos, os espaços entre os cartões e nas laterais deixam os gestos chegar ao mapa.
 
 `src/features/campaigns/components/dice/` contém a barra, o palco e o histórico. Em `?mesa=1`, a barra substitui o FAB geral de dados. O rascunho de `useCampaignDice` é local. Clique nas miniaturas para somar até 20 dados lógicos; o X remove uma unidade. Cada uma das 12 parcelas aceita nome de até 60 caracteres e inteiro não nulo de −100 a +100. Nomes vazios recebem numeração. Apenas 1d20 admite vantagem ou desvantagem; alterar o bônus preserva o modo. Adicionar outro dado volta a Normal.

@@ -41,6 +41,8 @@ function startBatch() {
     const project = (snapshot: Snapshot) => vi.mocked(useCampaignCombat).mockReturnValue({ snapshot, suspended: false, busy: false, send: vi.fn() })
     project(view)
     const { rerender } = render(<Room />)
+    expect(screen.getByRole("button", { name: "Fichas" }).querySelector("svg")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Combate" }).querySelector("svg")).toBeTruthy()
     fireEvent.click(screen.getByText("Combate"))
     fireEvent.click(screen.getByText("Rolar pendentes"))
     expect(sheet).toHaveBeenCalledTimes(1)
@@ -54,6 +56,12 @@ function startBatch() {
         },
     }
 }
+
+it("atualiza a rodada junto ao ícone do combate", () => {
+    const { view, update } = startBatch()
+    update({ ...view, round: 3 })
+    expect(screen.getByRole("button", { name: "Combate · 3" }).querySelector("svg")).toBeTruthy()
+})
 
 it.each(["encerrado", "substituído"])("descarta o lote quando o encontro é %s antes do ACK", (change) => {
     const { sheet, view, update } = startBatch()

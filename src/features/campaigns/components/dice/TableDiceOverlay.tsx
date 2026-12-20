@@ -1,6 +1,8 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react"
 import { mountSharedSurface } from "@/features/dice-roller/visual/shared-surface"
-import { MotionConfig, useReducedMotion } from "framer-motion"
+import { AnimatePresence, MotionConfig, useReducedMotion } from "framer-motion"
+import { createPortal } from "react-dom"
+import { HistoryButton, TableDiceHistory } from "./TableDiceHistory"
 import { TableDiceResults } from "./TableDiceResults"
 import { DiceContext, useCampaignDice, type TableDice } from "../../hooks/useCampaignDice"
 import { useRoom } from "../../table/realtime/session"
@@ -28,6 +30,10 @@ function Stage({ d }: { d: TableDice }) {
         [rows, set] = useState<Entry[]>([]),
         [error, warn] = useState("")
     const { play, mark } = d
+    const [history, show] = useState(false)
+    const [target, setTarget] = useState<HTMLElement | null>(null)
+    useLayoutEffect(() => setTarget(document.getElementById("campaign-history-controls")), [])
+    const toggle = () => show((open) => !open)
     const reduced = useReducedMotion()
     const instant = useRef(reduced)
     useLayoutEffect(() => {
@@ -67,8 +73,10 @@ function Stage({ d }: { d: TableDice }) {
     return (
         <>
             <div ref={host} data-official className="absolute inset-x-16 top-[18%] bottom-[min(36%,14rem)]" />
-            <TableDiceResults rows={rows} error={error} rolling={d.rolling} />
-            <TableDiceBar d={d} active={!!rows.length} />
+            <TableDiceResults rows={rows} error={error} rolling={d.rolling} reduced={!!reduced} />
+            {target && createPortal(<HistoryButton open={history} toggle={toggle} />, target)}
+            <TableDiceBar d={d} active={!!rows.length} history={history} toggleHistory={toggle} />
+            <AnimatePresence>{history && <TableDiceHistory d={d} close={() => show(false)} />}</AnimatePresence>
         </>
     )
 }

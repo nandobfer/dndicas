@@ -81,6 +81,12 @@ it.each([me, player])("consulta rolagens após a exclusão da cena ativa: $name"
     expect(screen.queryByLabelText("Adicionar d6")).toBeNull()
     click("Fechar")
     expect(screen.queryByLabelText(/Total 5:/)).toBeNull()
+    click("Histórico de rolagens")
+    expect(screen.getByRole("button", { name: "Histórico de dados" })).toHaveAttribute("aria-expanded", "true")
+    expect(await screen.findByLabelText(/Total 5:/)).toBeTruthy()
+    expect(screen.getAllByRole("complementary")).toHaveLength(1)
+    click("Histórico de dados")
+    expect(screen.queryByRole("complementary")).toBeNull()
 })
 it.each([401, 403, 404])("mantém o histórico sem cena aberto e sem rolagens após recusa HTTP %i", async (status) => {
     // No 403, simula a revogação entre páginas, com a primeira ainda no cache.
