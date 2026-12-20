@@ -141,8 +141,9 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         client.clear()
     }
 })
-it.each([false, true])("protege a reabertura durante a recarga iniciada online (desconexão: %s)", async (disconnect) => {
+it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reabertura durante a recarga iniciada online: %s", async (scenario) => {
     const client = new QueryClient()
+    const posted = Promise.withResolvers<void>()
     const pending = Promise.withResolvers<void>()
     const restored = { ...scene, revision: 3, image: "/original", mapVersionId: "v2", grid: { ...initialGrid, size: 90 } }
     const reading = vi.fn(async () => {
@@ -154,6 +155,7 @@ it.each([false, true])("protege a reabertura durante a recarga iniciada online (
     })
     get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
     post.mockImplementationOnce(async () => {
+        await posted.promise
         get.mockResolvedValue(board(3))
         return { data: { data: { sceneRevision: 3 } } }
     })
@@ -163,11 +165,48 @@ it.each([false, true])("protege a reabertura durante a recarga iniciada online (
     </QueryClientProvider>)
     try {
         fireEvent.click(screen.getByText("Preparar"))
+        if (scenario === "confirmação") fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
         fireEvent.click(await screen.findByLabelText("Paredes e portas"))
         fireEvent.click(screen.getByText("Descartar rascunho"))
+        if (scenario === "confirmação") {
+            fireEvent.click(screen.getByText("Cancelar"))
+            expect(await screen.findByText("Descartar")).toBeEnabled()
+            expect(reading).not.toHaveBeenCalled()
+        }
+        if (scenario === "timeout") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        await act(async () => posted.resolve())
+        if (scenario === "timeout") {
+            expect(reading).toHaveBeenCalledOnce()
+            await act(async () => vi.advanceTimersByTimeAsync(10001))
+            vi.useRealTimers()
+            expect(screen.getByText("Recarregar sem perder rascunho")).toBeTruthy()
+            fireEvent.click(screen.getByText("Cancelar"))
+            expect(screen.queryByLabelText("Nome da cena")).toBeNull()
+            expect(screen.getByText("Preparar")).toBeDisabled()
+            reading.mockResolvedValueOnce({ items: [scene] })
+            fireEvent.click(screen.getByText("Atualizar cena"))
+            await waitFor(() => expect(client.isFetching({ queryKey: ["scenes"] })).toBe(0))
+            expect(screen.getByText("Preparar")).toBeDisabled()
+            fireEvent.click(screen.getByText("Atualizar cena"))
+            await act(async () => pending.resolve())
+            await waitFor(() => expect(screen.getByText("Preparar")).toBeEnabled())
+            fireEvent.click(screen.getByText("Preparar"))
+            expect(screen.getByLabelText("/original")).toHaveAttribute("data-cell", "90")
+            return
+        }
         await waitFor(() => expect(reading).toHaveBeenCalledOnce())
         expect(onlineManager.isOnline()).toBe(true)
-        if (disconnect) {
+        if (scenario === "confirmação") {
+            expect(screen.getByText("Descartar")).toBeDisabled()
+            fireEvent.click(screen.getByText("Descartar"))
+            expect(screen.getByDisplayValue("Local")).toBeTruthy()
+            await act(async () => pending.resolve())
+            await waitFor(() => expect(screen.getByText("Descartar")).toBeEnabled())
+            fireEvent.click(screen.getByText("Descartar"))
+            expect(screen.queryByLabelText("Nome da cena")).toBeNull()
+            return
+        }
+        if (scenario === "desconexão") {
             act(() => onlineManager.setOnline(false))
             expect(await screen.findByText(/Sem conexão/)).toBeTruthy()
             expect(screen.getByText("Recarregar sem perder rascunho")).toBeTruthy()
@@ -185,6 +224,8 @@ it.each([false, true])("protege a reabertura durante a recarga iniciada online (
         expect(screen.getByLabelText("/original")).toHaveAttribute("data-cell", "90")
         expect(screen.queryByLabelText("/map")).toBeNull()
     } finally {
+        vi.useRealTimers()
+        posted.resolve()
         view.unmount()
         pending.resolve()
         onlineManager.setOnline(true)

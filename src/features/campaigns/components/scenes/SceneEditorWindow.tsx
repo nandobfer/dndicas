@@ -18,15 +18,17 @@ const Battlemap = lazy(() => import("../battlemaps/BattlemapWindow"))
 
 // A consulta compartilhada pode ficar pausada até a reconexão. O editor pode parar de esperar por ela.
 async function reloadAfterDiscard(reload: () => Promise<Scene | undefined>) {
-    const offline = Promise.withResolvers<undefined>()
+    const interrupted = Promise.withResolvers<undefined>()
+    const timeout = setTimeout(() => interrupted.resolve(undefined), 10_000)
     const unsubscribe = onlineManager.subscribe((online) => {
-        if (!online) offline.resolve(undefined)
+        if (!online) interrupted.resolve(undefined)
     })
     try {
         const request = reload().catch(() => undefined)
         if (!onlineManager.isOnline()) return undefined
-        return await Promise.race([request, offline.promise])
+        return await Promise.race([request, interrupted.promise])
     } finally {
+        clearTimeout(timeout)
         unsubscribe()
     }
 }
@@ -40,6 +42,7 @@ export function SceneEditorWindow({
     busy: saving,
     maps,
     reload,
+    onDiscarded,
     visible,
 }: {
     campaign: Campaign
@@ -50,6 +53,7 @@ export function SceneEditorWindow({
     busy: boolean
     maps: () => void
     reload: () => Promise<Scene | undefined>
+    onDiscarded?: (sceneId: string, revision: number) => void
     visible: boolean
 }) {
     const [base, setBase] = useState(initial),
@@ -165,12 +169,13 @@ export function SceneEditorWindow({
                                     }
                                     // A revisão também identifica a consulta de barreiras. Só avance com o mapa correspondente.
                                     setRestore("loading")
+                                    onDiscarded?.(base.id, to)
                                     compare(undefined)
                                     const latest = await reloadAfterDiscard(reload)
                                     if (!latest || latest.revision !== to) {
                                         setRestore("failed")
                                         block(true)
-                                        compare(latest)
+                                        compare(latest && latest.revision >= to ? latest : undefined)
                                         fail(onlineManager.isOnline()
                                             ? "Rascunho descartado. Confira a revisão atual da cena antes de continuar."
                                             : "Rascunho descartado. Sem conexão. Recarregue a cena quando a conexão voltar.")
@@ -314,7 +319,10 @@ export function SceneEditorWindow({
                 title="Descartar alterações da cena?"
                 confirmLabel="Descartar"
                 variant="destructive"
-                onConfirm={() => discard?.()}
+                pending={busy}
+                onConfirm={() => {
+                    if (!busy) discard?.()
+                }}
             />
         </PreparationWindow>
     )

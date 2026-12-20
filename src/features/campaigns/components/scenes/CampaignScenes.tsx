@@ -25,6 +25,7 @@ export function CampaignScenes({
 }) {
     const { list, save, locked, busy } = useCampaignScenes(campaign, paused)
     const [editor, edit] = useState<{ scene?: Scene } | undefined>(create ? {} : undefined)
+    const [requiredRevision, requireRevision] = useState<Record<string, number>>({})
     const [confirm, ask] = useState<{ cmd: Command; title: string; description: string; label: string }>(),
         [error, fail] = useState("")
     const active = list.data?.active
@@ -78,6 +79,7 @@ export function CampaignScenes({
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4">
                     {list.data?.items.map((scene) => {
                         const current = scene.id === active?.id,
+                            stale = scene.revision < (requiredRevision[scene.id] ?? 0),
                             changed = current && active.revision !== scene.revision
                         return (
                             <article
@@ -112,9 +114,14 @@ export function CampaignScenes({
                                     {changed && <p className="text-xs text-amber-400">Alterações não publicadas</p>}
                                     {writable && (
                                         <div className="flex flex-wrap gap-1">
-                                            <Button size="sm" variant="secondary" disabled={!!editor || locked} onClick={() => edit({ scene })}>
+                                            <Button size="sm" variant="secondary" disabled={!!editor || locked || stale} onClick={() => edit({ scene })}>
                                                 Preparar
                                             </Button>
+                                            {stale && !editor && (
+                                                <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>
+                                                    Atualizar cena
+                                                </Button>
+                                            )}
                                             {(!current || changed) && (
                                                 <Button size="sm" disabled={locked} onClick={() => request(scene, "activate")}>
                                                     {changed ? "Publicar alterações" : "Ativar cena"}
@@ -150,9 +157,10 @@ export function CampaignScenes({
                     save={save}
                     locked={locked}
                     busy={busy}
+                    onDiscarded={(id, revision) => requireRevision((prev) => ({ ...prev, [id]: Math.max(prev[id] ?? 0, revision) }))}
                     reload={async () => {
                         const r = await list.refetch()
-                        return !r.isError ? r.data?.items.find((i) => i.id === editor.scene?.id) : undefined
+                        return !r.isError ? r.data?.items.find((i) => i.id === editor.scene?.id && i.revision >= (requiredRevision[i.id] ?? 0)) : undefined
                     }}
                 />
             )}
