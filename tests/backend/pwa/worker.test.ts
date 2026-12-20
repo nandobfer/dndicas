@@ -14,7 +14,7 @@ async function runtime(route = GET) {
     const showNotification = vi.fn(), openWindow = vi.fn()
     const self = {location:new URL('https://app.test/sw.js'),skipWaiting,clients:{claim,openWindow},registration:{showNotification},
         addEventListener:(key:string, fn: (event:object)=>void)=>{handlers[key]=fn}}
-    runInNewContext(await (await route()).text(), {self,fetch,caches,URL,Response,crypto})
+    runInNewContext(await (await route()).text(), {self,fetch,caches,URL,Response,crypto,setTimeout,clearTimeout})
     function dispatch(key:string, params = {}) {
         const handle = vi.fn()
         handlers[key]({respondWith:handle,waitUntil:handle,...params})
@@ -93,16 +93,49 @@ it.each([false,true])('sem cache mantém a marca e retoma mesmo se a origem demo
     } finally { vi.useRealTimers() }
 })
 
-it('HEAD sempre disponível não recarrega o aviso em ciclo após uma navegação frustrada', async () => {
+it.each([GET, legacy])('repete apenas a navegação do próprio cliente e descarta a requisição inativa', async route => {
+    vi.useFakeTimers()
+    try {
+        const sw = await runtime(route)
+        const url = new URL('https://app.test/spells?q=teste')
+        const request = {url:url.href,method:'GET',mode:'navigate',destination:'document',headers:new Headers(),clone:vi.fn()}
+        request.clone.mockReturnValue({...request})
+        sw.fetch.mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce(new Response(null,{status:503}))
+            .mockRejectedValueOnce(Error('rede')).mockResolvedValue(new Response(null,{status:200}))
+        await sw.dispatch('fetch',{request,resultingClientId:'aba'})
+        async function probe(id:string) {
+            const postMessage = vi.fn()
+            await sw.dispatch('message',{source:{id},ports:[{postMessage}],data:'dndicas:probe-document'})
+            return postMessage.mock.calls[0][0]
+        }
+        expect(await probe('outra')).toBe('missing')
+        expect(await probe('aba')).toBe('waiting')
+        expect(await probe('aba')).toBe('waiting')
+        expect(await probe('aba')).toBe('ready')
+        expect(request.clone).toHaveBeenCalledTimes(3)
+        expect(sw.fetch).toHaveBeenLastCalledWith(expect.objectContaining({url:url.href,mode:'navigate',destination:'document'}))
+        expect(sw.put).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(90001)
+        expect(await probe('aba')).toBe('missing')
+    } finally { vi.useRealTimers() }
+})
+
+it('após cinco recargas com HEAD em 200, aguarda a recuperação do documento', async () => {
     const script = (await (await offline()).text()).match(/<script>([\s\S]+)<\/script>/)![1]
     const history = {state:{}, replaceState(state: object) { this.state = state }}
     const location = {href:'https://app.test/ficha', reload:vi.fn()}
     const fetch = vi.fn().mockResolvedValue({status:200})
     const button = {onclick:vi.fn()}, addEventListener = vi.fn()
+    let result = 'waiting'
+    class Channel {
+        port1 = {close:vi.fn(),onmessage:vi.fn()}
+        port2 = {postMessage:()=>this.port1.onmessage({data:result})}
+    }
+    const controller = {postMessage:vi.fn((_message, [port])=>port.postMessage())}
     vi.useFakeTimers()
     try {
         const load = () => runInNewContext(script, {history, location, fetch, addEventListener,
-            navigator:{onLine:true}, document:{getElementById:()=>button}, setTimeout, clearTimeout})
+            navigator:{onLine:true,serviceWorker:{controller}}, MessageChannel:Channel, document:{getElementById:()=>button}, setTimeout, clearTimeout})
         for (const [attempt, delay] of [500,3000,6000,12000,15000].entries()) {
             load()
             await vi.advanceTimersByTimeAsync(delay - 1)
@@ -115,14 +148,18 @@ it('HEAD sempre disponível não recarrega o aviso em ciclo após uma navegaçã
         await vi.advanceTimersByTimeAsync(120000)
         expect(fetch.mock.calls.length).toBeGreaterThan(5)
         expect(location.reload).toHaveBeenCalledTimes(5)
-        fetch.mockRejectedValueOnce(Error('rede'))
-        await vi.advanceTimersByTimeAsync(30000)
+        expect(controller.postMessage).toHaveBeenCalledTimes(8)
+        result = 'ready'
+        await vi.advanceTimersByTimeAsync(15000)
         expect(location.reload).toHaveBeenCalledTimes(6)
+        result = 'missing'
         load()
-        await vi.advanceTimersByTimeAsync(60000)
+        await vi.advanceTimersByTimeAsync(59999)
         expect(location.reload).toHaveBeenCalledTimes(6)
-        button.onclick()
+        await vi.advanceTimersByTimeAsync(1)
         expect(location.reload).toHaveBeenCalledTimes(7)
+        button.onclick()
+        expect(location.reload).toHaveBeenCalledTimes(8)
     } finally { vi.useRealTimers() }
 })
 

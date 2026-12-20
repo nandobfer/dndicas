@@ -32,6 +32,10 @@ Em `https://127.0.0.1:36559`, no Chromium local, a mesa e o aviso geral voltaram
 
 No Chromium com HTTPS local (`https://127.0.0.1:40233`), a navegação inicial e a primeira recarga falharam na mesa (503) e na página geral (conexão interrompida). Todas as sondagens responderam 200. A segunda recarga automática retomou as duas URLs sem clique ou evento `online`, preservando `/spells?teste=1#item`. Os testes simulam também indisponibilidade persistente: o limite de cinco recargas com espera crescente substitui a trava após a primeira tentativa da revisão 2.
 
+## Revisão 4 — 20/12/2026
+
+No Chromium em `https://127.0.0.1:37739`, com temporizadores das páginas acelerados 20 vezes, a navegação inicial e as cinco primeiras recargas falharam na mesa e no aviso geral. HEAD e GET comuns responderam 200 durante todo o ensaio. O servidor recebeu as confirmações do worker com `Sec-Fetch-Mode: navigate`. Duas confirmações ainda falharam sem recarregar o aviso. Na terceira, o documento voltou e ambas as telas retomaram suas URLs sem evento `online` ou clique, inclusive `/spells?teste=1#item`. Os testes cobriram também o isolamento entre abas, expiração da requisição e retomada sem o registro em memória.
+
 ## Roteiro pendente na prévia HTTPS do Opex
 
 Registrar data, URL, versões A/B, dispositivo, SO, navegador e resultado por cenário. Anexar capturas sem credenciais ou dados privados. Usar a mesma origem isolada nas duas publicações.

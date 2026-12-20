@@ -12,8 +12,29 @@ main{max-width:26rem}h1{font-size:1.5rem}p{color:#d4d4d8}button{font:inherit;fon
 <button type="button" id="retry">Tentar novamente</button></main><script>${script}</script></body></html>`
 }
 
-// Limite por entrada do histórico enquanto as sondagens permanecem disponíveis.
+// Após as tentativas iniciais, confirme o documento real antes de recarregar.
 export const MAX_AUTO_RELOADS = 5
+export const documentProbe = `
+let missingProbes = 0;
+async function documentReady() {
+    const worker = navigator.serviceWorker?.controller;
+    const result = worker ? await new Promise(resolve => {
+        const channel = new MessageChannel();
+        function finish(value) {
+            clearTimeout(timer);
+            channel.port1.close();
+            resolve(value);
+        }
+        const timer = setTimeout(() => finish('missing'), 10000);
+        channel.port1.onmessage = event => finish(event.data);
+        try { worker.postMessage('dndicas:probe-document', [channel.port2]); }
+        catch { finish('missing'); }
+    }) : 'missing';
+    // Worker reiniciado ou navegador sem resultingClientId: reobtenha o documento com baixa frequência.
+    if (result === 'missing') return ++missingProbes >= 4;
+    missingProbes = 0;
+    return result === 'ready';
+}`
 
 export async function offlinePage() {
     const mark = await readFile('public/pwa/icon-192.png', 'base64')
@@ -23,29 +44,24 @@ export async function offlinePage() {
          // O evento online pode chegar antes de a rede estar disponível no worker.
          let checking = false, timer;
          const failures = Number(history.state?.offlineRetry) || 0;
-         let canReload = failures < ${MAX_AUTO_RELOADS};
+         ${documentProbe}
          let delay = failures ? Math.min(15000, 3000 * 2 ** (failures - 1)) : 500;
          async function retry() {
              if (checking || !navigator.onLine) return;
              checking = true;
              try {
                  const response = await fetch(location.href, {method:'HEAD', cache:'no-store', redirect:'manual'});
-                 if (response.status >= 500) {
-                     canReload = true;
-                 } else if (canReload) {
+                 if (response.status < 500 && (failures < ${MAX_AUTO_RELOADS} || await documentReady())) {
                      history.replaceState({...history.state, offlineRetry:Math.min(${MAX_AUTO_RELOADS}, failures + 1)}, '');
                      location.reload();
                      return;
                  }
-             } catch {
-                 canReload = true;
-             }
+             } catch { /* a próxima sondagem continua agendada */ }
              checking = false;
              delay = Math.min(15000, delay * 2);
              timer = setTimeout(retry, delay);
          }
          addEventListener('online', () => {
-             canReload = true;
              clearTimeout(timer);
              timer = setTimeout(retry, 500);
          });

@@ -33,7 +33,34 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     }
     await self.clients.claim();
 })()));
+// Somente o worker pode repetir o GET mantendo mode=navigate e destination=document.
+// Cada aviso só pode testar sua própria requisição. Nunca guardar a resposta.
+const pending = new Map();
+function rememberNavigation(id, request) {
+    if (!id) return;
+    const entry = {request, expires:0};
+    pending.set(id, entry);
+    renew(id, entry);
+}
+function renew(id, entry) {
+    clearTimeout(entry.expires);
+    entry.expires = setTimeout(() => pending.delete(id), 90000);
+}
+async function probeDocument(id) {
+    const entry = pending.get(id);
+    if (!entry) return 'missing';
+    renew(id, entry);
+    try {
+        const response = await fetch(entry.request.clone());
+        response.body?.cancel().catch(() => {});
+        return response.status >= 500 ? 'waiting' : 'ready';
+    } catch { return 'waiting'; }
+}
 self.addEventListener('message', event => {
+    if (event.data === 'dndicas:probe-document' && event.ports[0]) {
+        event.waitUntil(probeDocument(event.source?.id).then(result => event.ports[0].postMessage(result)));
+        return;
+    }
     if (config.legacy || event.data !== config.ready) return;
     event.waitUntil((async () => {
         // O sistema pode descartar o cache sem remover o registro.
@@ -43,11 +70,14 @@ self.addEventListener('message', event => {
     })());
 });
 
-async function navigate(request, table) {
+async function navigate(request, table, id) {
     try {
         const response = await fetch(request);
-        return table && response.status >= 500 ? html(config.table) : response;
+        if (!table || response.status < 500) return response;
+        rememberNavigation(id, request);
+        return html(config.table);
     } catch {
+        rememberNavigation(id, request);
         if (table) return html(config.table);
         if (config.legacy) return html(config.page);
         try {
@@ -67,7 +97,7 @@ self.addEventListener('fetch', event => {
     if (/^(api|_next|owlbear|trpc|conectar|pwa)(\/|$)/i.test(path) || /\.[a-z0-9]+$/i.test(path)) return;
     if (r.headers.has('RSC') || url.searchParams.has('_rsc') || url.searchParams.has('owlbearCatalogEmbed')) return;
     const table = /^campanhas\/[a-f\d]{24}\/?$/i.test(path) && url.searchParams.get('mesa') === '1';
-    event.respondWith(navigate(r, table));
+    event.respondWith(navigate(r, table, event.resultingClientId));
 });
 self.addEventListener('push', event => {
     if (!event.data) return;

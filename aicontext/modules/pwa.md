@@ -21,7 +21,9 @@ Somente GET de documento principal elegível usa o fallback. A rede é consultad
 
 O aviso geral inicia sondagens HEAD na abertura com rede e no evento `online`, com espera crescente de até 15 s. Na mesa, o HEAD continua a cada 3 s. Após uma recarga frustrada, a mesa também confirma por GET. O intervalo entre GETs cresce com o número de recargas frustradas até 30 s e reinicia a cada confirmação, inclusive em 5xx ou erro de rede.
 
-Nos dois avisos, `history.state` limita a cinco as recargas automáticas consecutivas da mesma entrada com sondagens sempre disponíveis. As esperas entre a abertura de cada aviso e a tentativa são de 3, 6, 12, 24 e 30 s na mesa e de 0,5, 3, 6, 12 e 15 s no aviso geral. Isso permite retomar quando só a navegação estava falhando. Esgotado o limite, as sondagens continuam e cada nova recarga automática exige uma falha observada seguida de sucesso ou uma reconexão seguida de sucesso. **Tentar novamente** continua imediato.
+Nos dois avisos, `history.state` conta as cinco primeiras recargas automáticas da entrada. As esperas são de 3, 6, 12, 24 e 30 s na mesa e de 0,5, 3, 6, 12 e 15 s no aviso geral. Depois disso, com HEAD disponível, o aviso consulta o worker a cada 30 s na mesa ou 15 s no aviso geral. O worker repete um clone do GET original em modo `navigate`. Em 5xx ou falha de rede a espera continua; quando o documento responde abaixo de 500 a página recarrega a URL original. **Tentar novamente** continua imediato.
+
+O worker mantém a requisição apenas em memória por 90 s de inatividade, vinculada ao `resultingClientId`. A mensagem não recebe URL e só consulta a entrada do próprio remetente. O worker descarta o corpo da resposta. Se o registro em memória sumir (reinício, aba suspensa ou navegador sem identificador), quatro consultas consecutivas sem confirmação permitem uma nova navegação para recuperar a requisição.
 
 ## Interface
 

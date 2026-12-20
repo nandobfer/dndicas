@@ -38,14 +38,23 @@ it.each([500, 502, 503, 504])("continua aguardando após HTTP %i na navegação 
     expect(location.reload).toHaveBeenCalledOnce()
 })
 
-it('repete a navegação com sondagens em 200, espaça as recargas e para na quinta', async () => {
+function documentController(probe: () => Promise<number>) {
+    const controller = {postMessage:vi.fn(async (_message, [port]) => {
+        const status = await probe().catch(()=>503)
+        port.postMessage(status >= 500 ? 'waiting' : 'ready')
+    })}
+    return {navigator:{onLine:true,serviceWorker:{controller}},MessageChannel,setTimeout,clearTimeout}
+}
+
+it('com HEAD sempre em 200, espera o documento se recuperar depois da quinta recarga', async () => {
     const script = (await (await navigate(new Response(null, {status:503}))).text()).match(/<script>([\s\S]+)<\/script>/)![1]
     const history = { state: {}, replaceState(state: object) { this.state = state } }
     const location = {href:url, reload:vi.fn()}
     const fetch = vi.fn().mockResolvedValue({status:200})
+    const probe = vi.fn().mockResolvedValue(503)
     function load() {
         const setInterval = vi.fn()
-        runInNewContext(script, {fetch, location, history, navigator:{onLine:true}, setInterval,
+        runInNewContext(script, {fetch, location, history, ...documentController(probe), setInterval,
             addEventListener:vi.fn(), document:{getElementById:()=>({})}})
         return setInterval.mock.calls[0][0]
     }
@@ -60,11 +69,11 @@ it('repete a navegação com sondagens em 200, espaça as recargas e para na qui
     const tick = load()
     for (let i = 0; i < 40; i++) await tick()
     expect(location.reload).toHaveBeenCalledTimes(5)
-    fetch.mockResolvedValueOnce({status:503})
-    await tick()
+    expect(probe).toHaveBeenCalledTimes(4)
+    probe.mockResolvedValue(200)
     for (let i = 0; i < 10; i++) await tick()
     expect(location.reload).toHaveBeenCalledTimes(6)
-    expect(fetch).toHaveBeenLastCalledWith(url, {cache:'no-store'})
+    expect(fetch).toHaveBeenLastCalledWith(url, {method:'HEAD',cache:'no-store'})
 })
 
 it.each(['503', 'rede'])('espaça todos os GETs com falha de %s em 30 s e mantém o HEAD a cada 3 s', async failure => {
@@ -72,14 +81,14 @@ it.each(['503', 'rede'])('espaça todos os GETs com falha de %s em 30 s e manté
     const setInterval = vi.fn(), location = {href:url, reload:vi.fn()}
     const button = {onclick:vi.fn()}, gets: number[] = []
     let tick = 0
-    const fetch = vi.fn(async (_url: string, options: RequestInit) => {
-        if (options.method === 'HEAD') return {status:200}
+    const fetch = vi.fn().mockResolvedValue({status:200})
+    const probe = async () => {
         gets.push(tick)
-        if (gets.length === 3) return {status:200}
+        if (gets.length === 3) return 200
         if (failure === 'rede') throw Error('sem conexão')
-        return {status:503}
-    })
-    runInNewContext(script, {fetch,location,navigator:{onLine:true},setInterval,addEventListener:vi.fn(),
+        return 503
+    }
+    runInNewContext(script, {fetch,location,...documentController(probe),setInterval,addEventListener:vi.fn(),
         history:{state:{tableRetry:5},replaceState:vi.fn()},document:{getElementById:()=>button}})
     const [retry, interval] = setInterval.mock.calls[0]
     expect(interval).toBe(3000)
