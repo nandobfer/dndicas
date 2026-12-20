@@ -20,21 +20,29 @@ export async function offlinePage() {
          // O evento online pode chegar antes de a rede estar disponível no worker.
          let checking = false, timer;
          const failures = history.state?.offlineRetry || 0;
+         let canReload = !failures;
          let delay = Math.min(15000, 500 * 2 ** failures);
          async function retry() {
              if (checking || !navigator.onLine) return;
              checking = true;
              try {
-                 await fetch(location.href, {method:'HEAD', cache:'no-store', redirect:'manual'});
-                 history.replaceState({...history.state, offlineRetry:Math.min(5, failures + 1)}, '');
-                 location.reload();
+                 const response = await fetch(location.href, {method:'HEAD', cache:'no-store', redirect:'manual'});
+                 if (response.status >= 500) {
+                     canReload = true;
+                 } else if (canReload) {
+                     history.replaceState({...history.state, offlineRetry:Math.min(5, failures + 1)}, '');
+                     location.reload();
+                     return;
+                 }
              } catch {
-                 checking = false;
-                 delay = Math.min(15000, delay * 2);
-                 timer = setTimeout(retry, delay);
+                 canReload = true;
              }
+             checking = false;
+             delay = Math.min(15000, delay * 2);
+             timer = setTimeout(retry, delay);
          }
          addEventListener('online', () => {
+             canReload = true;
              clearTimeout(timer);
              timer = setTimeout(retry, 500);
          });

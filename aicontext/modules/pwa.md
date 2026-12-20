@@ -19,7 +19,9 @@ Para reproduzir os quatro PNGs, com Node 22.6+ e dependências instaladas, rode 
 
 Somente GET de documento principal elegível usa o fallback. A rede é consultada primeiro. Respostas HTTP seguem intactas, exceto 5xx na [mesa humana](campaign-table.md). Não armazenar respostas de navegação, API, sessão, RSC, arquivos, convites ou dados de jogo. O único item do Cache Storage é o aviso público autossuficiente. Se o cache sumir ou ficar inacessível, o worker ativo serve a mesma página embutida. Antes da primeira ativação, a tela depende do navegador.
 
-O aviso geral inicia sondagens HEAD na abertura com rede e no evento `online`. Enquanto a origem estiver inacessível, repete com espera crescente de até 15 s. Ao receber resposta, recarrega a mesma URL. O botão tenta imediatamente. Na mesa, o HEAD continua a cada 3 s; depois de recargas frustradas, a confirmação por GET aguarda até 30 s e a recuperação continua automática. Os contadores em `history.state` pertencem à entrada atual.
+O aviso geral inicia sondagens HEAD na abertura com rede e no evento `online`, com espera crescente de até 15 s. Na mesa, o HEAD continua a cada 3 s. Após uma recarga frustrada, a mesa também confirma por GET. O intervalo entre GETs cresce com o número de recargas frustradas até 30 s e reinicia a cada confirmação, inclusive em 5xx ou erro de rede.
+
+Nos dois avisos, a primeira sondagem bem-sucedida permite uma recarga automática. Se a navegação voltar ao aviso, `history.state` identifica a tentativa nessa entrada. As sondagens continuam, mas outra recarga automática exige uma falha observada seguida de sucesso ou uma reconexão seguida de sucesso. Se apenas a navegação se recuperar e todas as sondagens sempre responderem 200, use **Tentar novamente**, disponível imediatamente.
 
 ## Interface
 

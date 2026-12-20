@@ -24,6 +24,10 @@ Em `https://127.0.0.1:44661`, com o mesmo Chromium e os handlers locais, a mesa 
 
 Nos testes de interface, os dois portais receberam 44 px à esquerda e 8 px à direita. O cliente Auth.js usou `/app/api/auth` para sessão, login, cadastro e saída com HTTP simulado. A validação da autenticação em publicação real com prefixo continua pendente.
 
+## Revisão 2 — 20/12/2026
+
+Em `https://127.0.0.1:36559`, no Chromium local, a mesa e o aviso geral voltaram à espera após uma recarga frustrada. Sondagens consecutivas em 200 mantiveram a espera. A transição de 503 para 200 (GET na mesa, HEAD no aviso geral) liberou uma nova recarga, com retorno à URL original. Este comportamento substitui o da revisão 1 quando apenas a navegação falha. Com cinco recargas frustradas simuladas, os testes verificaram HEAD a cada 3 s e GET aos 30, 60 e 90 s, tanto para 503 quanto para falha de rede.
+
 ## Roteiro pendente na prévia HTTPS do Opex
 
 Registrar data, URL, versões A/B, dispositivo, SO, navegador e resultado por cenário. Anexar capturas sem credenciais ou dados privados. Usar a mesma origem isolada nas duas publicações.

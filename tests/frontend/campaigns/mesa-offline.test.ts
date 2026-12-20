@@ -50,7 +50,12 @@ it('retoma após duas navegações frustradas sem precisar de novo evento online
         return setInterval.mock.calls[0][0]
     }
     await load()()
-    await load()()
+    const firstRetry = load()
+    for (let i = 0; i < 20; i++) await firstRetry()
+    expect(location.reload).toHaveBeenCalledOnce()
+    fetch.mockResolvedValueOnce({status:503})
+    await firstRetry()
+    await firstRetry()
     expect(location.reload).toHaveBeenCalledTimes(2)
     const tick = load()
     await tick()
@@ -59,8 +64,35 @@ it('retoma após duas navegações frustradas sem precisar de novo evento online
     await tick()
     expect(location.reload).toHaveBeenCalledTimes(2)
     await tick()
+    expect(location.reload).toHaveBeenCalledTimes(2)
+    await tick()
     expect(location.reload).toHaveBeenCalledTimes(3)
     expect(fetch).toHaveBeenLastCalledWith(url, {cache:'no-store'})
+})
+
+it.each(['503', 'rede'])('espaça todos os GETs com falha de %s em 30 s e mantém o HEAD a cada 3 s', async failure => {
+    const script = (await (await navigate()).text()).match(/<script>([\s\S]+)<\/script>/)![1]
+    const setInterval = vi.fn(), location = {href:url, reload:vi.fn()}
+    const button = {onclick:vi.fn()}, gets: number[] = []
+    let tick = 0
+    const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+        if (options.method === 'HEAD') return {status:200}
+        gets.push(tick)
+        if (gets.length === 3) return {status:200}
+        if (failure === 'rede') throw Error('sem conexão')
+        return {status:503}
+    })
+    runInNewContext(script, {fetch,location,navigator:{onLine:true},setInterval,addEventListener:vi.fn(),
+        history:{state:{tableRetry:5},replaceState:vi.fn()},document:{getElementById:()=>button}})
+    const [retry, interval] = setInterval.mock.calls[0]
+    expect(interval).toBe(3000)
+    for (tick = 1; tick < 30; tick++) await retry()
+    expect(gets).toEqual([10,20])
+    expect(location.reload).not.toHaveBeenCalled()
+    await retry()
+    expect(gets).toEqual([10,20,30])
+    expect(fetch.mock.calls.filter(([,options])=>options.method === 'HEAD')).toHaveLength(30)
+    expect(location.reload).toHaveBeenCalledOnce()
 })
 
 it('sem rede aguarda; HEAD simultâneo e GET ainda indisponível não provocam recargas', async () => {

@@ -93,6 +93,34 @@ it.each([false,true])('sem cache mantém a marca e retoma mesmo se a origem demo
     } finally { vi.useRealTimers() }
 })
 
+it('HEAD sempre disponível não recarrega o aviso em ciclo após uma navegação frustrada', async () => {
+    const script = (await (await offline()).text()).match(/<script>([\s\S]+)<\/script>/)![1]
+    const history = {state:{}, replaceState(state: object) { this.state = state }}
+    const location = {href:'https://app.test/ficha', reload:vi.fn()}
+    const fetch = vi.fn().mockResolvedValue({status:200})
+    const button = {onclick:vi.fn()}, addEventListener = vi.fn()
+    vi.useFakeTimers()
+    try {
+        const load = () => runInNewContext(script, {history, location, fetch, addEventListener,
+            navigator:{onLine:true}, document:{getElementById:()=>button}, setTimeout, clearTimeout})
+        load()
+        await vi.advanceTimersByTimeAsync(500)
+        expect(location.reload).toHaveBeenCalledOnce()
+        load()
+        await vi.advanceTimersByTimeAsync(120000)
+        expect(fetch.mock.calls.length).toBeGreaterThan(5)
+        expect(location.reload).toHaveBeenCalledOnce()
+        fetch.mockRejectedValueOnce(Error('rede'))
+        await vi.advanceTimersByTimeAsync(30000)
+        expect(location.reload).toHaveBeenCalledTimes(2)
+        load()
+        await vi.advanceTimersByTimeAsync(60000)
+        expect(location.reload).toHaveBeenCalledTimes(2)
+        button.onclick()
+        expect(location.reload).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+})
+
 it('recompõe o aviso descartado antes de confirmar a migração', async () => {
     const sw = await runtime()
     sw.fetch.mockResolvedValue(await offline())
