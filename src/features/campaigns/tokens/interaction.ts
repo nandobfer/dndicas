@@ -8,6 +8,7 @@ import {
     resizeHandle,
     resizeToken,
     rotateToken,
+    sameDrop,
     snapTokenPosition,
     tokenBounds,
     tokensInSelection,
@@ -30,7 +31,7 @@ export type Actions = {
     placing?: Origin
     preview?: string
     select: (ids: string[]) => void
-    commit: (c: Command, approved?: Point) => void
+    commit: (c: Command, destination?: Point) => void
     send: (c: Command, cancel?: boolean) => void
     escape: () => void
     shortcut: (e: KeyboardEvent) => boolean
@@ -204,16 +205,21 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (start && Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)
                     a.editor.select(marquee(a.items, a.editor.items, a.grid, ...state.box))
             } else if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
+            if (cmd?.action === "move" && !full && sameDrop(group[0], a.grid, state.destination[0].position, cmd.free)) {
+                a.send(cmd, true)
+                return reset()
+            }
             if (cmd?.action === "move" && (blocked || full)) {
                 if (blocked && !full && accepted && group.length === 1 && !a.blocked) {
                     const position = add(group[0].position, path[accepted - 1])
-                    a.commit({ ...cmd, position, path: path.slice(0, accepted) }, position)
+                    const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
+                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit({ ...cmd, position, path: path.slice(0, accepted) }, end)
                 }
                 a.send(cmd, true)
                 return reset()
             }
             if (cmd && !a.blocked) {
-                if (cmd.action === "move" && cmd.stamp && !a.owner && state.local.length) a.commit(cmd, state.local[0].position)
+                if (cmd.action === "move" && cmd.stamp) a.commit(cmd, state.destination[0].position)
                 else a.commit(cmd.action === "move" && !cmd.stamp ? { ...cmd, position: state.destination[0].position } : cmd)
                 a.send(cmd, true)
                 if (cmd.action === "create") a.escape()

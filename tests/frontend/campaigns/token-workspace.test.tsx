@@ -6,6 +6,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { it, expect, vi } from "vitest"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
+import { TokenWorkspace } from "@/features/campaigns/components/tokens/TokenWorkspace"
+import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
+import { fragments } from "@/features/campaigns/vision/reconciliation"
+import { projected } from "@/features/campaigns/tokens/reconciliation"
+import type { Board } from "@/features/campaigns/tokens/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
@@ -41,12 +46,85 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
             cameras.push(camera)
-            onControl({ toScreen: () => ({ x: 10, y: 10 }), focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn() })
+            onControl({ toScreen: () => ({ x: 10, y: 10 }), focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn() })
         }, [camera, onControl])
         return <canvas aria-label={map.image} />
     },
 }))
 const board = (version: number) => ({ data: { version, revision: version, items: [], conflicts: [] } })
+it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "cancelar com luz"])("aplica a perspectiva do observador no Canvas: %s", async (scenario) => {
+    const again = scenario !== "sem arraste"
+    const nextLight = scenario.endsWith("com luz")
+    const cancel = scenario.startsWith("cancelar")
+    const client = new QueryClient()
+    const observer = { ...campaign, me: { ...campaign.me, role: "player" as const } }
+    const room = new TableSession(observer, scene.id, 1, client, vi.fn())
+    room.ready = true
+    room.bindCanvas(vi.fn())
+    const receive = (m: object) => room.receive(m as Parameters<TableSession["receive"]>[0])
+    const publish = (revision: number, x: number, tiles: Record<string, string>) => {
+        const token = {
+            ...newToken({ kind: "character", characterId: "a", name: "Lia" }, "a", 1, { x, y: 35 }, 1),
+            revision, color: "#ffffff", canFrame: false, canMove: false,
+        }
+        const board: Board = { version: 1, revision, conflicts: [], items: [token], vision: { shared: true, empty: false, tiles } }
+        fragments({ board, revision, removed: [] }, revision).forEach(receive)
+    }
+    const frame = (revision: number, x: number) => receive({
+        type: "frame", member: "p", session: `drag-${revision}`, sequence: 1, items: [{ id: "a", revision, position: { x, y: 35 } }],
+    })
+    const x = () => projected(client.getQueryData<Board>(room.key)!.items, room.frames())[0].position.x
+    const decoding = Promise.withResolvers<void>()
+    const decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockReturnValueOnce(decoding.promise).mockResolvedValue(undefined)
+    const drawImage = vi.fn()
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage, clearRect: vi.fn(), fillRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    publish(1, 35, {})
+    try {
+        const view = render(
+            <QueryClientProvider client={client}>
+                <TableContext.Provider value={room}>
+                    <TokenWorkspace campaign={observer} map={scene} publication={1} paused={false} />
+                </TableContext.Provider>
+            </QueryClientProvider>,
+        )
+        frame(1, 99)
+        const light = { at: Date.now(), parts: [{ x: 0, y: 0 }] }
+        room.terrainPreview = light
+        publish(2, 105, { "0:0": "webp" })
+        expect(decode).toHaveBeenCalledOnce()
+        if (again) frame(2, 161)
+        if (nextLight) {
+            await act(async () => {
+                receive({ type: "terrain-preview", first: true, last: true, chunk: JSON.stringify({ "256:0": "nova" }) })
+            })
+            expect(decode).toHaveBeenCalledTimes(2)
+        }
+        if (cancel) {
+            if (nextLight) {
+                receive({ type: "terrain-preview", first: true, last: true, chunk: "{}" })
+                expect(room.terrainPreview).toBe(light)
+            }
+            receive({ type: "frame", member: "p", session: "drag-2", sequence: 2 })
+            expect(room.frames()).toHaveLength(1)
+        }
+        expect(x()).toBe(99)
+        expect(room.terrainPreview).toBe(light)
+        await act(async () => decoding.resolve())
+        await waitFor(() => expect(drawImage).toHaveBeenCalledWith(room.terrain.image("0:0", "webp"), 0, 0))
+        if (nextLight && !cancel) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0 }])
+        else expect(room.terrainPreview).toBeUndefined()
+        expect(x()).toBe(again && !cancel ? 161 : 105)
+        expect(room.frames()).toHaveLength(again && !cancel ? 1 : 0)
+        view.unmount()
+    } finally {
+        context.mockRestore()
+        decode.mockRestore()
+        room.disconnect()
+        client.clear()
+    }
+})
 it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar a preparação", async () => {
     const client = new QueryClient()
     const pet = { ...newToken({ kind: "npc", name: "Lobo", npcId: "n" }, "a", 1, { x: 0, y: 0 }, 1), canFrame: true, image: "/pet" }

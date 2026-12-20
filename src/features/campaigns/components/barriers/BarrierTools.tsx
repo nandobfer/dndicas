@@ -8,7 +8,7 @@ import { barrierInteraction, type Mode, type Inputs } from "../../barriers/inter
 import { drawBarriers } from "../../barriers/renderer"
 import { graph, type DraftCommand, type Graph, type Portal, type Projection } from "../../barriers/schema"
 import { removeElement, validateBarrierGraph } from "../../barriers/graph"
-import { nearDoor } from "../../barriers/doors"
+import { doorCandidates } from "../../barriers/doors"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 
@@ -69,12 +69,8 @@ export function BarrierTools({
             description: `Serão removidos: ${g.walls.length - copy.walls.length} segmento(s) e ${g.doors.length - copy.doors.length} porta(s).`,
         })
     }
-    const candidates = (door: Portal) =>
-        items
-            .filter(
-                (t) => view.enabled && !door.locked && t.canMove && ["character", "npc"].includes(t.kind) && nearDoor(t, door, grid.size),
-            )
-            .sort((a, b) => Number(selection.includes(b)) - Number(selection.includes(a)))
+    const candidates = (door: Portal) => doorCandidates(items, view.enabled, door, grid.size).tokens
+        .sort((a, b) => Number(selection.includes(b)) - Number(selection.includes(a)))
     const operateAs = (door: Portal, t: View) => {
         choose(undefined)
         send({
@@ -96,7 +92,8 @@ export function BarrierTools({
             save(copy)
             return
         }
-        const tokens = candidates(door)
+        const { tokens, distant } = doorCandidates(items, view.enabled, door, grid.size)
+        if (distant) return
         if (!tokens.length) return void toast.info("Porta indisponível. Confira a distância e as permissões.")
         if (tokens.length === 1) operateAs(door, tokens[0])
         else choose(door)

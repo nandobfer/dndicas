@@ -31,7 +31,7 @@ it.each(["draw", "text", "note"] as const)("oferece um único encaixe em %s", (m
     expect(screen.getAllByText("Arestas")).toHaveLength(1)
 })
 
-function setupEditor() {
+function setupEditor(stamp?: string) {
     const client = new QueryClient(),
         canvas = document.createElement("canvas")
     const c = { id: "c", me: { id: "m", userId: "u" }, accessVersion: 1 } as Campaign
@@ -46,8 +46,8 @@ function setupEditor() {
     const control = { element: () => canvas, toWorldClient, cancel: vi.fn() } as unknown as Args[3]
     const h = renderHook(
         () => {
-            const tools = useTableTools(true, "#fff")
-            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, {} as Args[8])
+            const tools = useTableTools(!stamp, "#fff")
+            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, {stamp} as Args[8])
         },
         {
             wrapper: ({ children }) => (
@@ -175,6 +175,20 @@ it.each([true, false])("mantém o destino até as duas projeções ou recusa (su
     await waitFor(() => expect(result.current.working).toBe(false))
     expect(result.current.preview).toHaveLength(0)
     expect(result.current.tokenItems[0].position).toEqual(ok ? delta : { x: 0, y: 0 })
+})
+it("projeta o grupo do jogador sem prévia e retira tudo ao perder controle", async () => {
+    const { result, command, token, drawing, rerender } = setupEditor("v1")
+    const pending = Promise.withResolvers<{ revision: number; synced: boolean }>()
+    command.mockReturnValueOnce(pending.promise)
+    const delta = { x:70, y:0 }
+    act(() => result.current.editor.commit({action:"move",targets:[tokenRef(token),drawingRef(drawing)],delta,stamp:"v1",path:[delta]}))
+    expect(result.current.tokenItems[0].position).toEqual(delta)
+    expect(result.current.preview[0].shape.points[0]).toEqual(delta)
+    token.canMove = false
+    rerender()
+    expect(result.current.tokenItems[0].position).toEqual(token.position)
+    expect(result.current.preview).toHaveLength(0)
+    await act(async () => pending.reject(Error("recusado")))
 })
 it("ações do menu e do teclado têm as mesmas permissões", async () => {
     const copy = vi.fn(),

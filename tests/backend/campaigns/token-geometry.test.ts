@@ -4,6 +4,7 @@ import { gridToWorld, worldToGrid } from "@/features/campaigns/maps/geometry"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import {
     snapTokenPosition,
+    sameDrop,
     hitTestToken,
     tokensInSelection,
     resizeToken,
@@ -37,6 +38,12 @@ it("encaixa com origem e rotação, respeitando ocupação par, ímpar e fracion
     expect(snapTokenPosition(grid, p, a.size, true)).toEqual(p)
     const [u, v] = translateTokenGroup([a, b], grid, { x: 12, y: -20 }, false)
     expect(u.position.x - v.position.x).toBeCloseTo(100)
+})
+it("compara a casa da grade girada e preserva deslocamento livre", () => {
+    const dest = snapTokenPosition(grid,p,a.size,false)
+    expect(sameDrop(a,grid,dest,false)).toBe(true)
+    expect(sameDrop(a,grid,dest,true)).toBe(false)
+    expect(sameDrop(a,grid,{...p,x:p.x+1e-12},true)).toBe(true)
 })
 it("seleciona por forma e ordem e respeita limites rotacionados", () => {
     const box = { ...a, circle: false, size: { width: 2, height: 1 }, rotation: 90 }

@@ -33,6 +33,10 @@ export function snapTokenPosition(g: Grid, p: Point, size: Shape["size"], free: 
         axis = (v: number, n: number) => (Number.isInteger(n) && n % 2 === 0 ? Math.round(v + 1e-10) : Math.floor(v + 1e-10) + 0.5)
     return gridToWorld(g, { x: axis(q.x, size.width), y: axis(q.y, size.height) })
 }
+export function sameDrop(t: Shape, grid: Grid, destination: Point, free: boolean) {
+    const origin = snapTokenPosition(grid, t.position, t.size, free)
+    return Math.hypot(origin.x - destination.x, origin.y - destination.y) < 1e-7
+}
 export function translateTokenGroup<T extends Shape>(items: T[], g: Grid, p: Point, free: boolean) {
     if (!items.length) return []
     const delta = add(snapTokenPosition(g, p, items[0].size, free), items[0].position, -1)

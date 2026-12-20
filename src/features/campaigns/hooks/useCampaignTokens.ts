@@ -11,6 +11,34 @@ import { latestBoard, pendingBoard } from "../tokens/reconciliation"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
 import { useTokenRealtime } from "./useTokenRealtime"
+import type { TableSession } from "../table/realtime/session"
+
+// A revisão do ACK é a do participante alterado, não a revisão global da coleção.
+function confirmedBoard(room: TableSession, cmd: Extract<Command, { action: "move" }>, revision: number) {
+    return new Promise<Board>((resolve, reject) => {
+        const check = () => {
+            const board = room.client.getQueryData<Board>(room.key)
+            if (
+                !board ||
+                cmd.targets.some((ref) => {
+                    const t = board.items.find((i) => i.id === ref.id)
+                    return t ? t.revision < revision : (board.sequence ?? 0) < revision
+                })
+            )
+                return
+            clearTimeout(timer)
+            unsubscribe()
+            resolve(board)
+        }
+        const unsubscribe = room.client.getQueryCache().subscribe(check)
+        const timer = setTimeout(() => {
+            unsubscribe()
+            room.provider?.configuration.websocketProvider.disconnect()
+            reject(Error("Confirmação da mesa pendente."))
+        }, 9000)
+        check()
+    })
+}
 export function useCampaignTokens(
     c: Campaign,
     sceneId: string,
@@ -41,6 +69,7 @@ export function useCampaignTokens(
                           toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
                           refresh()
                       },
+                      (cmd, revision) => confirmedBoard(room, cmd, revision),
                   )
                 : null,
         [room, refresh],
@@ -95,17 +124,18 @@ export function useCampaignTokens(
         },
     })
     const blocked = paused || room?.ready === false || !data || query.isError || mutation.isPending
+    const projected = queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined)
     return {
-        data: queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined),
+        data: projected,
         realtime,
         blocked,
         moving: !!queue?.entries.length,
         outdated,
         error: query.isError,
-        commit: (cmd: Command, approved?: Board["items"][number]["position"]) => {
+        commit: (cmd: Command, destination?: Board["items"][number]["position"]) => {
             if (blocked) return
             if (!draft && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
-            if (queue && cmd.action === "move") queue.push(cmd, approved)
+            if (queue && cmd.action === "move") queue.push(cmd, destination, projected)
             else if (!queue?.entries.length) mutation.mutate(cmd)
         },
     }

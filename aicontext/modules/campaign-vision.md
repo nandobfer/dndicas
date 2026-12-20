@@ -1,5 +1,15 @@
 # Iluminação e visão · DND-96
 
+Na soltura, a sala processa o encerramento do gesto depois do comando de movimento correspondente. Se houver nova perspectiva, ela substitui a prévia de luz. O observador conserva a posição autorizada de tokens ainda visíveis cuja revisão avançou até `TokenWorkspace` aplicar os recortes e sinalizar a revisão em `renderedTokens`. Um cancelamento sem comando continua imediato.
+
+Se o mesmo jogador iniciar outro arraste durante a decodificação, `TableSession` mantém separadas a prévia em confirmação e a mais recente do novo gesto. `projected` usa a posição da revisão exibida. A luz do novo gesto aguarda a aplicação dos recortes oficiais pelo `TokenWorkspace`.
+
+O cancelamento identifica o membro e a sessão do gesto. Se o jogador cancelar o segundo arraste, a limpeza de luz (`terrain-preview` vazio) invalida a luz seguinte, inclusive se ainda estiver decodificando. A posição e a luz da primeira soltura permanecem até a apresentação do quadro oficial.
+
+Na sala, `gesturesSeen` guarda por destinatário a sessão do último gesto visível de cada membro. Se outra aba iniciar um arraste fora da visão desse destinatário, o quadro vazio encerra a sessão que ele viu. A publicação da perspectiva limpa esse registro para preservar a prévia em confirmação.
+
+Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada durante a montagem de fragmentos da mesma sessão. `TerrainFrame` reaproveita imagens por coordenada e conteúdo, decodifica os novos WebP e publica o quadro completo com desenhos e ocupantes. Cada geração invalida a preparação anterior. `mountVision` mantém os Canvas registrados e atualiza terreno e máscara na mesma passagem, cobrindo também os recortes removidos. Troca de observador e desconexão invalidam imagens e prévias; falha de decodificação protege a mesa e provoca reconexão.
+
 ## Edição
 
 `campaigns.play`, campanha ativa e vínculo atual são pré-requisitos. Somente o proprietário com papel de mestre escreve luz, capacidades e ambiente ou solicita `observe`. A observação é local ao WebSocket e mantém a identidade original. O servidor confere o vínculo do jogador observado a cada projeção.

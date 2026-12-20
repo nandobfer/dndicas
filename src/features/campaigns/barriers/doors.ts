@@ -1,7 +1,7 @@
 import { add, rotate, type Point } from "../maps/geometry"
-import type { Shape } from "../tokens/schema"
+import type { Shape, View } from "../tokens/schema"
 import { diff, dot, length, projectPointToSegment, resolveBlockingSegments, span, wallsOf } from "./geometry"
-import type { Graph, Door, Segment } from "./schema"
+import type { Graph, Door, Segment, Portal } from "./schema"
 // Para extremidades, a projeção do centro pode superestimar o alcance de uma elipse inclinada.
 function closest(token: Shape, door: Segment, size: number) {
     const x = (token.size.width * size) / 2,
@@ -41,6 +41,11 @@ function closest(token: Shape, door: Segment, size: number) {
 }
 export function nearDoor(token: Shape, door: Segment, size: number) {
     return closest(token, door, size).distance <= size + 1e-7
+}
+export function doorCandidates(items: View[], enabled: boolean, door: Portal, size: number) {
+    const eligible = enabled && !door.locked ? items.filter(t => t.canMove && (t.kind === "character" || t.kind === "npc")) : []
+    const tokens = eligible.filter(t => nearDoor(t, door, size))
+    return { tokens, distant: !door.open && eligible.length > 0 && !tokens.length }
 }
 export function canReachDoor(token: Shape, g: Graph, d: Door, size: number) {
     const door = span(wallsOf(g).get(d.wall)!, d)

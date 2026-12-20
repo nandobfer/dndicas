@@ -7,8 +7,10 @@ import { initialGrid } from "@/features/campaigns/maps/schema"
 import { toolScope } from "@/features/campaigns/table/extensions"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import { corridor } from "../../backend/campaigns/barrier-fixture"
+import { toast } from "sonner"
 afterEach(cleanup)
-function setup(owner: boolean) {
+vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn() } }))
+function setup(owner: boolean, x = 35, canMove = true, locked = false) {
     const scope = toolScope(),
         send = vi.fn(),
         graph = corridor(),
@@ -21,8 +23,8 @@ function setup(owner: boolean) {
             focus: vi.fn(),
         } as unknown as Control
     const items = ["Ana", "Bia"].map((name) => ({
-        ...newToken({ kind: "npc", npcId: name, name }, name, 1, { x: 35, y: 35 }, 1),
-        canMove: true,
+        ...newToken({ kind: "npc", npcId: name, name }, name, 1, { x, y: 35 }, 1),
+        canMove,
         canFrame: false,
         color: "#fff",
     }))
@@ -30,7 +32,7 @@ function setup(owner: boolean) {
         stamp: "s",
         enabled: true,
         graph: owner ? graph : undefined,
-        doors: [{ ...door, a: { x: 105, y: 0 }, b: { x: 105, y: 70 } }],
+        doors: [{ ...door, locked, a: { x: 105, y: 0 }, b: { x: 105, y: 70 } }],
     }
     render(
         <BarrierTools
@@ -53,6 +55,21 @@ function setup(owner: boolean) {
         })
     return { click, send, door }
 }
+it.each([true, false])("silencia apenas distância, controle=%s", (canMove) => {
+    vi.clearAllMocks()
+    const { click, send } = setup(false, 400, canMove)
+    click(35)
+    expect(send).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledTimes(canMove ? 0 : 1)
+    expect(toast.error).not.toHaveBeenCalled()
+})
+it("preserva o aviso de tranca mesmo à distância", () => {
+    vi.clearAllMocks()
+    const { click, send } = setup(false, 400, true, true)
+    click(35)
+    expect(send).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledOnce()
+})
 it("oferece propriedades ao mestre e permite mudar a largura", () => {
     const { click, send } = setup(true)
     click(15)
