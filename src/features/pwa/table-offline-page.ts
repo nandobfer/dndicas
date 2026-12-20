@@ -1,14 +1,13 @@
-import { page } from './offline-page'
+import { MAX_AUTO_RELOADS, page } from './offline-page'
 
 // Se o HEAD passa mas o GET ainda falha, confirme também o GET antes de recarregar de novo.
 // A marca é só desta entrada do histórico, sem gravar URL, token ou conteúdo da mesa.
 export const tablePage = page('Mesa indisponível', 'Reconectando à mesa…', `
 let checking = false;
 const failures = Number(history.state?.tableRetry) || 0;
-// Se a navegação voltou ao aviso, sondagens sempre verdes já se mostraram insuficientes.
-let canReload = !failures;
+let canReload = failures < ${MAX_AUTO_RELOADS};
 // Continue sondando a cada 3 s. Após recargas frustradas, espace apenas os GETs (até 30 s).
-const skippedTicks = Math.min(10, 2 ** Math.max(0, failures - 1)) - 1;
+const skippedTicks = Math.min(10, 2 ** failures) - 1;
 let remaining = skippedTicks;
 async function retry() {
     if (checking || !navigator.onLine) return;
@@ -23,7 +22,7 @@ async function retry() {
             if (check.status >= 500) { canReload = true; checking = false; return; }
             if (!canReload) { checking = false; return; }
         }
-        history.replaceState({...history.state, tableRetry:Math.min(failures + 1, 5)}, '');
+        history.replaceState({...history.state, tableRetry:Math.min(failures + 1, ${MAX_AUTO_RELOADS})}, '');
         location.reload();
     } catch { canReload = true; checking = false; }
 }

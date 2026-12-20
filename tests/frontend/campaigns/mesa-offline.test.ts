@@ -38,7 +38,7 @@ it.each([500, 502, 503, 504])("continua aguardando após HTTP %i na navegação 
     expect(location.reload).toHaveBeenCalledOnce()
 })
 
-it('retoma após duas navegações frustradas sem precisar de novo evento online', async () => {
+it('repete a navegação com sondagens em 200, espaça as recargas e para na quinta', async () => {
     const script = (await (await navigate(new Response(null, {status:503}))).text()).match(/<script>([\s\S]+)<\/script>/)![1]
     const history = { state: {}, replaceState(state: object) { this.state = state } }
     const location = {href:url, reload:vi.fn()}
@@ -49,24 +49,21 @@ it('retoma após duas navegações frustradas sem precisar de novo evento online
             addEventListener:vi.fn(), document:{getElementById:()=>({})}})
         return setInterval.mock.calls[0][0]
     }
-    await load()()
-    const firstRetry = load()
-    for (let i = 0; i < 20; i++) await firstRetry()
-    expect(location.reload).toHaveBeenCalledOnce()
-    fetch.mockResolvedValueOnce({status:503})
-    await firstRetry()
-    await firstRetry()
-    expect(location.reload).toHaveBeenCalledTimes(2)
+    for (const [attempt, ticks] of [1,2,4,8,10].entries()) {
+        const retry = load()
+        for (let i = 1; i < ticks; i++) await retry()
+        expect(location.reload).toHaveBeenCalledTimes(attempt)
+        await retry()
+        expect(location.reload).toHaveBeenCalledTimes(attempt + 1)
+        if (attempt) expect(fetch).toHaveBeenLastCalledWith(url, {cache:'no-store'})
+    }
     const tick = load()
+    for (let i = 0; i < 40; i++) await tick()
+    expect(location.reload).toHaveBeenCalledTimes(5)
+    fetch.mockResolvedValueOnce({status:503})
     await tick()
-    expect(location.reload).toHaveBeenCalledTimes(2)
-    fetch.mockResolvedValueOnce({status:200}).mockResolvedValueOnce({status:503})
-    await tick()
-    expect(location.reload).toHaveBeenCalledTimes(2)
-    await tick()
-    expect(location.reload).toHaveBeenCalledTimes(2)
-    await tick()
-    expect(location.reload).toHaveBeenCalledTimes(3)
+    for (let i = 0; i < 10; i++) await tick()
+    expect(location.reload).toHaveBeenCalledTimes(6)
     expect(fetch).toHaveBeenLastCalledWith(url, {cache:'no-store'})
 })
 
@@ -98,13 +95,15 @@ it.each(['503', 'rede'])('espaça todos os GETs com falha de %s em 30 s e manté
 it('sem rede aguarda; HEAD simultâneo e GET ainda indisponível não provocam recargas', async () => {
     const text = await (await navigate()).text()
     expect(text).toContain('Reconectando à mesa…')
-    const fetch = vi.fn().mockResolvedValueOnce({status:200}).mockResolvedValueOnce({status:503})
+    const fetch = vi.fn().mockResolvedValueOnce({status:200}).mockResolvedValueOnce({status:200}).mockResolvedValueOnce({status:503})
     const location = {href:url,reload:vi.fn()}, setInterval = vi.fn(), button = {onclick:vi.fn()}
     runInNewContext(text.match(/<script>([\s\S]+)<\/script>/)![1], {fetch,location,navigator:{onLine:true},setInterval,
         history:{state:{tableRetry:true}}, addEventListener:vi.fn(),document:{getElementById:()=>button}})
     const retry = setInterval.mock.calls[0][0]
     await Promise.all([retry(),retry()])
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledOnce()
+    await retry()
+    expect(fetch).toHaveBeenCalledTimes(3)
     expect(location.reload).not.toHaveBeenCalled()
     button.onclick()
     expect(location.reload).toHaveBeenCalledOnce()

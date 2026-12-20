@@ -28,6 +28,10 @@ Nos testes de interface, os dois portais receberam 44 px à esquerda e 8 px à d
 
 Em `https://127.0.0.1:36559`, no Chromium local, a mesa e o aviso geral voltaram à espera após uma recarga frustrada. Sondagens consecutivas em 200 mantiveram a espera. A transição de 503 para 200 (GET na mesa, HEAD no aviso geral) liberou uma nova recarga, com retorno à URL original. Este comportamento substitui o da revisão 1 quando apenas a navegação falha. Com cinco recargas frustradas simuladas, os testes verificaram HEAD a cada 3 s e GET aos 30, 60 e 90 s, tanto para 503 quanto para falha de rede.
 
+## Revisão 3 — 20/12/2026
+
+No Chromium com HTTPS local (`https://127.0.0.1:40233`), a navegação inicial e a primeira recarga falharam na mesa (503) e na página geral (conexão interrompida). Todas as sondagens responderam 200. A segunda recarga automática retomou as duas URLs sem clique ou evento `online`, preservando `/spells?teste=1#item`. Os testes simulam também indisponibilidade persistente: o limite de cinco recargas com espera crescente substitui a trava após a primeira tentativa da revisão 2.
+
 ## Roteiro pendente na prévia HTTPS do Opex
 
 Registrar data, URL, versões A/B, dispositivo, SO, navegador e resultado por cenário. Anexar capturas sem credenciais ou dados privados. Usar a mesma origem isolada nas duas publicações.

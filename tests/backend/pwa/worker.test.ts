@@ -103,21 +103,26 @@ it('HEAD sempre disponível não recarrega o aviso em ciclo após uma navegaçã
     try {
         const load = () => runInNewContext(script, {history, location, fetch, addEventListener,
             navigator:{onLine:true}, document:{getElementById:()=>button}, setTimeout, clearTimeout})
-        load()
-        await vi.advanceTimersByTimeAsync(500)
-        expect(location.reload).toHaveBeenCalledOnce()
+        for (const [attempt, delay] of [500,3000,6000,12000,15000].entries()) {
+            load()
+            await vi.advanceTimersByTimeAsync(delay - 1)
+            expect(location.reload).toHaveBeenCalledTimes(attempt)
+            await vi.advanceTimersByTimeAsync(1)
+            expect(location.reload).toHaveBeenCalledTimes(attempt + 1)
+            expect(fetch).toHaveBeenLastCalledWith(location.href, expect.objectContaining({method:'HEAD'}))
+        }
         load()
         await vi.advanceTimersByTimeAsync(120000)
         expect(fetch.mock.calls.length).toBeGreaterThan(5)
-        expect(location.reload).toHaveBeenCalledOnce()
+        expect(location.reload).toHaveBeenCalledTimes(5)
         fetch.mockRejectedValueOnce(Error('rede'))
         await vi.advanceTimersByTimeAsync(30000)
-        expect(location.reload).toHaveBeenCalledTimes(2)
+        expect(location.reload).toHaveBeenCalledTimes(6)
         load()
         await vi.advanceTimersByTimeAsync(60000)
-        expect(location.reload).toHaveBeenCalledTimes(2)
+        expect(location.reload).toHaveBeenCalledTimes(6)
         button.onclick()
-        expect(location.reload).toHaveBeenCalledTimes(3)
+        expect(location.reload).toHaveBeenCalledTimes(7)
     } finally { vi.useRealTimers() }
 })
 

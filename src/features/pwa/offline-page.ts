@@ -12,6 +12,9 @@ main{max-width:26rem}h1{font-size:1.5rem}p{color:#d4d4d8}button{font:inherit;fon
 <button type="button" id="retry">Tentar novamente</button></main><script>${script}</script></body></html>`
 }
 
+// Limite por entrada do histórico enquanto as sondagens permanecem disponíveis.
+export const MAX_AUTO_RELOADS = 5
+
 export async function offlinePage() {
     const mark = await readFile('public/pwa/icon-192.png', 'base64')
     return page('Você está sem conexão',
@@ -19,9 +22,9 @@ export async function offlinePage() {
         `document.getElementById('retry').onclick = () => location.reload();
          // O evento online pode chegar antes de a rede estar disponível no worker.
          let checking = false, timer;
-         const failures = history.state?.offlineRetry || 0;
-         let canReload = !failures;
-         let delay = Math.min(15000, 500 * 2 ** failures);
+         const failures = Number(history.state?.offlineRetry) || 0;
+         let canReload = failures < ${MAX_AUTO_RELOADS};
+         let delay = failures ? Math.min(15000, 3000 * 2 ** (failures - 1)) : 500;
          async function retry() {
              if (checking || !navigator.onLine) return;
              checking = true;
@@ -30,7 +33,7 @@ export async function offlinePage() {
                  if (response.status >= 500) {
                      canReload = true;
                  } else if (canReload) {
-                     history.replaceState({...history.state, offlineRetry:Math.min(5, failures + 1)}, '');
+                     history.replaceState({...history.state, offlineRetry:Math.min(${MAX_AUTO_RELOADS}, failures + 1)}, '');
                      location.reload();
                      return;
                  }

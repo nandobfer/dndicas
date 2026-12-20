@@ -21,7 +21,7 @@ Somente GET de documento principal elegível usa o fallback. A rede é consultad
 
 O aviso geral inicia sondagens HEAD na abertura com rede e no evento `online`, com espera crescente de até 15 s. Na mesa, o HEAD continua a cada 3 s. Após uma recarga frustrada, a mesa também confirma por GET. O intervalo entre GETs cresce com o número de recargas frustradas até 30 s e reinicia a cada confirmação, inclusive em 5xx ou erro de rede.
 
-Nos dois avisos, a primeira sondagem bem-sucedida permite uma recarga automática. Se a navegação voltar ao aviso, `history.state` identifica a tentativa nessa entrada. As sondagens continuam, mas outra recarga automática exige uma falha observada seguida de sucesso ou uma reconexão seguida de sucesso. Se apenas a navegação se recuperar e todas as sondagens sempre responderem 200, use **Tentar novamente**, disponível imediatamente.
+Nos dois avisos, `history.state` limita a cinco as recargas automáticas consecutivas da mesma entrada com sondagens sempre disponíveis. As esperas entre a abertura de cada aviso e a tentativa são de 3, 6, 12, 24 e 30 s na mesa e de 0,5, 3, 6, 12 e 15 s no aviso geral. Isso permite retomar quando só a navegação estava falhando. Esgotado o limite, as sondagens continuam e cada nova recarga automática exige uma falha observada seguida de sucesso ou uma reconexão seguida de sucesso. **Tentar novamente** continua imediato.
 
 ## Interface
 
