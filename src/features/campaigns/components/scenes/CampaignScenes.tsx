@@ -23,9 +23,8 @@ export function CampaignScenes({
     maps: () => void
     create?: boolean
 }) {
-    const { list, save, locked, busy } = useCampaignScenes(campaign, paused)
+    const { list, save, locked, busy, requiredRevision, requireRevision, isCurrent } = useCampaignScenes(campaign, paused)
     const [editor, edit] = useState<{ scene?: Scene } | undefined>(create ? {} : undefined)
-    const [requiredRevision, requireRevision] = useState<Record<string, number>>({})
     const [confirm, ask] = useState<{ cmd: Command; title: string; description: string; label: string }>(),
         [error, fail] = useState("")
     const active = list.data?.active
@@ -114,7 +113,9 @@ export function CampaignScenes({
                                     {changed && <p className="text-xs text-amber-400">Alterações não publicadas</p>}
                                     {writable && (
                                         <div className="flex flex-wrap gap-1">
-                                            <Button size="sm" variant="secondary" disabled={!!editor || locked || stale} onClick={() => edit({ scene })}>
+                                            <Button size="sm" variant="secondary" disabled={!!editor || locked || stale} onClick={() => {
+                                                if (isCurrent(scene)) edit({ scene })
+                                            }}>
                                                 Preparar
                                             </Button>
                                             {stale && !editor && (
@@ -157,10 +158,10 @@ export function CampaignScenes({
                     save={save}
                     locked={locked}
                     busy={busy}
-                    onDiscarded={(id, revision) => requireRevision((prev) => ({ ...prev, [id]: Math.max(prev[id] ?? 0, revision) }))}
+                    onDiscarded={requireRevision}
                     reload={async () => {
                         const r = await list.refetch()
-                        return !r.isError ? r.data?.items.find((i) => i.id === editor.scene?.id && i.revision >= (requiredRevision[i.id] ?? 0)) : undefined
+                        return !r.isError ? r.data?.items.find((i) => i.id === editor.scene?.id && isCurrent(i)) : undefined
                     }}
                 />
             )}

@@ -160,11 +160,17 @@ it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reaber
         return { data: { data: { sceneRevision: 3 } } }
     })
     vi.stubGlobal("confirm", () => true)
-    const view = render(<QueryClientProvider client={client}>
-        <CampaignScenes campaign={{ ...campaign, status: "active" }} paused={false} maps={vi.fn()} visible />
-    </QueryClientProvider>)
+    const windows = (main: boolean) => (
+        <QueryClientProvider client={client}>
+            {main && <CampaignScenes key="main" campaign={{ ...campaign, status: "active" }} paused={false} maps={vi.fn()} visible />}
+            {scenario === "timeout" && (
+                <CampaignScenes key="combat" campaign={{ ...campaign, status: "active" }} paused={false} maps={vi.fn()} visible />
+            )}
+        </QueryClientProvider>
+    )
+    const view = render(windows(true))
     try {
-        fireEvent.click(screen.getByText("Preparar"))
+        fireEvent.click(screen.getAllByText("Preparar")[0])
         if (scenario === "confirmação") fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
         fireEvent.click(await screen.findByLabelText("Paredes e portas"))
         fireEvent.click(screen.getByText("Descartar rascunho"))
@@ -182,15 +188,21 @@ it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reaber
             expect(screen.getByText("Recarregar sem perder rascunho")).toBeTruthy()
             fireEvent.click(screen.getByText("Cancelar"))
             expect(screen.queryByLabelText("Nome da cena")).toBeNull()
+            view.rerender(windows(false))
             expect(screen.getByText("Preparar")).toBeDisabled()
+            view.rerender(windows(true))
+            expect(screen.getAllByText("Preparar")).toHaveLength(2)
+            for (const button of screen.getAllByText("Preparar")) expect(button).toBeDisabled()
             reading.mockResolvedValueOnce({ items: [scene] })
-            fireEvent.click(screen.getByText("Atualizar cena"))
+            fireEvent.click(screen.getAllByText("Atualizar cena")[0])
             await waitFor(() => expect(client.isFetching({ queryKey: ["scenes"] })).toBe(0))
-            expect(screen.getByText("Preparar")).toBeDisabled()
-            fireEvent.click(screen.getByText("Atualizar cena"))
+            for (const button of screen.getAllByText("Preparar")) expect(button).toBeDisabled()
+            fireEvent.click(screen.getAllByText("Atualizar cena")[1])
             await act(async () => pending.resolve())
-            await waitFor(() => expect(screen.getByText("Preparar")).toBeEnabled())
-            fireEvent.click(screen.getByText("Preparar"))
+            await waitFor(() => {
+                for (const button of screen.getAllByText("Preparar")) expect(button).toBeEnabled()
+            })
+            fireEvent.click(screen.getAllByText("Preparar")[0])
             expect(screen.getByLabelText("/original")).toHaveAttribute("data-cell", "90")
             return
         }
