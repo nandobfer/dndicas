@@ -10,10 +10,12 @@ import { requireActiveCampaign, requireCampaignMember } from "../access"
 import type { CampaignCallAccess } from "@/features/livekit/types"
 
 const attempts = new Map<string, number[]>()
+export const admissionKey = (room: string, prefix: string, canonical: string, memberId: string) =>
+    opaque(room, opaque(prefix, canonical, memberId))
 async function participantMap(prefix: string, canonical: string, version: number) {
     const ids = await MemberModel.distinct("_id", { campaignId: canonical, status: "joined" })
     const room = campaignRoom(prefix, canonical, version)
-    const members = new Map(ids.map((mid) => [opaque(room, opaque(prefix, canonical, String(mid))), String(mid)]))
+    const members = new Map(ids.map((mid) => [admissionKey(room, prefix, canonical, String(mid)), String(mid)]))
     const rows = await admissions()
         .find({ _id: { $in: [...members.keys()] }, closing: false }, { projection: { identity: 1 } })
         .toArray()

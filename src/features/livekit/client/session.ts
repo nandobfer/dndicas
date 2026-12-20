@@ -1,10 +1,12 @@
 import type { Room, Track } from "livekit-client"
 import type { CampaignCallAccess } from "../types"
+import { capture } from "./capture"
 
 export interface Peer {
     identity: string
     local: boolean
     mic: boolean
+    speaking?: boolean
     video?: Track
     audio?: Track
 }
@@ -23,10 +25,18 @@ export function mediaError(e: unknown, device: string) {
 }
 export function session(signal: AbortSignal, update: (s: Snapshot) => void, ended: (reason: "duplicate" | "removed" | "lost") => void) {
     let room: Room | undefined
+    let mic: ReturnType<typeof capture> | undefined, camera: ReturnType<typeof capture> | undefined
+    let only = false
+    let refresh = () => {}
+    let lost: (kind: MediaDeviceKind) => void = () => {}
     function close() {
         const r = room
         if (!r) return
         room = undefined
+        mic?.stop()
+        camera?.stop()
+        mic = camera = undefined
+        refresh = () => {}
         r.removeAllListeners()
         for (const pub of r.localParticipant.getTrackPublications()) pub.track?.stop()
         void r.disconnect().catch(() => {})
@@ -37,14 +47,26 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
             const { Room, RoomEvent: E, Track, DisconnectReason, ConnectionState } = await import("livekit-client")
             signal.throwIfAborted()
             const r = (room = new Room({ adaptiveStream: true, dynacast: true }))
+            mic = capture(r, Track.Source.Microphone, "audioinput", () => lost("audioinput"))
+            camera = capture(r, Track.Source.Camera, "videoinput", () => lost("videoinput"))
+            const subscribe = () => {
+                for (const p of r.remoteParticipants.values()) {
+                    const pub = p.getTrackPublication(Track.Source.Camera)
+                    if (pub && pub.isDesired === only) pub.setSubscribed(!only)
+                }
+            }
+            r.on(E.TrackMuted, (pub, p) => {
+                if (p === r.localParticipant && pub.source === Track.Source.Microphone) mic?.muted()
+            })
             let connected = false
             const sync = () => {
                 if (signal.aborted || room !== r || !connected) return
                 const peers = [r.localParticipant, ...r.remoteParticipants.values()].map((p) => ({
                     identity: p.identity,
                     local: p === r.localParticipant,
+                    speaking: p.isSpeaking,
                     mic: p.isMicrophoneEnabled,
-                    video: p.isCameraEnabled ? p.getTrackPublication(Track.Source.Camera)?.track : undefined,
+                    video: !only && p.isCameraEnabled ? p.getTrackPublication(Track.Source.Camera)?.track : undefined,
                     audio: p !== r.localParticipant ? p.getTrackPublication(Track.Source.Microphone)?.track : undefined,
                 }))
                 update({
@@ -53,7 +75,16 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
                     reconnecting: r.state === ConnectionState.Reconnecting || r.state === ConnectionState.SignalReconnecting,
                 })
             }
+            refresh = () => {
+                subscribe()
+                sync()
+            }
+            for (const event of [E.TrackPublished, E.TrackUnpublished, E.TrackSubscribed, E.ParticipantConnected, E.Reconnected])
+                r.on(event, subscribe)
             for (const event of [
+                E.ActiveSpeakersChanged,
+                E.TrackPublished,
+                E.TrackUnpublished,
                 E.ParticipantConnected,
                 E.ParticipantDisconnected,
                 E.TrackSubscribed,
@@ -91,15 +122,31 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
                 await r.disconnect()
                 return
             }
-            sync()
+            refresh()
+        },
+        microphone: (value: boolean) => mic?.set(value),
+        async audioOnly(value: boolean) {
+            if (value) await camera?.set(false)
+            only = value
+            refresh()
+        },
+        device(kind: MediaDeviceKind) {
+            return kind === "audioinput" ? mic?.device() : kind === "videoinput" ? camera?.device() : room?.getActiveDevice(kind)
+        },
+        onLost(callback: typeof lost) {
+            lost = callback
+        },
+        disconnectInput: (kind: MediaDeviceKind) => (kind === "audioinput" ? mic : camera)?.set(false, ""),
+        async select(kind: MediaDeviceKind, id: string) {
+            if (kind === "audiooutput") {
+                if (!(await room?.switchActiveDevice(kind, id))) throw Error()
+            } else await (kind === "audioinput" ? mic : camera)?.select(id)
         },
         async toggle(device: "microfone" | "câmera") {
             const p = room?.localParticipant
             if (!p) return
-            const pub = await (device === "microfone"
-                ? p.setMicrophoneEnabled(!p.isMicrophoneEnabled)
-                : p.setCameraEnabled(!p.isCameraEnabled))
-            if (signal.aborted) pub?.track?.stop()
+            if (device === "microfone") await mic?.set(!p.isMicrophoneEnabled)
+            else if (!only) await camera?.set(!p.isCameraEnabled)
         },
         async listen() {
             await room?.startAudio()

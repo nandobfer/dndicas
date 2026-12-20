@@ -1,4 +1,4 @@
-# LiveKit — DND-93
+# LiveKit — DND-93 e DND-94
 
 `LIVEKIT_SIGNAL_LOGS_SAFE=1` é a confirmação do operador de que o proxy e os coletores foram protegidos. Sem ela `issue` recusa ingressos, inclusive no diagnóstico. Ver procedimento em [operação](../../docs/campaigns/livekit.md).
 
@@ -6,9 +6,11 @@ O documento em `livekit_rotation` coordena processos por implantação. Ingresso
 
 Se duas abas disputam a primeira admissão, a que recebe `E11000` relê a geração aberta e assina o JWT para a identidade vencedora. A segunda gravação exige essa identidade e `closing` inativo, sem `upsert`, para impedir que uma revogação concorrente seja desfeita.
 
-No lobby, participantes remotos sem associação disparam nova leitura do mapa com atraso de 1 a 15 s. A tentativa é cancelada ao resolver a identidade, sair ou desmontar o card.
+Participantes remotos sem associação disparam nova leitura do mapa com atraso de 1 a 15 s. A tentativa é cancelada ao resolver a identidade, sair ou desmontar a sessão da campanha.
 
-`src/features/livekit` concentra SDKs, diagnóstico e recuperação. O cliente carrega `livekit-client` após o gesto. `session` controla sala, eventos, faixas e encerramento; `CampaignCall` anexa cada faixa ao seu elemento e exclui retorno local de áudio. Pusher atualiza dados do lobby, LiveKit determina quem está conectado. O card da campanha não tem operação de gravação.
+`src/features/livekit` concentra SDKs, diagnóstico e recuperação. O cliente carrega `livekit-client` após o gesto. `session` controla sala, eventos, faixas e encerramento; `capture` publica faixas fornecidas pela aplicação para impedir troca automática de entrada pelo SDK. Os pedidos são serializados por entrada e uma nova intenção invalida a anterior. `usePushToTalk` interrompe a transmissão ao soltar M, perder foco ou sair. `CallAudio` fica no provider com um elemento por microfone remoto autorizado. Os cartões só anexam vídeo silenciado. Somente áudio desliga a câmera e desassina câmeras atuais e futuras. Recolher é visual. Disposição e volume ficam no navegador por campanha, usuário e vínculo. Pusher atualiza dados do lobby, LiveKit determina quem está conectado. Não há operação de gravação.
+
+`POST /api/campaigns/[id]/call/mute` aceita apenas `{memberId, accessVersion}`. `authorizeCall` compartilha a verificação do ingresso. O proprietário e a admissão aberta do jogador são verificados novamente sob o lease de leitura antes de silenciar o SID de microfone observado. O servidor usa apenas `muted: true`, registra `silenciar_microfone` e não invalida a mesa. [Ensaio e pendências](../../docs/campaigns/validacao-dnd-94.md).
 
 `POST /api/campaigns/[id]/call/access` recebe somente `{accessVersion}`. Auth.js fornece identidade e validade, Perfix exige `campaigns.play` e o domínio exige `joined` e `active`. A API compara origem, identidade e versão, emite JWT de até 60 s e revalida a campanha. Resposta `private, no-store`; não usar cache de queries, URL, eventos ou logs para transportar o token. GET e POST associam em lote os vínculos ativos às admissões abertas na versão vigente da sala. A chave do documento é estável por sala e vínculo. A identidade enviada ao SFU é estável entre abas da mesma admissão e muda após a revogação, para que uma expulsão atrasada alcance somente a geração anterior. A segunda aba substitui a primeira.
 
