@@ -117,7 +117,10 @@ it("mantém somente áudio para novos participantes, reconcilia ao reconectar e 
 })
 it("usa Web Audio e recusa saída que o SDK não consegue rotear", async ({ onTestFinished }) => {
     const close = vi.fn(async () => {})
-    class TestAudioContext {
+    class TestAudioContext extends EventTarget {
+        onstatechange: (() => void) | null = null
+        state = "suspended"
+        resume = vi.fn(async () => {})
         close = close
     }
     vi.stubGlobal("AudioContext", TestAudioContext)
@@ -133,11 +136,30 @@ it("usa Web Audio e recusa saída que o SDK não consegue rotear", async ({ onTe
     const context = mock.room.mock.lastCall![1].webAudioMix.audioContext
     expect(context).toBeInstanceOf(AudioContext)
     expect(update.mock.lastCall![0].peers[1].audioContext).toBe(context)
+    const room = mock.room.mock.lastCall![0]
+    room.canPlaybackAudio = true
+    room.emit("AudioPlaybackStatusChanged")
+    expect(update.mock.lastCall![0].blocked).toBe(true)
+    room.startAudio = vi.fn(async () => {})
+    const pending = s.listen()
+    expect(context.resume).toHaveBeenCalledOnce()
+    expect(room.startAudio).toHaveBeenCalledOnce()
+    await pending
+    expect(update.mock.lastCall![0].blocked).toBe(true)
+    for (const state of ["running", "interrupted", "suspended", "running"]) {
+        context.state = state
+        context.onstatechange?.()
+        expect(update.mock.lastCall![0].blocked).toBe(state !== "running")
+    }
+    room.canPlaybackAudio = false
+    room.emit("AudioPlaybackStatusChanged")
+    expect(update.mock.lastCall![0].blocked).toBe(true)
     expect(s.outputSelection).toBe(false)
     await expect(s.select("audiooutput", "headphones")).rejects.toThrow()
     expect(mock.switchActiveDevice).not.toHaveBeenCalled()
     ac.abort()
     expect(close).toHaveBeenCalledOnce()
+    expect(context.onstatechange).toBeNull()
 })
 it.each([
     ["NotAllowedError", "negada"],

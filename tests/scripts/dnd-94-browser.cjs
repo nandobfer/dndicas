@@ -37,15 +37,26 @@ const mocks = {
             {location.hash==='#draw'?<DrawingOptions mode="draw" style={{color:'#ffffff',width:1}} onKind={()=>window.clicked='draw'}/>:
             <MeasurementOptions options={{mode:'path'}} grid={{unit:'m'}} onChange={()=>window.clicked='measure'}/>}
         </div>}`,
-    "@/features/livekit/client/session": `
-        import {RemoteAudioTrack, Room} from 'livekit-client'
-        export const mediaError=()=>''
-        export function session(signal,update){
-            const ctx=new AudioContext(),source=ctx.createMediaStreamDestination()
+    "livekit-client": `
+        import {RemoteAudioTrack, Room as SDKRoom, RoomEvent, Track} from ${JSON.stringify(require.resolve("livekit-client"))}
+        export * from ${JSON.stringify(require.resolve("livekit-client"))}
+        export const supportsAudioOutputSelection=()=>false
+        export class Room extends SDKRoom {
+          connect=async()=>{
+            const room=this,ctx=room.options.webAudioMix.audioContext,source=ctx.createMediaStreamDestination()
+            await ctx.suspend()
+            const resume=ctx.resume.bind(ctx)
+            ctx.resume=()=>{
+                if(window.event?.target?.closest?.('button')?.textContent.trim()!=='Ouvir chamada')
+                    return new Promise(resolve=>ctx.addEventListener('statechange',resolve,{once:true}))
+                ctx.resume=resume
+                return resume()
+            }
+            window.playback=()=>[room.canPlaybackAudio,ctx.state]
+            window.suspend=()=>ctx.suspend()
             let audio=new RemoteAudioTrack(source.stream.getAudioTracks()[0],'test',null,ctx)
-            const room=new Room({webAudioMix:{audioContext:ctx}})
-            room.remoteParticipants.set('b',{audioTrackPublications:new Map([['test',{track:audio}]]),setAudioContext(){}})
-            const sync=(blocked,reconnecting)=>update({blocked,reconnecting,peers:[{local:true,identity:'a'},{identity:'b',audio,audioContext:ctx}]})
+            room.remoteParticipants.set('b',{identity:'b',getTrackPublication:source=>source===Track.Source.Microphone?{track:audio}:undefined,
+                audioTrackPublications:new Map([['test',{track:audio}]]),setAudioContext(){}})
             window.gain=()=>audio.gainNode.gain.value*(audio.webAudioPluginNodes[0]?.gain.value??1)
             window.replaceMuted=async()=>{
                 // O medidor fica entre a saída do SDK e o destino físico, antes da troca.
@@ -71,10 +82,10 @@ const mocks = {
                 tone.start()
                 audio=new RemoteAudioTrack(next.stream.getAudioTracks()[0],'replacement',null,ctx)
                 room.remoteParticipants.get('b').audioTrackPublications.set('test',{track:audio})
-                sync(false,false)
+                room.emit(RoomEvent.TrackSubscribed,audio,{track:audio},room.remoteParticipants.get('b'))
             }
-            window.resume=async()=>{sync(false,true);await ctx.suspend();await room.startAudio();sync(false,false)}
-            return {connect:()=>sync(true,false),listen:window.resume,onLost(){},device(){},outputSelection:false}
+            window.resume=async()=>{await ctx.suspend();await room.startAudio()}
+          }
         }`,
 }
 
@@ -124,9 +135,16 @@ async function run() {
             })
             await page.mouse.click(x, y)
             assert.equal(await page.evaluate(() => window.clicked), mode)
-            await page.getByText("Ouvir chamada").click()
-            await page.getByText("Ouvir chamada").waitFor({ state: "hidden" })
-            await page.evaluate(() => window.resume())
+            await page.locator("audio").evaluate((el) => el.play())
+            assert.equal(await page.locator("audio").evaluate((el) => el.muted && !el.paused), true)
+            assert.deepEqual(await page.evaluate(() => window.playback()), [true, "suspended"])
+            const listen = page.getByText("Ouvir chamada")
+            await listen.click()
+            await listen.waitFor({ state: "hidden" })
+            assert.deepEqual(await page.evaluate(() => window.playback()), [true, "running"])
+            await page.evaluate(() => window.suspend())
+            await listen.click()
+            await listen.waitFor({ state: "hidden" })
             await page.waitForFunction(() => Math.abs(window.gain() - 0.25) < 0.001)
             assert.equal(await page.locator("audio").evaluate((el) => el.muted), true)
             await page.getByLabel("Configurar chamada").click()

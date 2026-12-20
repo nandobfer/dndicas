@@ -12,6 +12,8 @@ Participantes remotos sem associação disparam nova leitura do mapa com atraso 
 
 Se `supportsAudioOutputSelection()` for falso (incluindo WebKit), a sessão cria e fecha o `AudioContext` usado em `webAudioMix`. Antes de cada anexo, `CallAudio` insere via `setWebAudioPlugins` um `GainNode` por participante já ajustado ao volume escolhido. O ganho interno do SDK fica em 1 e os elementos permanecem silenciados pelo SDK para evitar reprodução dupla. Nos demais navegadores `RemoteAudioTrack.setVolume` e a seleção de saída atuam pelos elementos.
 
+`Ouvir chamada` continua disponível se o SDK bloquear reprodução ou se o contexto da sessão estiver fora de `running`. O elemento silenciado pode tocar enquanto o contexto está suspenso. `statechange` atualiza a interface; o clique solicita `resume()` e `startAudio()` no mesmo gesto.
+
 Com volume local zero, `CallAudio` mantém o elemento sem faixa anexada. Isso impede que o ganho inicial de uma faixa substituta deixe passar som antes de atingir zero. Ao voltar a ouvir, só a faixa vigente é anexada.
 
 `POST /api/campaigns/[id]/call/mute` aceita apenas `{memberId, accessVersion}`. `authorizeCall` compartilha a verificação do ingresso. O proprietário e a admissão aberta do jogador são verificados novamente sob o lease de leitura antes de silenciar o SID de microfone observado. O servidor usa apenas `muted: true`, registra `silenciar_microfone` e não invalida a mesa. [Ensaio e pendências](../../docs/campaigns/validacao-dnd-94.md).

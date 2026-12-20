@@ -35,7 +35,10 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
     function close() {
         const context = mix
         mix = undefined
-        if (context) void context.close().catch(() => {})
+        if (context) {
+            context.onstatechange = null
+            void context.close().catch(() => {})
+        }
         const r = room
         if (!r) return
         room = undefined
@@ -92,10 +95,11 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
                 })
                 update({
                     peers,
-                    blocked: !r.canPlaybackAudio,
+                    blocked: !r.canPlaybackAudio || (!!mix && mix.state !== "running"),
                     reconnecting: r.state === ConnectionState.Reconnecting || r.state === ConnectionState.SignalReconnecting,
                 })
             }
+            if (mix) mix.onstatechange = sync
             refresh = () => {
                 subscribe()
                 sync()
@@ -173,7 +177,9 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
             else if (!only) await camera?.set(!p.isCameraEnabled)
         },
         async listen() {
-            await room?.startAudio()
+            // Solicite as duas liberações no próprio gesto, antes de qualquer await.
+            const resume = mix && mix.state !== "running" ? mix.resume() : undefined
+            await Promise.all([resume, room?.startAudio()])
         },
     }
 }

@@ -23,6 +23,10 @@ No Chromium, `dnd-94-browser.cjs` substituiu a faixa silenciada por outra com to
 
 No mesmo ensaio, a seta direita no controle deslizante elevou o volume de 0% a 1%. O `AudioWorklet` registrou o pico desde antes da alteração até pelo menos 100 blocos após detectar o tom. Antes da correção, o pico chegou a 0,873. Depois, ficou em 0,010 tanto na faixa substituta quanto ao repetir a transição na mesma faixa. O silêncio em zero e a retomada pelo botão também passaram. Ensaio em Chromium com Web Audio; falta validar em iPhone físico.
 
+### Revisão 4 — desbloqueio do Web Audio
+
+O ensaio Chromium usa `session.ts` da aplicação e simula o ingresso da sala e a restrição de gesto em `resume()`. Com o elemento silenciado reproduzindo e `canPlaybackAudio` verdadeiro, o contexto suspenso manteve **Ouvir chamada** visível. O clique retomou o contexto e o botão sumiu. Uma nova suspensão fez o botão voltar e permitiu outra retomada. A política nativa de autoplay do Safari ainda precisa de verificação em dispositivo físico.
+
 ## Matriz de aceite
 
 Parcial indica evidência de componente ou teste isolado. Bloqueado indica que a verificação exige o ambiente externo. Para concluir, usar uma campanha ativa com cena e tokens, mestre e dois jogadores em sessões independentes, Pusher e Hocuspocus disponíveis e [sinalização segura](livekit.md) verificada. Conferir no servidor a desativação da reativação remota antes de V11.
