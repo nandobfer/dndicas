@@ -968,14 +968,18 @@ describe("DiceRollerPanel", () => {
 
         it("avisa quando o palco daquele resultado terminou de sair", async () => {
             const hidden = vi.fn()
-            const settled = vi.fn()
+            const settled = vi.fn(() => screen.queryByTestId("dice-visual-stage") !== null)
             render(<DiceRollerPanel {...inlineProps} stageHideDelayMs={20} rollRequest={async () => attack} onRollSettled={settled} onStageHidden={hidden} />)
             fireEvent.click(screen.getByRole("button", { name: "Rolar ataque" }))
-            await waitFor(() => expect(settled).toHaveBeenCalledWith(expect.objectContaining({ rollId: "attack-1" })))
-            expect(hidden).not.toHaveBeenCalled()
-            await waitFor(() => expect(hidden).toHaveBeenCalledWith(expect.objectContaining({ rollId: "attack-1" })))
+            // O fim da animação e a remoção do DOM podem ocorrer em renders diferentes.
+            await waitFor(() => {
+                expect(hidden).toHaveBeenCalledWith(expect.objectContaining({ rollId: "attack-1" }))
+                expect(screen.queryByTestId("dice-visual-stage")).not.toBeInTheDocument()
+            })
+            expect(settled).toHaveBeenCalledWith(expect.objectContaining({ rollId: "attack-1" }))
+            expect(settled).toHaveReturnedWith(true)
+            expect(settled).toHaveBeenCalledBefore(hidden)
             expect(hidden).toHaveBeenCalledTimes(1)
-            expect(screen.queryByTestId("dice-visual-stage")).not.toBeInTheDocument()
         })
 
         it("painel comum: numa nova jogada o '...' aparece na espera e some quando o dado rola", async () => {
