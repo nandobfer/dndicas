@@ -33,6 +33,9 @@ vi.mock("@/features/maddox/server/settings", () => ({
     maddoxAvailability: vi.fn(async () => ({ ...availability })),
 }))
 vi.mock("@/features/ai/server/settings", () => ({ availability: vi.fn(async () => ({ ...availability })) }))
+// A entrevista usa o roteiro local, sem provisionar canais nem consultar memórias no Engramind.
+vi.mock("@/features/engramind/server/campaign-channels", () => ({ provisionCampaignMemoryNetworkSafely: vi.fn(async () => true) }))
+vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "") }))
 vi.mock("@/lib/ai/stream", () => ({
     streamAi: vi.fn(async function* (request: AiStreamRequest) {
         streamCalls.push(request)
