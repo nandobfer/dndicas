@@ -11,8 +11,9 @@ import type { Entry } from "../../dice/schema"
 import { TableDiceBar } from "@/features/campaigns/components/dice/TableDiceBar"
 
 export function DiceProvider({ campaign, children }: { campaign: Campaign; children: React.ReactNode }) {
-    const dice = useCampaignDice(campaign, useRoom())
-    return <DiceContext.Provider value={dice.history.lost ? null : dice}>{children}</DiceContext.Provider>
+    const room = useRoom()
+    const dice = useCampaignDice(campaign, room)
+    return <DiceContext.Provider value={dice.history.lost || room?.observing ? null : dice}>{children}</DiceContext.Provider>
 }
 export function TableDiceOverlay() {
     const d = useContext(DiceContext)

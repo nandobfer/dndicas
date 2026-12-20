@@ -13,9 +13,6 @@ import { shapeWorldPoints, shapeBounds } from "../drawings/geometry"
 import type { Shape } from "../drawings/schema"
 import type { Visual } from "../tools/schema"
 import type { Point } from "../maps/geometry"
-import { spatialIndex } from "../barriers/collision"
-import { field } from "../vision/geometry"
-import { falloff } from "../vision/perception"
 export function visibleShape(view: Perspective, shape: Shape) {
     if (!view.path(shape.points) || !view.path(shapeWorldPoints(shape))) return false
     if (shape.kind === "circle" || shape.kind === "ellipse" || shape.kind === "measure" || shape.fill) {
@@ -38,42 +35,32 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
         const link = access(t)
         return { ...t, public: link.public, responsible: link.responsible, missing: link.missing }
     })
-    const geometryKey = JSON.stringify(segments)
-    const tree = spatialIndex(segments),
-        byId = new Map(sources.map((t) => [t.id, t])),
-        unit = grid.size / grid.distance
+    const byId = new Map(sources.map((t) => [t.id, t]))
     return (member: string, owner = false) => {
         const started = performance.now()
         const v = perception(sources, segments, grid, ambient, member, owner)
-        // Somente amostras da luz já perceptível. Um arraste cancelável não libera pixels nem novos ocupantes.
-        function glow(moves: { id: string; position: Point }[]) {
-            const images = []
-            for (const { id, position } of moves) {
-                const t = byId.get(id),
-                    light = t?.light
-                if (!t || !v.ids.has(id) || !light?.enabled || !light.intensity || !v.sees(position)) continue
-                const radius = (light.bright + light.dim) * unit,
-                    step = (2 * radius) / 40,
-                    beam = field(position, radius, t.rotation + light.direction, light.angle, tree)
-                const data = Buffer.alloc(40 * 40 * 4),
-                    rgb = parseInt(light.color.slice(1), 16)
-                for (let i = 0; i < 1600; i++) {
-                    const p = { x: position.x + ((i % 40) - 19.5) * step, y: position.y + (Math.floor(i / 40) - 19.5) * step }
-                    const r = beam.distance(p)
-                    if (!Number.isFinite(r) || !v.sees(p)) continue
-                    data.writeUInt32BE(
-                        ((rgb << 8) | Math.round(110 * light.intensity * falloff(r, light.bright * unit, radius))) >>> 0,
-                        i * 4,
-                    )
-                }
-                images.push({ x: position.x - radius, y: position.y - radius, size: radius * 2, data: data.toString("base64") })
-                if (images.length === 4) break
-            }
-            return images
+        const overlaps = (l: (typeof v.lights)[number]) =>
+            v.observers.some((o) => Math.hypot(o.origin.x - l.origin.x, o.origin.y - l.origin.y) <= o.radius + l.radius)
+        const lights = v.lights.filter(overlaps)
+        const geometryKey = JSON.stringify(
+            [...v.observers, ...lights].map((o) => o.blockers(o.origin.x - o.radius, o.origin.y - o.radius, 2 * o.radius)),
+        )
+        const scopeKey = JSON.stringify([v.base, v.tone, v.observers, lights, geometryKey])
+        const movingLight = ({ id, position }: { id: string; position: Point }) =>
+            byId.get(id)?.light?.enabled && v.ids.has(id) && v.sees(position)
+        function preview(moves: { id: string; position: Point }[]) {
+            const positions = new Map(moves.filter(movingLight).map((m) => [m.id, m.position]))
+            if (!positions.size) return
+            const next = sources.map((t) => (positions.has(t.id) ? { ...t, position: positions.get(t.id)! } : t))
+            // Só substitui as luzes. Observadores e ocupantes permanecem na posição confirmada.
+            return perception(next, segments, grid, ambient, member, owner).lights.filter(overlaps)
         }
         return {
             ...v,
-            glow,
+            lights,
+            preview,
+            movingLight,
+            scopeKey,
             grid,
             ambient,
             geometryKey,

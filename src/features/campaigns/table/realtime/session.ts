@@ -74,7 +74,16 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
 export class TableSession {
     private assembly = new Assembly()
     private tiles: Record<string, string> = {}
-    glows = new Map<string, { at: number; images: { x: number; y: number; size: number; canvas: HTMLCanvasElement }[] }>()
+    private visibleDrawings: Drawing[] = []
+    terrainPreview?: { at: number; parts: { x: number; y: number; img?: HTMLImageElement }[] }
+    private terrainEpoch = 0
+    private terrainData = ""
+    private clearTerrain() {
+        this.terrainEpoch++
+        this.terrainData = ""
+        this.terrainPreview = undefined
+        this.paint?.()
+    }
     private occupants = new Map<string, Board["items"][number]>()
     observing?: string
     switching = false
@@ -102,7 +111,7 @@ export class TableSession {
     moves = new Map<string, { frame: Preview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
-    bindCanvas(paint?: TableSession['paint'], movement?: TableSession['movement']) {
+    bindCanvas(paint?: TableSession["paint"], movement?: TableSession["movement"]) {
         this.paint = paint
         this.movement = movement
     }
@@ -192,11 +201,7 @@ export class TableSession {
                 this.cursors.delete(id)
                 this.paint?.()
             }
-        for (const [id, g] of this.glows)
-            if (now - g.at > 1500) {
-                this.glows.delete(id)
-                this.paint?.()
-            }
+        if (this.terrainPreview && now - this.terrainPreview.at > 1500) this.clearTerrain()
     }
     frames() {
         return Array.from(this.moves.values(), ({ frame }) => frame)
@@ -218,28 +223,32 @@ export class TableSession {
         this.receiveTable(m as Message)
     }
     private receiveTable(m: Message) {
-        if (m.type === "glow") {
-            const { images } = m as unknown as { images: { x: number; y: number; size: number; data: string }[] }
-            const last = this.glows.get(m.member)
-            if (!images.length) this.glows.delete(m.member)
-            else
-                this.glows.set(m.member, {
-                    at: Date.now(),
-                    images: images.map(({ x, y, size, data }, i) => {
-                        const canvas = last?.images[i]?.canvas ?? document.createElement("canvas")
-                        if (canvas.width !== 40) canvas.width = canvas.height = 40
-                        canvas.getContext("2d")!.putImageData(
-                            new ImageData(
-                                Uint8ClampedArray.from(atob(data), (c) => c.charCodeAt(0)),
-                                40,
-                            ),
-                            0,
-                            0,
-                        )
-                        return { x, y, size, canvas }
-                    }),
+        if (m.type === "terrain-preview") {
+            const { first, last } = m as Message & { first: boolean; last: boolean }
+            this.terrainData = (first ? "" : this.terrainData) + m.chunk
+            if (!last) return
+            const tiles = Object.entries(JSON.parse(this.terrainData) as Record<string, string>)
+            this.terrainData = ""
+            if (!tiles.length) return this.clearTerrain()
+            const epoch = ++this.terrainEpoch
+            void Promise.all(
+                tiles.map(async ([key, data]) => {
+                    const [x, y] = key.split(":").map(Number)
+                    if (!data) return { x, y }
+                    const img = new Image()
+                    img.src = "data:image/webp;base64," + data
+                    await img.decode()
+                    return { x, y, img }
+                }),
+            )
+                .then((parts) => {
+                    if (epoch !== this.terrainEpoch) return
+                    this.terrainPreview = { parts, at: Date.now() }
+                    this.paint?.()
                 })
-            this.paint?.()
+                .catch(() => {
+                    if (epoch === this.terrainEpoch) this.clearTerrain()
+                })
             return
         }
         if (m.type === "cursor") {
@@ -275,28 +284,31 @@ export class TableSession {
             if (batch.order) board.items = batch.order.flatMap((id) => this.occupants.get(id) ?? [])
             if (board.vision?.as !== this.observing) return
             if (board.vision) board.vision.tiles = tiles
-            const doc = new Doc()
-            try {
-                applyUpdate(
-                    doc,
-                    Uint8Array.from(atob(document), (c) => c.charCodeAt(0)),
-                )
-                const items = [...doc.getMap<Drawing>("drawings").values()]
-                this.moves.clear()
-                this.cursors.clear()
-                this.glows.clear()
-                this.visual?.()
-                this.drawingOperation = operation
-                if (operation) this.confirmDrawing(operation, revision)
-                for (const queryKey of [this.key, this.drawingKey]) void this.client.cancelQueries({ queryKey }, { revert: false })
-                this.client.setQueryData(this.drawingKey, { items, revision, sequence: board.sequence, version: this.version })
-                this.client.setQueryData(this.key, board)
-                this.switching = false
-                this.changed()
-                this.paint?.()
-            } finally {
-                doc.destroy()
+            if (document !== undefined) {
+                const doc = new Doc()
+                try {
+                    applyUpdate(
+                        doc,
+                        Uint8Array.from(atob(document), (c) => c.charCodeAt(0)),
+                    )
+                    this.visibleDrawings = [...doc.getMap<Drawing>("drawings").values()]
+                } finally {
+                    doc.destroy()
+                }
             }
+            const items = this.visibleDrawings
+            this.moves.clear()
+            this.cursors.clear()
+            this.clearTerrain()
+            this.visual?.()
+            this.drawingOperation = operation
+            if (operation) this.confirmDrawing(operation, revision)
+            for (const queryKey of [this.key, this.drawingKey]) void this.client.cancelQueries({ queryKey }, { revert: false })
+            this.client.setQueryData(this.drawingKey, { items, revision, sequence: board.sequence, version: this.version })
+            this.client.setQueryData(this.key, board)
+            this.switching = false
+            this.changed()
+            this.paint?.()
             return
         }
         if (m.type === "finishing") {
@@ -470,10 +482,11 @@ export class TableSession {
         if (g.session) return { session: g.session, sequence: ++g.seq }
     }
     disconnect() {
-        this.glows.clear()
+        this.clearTerrain()
         this.occupants.clear()
         this.assembly = new Assembly()
         this.tiles = {}
+        this.visibleDrawings = []
         this.observing = undefined
         this.switching = false
         this.indicators.clear()

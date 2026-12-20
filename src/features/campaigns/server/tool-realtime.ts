@@ -3,7 +3,6 @@ import { publishToChannels } from "@/lib/pusher/channels"
 import { logger } from "@/lib/logger"
 import { CAMPAIGN_EVENTS } from "../constants"
 import { gestureScope, GESTURE_TTL } from "../table/gestures"
-import { CampaignModel } from "../models"
 import type { Point } from "../maps/geometry"
 import type { GestureVisual, Signal, Visual } from "../tools/schema"
 import { authorizedUsers } from "./table-realtime"
@@ -55,23 +54,11 @@ const MAX_SESSIONS = 4096
 let sequence = 0
 
 export async function notify(campaignId: string, signal?: Signal) {
+    // Gestos (inclusive foco e cancelamento) são dirigidos por conexão na sala.
+    if (signal) return true
     try {
         const users = await authorizedUsers(campaignId)
-        if (
-            signal &&
-            !(await CampaignModel.exists({
-                _id: campaignId,
-                status: "active",
-                accessVersion: signal.accessVersion,
-                "table.version": signal.version,
-            }))
-        )
-            return false
-        await publishToChannels(
-            users.map(campaignsUserChannel),
-            signal ? CAMPAIGN_EVENTS.tools : CAMPAIGN_EVENTS.drawings,
-            signal ?? { campaignId },
-        )
+        await publishToChannels(users.map(campaignsUserChannel), CAMPAIGN_EVENTS.drawings, { campaignId })
         return true
     } catch {
         logger.warn({ campaignId }, "Falha ao sincronizar ferramentas da mesa")

@@ -48,14 +48,6 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             }),
         )
         layers.push(
-            control.register("vision", (ctx) => {
-                if (!room?.glows?.size) return
-                ctx.globalCompositeOperation = "screen"
-                for (const glow of room.glows.values())
-                    for (const image of glow.images) ctx.drawImage(image.canvas, image.x, image.y, image.size, image.size)
-            }),
-        )
-        layers.push(
             control.register("self", (ctx, f) => {
                 for (const t of items()) if (t.self && inView(t, f)) drawToken(ctx, t, f, pool, room?.indicators?.get(t.id))
             }),

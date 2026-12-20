@@ -250,6 +250,7 @@ it("copia e remove na transação da cena e reverte em falha", async () => {
 it("só o mestre centraliza e a revogação bloqueia a entrega", async () => {
     expect((await call({ at }, ["focus"])).status).toBe(403)
     m.user = "gm"
+    m.publish.mockClear()
     const { commandId } = (await (await call({ at }, ["focus"])).json()).data
     m.user = "p"
     expect((await (await call(undefined, ["focus", commandId])).json()).data.point).toEqual(at)
@@ -267,7 +268,7 @@ it("só o mestre centraliza e a revogação bloqueia a entrega", async () => {
         ).status,
     ).toBe(400)
     await call({ session, sequence: 1, visual: { kind: "pointer", at } }, ["gestures"])
-    expect(JSON.stringify(m.publish.mock.calls)).not.toContain('"x"')
+    expect(m.publish).not.toHaveBeenCalled()
     m.user = "q"
     expect((await (await call(undefined, ["gestures", player])).json()).data.visual.at).toEqual(at)
     await MemberModel.updateOne({ campaignId: id, userId: "q" }, { status: "removed" })

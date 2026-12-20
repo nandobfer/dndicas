@@ -52,7 +52,7 @@ exports.access = async (req, res, app, id, user) => {
     const { sceneId, version, accessVersion, clientId, cursor } = JSON.parse(data)
     const grant = await app.admit(
         { id, sceneId, version, accessVersion },
-        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + 60000 },
+        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + (process.argv.includes("--vision") ? 300000 : 60000) },
         clientId,
         cursor,
     )

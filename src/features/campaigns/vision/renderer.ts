@@ -6,6 +6,7 @@ import { spatialIndex } from "../barriers/collision"
 import { field } from "./geometry"
 import type { Grid } from "../maps/schema"
 import { daylight } from "./schema"
+import type { TableSession } from "../table/realtime/session"
 
 export const blankMap = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
 export function mountVision(
@@ -16,6 +17,7 @@ export function mountVision(
     width: number,
     height: number,
     items: () => View[],
+    preview?: () => TableSession["terrainPreview"],
 ) {
     if (graph) {
         const ambient = graph.ambient ?? daylight
@@ -89,8 +91,17 @@ export function mountVision(
             control.invalidate()
         })
         .catch(() => control.invalidate())
-    const off = control.register("terrain", (ctx) => ctx.drawImage(map, 0, 0)),
-        end = control.register("mask", (ctx) => ctx.drawImage(mask, 0, 0))
+    const off = control.register("terrain", (ctx) => {
+        ctx.drawImage(map, 0, 0)
+        const frame = preview?.()
+        if (!frame) return
+        ctx.fillStyle = "#060811"
+        for (const { x, y, img } of frame.parts) {
+            ctx.fillRect(x, y, Math.min(256, width - x), Math.min(256, height - y))
+            if (img) ctx.drawImage(img, x, y)
+        }
+    })
+    const end = control.register("mask", (ctx) => ctx.drawImage(mask, 0, 0))
     return () => {
         disposed = true
         off()

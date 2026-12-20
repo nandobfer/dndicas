@@ -1,7 +1,7 @@
 import type { Board } from "../tokens/schema"
 export type Batch = {
     board: Board
-    document: string
+    document?: string
     removed: string[]
     order?: string[]
     revoked?: string[]

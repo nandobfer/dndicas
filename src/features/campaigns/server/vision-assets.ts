@@ -31,7 +31,15 @@ export async function protectedImage(image: Image, view: Perspective) {
         .png()
         .toBuffer()
 }
-export function crop(image: Image, view: Perspective, x = 0, y = 0, width = image.info.width, height = image.info.height) {
+export function crop(
+    image: Image,
+    view: Perspective,
+    x = 0,
+    y = 0,
+    width = image.info.width,
+    height = image.info.height,
+    allowed?: Buffer,
+) {
     const n = width * height,
         data = Buffer.alloc(n * 4),
         mask = new Uint8Array(n),
@@ -67,7 +75,7 @@ export function crop(image: Image, view: Perspective, x = 0, y = 0, width = imag
             const index = j * width + i,
                 m = mask[index],
                 offset = index * 5
-            if (!m) continue
+            if (!m || (allowed && !allowed[index * 4 + 3])) continue
             const weight = channels[offset + 3] + base
             if (!weight && m !== 2) continue
             any = true
@@ -84,7 +92,54 @@ export function crop(image: Image, view: Perspective, x = 0, y = 0, width = imag
             }
             data[end + 3] = 255
         }
-    return { any, image: sharp(data, { raw: { width, height, channels: 4 } }) }
+    return { any, data, image: sharp(data, { raw: { width, height, channels: 4 } }) }
+}
+export function tileKey(view: Perspective, x: number, y: number, size: number) {
+    const touches = (o: Perspective["observers"][number] | Perspective["lights"][number]) =>
+        o.origin.x + o.radius >= x && o.origin.x - o.radius < x + size && o.origin.y + o.radius >= y && o.origin.y - o.radius < y + size
+    const observers = view.observers.filter(touches)
+    if (!observers.length) return
+    const lights = view.lights.filter(touches)
+    if (!view.base && !lights.length && !observers.some((o) => o.dark)) return
+    const local = (o: (typeof observers)[number] | (typeof lights)[number]) => [o, o.blockers(x, y, size)]
+    return JSON.stringify([x, y, view.base, view.tone, observers.map(local), lights.map(local)])
+}
+export async function previewTiles(
+    image: Image,
+    view: Perspective,
+    lights: Perspective["lights"],
+    keys: string[],
+    masks = new Map<string, Buffer>(),
+) {
+    const next = { ...view, lights },
+        changes: Record<string, string> = {}
+    const pending: Promise<void>[] = []
+    for (const key of keys) {
+        const [x, y] = key.split(":").map(Number)
+        if (tileKey(view, x, y, 256) === tileKey(next, x, y, 256)) continue
+        const w = Math.min(256, image.info.width - x),
+            h = Math.min(256, image.info.height - y)
+        let confirmed = masks.get(key)
+        if (!confirmed) {
+            confirmed = crop(image, view, x, y, w, h).data
+            if (masks.size >= 32) masks.delete(masks.keys().next().value!)
+            masks.set(key, confirmed)
+        }
+        const part = crop(image, next, x, y, w, h, confirmed)
+        if (!part.any) changes[key] = ""
+        else
+            pending.push(
+                part.image
+                    .webp({ quality: 72, effort: 0 })
+                    .toBuffer()
+                    .then((b) => {
+                        changes[key] = b.toString("base64")
+                    }),
+            )
+        if (pending.length === 8) await Promise.all(pending.splice(0))
+    }
+    await Promise.all(pending)
+    return changes
 }
 export function tileCache(campaignId: string) {
     let source: Promise<Image> | undefined
@@ -98,16 +153,8 @@ export function tileCache(campaignId: string) {
             pending: Promise<void>[] = []
         for (let y = 0; y < height; y += size)
             for (let x = 0; x < width; x += size) {
-                const touches = (o: Perspective["observers"][number] | Perspective["lights"][number]) =>
-                    o.origin.x + o.radius >= x &&
-                    o.origin.x - o.radius < x + size &&
-                    o.origin.y + o.radius >= y &&
-                    o.origin.y - o.radius < y + size
-                const observers = view.observers.filter(touches)
-                if (!observers.length) continue
-                const lights = view.lights.filter(touches)
-                if (!view.base && !lights.length && !observers.some((o) => o.dark)) continue
-                const key = JSON.stringify([x, y, view.ambient, view.geometryKey, observers, lights])
+                const key = tileKey(view, x, y, size)
+                if (!key) continue
                 let encoded = parts.get(key)
                 if (!encoded) {
                     const part = crop(image, view, x, y, Math.min(size, width - x), Math.min(size, height - y))
@@ -130,9 +177,9 @@ export function tileCache(campaignId: string) {
         await Promise.all(pending)
         return tiles
     }
-    return async (view: Perspective, map: { mapId: string; mapVersionId: string }) => {
+    async function get(view: Perspective, map: { mapId: string; mapVersionId: string }) {
         if (view.empty) return {}
-        const key = JSON.stringify([view.ambient, view.observers, view.lights, view.geometryKey])
+        const key = view.scopeKey
         const prev = cache.get(key)
         if (prev) return prev
         const tiles = render(view, map)
@@ -140,4 +187,12 @@ export function tileCache(campaignId: string) {
         cache.set(key, tiles)
         return tiles
     }
+    const masks = new WeakMap<Perspective, Map<string, Buffer>>()
+    return Object.assign(get, {
+        async preview(view: Perspective, lights: Perspective["lights"], keys: string[]) {
+            let cache = masks.get(view)
+            if (!cache) masks.set(view, (cache = new Map()))
+            return source ? previewTiles(await source, view, lights, keys, cache) : {}
+        },
+    })
 }

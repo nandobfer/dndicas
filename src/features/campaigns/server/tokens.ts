@@ -159,12 +159,19 @@ export async function tokenService(
             const moved = changes.flatMap(({ after }) =>
                 after ? [{ id: after.id, revision: after.revision, position: after.position }] : [],
             )
+            const recipients = new Set<string>()
+            if (req.headers.get("X-Gesture") !== "reserve") {
+                for (const m of await MemberModel.find({ campaignId, status: "joined" }).session(session).lean()) {
+                    const recipient = project(String(m._id))
+                    if (moved.some((t) => recipient.ids.has(t.id) && recipient.sees(t.position))) recipients.add(m.userId)
+                }
+            }
             return {
                 type: "gesture" as const,
                 accessVersion: campaign.accessVersion,
                 revision,
                 owner: campaign.ownerId,
-                privateIds: new Set(moved.filter((t) => !access(items.get(t.id)!).public).map((t) => t.id)),
+                recipients,
                 data: { ...scope, version, memberId, sequence, kind: "move", at: Date.now(), items: cancel ? [] : moved },
             }
         }
@@ -331,14 +338,14 @@ export async function tokenService(
         if (drag === "start" && result.data.items.length) {
             const session = startDrag(result.data, req.headers.get("X-Reservation") ?? "")
             if (!session) return ok({ drag: null, accepted: false }, { headers: privateHeaders })
-            const first = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, session)
+            const first = preview(result.data, result.owner, result.recipients, result.revision, result.accessVersion, session)
             if (typeof first === "string") return ok({ drag: session, accepted: false }, { headers: privateHeaders })
             // O registro já é consultável. O aviso não pode bloquear a posse da sessão nem seu cancelamento.
             void first.delivery.catch(() => logger.warn({ campaignId }, "Falha ao avisar sobre a prévia inicial do arrasto"))
             return ok({ drag: session, accepted: true }, { headers: privateHeaders })
         }
         if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
-        const frame = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
+        const frame = preview(result.data, result.owner, result.recipients, result.revision, result.accessVersion, drag)
         if (typeof frame === "string") return ok({ synced: false, rejected: frame }, { headers: privateHeaders })
         await frame.delivery
     }

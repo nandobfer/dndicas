@@ -7,10 +7,18 @@ vi.mock("@/features/campaigns/server/barrier-scenes", async (importOriginal) => 
     return { ...original, readBarrierGeometry: vi.fn() }
 })
 let geometry: ReturnType<typeof corridor> | undefined
+let campaignRevision = 1
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
+import { projectScene } from "@/features/campaigns/server/vision-projection"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { emptyGraph } from "@/features/campaigns/barriers/schema"
+import { newToken } from "@/features/campaigns/tokens/schema"
+import type { tokenService } from "@/features/campaigns/server/tokens"
+const reading = vi.fn(async () => {})
+vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => async () => ({}) }))
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
@@ -27,15 +35,40 @@ vi.mock("@/features/campaigns/server/access", () => ({
         member: { _id: id, role: id === "gm" ? "owner" : "player" },
         campaign: {
             ownerId: "gm",
-            revision: 1,
+            revision: campaignRevision,
             accessVersion: 1,
             table: { version: 1, activeScene: { sceneId: "scene", grid: { size: 70 } } },
         },
     }),
 }))
 vi.mock("@/features/campaigns/server/tokens", () => ({
-    tokenService: async (_: boolean, _params: unknown, _req: unknown, actor: { id: string }) =>
-        Response.json({
+    tokenService: async (
+        _: boolean,
+        _params: unknown,
+        _req: unknown,
+        actor: { id: string },
+        _live: boolean,
+        observe: Parameters<typeof tokenService>[5],
+    ) => {
+        if (observe) {
+            await reading()
+            const t = newToken({ kind: "character", characterId: "a", name: "Lia" }, "a".repeat(24), 1, { x: 1, y: 2 }, 1)
+            const view = projectScene(
+                [t],
+                () => ({
+                    view: { ...t, color: "#ffffff", canMove: true, canFrame: true },
+                    key: undefined,
+                    asset: undefined,
+                    public: true,
+                    missing: false,
+                    responsible: "p",
+                }),
+                geometry ?? emptyGraph(),
+                initialGrid,
+            )("p")
+            observe.receive(view, { mapId: "m", mapVersionId: "v" })
+        }
+        return Response.json({
             data: {
                 vision: { empty: false, shared: false },
                 items: [
@@ -52,7 +85,8 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                 ],
                 barriers: geometry ? projectBarriers(geometry, "opaque", actor.id === "gm") : undefined,
             },
-        }),
+        })
+    },
 }))
 vi.mock("@/features/campaigns/server/drawings", () => ({
     drawingService: async () => Response.json({ data: { items: [], revision: 1 } }),
@@ -60,6 +94,7 @@ vi.mock("@/features/campaigns/server/drawings", () => ({
 vi.mock("@/features/campaigns/server/table-commands", () => ({
     commitTable: async (_: string, headers: Headers, actor: { id: string }, { cmd }: { cmd: { shape: unknown } }) => {
         const item = { id: "d", author: actor.id, shape: cmd.shape }
+        campaignRevision = 2
         return Response.json({
             data: {
                 revision: 2,
@@ -80,6 +115,7 @@ const send = vi.fn(),
     grant = vi.fn(async (clientId: number) => ({ id: String(clientId), token: "", until: Date.now() + 30000, url: "", name: "" }))
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 beforeEach(() => {
+    campaignRevision = 1
     geometry = undefined
     vi.clearAllMocks()
     doc = new Doc()
@@ -98,6 +134,35 @@ async function joined() {
     for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster", diceSince: 1 })))
 }
+it("não entrega o ping rápido enquanto a primeira perspectiva está suspensa", async () => {
+    await joined()
+    message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.at(-1)![1].session
+    await admit(scope, actor("novo"), 3, true)
+    const gate = Promise.withResolvers<void>()
+    reading.mockClear().mockReturnValueOnce(gate.promise)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce())
+    message("1", { type: "frame", session, sequence: 1, value: { kind: "ping", at: { x: 10, y: 12 } } })
+    gate.resolve()
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame" }))
+    expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
+})
+it("recusa operações de combate e dados na perspectiva observada", async () => {
+    await joined()
+    const operation = crypto.randomUUID()
+    message("1", { type: "observe", member: "a".repeat(24) })
+    message("1", { type: "combat", operation, revision: 1, cmd: { action: "start" } })
+    message("1", { type: "dice-roll", operation, mode: "normal", terms: [{ dice: "d20", quantity: 1 }], modifierParts: [] })
+    message("1", { type: "sheet-roll", operation, mode: "normal", roll: "initiative", revision: 1, key: `character:${"a".repeat(24)}` })
+    await vi.waitFor(() =>
+        expect(send.mock.calls.filter(([, m]) => m.type === "dice-refused" && m.operation === operation)).toHaveLength(2),
+    )
+    expect(send).toHaveBeenCalledWith("1", { type: "combat-refused", operation })
+    expect(commit).not.toHaveBeenCalled()
+})
 it("entrega cada lançamento aos dois, confirma repetição só ao autor e não escreve no Yjs", async () => {
     await joined()
     const before = encodeStateAsUpdate(doc)
@@ -244,6 +309,7 @@ it("associa a medição à operação e projeta os pontos e opções no document
     expect(send).toHaveBeenCalledWith("2", { type: "history", cursor: { sequence: 2, undo: operation } })
     expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "history" }))
     expect(observer.getMap("drawings").get("d")).toMatchObject({ shape, author: "p" })
+    expect(reading).toHaveBeenCalledTimes(2)
     observer.destroy()
 })
 it("entrega a geometria final enquanto um comando anterior ainda bloqueia a fila", async () => {

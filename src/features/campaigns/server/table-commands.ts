@@ -31,6 +31,7 @@ import { drawingChanges } from "./drawing-commands"
 import { tokenAccess } from "./token-access"
 import { invalidatePreviews, notifyTokens } from "./token-realtime"
 import { notify } from "./tool-realtime"
+import { roomScene, type RoomScene } from "./realtime/vision-scene"
 
 export const commands = withRoute<{ id: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor("campaigns.play")
@@ -45,6 +46,7 @@ export async function commitTable(
     { id: actor, realUserId }: { id: string; realUserId?: string },
     input: Edit,
     live = false,
+    capture?: (scene: RoomScene) => void,
 ) {
     const operation = z.uuid().safeParse(headers.get("X-Operation")).data
     if (!operation) throw invalid()
@@ -321,6 +323,10 @@ export async function commitTable(
                 const next = await tableStack(who, session)
                 return {
                     repeat: false as const,
+                    projection:
+                        capture && (tc.length || bc)
+                            ? await roomScene(scope, grid, version, sequence, scene.tokenRevision ?? 0, session)
+                            : undefined,
                     ownerId: campaign.ownerId,
                     barriers: !!bc,
                     tc,
@@ -345,6 +351,7 @@ export async function commitTable(
             { headers: privateHeaders },
         )
     const { tc, dc, cursor, sceneId, revision, created, tokenRevision, drawingRevision } = result
+    if (result.projection) capture?.(result.projection)
     if (!live) invalidateRooms(campaignId)
     if (tc.length || result.barriers) invalidatePreviews(campaignId, cursor.sequence)
     await recordAudit({

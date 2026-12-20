@@ -750,6 +750,15 @@ it("não aceita publicar uma posição conflitante e permite manter a versão da
     expect((await call({ action: "discard", targets: references(b.items) }, { version: b.version, draft: true })).status).toBe(200)
     expect((await read(true)).items[0].position.x).toBe(200)
 })
+it("omite o aviso de prévia no canal de quem não vê a posição de destino", async () => {
+    await call(add())
+    const targets = references((await read()).items)
+    m.publish.mockClear()
+    await begin({ action: "move", targets, position: { x: 50000, y: 50000 }, free: true })
+    const calls = m.publish.mock.calls.filter(([, event]) => event === "campaigns.tokens.preview")
+    expect(calls.map(([channels]) => channels)).toEqual([["private-campaigns-u-gm"]])
+    expect(calls[0][2]).not.toHaveProperty("items")
+})
 it.each(["remoção", "ocultação"])("revalida a entrega após %s durante a publicação", async (reason) => {
     await call(add())
     const targets = references((await read()).items)

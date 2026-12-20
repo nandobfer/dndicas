@@ -279,8 +279,17 @@ function Session({
         tiles = data?.vision?.tiles
     useLayoutEffect(() => {
         if (!hasVision || !control) return
-        return mountVision(control, graph, tiles, map.grid, map.width, map.height, () => positions?.current?.() ?? [])
-    }, [graph, tiles, control, map.grid, map.width, map.height, positions, hasVision])
+        return mountVision(
+            control,
+            graph,
+            tiles,
+            map.grid,
+            map.width,
+            map.height,
+            () => positions?.current?.() ?? [],
+            () => room?.terrainPreview,
+        )
+    }, [graph, tiles, control, map.grid, map.width, map.height, positions, hasVision, room])
     function world(e: MouseEvent) {
         if (!control) return
         return control.toWorldClient(e.clientX, e.clientY)

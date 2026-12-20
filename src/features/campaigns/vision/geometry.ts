@@ -125,5 +125,15 @@ export function field(origin: Point, radius: number, direction: number, angle: n
                 }
         }
     }
-    return { origin, radius, distance, polygon, raster, direction, angle }
+    // Só segmentos entre a origem e o retângulo podem afetar os raios deste recorte.
+    function blockers(left: number, top: number, size: number) {
+        return walls.filter(
+            ({ a, b }) =>
+                Math.max(a.x, b.x) >= Math.min(x, left) &&
+                Math.min(a.x, b.x) <= Math.max(x, left + size) &&
+                Math.max(a.y, b.y) >= Math.min(y, top) &&
+                Math.min(a.y, b.y) <= Math.max(y, top + size),
+        )
+    }
+    return { origin, radius, distance, polygon, raster, direction, angle, blockers }
 }

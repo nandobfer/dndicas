@@ -7,14 +7,30 @@ import { TableContext, TableSession } from "@/features/campaigns/table/realtime/
 import type { Campaign } from "@/features/campaigns/types"
 import { api } from "@/lib/api"
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
+it("suspende as ações e não inicia uma operação ao observar um jogador", async () => {
+    const room = new TableSession({ me: { userId: "a" }, id: "ca" } as Campaign, "s", 1, new QueryClient(), vi.fn())
+    room.ready = true
+    room.observing = "jogador"
+    room.send = vi.fn()
+    const { result, unmount } = renderHook(useCampaignCombat, {
+        wrapper: ({ children }) => <TableContext.Provider value={room}>{children}</TableContext.Provider>,
+    })
+    expect(result.current.suspended).toBe(true)
+    await result.current.send({ action: "next" }, 1)
+    expect(result.current.busy).toBe(false)
+    expect(room.send).toHaveBeenCalledExactlyOnceWith({ type: "combat-watch" })
+    unmount()
+})
 it("suspende indicadores e retira o pet revogado por HTTP sem nova admissão", async () => {
     const room = new TableSession({ me: { userId: "a" }, id: "ca" } as Campaign, "s", 1, new QueryClient(), vi.fn())
     room.ready = true
     room.send = vi.fn()
     const pet = { key: "npc:pet", name: "Lobo", tokens: ["t"], edit: true }
-    const response = (actors: typeof pet[]) => ({ data: { data: { sequence: 1, actors } } })
+    const response = (actors: (typeof pet)[]) => ({ data: { data: { sequence: 1, actors } } })
     const http = Promise.withResolvers<ReturnType<typeof response>>()
-    vi.mocked(api.get).mockResolvedValueOnce(response([pet])).mockReturnValueOnce(http.promise)
+    vi.mocked(api.get)
+        .mockResolvedValueOnce(response([pet]))
+        .mockReturnValueOnce(http.promise)
     const { result, rerender, unmount } = renderHook(useCampaignCombat, {
         wrapper: ({ children }) => <TableContext.Provider value={room}>{children}</TableContext.Provider>,
     })

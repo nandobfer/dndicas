@@ -10,6 +10,9 @@ exports.seed = async (app, campaignId) => {
 }
 exports.run = async ({ pages, route, base, out, command, scene }) => {
     const { default: assert } = await import("node:assert/strict")
+    const { Doc, applyUpdate } = (await import("node:module")).createRequire(__filename)("yjs")
+    const { default: sharp } = await import("sharp")
+    const audit = process.argv.includes("--audit")
     const fs = await import("node:fs"),
         os = await import("node:os"),
         { PerformanceObserver } = await import("node:perf_hooks")
@@ -21,6 +24,62 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     const [gm, p, q] = pages,
         dense = process.argv.includes("--dense"),
         uuid = () => crypto.randomUUID()
+    if (process.env.DND96_OUT) {
+        out = process.env.DND96_OUT
+        fs.mkdirSync(out, { recursive: true })
+    }
+    const wire = pages.map(() => ({
+        generation: 0,
+        parts: [],
+        tokens: new Map(),
+        tiles: {},
+        notes: [],
+        cursors: [],
+        previews: 0,
+        history: [],
+    }))
+    let failure
+    const deliveries = []
+    const sent = new Map()
+    function packet(payload) {
+        const text = payload.toString(),
+            i = text.indexOf('{"type":"')
+        if (i < 0) return
+        return JSON.parse(text.slice(i, text.lastIndexOf("}") + 1))
+    }
+    function consume(i, payload) {
+        const m = packet(payload),
+            w = wire[i]
+        if (m?.type === "cursor") w.cursors.push(m.point)
+        if (m?.type === "terrain-preview" && m.last && m.chunk !== "{}") w.previews++
+        if (m?.type === "ack" && sent.has(m.operation)) {
+            const { at, kind, player } = sent.get(m.operation)
+            assert.equal(player, i)
+            deliveries.push({ kind, player, ms: performance.now() - at })
+        }
+        if (m?.type !== "perspective") return
+        assert.equal(m.index, w.parts.length)
+        assert.equal(m.generation, w.generation + 1)
+        w.parts.push(m.chunk)
+        if (w.parts.length < m.total) return
+        const batch = JSON.parse(w.parts.join(""))
+        w.parts = []
+        w.generation = m.generation
+        for (const id of batch.revoked) w.tokens.delete(id)
+        for (const t of batch.board.items) w.tokens.set(t.id, t)
+        assert.deepEqual([...w.tokens.keys()].sort(), [...batch.order].sort())
+        for (const k of batch.removed) delete w.tiles[k]
+        Object.assign(w.tiles, batch.board.vision.tiles)
+        if (batch.document !== undefined) {
+            const doc = new Doc()
+            applyUpdate(doc, Buffer.from(batch.document, "base64"))
+            w.notes = [...doc.getMap("drawings").values()].map((d) => d.shape.text).sort()
+            doc.destroy()
+        }
+        w.sequence = batch.board.sequence
+        w.history.push({ names: [...w.tokens.values()].map((t) => t.name), notes: w.notes })
+        if (i) assert(!JSON.stringify(batch).includes("SEGREDO-LUZ"))
+    }
     const light = { enabled: true, bright: 6, dim: 6, intensity: 1, angle: 360, direction: 0, color: "#ffad63" }
     const vertices = [],
         walls = []
@@ -31,7 +90,13 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         walls.push({ a, b, id: uuid(), revision: 0 })
     }
     wall(800, 10, 980)
-    if (dense) for (let i = 0; i < 199; i++) wall(20 + Math.floor(i / 11) * 86, 20 + (i % 11) * 88, 32)
+    if (dense)
+        for (let i = 0; i < 199; i++) {
+            const x = 20 + Math.floor(i / 11) * 86,
+                y = 20 + (i % 11) * 88
+            // Preserve os 199 segmentos sem sobrepor os dois personagens no início do arraste.
+            wall(x, y === 460 && [364, 450, 1138, 1224].includes(x) ? 505 : y, 32)
+        }
     const doors = [{ id: uuid(), wall: walls[0].id, start: 0.44, end: 0.56, open: false, locked: false, secret: false, revision: 0 }]
     const graph = { enabled: true, walls, vertices, doors }
     const draft = await command(`/scenes/${scene}/barriers/commands`, { action: "replace", graph, stamp: "" }, 2)
@@ -58,8 +123,13 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
                 : i === 4
                   ? { kind: "pseudo", name: "SEGREDO-LUZ", layer: "master", hidden: true }
                   : { kind: "npc", npcId: String(npcs[i % 3]._id), name: `Sentinela ${i}` }
+        if (dense && i > 4 && position.y === 435 && [425, 1115].includes(position.x)) position.y = 390
         const source =
             i >= 4 && i < 23 ? { light: { ...light, bright: 2, dim: 3, color: "#78bdff", angle: i === 4 ? 70 : 360, direction: 100 } } : {}
+        if (audit && (i === 2 || i === 3)) {
+            Object.assign(position, { x: i === 2 ? 860 : 740, y: 500 })
+            source.light = { ...light, bright: 1, dim: 1 }
+        }
         entries.push({
             campaignId: row.campaignId,
             sceneId: scene,
@@ -70,6 +140,26 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     }
     await db.Tokens.insertMany(entries)
     await command(`/scenes/${scene}/activate`, {}, draft.sceneRevision, 1)
+    if (audit)
+        for (const x of [740, 860])
+            await command(
+                "/table/drawings/commands",
+                {
+                    action: "create",
+                    shape: {
+                        kind: "note",
+                        text: `nota-${x}`,
+                        points: [{ x, y: 500 }],
+                        stroke: 2,
+                        color: "#123456",
+                        opacity: 1,
+                        font: 14,
+                        rotation: 0,
+                        fill: false,
+                    },
+                },
+                2,
+            )
     const stats = pages.map(() => ({ received: 0, max: 0, frames: 0, http: 0, requests: [] }))
     let record = false
     await Promise.all(
@@ -81,14 +171,27 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
                     stats[i].requests.push(new URL(r.url()).pathname.split("/").at(-1))
                 }
             })
-            page.on("websocket", (ws) =>
+            page.on("websocket", (ws) => {
+                ws.on("framesent", ({ payload }) => {
+                    try {
+                        const m = packet(payload)
+                        if (m?.type === "command")
+                            sent.set(m.operation, { at: performance.now(), player: i, kind: m.kind + ":" + m.cmd.action })
+                    } catch (e) {
+                        failure = e
+                    }
+                })
                 ws.on("framereceived", ({ payload }) => {
                     stats[i].received += payload.length
                     stats[i].frames++
                     stats[i].max = Math.max(stats[i].max, payload.length)
-                    if (i) assert(!payload.toString().includes("SEGREDO-LUZ"))
-                }),
-            )
+                    try {
+                        consume(i, payload)
+                    } catch (e) {
+                        failure = e
+                    }
+                })
+            })
             await page.goto(route)
             await page.getByLabel("Selecionar", { exact: true }).waitFor()
             await page.getByText("Reconectando à mesa…", { exact: true }).waitFor({ state: "hidden" })
@@ -97,6 +200,41 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     const shot = async (name) => {
         await gm.waitForTimeout(650)
         await Promise.all(pages.map((page, i) => page.screenshot({ path: `${out}/${name}-${i}.jpg`, quality: 82 })))
+    }
+    const checks = []
+    async function checkWire(phase, union) {
+        const sequence = (await read(gm)).sequence
+        for (let n = 0; n < 80 && !failure && wire.some((w) => w.sequence !== sequence); n++) await gm.waitForTimeout(50)
+        if (failure) throw failure
+        for (const i of [1, 2]) {
+            const w = wire[i],
+                state = w.history.at(-1)
+            assert.equal(w.sequence, sequence, phase)
+            const expected = union ? [740, 860] : [i === 1 ? 740 : 860]
+            assert.deepEqual(
+                state.notes,
+                expected.map((x) => `nota-${x}`),
+                phase,
+            )
+            for (const x of [740, 860]) {
+                const allowed = expected.includes(x)
+                assert.equal(state.names.includes(`Sentinela ${x === 740 ? 3 : 2}`), allowed, phase)
+                const tile = w.tiles[`${x - (x % 256)}:256`]
+                const alpha = tile
+                    ? (await sharp(Buffer.from(tile, "base64")).ensureAlpha().raw().toBuffer())[(244 * 256 + (x % 256)) * 4 + 3]
+                    : 0
+                assert.equal(alpha, allowed ? 255 : 0, phase)
+            }
+            const sender = pages[3 - i],
+                box = await sender.locator('canvas[aria-label="Mapa"]').boundingBox()
+            const scale = 0.91 * Math.min(box.width / 1600, box.height / 1000)
+            w.cursors = []
+            await sender.mouse.move(box.x + box.width / 2 + (i === 1 ? 60 : -60) * scale, box.y + box.height / 2)
+            for (let n = 0; n < 30 && !w.cursors.length; n++) await sender.waitForTimeout(40)
+            assert(w.cursors.length, `cursor ${phase} ${i}`)
+            assert.equal(w.cursors.some(Boolean), union, phase)
+            checks.push({ phase, player: i, generation: w.generation, visible: expected, cursor: union })
+        }
     }
     const panel = async () => gm.getByLabel("Iluminação e visão", { exact: true }).first().click()
     const read = async (page) => (await (await page.request.get(`${base}/table/tokens`)).json()).data
@@ -112,6 +250,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await gm.getByText("Escuridão", { exact: true }).click()
     await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
     await verify((b) => b.vision.ambient.level === "dark")
+    if (audit) await checkWire("individual", false)
     assert(!(await read(p)).items.some((t) => t.name === "Ada"))
     assert(!(await read(q)).items.some((t) => t.name === "Lia"))
     await shot(dense ? "densa" : "individual")
@@ -137,17 +276,39 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await p.waitForTimeout(900)
     const idle = await sample()
     record = true
+    if (dense) await p.keyboard.down("Shift")
     await p.mouse.move(...at(385))
     await p.mouse.down()
     await p.mouse.move(...at(dense ? 405 : 620), { steps: 48 })
     await p.mouse.up()
+    if (dense) await p.keyboard.up("Shift")
     record = false
     const times = await sample()
-    await gm.waitForTimeout(550)
+    async function moves(count) {
+        for (let i = 0; i < 200 && deliveries.filter((d) => d.kind === "tokens:move").length < count; i++) await gm.waitForTimeout(100)
+        if (failure) throw failure
+        assert.equal(
+            deliveries.filter((d) => d.kind === "tokens:move").length,
+            count,
+            JSON.stringify({ deliveries, sent: [...sent.values()] }),
+        )
+    }
+    await moves(1)
+    if (audit) {
+        await gm.getByLabel("Paredes e portas", { exact: true }).click()
+        const box = await gm.locator('canvas[aria-label="Mapa"]').boundingBox()
+        for (const open of [true, false]) {
+            await gm.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+            await verify((b) => b.barriers.graph.doors[0].open === open)
+            await checkWire(open ? "aberta" : "fechada", open)
+        }
+        await gm.getByRole("button", { name: "Sair", exact: true }).click()
+    }
     await panel()
     await gm.getByText("Visão individual", { exact: true }).click()
     await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
     await verify((b) => b.vision.shared)
+    if (audit) await checkWire("grupo", true)
     assert((await read(q)).items.some((t) => t.name === "Lia"))
     await shot(dense ? "grupo-denso" : "grupo")
     await gm.getByLabel("Paredes e portas", { exact: true }).click()
@@ -167,24 +328,32 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         await page.mouse.move(x, y)
         await page.mouse.down()
         await page.mouse.move(x + dx * scale, y, { steps: 32 })
-        await page.mouse.up()
-        await page.keyboard.up("Shift")
     }
     await sample()
     await Promise.all([drag(p, "Lia", -20), drag(q, "Ada", 20)])
+    await Promise.all([p, q].map((page) => page.mouse.up()))
+    await Promise.all([p, q].map((page) => page.keyboard.up("Shift")))
     const simultaneous = await sample()
-    await gm.waitForTimeout(900)
+    await moves(3)
     await toggle(true)
     await shot(dense ? "aberta-densa" : "aberta")
     await toggle(false)
     await gm.getByRole("button", { name: "Sair", exact: true }).click()
     if (!dense) {
-        await q.getByLabel("Aproximar", { exact: true }).click()
+        if (!audit) await q.getByLabel("Aproximar", { exact: true }).click()
         await q.screenshot({ path: `${out}/zoom.jpg` })
         await panel()
         await gm.getByText("Visão compartilhada", { exact: true }).click()
         await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
         await verify((b) => !b.vision.shared)
+        if (audit) {
+            await checkWire("retorno", false)
+            await panel()
+            await gm.getByText("Penumbra", { exact: true }).click()
+            await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+            await verify((b) => b.vision.ambient.level === "dim")
+            await checkWire("atualização após revogação", false)
+        }
         assert(!(await read(q)).items.some((t) => t.name === "Lia"))
     }
     await sample()
@@ -194,6 +363,11 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     }
     const zoom = await sample()
     observer.disconnect()
+    if (failure) throw failure
+    assert(wire.every((w) => w.generation > 1 && !w.parts.length))
+    assert(deliveries.some((d) => d.kind.startsWith("barriers:")))
+    assert(deliveries.filter((d) => d.kind === "tokens:move").length >= 3, JSON.stringify(deliveries))
+    if (audit) assert(wire[1].previews > 0, "faltou a prévia de luz")
     function metric(key) {
         const values = server
             .map((s) => s[key])
@@ -203,6 +377,9 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     }
     const result = {
         stats,
+        checks,
+        deliveries,
+        previews: wire.map((w) => w.previews),
         fps: fps(times),
         phases: { idle: fps(idle), simultaneous: fps(simultaneous), zoom: fps(zoom) },
         times,

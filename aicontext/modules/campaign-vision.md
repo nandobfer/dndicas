@@ -16,6 +16,10 @@ O servidor conhece emissores privados e retorna ao jogador somente o efeito agre
 
 ## Transporte
 
-`server/realtime/room.ts` reconstrói a projeção após o commit. Cada geração inclui as diferenças dos tokens e fragmentos de mapa, a ordem autorizada, remoções e um documento Yjs novo de desenhos. `vision/reconciliation.ts` reúne as partes antes de alterar a tela. O documento comum fica sem desenhos e a concessão proíbe coordenadas de Awareness. Cursores, gestos, prévias e finalizações passam pelo controlador. A prévia luminosa usa amostras recortadas pelo campo confirmado; novas regiões são liberadas no commit. Não gravar posições intermediárias.
+`server/realtime/vision-scene.ts` lê uma cena comum na transação de cada mudança espacial. Após o commit, a sala projeta o quadro e o combate para cada destinatário e revalida o acesso. As chaves dos recortes incluem apenas observadores, emissores e segmentos relevantes, além da luz ambiente efetiva. Desenhos isolados reutilizam a perspectiva confirmada. O campo `document` é opcional: sua ausência preserva o conjunto anterior; qualquer alteração do conjunto visível entrega um documento Yjs independente, inclusive para esvaziá-lo. `vision/reconciliation.ts` reúne os fragmentos antes da aplicação.
+
+Somente conexões com projeção confirmada recebem gestos. O documento comum fica sem desenhos e a concessão proíbe coordenadas de Awareness. Cursores, gestos e finalizações passam pelo controlador. O Pusher não anuncia gestos de ferramentas e filtra prévias legadas de tokens por origem e destino. Em “Ver como”, combate e dados ficam suspensos e comandos recebem recusa explícita.
+
+`terrain-preview` substitui temporariamente os fragmentos afetados pela luz em movimento, com a máscara de pixels já autorizados. A sala agrupa movimentos concorrentes, descarta resultados cancelados e mantém observadores e ocupantes confirmados até o commit. Não gravar posições intermediárias.
 
 Os testes usam o replica set descartável em `tests/backend/campaigns`, e happy-dom em `tests/frontend/campaigns`. Para a prévia e os limites medidos, consulte [validação](../../docs/campaigns/validacao-dnd-96.md).

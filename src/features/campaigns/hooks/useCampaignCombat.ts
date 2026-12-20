@@ -23,7 +23,7 @@ export function useCampaignCombat() {
         if (!revision) toast.error("A alteração foi recusada. Confira os dados atualizados.")
     }
     async function send(cmd: Command, revision = snapshot?.revision) {
-        if (!room?.ready || current.current || revision == null) {
+        if (!room?.ready || room.observing || room.switching || current.current || revision == null) {
             toast.warning("Alteração não enviada. Aguarde a conexão e a confirmação da operação anterior.")
             return undefined
         }
@@ -73,13 +73,13 @@ export function useCampaignCombat() {
             }
             if (!ready && !abort.signal.aborted) timer = setTimeout(reconcile, 15000)
         }
-        void reconcile()
+        if (!room.observing) void reconcile()
         return () => {
             clearTimeout(timer)
             abort.abort()
             room.combat = undefined
         }
-    }, [room, ready, admission])
+    }, [room, ready, admission, room?.observing])
     useLayoutEffect(() => {
         if (!room) return
         room.indicators = new Map(suspended ? [] : snapshot?.actors.flatMap((a) => a.tokens.map((id) => [id, a] as const)))
@@ -98,6 +98,7 @@ export function useCampaignCombat() {
                     room.send({ type: "combat-watch" })
                     return
                 }
+                if (room.observing) return finish()
                 room.send({ type: "combat", ...pending })
             } catch {
                 if (!abort.signal.aborted) toast.warning("Aguardando confirmação da mesa…")
@@ -110,5 +111,5 @@ export function useCampaignCombat() {
             abort.abort()
         }
     }, [pending, ready, room, admission])
-    return { snapshot, suspended, send, busy: !ready || !!pending }
+    return { snapshot, suspended: suspended || !!room?.observing || !!room?.switching, send, busy: !ready || !!pending }
 }
