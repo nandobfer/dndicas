@@ -233,6 +233,7 @@ export async function characters(ctx: Context): Promise<Result> {
     } else if (action) throw missing()
     else if (method === "DELETE") {
         doc.active = false
+        doc.portraitAsset = undefined
         data = { success: true }
     } else if (method === "PATCH") {
         doc.sheet.set(schemas.PatchSheetSchema.omit({ photo: true }).strict().parse(ctx.body))

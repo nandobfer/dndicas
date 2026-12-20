@@ -1,5 +1,16 @@
 # DND-98 · Validação da biblioteca de campanhas
 
+## Rodada 1 · prévia integrada local (20/12/2026)
+
+Executamos `node dev/campaign-maps/table.cjs --media --no-video` com as dependências do laboratório de mapas e `LAB_HOCUS_FILE` apontando para o provisionamento privado da prévia. O [roteiro](../../dev/campaign-maps/table-media.cjs) abre três contextos Chromium. Usa `CampaignPage`, lobby, mesa, Canvas, rotas de personagens e mídia, controlador da sala, serviço Hocuspocus no namespace de prévia e replica set MongoDB descartável. O laboratório fornece as identidades e permissões, substitui o Pusher por SSE e o S3 por S3rver. O gerador simulado muda a cor da referência após o despacho e entrega o resultado à rotina de gravação. Nenhuma cobrança real.
+
+1. O mestre ativou **Medir**, abriu a biblioteca do cabeçalho e posicionou `Corvo.png` com um clique. O roteiro confirmou a peça na leitura oficial de `/table/tokens`. [Clique](dnd-98/integrada-posicao.jpg) · [Canvas após a atualização](dnd-98/integrada-canvas.jpg).
+2. A gerou o retrato de Lia de Ferro usando o anterior, comparou e confirmou na mesa. O roteiro conferiu a nova URL carregada no lobby, selecionou a mesma arte na biblioteca e confirmou o incremento da revisão. [Comparação](dnd-98/integrada-comparacao.jpg) · [Lobby](dnd-98/integrada-lobby.jpg) · [Reuso](dnd-98/integrada-reuso.jpg).
+3. O mestre enviou um PDF de duas páginas e escolheu apenas Rui (A). A sala abriu uma janela em A, que avançou à segunda página. B viu a lista vazia e recebeu 404 ao consultar diretamente o arquivo. [Mestre](dnd-98/integrada-mestre.jpg) · [A](dnd-98/integrada-exclusiva-a.jpg) · [B](dnd-98/integrada-sem-acesso-b.jpg).
+4. O mestre revogou com a página 2 aberta. O visualizador fechou. Após nova entrada na mesa, a lista de A permaneceu vazia e o arquivo retornou 404. [Revogação](dnd-98/integrada-revogada.jpg) · [Reentrada](dnd-98/integrada-reentrada.jpg).
+
+## Ensaio anterior · componentes isolados
+
 Em 20/12/2026, a validação usou três contextos independentes do Chromium 161 via Playwright, com as bibliotecas locais do laboratório de campanhas. Mestre e jogador A: 1280 × 900. Jogador B: 390 × 900. O Vite serviu os componentes reais `MediaWindow`, biblioteca, seletor, visualizador e inspetor em uma página temporária local. O Playwright simulou as respostas HTTP, a apresentação da sala e o aviso de revogação. O documento de duas páginas foi produzido pelo Chromium e aberto pelo PDF.js. O vitral e o ícone vêm dos arquivos públicos do projeto; a geração foi simulada.
 
 | Cenário | Observado | Evidências |

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { debugFetch, integrationDebug } from "@/lib/integrations/debug"
 import { recordAiConsumption } from "./consumption"
 import { AiProviderError } from "./errors"
-import { imageModelSupportsReferences, type AiImageProviderId, type AiModelDto } from "./providers"
+import { gptImageSizes, imageModelSupportsReferences, type AiImageProviderId, type AiModelDto } from "./providers"
 
 /**
  * Geração de IMAGEM pela Vercel AI SDK (`generateImage`) — SOMENTE servidor. Extensão do DnDicas
@@ -175,15 +175,8 @@ export async function generateAiImage(request: AiImageRequest): Promise<AiImageR
             model: prepared.model,
             prompt: references.length ? { text: request.prompt, images: references.map((image) => image.data) } : request.prompt,
             n: 1,
-            ...(request.dispatch && request.provider === "openai" && request.model.startsWith("gpt-image")
-                ? {
-                      size:
-                          request.aspectRatio === "1:1"
-                              ? ("1024x1024" as const)
-                              : request.aspectRatio?.startsWith("16") || request.aspectRatio === "4:3"
-                                ? ("1536x1024" as const)
-                                : ("1024x1536" as const),
-                  }
+            ...(request.dispatch && request.provider === "openai"
+                ? { size: gptImageSizes[(request.aspectRatio ?? "1:1") as keyof typeof gptImageSizes] }
                 : {}),
             // A OpenAI aceita tamanhos; os demais, proporção.
             ...(request.aspectRatio && request.provider !== "openai" ? { aspectRatio: request.aspectRatio } : {}),

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -27,6 +27,7 @@ export function ImageGenerationDialog({
     change: (refs: string[]) => void
     done: (key: string) => void
 }) {
+    const currentId = useId()
     const availability = useMedia<Availability>(campaign, "/generator"),
         config = availability.data
     const [description, describe] = useState(to.description),
@@ -38,7 +39,8 @@ export function ImageGenerationDialog({
         lock = useRef(false),
         seen = useRef("")
     const job = useMedia<Job>(campaign, id ? "/generations/" + id : null, 3000)
-    const pending = busy || (!!id && !job.error && !["done", "failed"].includes(job.data?.status ?? ""))
+    const pending = busy || (!!id && !["done", "failed"].includes(job.data?.status ?? ""))
+    const ratios = config?.ratios ?? ["1:1"]
     useEffect(() => {
         if (job.data?.assetId && seen.current !== job.data.assetId) {
             seen.current = job.data.assetId
@@ -91,7 +93,7 @@ export function ImageGenerationDialog({
                     className="max-w-full flex-wrap"
                     value={ratio}
                     allowDeselect={false}
-                    options={(["1:1", "16:9", "9:16", "4:3", "3:4"] as const).map((value) => ({
+                    options={ratios.map((value) => ({
                         value,
                         label: value,
                         activeColor: "bg-primary",
@@ -107,14 +109,15 @@ export function ImageGenerationDialog({
                 <>
                     <p>Referências: {refs.length}/6 · selecione na galeria ou envie uma imagem de até 5 MiB.</p>
                     {to.kind !== "token" && to.target && to.current && (
-                        <label>
+                        <div className="flex items-center gap-2">
                             <Checkbox
+                                id={currentId}
                                 checked={refs.includes("current")}
                                 disabled={refs.length >= 6 && !refs.includes("current")}
                                 onCheckedChange={(v) => change(v ? [...refs, "current"] : refs.filter((k) => k !== "current"))}
                             />{" "}
-                            Retrato atual
-                        </label>
+                            <label htmlFor={currentId}>Retrato atual</label>
+                        </div>
                     )}
                 </>
             ) : (
@@ -130,7 +133,14 @@ export function ImageGenerationDialog({
                     ? `${config.remaining} disponíveis · cada tentativa usa uma imagem`
                     : `Cota esgotada${config.next ? " até " + new Date(config.next).toLocaleString("pt-BR") : ""}`}
             </p>
-            <Button disabled={pending || !description.trim() || !config.remaining || (!!refs.length && !config.references)} onClick={generate}>
+            {!ratios.includes(ratio) && <p role="alert">O modelo mudou. Selecione uma proporção disponível.</p>}
+            {job.error && <Button onClick={() => job.reload()}>Consultar progresso novamente</Button>}
+            <Button
+                disabled={
+                    pending || !ratios.includes(ratio) || !description.trim() || !config.remaining || (!!refs.length && !config.references)
+                }
+                onClick={generate}
+            >
                 {id ? "Gerar novamente" : "Gerar imagem"}
             </Button>
             <p role="status">

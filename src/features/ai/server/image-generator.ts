@@ -1,7 +1,7 @@
 import { DomainError } from "@/lib/api/route"
 import { generateAiImage, type AiReferenceImage } from "@/lib/ai/image"
 import { AiProviderError } from "@/lib/ai/errors"
-import { isAiImageProviderId } from "@/lib/ai/providers"
+import { isAiImageProviderId, campaignImageRatios, type CampaignRatio } from "@/lib/ai/providers"
 import { loggerFor } from "@/lib/logger"
 import { buildFileProxyUrl, getImageExtensionFromMimeType, uploadFile } from "@/core/storage/s3"
 import { IMAGE_ASPECT_RATIOS, IMAGE_GENERATOR_CONSUMPTION_ORIGIN, MAX_GENERATED_IMAGE_SIZE_BYTES, type ImageAspectRatio } from "../constants"
@@ -68,7 +68,7 @@ export function buildImagePrompt(
     settings: Pick<ImageGeneratorSettings, "instructions">,
     memories: string,
     input: Pick<GenerateDndImageInput, "prompt" | "entityLabel" | "formData">,
-    aspectRatio: ImageAspectRatio,
+    aspectRatio: CampaignRatio,
 ): string {
     const parts = [settings.instructions.trim() + memoriesSection(memories), `Proporção da arte: ${aspectRatio}.`]
     if (typeof input.formData === "undefined") {
@@ -97,8 +97,10 @@ export async function generateAndStoreDndImage(input: GenerateDndImageInput): Pr
             "AI_IMAGE_UNAVAILABLE",
         )
     }
-    const aspectRatio = aspectRatioOf(input.preferredAspectRatio, settings.defaultAspectRatio)
     const job = input.privateGeneration
+    const aspectRatio = job ? campaignImageRatios(settings.provider, settings.model).find(r => r === input.preferredAspectRatio)
+        : aspectRatioOf(input.preferredAspectRatio, settings.defaultAspectRatio)
+    if (!aspectRatio) throw new DomainError(409, "Revise a proporção para o modelo atual.")
     if (job && (job.provider !== settings.provider || job.model !== settings.model))
         throw new DomainError(409, "O gerador mudou. Revise as referências.")
     const prompt = buildImagePrompt(settings, await memoryBlock("image-generator"), input, aspectRatio)

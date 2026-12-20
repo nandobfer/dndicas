@@ -86,6 +86,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
     if (process.argv.includes("--vision")) return (await import("./table-vision.cjs")).run({ pages, route, base, out, command, scene })
     if (process.argv.includes('--barriers')) return require('./table-barriers.cjs').run({pages,route,base,out,command,scene,mapId,mapVersionId})
     await command(`/scenes/${scene}/activate`, {}, 2, 1)
+    if(process.argv.includes('--media')) return require('./table-media.cjs').run({pages,route,base})
     if(process.argv.includes('--dice')) return require('./table-dice.cjs').run({pages,route,base,out,command,mapId,mapVersionId})
     const [m, p, q] = pages,
         stats = pages.map(() => ({ http: 0, background: 0, received: 0, sent: 0, bytes: 0, frames: [], ack: 0 }))

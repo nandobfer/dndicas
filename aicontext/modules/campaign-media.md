@@ -8,6 +8,10 @@
 
 ## Fluxos
 
+- Uma falha de consulta mantém a geração bloqueada até `done` ou `failed`. A nova consulta usa o mesmo ID. A fila revalida conta ativa e `campaigns.play` antes de ler referências, autorizar o despacho e publicar o material na transação.
+- `campaignImageRatios` define `GET /generator.ratios`, validação e execução: GPT Image aceita 1:1, 3:2 e 2:3; DALL-E usa 1:1; Gemini mantém as cinco proporções originais. Retratos continuam quadrados.
+- Desvincular o personagem remove `portraitAsset` na mesma transação. Posicionar pelo cabeçalho cancela o gesto em andamento e ativa Selecionar antes do clique no Canvas.
+
 - Envio binário com `Content-Type` e `?name=`. PNG, JPEG e WebP até 10 MiB, GIF com limites de `decodeToken`, PDF até 20 MiB, TXT UTF-8 até 1 MiB. Retratos e referências: imagens estáticas de até 5 MiB. O PDF é renderizado em canvas por página, sem formulários ou scripts. Texto é um nó de texto React.
 - `GET /generator`, `POST /generations` com `X-Operation` UUID, `GET /generations[/id]`. A reserva em `campaign_image_generations` serializa as duas cotas pela revisão da campanha. A transação não chama o provedor. A execução condicional limita a duas tarefas simultâneas por processo. A consulta de histórico retoma a fila e resolve trabalhos interrompidos, sem repetir envio ao provedor. Falha após o despacho conserva a cota. O registro liga o autor, `campaign-image:<id>`, o assunto `campanha/geração` e, quando disponível, o identificador da resposta. Excluir o material não altera o consumo.
 - Confirmar um retrato envia `{assetId,framing}` à rota de retrato. A imagem aplicada é uma variante independente; a troca posterior pode apagá-la sem destruir o original. A rota continua aceitando formulário. Para peça avulsa, `POST /[assetId]/token-asset` prepara uma referência; o comando `replaceImage` preserva as propriedades da peça.

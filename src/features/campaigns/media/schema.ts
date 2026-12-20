@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { campaignRatios } from "@/lib/ai/providers"
 import { framing } from "../tokens/schema"
 export const id = z.string().regex(/^[a-f0-9]{24}$/)
 export const title = z.string().trim().min(1).max(120)
@@ -8,7 +9,7 @@ export const requestImage = z.strictObject({
     target: id.optional(),
     description: z.string().trim().min(1).max(4000),
     references: z.array(z.union([id, z.literal("current")])).max(6),
-    ratio: z.enum(["1:1", "16:9", "9:16", "4:3", "3:4"]),
+    ratio: z.enum(campaignRatios),
 })
 export const grant = z.strictObject({ title, recipients: z.union([z.literal("all"), z.array(id).min(1).max(500)]) })
 export type Selection = z.infer<typeof selection>
@@ -30,4 +31,4 @@ export type Material = {
     createdAt: string
 }
 export type Job = { id: string; status: string; assetId?: string; counts: boolean; createdAt: string }
-export type Availability = { available: boolean; references: boolean; remaining: number; next?: number }
+export type Availability = { available: boolean; references: boolean; ratios: ImageRequest["ratio"][]; remaining: number; next?: number }

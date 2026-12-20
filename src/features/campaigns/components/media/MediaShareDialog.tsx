@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -26,6 +26,7 @@ export function MediaShareDialog({
         [all, mode] = useState(!item.shareId),
         [error, fail] = useState(""),
         [busy, wait] = useState(false)
+    const prefix = useId()
     const players = campaign.members.filter((m) => m.role === "player"),
         url = base(campaign) + (item.shareId ? "/shares/" + item.shareId : "/" + item.id + "/shares")
     async function save(action: "save" | "present" | "delete") {
@@ -63,15 +64,16 @@ export function MediaShareDialog({
                 onChange={(v) => mode(v === "all")}
             />
             {players.map((m) => (
-                <label key={m.id} className="flex items-center gap-2">
+                <div key={m.id} className="flex items-center gap-2">
                     <Checkbox
+                        id={prefix + m.id}
                         checked={all || ids.includes(m.id)}
                         disabled={all}
                         onCheckedChange={(v) => choose(v ? [...ids, m.id] : ids.filter((id) => id !== m.id))}
                     />
                     <StaticMemberAvatar name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} />
-                    {m.name} · {presenceLabel(presence ?? null, m.userId)}
-                </label>
+                    <label htmlFor={prefix + m.id}>{m.name} · {presenceLabel(presence ?? null, m.userId)}</label>
+                </div>
             ))}
             <div className="flex flex-wrap gap-2">
                 <Button disabled={!title.trim() || !(all ? players : ids).length} onClick={() => save("save")}>

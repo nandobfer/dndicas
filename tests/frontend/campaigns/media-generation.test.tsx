@@ -51,3 +51,30 @@ it("exige remoção explícita de referências após a troca de capacidade", asy
     fireEvent.click(screen.getByText("Remover referências"))
     expect(change).toHaveBeenCalledWith([])
 })
+it("consulta o mesmo ID após falha transitória sem repetir o POST", async () => {
+    let posts = 0,
+        reads = 0
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.endsWith("/generator")) return ok({ available: true, ratios: ["1:1", "3:2", "2:3"], remaining: 3 })
+            if (url.endsWith("/generations")) return ok({ id: `job${++posts}` })
+            expect(url).toMatch(/\/generations\/job1$/)
+            if (++reads === 1) throw Error("offline")
+            return ok({ status: "running" })
+        }),
+    )
+    render(<ImageGenerationDialog campaign={campaign} to={{ kind: "token", description: "Corvo" }} refs={[]} change={vi.fn()} done={vi.fn()} />)
+    fireEvent.click(await screen.findByText("3:2"))
+    expect(screen.queryByText("16:9")).toBeNull()
+    fireEvent.click(screen.getByText("Gerar imagem"))
+    const retry = await screen.findByText("Consultar progresso novamente")
+    const button = screen.getByText("Gerar novamente")
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    fireEvent.click(retry)
+    await screen.findByText("Gerando…")
+    fireEvent.click(button)
+    expect(posts).toBe(1)
+    expect(reads).toBe(2)
+})

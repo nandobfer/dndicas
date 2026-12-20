@@ -247,7 +247,17 @@ function Session({
     }
     useLayoutEffect(()=>{
         if(!owner||draft||paused||blocked||!visible)return
-        const start=(event:Event)=>{const {id,origin,image}=(event as CustomEvent).detail;if(id!==campaign.id||room?.observing)return;escape();mode(false);place(origin);show(image);control?.focus()}
+        const start = (event: Event) => {
+            const { id, origin, image } = (event as CustomEvent).detail
+            if (id !== campaign.id || room?.observing) return
+            control?.cancel()
+            escape()
+            tools.setMode("select")
+            mode(false)
+            place(origin)
+            show(image)
+            control?.focus()
+        }
         window.addEventListener('campaign-place',start);return()=>window.removeEventListener('campaign-place',start)
     })
     function remove() {

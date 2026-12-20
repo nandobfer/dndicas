@@ -13,7 +13,24 @@ import { removeMember } from "@/features/campaigns/server/members"
 import { isPrivateUploadKey } from "@/lib/storage/public-proxy"
 import { presentations } from "@/features/campaigns/server/media/realtime"
 import type { GenerateDndImageInput } from "@/features/ai/server/image-generator"
-const m = vi.hoisted(() => ({ user: "gm", publish: vi.fn(), read: vi.fn(), upload: vi.fn(), generate: vi.fn(), limit: 10, available: true }))
+const m = vi.hoisted(() => ({
+    user: "gm",
+    publish: vi.fn(),
+    read: vi.fn(),
+    upload: vi.fn(),
+    generate: vi.fn(),
+    limit: 10,
+    available: true,
+    allowed: true,
+    model: "gemini-2.5-flash-image",
+}))
+vi.mock("@/features/perfix/server/access", () => ({
+    resolveAccess: async (userId: string) => ({ userId, allowed: m.allowed }),
+    requirePermissions: (account: { allowed: boolean }, permission: string) => {
+        expect(permission).toBe("campaigns.play")
+        if (!account.allowed) throw Error("Revogado")
+    },
+}))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
 vi.mock("@/features/auth/server/actor", () => ({
     requirePermissionActor: async (key: string) => {
@@ -26,7 +43,7 @@ vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.read, uploadFile: m.upload
 vi.mock("@/features/ai/server/settings", () => ({
     getImageGeneratorSettings: async () => ({
         availability: { available: m.available },
-        settings: { provider: "gemini", model: "gemini-2.5-flash-image", campaignLimit: m.limit },
+        settings: { provider: m.model.startsWith("gemini") ? "gemini" : "openai", model: m.model, campaignLimit: m.limit },
     }),
 }))
 vi.mock("@/features/ai/server/image-generator", () => ({ generateAndStoreDndImage: m.generate }))
@@ -49,6 +66,8 @@ beforeEach(async () => {
     m.user = "gm"
     m.limit = 10
     m.available = true
+    m.allowed = true
+    m.model = "gemini-2.5-flash-image"
     m.upload.mockImplementation(async (key: string, body: Buffer, type: string) => files.set(key, { body, type }))
     m.read.mockImplementation(async (key: string) => {
         const f = files.get(key)!
@@ -110,6 +129,29 @@ it("reutiliza uma associação de token sem duplicar bytes e não deixa apagar a
     m.publish.mockRejectedValueOnce(Error("desconectado"))
     await data(call(key + "/shares", "POST", { title: "Pista", recipients: "all" }))
     expect((await call(key, "DELETE")).status).toBe(409)
+})
+it.each(["fila", "despacho", "publicação"])("revalida Perfix na etapa de %s mesmo com vínculo ativo", async (stage) => {
+    const ref = await upload()
+    if (stage === "fila") m.allowed = false
+    m.generate.mockImplementation(async ({ privateGeneration: job }: GenerateDndImageInput) => {
+        if (stage === "despacho") m.allowed = false
+        await job!.dispatch()
+        m.allowed = false
+        await job!.save({ buffer: png, mimeType: "image/png", durationMs: 2, referencesUsed: 1 })
+    })
+    const job = await data(call("generations", "POST", { ...input, references: [ref] }))
+    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "failed", counts: stage === "publicação" }))
+    if (stage === "fila") expect(m.read).not.toHaveBeenCalled()
+    expect(await Assets.exists({ generationId: job.id, status: "ready" })).toBeNull()
+})
+it.each([
+    ["gpt-image-1", ["1:1", "3:2", "2:3"]],
+    ["dall-e-3", ["1:1"]],
+] as const)("limita opções e reservas para %s", async (model, ratios) => {
+    m.model = model
+    expect((await data(call("generator"))).ratios).toEqual(ratios)
+    expect((await call("generations", "POST", { ...input, ratio: "16:9" })).status).toBe(409)
+    expect(await Jobs.countDocuments({ campaignId: id })).toBe(0)
 })
 it("libera a cota antes do despacho e mantém a autoria do mestre no retrato alheio", async () => {
     m.user = "A"
@@ -224,6 +266,8 @@ it("aplica uma variante só após confirmação e valida revisão e propriedade"
     expect(doc?.portraitAsset).toBe(key)
     expect(await sharp(files.get(doc!.portraitKey!)!.body).metadata()).toMatchObject({ width: 20, height: 20 })
     expect((await call(key, "DELETE")).status).toBe(409)
+    await data(call(target, "DELETE", undefined, 2, undefined, "application/json", characters))
+    await data(call(key, "DELETE"))
 })
 it("serializa última vaga e deduplica mesmo UUID sem devolver prompt nem chave", async () => {
     m.limit = 1

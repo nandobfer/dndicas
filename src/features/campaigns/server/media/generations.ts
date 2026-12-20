@@ -1,14 +1,14 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
-import { imageModelSupportsReferences } from "@/lib/ai/providers"
+import { campaignImageRatios, imageModelSupportsReferences } from "@/lib/ai/providers"
 import { withTimeout } from "@/features/ai/server/image-runtime"
 import { noLettering } from "@/features/ai/image-prompts"
 import { Jobs, Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
 import { requestImage, type ImageRequest, type Job } from "../../media/schema"
 import { missing } from "../access"
-import { asset, actor, mutate, denied, conflict, type Actor } from "./access"
+import { asset, actor, mutate, denied, conflict, checkGeneratorAccess, type Actor } from "./access"
 import { reference, store } from "./files"
 import { notice } from "./realtime"
 const unavailable = () => new DomainError(409, "Gerador indisponível. Envie uma imagem ou escolha na biblioteca.")
@@ -19,6 +19,7 @@ async function settings() {
     return {
         provider: s.provider,
         model: s.model,
+        ratios: campaignImageRatios(s.provider, s.model),
         references: imageModelSupportsReferences(s.provider, s.model),
         campaign: s.campaignLimit ?? 10,
         user: s.campaignUserLimit ?? 10,
@@ -39,9 +40,9 @@ export async function quota(a: Actor, limits: { campaign: number; user: number }
 export async function availability(a: Actor) {
     try {
         const s = await settings()
-        return { available: true, references: s.references, ...(await quota(a, s)) }
+        return { available: true, ratios: s.ratios, references: s.references, ...(await quota(a, s)) }
     } catch {
-        return { available: false, references: false, remaining: 0 }
+        return { available: false, ratios: [], references: false, remaining: 0 }
     }
 }
 async function resolve(a: Actor, r: ImageRequest, s: ClientSession | null = null) {
@@ -89,6 +90,7 @@ export async function reserve(a: Actor, operation: string, data: unknown) {
             return mutate(a, async (session) => {
                 const prior = await Jobs.findOne(filter).session(session)
                 if (prior) return prior
+                if (!config.ratios.includes(input.ratio)) throw new DomainError(409, "Selecione uma proporção disponível no modelo atual.")
                 if (input.references.length && !config.references)
                     throw new DomainError(409, "O modelo mudou. Remova as referências e confirme novamente.")
                 await resolve(a, input, session)
@@ -132,9 +134,10 @@ async function run(j: Row) {
         await notice(user, "generation")
         const input = requestImage.parse(JSON.parse(j.request)),
             config = await settings()
-        if (input.references.length && !config.references) throw unavailable()
-        const keys = await resolve(user, input),
-            referenceImages = await Promise.all(keys.map(reference))
+        if (!config.ratios.includes(input.ratio) || (input.references.length && !config.references)) throw unavailable()
+        const keys = await resolve(user, input)
+        await checkGeneratorAccess(createdBy)
+        const referenceImages = await Promise.all(keys.map(reference))
         const { generateAndStoreDndImage } = await import("@/features/ai/server/image-generator")
         await withTimeout(
             (signal) =>
@@ -157,6 +160,7 @@ async function run(j: Row) {
                         dispatch: async () => {
                             const now = await actor(campaignId, createdBy, null, true)
                             if (now.memberId !== j.memberId || JSON.stringify(keys) !== JSON.stringify(await resolve(now, input))) throw denied()
+                            await checkGeneratorAccess(createdBy)
                             signal.throwIfAborted()
                             if (
                                 !(

@@ -5,7 +5,7 @@ import { DomainError } from "@/lib/api/route"
 import { readLimited } from "@/features/ai/server/image-references"
 import { Assets } from "../../models/media"
 import { decodeToken } from "../token-assets"
-import { asset, mutate, type Actor } from "./access"
+import { asset, mutate, checkGeneratorAccess, type Actor } from "./access"
 import { normalizeFraming } from "../../tokens/geometry"
 import type { Selection } from "../../media/schema"
 import { missing } from "../access"
@@ -69,6 +69,7 @@ export async function store(a: Actor, req: Request, name: string, portrait: bool
         await uploadFile(key, bytes, meta.mime)
         if (thumb && thumbnail) await uploadFile(thumbnail, thumb, "image/png")
         await mutate(a, async (session) => {
+            if (generationId) await checkGeneratorAccess(a.userId, session)
             if (!(await Assets.updateOne({ _id, status: "pending" }, { status: "ready" }, { session })).modifiedCount) throw missing()
         })
         return String(_id)
