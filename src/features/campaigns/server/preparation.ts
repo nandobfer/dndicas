@@ -118,6 +118,8 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
             })
             if (result.effect && resource && !action && req.method === "DELETE")
                 await (await import("./combat")).detach(id, `${kind === "characters" ? "character" : "npc"}:${resource}`, userId, session)
+            if (!preflight && result.effect && (action === "control" || (!action && req.method === "DELETE")))
+                await (await import("./exploration")).exploreActive(id, campaign.table?.activeScene, session)
             return { ...result, id, ownerId: campaign.ownerId }
         }
         async function prepare() {

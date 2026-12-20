@@ -1,4 +1,5 @@
 import type { ClientSession } from "mongoose"
+import { daylight } from "../../vision/schema"
 import { MemberModel } from "../../models"
 import { Tokens } from "../../models/tokens"
 import type { Grid } from "../../maps/schema"
@@ -51,6 +52,6 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
         }
         return { board, perspective }
     }
-    return Object.assign(build, { view, previous, sequence, stamp, segments, tokens: rows })
+    return Object.assign(build, { view, previous, sequence, stamp, segments, tokens: rows, members, ambient: live.ambient ?? daylight })
 }
 export type RoomScene = Awaited<ReturnType<typeof roomScene>>

@@ -1,0 +1,133 @@
+{
+  "dense": true,
+  "large": false,
+  "baseline": true,
+  "stats": [
+    {
+      "received": 522097,
+      "max": 11613,
+      "frames": 144,
+      "http": 18,
+      "requests": [
+        "dicehit_plastic1.mp3",
+        "dicehit_plastic2.mp3",
+        "dicehit_plastic3.mp3",
+        "dicehit_plastic4.mp3",
+        "dicehit_plastic5.mp3",
+        "dicehit_plastic6.mp3",
+        "dicehit_plastic7.mp3",
+        "dicehit_plastic8.mp3",
+        "dicehit_plastic9.mp3",
+        "dicehit_plastic10.mp3",
+        "dicehit_plastic11.mp3",
+        "dicehit_plastic12.mp3",
+        "dicehit_plastic13.mp3",
+        "dicehit_plastic14.mp3",
+        "dicehit_plastic15.mp3",
+        "presence",
+        "table",
+        "presence"
+      ]
+    },
+    {
+      "received": 2082126,
+      "max": 32179,
+      "frames": 155,
+      "http": 3,
+      "requests": [
+        "presence",
+        "table",
+        "presence"
+      ]
+    },
+    {
+      "received": 138393,
+      "max": 11420,
+      "frames": 68,
+      "http": 3,
+      "requests": [
+        "presence",
+        "table",
+        "presence"
+      ]
+    }
+  ],
+  "deliveries": [
+    {
+      "kind": "vision:ambient",
+      "player": 0,
+      "ms": 1072.6316900000002
+    },
+    {
+      "kind": "tokens:move",
+      "player": 1,
+      "ms": 401.994111
+    }
+  ],
+  "server": [
+    {
+      "ms": 520.1948549999997,
+      "calculationMs": 0.9565069999998741,
+      "objects": 121,
+      "tiles": 15,
+      "bytes": 84366
+    },
+    {
+      "ms": 223.40497099999993,
+      "calculationMs": 0.6643679999997403,
+      "objects": 121,
+      "tiles": 16,
+      "bytes": 76556
+    },
+    {
+      "ms": 196.39805199999955,
+      "tiles": 0,
+      "bytes": 128903
+    },
+    {
+      "ms": 551.9140689999986,
+      "tiles": 0,
+      "bytes": 70235
+    },
+    {
+      "ms": 652.3573379999998,
+      "calculationMs": 1.4068650000008347,
+      "objects": 121,
+      "tiles": 16,
+      "bytes": 51002
+    },
+    {
+      "ms": 653.7369719999988,
+      "calculationMs": 1.3638599999994767,
+      "objects": 121,
+      "tiles": 15,
+      "bytes": 64325
+    },
+    {
+      "ms": 198.95732899999894,
+      "calculationMs": 3.680303000001004,
+      "objects": 121,
+      "tiles": 15,
+      "bytes": 80318
+    },
+    {
+      "ms": 61.55812200000037,
+      "tiles": 0,
+      "bytes": 129201
+    },
+    {
+      "ms": 264.7623650000023,
+      "tiles": 0,
+      "bytes": 70955
+    },
+    {
+      "ms": 269.3487599999971,
+      "calculationMs": 1.5395260000004782,
+      "objects": 121,
+      "tiles": 16,
+      "bytes": 67175
+    }
+  ],
+  "idle": 54.54347114650372,
+  "drag": 51.98210704920562
+}

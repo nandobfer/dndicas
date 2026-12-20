@@ -12,7 +12,7 @@ import type { Point } from "../../maps/geometry"
 import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 import type { DiceEvent } from "../../dice/schema"
-import { Assembly, type Fragment } from "../../vision/reconciliation"
+import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
 import { TerrainFrame } from "../../vision/terrain-frame"
 import { Doc, applyUpdate } from "yjs"
 
@@ -79,6 +79,7 @@ export class TableSession {
     private confirming = new Map<string, MovePreview>()
     private assembly = new Assembly()
     private tiles: Record<string, string> = {}
+    private memory?: import("../../exploration/schema").Manifest
     private visibleDrawings: Drawing[] = []
     terrainPreview?: { at: number; parts: { x: number; y: number; img?: HTMLImageElement }[] }
     private nextTerrain?: TableSession["terrainPreview"]
@@ -97,6 +98,7 @@ export class TableSession {
     private occupants = new Map<string, Board["items"][number]>()
     observing?: string
     switching = false
+    presentation = 0
     observe(member?: string) {
         if (!this.ready || this.campaign.me.role !== "owner") return
         this.end()
@@ -108,6 +110,12 @@ export class TableSession {
         this.terrain.reset()
         this.clearTerrain()
         this.observing = member
+        this.presentation++
+        this.memory = undefined
+        this.tiles = {}
+        this.occupants.clear()
+        this.visibleDrawings = []
+        this.indicators.clear()
         this.changed()
         this.send({ type: "observe", member })
     }
@@ -288,6 +296,21 @@ export class TableSession {
             this.paint?.()
             return
         }
+        if (m.type === "cover") {
+            this.presentation++
+            this.switching = true
+            this.presented = false
+            this.moves.clear()
+            this.confirming.clear()
+            this.cursors.clear()
+            this.terrain.reset()
+            this.clearTerrain()
+            this.indicators.clear()
+            this.cancelCapture?.()
+            this.changed()
+            this.paint?.()
+            return
+        }
         if (m.type === "perspective") {
             const part = m as unknown as Fragment
             if (part.generation > this.assembly.generation) {
@@ -303,6 +326,14 @@ export class TableSession {
             const batch = this.assembly.append(part)
             if (!batch) return
             const { board, document, operation, revision } = batch
+            if (board.vision?.as !== this.observing) return
+            if (batch.replace) {
+                this.tiles = {}
+                this.occupants.clear()
+                this.visibleDrawings = []
+            }
+            this.memory = mergeMemory(batch.replace ? undefined : this.memory, board.vision?.memory)
+            if (board.vision && this.memory) board.vision.memory = this.memory
             const tiles =
                 batch.removed.length || Object.keys(board.vision?.tiles ?? {}).length
                     ? { ...this.tiles, ...board.vision?.tiles }
@@ -312,7 +343,6 @@ export class TableSession {
             for (const id of batch.revoked ?? []) this.occupants.delete(id)
             for (const item of board.items) this.occupants.set(item.id, item)
             if (batch.order) board.items = batch.order.flatMap((id) => this.occupants.get(id) ?? [])
-            if (board.vision?.as !== this.observing) return
             if (board.vision) board.vision.tiles = tiles
             if (document !== undefined) {
                 const doc = new Doc()
@@ -495,7 +525,7 @@ export class TableSession {
         if (m.type === "ack" || m.type === "refused") this.pending.get(m.operation)?.(m.type === "ack" ? m.result : null)
     }
     async command(
-        kind: "tokens" | "drawings" | "group" | "barriers" | "vision",
+        kind: "tokens" | "drawings" | "group" | "barriers" | "vision" | "exploration",
         cmd: unknown,
         operation: string,
         finish?: { session: string; sequence: number },
@@ -531,10 +561,10 @@ export class TableSession {
             async () =>
                 (
                     await api.post(
-                        kind === "group" || kind === "barriers" || kind === "vision"
+                        kind === "group" || kind === "barriers" || kind === "vision" || kind === "exploration"
                             ? `${this.base}/commands`
                             : `${this.base}/${kind}/commands`,
-                        kind === "group" || kind === "barriers" || kind === "vision" ? { kind, cmd } : cmd,
+                        kind === "group" || kind === "barriers" || kind === "vision" || kind === "exploration" ? { kind, cmd } : cmd,
                         {
                             headers: {
                                 "X-Operation": operation,
@@ -556,6 +586,8 @@ export class TableSession {
         if (g.session) return { session: g.session, sequence: ++g.seq }
     }
     disconnect() {
+        this.presentation++
+        this.memory = undefined
         this.confirming.clear()
         this.terrain.reset()
         this.presented = false

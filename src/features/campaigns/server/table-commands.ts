@@ -72,6 +72,7 @@ export async function commitTable(
                 const scope = { campaignId, sceneId },
                     who = { ...scope, actor, memberId, realUserId, version },
                     key = { campaignId, operation }
+                if (kind === "exploration" && (!owner || accessVersion === null)) throw forbidden()
                 const signature = createHash("sha256")
                     .update(JSON.stringify([who, kind, cmd, campaign.accessVersion]))
                     .digest("hex")
@@ -210,7 +211,7 @@ export async function commitTable(
                               stamp,
                           )
                         : undefined
-                const operational = cmd.action === "operate"
+                const operational = cmd.action === "operate" || kind === "exploration"
                 if (entry)
                     dc = deltas.flatMap(({ drawing: d }) =>
                         d ? [reverseDrawing(d, cmd.action === "undo", drawings.get(d.id) ?? null)] : [],
@@ -225,7 +226,7 @@ export async function commitTable(
                 }
                 tc = tc.filter((c) => !same(c.before, c.after))
                 dc = dc.filter((c) => !same(c.before, c.after))
-                if (!tc.length && !dc.length && !bc) throw invalid()
+                if (!tc.length && !dc.length && !bc && kind !== "exploration") throw invalid()
                 const fields = drawingFields(dc)
                 const tokenKeys = tokenFields(tc)
                 if (
@@ -321,14 +322,30 @@ export async function commitTable(
                         accessVersion: campaign.accessVersion,
                     }).save({ session })
                 const next = await tableStack(who, session)
+                const projection =
+                    (tc.length || bc || kind === "exploration") &&
+                    (capture || kind === "exploration" || (await loadBarriers(scope, session)).live.ambient?.persistent)
+                        ? await roomScene(scope, grid, version, sequence, scene.tokenRevision ?? 0, session)
+                        : undefined
+                const spatial =
+                    bc ||
+                    tc.some(
+                        ({ before, after }) =>
+                            !before ||
+                            !after ||
+                            (["position", "rotation", "sight", "light", "hidden", "layer"] as const).some(
+                                (k) => !same(before[k], after[k]),
+                            ),
+                    )
+                if (projection && ((spatial && projection.ambient.persistent) || kind === "exploration")) {
+                    const { explore } = await import("./exploration")
+                    await explore(scope, active, projection, session, kind === "exploration" ? cmd : undefined)
+                }
                 return {
                     repeat: false as const,
-                    projection:
-                        capture && (tc.length || bc)
-                            ? await roomScene(scope, grid, version, sequence, scene.tokenRevision ?? 0, session)
-                            : undefined,
+                    projection,
                     ownerId: campaign.ownerId,
-                    barriers: !!bc,
+                    barriers: !!bc || kind === "exploration",
                     tc,
                     dc,
                     sceneId,
@@ -356,7 +373,7 @@ export async function commitTable(
     if (tc.length || result.barriers) invalidatePreviews(campaignId, cursor.sequence)
     await recordAudit({
         userId: actor,
-        entidade: result.barriers ? "BarreiraCena" : tc.length ? "TokenCena" : "DesenhoCena",
+        entidade: kind === "exploration" ? "ExploracaoCena" : result.barriers ? "BarreiraCena" : tc.length ? "TokenCena" : "DesenhoCena",
         entidadeId: sceneId,
         acao: "ATUALIZAR",
         depois: {
@@ -364,6 +381,7 @@ export async function commitTable(
             realUserId,
             operation,
             action: cmd.action,
+            ...(kind === "exploration" ? { target: cmd.target } : {}),
             revision,
             draft: false,
             ids: tc.map((t) => t.id),

@@ -1,7 +1,7 @@
 import { edit } from "../../table/editor/schema"
 import { tileCache } from "../vision-assets"
 import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
-import { fragments } from "../../vision/reconciliation"
+import { fragments, memoryDelta } from "../../vision/reconciliation"
 import { encodeDrawings } from "./vision-drawings"
 import { performance } from "node:perf_hooks"
 import { readBarrierGeometry } from "../barrier-scenes"
@@ -74,7 +74,7 @@ async function check(s: Scope, a: Identity) {
 async function execute(
     s: Scope,
     a: Identity,
-    kind: "tokens" | "drawings" | "group" | "barriers" | "vision",
+    kind: "tokens" | "drawings" | "group" | "barriers" | "vision" | "exploration",
     operation?: string,
     cmd?: unknown,
     observe?: Parameters<typeof tokenService>[5],
@@ -387,6 +387,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     },
                 })
         await syncGeometry(board)
+        const ambient = p.perspective?.ambient
+        if (board.vision && p.map && (ambient?.persistent || ambient?.manualFog) && drawingSequence === undefined) {
+            const { memoryFor } = await import("../exploration")
+            const scope = { campaignId: s.id, sceneId: s.sceneId }
+            board.vision.memory = (await memoryFor(scope, p.map, ambient, p.as ?? p.member, s.version, s.accessVersion)).manifest
+        }
+        if (board.vision?.ambient && (board.vision.ambient.manualFog || board.vision.ambient.persistent))
+            board.vision = { ...board.vision, fogRevision: board.sequence }
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
         const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map) : {}
         const sequence = await verify(p)
@@ -415,10 +423,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             previous.vision?.as !== board.vision.as ||
             visible.length !== p.visibleDrawings?.length ||
             visible.some((d, i) => p.visibleDrawings?.[i] !== d)
+        const lostDrawing = changed && p.visibleDrawings?.some((old) => !visible.some((d) => d.id === old.id))
         p.visibleDrawings = visible
         const document = changed ? encodeDrawings(visible) : undefined
         const byId = new Map(previous?.items.map((t) => [t.id, t]))
-        const items = board.items.filter((t) => JSON.stringify(byId.get(t.id)) !== JSON.stringify(t))
+        const replace = previous?.vision?.as !== board.vision.as
+        const items = replace ? board.items : board.items.filter((t) => JSON.stringify(byId.get(t.id)) !== JSON.stringify(t))
         const order = board.items.map((t) => t.id)
         const revoked = previous?.items.filter((t) => !order.includes(t.id)).map((t) => t.id) ?? []
         if (
@@ -439,7 +449,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const generation = ++p.generation
         p.gesturesSeen?.clear()
         const batch = {
-            board: { ...board, items, vision: { ...board.vision, tiles: diff } },
+            replace,
+            board: {
+                ...board,
+                items,
+                vision: {
+                    ...board.vision,
+                    memory: memoryDelta(replace ? undefined : previous?.vision?.memory, board.vision.memory),
+                    tiles: replace ? next : diff,
+                },
+            },
             removed,
             order,
             revoked,
@@ -448,6 +467,18 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             revision: Number(meta.get("revision")),
         }
         const chunks = fragments(batch, generation)
+        if (
+            previous &&
+            p.perspective &&
+            (previous.barriers?.stamp !== board.barriers?.stamp ||
+                previous.vision?.memory?.scope !== board.vision.memory?.scope ||
+                oldView?.observerIds !== p.perspective.observerIds ||
+                lostDrawing ||
+                // A saída isolada de um ocupante é aplicada no lote, sem invalidar o terreno.
+                (revoked.length && (removed.length || Object.keys(diff).length)) ||
+                previous.vision?.empty !== board.vision.empty)
+        )
+            link.send(id, { type: "cover" })
         for (const part of chunks) link.send(id, part)
         performance.mark("campaign.vision", {
             detail: {

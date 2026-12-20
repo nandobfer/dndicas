@@ -121,7 +121,16 @@ const lab = {
         }
         if (!url.pathname.startsWith(`/api/campaigns/${id}/`)) return false
         const [section, ...parts] = url.pathname.split("/").slice(4)
-        if (live && section === "table" && parts[0] === "realtime") return live.access(req, res, app, id, user)
+        if (live && section === "table" && parts[0] === "realtime") {
+            try {
+                return await live.access(req, res, app, id, user)
+            } catch (error) {
+                if (error.name !== "DomainError" || ![403, 404].includes(error.status)) throw error
+                res.writeHead(error.status, { "Content-Type": "application/json" })
+                res.end(JSON.stringify({ success: false, message: "Acesso indisponível." }))
+                return true
+            }
+        }
         if (section === "remove" && user === "u") {
             const member = await app.MemberModel.findOne({ campaignId: id, userId: "q" })
             await app.removeMember(id, user, String(member._id))
@@ -130,6 +139,7 @@ const lab = {
         }
         const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
+            section==='table'&&parts[0]==='exploration'?app.explorationRoute:
             sceneId && parts[1] === "barriers" ? app.barrierRoute :
             section==='table'&&parts[0]==='combat'?(parts.splice(0,2),app.combatRoute):
             section==='table' && parts[0]==='rolls' ? (parts.shift(),parts.length?app.lookupRoute:app.historyRoute) :
@@ -294,13 +304,13 @@ async function main() {
             if (!r.ok()) throw Error(await r.text())
             return (await r.json()).data
         }
-        const png = await sharp(
+        const baseMap = sharp(
             Buffer.from(
                 `<svg width="1600" height="1000" xmlns="http://www.w3.org/2000/svg"><rect width="1600" height="1000" fill="#173041"/><path d="M120 100H600V400H1000V100H1480V900H1000V600H600V900H120Z" fill="#416469" stroke="#afa281" stroke-width="40"/><circle cx="360" cy="500" r="160" fill="#203842" stroke="#a88f71" stroke-width="18"/></svg>`,
             ),
         )
-            .png()
-            .toBuffer()
+        if(process.argv.includes('--large'))baseMap.extend({right:6400,bottom:3000,background:'#173041'})
+        const png=await baseMap.png().toBuffer()
         const map = await command("/maps", png),
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })

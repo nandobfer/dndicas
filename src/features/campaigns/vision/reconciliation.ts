@@ -1,5 +1,16 @@
 import type { Board } from "../tokens/schema"
+import type { Manifest } from "../exploration/schema"
+export function memoryDelta(before: Manifest | undefined, next: Manifest | undefined) {
+    if (!before || !next || before.scope !== next.scope) return next
+    const parts = Object.fromEntries(Object.entries(next.parts).filter(([k, v]) => before.parts[k] !== v))
+    return { ...next, parts }
+}
+export function mergeMemory(before: Manifest | undefined, next: Manifest | undefined) {
+    if (!before || !next || before.scope !== next.scope) return next
+    return { ...next, parts: { ...before.parts, ...next.parts } }
+}
 export type Batch = {
+    replace?: boolean
     board: Board
     document?: string
     removed: string[]
@@ -13,10 +24,13 @@ export function fragments(batch: Batch, generation: number) {
     const text = JSON.stringify(batch),
         size = 10000,
         total = Math.ceil(text.length / size)
-    return Array.from(
-        { length: total },
-        (_, index): Fragment => ({ type: "perspective", generation, index, total, chunk: text.slice(index * size, (index + 1) * size) }),
-    )
+    return Array.from({ length: total }, (_, index): Fragment => ({
+        type: "perspective",
+        generation,
+        index,
+        total,
+        chunk: text.slice(index * size, (index + 1) * size),
+    }))
 }
 export class Assembly {
     get incomplete() {

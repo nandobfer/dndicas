@@ -1,5 +1,5 @@
 import mongoose from "mongoose"
-import {scheduleReview} from '@/features/livekit/server/events'
+import { scheduleReview } from "@/features/livekit/server/events"
 import { dbConnect } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { MemberModel } from "../models"
@@ -50,6 +50,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         if (status === "left") target.leftAt = new Date()
         else target.removedAt = new Date()
         await target.save({ session })
+        await (await import("./exploration")).forget({ campaignId: id, memberId: String(target._id) }, session)
         const filter = { campaignId: id, controllerMemberId: String(target._id) }
         const controls = await Npcs.distinct("_id", filter).session(session)
         await Npcs.updateMany(
@@ -61,6 +62,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             },
             { session },
         )
+        await (await import("./exploration")).exploreActive(id, campaign.table?.activeScene, session)
         return { id, userId: target.userId, controls }
     })
     clearTools(revoked.id)

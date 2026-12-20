@@ -7,6 +7,8 @@ import { field } from "./geometry"
 import type { Grid } from "../maps/schema"
 import { daylight } from "./schema"
 import type { TableSession } from "../table/realtime/session"
+import { memoryLayer } from "../exploration/renderer"
+import type { Manifest } from "../exploration/schema"
 
 export const blankMap = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
 export function mountVision(
@@ -74,10 +76,23 @@ export function mountVision(
     cover.fillRect(0, 0, width, height)
     const drawn = new Map<string, HTMLImageElement>()
     // Todos os recortes já foram decodificados. Atualize cor e alfa antes da próxima pintura.
-    function update(tiles: Record<string, string> = {}) {
+    const memory = room ? memoryLayer(room, control.invalidate) : undefined
+    const painted = new Map<string, HTMLImageElement>()
+    let scope: string | undefined
+    function update(tiles: Record<string, string> = {}, manifest?: Manifest) {
+        if (scope !== manifest?.scope) {
+            scope = manifest?.scope
+            cover.globalCompositeOperation = "source-over"
+            cover.fillRect(0, 0, width, height)
+            terrain.clearRect(0, 0, width, height)
+            drawn.clear()
+            painted.clear()
+        }
+        memory?.update(manifest, room?.observing)
         for (const key of new Set([...drawn.keys(), ...Object.keys(tiles)])) {
             const img = room?.terrain.image(key, tiles[key])
             if (img === drawn.get(key)) continue
+            painted.delete(key)
             const [x, y] = key.split(":").map(Number)
             terrain.clearRect(x, y, 256, 256)
             cover.globalCompositeOperation = "source-over"
@@ -102,10 +117,17 @@ export function mountVision(
             if (img) ctx.drawImage(img, x, y)
         }
     })
-    const end = control.register("mask", (ctx) => ctx.drawImage(mask, 0, 0))
+    // A cobertura deve continuar ocultando entidades inclusive sobre lembranças.
+    // Pinte a lembrança só nos pixels opacos da máscara, antes de sobrepor à mesa.
+    const end = control.register("mask", (ctx, frame) => {
+        cover.globalCompositeOperation = "source-atop"
+        memory?.draw(cover, frame, painted)
+        ctx.drawImage(mask, 0, 0)
+    })
     function destroy() {
         off()
         end()
+        memory?.reset()
         map.width = mask.width = 1
     }
     return { destroy, update }
