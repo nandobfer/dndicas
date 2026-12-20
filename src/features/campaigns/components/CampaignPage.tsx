@@ -175,7 +175,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
             </CampaignParticipants>
             {active && <CampaignCall />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
-            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} />
+            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online}/>
             {editing && active && owner && (
                 <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />
             )}

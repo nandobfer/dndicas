@@ -136,6 +136,12 @@ export function campaignSheetClient(
     }
     return {
         config,
+        applyPortrait: (choice: import("../media/schema").Selection) =>
+            transport(`${apiBase}/${id}/portrait`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(choice),
+            }),
         scope,
         stop: () => {
             stopped = true

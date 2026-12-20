@@ -3,7 +3,12 @@ import { useState } from "react"
 import { randomId } from "@/lib/random-id"
 import { GlassButton } from "@/components/ui/glass-button"
 import { GlassModal, GlassModalContent, GlassModalTitle, GlassModalDescription } from "@/components/ui/glass-modal"
-import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
+import {
+    GlassDropdownMenu,
+    GlassDropdownMenuContent,
+    GlassDropdownMenuItem,
+    GlassDropdownMenuTrigger,
+} from "@/components/ui/glass-dropdown-menu"
 import { AssistedSheetCreationModal } from "@/features/character-sheets/components/assisted-sheet-creation-modal"
 import { SheetsList } from "@/features/character-sheets/components/sheets-list"
 import { SheetsSearch } from "@/features/character-sheets/components/sheets-search"
@@ -13,6 +18,8 @@ import type { CharacterSheet } from "@/features/character-sheets/types/character
 import { usePreparation } from "../../hooks/usePreparation"
 import type { Campaign } from "../../types"
 import { CampaignSheetEditor } from "./CampaignSheetEditor"
+import { ImageSourcePicker } from "../media/ImageSourcePicker"
+import { MemberPortraitAvatar } from "@/features/campaign-shared/components/portrait"
 
 export type Card = CharacterSheet & { revision: number; memberId: string }
 function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; pending: boolean }) {
@@ -23,8 +30,8 @@ function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; 
         <GlassModalContent size="full" className="space-y-4">
             <GlassModalTitle>Vincular ficha existente</GlassModalTitle>
             <GlassModalDescription>
-                Uma cópia desta ficha será criada para a campanha. As alterações feitas aqui não modificarão sua ficha original. Se já existir uma
-                cópia, ela será reaberta.
+                Uma cópia desta ficha será criada para a campanha. As alterações feitas aqui não modificarão sua ficha original. Se já existir
+                uma cópia, ela será reaberta.
             </GlassModalDescription>
             {choice ? (
                 <div className="flex flex-wrap items-center gap-2">
@@ -42,7 +49,12 @@ function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; 
                     {query.isError ? (
                         <p role="alert">Não foi possível consultar suas fichas.</p>
                     ) : (
-                        <SheetsList {...query} sheets={query.data?.pages.flatMap((p) => p.sheets) ?? []} onSheetOpen={select} showDelete={false} />
+                        <SheetsList
+                            {...query}
+                            sheets={query.data?.pages.flatMap((p) => p.sheets) ?? []}
+                            onSheetOpen={select}
+                            showDelete={false}
+                        />
                     )}
                 </>
             )}
@@ -108,6 +120,26 @@ export function CampaignCharacters({ campaign, paused }: { campaign: Campaign; p
                             onSheetOpen={select}
                             showDelete={editable}
                             onRequestDelete={(s) => setRemove(rows.find((r) => r._id === s._id))}
+                            actions={(sheet) => {
+                                const s = rows.find((r) => r._id === sheet._id)!
+                                return (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <MemberPortraitAvatar name={s.name} imageUrl={s.photo ?? null} color={member?.primaryColor} />
+                                        {editable && (
+                                            <ImageSourcePicker
+                                                campaign={campaign}
+                                                to={{
+                                                    kind: "characters",
+                                                    target: s._id,
+                                                    current: s.photo,
+                                                    description: [s.name, s.race, s.class].filter(Boolean).join(", "),
+                                                    apply: (body) => save({ suffix: `/${s._id}/portrait`, body, revision: s.revision }),
+                                                }}
+                                            />
+                                        )}
+                                    </div>
+                                )
+                            }}
                         />
                     </section>
                 )
@@ -124,7 +156,9 @@ export function CampaignCharacters({ campaign, paused }: { campaign: Campaign; p
             )}
             {modal === "pick" && (
                 <GlassModal open onOpenChange={() => !pending && setModal(undefined)}>
-                    <CharacterSheetClientProvider config={{ apiBase: "/api/character-sheets", scope: ["personal", campaign.me.userId, campaign.id] }}>
+                    <CharacterSheetClientProvider
+                        config={{ apiBase: "/api/character-sheets", scope: ["personal", campaign.me.userId, campaign.id] }}
+                    >
                         <Picker
                             pending={pending}
                             choose={(s) =>

@@ -19,6 +19,9 @@ import {
 } from "@/features/monsters/components/instances"
 import type { Monster } from "@/features/monsters/types/monsters.types"
 import type { DiceRollResponse } from "@/features/dice-roller/types"
+import { ImageSourcePicker } from "../media/ImageSourcePicker"
+import { useNpcDraftImageCleanup } from "../../hooks/useCampaignImageGeneration"
+import { MemberPortraitAvatar } from "@/features/campaign-shared/components/portrait"
 import { usePreparation } from "../../hooks/usePreparation"
 import type { Campaign } from "../../types"
 import { NpcControlDialog } from "./NpcControlDialog"
@@ -107,14 +110,16 @@ export function CampaignNpcs({
         [expanded, expand] = useState<string | undefined>(only),
         [picker, pick] = useState<PickerMode>(),
         [draft, prepare] = useState<Draft>()
-    const [form, edit] = useState<"new" | Npc>(),
+    const [form, edit] = useState<{ draftId: string } | Npc>(),
         [control, delegate] = useState<Npc>(),
         [remove, unlink] = useState<Npc>()
     const portrait = useRef<{ file: File; url: string } | null>(null)
     const roll = useRef<{ operation: string; animationId?: string; previewId?: string } | null>(null)
     const confirming = useRef(false)
+    const selection = useRef<{ url: string; body: import("../../media/schema").Selection } | null>(null)
     const [withoutPortrait, offerSkip] = useState<{ method: string; value?: number; rollId?: string }>()
     function clear() {
+        selection.current = null
         if (portrait.current) URL.revokeObjectURL(portrait.current.url)
         portrait.current = null
     }
@@ -128,16 +133,20 @@ export function CampaignNpcs({
     useEffect(() => {
         if (!form && !draft) clear()
     }, [form, draft])
-    const current = form && form !== "new" ? rows.find((n) => n.id === form.id) : null
+    const creating = form && "draftId" in form
+    useNpcDraftImageCleanup(campaign, creating ? form.draftId : undefined)
+    const current = form && !creating ? rows.find((n) => n.id === form.id) : null
     useEffect(() => {
-        if (form && form !== "new" && !current?.access.edit) {
+        if (form && !creating && !current?.access.edit) {
             edit(undefined)
             clear()
         }
-    }, [form, current])
+    }, [form, creating, current])
     async function saveImage(n: Npc, image?: string) {
         const file = portrait.current
-        if (file && image === file.url) {
+        if (selection.current && selection.current.url === image)
+            await save({ suffix: `/${n.id}/portrait`, revision: n.revision, body: selection.current.body })
+        else if (file && image === file.url) {
             const body = new FormData()
             body.set("file", file.file)
             await save({ suffix: `/${n.id}/portrait`, revision: n.revision, body })
@@ -163,9 +172,7 @@ export function CampaignNpcs({
             await saveImage(result, monster.image).catch(() => toast.error("NPC criado. Reenvie o retrato em Editar NPC."))
         return result
     }
-    const filtered = rows.filter((n) =>
-        only ? n.id === only : n.source.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
-    )
+    const filtered = rows.filter((n) => (only ? n.id === only : n.source.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
     return (
         <div className="space-y-4 pt-4">
             {!only && (
@@ -173,7 +180,7 @@ export function CampaignNpcs({
                     <div className="min-w-44 flex-1">
                         <SearchInput value={search} onChange={setSearch} placeholder="Buscar NPCs da campanha..." />
                     </div>
-                    {manage && <AddNpcMenu onCreate={() => edit("new")} onPick={pick} />}
+                    {manage && <AddNpcMenu onCreate={() => edit({ draftId: randomId() })} onPick={pick} />}
                 </div>
             )}
             {query.isLoading ? (
@@ -204,6 +211,19 @@ export function CampaignNpcs({
                             onRequestRemove={manage ? unlink : undefined}
                         />
                         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                            <MemberPortraitAvatar name={n.source.name} imageUrl={n.source.image ?? null} />
+                            {manage && (
+                                <ImageSourcePicker
+                                    campaign={campaign}
+                                    to={{
+                                        kind: "npcs",
+                                        target: n.id,
+                                        current: n.source.image,
+                                        description: [n.source.name, n.source.type, n.source.size].filter(Boolean).join(", "),
+                                        apply: (body) => save({ suffix: `/${n.id}/portrait`, body, revision: n.revision }),
+                                    }}
+                                />
+                            )}
                             {owner
                                 ? (campaign.members.find((m) => m.id === n.controllerMemberId)?.name ?? "Mestre")
                                 : n.access.move
@@ -260,16 +280,38 @@ export function CampaignNpcs({
                     }}
                 />
             )}
-            {form && (form === "new" ? manage : current?.access.edit) && (
+            {form && (creating ? manage : current?.access.edit) && (
                 <NpcFormModal
                     isOpen
-                    title={form === "new" ? "Criar NPC" : "Editar NPC"}
+                    title={creating ? "Criar NPC" : "Editar NPC"}
                     subtitle={
                         blocked
                             ? "Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido."
                             : "NPC exclusivo desta campanha."
                     }
-                    npc={form === "new" ? null : form.source}
+                    npc={creating ? null : form.source}
+                    portraitPicker={
+                        manage
+                            ? (description, current, choose) => (
+                                  <ImageSourcePicker
+                                      campaign={campaign}
+                                      to={{
+                                          kind: "npcs",
+                                          target: creating ? undefined : form.id,
+                                          draftId: creating ? form.draftId : undefined,
+                                          description,
+                                          current,
+                                          apply: async (body) => {
+                                              clear()
+                                              const url = `/api/campaigns/${campaign.id}/media/${body.assetId}/file`
+                                              selection.current = { url, body }
+                                              choose(url)
+                                          },
+                                      }}
+                                  />
+                              )
+                            : undefined
+                    }
                     isSubmitting={pending || blocked}
                     onClose={() => edit(undefined)}
                     upload={async (file) => {
@@ -282,7 +324,7 @@ export function CampaignNpcs({
                         prepare({ operation: randomId(), sourceKind: "custom", monster: { ...data, _id: "draft" } as Monster })
                     }}
                     onSaveChanges={
-                        form === "new"
+                        creating
                             ? undefined
                             : async (changes, image) => {
                                   const updated = await save({
@@ -291,9 +333,7 @@ export function CampaignNpcs({
                                       revision: form.revision,
                                       body: { statBlock: changes },
                                   })
-                                  await saveImage(updated, image).catch(() =>
-                                      toast.error("Ficha salva. Abra a edição para reenviar o retrato."),
-                                  )
+                                  await saveImage(updated, image).catch(() => toast.error("Ficha salva. Abra a edição para reenviar o retrato."))
                               }
                     }
                 />

@@ -1,13 +1,11 @@
 import { useState, useRef, useEffect } from "react"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
-import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Origin } from "../../tokens/schema"
 export function TokenUploadDialog({ campaignId, choose }: { campaignId: string; choose: (o: Origin, image?: string) => void }) {
     const request = useRef<AbortController | null>(null)
-    const input = useRef<HTMLInputElement>(null)
     const [pending, retain] = useState<{ origin: Origin; file: File }>()
     useEffect(() => () => request.current?.abort(), [])
     const [busy, set] = useState(false),
@@ -18,19 +16,22 @@ export function TokenUploadDialog({ campaignId, choose }: { campaignId: string; 
         set(true)
         fail("")
         try {
-            const { id, cleaned } = unwrapApi(
+            const path = `/campaigns/${campaignId}/media`
+            const { id: mediaId } = unwrapApi(
                 (
-                    await api.post<ApiResponse<{ id: string; cleaned?: boolean }>>(`/campaigns/${campaignId}/token-assets`, file, {
+                    await api.post<ApiResponse<{ id: string }>>(path, file, {
+                        params: { name: file.name.slice(0, 120) },
                         signal: abort.signal,
                         headers: { "Content-Type": file.type, "X-Operation": randomId() },
                     })
                 ).data,
             )
-            if (cleaned === false) toast.warning("Imagem enviada. A limpeza de arquivos antigos será tentada no próximo envio.")
+            const { id } = unwrapApi(
+                (await api.post<ApiResponse<{ id: string }>>(`${path}/${mediaId}/token-asset`, null, { signal: abort.signal })).data,
+            )
             if (abort.signal.aborted) return
             const origin: Origin = { kind: "image", assetId: id, name: file.name.slice(0, 120) }
-            if (input.current?.closest("[hidden], [inert], fieldset[disabled]")) retain({ origin, file })
-            else choose(origin, URL.createObjectURL(file))
+            retain({ origin, file })
         } catch (e) {
             if (!abort.signal.aborted) fail(apiErrorMessage(e, "Falha ao enviar a imagem."))
         } finally {
@@ -38,12 +39,20 @@ export function TokenUploadDialog({ campaignId, choose }: { campaignId: string; 
         }
     }
     if (pending)
-        return <Button onClick={() => choose(pending.origin, URL.createObjectURL(pending.file))}>Posicionar {pending.origin.name}</Button>
+        return (
+            <>
+                <Button onClick={() => choose(pending.origin, URL.createObjectURL(pending.file))}>
+                    Posicionar na mesa · {pending.origin.name}
+                </Button>
+                <Button variant="ghost" onClick={() => retain(undefined)}>
+                    Cancelar
+                </Button>
+            </>
+        )
     return (
         <label className="block space-y-2">
             {busy ? "Enviando…" : "PNG, JPEG, WebP ou GIF · até 10 MiB"}
             <input
-                ref={input}
                 type="file"
                 className="block w-full file:rounded-lg file:bg-primary file:p-2 file:text-primary-foreground"
                 disabled={busy}

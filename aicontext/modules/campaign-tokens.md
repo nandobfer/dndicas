@@ -1,5 +1,7 @@
 # Tokens da mesa · DND-88
 
+`replaceImage` troca apenas `assetId` de uma peça avulsa do mestre, com alvo e revisão, na preparação ou na mesa. Carregue o novo asset no `tokenAccess` antes do comando. `mediaId` identifica originais da [biblioteca](campaign-media.md); sua remoção deve verificar cenas e históricos dos dois modos.
+
 Na soltura (DND-113), `sameDrop` compara o destino final com a origem na grade, respeitando Shift, tamanho e rotação. Voltar à mesma casa encerra a prévia sem comando nem histórico. Com barreiras, o comando conserva a trajetória bruta e a posição pretendida; a projeção local usa o destino encaixado. Uma obstrução conhecida limita o percurso à parte válida. `PendingMoves` espera a confirmação e a revisão dos alvos no cache da sala antes de liberar dependentes. Recusa ou ajuste incompatível descarta movimentos dependentes; os demais continuam. A posição antecipada não alimenta a visão do jogador.
 
 `light` e `sight` pertencem à representação. `visible` verifica apenas a publicação estática. A [projeção de visão](campaign-vision.md) determina o conjunto final por destinatário, inclusive para imagens e gestos.

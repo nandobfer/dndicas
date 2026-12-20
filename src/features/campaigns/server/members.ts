@@ -50,6 +50,12 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         if (status === "left") target.leftAt = new Date()
         else target.removedAt = new Date()
         await target.save({ session })
+        const { Shares } = await import("../models/media")
+        await Shares.updateMany(
+            { campaignId: id, recipients: String(target._id) },
+            { $pull: { recipients: String(target._id) }, $inc: { revision: 1 } },
+            { session },
+        )
         await (await import("./exploration")).forget({ campaignId: id, memberId: String(target._id) }, session)
         const filter = { campaignId: id, controllerMemberId: String(target._id) }
         const controls = await Npcs.distinct("_id", filter).session(session)

@@ -3,7 +3,15 @@ import { Button } from "@/components/ui/opex/button"
 import { framedImage, normalizeFraming } from "../../tokens/geometry"
 import { rotate, add } from "../../maps/geometry"
 import { initialFrame, type View } from "../../tokens/schema"
-export function TokenFramingEditor({ item, save }: { item: View; save: (frame: View["framing"]) => void }) {
+export function TokenFramingEditor({
+    item,
+    save,
+    label,
+}: {
+    item: Pick<View, "image" | "name" | "rotation" | "flipX" | "framing" | "circle" | "color" | "size">
+    save: (frame: View["framing"]) => void
+    label?: string
+}) {
     const [frame, set] = useState(item.framing),
         drag = useRef<{ x: number; y: number } | null>(null)
     const [image, loaded] = useState({ width: 1, height: 1 })
@@ -71,7 +79,9 @@ export function TokenFramingEditor({ item, save }: { item: View; save: (frame: V
             <Button variant="ghost" onClick={() => set(initialFrame)}>
                 Restaurar enquadramento
             </Button>
-            <Button onClick={() => save(frame)}>Salvar enquadramento</Button>
+            <Button type="button" onClick={() => save(frame)}>
+                {label ?? "Salvar enquadramento"}
+            </Button>
         </div>
     )
 }

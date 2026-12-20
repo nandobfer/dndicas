@@ -27,7 +27,7 @@ const props = z.strictObject({
 export const origin = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("character"), characterId: objectId, name }),
     z.strictObject({ kind: z.literal("npc"), npcId: objectId, name, sight: sight.optional() }),
-    z.strictObject({ kind: z.literal("image"), assetId: objectId, name }),
+    z.strictObject({ kind: z.literal("image"), assetId: objectId, name, framing: framing.optional() }),
     z.strictObject({ kind: z.literal("pseudo"), name, light: light.optional() }),
 ])
 export type Origin = z.infer<typeof origin>
@@ -73,6 +73,7 @@ export const command = z.discriminatedUnion("action", [
     move,
     z.strictObject({ action: z.literal("create"), origin, position: point, free: z.boolean() }),
     z.strictObject({ action: z.literal("edit"), targets, patch: props.partial() }),
+    z.strictObject({ action: z.literal("replaceImage"), target: ref, assetId: objectId, framing: framing.optional() }),
     z.strictObject({ action: z.literal("frame"), target: ref, framing }),
     z.strictObject({ action: z.enum(["delete", "duplicate", "discard"]), targets }),
     z.strictObject({ action: z.literal("order"), target: ref, direction: z.enum(["front", "back", "up", "down"]) }),
@@ -97,6 +98,6 @@ export function newToken(origin: Origin, id: string, revision: number, position:
         circle: origin.kind !== "image",
         ring: 3,
         size: { width: 1, height: 1 },
-        framing: initialFrame,
+        framing: origin.kind === "image" && origin.framing ? origin.framing : initialFrame,
     }
 }

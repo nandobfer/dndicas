@@ -11,7 +11,8 @@ const dice = process.argv.includes('--dice')
 const combat=process.argv.includes('--combat')
 const vision=process.argv.includes('--vision')
 const barriers = process.argv.includes("--barriers")||vision
-const editor = process.argv.includes("--editor") || dice || combat || barriers
+const media = process.argv.includes("--media")
+const editor = media || process.argv.includes("--editor") || dice || combat || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
 const out = vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
@@ -65,6 +66,7 @@ const lab = {
         await tokens?.seed(app, id)
         if (live) {
             await live.seed(app, id)
+            if (media) await app.Characters.updateOne({campaignId:id}, {$set:{'sheet.slug':'lia','sheet.userId':'p'}})
             if (vision) await (await import("./table-vision.cjs")).seed(app, id)
             for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
         }
@@ -114,12 +116,17 @@ const lab = {
             )
             return true
         }
+        if (media && url.pathname === '/pdfjs-dist/build/pdf.worker.min.mjs') {
+            res.setHeader('Content-Type','text/javascript')
+            res.end(fs.readFileSync(require.resolve('pdfjs-dist/build/pdf.worker.min.mjs')))
+            return true
+        }
         if (url.pathname === "/lab.js") {
             res.setHeader("Content-Type", "text/javascript")
             res.end(lab.js)
             return true
         }
-        if (!url.pathname.startsWith(`/api/campaigns/${id}/`)) return false
+        if (!url.pathname.startsWith(`/api/campaigns/${id}/`) && !(media && url.pathname===`/api/campaigns/${id}`)) return false
         const [section, ...parts] = url.pathname.split("/").slice(4)
         if (live && section === "table" && parts[0] === "realtime") {
             try {
@@ -139,6 +146,7 @@ const lab = {
         }
         const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
+            media && !section ? app.detail : media && section === 'media' ? app.mediaRoute :
             section==='table'&&parts[0]==='exploration'?app.explorationRoute:
             sceneId && parts[1] === "barriers" ? app.barrierRoute :
             section==='table'&&parts[0]==='combat'?(parts.splice(0,2),app.combatRoute):
@@ -195,6 +203,17 @@ if (live) {
     lab.exports += `;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`
     lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0"
 }
+if (media) {
+    global.labSharp = sharp
+    lab.exports += `;export {mediaRoute} from '@/features/campaigns/server/media/route';export {GET as detail} from '@/app/api/campaigns/[id]/route'`
+    lab.fixtures['@/features/ai/server/settings'] = `export const getImageGeneratorSettings=async()=>({availability:{available:true},settings:{provider:'openai',model:'gpt-image-1',campaignLimit:3}})`
+    global.labDispatches = []
+    lab.fixtures['@/features/ai/server/image-generator'] = `export async function generateAndStoreDndImage({privateGeneration:job,referenceImages}){
+        if(referenceImages.length !== 1) throw Error('Esperada uma referência')
+        await job.dispatch(); global.labDispatches.push(job.dedupKey)
+        const buffer=await global.labSharp(referenceImages[0].data).modulate({hue:global.labDispatches.length===2?155:240}).png().toBuffer();
+        await job.save({buffer,mimeType:'image/png',referencesUsed:1})}`
+}
 async function main() {
     const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
     const css = (
@@ -215,7 +234,7 @@ async function main() {
     fixtures['@/lib/pusher/client']+=';export function resetPusherClient(){}'
     if (barriers) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
     fixtures['@/features/rules/components/entity-renderers']+=';export const ENTITY_RENDERERS={}'
-    if(combat){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
+    if(combat || media){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
     const js = await build({
         stdin: {
             loader: "tsx",
@@ -226,7 +245,7 @@ async function main() {
         jsx: "automatic",
         write: false,
         loader: { ".css": "empty" },
-        define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_BASE_PATH": '""' },
+        define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_BASE_PATH": '""', ...(media ? {'import.meta.url':'window.labUrl'} : {}) },
         plugins: [
             {
                 name: "local",
@@ -252,7 +271,7 @@ async function main() {
             },
         ],
     })
-    lab.js = 'window.process={env:{NODE_ENV:"production"}};' + js.outputFiles[0].text
+    lab.js = 'window.process={env:{NODE_ENV:"production"}};' + (media ? 'window.labUrl=document.currentScript.src;' : '') + js.outputFiles[0].text
     const local = await require("./preview.cjs").preview(css, lab)
     let browser
     try {

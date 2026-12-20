@@ -3,7 +3,13 @@
 import { useEffect } from "react"
 import { useForm, useWatch, Controller } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { GlassCard as Card, GlassCardContent as CardContent, GlassCardDescription as CardDescription, GlassCardHeader as CardHeader, GlassCardTitle as CardTitle } from "@/components/ui/glass-card"
+import {
+    GlassCard as Card,
+    GlassCardContent as CardContent,
+    GlassCardDescription as CardDescription,
+    GlassCardHeader as CardHeader,
+    GlassCardTitle as CardTitle,
+} from "@/components/ui/glass-card"
 import { Field } from "@/components/ui/opex/field"
 import { FieldTrigger } from "@/components/ui/opex/field-trigger"
 import { FORM_GRID_WIDE } from "@/components/ui/opex/form-grid"
@@ -38,7 +44,11 @@ export function ImageGeneratorTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
     const query = useImageGeneratorSettings()
     const save = useSaveImageGeneratorSettings()
     const { providers } = useAiProviderStatuses()
-    const form = useForm<ImageGeneratorSettings>({ resolver: zodResolver(imageGeneratorSettingsSchema), mode: "onChange", defaultValues: DEFAULT_IMAGE_GENERATOR_SETTINGS })
+    const form = useForm<ImageGeneratorSettings>({
+        resolver: zodResolver(imageGeneratorSettingsSchema),
+        mode: "onChange",
+        defaultValues: DEFAULT_IMAGE_GENERATOR_SETTINGS,
+    })
     const dirty = form.formState.isDirty
     const enabled = useWatch({ control: form.control, name: "enabled" })
     const provider = useWatch({ control: form.control, name: "provider" })
@@ -54,7 +64,14 @@ export function ImageGeneratorTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
     }, [dirty, onDirtyChange])
 
     if (query.isLoading) return <Skeleton className="h-96 w-full" />
-    if (query.isError || !query.data) return <ErrorState title="Não foi possível carregar a configuração" description={apiErrorMessage(query.error, "Tente novamente.")} onRetry={() => void query.refetch()} />
+    if (query.isError || !query.data)
+        return (
+            <ErrorState
+                title="Não foi possível carregar a configuração"
+                description={apiErrorMessage(query.error, "Tente novamente.")}
+                onRetry={() => void query.refetch()}
+            />
+        )
     const data = query.data
     const errors = form.formState.errors
     const imageProviders = providers.filter((item) => isAiImageProviderId(item.id))
@@ -91,12 +108,16 @@ export function ImageGeneratorTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
                 <Card>
                     <CardHeader>
                         <CardTitle className="text-base">Provedor e modelo de imagem</CardTitle>
-                        <CardDescription>Só os provedores conectados com modelos de imagem (Gemini e OpenAI) podem ser escolhidos.</CardDescription>
+                        <CardDescription>
+                            Só os provedores conectados com modelos de imagem (Gemini e OpenAI) podem ser escolhidos.
+                        </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-5 p-6 pt-0">
                         <Field id="ai-image-provider" label="Provedor" error={errors.provider?.message}>
                             {connected.length === 0 ? (
-                                <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor de imagem conectado: configure e teste o Gemini ou a OpenAI na aba Provedores.</p>
+                                <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+                                    Nenhum provedor de imagem conectado: configure e teste o Gemini ou a OpenAI na aba Provedores.
+                                </p>
                             ) : (
                                 <OptionTabs<AiImageProviderId>
                                     id="ai-image-provider"
@@ -113,9 +134,24 @@ export function ImageGeneratorTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
                             )}
                         </Field>
                         <div className={FORM_GRID_WIDE}>
-                            <Field id="ai-image-model" label="Modelo" error={errors.model?.message ?? (models.isError ? apiErrorMessage(models.error, "Não foi possível listar os modelos") : undefined)}>
+                            <Field
+                                id="ai-image-model"
+                                label="Modelo"
+                                error={
+                                    errors.model?.message ??
+                                    (models.isError ? apiErrorMessage(models.error, "Não foi possível listar os modelos") : undefined)
+                                }
+                            >
                                 <SearchPicker<AiModelDto>
-                                    trigger={<FieldTrigger id="ai-image-model" placeholder={provider ? "Escolha o modelo" : "Escolha o provedor primeiro"} invalid={Boolean(errors.model)} value={model ? model.name : modelId || undefined} disabled={!provider} />}
+                                    trigger={
+                                        <FieldTrigger
+                                            id="ai-image-model"
+                                            placeholder={provider ? "Escolha o modelo" : "Escolha o provedor primeiro"}
+                                            invalid={Boolean(errors.model)}
+                                            value={model ? model.name : modelId || undefined}
+                                            disabled={!provider}
+                                        />
+                                    }
                                     items={models.data ?? []}
                                     getKey={(item) => item.id}
                                     searchKeys={["name", "id"]}
@@ -136,6 +172,35 @@ export function ImageGeneratorTab({ onDirtyChange }: { onDirtyChange: (dirty: bo
                                     emptySearchText="Nenhum modelo encontrado"
                                 />
                             </Field>
+                            {(["campaignLimit", "campaignUserLimit"] as const).map((key) => (
+                                <Field
+                                    key={key}
+                                    id={key}
+                                    label={
+                                        key === "campaignLimit"
+                                            ? "Imagens por campanha humana em 24 h"
+                                            : "Imagens por pessoa na campanha em 24 h"
+                                    }
+                                    error={errors[key]?.message}
+                                >
+                                    <Controller
+                                        control={form.control}
+                                        name={key}
+                                        render={({ field }) => (
+                                            <input
+                                                {...field}
+                                                id={key}
+                                                className="w-full rounded-lg border bg-transparent p-2"
+                                                type="number"
+                                                min={0}
+                                                max={10000}
+                                                value={field.value ?? 10}
+                                                onChange={(e) => field.onChange(e.target.valueAsNumber)}
+                                            />
+                                        )}
+                                    />
+                                </Field>
+                            ))}
                             <Field id="ai-image-aspect" label="Proporção padrão" error={errors.defaultAspectRatio?.message}>
                                 <Controller
                                     control={form.control}

@@ -22,6 +22,7 @@ import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { commitRoll } from "../dice-rolls"
 import { listeners } from "../combat-refresh"
+import { presentations } from '../media/realtime'
 import { roomProjection } from "../combat-dto"
 import { commitCombat } from "../combat"
 import type { RoomScene } from "./vision-scene"
@@ -152,6 +153,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function refresh(id: string) {
         if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(() => link.close())
     }
+    const present: Parameters<typeof presentations.add>[0]=(campaignId,message)=>{
+      if(closed||campaignId!==s.id)return
+      chain=chain.then(async()=>{
+        const {Shares}=await import('../../models/media')
+        for(const [id,q] of peers){
+          if(!valid(q)||q.as||q.owner||q.actor.realUserId!==q.actor.id)continue
+          try{await verify(q)
+          const allowed=await Shares.exists({_id:message.shareId,campaignId,revision:message.revision,presentationId:message.presentationId,revokedAt:null,recipients:q.member})
+          if(allowed&&!closed&&peers.get(id)===q&&valid(q)&&!q.as)link.send(id,message)
+          }catch{continue}
+        }
+      }).catch(()=>undefined)
+    }
     const lifetime: { timer?: ReturnType<typeof setInterval> } = {}
     const committing = new Set<string>()
     let closed = false,
@@ -225,6 +239,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         () => {
             closed = true
             listeners.delete(refresh)
+            presentations.delete(present)
             clearInterval(lifetime.timer)
             remove()
         },
@@ -771,6 +786,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         throw e
     }
     listeners.add(refresh)
+    presentations.add(present)
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()

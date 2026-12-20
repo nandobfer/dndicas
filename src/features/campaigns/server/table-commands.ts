@@ -147,6 +147,7 @@ export async function commitTable(
                 if (needTokens) {
                     const list = [...tokens.values()]
                     if (kind === "tokens" && cmd.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
+                    if(kind==='tokens'&&cmd.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
                     for (const d of deltas) if (d.token) for (const t of [d.token.before, d.token.after]) if (t) list.push(t)
                     const access = await tokenAccess(campaignId, memberId, owner, list, session, "", version)
                     if (vision) for (const t of list) if (!vision.ids.has(t.id)) tokens.delete(t.id)

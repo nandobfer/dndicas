@@ -19,6 +19,7 @@ type Asset = {
     ratio: number
     operation: string
     state: "ready" | "pending" | "cleanup"
+    mediaId?: string
     createdAt: Date
 }
 const scope = { campaignId: String, sceneId: String },
@@ -36,7 +37,7 @@ const ops = new Schema<Operation>(
 ops.index({ campaignId: 1, operation: 1 }, { unique: true })
 ops.index({ campaignId: 1, sceneId: 1, actor: 1, draft: 1, state: 1, sequence: -1 })
 const assets = new Schema<Asset>(
-    { campaignId: String, key: String, mime: String, ratio: Number, operation: String, state: String },
+    { campaignId: String, key: String, mime: String, ratio: Number, operation: String, state: String, mediaId: String },
     { timestamps: true, collection: "campaign_token_assets" },
 )
 assets.index({ campaignId: 1, operation: 1 }, { unique: true })

@@ -1,5 +1,9 @@
 # Dungeons & Dicas
 
+## Biblioteca de campanha
+
+No lobby ou na mesa, abra **Biblioteca** para enviar imagens e consultar tentativas de geração. Em **Alterar retrato**, compare e enquadre a nova imagem antes de aplicá-la. O mestre também pode apresentar PDF, texto ou imagem, selecionar jogadores e administrar o acesso em **Compartilhados**. Quem estava ausente pode reabrir o material nessa seção. A revogação impede novos acessos pelo aplicativo; cópias já salvas continuam com quem as recebeu.
+
 ## Névoa de guerra nas campanhas com mestre
 
 Em **Iluminação e visão**, o mestre pode ligar **Exploração persistente** para que os jogadores reconheçam o terreno visitado e **Névoa manual** para revelar ou ocultar áreas na mesa. A lembrança escurecida mostra apenas o mapa. Use **Ver como** para conferir a perspectiva de cada jogador. Desligar os controles preserva as lembranças; **Reiniciar exploração** apaga o histórico selecionado após confirmação.

@@ -80,7 +80,7 @@ export async function tokenAccess(
             ...(master ? { missing } : {}),
             ...(key
                 ? {
-                      image: withBasePath(`${path}/${id}/image?v=${version}&r=${char?.revision ?? npc?.revision ?? 1}`),
+                      image: withBasePath(`${path}/${id}/image?v=${version}&r=${char?.revision ?? npc?.revision ?? revision}`),
                       gif: asset?.mime === "image/gif",
                   }
                 : {}),

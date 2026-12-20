@@ -125,6 +125,7 @@ export async function tokenService(
         const base = `/api/campaigns/${campaignId}/${draft ? "scenes/" + sceneId : "table"}/tokens`
         const list = [...items.values()]
         if (cmd?.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
+        if(cmd?.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
         const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version)
         const row = await loadBarriers(scope, session),
             graph = draft ? (row.draft ?? row.live) : row.live

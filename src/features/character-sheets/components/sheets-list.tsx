@@ -8,6 +8,7 @@ import { DeleteSheetDialog } from "@/features/character-sheets/components/delete
 import type { CharacterSheet } from "@/features/character-sheets/types/character-sheet.types"
 
 interface SheetsListProps {
+    actions?: (sheet:CharacterSheet)=>React.ReactNode
     actionLabel?: string
     sheets: CharacterSheet[]
     isLoading: boolean
@@ -31,6 +32,7 @@ const cardVariants = {
 }
 
 export function SheetsList({
+    actions,
     actionLabel,
     sheets,
     isLoading,
@@ -100,6 +102,7 @@ export function SheetsList({
                                 onRequestDelete={effectiveOnRequestDelete}
                                 showDelete={showDelete}
                             />
+                            {actions?.(sheet)}
                         </motion.div>
                     ))}
                 </AnimatePresence>

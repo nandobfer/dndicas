@@ -61,7 +61,13 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         const unbindTable = bindTable(channel, client, userId)
+        const mediaEvents=[CAMPAIGN_EVENTS.media,CAMPAIGN_EVENTS.generation,CAMPAIGN_EVENTS.shared,CAMPAIGN_EVENTS.mediaRevoked,'pusher:subscription_succeeded']
+        const handlers=mediaEvents.map(event=>(data?:{campaignId?:string;shareId?:string})=>{
+            window.dispatchEvent(new CustomEvent('campaign-media',{detail:{...data,revoked:event===CAMPAIGN_EVENTS.mediaRevoked,shared:event===CAMPAIGN_EVENTS.shared}}))
+        })
+        mediaEvents.forEach((event,i)=>channel.bind(event,handlers[i]))
         return () => {
+            mediaEvents.forEach((event,i)=>channel.unbind(event,handlers[i]))
             unbindTable()
             events.forEach((event) => channel.unbind(event, refresh))
             channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
