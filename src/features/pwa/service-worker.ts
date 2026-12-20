@@ -36,9 +36,9 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 // Somente o worker pode repetir o GET mantendo mode=navigate e destination=document.
 // Cada aviso só pode testar sua própria requisição. Nunca guardar a resposta.
 const pending = new Map();
-function rememberNavigation(id, request) {
+function rememberNavigation(id, request, table) {
     if (!id) return;
-    const entry = {request, expires:0};
+    const entry = {request, table, expires:0};
     pending.set(id, entry);
     renew(id, entry);
 }
@@ -53,7 +53,7 @@ async function probeDocument(id) {
     try {
         const response = await fetch(entry.request.clone());
         response.body?.cancel().catch(() => {});
-        return response.status >= 500 ? 'waiting' : 'ready';
+        return entry.table && response.status >= 500 ? 'waiting' : 'ready';
     } catch { return 'waiting'; }
 }
 self.addEventListener('message', event => {
@@ -74,10 +74,10 @@ async function navigate(request, table, id) {
     try {
         const response = await fetch(request);
         if (!table || response.status < 500) return response;
-        rememberNavigation(id, request);
+        rememberNavigation(id, request, table);
         return html(config.table);
     } catch {
-        rememberNavigation(id, request);
+        rememberNavigation(id, request, table);
         if (table) return html(config.table);
         if (config.legacy) return html(config.page);
         try {

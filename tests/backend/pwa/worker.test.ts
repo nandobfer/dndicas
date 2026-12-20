@@ -109,7 +109,7 @@ it.each([GET, legacy])('repete apenas a navegação do próprio cliente e descar
             return postMessage.mock.calls[0][0]
         }
         expect(await probe('outra')).toBe('missing')
-        expect(await probe('aba')).toBe('waiting')
+        expect(await probe('aba')).toBe('ready') // HTTP 503 no catálogo confirma conectividade
         expect(await probe('aba')).toBe('waiting')
         expect(await probe('aba')).toBe('ready')
         expect(request.clone).toHaveBeenCalledTimes(3)
@@ -117,6 +117,37 @@ it.each([GET, legacy])('repete apenas a navegação do próprio cliente e descar
         expect(sw.put).not.toHaveBeenCalled()
         await vi.advanceTimersByTimeAsync(90001)
         expect(await probe('aba')).toBe('missing')
+    } finally { vi.useRealTimers() }
+})
+
+it.each([
+    ['/spells?q=teste', 200, true],
+    ['/spells?q=teste', 503, true],
+    ['/campanhas/0123456789abcdef12345678?mesa=1', 200, false],
+] as const)('após cinco recargas, confirma HTTP 503 em %s com HEAD %i', async (path, status, reload) => {
+    vi.useFakeTimers()
+    try {
+        const sw = await runtime()
+        const location = {href:'https://app.test'+path, reload:vi.fn()}
+        const request = {url:location.href, method:'GET', mode:'navigate', destination:'document', headers:new Headers(), clone:vi.fn()}
+        request.clone.mockReturnValue({...request})
+        sw.fetch.mockRejectedValueOnce(Error('offline')).mockResolvedValue(new Response(null,{status:503}))
+        const page = await sw.dispatch('fetch',{request,resultingClientId:'aba'})
+        const script = (await page.text()).match(/<script>([\s\S]+)<\/script>/)![1]
+        class Channel {
+            port1 = {close:vi.fn(),onmessage:vi.fn()}
+            port2 = {postMessage:(data:string)=>this.port1.onmessage({data})}
+        }
+        const controller = {postMessage:(data:string,ports:unknown[])=>sw.dispatch('message',{source:{id:'aba'},data,ports})}
+        const addEventListener = vi.fn()
+        runInNewContext(script,{location,history:{state:{offlineRetry:5,tableRetry:5},replaceState:vi.fn()},
+            navigator:{onLine:true,serviceWorker:{controller}},MessageChannel:Channel,document:{getElementById:()=>({})},
+            fetch:vi.fn().mockResolvedValue({status}),setTimeout,clearTimeout,setInterval,addEventListener})
+        await addEventListener.mock.calls[0][1]()
+        await vi.advanceTimersByTimeAsync(30000)
+        expect(request.clone).toHaveBeenCalledOnce()
+        expect(location.reload).toHaveBeenCalledTimes(reload ? 1 : 0)
+        if (reload) expect((await sw.navigate(path)).status).toBe(503)
     } finally { vi.useRealTimers() }
 })
 

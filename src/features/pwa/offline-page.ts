@@ -50,8 +50,8 @@ export async function offlinePage() {
              if (checking || !navigator.onLine) return;
              checking = true;
              try {
-                 const response = await fetch(location.href, {method:'HEAD', cache:'no-store', redirect:'manual'});
-                 if (response.status < 500 && (failures < ${MAX_AUTO_RELOADS} || await documentReady())) {
+                 await fetch(location.href, {method:'HEAD', cache:'no-store', redirect:'manual'});
+                 if (failures < ${MAX_AUTO_RELOADS} || await documentReady()) {
                      history.replaceState({...history.state, offlineRetry:Math.min(${MAX_AUTO_RELOADS}, failures + 1)}, '');
                      location.reload();
                      return;

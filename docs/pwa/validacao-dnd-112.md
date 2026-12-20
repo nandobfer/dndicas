@@ -36,6 +36,10 @@ No Chromium com HTTPS local (`https://127.0.0.1:40233`), a navegação inicial e
 
 No Chromium em `https://127.0.0.1:37739`, com temporizadores das páginas acelerados 20 vezes, a navegação inicial e as cinco primeiras recargas falharam na mesa e no aviso geral. HEAD e GET comuns responderam 200 durante todo o ensaio. O servidor recebeu as confirmações do worker com `Sec-Fetch-Mode: navigate`. Duas confirmações ainda falharam sem recarregar o aviso. Na terceira, o documento voltou e ambas as telas retomaram suas URLs sem evento `online` ou clique, inclusive `/spells?teste=1#item`. Os testes cobriram também o isolamento entre abas, expiração da requisição e retomada sem o registro em memória.
 
+## Revisão 5 — 20/12/2026
+
+No Chromium com HTTPS local (`https://127.0.0.1:33603`) e temporizadores acelerados 20 vezes, após cinco recargas frustradas e HEAD em 200, o catálogo exibiu o HTML de manutenção da origem com HTTP 503 em `/spells?teste=1#item`. A mesa continuou aguardando em 503 e retomou quando o documento respondeu 200. Os testes automatizados também cobriram o evento `online` com HEAD e documento em 503 no catálogo.
+
 ## Roteiro pendente na prévia HTTPS do Opex
 
 Registrar data, URL, versões A/B, dispositivo, SO, navegador e resultado por cenário. Anexar capturas sem credenciais ou dados privados. Usar a mesma origem isolada nas duas publicações.
