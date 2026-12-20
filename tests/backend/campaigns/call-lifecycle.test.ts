@@ -17,16 +17,18 @@ import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { admissions, review, revoke, recover } from "@/features/livekit/server/recovery"
 import { deployment } from "@/lib/integrations/deployment"
 const remove = vi.hoisted(() => vi.fn())
+// O limite de ingressos por usuário sobrevive entre casos no mesmo processo.
+let playerId: string
 vi.mock("@/lib/db", () => ({ dbConnect: async () => {}, recordAudit: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
 vi.mock("@/features/hocuspocus/server/lifecycle", () => ({ invalidateRooms: vi.fn() }))
 vi.mock("@/features/campaigns/server/tool-realtime", () => ({ clearTools: vi.fn() }))
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: "owner" }) }))
 vi.mock("@/features/auth/auth-options", () => ({ getAuthIntegrationSettings: async () => ({ maxAgeSeconds: 900 }) }))
-vi.mock("next-auth/jwt", () => ({ getToken: async () => ({ id: "player", iat: Date.now() / 1000, exp: Date.now() / 1000 + 600 }) }))
+vi.mock("next-auth/jwt", () => ({ getToken: async () => ({ id: playerId, iat: Date.now() / 1000, exp: Date.now() / 1000 + 600 }) }))
 vi.mock("@/features/perfix/server/access", () => ({
-    requireAccess: async () => ({ userId: "player", realUserId: "player" }),
-    resolveAccess: async () => ({ userId: "player" }),
+    requireAccess: async () => ({ userId: playerId, realUserId: playerId }),
+    resolveAccess: async () => ({ userId: playerId }),
     requirePermissions: vi.fn(),
 }))
 vi.mock("@/features/users/models/user", () => ({
@@ -50,6 +52,7 @@ async function seed(env = deployment("livekit")) {
 }
 let repl: MongoMemoryReplSet
 beforeEach(async () => {
+    playerId = new mongoose.Types.ObjectId().toString()
     vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", "1")
     vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", Buffer.alloc(32, 9).toString("base64"))
     vi.spyOn(sdk.RoomServiceClient.prototype, "removeParticipant").mockImplementation(remove)
@@ -98,7 +101,12 @@ async function fixture() {
     const campaign = await CampaignModel.create({ name: "Teste", ownerId: "owner" })
     const id = String(campaign._id)
     const [, player] = await MemberModel.create(
-        (["owner", "player"] as const).map((role) => ({ role, userId: role, campaignId: campaign._id, primaryColor: "#aabbcc" })),
+        (["owner", "player"] as const).map((role) => ({
+            role,
+            userId: role === "player" ? playerId : role,
+            campaignId: campaign._id,
+            primaryColor: "#aabbcc",
+        })),
     )
     const origin = deployment("livekit").origin
     const enter = () =>
@@ -204,6 +212,61 @@ it("dois primeiros POSTs sobrepostos recebem JWTs da mesma admissão", async () 
         barrier.mockRestore()
     }
 })
+it.each(["closing", "excluída"])("após E11000, a aba atrasada não reabre nem recria a admissão %s", async (state) => {
+    const { enter, id } = await fixture()
+    const firstRead = Promise.withResolvers<void>()
+    const allowInsert = Promise.withResolvers<void>()
+    const reread = Promise.withResolvers<void>()
+    const allowRetry = Promise.withResolvers<void>()
+    const sign = sdk.AccessToken.prototype.toJwt
+    let calls = 0
+    // A outra aba grava entre a leitura vazia e o upsert. Só o caminho de E11000 assina novamente.
+    const barrier = vi.spyOn(sdk.AccessToken.prototype, "toJwt").mockImplementation(async function (this: sdk.AccessToken) {
+        const attempt = ++calls
+        const token = await sign.call(this)
+        if (attempt === 1) {
+            firstRead.resolve()
+            await allowInsert.promise
+        } else if (attempt === 3) {
+            reread.resolve()
+            await allowRetry.promise
+        }
+        return token
+    })
+    const delayed = enter()
+    try {
+        await firstRead.promise
+        expect((await enter()).status).toBe(200)
+        allowInsert.resolve()
+        await Promise.race([
+            reread.promise,
+            delayed.then(() => {
+                throw Error("Ingresso terminou antes da releitura")
+            }),
+        ])
+        const row = await admissions().findOne({ campaign: id, closing: false })
+        expect(row).toBeTruthy()
+        const c = await config()
+        if (state === "closing") {
+            remove.mockRejectedValueOnce(Error("offline"))
+            await expect(revoke(row!, c)).rejects.toThrow("offline")
+        } else {
+            await revoke(row!, c)
+        }
+        const expected = state === "closing" ? [{ ...row, closing: true }] : []
+        expect(await admissions().find({ campaign: id }).toArray()).toEqual(expected)
+        allowRetry.resolve()
+        const response = await delayed
+        expect(response.status).toBe(503)
+        expect(await response.text()).not.toMatch(/"token"|eyJ[\w-]+\.[\w-]+\.[\w-]+/)
+        expect(await admissions().find({ campaign: id }).toArray()).toEqual(expected)
+    } finally {
+        allowInsert.resolve()
+        allowRetry.resolve()
+        barrier.mockRestore()
+        await delayed
+    }
+})
 it("remoção atrasada após expiração do lease só alcança a geração anterior", async () => {
     const { enter, id, memberId } = await fixture()
     const first = (await (await enter()).json()).data
@@ -236,7 +299,7 @@ it("remoção atrasada após expiração do lease só alcança a geração anter
     }
     expect(current).not.toBe(first.identity)
     expect(connected).toEqual(new Set([current]))
-    expect(await roster(id, "player")).toEqual([{ memberId, identity: current }])
+    expect(await roster(id, playerId)).toEqual([{ memberId, identity: current }])
 })
 it("um único revisor expulsa e o snapshot antigo não alcança a readmissão", async () => {
     const { enter, id } = await fixture()
