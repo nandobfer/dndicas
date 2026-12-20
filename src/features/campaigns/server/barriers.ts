@@ -33,6 +33,7 @@ export async function readProjection(who: Scope, owner: boolean, session: Client
         ...projectBarriers(row.draft ?? row.live, row.draftStamp ?? row.stamp, true),
         undo: top.undo?.operation,
         redo: top.redo?.operation,
+        ...(row.baseMap ? { pendingMap: true } : {}),
         conflict,
     }
 }

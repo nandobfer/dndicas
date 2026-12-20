@@ -11,6 +11,7 @@ import { Barriers } from "@/features/campaigns/models/barriers"
 import { TableOps } from "@/features/campaigns/models/table-operations"
 import { GET } from "@/app/api/campaigns/[id]/battlemaps/[[...path]]/route"
 import { route as barriers } from "@/features/campaigns/server/barriers"
+import { sceneRoute } from "@/features/campaigns/server/scenes"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { append } from "@/features/campaigns/battlemaps/geometry"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
@@ -259,6 +260,35 @@ it("atualiza a base após renomear e rejeita outra edição concorrente até nov
     expect(renewed.original).toEqual(graph)
     await update(renewed, "apply", fresh)
     expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(graph.walls.length)
+}, 30000)
+it("exige resolver a troca A → B antes de salvar C pelo editor de cenas", async () => {
+    const a = await correctedMap(),
+        b = await correctedMap(),
+        c = await correctedMap()
+    const link = (d: Draft) => ({ mapId: d.mapId!, mapVersionId: d.versionId! })
+    const scene = await Scenes.create({ campaignId: id, ...link(a), grid: a.grid, name: "Entrada", revision: 1 })
+    const sceneId = String(scene._id)
+    const applied = await update(b, "apply", { name: "Entrada", sceneId, revision: 1, stamp: "", replace: true })
+    const edit = (d: Draft, revision: number) =>
+        sceneRoute(request("PATCH", revision, { ...link(d), name: "Salão" }, crypto.randomUUID()), {
+            params: Promise.resolve({ id, path: [sceneId] }),
+        })
+    expect((await edit(b, 2)).status).toBe(200)
+    const refused = await edit(c, 3)
+    expect(refused.status).toBe(409)
+    expect(await refused.text()).toContain("rascunho")
+    expect(await Scenes.findById(sceneId).lean()).toMatchObject({ ...link(b), revision: 3, name: "Salão" })
+    const view = await barriers(request("GET", 3, undefined, crypto.randomUUID()), { params: Promise.resolve({ id, sceneId }) })
+    expect((await view.json()).data).toMatchObject({ pendingMap: true, conflict: false, stamp: applied.stamp })
+    const discard = (revision: number) =>
+        barriers(request("POST", revision, { action: "discard", stamp: applied.stamp }, crypto.randomUUID()), {
+            params: Promise.resolve({ id, sceneId, path: ["commands"] }),
+        })
+    expect((await discard(3)).status).toBe(200)
+    expect(await Scenes.findById(sceneId).lean()).toMatchObject({ ...link(a), revision: 4, name: "Salão" })
+    expect((await edit(c, 4)).status).toBe(200)
+    expect((await discard(5)).status).toBe(409)
+    expect(await Scenes.findById(sceneId).lean()).toMatchObject({ ...link(c), grid: c.grid, revision: 5 })
 }, 30000)
 it("descarta mapa e grade junto com as barreiras sem desfazer a abertura ao vivo", async () => {
     const d = await correctedMap(),

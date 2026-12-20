@@ -23,4 +23,5 @@
 - Se a cena vinculada mudou, confira a revisão, o mapa e o resumo de barreiras e confirme **Atualizar base da cena**. `POST /:id/refresh-base` verifica a revisão e o `stamp` atuais e atualiza a referência privada sem trocar o resultado salvo. A aplicação continua separada e verifica ambos outra vez.
 - A primeira substituição guarda `baseMap` junto à base de barreiras, independentemente da retenção do histórico. Descartar o rascunho também restaura mapa, versão e grade na transação da cena, preservando a geometria ao vivo. A publicação limpa essa base.
 
+- Enquanto existir `baseMap`, o editor de cenas permite renomear, mas recusa trocar o mapa ou a versão (409). Para liberar a troca, o mestre pode publicar a preparação ou usar **Descartar rascunho** em **Paredes e portas**, disponível também sem conflito ao vivo. Só a projeção privada recebe `pendingMap`.
 Ver [ensaios e limitações](../../docs/campaigns/validacao-dnd-99.md).

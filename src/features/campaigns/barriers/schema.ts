@@ -38,6 +38,7 @@ export type Projection = {
     undo?: string
     redo?: string
     conflict?: boolean
+    pendingMap?: boolean
 }
 export const emptyGraph = (): Graph => ({ vertices: [], walls: [], doors: [], enabled: false })
 export const barrierCommand = z.discriminatedUnion("action", [

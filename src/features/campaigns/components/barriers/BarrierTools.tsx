@@ -282,9 +282,9 @@ export function BarrierTools({
                     </Button>
                 )}
             </div>
-            {view.conflict && (
+            {(view.conflict || view.pendingMap) && (
                 <p>
-                    Conflito com a mesa.{" "}
+                    {view.conflict ? "Conflito com a mesa." : "Troca de mapa pendente."}{" "}
                     <Button
                         disabled={disabled}
                         onClick={() => {

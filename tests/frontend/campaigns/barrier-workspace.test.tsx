@@ -10,7 +10,7 @@ import { corridor } from "../../backend/campaigns/barrier-fixture"
 import { toast } from "sonner"
 afterEach(cleanup)
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn() } }))
-function setup(owner: boolean, x = 35, canMove = true, locked = false) {
+function setup(owner: boolean, x = 35, canMove = true, locked = false, pendingMap = false) {
     const scope = toolScope(),
         send = vi.fn(),
         graph = corridor(),
@@ -29,6 +29,7 @@ function setup(owner: boolean, x = 35, canMove = true, locked = false) {
         color: "#fff",
     }))
     const view = {
+        pendingMap,
         stamp: "s",
         enabled: true,
         graph: owner ? graph : undefined,
@@ -69,6 +70,19 @@ it("preserva o aviso de tranca mesmo à distância", () => {
     click(35)
     expect(send).not.toHaveBeenCalled()
     expect(toast.info).toHaveBeenCalledOnce()
+})
+it("oferece descarte confirmado da troca de mapa mesmo sem conflito ao vivo", () => {
+    const { send } = setup(true, 35, true, false, true)
+    vi.stubGlobal("confirm", vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true))
+    try {
+        const button = screen.getByText("Descartar rascunho")
+        fireEvent.click(button)
+        expect(send).not.toHaveBeenCalled()
+        fireEvent.click(button)
+        expect(send).toHaveBeenCalledWith({ action: "discard", stamp: "s" })
+    } finally {
+        vi.unstubAllGlobals()
+    }
 })
 it("oferece propriedades ao mestre e permite mudar a largura", () => {
     const { click, send } = setup(true)
