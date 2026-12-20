@@ -7,7 +7,7 @@ import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
-import { useCampaignBarriers } from "../../hooks/useCampaignBarriers"
+import { useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
 import { TableContextMenu } from "../tools/TableContextMenu"
 import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
@@ -92,7 +92,7 @@ function Session({
     publication?: number
     draft?: boolean
     paused: boolean
-    saved?: (from: number, to: number) => void
+    saved?: BarrierSaved
 }) {
     const [control, attach] = useState<Control | null>(null),
         [pan, mode] = useState(false),

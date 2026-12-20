@@ -21,6 +21,8 @@ const scene = {
 }
 vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
     useCampaignScenes: () => ({
+        requiredRevision: {},
+        isCurrent: () => true,
         list: {
             data: {
                 items: [scene],

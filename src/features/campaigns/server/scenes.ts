@@ -8,6 +8,7 @@ import { withBasePath } from "@/lib/base-path"
 import { recordAudit } from "@/lib/db"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
 import { Scenes, SceneOperations } from "../models/scenes"
+import { Barriers } from "../models/barriers"
 import { Maps, MapVersions, MapAssets } from "../models/maps"
 import { objectId, sceneInput, type Scene } from "../scenes/schema"
 import { missing, requireCampaignOwner, requireReadingOwner } from "./access"
@@ -101,7 +102,7 @@ async function library(campaignId: string, actor: string, target?: string) {
     return ok(target ? data.items[0] : data, { headers: privateHeaders })
 }
 
-async function calibrated(campaignId: string, mapId: string, version: string, newLink: boolean, session: ClientSession) {
+export async function calibrated(campaignId: string, mapId: string, version: string, newLink: boolean, session: ClientSession) {
     const { v } = await snapshot(campaignId, mapId, version, session)
     if (!v.calibrated) throw new DomainError(400, "Confirme a calibração do mapa antes de criar a cena.")
     if (
@@ -187,6 +188,12 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (action === "delete") await scene.deleteOne({ session })
         else {
             const newLink = !!input && (source?.mapVersionId !== mapVersionId || source.mapId !== mapId)
+            if (action === "edit" && newLink && (await Barriers.exists({ campaignId, sceneId: id, baseMap: { $exists: true } }).session(session)))
+                throw new DomainError(
+                    409,
+                    "Antes de trocar o mapa ou a versão, descarte o rascunho em Paredes e portas ou publique a preparação atual.",
+                    "SCENE_MAP_PENDING",
+                )
             const grid = await calibrated(campaignId, mapId, mapVersionId, newLink, session)
             if (editing || creating) {
                 scene.set({

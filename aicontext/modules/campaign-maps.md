@@ -1,5 +1,7 @@
 # Mapas de campanhas humanas · DND-86
 
+[Battlemaps](campaign-battlemaps.md) usa `snapshot` para detectar sobre a versão calibrada, preservando EXIF, grade e arquivo. Uma arte gerada passa por `stageAsset`; só **Salvar mapa** cria o mapa e sua versão calibrada. A geometria fica na preparação privada.
+
 A [exploração](campaign-exploration.md) acompanha a imagem orientada por cena e asset. A grade e a versão da publicação podem mudar sem deslocar a memória. Use a rota privada da mesa para os fragmentos lembrados.
 
 As [ferramentas da mesa](campaign-tools.md) usam `createProjector` com o retângulo atual, dimensões CSS e câmera. O DPR afeta só a resolução interna. `centerOn` espera o fim da captura e descarta pedidos expirados.

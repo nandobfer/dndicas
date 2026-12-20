@@ -13,12 +13,14 @@ export function PreparationWindow({
     children,
     close,
     editor = false,
+    wide = false,
     hidden = false,
 }: {
     title: string
     children: ReactNode
     close: () => void
     editor?: boolean
+    wide?: boolean
     hidden?: boolean
 }) {
     const [mini, minimize] = useState(false)
@@ -28,14 +30,17 @@ export function PreparationWindow({
         <div hidden={hidden} className="safe-window-layer pointer-events-none fixed inset-0 z-[48]">
             <div hidden={mini}>
                 <GlassWindow
-                    id={editor ? "scene-editor" : "preparation"}
+                    id={wide ? "battlemap-editor" : editor ? "scene-editor" : "preparation"}
                     title={title}
                     onClose={() => (guard.current ? guard.current(close) : close())}
                     onMinimize={() => minimize(true)}
                     onFocus={() => {}}
                     zIndex={1}
                     initialPosition={editor ? positions.editor : positions.preparation}
-                    initialSize={{ width: editor ? "min(820px,88vw)" : "min(720px,90vw)", height: "min(780px, calc(100dvh - 6rem))" }}
+                    initialSize={{
+                        width: wide ? "min(1440px,94vw)" : editor ? "min(820px,88vw)" : "min(720px,90vw)",
+                        height: wide ? "90dvh" : "min(780px, calc(100dvh - 6rem))",
+                    }}
                     minSize={{ width: 360, height: 300 }}
                 >
                     <PreparationVisible.Provider value={visible}>

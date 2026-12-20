@@ -47,7 +47,8 @@ ops.index(
     { partialFilterExpression: { drawingFields: { $exists: true } } },
 )
 ops.index({ campaignId: 1, sceneId: 1, version: 1, actor: 1, memberId: 1, state: 1, sequence: -1 })
-export type BarrierChange = { before: Graph; after: Graph }
+export type SceneMap = { mapId: string; mapVersionId: string; grid: import("../maps/schema").Grid }
+export type BarrierChange = { before: Graph; after: Graph; maps?: { before: SceneMap; after: SceneMap } }
 type Delta = Pick<Op, "campaignId" | "sceneId" | "version" | "operation"> & {
     token?: Change
     drawing?: DrawingChange

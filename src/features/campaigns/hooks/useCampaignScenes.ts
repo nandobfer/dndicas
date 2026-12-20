@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "@/lib/api"
 import type { Campaign } from "../types"
 import type { Library, Scene, SceneInput } from "../scenes/schema"
@@ -15,6 +15,16 @@ export type Command = {
 export function useCampaignScenes(campaign: Campaign, paused: boolean) {
     const list = useCampaignResource<Library>(campaign, "scenes"),
         client = useQueryClient()
+    // Uma leitura atrasada da biblioteca não pode substituir a revisão confirmada pelo descarte.
+    type Revisions = Record<string, number>
+    const revisionKey = ["campaigns", campaign.me.userId, campaign.id, "scenes", "required-revisions"]
+    const { data: requiredRevision = {} } = useQuery<Revisions>({ queryKey: revisionKey, queryFn: skipToken })
+    function requireRevision(id: string, revision: number) {
+        client.setQueryData<Revisions>(revisionKey, (prev) => ({ ...prev, [id]: Math.max(prev?.[id] ?? 0, revision) }))
+    }
+    function isCurrent(scene: Scene) {
+        return scene.revision >= (client.getQueryData<Revisions>(revisionKey)?.[scene.id] ?? 0)
+    }
     const controller = useRef<AbortController | null>(null)
     const locked = paused || list.paused || !list.data || campaign.status !== "active"
     useEffect(() => () => controller.current?.abort(), [])
@@ -51,5 +61,5 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean) {
             if (cmd.action === "activate" || cmd.action === "delete") void client.invalidateQueries({ queryKey: [...key, "table"] })
         },
     })
-    return { list, locked: locked || mutation.isPending, busy: mutation.isPending, save: mutation.mutateAsync }
+    return { list, requiredRevision, requireRevision, isCurrent, locked: locked || mutation.isPending, busy: mutation.isPending, save: mutation.mutateAsync }
 }

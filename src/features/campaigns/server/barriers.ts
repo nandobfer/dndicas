@@ -8,7 +8,7 @@ import { recordAudit } from "@/lib/db"
 import { draftCommand } from "../barriers/schema"
 import { Barriers } from "../models/barriers"
 import { Scenes } from "../models/scenes"
-import { TableOps, Changes, type Scope } from "../models/table-operations"
+import { TableOps, Changes, type Scope, type BarrierChange } from "../models/table-operations"
 import { changed, checked, loadBarriers, mergeGraph, projectBarriers } from "./barrier-scenes"
 import { missing, requireActiveCampaign, requireCampaignMember, requireCampaignOwner } from "./access"
 import { invalid } from "./preparation"
@@ -33,6 +33,7 @@ export async function readProjection(who: Scope, owner: boolean, session: Client
         ...projectBarriers(row.draft ?? row.live, row.draftStamp ?? row.stamp, true),
         undo: top.undo?.operation,
         redo: top.redo?.operation,
+        ...(row.baseMap ? { pendingMap: true } : {}),
         conflict,
     }
 }
@@ -77,57 +78,7 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
             return { sceneRevision: old.revision, repeat: true }
         }
         if (String(scene.revision) !== req.headers.get("If-Match")) throw changed()
-        const row = await loadBarriers(scope, session),
-            before = row.draft ?? row.live
-        if (cmd.stamp !== (row.draftStamp ?? row.stamp)) throw changed()
-        const sequence = ++campaign.revision
-        if (cmd.action === "discard") {
-            await Barriers.updateOne(scope, { $unset: { draft: 1, base: 1, draftStamp: 1 } }, { session })
-            await retire({ ...scope, version: -1 }, session)
-        } else {
-            const top = await tableStack(who, session)
-            let next
-            if (cmd.action === "replace" || cmd.action === "ambient") {
-                next = structuredClone(
-                    cmd.action === "ambient" ? { ...before, ambient: cmd.ambient } : { ...cmd.graph, ambient: before.ambient },
-                )
-                const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
-                if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
-            } else if (cmd.action === "undo" || cmd.action === "redo") {
-                const entry = top[cmd.action]
-                if (!entry || entry.operation !== cmd.operation) throw changed()
-                const change = (await Changes.findOne({ ...scope, operation: entry.operation }).session(session))?.barrier
-                if (!change) throw changed()
-                next = cmd.action === "undo" ? change.before : change.after
-                await TableOps.updateOne({ _id: entry._id }, { $set: { state: cmd.action === "undo" ? "redo" : "undo" } }, { session })
-            } else throw invalid()
-            const after = checked(next, before, sequence)
-            if (cmd.action === "replace" || cmd.action === "ambient")
-                await new Changes({ ...scope, version: -1, operation, barrier: { before, after } }).save({ session })
-            await Barriers.updateOne(
-                scope,
-                {
-                    $set: { base: row.base ?? row.live, draft: after, draftStamp: randomUUID() },
-                    $setOnInsert: { live: row.live, stamp: row.stamp },
-                },
-                { session, upsert: true },
-            )
-        }
-        scene.revision++
-        scene.updatedBy = actor
-        await scene.save({ session })
-        await campaign.save({ session, timestamps: false })
-        await new TableOps({
-            ...who,
-            operation,
-            sequence,
-            signature,
-            accessVersion: campaign.accessVersion,
-            kind: "barriers",
-            state: cmd.action === "replace" || cmd.action === "ambient" ? "undo" : "done",
-            revision: scene.revision,
-        }).save({ session })
-        return { sceneRevision: scene.revision, repeat: false }
+        return writePrivateBarrier({ campaign, scene, who, cmd, signature, operation, session })
     })
     if ("view" in result) return ok(result.view, { headers: privateHeaders })
     if (!result.repeat) {
@@ -142,3 +93,84 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
     }
     return ok(result, { headers: privateHeaders })
 })
+
+export async function writePrivateBarrier({
+    campaign,
+    scene,
+    who,
+    cmd,
+    signature,
+    operation,
+    session,
+    maps,
+}: {
+    maps?: BarrierChange["maps"]
+    campaign: Awaited<ReturnType<typeof requireCampaignOwner>>
+    scene: InstanceType<typeof Scenes>
+    who: Scope
+    cmd: z.infer<typeof draftCommand>
+    signature: string
+    operation: string
+    session: ClientSession
+}) {
+    const { campaignId, sceneId, actor } = who,
+        scope = { campaignId, sceneId }
+    const row = await loadBarriers(scope, session),
+        before = row.draft ?? row.live
+    if (cmd.stamp !== (row.draftStamp ?? row.stamp)) throw changed()
+    const sequence = ++campaign.revision
+    if (cmd.action === "discard") {
+        if (row.baseMap) Object.assign(scene, row.baseMap)
+        await Barriers.updateOne(scope, { $unset: { draft: 1, base: 1, baseMap: 1, draftStamp: 1 } }, { session })
+        await retire({ ...scope, version: -1 }, session)
+    } else {
+        const top = await tableStack(who, session)
+        let next
+        if (cmd.action === "replace" || cmd.action === "ambient") {
+            next = structuredClone(
+                cmd.action === "ambient" ? { ...before, ambient: cmd.ambient } : { ...cmd.graph, ambient: before.ambient },
+            )
+            const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
+            if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
+        } else if (cmd.action === "undo" || cmd.action === "redo") {
+            const entry = top[cmd.action]
+            if (!entry || entry.operation !== cmd.operation) throw changed()
+            const change = (await Changes.findOne({ ...scope, operation: entry.operation }).session(session))?.barrier
+            if (!change) throw changed()
+            if (change.maps) {
+                const { before, after } = change.maps
+                if (scene.mapVersionId !== (cmd.action === "undo" ? after : before).mapVersionId) throw changed()
+                Object.assign(scene, cmd.action === "undo" ? before : after)
+            }
+            next = cmd.action === "undo" ? change.before : change.after
+            await TableOps.updateOne({ _id: entry._id }, { $set: { state: cmd.action === "undo" ? "redo" : "undo" } }, { session })
+        } else throw invalid()
+        const after = checked(next, before, sequence)
+        if (cmd.action === "replace" || cmd.action === "ambient")
+            await new Changes({ ...scope, version: -1, operation, barrier: { before, after, ...(maps ? { maps } : {}) } }).save({ session })
+        await Barriers.updateOne(
+            scope,
+            {
+                $set: { base: row.base ?? row.live, draft: after, draftStamp: randomUUID(),
+                    ...(maps && !row.baseMap ? { baseMap: maps.before } : {}) },
+                $setOnInsert: { live: row.live, stamp: row.stamp },
+            },
+            { session, upsert: true },
+        )
+    }
+    scene.revision++
+    scene.updatedBy = actor
+    await scene.save({ session })
+    await campaign.save({ session, timestamps: false })
+    await new TableOps({
+        ...who,
+        operation,
+        sequence,
+        signature,
+        accessVersion: campaign.accessVersion,
+        kind: "barriers",
+        state: cmd.action === "replace" || cmd.action === "ambient" ? "undo" : "done",
+        revision: scene.revision,
+    }).save({ session })
+    return { sceneRevision: scene.revision, repeat: false }
+}

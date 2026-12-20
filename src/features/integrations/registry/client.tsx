@@ -20,6 +20,7 @@ import { Markdown } from "@/components/ui/opex/markdown"
 import { withBasePath } from "@/lib/base-path"
 import { useAiFeatureRealtime } from "@/features/ai/hooks/useAi"
 import { ImageGeneratorTab } from "@/features/ai/components/agents/ImageGeneratorTab"
+import { BattlemapTab } from "@/features/ai/components/agents/BattlemapTab"
 import { EntityUnderstandingTab } from "@/features/ai/components/agents/EntityUnderstandingTab"
 import { EntityImportTab } from "@/features/ai/components/agents/EntityImportTab"
 import { OpexAgentTab } from "@/features/opex-agent/components/settings/OpexAgentTab"
@@ -40,6 +41,7 @@ import {LiveKitCard} from '@/features/livekit/Card'
 /** Abas do hub "Agentes" (`/integracoes/ia`): uma por agente do dndicas que usa IA, mais o Redator de termos. */
 export const AGENT_TABS: readonly AiHubTab[] = [
     { id: "gerador-imagens", label: "Gerador de imagens", icon: ImagePlus, component: ImageGeneratorTab },
+    { id: "battlemaps", label: "Battlemaps", icon: ImagePlus, component: BattlemapTab },
     { id: "entender-com-ia", label: "Entender com IA", icon: Sparkles, component: EntityUnderstandingTab },
     { id: "importador-5etools", label: "Importador 5etools", icon: Languages, component: EntityImportTab },
     { id: "agente-opex", label: "Agente Opex", icon: Bot, component: OpexAgentTab },

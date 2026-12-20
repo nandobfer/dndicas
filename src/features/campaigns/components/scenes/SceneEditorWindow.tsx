@@ -1,5 +1,6 @@
-import { useContext, useImperativeHandle, useState, useRef } from "react"
+import { lazy, Suspense, useContext, useImperativeHandle, useState, useRef } from "react"
 import { isAxiosError } from "axios"
+import { onlineManager } from "@tanstack/react-query"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -13,15 +14,35 @@ import { SceneViewport } from "../maps/SceneViewport"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 
+const Battlemap = lazy(() => import("../battlemaps/BattlemapWindow"))
+
+// A consulta compartilhada pode ficar pausada até a reconexão. O editor pode parar de esperar por ela.
+async function reloadAfterDiscard(reload: () => Promise<Scene | undefined>) {
+    const interrupted = Promise.withResolvers<undefined>()
+    const timeout = setTimeout(() => interrupted.resolve(undefined), 10_000)
+    const unsubscribe = onlineManager.subscribe((online) => {
+        if (!online) interrupted.resolve(undefined)
+    })
+    try {
+        const request = reload().catch(() => undefined)
+        if (!onlineManager.isOnline()) return undefined
+        return await Promise.race([request, interrupted.promise])
+    } finally {
+        clearTimeout(timeout)
+        unsubscribe()
+    }
+}
+
 export function SceneEditorWindow({
     campaign,
     initial,
     close,
     save,
     locked,
-    busy,
+    busy: saving,
     maps,
     reload,
+    onDiscarded,
     visible,
 }: {
     campaign: Campaign
@@ -32,9 +53,12 @@ export function SceneEditorWindow({
     busy: boolean
     maps: () => void
     reload: () => Promise<Scene | undefined>
+    onDiscarded?: (sceneId: string, revision: number) => void
     visible: boolean
 }) {
     const [base, setBase] = useState(initial),
+        [battle, prepare] = useState(false),
+        [restore, setRestore] = useState<"loading" | "failed">(),
         [name, rename] = useState(initial?.name ?? ""),
         [map, pick] = useState(initial),
         [error, fail] = useState(""),
@@ -44,6 +68,7 @@ export function SceneEditorWindow({
         [replaceMap, setReplaceMap] = useState(false)
     const lib = useCampaignMaps(campaign, locked),
         op = useRef("")
+    const busy = saving || restore === "loading"
     const dirty = name !== (base?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
     function requestClose(finish: () => void) {
         if (busy) return
@@ -83,6 +108,23 @@ export function SceneEditorWindow({
     }
     return (
         <PreparationWindow editor hidden={!visible} title={`Preparando: ${name || "Nova cena"}`} close={leave}>
+            {base && battle && (
+                <Suspense>
+                    <Battlemap
+                        campaign={campaign}
+                        source={{ mapId: base.mapId, versionId: base.mapVersionId, sceneId: base.id }}
+                        close={() => {
+                            prepare(false)
+                            void reload().then((next) => {
+                                if (next) {
+                                    setBase(next)
+                                    pick(next)
+                                }
+                            })
+                        }}
+                    />
+                </Suspense>
+            )}
             <div
                 className="flex h-full flex-col gap-3 overflow-auto p-1"
                 onKeyDown={(e) => {
@@ -100,6 +142,11 @@ export function SceneEditorWindow({
                         op.current = ""
                     }}
                 />
+                {base && (
+                    <Button disabled={locked || busy || dirty || !!restore} onClick={() => prepare(true)}>
+                        Detectar paredes e portas
+                    </Button>
+                )}
                 {map && (
                     <>
                         {base && base.mapVersionId === map.mapVersionId ? (
@@ -114,8 +161,33 @@ export function SceneEditorWindow({
                                 }}
                                 map={base}
                                 campaign={campaign}
-                                paused={locked || !visible}
-                                saved={(from, to) => setBase((prev) => (prev?.revision === from ? { ...prev, revision: to } : prev))}
+                                paused={locked || !visible || !!restore}
+                                saved={async (from, to, discarded) => {
+                                    if (!discarded) {
+                                        setBase((prev) => (prev?.revision === from ? { ...prev, revision: to } : prev))
+                                        return
+                                    }
+                                    // A revisão também identifica a consulta de barreiras. Só avance com o mapa correspondente.
+                                    setRestore("loading")
+                                    onDiscarded?.(base.id, to)
+                                    compare(undefined)
+                                    const latest = await reloadAfterDiscard(reload)
+                                    if (!latest || latest.revision !== to) {
+                                        setRestore("failed")
+                                        block(true)
+                                        compare(latest && latest.revision >= to ? latest : undefined)
+                                        fail(onlineManager.isOnline()
+                                            ? "Rascunho descartado. Confira a revisão atual da cena antes de continuar."
+                                            : "Rascunho descartado. Sem conexão. Recarregue a cena quando a conexão voltar.")
+                                        return
+                                    }
+                                    setRestore(undefined)
+                                    setBase(latest)
+                                    pick((selected) => selected?.mapVersionId === base.mapVersionId ? latest : selected)
+                                    op.current = ""
+                                    fail("")
+                                    block(false)
+                                }}
                             />
                         ) : (
                             <SceneViewport key={map.mapVersionId} map={map} />
@@ -206,6 +278,7 @@ export function SceneEditorWindow({
                                 if (map?.mapVersionId === base?.mapVersionId) pick(remote)
                                 if (name === base?.name) rename(remote.name)
                                 setBase(remote)
+                                setRestore(undefined)
                                 block(false)
                                 compare(undefined)
                                 fail("")
@@ -217,10 +290,10 @@ export function SceneEditorWindow({
                     </>
                 )}
                 <div className="flex flex-wrap justify-end gap-2">
-                    <Button variant="ghost" onClick={leave}>
+                    <Button variant="ghost" disabled={busy} onClick={leave}>
                         Cancelar
                     </Button>
-                    <Button disabled={locked || !dirty || !name.trim() || !map || conflict} onClick={submit}>
+                    <Button disabled={locked || busy || !dirty || !name.trim() || !map || conflict} onClick={submit}>
                         Salvar preparação
                     </Button>
                 </div>
@@ -246,7 +319,10 @@ export function SceneEditorWindow({
                 title="Descartar alterações da cena?"
                 confirmLabel="Descartar"
                 variant="destructive"
-                onConfirm={() => discard?.()}
+                pending={busy}
+                onConfirm={() => {
+                    if (!busy) discard?.()
+                }}
             />
         </PreparationWindow>
     )

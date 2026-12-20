@@ -7,6 +7,7 @@ export type BarrierRow = {
     stamp: string
     draft?: Graph
     base?: Graph
+    baseMap?: import("./table-operations").SceneMap
     draftStamp?: string
 }
 const schema = new Schema<BarrierRow>(
@@ -15,6 +16,7 @@ const schema = new Schema<BarrierRow>(
         sceneId: String,
         live: Schema.Types.Mixed,
         base: Schema.Types.Mixed,
+        baseMap: Schema.Types.Mixed,
         draft: Schema.Types.Mixed,
         stamp: String,
         draftStamp: String,

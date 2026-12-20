@@ -1,5 +1,7 @@
 # Módulo: IA — provedores, agentes e memórias
 
+Em **Battlemaps**, configure planta e análise visual separadamente, com instruções e limites em 24 h. A arte usa o Gerador de imagens com referências. [Contrato, origens e autorização](campaign-battlemaps.md).
+
 Na [biblioteca de campanha](campaign-media.md), `campaignLimit` e `campaignUserLimit` pertencem ao Gerador de imagens. Cada valor ausente equivale a 10 em 24 h. A origem `campaign-image` usa a geração para correlacionar consumo e solicitante, inclusive quando o mestre altera o retrato de outra pessoa.
 
 > **DND-79:** provedores (fixos e customizados), chaveiro com rodízio, modelos, favoritos, consumo, custos (PTAX e

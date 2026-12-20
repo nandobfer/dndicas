@@ -122,7 +122,7 @@ export async function sceneBarriers(scope: Scope, action: string, id: string, se
     }
     await Barriers.updateOne(
         { ...scope, sceneId: id },
-        { $set: { live, stamp: randomUUID() }, $unset: { base: 1, draft: 1, draftStamp: 1 } },
+        { $set: { live, stamp: randomUUID() }, $unset: { base: 1, baseMap: 1, draft: 1, draftStamp: 1 } },
         { session, upsert: true },
     )
 }

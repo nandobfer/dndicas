@@ -1,10 +1,11 @@
 /** @vitest-environment happy-dom */
 import { useLayoutEffect, type RefObject } from "react"
 import { readFileSync } from 'node:fs'
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { it, expect, vi } from "vitest"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
+import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
 import { TokenWorkspace } from "@/features/campaigns/components/tokens/TokenWorkspace"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
@@ -12,6 +13,9 @@ import { fragments } from "@/features/campaigns/vision/reconciliation"
 import { projected } from "@/features/campaigns/tokens/reconciliation"
 import type { Board } from "@/features/campaigns/tokens/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
+import { emptyGraph } from "@/features/campaigns/barriers/schema"
+import { toolScope } from "@/features/campaigns/table/extensions"
+import { corridor } from "../../backend/campaigns/barrier-fixture"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
 
@@ -36,19 +40,31 @@ const get = vi.hoisted(() => vi.fn())
 const post = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", () => ({ api: { get, post }, unwrapApi: (x: unknown) => x }))
 vi.mock("@/features/campaigns/hooks/usePreparation", () => ({ usePreparation: () => ({ rows: [], query: {} }) }))
-vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({ denied: () => false, useCampaignResource: () => ({ data: table }) }))
+const library = vi.hoisted(() => vi.fn())
+vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({
+    denied: () => false,
+    useCampaignResource: (_: Campaign, section: string) => section === "scenes" ? library() : { data: table },
+}))
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
 vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInteraction: vi.fn() }))
 const cameras: RefObject<unknown>[] = []
+const tools = toolScope()
 vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
             cameras.push(camera)
-            onControl({ toScreen: () => ({ x: 10, y: 10 }), focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn() })
+            const element = document.createElement("canvas")
+            onControl({
+                element: () => element,
+                addTool: tools.add,
+                camera: () => ({ zoom: 1 }),
+                toScreen: () => ({ x: 10, y: 10 }),
+                focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
+            })
         }, [camera, onControl])
-        return <canvas aria-label={map.image} />
+        return <canvas aria-label={map.image} data-cell={map.grid.size} />
     },
 }))
 const board = (version: number) => ({ data: { version, revision: version, items: [], conflicts: [] } })
@@ -123,6 +139,188 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         decode.mockRestore()
         room.disconnect()
         client.clear()
+    }
+})
+it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reabertura durante a recarga iniciada online: %s", async (scenario) => {
+    const client = new QueryClient()
+    const posted = Promise.withResolvers<void>()
+    const pending = Promise.withResolvers<void>()
+    const restored = { ...scene, revision: 3, image: "/original", mapVersionId: "v2", grid: { ...initialGrid, size: 90 } }
+    const reading = vi.fn(async () => {
+        await pending.promise
+        return { items: [restored] }
+    })
+    library.mockImplementation(function useLibrary() {
+        return useQuery({ queryKey: ["scenes"], queryFn: reading, initialData: { items: [scene] }, staleTime: Infinity })
+    })
+    get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
+    post.mockImplementationOnce(async () => {
+        await posted.promise
+        get.mockResolvedValue(board(3))
+        return { data: { data: { sceneRevision: 3 } } }
+    })
+    vi.stubGlobal("confirm", () => true)
+    const windows = (main: boolean) => (
+        <QueryClientProvider client={client}>
+            {main && <CampaignScenes key="main" campaign={{ ...campaign, status: "active" }} paused={false} maps={vi.fn()} visible />}
+            {scenario === "timeout" && (
+                <CampaignScenes key="combat" campaign={{ ...campaign, status: "active" }} paused={false} maps={vi.fn()} visible />
+            )}
+        </QueryClientProvider>
+    )
+    const view = render(windows(true))
+    try {
+        fireEvent.click(screen.getAllByText("Preparar")[0])
+        if (scenario === "confirmação") fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
+        fireEvent.click(await screen.findByLabelText("Paredes e portas"))
+        fireEvent.click(screen.getByText("Descartar rascunho"))
+        if (scenario === "confirmação") {
+            fireEvent.click(screen.getByText("Cancelar"))
+            expect(await screen.findByText("Descartar")).toBeEnabled()
+            expect(reading).not.toHaveBeenCalled()
+        }
+        if (scenario === "timeout") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        await act(async () => posted.resolve())
+        if (scenario === "timeout") {
+            expect(reading).toHaveBeenCalledOnce()
+            await act(async () => vi.advanceTimersByTimeAsync(10001))
+            vi.useRealTimers()
+            expect(screen.getByText("Recarregar sem perder rascunho")).toBeTruthy()
+            fireEvent.click(screen.getByText("Cancelar"))
+            expect(screen.queryByLabelText("Nome da cena")).toBeNull()
+            view.rerender(windows(false))
+            expect(screen.getByText("Preparar")).toBeDisabled()
+            view.rerender(windows(true))
+            expect(screen.getAllByText("Preparar")).toHaveLength(2)
+            for (const button of screen.getAllByText("Preparar")) expect(button).toBeDisabled()
+            reading.mockResolvedValueOnce({ items: [scene] })
+            fireEvent.click(screen.getAllByText("Atualizar cena")[0])
+            await waitFor(() => expect(client.isFetching({ queryKey: ["scenes"] })).toBe(0))
+            for (const button of screen.getAllByText("Preparar")) expect(button).toBeDisabled()
+            fireEvent.click(screen.getAllByText("Atualizar cena")[1])
+            await act(async () => pending.resolve())
+            await waitFor(() => {
+                for (const button of screen.getAllByText("Preparar")) expect(button).toBeEnabled()
+            })
+            fireEvent.click(screen.getAllByText("Preparar")[0])
+            expect(screen.getByLabelText("/original")).toHaveAttribute("data-cell", "90")
+            return
+        }
+        await waitFor(() => expect(reading).toHaveBeenCalledOnce())
+        expect(onlineManager.isOnline()).toBe(true)
+        if (scenario === "confirmação") {
+            expect(screen.getByText("Descartar")).toBeDisabled()
+            fireEvent.click(screen.getByText("Descartar"))
+            expect(screen.getByDisplayValue("Local")).toBeTruthy()
+            await act(async () => pending.resolve())
+            await waitFor(() => expect(screen.getByText("Descartar")).toBeEnabled())
+            fireEvent.click(screen.getByText("Descartar"))
+            expect(screen.queryByLabelText("Nome da cena")).toBeNull()
+            return
+        }
+        if (scenario === "desconexão") {
+            act(() => onlineManager.setOnline(false))
+            expect(await screen.findByText(/Sem conexão/)).toBeTruthy()
+            expect(screen.getByText("Recarregar sem perder rascunho")).toBeTruthy()
+            fireEvent.click(screen.getByText("Cancelar"))
+            expect(screen.queryByLabelText("Nome da cena")).toBeNull()
+            return
+        }
+        fireEvent.click(screen.getByText("Preparando: Torre").closest("[data-glass-window]")!.querySelector("button:has(.lucide-x)")!)
+        expect(screen.getByText("Cancelar")).toBeDisabled()
+        expect(screen.getByText("Preparar")).toBeDisabled()
+        await act(async () => pending.resolve())
+        await screen.findByLabelText("/original")
+        fireEvent.click(screen.getByText("Cancelar"))
+        fireEvent.click(screen.getByText("Preparar"))
+        expect(screen.getByLabelText("/original")).toHaveAttribute("data-cell", "90")
+        expect(screen.queryByLabelText("/map")).toBeNull()
+    } finally {
+        vi.useRealTimers()
+        posted.resolve()
+        view.unmount()
+        pending.resolve()
+        onlineManager.setOnline(true)
+        client.clear()
+        vi.unstubAllGlobals()
+    }
+})
+it.each([false, true])("permite sair durante a consulta pausada após o descarte (nome alterado: %s)", async (dirty) => {
+    const client = new QueryClient(), close = vi.fn()
+    const key = ["restaurar-cena"]
+    const reload = () => client.fetchQuery({ queryKey: key, queryFn: async () => ({ ...scene, revision: 3 }) })
+    get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
+    post.mockImplementationOnce(async () => {
+        onlineManager.setOnline(false)
+        return { data: { data: { sceneRevision: 3 } } }
+    })
+    vi.stubGlobal("confirm", () => true)
+    const view = render(<QueryClientProvider client={client}>
+        <SceneEditorWindow campaign={campaign} initial={scene} close={close} save={vi.fn()} locked={false} busy={false}
+            maps={vi.fn()} reload={reload} visible />
+    </QueryClientProvider>)
+    try {
+        if (dirty) fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
+        fireEvent.click(await screen.findByLabelText("Paredes e portas"))
+        fireEvent.click(screen.getByText("Descartar rascunho"))
+        await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("paused"))
+        expect(await screen.findByText(/Recarregar sem perder rascunho/)).toBeTruthy()
+        expect(screen.getByText("Salvar preparação")).toBeDisabled()
+        expect(screen.getByText("Descartar rascunho")).toBeDisabled()
+        if (dirty) {
+            fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-x)")!)
+            expect(close).not.toHaveBeenCalled()
+            fireEvent.click(await screen.findByText("Descartar"))
+        } else fireEvent.click(screen.getByText("Cancelar"))
+        expect(close).toHaveBeenCalledOnce()
+    } finally {
+        view.unmount()
+        onlineManager.setOnline(true)
+        client.clear()
+        vi.unstubAllGlobals()
+    }
+})
+it.each([false, true])("sincroniza mapa, grade e porta ao descartar a troca sem sair do editor (falha inicial: %s)", async (failure) => {
+    const restored = { ...scene, revision: 3, image: "/original", mapName: "Original", mapId: "b", mapVersionId: "v2", grid: { ...initialGrid, size: 90 } }
+    const pending = Promise.withResolvers<typeof restored | undefined>()
+    const reload = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(restored)
+    const graph = corridor(false, true)
+    get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
+    post.mockImplementationOnce(async () => {
+        get.mockResolvedValue({ data: { ...board(3).data, barriers: { graph, stamp: "a", enabled: true, doors: [
+            { ...graph.doors[0], a: { x: 105, y: 0 }, b: { x: 105, y: 70 } },
+        ] } } })
+        return { data: { data: { sceneRevision: 3 } } }
+    })
+    vi.stubGlobal("confirm", () => true)
+    try {
+        render(<QueryClientProvider client={new QueryClient()}>
+            <SceneEditorWindow campaign={campaign} initial={scene} close={vi.fn()} save={vi.fn()} locked={false} busy={false}
+                maps={vi.fn()} reload={reload} visible />
+        </QueryClientProvider>)
+        fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
+        fireEvent.click(await screen.findByLabelText("Paredes e portas"))
+        fireEvent.click(screen.getByText("Descartar rascunho"))
+        await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+        expect(screen.getByText("Descartar rascunho")).toBeDisabled()
+        await act(async () => pending.resolve(failure ? undefined : restored))
+        if (failure) {
+            expect(screen.getByText("Salvar preparação")).toBeDisabled()
+            fireEvent.click(await screen.findByText("Recarregar sem perder rascunho"))
+            fireEvent.click(await screen.findByText(/Usar revisão atual/))
+        }
+        expect(await screen.findByLabelText("/original")).toHaveAttribute("data-cell", "90")
+        expect(screen.queryByLabelText("/map")).toBeNull()
+        expect(screen.getByText(/Original · v1/)).toBeTruthy()
+        expect(screen.getByDisplayValue("Local")).toBeTruthy()
+        await waitFor(() => expect(screen.getByLabelText("Paredes e portas")).toBeEnabled())
+        act(() => {
+            for (const type of ["pointerdown", "pointerup"]) tools.dispatch(new PointerEvent(type), { x: 105, y: 15 })
+        })
+        expect(screen.getByLabelText("Largura (%)")).toBeTruthy()
+        expect(screen.queryByText("Descartar rascunho")).toBeNull()
+    } finally {
+        vi.unstubAllGlobals()
     }
 })
 it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar a preparação", async () => {

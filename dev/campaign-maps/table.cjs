@@ -10,11 +10,12 @@ const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
 const dice = process.argv.includes('--dice')
 const combat=process.argv.includes('--combat')
 const vision=process.argv.includes('--vision')
-const barriers = process.argv.includes("--barriers")||vision
+const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
+const barriers = process.argv.includes("--barriers")||vision||!!battlemaps
 const media = process.argv.includes("--media")
 const editor = media || process.argv.includes("--editor") || dice || combat || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -146,6 +147,7 @@ const lab = {
         }
         const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
+            battlemaps && section==='battlemaps'?app.battlemapRoute:
             media && !section ? app.detail : media && section === 'media' ? app.mediaRoute :
             section==='table'&&parts[0]==='exploration'?app.explorationRoute:
             sceneId && parts[1] === "barriers" ? app.barrierRoute :
@@ -195,6 +197,11 @@ const lab = {
 lab.exports += `;export * from '@/features/campaigns/server/tools';export * from '@/features/campaigns/server/drawings'`
 lab.exports += `;export * from '@/features/campaigns/server/combat'`
 if (barriers) lab.exports += `;export {route as barrierRoute} from '@/features/campaigns/server/barriers'`
+if (battlemaps) {
+    global.labSharp = sharp
+    lab.exports += `;export {route as battlemapRoute} from '@/features/campaigns/server/battlemaps/route'`
+    Object.assign(lab.fixtures,battlemaps.fixtures)
+}
 if (editor)
     lab.exports += `;export {commands} from '@/features/campaigns/server/table-commands';export {GET as operations} from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'`
 if (live) {

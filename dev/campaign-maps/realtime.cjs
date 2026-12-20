@@ -76,6 +76,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         publicUrl: `ws://127.0.0.1:${port}/ws`,
         serverKey,
     })
+    if (process.argv.includes('--battlemaps')) return require('./table-battlemaps.cjs').run({pages,route,base,out,command,character,scene,map:{id:mapId,versionId:mapVersionId}})
     await command(`/scenes/${scene}/tokens/commands`, {
         action: "create",
         origin: { kind: "character", name: "Lia", characterId: character },

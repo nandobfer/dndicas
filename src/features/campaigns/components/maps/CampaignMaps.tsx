@@ -12,11 +12,13 @@ import type { Campaign } from "../../types"
 import type { MapItem } from "../../maps/schema"
 import { MapUploadDialog } from "./MapUploadDialog"
 const Editor = lazy(() => import("@/features/campaigns/components/maps/MapEditorWindow"))
+const Battlemap = lazy(() => import("../battlemaps/BattlemapWindow"))
 const labels = { archive: "Arquivar", restore: "Restaurar", duplicate: "Duplicar" }
 export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign; paused: boolean; visible: boolean }) {
     const lib = useCampaignMaps(campaign, paused),
         { list, busy, page } = lib
     const [editing, open] = useState<{ map: MapItem; view: boolean }>(),
+        [battle, prepare] = useState<{ mapId: string; versionId: string } | null>(),
         [upload, send] = useState<{ map?: MapItem }>(),
         [confirm, ask] = useState<{ map: MapItem; action: keyof typeof labels; operation: string }>(),
         [error, fail] = useState("")
@@ -34,6 +36,11 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
     return (
         <>
             <div hidden={!visible} className="space-y-5 pt-4">
+                {active && battle !== undefined && (
+                    <Suspense fallback={<p>Carregando preparação…</p>}>
+                        <Battlemap campaign={campaign} source={battle ?? undefined} close={() => prepare(undefined)} />
+                    </Suspense>
+                )}
                 <div className="flex flex-wrap items-center gap-3">
                     <h2 className="mr-auto flex items-center gap-2 font-semibold">
                         <MapIcon className="text-primary" />
@@ -56,6 +63,11 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                             { label: "Arquivados", value: "archived" },
                         ]}
                     />
+                    {active && (
+                        <Button disabled={locked || !!editing} onClick={() => prepare(null)}>
+                            Gerar mapa com IA
+                        </Button>
+                    )}
                     {active && (
                         <Button disabled={locked || !!editing} onClick={() => send({})}>
                             <Upload />
@@ -123,30 +135,52 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                                         {active && (
                                             <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
-                                                    <Button variant="ghost" aria-label={`Ações de ${map.name}`} disabled={locked || !!editing}>
+                                                    <Button
+                                                        variant="ghost"
+                                                        aria-label={`Ações de ${map.name}`}
+                                                        disabled={locked || !!editing}
+                                                    >
                                                         <MoreHorizontal />
                                                     </Button>
                                                 </DropdownMenuTrigger>
                                                 <DropdownMenuContent>
                                                     {editable && (
                                                         <>
+                                                            <DropdownMenuItem
+                                                                onSelect={() =>
+                                                                    map.calibrated && map.grid.enabled
+                                                                        ? prepare({ mapId: map.id, versionId: map.versionId })
+                                                                        : open({ map, view: false })
+                                                                }
+                                                            >
+                                                                Detectar paredes e portas
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuItem
+                                                                onSelect={() => prepare({ mapId: map.id, versionId: map.versionId })}
+                                                            >
+                                                                Revisar geometria · Aplicar à cena
+                                                            </DropdownMenuItem>
                                                             <DropdownMenuItem onSelect={() => open({ map, view: true })}>
                                                                 Visualizar
                                                             </DropdownMenuItem>
-                                                            <DropdownMenuItem onSelect={() => send({ map })}>Substituir imagem</DropdownMenuItem>
+                                                            <DropdownMenuItem onSelect={() => send({ map })}>
+                                                                Substituir imagem
+                                                            </DropdownMenuItem>
                                                         </>
                                                     )}
-                                                    {(editable ? (["duplicate", "archive"] as const) : (["restore"] as const)).map((action) => (
-                                                        <DropdownMenuItem
-                                                            key={action}
-                                                            onSelect={() => {
-                                                                fail("")
-                                                                ask({ map, action, operation: randomId() })
-                                                            }}
-                                                        >
-                                                            {labels[action]}
-                                                        </DropdownMenuItem>
-                                                    ))}
+                                                    {(editable ? (["duplicate", "archive"] as const) : (["restore"] as const)).map(
+                                                        (action) => (
+                                                            <DropdownMenuItem
+                                                                key={action}
+                                                                onSelect={() => {
+                                                                    fail("")
+                                                                    ask({ map, action, operation: randomId() })
+                                                                }}
+                                                            >
+                                                                {labels[action]}
+                                                            </DropdownMenuItem>
+                                                        ),
+                                                    )}
                                                 </DropdownMenuContent>
                                             </DropdownMenu>
                                         )}
@@ -186,7 +220,9 @@ export function CampaignMaps({ campaign, paused, visible }: { campaign: Campaign
                     }
                 />
             )}
-            {upload && <MapUploadDialog {...upload} save={lib.save} busy={busy} cancel={lib.cancel} close={() => send(undefined)} done={done} />}
+            {upload && (
+                <MapUploadDialog {...upload} save={lib.save} busy={busy} cancel={lib.cancel} close={() => send(undefined)} done={done} />
+            )}
             {editing && (
                 <Suspense fallback={<p>Abrindo editor…</p>}>
                     <Editor
