@@ -1,0 +1,25 @@
+# DND-111 · Rolagens e histórico na mesa
+
+## Comparação com o FAB
+
+[Vídeo lado a lado](dnd-111/compare.webm) · [Normal](dnd-111/normal.png) · [Vantagem](dnd-111/advantage.png) · [Desvantagem](dnd-111/disadvantage.png)
+
+Ensaio local no Chromium 161 do Playwright. À esquerda, o `DiceVisualStage` usado pelo FAB com a superfície 3D real. À direita, `TableDiceResults` com a mesma resposta de ensaio e revelação no `onRollComplete` do palco. O primeiro lançamento mostra 12 + 3. O segundo mantém 20 e descarta 1, com sucesso crítico e total 23. O terceiro mantém 1 e descarta 20, com falha crítica e total 4. Os resultados controlados ficaram restritos ao ensaio. A comparação usa os componentes isolados do aplicativo.
+
+## Mesa em laboratório local
+
+Ensaio específico sobre o laboratório da [DND-91](validacao-dnd-91.md), com MongoDB e S3 descartáveis, Hocuspocus em loopback e participantes de teste. O primeiro roteiro de regressão da DND-91 encontrou apenas um cartão na hora do arraste. Uma segunda tentativa excedeu o tempo para observar os dois cartões. Na execução final, a verificação de destino do ponteiro ocorreu assim que os dois cartões entraram no DOM, antes do arraste com o botão central. Nas duas páginas, o ponto livre da faixa de resultados atingiu o canvas do mapa. Não houve medição do deslocamento da câmera.
+
+- [Mestre, 1366 × 768](dnd-111/result0.png) e [jogador, 1920 × 1080](dnd-111/rolling1.png): Lia manteve 7 e descartou 2 em vantagem; Rui manteve 3 e descartou 9 em desvantagem. Os dois clientes exibiram os mesmos valores e autores.
+- Histórico com a barra recolhida: [mestre](dnd-111/history0.png) e [jogador](dnd-111/history1.png). Fechamento via Escape, expansão da barra, nova jogada e consulta pelo relógio. Após recarga com movimento reduzido o jogador obteve o total sem iniciar animação física.
+- Sem WebGL: [360 × 844](dnd-111/mobile360.png), [390 × 844](dnd-111/mobile390.png) e [460 × 550](dnd-111/mobile460.png). O cabeçalho quebra em linhas e o cartão mantém o total visível. As capturas do laboratório incluem a margem superior da página e podem cortar a parte inferior da barra.
+
+A mesa do Opex não tinha prévia publicada durante a implementação. A conferência no ambiente publicado, incluindo o FAB aberto pela página normal, permanece pendente. Os extremos, empates, recusa de acesso, mesa sem cena e indicador de rodada têm cobertura automatizada.
+
+## Roteiro de aceite na prévia
+
+1. Abrir a mesma mesa como mestre e jogador e o FAB em outra página. Comparar em movimento normal, vantagem e desvantagem. Verificar modo e autor durante “Rolando…”, depois total, descarte riscado e detalhamento. Conferir selo, pulso, giro e borda nos dois críticos.
+2. Conferir 15 e 1 em vantagem, 8 e 20 em desvantagem e 15 + 5 sem crítico. Em dois 1 com vantagem ou dois 20 com desvantagem, conferir a cor do crítico e a permanência do rótulo do modo.
+3. Jogar simultaneamente, arrastar o mapa entre os cartões e conferir a retirada individual cinco segundos após o repouso. Repetir com movimento reduzido e sem WebGL.
+4. Recolher a barra, consultar pelo topo, fechar com Escape, expandir, jogar e consultar pelo relógio. Comparar os registros, recarregar, trocar e remover a cena. Verificar os dois atalhos na mesa vazia.
+5. Conferir ícones de cursores, Cenas, Fichas e Combate com rodada, incluindo as diferenças entre perfis. Inspecionar o cabeçalho e os totais em 1920 × 1080, 1366 × 768, 390 × 844, 360 × 844 e 460 × 550.

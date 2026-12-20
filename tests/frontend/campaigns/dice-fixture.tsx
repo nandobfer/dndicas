@@ -22,7 +22,7 @@ export function mount() {
     room.ready = true
     room.send = send
     function Bar() {
-        return <TableDiceBar d={useCampaignDice(campaign, room)} active={false} />
+        return <TableDiceBar d={useCampaignDice(campaign, room)} active={false} history={false} toggleHistory={vi.fn()} />
     }
     render(
         <QueryClientProvider client={client}>

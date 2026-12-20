@@ -1,5 +1,7 @@
 # Mesa de Campanhas
 
+O cabeçalho agrupa os controles de cursores da sala, Cenas (mestre), Fichas e Combate com rodada (`campaign-combat-controls`) e Histórico de rolagens (`campaign-history-controls`). O mestre também controla o compartilhamento do próprio cursor. O histórico independe do combate e segue disponível na mesa sem cena para os dois papéis. Veja [dados da mesa](campaign-dice.md).
+
 Na publicação, `CombatProvider` dentro de `DiceProvider` liga os botões Fichas e Combate, o menu do token e a iniciativa ao mesmo editor flutuante. A minimização mantém o conteúdo montado. Veja [combate](campaign-combat.md).
 
 O `DiceProvider` da publicação alimenta o [rolador compartilhado](campaign-dice.md) no overlay de `MapViewport`. A preparação privada usa o mesmo viewport sem esse conteúdo. As rolagens ficam fora da pilha de edição.

@@ -36,6 +36,7 @@ function Table() {
     const dice = useCampaignDice(c, room)
     return (
         <DiceContext.Provider value={dice}>
+            <div id="campaign-history-controls" />
             <TableDiceOverlay />
         </DiceContext.Provider>
     )
@@ -102,19 +103,55 @@ it("bloqueia as parcelas enviadas e preserva a digitação da próxima composiç
     click("Jogar")
     expect(send.mock.calls[1][0]).toMatchObject({ terms: [{ dice: "d8", quantity: 1 }], modifierParts: [{ label: "Bônus", value: 2 }] })
 })
+it("compartilha histórico, composição e registros mesmo com a barra recolhida", async () => {
+    setup()
+    click("Adicionar d20")
+    click("Recolher dados")
+    click("Histórico de rolagens")
+    const live = entry(3)
+    act(() => room.receive({ type: "dice-result", entry: live }))
+    expect(screen.getByRole("complementary")).toHaveTextContent("Rolando…")
+    act(() => events.settled(live.result, 1, [7, 7]))
+    expect(screen.getByRole("complementary")).toHaveTextContent("Força +3")
+    fireEvent.keyDown(screen.getByRole("complementary"), { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull())
+    click("Dados")
+    expect(screen.getByLabelText("Remover d20")).toBeTruthy()
+    click("Histórico de dados")
+    expect(screen.getByRole("button", { name: "Histórico de rolagens" })).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("complementary").querySelectorAll("[data-roll]")).toHaveLength(1)
+    click("Histórico de rolagens")
+    expect(screen.getByRole("button", { name: "Histórico de dados" })).toHaveAttribute("aria-expanded", "false")
+    expect(surface.roll).toHaveBeenCalledOnce()
+    expect(surface.dispose).not.toHaveBeenCalled()
+})
+
 it("revela e retira separadamente, ignora eco e continua sem WebGL", () => {
     vi.useFakeTimers()
     const view = setup(),
         a = entry(1),
         b = entry(2)
+    b.author = { name: "Rui", memberId: "p", primaryColor: "#83f3c1" }
+    a.result = rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "advantage" }, { randomInt: () => 1 })
+    b.result = rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "disadvantage" }, { randomInt: () => 20 })
     act(() => {
         for (const row of [a, b, a]) room.receive({ type: "dice-result", entry: row })
     })
     expect(surface.roll).toHaveBeenCalledTimes(2)
     expect(surface.roll).toHaveBeenCalledWith(a.result, { color: a.author.primaryColor, dwellMs: 5000 })
-    act(() => events.settled(b.result, 1, [7, 7]))
+    expect(screen.getAllByText("Rolando…")).toHaveLength(2)
+    expect(screen.getByText("Vantagem")).toBeTruthy()
+    expect(screen.getByText("Desvantagem")).toBeTruthy()
+    expect(document.querySelector("[data-launch] b, [data-launch] s")).toBeNull()
+    expect(screen.queryByTestId("critical-highlight")).toBeNull()
+    act(() => events.settled(b.result, 1, [20, 20]))
+    expect(screen.getByText("Sucesso crítico").closest("[data-launch]")).toHaveTextContent("Rui")
+    expect(screen.queryByText("Falha crítica")).toBeNull()
+    expect(screen.getByText("Rolando…")).toBeTruthy()
     act(() => vi.advanceTimersByTime(1000))
     act(() => events.settled(a.result, 1))
+    expect(screen.getByText("Falha crítica")).toBeTruthy()
+    expect(screen.getAllByTestId("critical-highlight")).toHaveLength(2)
     expect(screen.getByText(/3D indisponível/)).toBeTruthy()
     act(() => vi.advanceTimersByTime(4000))
     expect(document.querySelectorAll("[data-launch]")).toHaveLength(1)
