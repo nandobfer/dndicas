@@ -19,7 +19,8 @@ export type Editor = {
     warn: () => void
     preview: (items: Drawing[]) => void
 }
-export function beginSelection(editor: Editor, tokens: View[], grid: Grid, start: Point, zoom: number, toggle: boolean) {
+export function beginSelection(editor: Editor, tokens: View[], grid: Grid, start: Point, zoom: number, toggle: boolean, stamp?: string) {
+    const path: Point[] = []
     const { refs, items, canEdit } = editor
     const selected = refs.length === 1 && refs[0].type === "drawing" ? items.find((d) => d.id === refs[0].id) : undefined
     const anchor = selected && canEdit(selected) ? resizeAnchor(selected.shape, start, 7 / zoom, grid) : undefined
@@ -38,6 +39,8 @@ export function beginSelection(editor: Editor, tokens: View[], grid: Grid, start
     let warned = false
     return {
         click: false,
+        group,
+        path,
         move(p: Point, free: boolean, finish: boolean) {
             const raw = add(p, start, -1)
             if (Math.hypot(raw.x, raw.y) * zoom <= 3) {
@@ -56,8 +59,16 @@ export function beginSelection(editor: Editor, tokens: View[], grid: Grid, start
                 return []
             }
             const delta = groupOffset(group[0], reference, grid, raw, editor.snap, zoom, free)
+            if (group.length && stamp) {
+                if (path.length >= 900) {
+                    if (!warned) editor.warn()
+                    warned = true
+                    return []
+                }
+                path.push(raw)
+            }
             if (finish) {
-                if (delta.x || delta.y) editor.commit({ action: "move", targets, delta })
+                if (delta.x || delta.y) editor.commit({ action: "move", targets, delta, ...(path.length ? { stamp, path } : {}) })
             } else editor.preview(drawings.map((d) => ({ ...d, shape: translateShape(d.shape, delta) })))
             return group.map((t) => ({ ...t, position: add(t.position, delta) }))
         },

@@ -10,6 +10,7 @@ import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/prepar
 export async function ensureCampaignIndexes(): Promise<void> {
     await Promise.all([
         CampaignModel.createIndexes(),
+        Barriers.createIndexes(),
         Drawings.createIndexes(),
         DrawingOps.createIndexes(),
         TableOps.createIndexes(),
@@ -28,3 +29,4 @@ export async function ensureCampaignIndexes(): Promise<void> {
         HpPreviews.createIndexes(),
     ])
 }
+import { Barriers } from "@/features/campaigns/models/barriers"

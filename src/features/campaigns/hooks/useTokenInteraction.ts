@@ -9,7 +9,8 @@ import type { Preview } from "../server/token-realtime"
 import { useRoom, interpolate } from "../table/realtime/session"
 import { visible } from "../tokens/permissions"
 export function useTokenInteraction(control: Control | null, actions: Actions, frames: Preview[]) {
-    const room = useRoom()
+    const connected = useRoom(),
+        room = actions.draft ? null : connected
     const latest = useRef({ actions, frames }),
         active = useRef<ReturnType<typeof tokenTool> | null>(null)
     useLayoutEffect(() => {
@@ -34,13 +35,14 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             ),
             ...state.local.filter((t) => t.id === "preview"),
         ]
-        const remove = control.registerTool(tool.tool)
+        const remove = control.addTool ? control.addTool(tool.tool) : control.registerTool(tool.tool)
         const layers = (["objects", "tokens"] as const).map((slot) =>
             control.register(slot, (ctx, f) => {
                 const visible = items().filter((t) => inView(t, f))
                 if (slot === "objects") pool.retain(new Set(items().flatMap((t) => (t.image ? [t.image] : []))))
                 for (const t of visible)
-                    if ((slot === "objects") === (t.layer === "decoration" || t.layer === "objects")) drawToken(ctx, t, f, pool,room?.indicators?.get(t.id))
+                    if ((slot === "objects") === (t.layer === "decoration" || t.layer === "objects"))
+                        drawToken(ctx, t, f, pool, room?.indicators?.get(t.id))
             }),
         )
         const selection = control.register("selection", (ctx, f) => {
@@ -49,6 +51,12 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             ctx.globalAlpha = 0.7
             ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
             for (const t of state.destination) drawSelection(ctx, t, f, false)
+            if (tool.obstructed() && state.destination.length) {
+                const p = state.destination[0].position
+                ctx.fillStyle = "#b91c1c"
+                ctx.font = `bold ${14 / f.camera.zoom}px sans-serif`
+                ctx.fillText("Movimento bloqueado", p.x, p.y)
+            }
             ctx.restore()
             for (const t of items())
                 if (selected.some((s) => s.id === t.id))
@@ -64,11 +72,13 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         const pointer = (e: PointerEvent) => {
             if (!room) return
             const a = latest.current.actions
+            if (a.privateTool) return
             const privateAction = a.owner && (a.placing || a.selected.some((t) => !visible(t)) || state.local.some((t) => !visible(t)))
             room.cursor(privateAction || e.type === "pointerleave" || a.blocked ? null : control.toWorldClient(e.clientX, e.clientY))
         }
         if (room) {
             room.paint = control.invalidate
+            room.movement = tool.movement
             control.element().addEventListener("pointermove", pointer)
             control.element().addEventListener("pointerleave", pointer)
         }
@@ -106,6 +116,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         return () => {
             if (room) {
                 room.paint = undefined
+                room.movement = undefined
                 control.element().removeEventListener("pointermove", pointer)
                 control.element().removeEventListener("pointerleave", pointer)
                 room.cursor(null)

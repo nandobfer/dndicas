@@ -9,7 +9,7 @@ import { shapes, type Drawing } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
 import { layers, references, type View, type Command } from "../tokens/schema"
 import { titles } from "../components/tokens/TokenLayers"
-import {useCombatMenu} from '../components/combat/CombatProvider'
+import { useCombatMenu } from "../components/combat/CombatProvider"
 import { candidates, drawingRef, matches, tokenRef } from "../table/editor/selection"
 import { commands, shortcut, type Action } from "../table/editor/commands"
 import { groupCenter } from "../table/editor/geometry"
@@ -88,7 +88,7 @@ export function useTableEditor(
         canEdit: allowed,
         preview: show,
         commit: (cmd) => {
-            if (cmd.action === "move") hold(cmd)
+            if (cmd.action === "move" && (owner || !cmd.stamp)) hold(cmd)
             mutation.mutate(cmd, { onError: () => hold(undefined) })
         },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),
@@ -129,7 +129,7 @@ export function useTableEditor(
         actions.redo,
     )
     const options: Action[] = []
-    const combatMenu=useCombatMenu()
+    const combatMenu = useCombatMenu()
     if (menu) {
         const { at, hits } = menu,
             t = tokens[0],
@@ -171,7 +171,7 @@ export function useTableEditor(
                     { label: "Chamar atenção", key: "C", run: () => actions.focus(at) },
                 )
         } else if (refs.length === 1 && t) {
-            if(!t.missing)options.push(...combatMenu(t.id))
+            if (!t.missing) options.push(...combatMenu(t.id))
             if (owner) options.push({ label: "Propriedades", run: actions.inspect })
             if (t.canFrame) options.push({ label: "Enquadrar", run: actions.inspect })
             if (owner) {

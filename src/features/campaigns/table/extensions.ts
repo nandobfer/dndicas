@@ -1,5 +1,6 @@
 import type { Point } from "../maps/geometry"
 export interface TableTool {
+    priority?: boolean
     start(point: Point, event: PointerEvent): boolean
     move(point: Point, event: PointerEvent): void
     finish(point: Point, event: PointerEvent): void
@@ -43,7 +44,8 @@ export function toolScope() {
             return () => remove(tool)
         },
         key(e: KeyboardEvent) {
-            for (const tool of [...tools].reverse()) if (tool.key?.(e)) return true
+            for (const tool of [...tools].reverse().sort((a, b) => Number(!!b.priority) - Number(!!a.priority)))
+                if (tool.key?.(e)) return true
             return false
         },
         dispatch(e: PointerEvent, p: Point) {
@@ -61,7 +63,7 @@ export function toolScope() {
                 return false
             }
             if (e.type === "pointerdown") {
-                for (const tool of tools)
+                for (const tool of [...tools].sort((a, b) => Number(!!b.priority) - Number(!!a.priority)))
                     if (tool.start(p, e)) {
                         active = tool
                         pointer = e.pointerId

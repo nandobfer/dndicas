@@ -1,5 +1,7 @@
 # Ferramentas da mesa publicada · DND-89
 
+O mestre dispõe de [Paredes e portas](campaign-barriers.md) nas duas barras. `toolScope` dá prioridade à captura do editor ativo e dos ícones de porta. Espaço continua livre para mover a câmera. A edição privada não envia gestos de token.
+
 DND-110: na sala publicada, `useToolRealtime` usa mensagens dirigidas e `useCampaignDrawings` lê o mapa Yjs preenchido pelo controlador. O cliente mantém a prévia local. O caminho HTTP de gestos descrito abaixo é legado. A confirmação de desenho usa `drawingService` em ambos os transportes.
 
 “Manter como desenho” começa desligado. A medida vira um desenho `measure` com pontos e opções validados, autoria, operação e revisão; o Canvas aplica a escala da grade ao renderizá-la. A finalização de um desenho ou medida leva a sessão e sequência no comando. `finishing` vincula o traço ao UUID até o render da revisão Yjs, `discard` retira o recusado, e o cancelamento comum continua efêmero.

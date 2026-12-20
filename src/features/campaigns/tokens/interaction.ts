@@ -15,6 +15,10 @@ import {
 } from "./geometry"
 import { newToken, references, type Command, type Origin, type View } from "./schema"
 export type Actions = {
+    draft?: boolean
+    stamp?: string
+    privateTool?: boolean
+    warnPath?: () => void
     editor?: Editor
     items: View[]
     selected: View[]
@@ -32,6 +36,11 @@ export type Actions = {
     shortcut: (e: KeyboardEvent) => boolean
 }
 export function tokenTool(read: () => Actions, paint: () => void, zoom: () => number) {
+    let stamp: string | undefined,
+        path: Point[] = [],
+        accepted = 0,
+        blocked = false,
+        full = false
     let mixed: ReturnType<typeof beginSelection>
     let start: Point | undefined,
         group: View[] = [],
@@ -39,6 +48,10 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         cmd: Command | undefined
     const state: { local: View[]; destination: View[]; box?: [Point, Point] } = { local: [], destination: [] }
     const reset = () => {
+        blocked = false
+        accepted = 0
+        path = []
+        full = false
         if (mixed) read().editor?.preview([])
         mixed = undefined
         start = undefined
@@ -52,7 +65,24 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     const near = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y) * zoom() < 10
     function move(p: Point, e: PointerEvent) {
         if (mixed) {
-            if (!mixed.click) state.local = mixed.move(p, e.shiftKey, false)
+            if (!mixed.click) {
+                const intended = mixed.move(p, e.shiftKey, false)
+                if (stamp && !read().owner && intended.length) {
+                    group = mixed.group
+                    path = mixed.path
+                    const delta = path.at(-1)!
+                    state.destination = intended
+                    cmd = {
+                        action: "move",
+                        position: add(group[0].position, delta),
+                        targets: references(group),
+                        stamp,
+                        path: [...path],
+                        free: true,
+                    }
+                    read().send(cmd)
+                } else state.local = intended
+            }
             return paint()
         }
         const a = read(),
@@ -76,9 +106,17 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             if (mode === "box") state.box = [start, p]
             if (mode === "move" && (cmd || Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)) {
                 const position = add(t.position, add(p, start, -1))
-                state.local = translateTokenGroup(group, a.grid, position, true)
+                if (stamp && !a.owner) {
+                    if (path.length >= 900) {
+                        if (!full) a.warnPath?.()
+                        full = true
+                        return
+                    }
+                    if (e.type !== "pointerup" || !blocked) path.push(add(position, t.position, -1))
+                    if (e.type !== "pointerup") blocked = false
+                } else state.local = translateTokenGroup(group, a.grid, position, true)
                 state.destination = translateTokenGroup(group, a.grid, position, free)
-                cmd = { action: "move", position, free, targets: references(group) }
+                cmd = { action: "move", position, free, targets: references(group), ...(stamp ? { stamp, path: [...path] } : {}) }
                 if (e.type !== "pointerup") a.send({ ...cmd, free: true })
             }
             if (mode === "resize" || mode === "rotate") {
@@ -99,6 +137,11 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const a = read()
             if (a.pan || a.blocked || a.inactive) return false
             start = p
+            stamp = a.stamp
+            path = []
+            accepted = 0
+            blocked = false
+            full = false
             mode = "click"
             cmd = undefined
             if (a.placing) {
@@ -118,7 +161,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 }
             }
             if (a.editor) {
-                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), e.ctrlKey || e.metaKey)
+                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), e.ctrlKey || e.metaKey, stamp)
                 if (mixed) return true
             }
             const hit = hitTestToken(a.items, p, s)
@@ -148,7 +191,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         finish(p, e) {
             const a = read()
             if (mixed) {
-                if (!a.blocked && !mixed.click) mixed.move(p, e.shiftKey, true)
+                if (!a.blocked && !mixed.click && !blocked) mixed.move(p, e.shiftKey, true)
+                if (cmd) a.send(cmd, true)
                 return reset()
             }
             move(p, e)
@@ -156,8 +200,16 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (start && Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)
                     a.editor.select(marquee(a.items, a.editor.items, a.grid, ...state.box))
             } else if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
+            if (cmd?.action === "move" && (blocked || full)) {
+                if (blocked && !full && accepted && group.length === 1 && !a.blocked) {
+                    const position = add(group[0].position, path[accepted - 1])
+                    a.commit({ ...cmd, position, path: path.slice(0, accepted) })
+                }
+                a.send(cmd, true)
+                return reset()
+            }
             if (cmd && !a.blocked) {
-                a.commit(cmd.action === "move" ? { ...cmd, position: state.destination[0].position } : cmd)
+                a.commit(cmd.action === "move" && !cmd.stamp ? { ...cmd, position: state.destination[0].position } : cmd)
                 a.send(cmd, true)
                 if (cmd.action === "create") a.escape()
             }
@@ -168,7 +220,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             reset()
         },
         key(e) {
-            if (read().inactive) return read().editor ? read().shortcut(e) : false
+            if (read().inactive) return !read().privateTool && read().editor ? read().shortcut(e) : false
             if (e.key === "Escape") {
                 if (cmd) read().send(cmd, true)
                 reset()
@@ -182,7 +234,23 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
+        movement(delta?: Point, count = 0, obstructed = !delta) {
+            if (!start || (mode !== "move" && !mixed) || !stamp) return
+            if (delta) {
+                if (count > path.length || !count || path[count - 1].x !== delta.x || path[count - 1].y !== delta.y) return
+                accepted = count
+                state.local = group.map((t) => ({ ...t, position: add(t.position, delta) }))
+                blocked = false
+            }
+            if (obstructed) {
+                path.length = accepted
+                blocked = true
+            }
+            paint()
+        },
+        obstructed: () => blocked,
         stale: () =>
+            (!!start && stamp !== read().stamp) ||
             group.some((t) => {
                 const current = read().items.find((i) => i.id === t.id)
                 if (!current || current.canMove !== t.canMove) return true

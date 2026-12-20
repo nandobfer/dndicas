@@ -1,6 +1,8 @@
 # Tokens da mesa · DND-88
 
-`TableSession.indicators` associa o ID de cada token à [projeção de combate](campaign-combat.md). `drawCombat` desenha sobre a geometria interpolada ou arrastada em `drawToken`. A habilidade de mover continua independente de ler, editar e rolar.
+Consulte [barreiras](campaign-barriers.md) antes de alterar posição, snap ou histórico. `path` contém deslocamentos mundiais relativos à posição oficial. Preserve `stamp` desde o começo do gesto, inclusive na recuperação HTTP. O jogador só vê a criatura nas prévias autorizadas; o contorno pontilhado indica sua intenção.
+
+`TableSession.indicators` associa o ID de cada token à [projeção de combate](campaign-combat.md). `drawCombat` desenha sobre a posição exibida em `drawToken`. A habilidade de mover continua independente de ler, editar e rolar.
 
 DND-110: com `TableContext`, o arraste mostra `local` livre e `destination` encaixado. `PendingMoves` serializa grupos com alvos em comum. O controlador envia posições somente para quem recebeu o objeto em seu `Board`. `tokenService` valida a soltura. O protocolo HTTP de gestos descrito abaixo permanece para compatibilidade.
 

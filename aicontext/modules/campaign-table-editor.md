@@ -1,5 +1,7 @@
 # Editor da mesa publicada · DND-109
 
+As edições de [barreiras](campaign-barriers.md) entram na pilha compartilhada. A reversão combina os campos alterados com a geometria vigente; a reversão de movimentos percorre a trajetória em sentido inverso. A preparação mantém pilha própria com `version: -1`.
+
 ## Uso
 
 Em `/campanhas`, clique no mapa para focar o Canvas. V seleciona qualquer objeto visível; Ctrl/Cmd + clique alterna um integrante e arrastar no vazio seleciona por retângulo. O botão direito preserva o grupo ao apontar para um integrante e oferece **Selecionar sob o ponteiro** quando há sobreposição. E abre a lista de desenhos. Esc cancela o gesto antes de sair da ferramenta.

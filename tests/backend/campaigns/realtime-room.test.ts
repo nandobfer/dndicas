@@ -1,4 +1,12 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
+import { corridor } from "./barrier-fixture"
+import { projectBarriers, readBarrierGeometry } from "@/features/campaigns/server/barrier-scenes"
+import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
+vi.mock("@/features/campaigns/server/barrier-scenes", async (importOriginal) => {
+    const original: object = await importOriginal()
+    return { ...original, readBarrierGeometry: vi.fn() }
+})
+let geometry: ReturnType<typeof corridor> | undefined
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -17,7 +25,12 @@ vi.mock("@/features/campaigns/server/access", () => ({
     requireActiveCampaign: vi.fn(),
     requireCampaignMember: async (_: string, id: string) => ({
         member: { _id: id, role: id === "gm" ? "owner" : "player" },
-        campaign: { ownerId: "gm", revision: 1, accessVersion: 1, table: { version: 1, activeScene: { sceneId: "scene" } } },
+        campaign: {
+            ownerId: "gm",
+            revision: 1,
+            accessVersion: 1,
+            table: { version: 1, activeScene: { sceneId: "scene", grid: { size: 70 } } },
+        },
     }),
 }))
 vi.mock("@/features/campaigns/server/tokens", () => ({
@@ -25,9 +38,18 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
         Response.json({
             data: {
                 items: [
-                    { id: "a".repeat(24), position: { x: 1, y: 2 }, canMove: true, revision: 1 },
+                    {
+                        id: "a".repeat(24),
+                        position: { x: 1, y: 2 },
+                        canMove: true,
+                        revision: 1,
+                        rotation: 0,
+                        size: { width: 1, height: 1 },
+                        circle: true,
+                    },
                     ...(actor.id === "gm" ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1 }] : []),
                 ],
+                barriers: geometry ? projectBarriers(geometry, "opaque", actor.id === "gm") : undefined,
             },
         }),
 }))
@@ -57,6 +79,7 @@ const send = vi.fn(),
     grant = vi.fn(async (clientId: number) => ({ id: String(clientId), token: "", until: Date.now() + 30000, url: "", name: "" }))
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 beforeEach(() => {
+    geometry = undefined
     vi.clearAllMocks()
     doc = new Doc()
     vi.mocked(controller).mockImplementation(async (_, onEvent, end) => {
@@ -126,6 +149,28 @@ it("omite o resultado de quem perdeu o acesso durante o commit e rejeita pacotes
     } finally {
         vi.mocked(requirePermissions).mockReset()
     }
+})
+it("protege o segredo nos lotes do quadro, bloqueia prévia atravessando parede e mantém o Yjs limpo", async () => {
+    geometry = corridor(false, true)
+    vi.mocked(readBarrierGeometry).mockResolvedValue({ graph: geometry, stamp: "opaque", segments: resolveBlockingSegments(geometry) })
+    await joined()
+    const before = encodeStateAsUpdate(doc),
+        secret = geometry.doors[0].id
+    expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "1"))).toContain(secret)
+    expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "2"))).not.toContain(secret)
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.at(-1)![1].session
+    message("2", {
+        type: "frame",
+        session,
+        sequence: 1,
+        value: { action: "move", free: true, stamp: "opaque", targets: [{ id: "a".repeat(24), revision: 1 }], position: { x: 180, y: 2 } },
+    })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "obstructed" })))
+    expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
+    expect(encodeStateAsUpdate(doc)).toEqual(before)
+    expect(readBarrierGeometry).toHaveBeenCalledOnce()
 })
 it("abre uma vez, aguarda a confirmação da projeção e filtra movimento misto", async () => {
     await joined()

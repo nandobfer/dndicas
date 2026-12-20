@@ -1,0 +1,133 @@
+import mongoose, { type ClientSession } from "mongoose"
+import { randomUUID, createHash } from "node:crypto"
+import { z } from "zod"
+import { requirePermissionActor } from "@/features/auth/server/actor"
+import { withRoute } from "@/lib/api/route"
+import { ok } from "@/lib/api/responses"
+import { recordAudit } from "@/lib/db"
+import { draftCommand } from "../barriers/schema"
+import { Barriers } from "../models/barriers"
+import { Scenes } from "../models/scenes"
+import { TableOps, Changes, type Scope } from "../models/table-operations"
+import { changed, checked, loadBarriers, mergeGraph, projectBarriers } from "./barrier-scenes"
+import { missing, requireActiveCampaign, requireCampaignMember, requireCampaignOwner } from "./access"
+import { invalid } from "./preparation"
+import { privateHeaders } from "./table"
+import { notifyScenes } from "./table-realtime"
+import { tableStack, retire } from "./table-history"
+import { objectId } from "../scenes/schema"
+
+export async function readProjection(who: Scope, owner: boolean, session: ClientSession) {
+    const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
+    if (who.version !== -1) return projectBarriers(row.live, row.stamp, owner)
+    const top = await tableStack(who, session)
+    let conflict = false
+    if (row.draft)
+        try {
+            mergeGraph(row.base!, row.draft, row.live)
+        } catch {
+            conflict = true
+        }
+    return {
+        ...projectBarriers(row.draft ?? row.live, row.draftStamp ?? row.stamp, true),
+        undo: top.undo?.operation,
+        redo: top.redo?.operation,
+        conflict,
+    }
+}
+export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params, req }) => {
+    const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
+    const { campaign: initial } = await requireCampaignMember(params.id, actor),
+        campaignId = String(initial._id)
+    const draft = params.sceneId !== undefined,
+        write = req.method === "POST"
+    const path = (params as { path?: string[] }).path ?? []
+    if (path.join("/") !== (write ? "commands" : "") || (write && !draft) || (draft && !objectId.safeParse(params.sceneId).success))
+        throw missing()
+    const cmd = write ? draftCommand.safeParse(await req.json().catch(() => null)).data : undefined
+    const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
+    if (write && (!cmd || !operation || cmd.action === "operate" || Buffer.byteLength(JSON.stringify(cmd)) > 1_000_000)) throw invalid()
+    const result = await mongoose.connection.transaction(async (session) => {
+        const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
+        requireActiveCampaign(campaign.status)
+        if (draft) await requireCampaignOwner(campaignId, actor, session)
+        const sceneId = params.sceneId ?? campaign.table?.activeScene?.sceneId
+        if (!sceneId) throw missing()
+        const scope = { campaignId, sceneId },
+            who = { ...scope, actor, realUserId, memberId: String(member._id), version: draft ? -1 : campaign.table!.version! }
+        const scene = await Scenes.findOne({ _id: sceneId, campaignId }).session(session)
+        if (!scene) throw missing()
+        if (!cmd || !operation) return { view: await readProjection(who, member.role === "owner" && campaign.ownerId === actor, session) }
+        if (String(campaign.accessVersion) !== req.headers.get("X-Access-Version")) throw changed()
+        const signature = createHash("sha256")
+            .update(JSON.stringify([who, cmd, req.headers.get("If-Match"), campaign.accessVersion]))
+            .digest("hex")
+        const old = await TableOps.findOne({ campaignId, operation }).session(session)
+        if (old) {
+            if (old.signature !== signature) throw changed()
+            return { sceneRevision: old.revision, repeat: true }
+        }
+        if (String(scene.revision) !== req.headers.get("If-Match")) throw changed()
+        const row = await loadBarriers(scope, session),
+            before = row.draft ?? row.live
+        if (cmd.stamp !== (row.draftStamp ?? row.stamp)) throw changed()
+        const sequence = ++campaign.revision
+        if (cmd.action === "discard") {
+            await Barriers.updateOne(scope, { $unset: { draft: 1, base: 1, draftStamp: 1 } }, { session })
+            await retire({ ...scope, version: -1 }, session)
+        } else {
+            const top = await tableStack(who, session)
+            let next
+            if (cmd.action === "replace") {
+                next = structuredClone(cmd.graph)
+                const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
+                if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
+            } else if (cmd.action === "undo" || cmd.action === "redo") {
+                const entry = top[cmd.action]
+                if (!entry || entry.operation !== cmd.operation) throw changed()
+                const change = (await Changes.findOne({ ...scope, operation: entry.operation }).session(session))?.barrier
+                if (!change) throw changed()
+                next = cmd.action === "undo" ? change.before : change.after
+                await TableOps.updateOne({ _id: entry._id }, { $set: { state: cmd.action === "undo" ? "redo" : "undo" } }, { session })
+            } else throw invalid()
+            const after = checked(next, before, sequence)
+            if (cmd.action === "replace")
+                await new Changes({ ...scope, version: -1, operation, barrier: { before, after } }).save({ session })
+            await Barriers.updateOne(
+                scope,
+                {
+                    $set: { base: row.base ?? row.live, draft: after, draftStamp: randomUUID() },
+                    $setOnInsert: { live: row.live, stamp: row.stamp },
+                },
+                { session, upsert: true },
+            )
+        }
+        scene.revision++
+        scene.updatedBy = actor
+        await scene.save({ session })
+        await campaign.save({ session, timestamps: false })
+        await new TableOps({
+            ...who,
+            operation,
+            sequence,
+            signature,
+            accessVersion: campaign.accessVersion,
+            kind: "barriers",
+            state: cmd.action === "replace" ? "undo" : "done",
+            revision: scene.revision,
+        }).save({ session })
+        return { sceneRevision: scene.revision, repeat: false }
+    })
+    if ("view" in result) return ok(result.view, { headers: privateHeaders })
+    if (!result.repeat) {
+        await recordAudit({
+            userId: actor,
+            entidade: "BarreiraCena",
+            entidadeId: params.sceneId!,
+            acao: "ATUALIZAR",
+            depois: { campaignId, operation, realUserId, draft: true, action: cmd?.action, revision: result.sceneRevision },
+        })
+        await notifyScenes(campaignId, actor)
+    }
+    return ok(result, { headers: privateHeaders })
+})

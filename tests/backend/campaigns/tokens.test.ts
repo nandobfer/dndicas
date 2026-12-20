@@ -1,4 +1,7 @@
 import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
+import { route as editDraft } from "@/features/campaigns/server/barriers"
+import { Barriers } from "@/features/campaigns/models/barriers"
+import { corridor } from "./barrier-fixture"
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { Drawings } from "@/features/campaigns/models/drawings"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -48,7 +51,7 @@ beforeAll(async () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     await mongoose.connect(db.getUri())
     await Promise.all(
-        [TableOps, Changes, Drawings, Tokens, TokenAssets, TokenOps, Scenes, Npcs, MemberModel, CampaignModel].map((model) =>
+        [Barriers, TableOps, Changes, Drawings, Tokens, TokenAssets, TokenOps, Scenes, Npcs, MemberModel, CampaignModel].map((model) =>
             model.createIndexes(),
         ),
     )
@@ -182,6 +185,7 @@ function call(
                 "X-Operation": operation,
                 "If-Match": String(version),
                 "X-Sequence": String(sequence),
+                ...(body && typeof body === "object" && "stamp" in body ? { "X-Access-Version": "1" } : {}),
                 "X-Cancel": cancel ? "1" : "0",
                 "X-Gesture": drag,
                 "X-Reservation": ticket,
@@ -302,6 +306,121 @@ async function read(draft = false): Promise<Board> {
     return (await r.json()).data
 }
 const add = (origin: object = { kind: "npc", name: "Pet", npcId }) => ({ action: "create", origin, position: point, free: false })
+it("preserva a preparação privada, duplica com outros ids, publica e remove a geometria", async () => {
+    const graph = corridor(),
+        draft = (body: object, version = 1) =>
+            editDraft(
+                new NextRequest("http://localhost/", {
+                    method: "POST",
+                    headers: { "X-Operation": crypto.randomUUID(), "X-Access-Version": "1", "If-Match": String(version) },
+                    body: JSON.stringify(body),
+                }),
+                { params: Promise.resolve({ id, sceneId, path: ["commands"] }) },
+            )
+    const command = { action: "replace", stamp: "", graph }
+    m.actor = "p"
+    expect((await draft(command)).status).toBe(403)
+    m.actor = "gm"
+    expect((await draft(command)).status).toBe(200)
+    expect((await read()).barriers?.doors).toHaveLength(0)
+    const b = (await read(true)).barriers!
+    expect(b.graph?.doors[0].id).toBe(graph.doors[0].id)
+    expect((await draft({ action: "undo", stamp: b.stamp, operation: b.undo }, 2)).status).toBe(200)
+    const u = (await read(true)).barriers!
+    expect(u.doors).toHaveLength(0)
+    expect((await draft({ action: "redo", stamp: u.stamp, operation: u.redo }, 3)).status).toBe(200)
+    expect((await sceneAction("duplicate", sceneId, 4)).status).toBe(201)
+    const other = await Barriers.findOne({ campaignId: id, sceneId: { $ne: sceneId } })
+    expect(other!.live.doors[0].id).not.toBe(graph.doors[0].id)
+    expect((await sceneAction("delete", other!.sceneId, 1)).status).toBe(200)
+    expect(await Barriers.countDocuments({ campaignId: id })).toBe(1)
+    expect((await sceneAction("activate", sceneId, 4)).status).toBe(200)
+    expect((await read()).barriers?.doors[0].id).toBe(graph.doors[0].id)
+})
+it("protege portas secretas e recusa gestos antigos mesmo com NPC delegado", async () => {
+    await call(add())
+    const graph = corridor(false, true),
+        op = crypto.randomUUID()
+    const cmd = { action: "replace", stamp: "", graph }
+    expect((await publishEdit("barriers", cmd, op)).status).toBe(200)
+    expect((await publishEdit("barriers", cmd, op)).status).toBe(200)
+    m.actor = "p"
+    const board = await read(),
+        stamp = board.barriers!.stamp,
+        targets = references(board.items)
+    expect(JSON.stringify(board)).not.toContain(graph.doors[0].id)
+    const move = { action: "move", targets, position: { x: 175, y: 35 }, free: true, stamp }
+    expect((await call(move)).status).toBe(409)
+    expect((await publishEdit("barriers", { ...cmd, stamp })).status).toBe(403)
+    m.actor = "gm"
+    graph.doors[0].secret = false
+    expect((await publishEdit("barriers", { ...cmd, stamp })).status).toBe(200)
+    m.actor = "p"
+    const b = (await read()).barriers!,
+        door = b.doors[0]
+    const open = { action: "operate", token: targets[0], door: door.id, revision: door.revision, stamp: b.stamp, open: true }
+    expect((await publishEdit("barriers", open)).status).toBe(200)
+    expect((await publishEdit("barriers", open)).status).toBe(409)
+    expect((await call(move)).status).toBe(409)
+    expect((await call({ ...move, stamp: (await read()).barriers!.stamp })).status).toBe(200)
+})
+it("fecha durante o gesto, recusa a recuperação com revisão vencida e mantém o histórico do mestre", async () => {
+    await call(add())
+    const graph = corridor(true)
+    await publishEdit("barriers", { action: "replace", stamp: "", graph })
+    const before = await read(),
+        stamp = before.barriers!.stamp
+    graph.doors[0].open = false
+    expect((await publishEdit("barriers", { action: "replace", stamp, graph })).status).toBe(200)
+    m.actor = "p"
+    const move = { action: "move", stamp, position: { x: 175, y: 35 }, free: true, targets: references(before.items) }
+    expect((await call(move, { path: ["gestures"] })).status).toBe(409)
+    expect((await publishEdit("tokens", move)).status).toBe(409)
+    expect((await read()).items[0].position).toEqual(point)
+    m.actor = "gm"
+    const current = await read()
+    expect((await call({ action: "undo", operation: current.undo, stamp: current.barriers!.stamp })).status).toBe(200)
+    const next = await read()
+    expect(next.barriers!.doors[0].open).toBe(true)
+    expect((await call({ action: "redo", operation: next.redo, stamp: next.barriers!.stamp })).status).toBe(200)
+    expect((await read()).barriers!.doors[0].open).toBe(false)
+})
+it("revalida percurso, grupos, desfazer e refazer contra a geometria publicada", async () => {
+    await call(add())
+    const graph = corridor()
+    await publishEdit("barriers", { action: "replace", stamp: "", graph })
+    m.actor = "p"
+    const b = await read(),
+        stamp = b.barriers!.stamp,
+        targets = references(b.items)
+    const move = { action: "move", targets, position: { x: 175, y: 35 }, free: true, stamp }
+    expect(
+        (
+            await publishEdit("group", {
+                action: "move",
+                targets: targets.map((t) => ({ ...t, type: "token" })),
+                delta: { x: 140, y: 0 },
+                stamp,
+            })
+        ).status,
+    ).toBe(409)
+    expect(
+        (
+            await call({
+                ...move,
+                path: [
+                    { x: 0, y: 150 },
+                    { x: 140, y: 150 },
+                ],
+            })
+        ).status,
+    ).toBe(200)
+    expect((await call({ action: "undo", operation: (await read()).undo, stamp })).status).toBe(200)
+    expect((await read()).items[0].position).toEqual(point)
+    expect((await call({ action: "redo", operation: (await read()).redo, stamp })).status).toBe(200)
+    m.actor = "gm"
+    expect((await call({ ...move, targets: references((await read()).items), position: point })).status).toBe(200)
+})
 function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID()) {
     return editTable(
         new NextRequest("http://localhost/", {

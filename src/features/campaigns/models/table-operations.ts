@@ -1,5 +1,7 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { Change } from "./tokens"
+import type { Graph } from "../barriers/schema"
+import type { Point } from "../maps/geometry"
 import type { Drawing } from "../drawings/schema"
 import type { Ref } from "../table/editor/schema"
 export type DrawingChange = { id: string; before: Drawing | null; after: Drawing | null }
@@ -45,9 +47,15 @@ ops.index(
     { partialFilterExpression: { drawingFields: { $exists: true } } },
 )
 ops.index({ campaignId: 1, sceneId: 1, version: 1, actor: 1, memberId: 1, state: 1, sequence: -1 })
-type Delta = Pick<Op, "campaignId" | "sceneId" | "version" | "operation"> & { token?: Change; drawing?: DrawingChange }
+export type BarrierChange = { before: Graph; after: Graph }
+type Delta = Pick<Op, "campaignId" | "sceneId" | "version" | "operation"> & {
+    token?: Change
+    drawing?: DrawingChange
+    barrier?: BarrierChange
+    path?: Point[]
+}
 const changes = new Schema<Delta>(
-    { ...keys, token: Schema.Types.Mixed, drawing: Schema.Types.Mixed },
+    { ...keys, token: Schema.Types.Mixed, drawing: Schema.Types.Mixed, barrier: Schema.Types.Mixed, path: Schema.Types.Mixed },
     { collection: "campaign_table_operation_changes" },
 )
 changes.index({ campaignId: 1, operation: 1 })

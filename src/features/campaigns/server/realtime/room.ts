@@ -1,4 +1,6 @@
 import { edit } from "../../table/editor/schema"
+import { readBarrierGeometry } from "../barrier-scenes"
+import { spatialIndex, validPrefix } from "../../barriers/collision"
 import { commitTable } from "../table-commands"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { resolveAccess, requirePermissions } from "@/features/perfix/server/access"
@@ -44,9 +46,14 @@ async function check(s: Scope, a: Identity) {
         campaign.accessVersion !== s.accessVersion
     )
         throw missing()
-    return { member: String(member._id), owner: campaign.ownerId === a.id && member.role === "owner", revision: campaign.revision }
+    return {
+        member: String(member._id),
+        owner: campaign.ownerId === a.id && member.role === "owner",
+        revision: campaign.revision,
+        size: campaign.table.activeScene.grid?.size,
+    }
 }
-async function execute(s: Scope, a: Identity, kind: "tokens" | "drawings" | "group", operation?: string, cmd?: unknown) {
+async function execute(s: Scope, a: Identity, kind: "tokens" | "drawings" | "group" | "barriers", operation?: string, cmd?: unknown) {
     const params = { id: s.id, path: operation ? ["commands"] : [] }
     const req = {
         url: "",
@@ -69,6 +76,17 @@ export function allowedPositions(board: Board, items: Position[]) {
     return items.filter((i) => board.items.some((t) => t.id === i.id))
 }
 async function open(s: Scope, first: Identity, remove: () => void) {
+    let scale = 0,
+        stamp = "",
+        solid = spatialIndex([])
+    async function syncGeometry(board: Board) {
+        const next = board.barriers?.stamp ?? ""
+        if (stamp === next) return
+        const row = await readBarrierGeometry({ campaignId: s.id, sceneId: s.sceneId })
+        if (row.stamp !== next) throw missing()
+        solid = spatialIndex(row.segments)
+        stamp = next
+    }
     const peers = new Map<string, Peer>(),
         gestures = new Gestures()
     const watching = new Map<string, string>()
@@ -213,7 +231,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function deliver(id: string, p: Peer) {
         // O quadro completo pode ultrapassar o limite stateless. A fila da sala
         // mantém os lotes contíguos até a entrega da última parte.
-        const { items, ...header } = p.board
+        const { items, barriers, ...header } = p.board
+        if (barriers) {
+            const text = JSON.stringify(barriers)
+            for (let i = 0; i < text.length; i += 18000) link.send(id, { type: "boardData", chunk: text.slice(i, i + 18000) })
+        }
         let batch: View[] = [],
             size = 0
         for (const item of items) {
@@ -237,6 +259,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 // A entrada e os lançamentos passam pela mesma fila. Congele o corte no join, não na emissão do token.
                 p.revision = await verify(p)
                 p.board = await execute(s, p.actor, "tokens")
+                await syncGeometry(p.board)
                 p.active = true
                 deliver(id, p)
                 roster()
@@ -317,12 +340,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     for (const [peer, q] of peers)
                         if (valid(q) && q.member === p.member && q.actor.realUserId === p.actor.realUserId)
                             link.send(peer, { type: "history", cursor: result.cursor })
-                if (result.refreshTokens) {
+                if (result.refreshTokens || result.refreshBarriers) {
                     await distribute()
                     // Cada aba recebe apenas o quadro autorizado para o seu vínculo.
                     for (const [peer, q] of peers) {
                         if (!valid(q)) continue
                         const board = await execute(s, q.actor, "tokens")
+                        await syncGeometry(board)
                         await verify(q)
                         if (closed) return
                         if (peers.get(peer) === q && valid(q)) {
@@ -393,6 +417,24 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const group = value.targets.map((ref) => p.board.items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision))
             if (group.some((i) => !i)) return
             const delta = add(value.position, group[0]!.position, -1)
+            if (!p.owner && ((value.stamp ?? "") !== stamp || (stamp && !scale))) {
+                link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence })
+                return
+            }
+            if (!p.owner && stamp) {
+                const path = [...(value.path ?? []), delta]
+                const count = validPrefix(
+                    group.map((t) => t!),
+                    path,
+                    scale,
+                    solid,
+                )
+                if (count !== path.length) {
+                    link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence, count, delta: path[count - 1] })
+                    return
+                }
+                link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: value.path?.length ?? 0 })
+            }
             moved = group.map((i) => ({ id: i!.id, revision: i!.revision, position: add(i!.position, delta) }))
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
         for (const [peer, q] of peers) {
@@ -411,6 +453,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     }
     try {
         const start = await check(s, first)
+        scale = start.size ?? 0
         const board = await execute(s, first, "drawings")
         for (const d of board.items) drawings.set(d.id, d)
         meta.set("version", s.version)

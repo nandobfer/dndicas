@@ -33,6 +33,9 @@ export async function postWithRecovery(kind: string, send: () => Promise<Drawing
     throw new UnconfirmedOperation(`Confirmação pendente: ${kind}`)
 }
 type Message = {
+    chunk: string
+    count: number
+    delta: Point
     diceSince?: number
     cursor: import("../editor/schema").Cursor
     type: string
@@ -65,9 +68,11 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
 }
 export class TableSession {
+    private boardData = ""
+    movement?: (delta?: Point, count?: number, obstructed?: boolean) => void
     dice?: (event: DiceEvent) => void
-    combat?: (event:import('../../combat/schema').CombatEvent)=>void
-    indicators=new Map<string,import('../../combat/schema').ActorView>()
+    combat?: (event: import("../../combat/schema").CombatEvent) => void
+    indicators = new Map<string, import("../../combat/schema").ActorView>()
     admission = 0
     diceSince = 0
     provider?: HocuspocusProvider
@@ -75,7 +80,7 @@ export class TableSession {
     hidden = false
     members = new Map<string, string>()
     cursors = new Map<string, { point: Point; at: number; from: Point }>()
-    moves = new Map<string, { frame: Preview; previous: Preview["items"] }>()
+    moves = new Map<string, { frame: Preview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
     cancelCapture?: () => void
@@ -161,17 +166,7 @@ export class TableSession {
             }
     }
     frames() {
-        return Array.from(this.moves.values(), ({ frame, previous }) => {
-            const elapsed = Date.now() - frame.at
-            if (elapsed < 65) this.paint?.()
-            return {
-                ...frame,
-                items: frame.items.map((i) => ({
-                    ...i,
-                    position: interpolate(previous.find((t) => t.id === i.id)?.position ?? i.position, i.position, elapsed),
-                })),
-            }
-        })
+        return Array.from(this.moves.values(), ({ frame }) => frame)
     }
     cursor(point: Point | null) {
         if (point && Date.now() - this.lastCursor < 50) return
@@ -179,8 +174,8 @@ export class TableSession {
         this.provider?.awareness?.setLocalState({ cursor: point })
     }
     receive(m: Message | DiceEvent | { type: "roster"; members: Message["members"]; diceSince: number }) {
-        if(m.type.startsWith('combat-')){
-            if(this.ready)this.combat?.(m as unknown as import('../../combat/schema').CombatEvent)
+        if (m.type.startsWith("combat-")) {
+            if (this.ready) this.combat?.(m as unknown as import("../../combat/schema").CombatEvent)
             return
         }
         if (m.type === "dice-result" || m.type === "dice-ack" || m.type === "dice-refused") {
@@ -205,7 +200,13 @@ export class TableSession {
         }
         if (m.type === "discard") this.finishVisual?.(m.operation)
         if (m.type === "boardPart") this.boardParts.push(...m.part)
+        if (m.type === "boardData") this.boardData += m.chunk
+        if ((m.type === "allowed" || m.type === "obstructed") && this.gesture?.session === m.session)
+            this.movement?.(m.delta, m.count, m.type === "obstructed")
         if (m.type === "board") {
+            if (this.boardData) m.board.barriers = JSON.parse(this.boardData)
+            this.boardData = ""
+            this.moves.clear()
             this.client.setQueryData(this.key, { ...m.board, items: [...this.boardParts, ...m.board.items] })
             this.boardParts = []
         }
@@ -234,9 +235,7 @@ export class TableSession {
             const at = Date.now(),
                 memberId = m.member
             if (m.items) {
-                const previous = this.frames().find((f) => f.memberId === memberId)?.items ?? []
                 this.moves.set(memberId, {
-                    previous,
                     frame: {
                         items: m.items,
                         at,
@@ -280,7 +279,12 @@ export class TableSession {
         }
         if (m.type === "ack" || m.type === "refused") this.pending.get(m.operation)?.(m.type === "ack" ? m.result : null)
     }
-    async command(kind: "tokens" | "drawings" | "group", cmd: unknown, operation: string, finish?: { session: string; sequence: number }) {
+    async command(
+        kind: "tokens" | "drawings" | "group" | "barriers",
+        cmd: unknown,
+        operation: string,
+        finish?: { session: string; sequence: number },
+    ) {
         if (!this.ready) throw Error("Aguarde a reconexão da mesa.")
         const data = { type: "command", kind, cmd, operation, finish }
         const lookup = async () => {
@@ -312,8 +316,8 @@ export class TableSession {
             async () =>
                 (
                     await api.post(
-                        kind === "group" ? `${this.base}/commands` : `${this.base}/${kind}/commands`,
-                        kind === "group" ? { kind, cmd } : cmd,
+                        kind === "group" || kind === "barriers" ? `${this.base}/commands` : `${this.base}/${kind}/commands`,
+                        kind === "group" || kind === "barriers" ? { kind, cmd } : cmd,
                         {
                             headers: {
                                 "X-Operation": operation,
@@ -339,6 +343,7 @@ export class TableSession {
         this.provider = undefined
         this.members.clear()
         this.boardParts = []
+        this.boardData = ""
         this.cursors.clear()
         this.moves.clear()
         this.confirmedDrawings.clear()

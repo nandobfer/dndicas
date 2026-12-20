@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Nas campanhas com mestre humano, abra **Paredes e portas** em **Cenas → Preparar** ou na mesa. Clique para traçar paredes, pressione Enter para concluir e arraste sobre um segmento no modo **Porta** para criar um vão. A preparação só afeta o grupo após a publicação. [Regras de movimento e portas](aicontext/modules/campaign-barriers.md).
+
 Nas campanhas com mestre humano, clique em **Entrar na chamada** no lobby ou na mesa. Microfone e câmera começam desligados. Use a engrenagem para selecionar dispositivos, ouvir somente áudio ou falar segurando **M**. Na mesa, arraste os vídeos pela alça e use **Reorganizar vídeos** para restaurar a disposição. **Silenciar para mim** altera o volume local. Só o mestre pode **Silenciar microfone** de outro participante. [Validação da chamada](docs/campaigns/validacao-dnd-94.md).
 
 Na mesa publicada, abra **Fichas** para consultar um personagem ou NPC e lançar dados pelos valores da ficha. O mestre monta o encontro em **Combate**, adiciona participantes e pode ajustar a iniciativa, a vez e a rodada. A ordem não bloqueia movimentos nem rolagens. [Regras de visibilidade e acompanhamento](aicontext/modules/campaign-combat.md).
