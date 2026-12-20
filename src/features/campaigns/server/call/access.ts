@@ -54,32 +54,33 @@ export async function admit(
         const _id = opaque(room, binding)
         const previous = await admissions().findOne({ _id }, { projection: { identity: 1 } })
         // As abas dividem a geração ativa. Após uma expulsão, nunca reutilize o alvo do SFU.
-        const identity = previous?.identity ?? opaque(binding, randomUUID())
-        const grant = await issue(c, room, identity, expires)
+        let identity = previous?.identity ?? opaque(binding, randomUUID())
+        let grant = await issue(c, room, identity, expires)
         const actor = await requireAccess("campaigns.play")
         if (actor.realUserId !== user || actor.userId !== user) throw new DomainError(403, "Identidade inválida.")
-        const nonce = randomUUID()
-        const result = await admissions().updateOne(
-            { _id, identity, closing: { $ne: true } },
-            {
-                $set: {
-                    instance: c.instance,
-                    campaign: canonical,
-                    user,
-                    identity,
-                    version,
-                    sessionVersion,
-                    expires,
-                    revision: c.version,
-                    viewAs: actor.viewAsHeader,
-                    nonce,
-                    closing: false,
-                },
-            },
-            // Uma leitura anterior à revogação não pode recriar a identidade apagada.
-            { upsert: !previous },
-        )
-        if (!result.acknowledged || (previous && !result.matchedCount)) throw Error("Admissão encerrada.")
+        const fields = {
+            instance: c.instance,
+            campaign: canonical,
+            user,
+            version,
+            sessionVersion,
+            expires,
+            revision: c.version,
+            viewAs: actor.viewAsHeader,
+            nonce: randomUUID(),
+            closing: false,
+        }
+        const save = (upsert: boolean) => admissions().updateOne({ _id, identity, closing: { $ne: true } }, { $set: fields }, { upsert })
+        const result = await save(!previous).catch(async (error: unknown) => {
+            if (previous || !(error instanceof Error) || !("code" in error) || error.code !== 11000) throw error
+            // Outra aba criou a geração. Só podemos atualizar essa mesma admissão ainda aberta.
+            const active = await admissions().findOne({ _id, closing: false }, { projection: { identity: 1 } })
+            if (!active) throw error
+            identity = active.identity
+            grant = await issue(c, room, identity, expires)
+            return save(false)
+        })
+        if (!result.acknowledged || (!result.matchedCount && !result.upsertedCount)) throw Error("Admissão encerrada.")
         const participants = await participantMap(c.prefix, canonical, version)
         if (!participants.some((p) => p.identity === identity)) throw stale()
         const revision = (await config()).version

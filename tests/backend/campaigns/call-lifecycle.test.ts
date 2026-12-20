@@ -175,11 +175,38 @@ it("bloqueia ingresso e diagnóstico até a remoção da configuração terminar
     expect(await documents.findOne(foreign)).toEqual(preserved)
     await expect(config()).rejects.toThrow()
 })
+it("dois primeiros POSTs sobrepostos recebem JWTs da mesma admissão", async () => {
+    const { enter, id, memberId } = await fixture()
+    const both = Promise.withResolvers<void>()
+    const sign = sdk.AccessToken.prototype.toJwt
+    let arrivals = 0
+    // Sincroniza depois das leituras iniciais, antes de qualquer gravação. A assinatura é real.
+    const barrier = vi.spyOn(sdk.AccessToken.prototype, "toJwt").mockImplementation(async function (this: sdk.AccessToken) {
+        if (++arrivals === 2) both.resolve()
+        await both.promise
+        return sign.call(this)
+    })
+    try {
+        const responses = await Promise.all([enter(), enter()])
+        expect(responses.map((r) => r.status)).toEqual([200, 200])
+        const rows = await admissions().find({ campaign: id }).toArray()
+        expect(rows).toHaveLength(1)
+        const { identity } = rows[0]
+        const c = await config()
+        const verifier = new sdk.TokenVerifier(c.key, c.secret)
+        for (const response of responses) {
+            const { data } = await response.json()
+            expect(data.identity).toBe(identity)
+            expect(data.participants).toEqual([{ memberId, identity }])
+            expect((await verifier.verify(data.token)).sub).toBe(identity)
+        }
+    } finally {
+        barrier.mockRestore()
+    }
+})
 it("remoção atrasada após expiração do lease só alcança a geração anterior", async () => {
     const { enter, id, memberId } = await fixture()
     const first = (await (await enter()).json()).data
-    const tab = (await (await enter()).json()).data
-    expect(tab.identity).toBe(first.identity)
     const row = await admissions().findOne({ campaign: id })
     const c = await config()
     const connected = new Set([first.identity])

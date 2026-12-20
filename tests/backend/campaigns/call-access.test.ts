@@ -3,7 +3,7 @@ import { afterEach, beforeEach, it, expect, vi } from "vitest"
 afterEach(() => vi.unstubAllEnvs())
 import { POST } from "@/app/api/campaigns/[id]/call/access/route"
 import { DomainError } from "@/lib/api/route"
-const mock = vi.hoisted(() => ({ access: vi.fn(), member: vi.fn(), write: vi.fn(), jwt: vi.fn(), config: vi.fn() }))
+const mock = vi.hoisted(() => ({ access: vi.fn(), member: vi.fn(), read: vi.fn(), write: vi.fn(), jwt: vi.fn(), config: vi.fn() }))
 vi.mock("@/features/campaigns/server/access", async (orig) => ({
     ...(await orig<typeof import("@/features/campaigns/server/access")>()),
     requireCampaignMember: mock.member,
@@ -11,7 +11,7 @@ vi.mock("@/features/campaigns/server/access", async (orig) => ({
 vi.mock("@/features/campaigns/models", () => ({ MemberModel: { distinct: async () => ["a", "b"] } }))
 vi.mock("@/features/livekit/server/recovery", () => ({
     admissions: () => ({
-        findOne: async () => null,
+        findOne: mock.read,
         updateOne: mock.write,
         find: () => ({ toArray: async () => [mock.write.mock.lastCall?.[0]] }),
     }),
@@ -37,8 +37,9 @@ beforeEach(async () => {
     vi.resetAllMocks()
     mock.access.mockResolvedValue({ userId: "user", realUserId: "user" })
     mock.member.mockResolvedValue(link)
+    mock.read.mockResolvedValue(null)
     mock.jwt.mockResolvedValue({ id: "user", iat: Date.now() / 1000, exp: Date.now() / 1000 + 600 })
-    mock.write.mockResolvedValue({ acknowledged: true })
+    mock.write.mockResolvedValue({ acknowledged: true, upsertedCount: 1 })
     mock.config.mockResolvedValue({ prefix: "env:", sdk: await import("livekit-server-sdk"), secret: "s".repeat(48), key: "test" })
 })
 it.each(["owner", "player"])("admite %s sem depender da presença do mestre e não expõe segredo", async (role) => {
@@ -49,6 +50,28 @@ it.each(["owner", "player"])("admite %s sem depender da presença do mestre e n�
     const { data } = await r.json()
     expect(data.participants).toContainEqual({ memberId: "b", identity: data.identity })
     expect(JSON.stringify(data)).not.toContain("s".repeat(48))
+})
+it("não recria uma admissão em encerramento após colisão de chave", async () => {
+    const duplicate = Object.assign(Error("colisão"), { code: 11000 })
+    mock.write.mockRejectedValueOnce(duplicate)
+    expect((await send()).status).toBe(503)
+    expect(mock.read).toHaveBeenLastCalledWith(expect.objectContaining({ closing: false }), expect.anything())
+    expect(mock.write).toHaveBeenCalledTimes(1)
+
+    mock.read.mockResolvedValueOnce(null).mockResolvedValueOnce({ identity: "outra-aba" })
+    mock.write.mockRejectedValueOnce(duplicate).mockResolvedValueOnce({ acknowledged: true, matchedCount: 0 })
+    expect((await send()).status).toBe(503)
+    expect(mock.write).toHaveBeenLastCalledWith(
+        expect.objectContaining({ identity: "outra-aba", closing: { $ne: true } }),
+        expect.anything(),
+        { upsert: false },
+    )
+})
+it("propaga indisponibilidade do banco sem tentar outra gravação", async () => {
+    mock.write.mockRejectedValueOnce(Error("offline"))
+    expect((await send()).status).toBe(503)
+    expect(mock.read).toHaveBeenCalledTimes(1)
+    expect(mock.write).toHaveBeenCalledTimes(1)
 })
 it("recusa visitante, falta de permissão, versão antiga e administrador sem vínculo", async () => {
     for (const status of [401, 403]) {

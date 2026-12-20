@@ -43,9 +43,11 @@ Uma segunda rodada passou pelo `LiveKitCard`, `diagnose`, handler `diagnostic`, 
 
 ## Matriz de aceite
 
-### Revisão 2 — aceite externo pendente
+### Revisões 2 e 3 — aceite externo pendente
 
-Em 19/12/2026 (Brasília), a nova consulta à mesa da DND-93 ainda retornou `previa: null`. A listagem `docker ps --filter name=dndicas --format '{{.Names}}'` retornou apenas `dndicas`. Sem o lobby publicado da tarefa e dois dispositivos em redes externas distintas, não houve nova medição de ICE, TURN/TLS com UDP bloqueado, tráfego bidirecional ou reconexão. A remoção e a reentrada pelo lobby publicado continuam pendentes. A regressão de expiração do lease e readmissão usa MongoDB isolado e SFU simulado.
+Em 19/12/2026 (Brasília), nas duas revisões a consulta à mesa da DND-93 retornou `previa: null`. A listagem `docker ps --filter name=dndicas --format '{{.Names}}'` retornou apenas `dndicas`. Sem o lobby publicado da tarefa e dois dispositivos em redes externas distintas, não houve nova medição de ICE, TURN/TLS com UDP bloqueado, tráfego bidirecional ou reconexão. A remoção e a reentrada pelo lobby publicado continuam pendentes. A regressão de expiração do lease e readmissão usa MongoDB isolado e SFU simulado.
+
+Na revisão 3, o teste de V11 em `call-lifecycle.test.ts` sincronizou dois POSTs antes da primeira gravação no replica set isolado. Antes da correção as respostas foram 200 e 503. Depois, ambas foram 200, com uma única admissão e os dois JWTs verificados para a mesma identidade. A troca de aba no navegador continua sendo uma verificação separada.
 
 ### Revisão 1 — bloqueios externos
 

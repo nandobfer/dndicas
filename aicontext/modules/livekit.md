@@ -4,6 +4,8 @@
 
 O documento em `livekit_rotation` coordena processos por implantação. Ingressos e diagnósticos usam leases compartilhados; a alteração administrativa exige exclusividade antes de consultar pendências e até concluir a persistência. O lease dura 120 s, renovado a cada 30 s. A alteração falha se ainda houver um diagnóstico ou uma admissão após a drenagem. Cada expulsão reivindica atomicamente um `claim` por 60 s, além do `nonce`. Só o titular pode finalizar ou devolver o trabalho. O `closing` continua bloqueando reentrada após falha. A central usa `livekit-recovery:<instância>` para a agenda e o lease, preservando o ID lógico na interface. As demais rotinas mantêm as chaves originais e os lembretes do Agente Opex seguem ativos nas prévias.
 
+Se duas abas disputam a primeira admissão, a que recebe `E11000` relê a geração aberta e assina o JWT para a identidade vencedora. A segunda gravação exige essa identidade e `closing` inativo, sem `upsert`, para impedir que uma revogação concorrente seja desfeita.
+
 No lobby, participantes remotos sem associação disparam nova leitura do mapa com atraso de 1 a 15 s. A tentativa é cancelada ao resolver a identidade, sair ou desmontar o card.
 
 `src/features/livekit` concentra SDKs, diagnóstico e recuperação. O cliente carrega `livekit-client` após o gesto. `session` controla sala, eventos, faixas e encerramento; `CampaignCall` anexa cada faixa ao seu elemento e exclui retorno local de áudio. Pusher atualiza dados do lobby, LiveKit determina quem está conectado. O card da campanha não tem operação de gravação.
