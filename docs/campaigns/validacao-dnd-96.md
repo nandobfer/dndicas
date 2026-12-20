@@ -26,6 +26,10 @@ Compare [Ver como Rui](dnd-96/ver-como.jpg) e [Ver como Rui na cena densa](dnd-9
 
 O roteiro confirma no servidor a mudança ambiental para escuridão, separação inicial, união compartilhada e operação da porta. O cenário simples também confirma a remoção ao retornar para individual. O laboratório procura a marca privada nas mensagens recebidas pelos jogadores. Os testes de recorte verificam os quatro canais do PNG e reconstroem os documentos Yjs após abrir e fechar a porta.
 
+## Rodada 3 de revisão
+
+Os testes exercitam o controlador da sala com transporte Hocuspocus simulado. Em `realtime-room.test.ts`, a expiração de uma das tochas durante uma troca de perspectiva bloqueada exige recomposição assim que a fila é liberada, sem novo movimento. No escuro, o autor continua recebendo a prévia e o outro jogador recebe a limpeza. Em `tokens.test.ts`, o mestre abre a porta distante por comando da sala com MongoDB isolado. O teste reconstrói o lote recebido pelo jogador e verifica o novo carimbo e a ausência de chamadas ao cálculo de percepção desse membro. Ao aproximar a porta, o cálculo volta a ocorrer.
+
 ## Rodada 2 de revisão
 
 O teste de `tokens.test.ts` abre uma porta distante, verifica a troca do carimbo de colisão e confirma que o jogador reutiliza a mesma percepção (`objects: 0`). Ao aproximar a porta, a percepção muda e o controle aparece. `vision-assets.test.ts` mede o alfa na origem, na interseção e no destino escuro da tocha. `realtime-room.test.ts` confere as duas origens luminosas após saída sem cancelamento, expiração e substituição da sessão de um dos arrastes.

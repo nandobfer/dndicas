@@ -200,7 +200,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 .catch(() => link.close())
                 .finally(() => {
                     pending--
-                    if (spatial) spatialWrites--
+                    if (spatial && --spatialWrites === 0 && !closed) {
+                        for (const [peer, q] of peers) if (q.pendingLight && valid(q)) drainLights(peer, q)
+                    }
                 })
         },
         () => {
@@ -266,17 +268,22 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const lights = view.preview([...active].flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
             if (!lights) return
             const changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}))
-            if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch || spatialWrites) return
+            if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return
+            // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
+            if (spatialWrites) return renderLights(id, p, false)
             if (pruneLights(id, p)) return
             const text = JSON.stringify(changes)
             for (let i = 0; i < text.length; i += 32000)
                 link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
         }
-        if (p.rendering) return
+        drainLights(id, p)
+    }
+    function drainLights(id: string, p: Peer) {
+        if (p.rendering || spatialWrites) return
         p.rendering = true
         void (async () => {
             try {
-                while (p.pendingLight && !closed && peers.get(id) === p) {
+                while (p.pendingLight && !spatialWrites && !closed && peers.get(id) === p) {
                     const run = p.pendingLight
                     p.pendingLight = undefined
                     await run()

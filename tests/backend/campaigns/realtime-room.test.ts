@@ -19,7 +19,7 @@ import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
-let torches = false
+let torches: false | "pair" | "dark" = false
 const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
 vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { preview }) }))
 import { controller } from "@/features/hocuspocus/server/controller"
@@ -61,7 +61,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                 torches
                     ? [
                           { ...t, light },
-                          { ...t, id: "b".repeat(24), position: { x: 9, y: 10 }, light },
+                          { ...t, id: "b".repeat(24), position: { x: 9, y: 10 }, light: torches === "pair" ? light : undefined },
                       ]
                     : [t],
                 (token) => ({
@@ -72,7 +72,9 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                     missing: false,
                     responsible: token.id === t.id ? "p" : "novo",
                 }),
-                torches ? { ...emptyGraph(), ambient: { ...daylight, shared: true } } : (geometry ?? emptyGraph()),
+                torches
+                    ? { ...emptyGraph(), ambient: { ...daylight, shared: true, level: torches === "dark" ? "dark" : "bright" } }
+                    : (geometry ?? emptyGraph()),
                 initialGrid,
             )(torches ? actor.id : "p")
             observe.receive(view, { mapId: "m", mapVersionId: "v" })
@@ -140,14 +142,17 @@ beforeEach(() => {
         return { send, revoke, grant, close, doc, flush }
     })
 })
-afterEach(() => close?.())
+afterEach(() => {
+    close?.()
+    vi.useRealTimers()
+})
 async function joined() {
     await Promise.all([admit(scope, actor("gm"), 1, false), admit(scope, actor("p"), 2, true)])
     for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster", diceSince: 1 })))
 }
-it.each(["saída", "expiração", "nova sessão"])("remove só a tocha provisória que perdeu o gesto por %s", async (reason) => {
-    torches = true
+async function torchRoom(mode: "pair" | "dark") {
+    torches = mode
     await joined()
     await admit(scope, actor("novo"), 3, true)
     receive({ id: "3", type: "join", payload: "" })
@@ -158,8 +163,6 @@ it.each(["saída", "expiração", "nova sessão"])("remove só a tocha provisór
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith(id, expect.objectContaining({ type: "reserved", requestId })))
         return send.mock.calls.find(([, m]) => m.requestId === requestId)![1].session
     }
-    const a = await reserve("2"),
-        b = await reserve("3")
     const move = (id: string, session: string, x: number, sequence: number) =>
         message(id, {
             type: "frame",
@@ -172,25 +175,68 @@ it.each(["saída", "expiração", "nova sessão"])("remove só a tocha provisór
                 targets: [{ id: (id === "2" ? "a" : "b").repeat(24), revision: 1 }],
             },
         })
-    const latest = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "terrain-preview").at(-1)?.[1].chunk
-    let now = Date.now()
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
-    try {
-        move("3", b, 32, 1)
-        await vi.waitFor(() => expect(latest()).toBe('{"origins":[1,32]}'))
-        now += 800
-        move("2", a, 21, 1)
-        await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,32]}'))
-        if (reason === "saída") receive({ id: "3", type: "leave", payload: "" })
-        if (reason === "nova sessão") await reserve("3", 2)
-        if (reason !== "expiração") await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,9]}'))
-        now += 800
-        move("2", a, 24, 2)
-        await vi.waitFor(() => expect(latest()).toBe('{"origins":[24,9]}'))
-    } finally {
-        clock.mockRestore()
-    }
+    const latest = (peer = "2") => send.mock.calls.filter(([id, m]) => id === peer && m.type === "terrain-preview").at(-1)?.[1].chunk
+    return { reserve, move, latest }
+}
+it("entrega ao autor a prévia da única tocha no escuro e interrompe a prévia do outro jogador", async () => {
+    const { reserve, move, latest } = await torchRoom("dark")
+    const session = await reserve("2")
+    move("2", session, 21, 1)
+    await vi.waitFor(() => expect(latest("3")).toBe('{"origins":[21]}'))
+    expect(latest()).toBe('{"origins":[21]}')
+    send.mockClear()
+    move("2", session, 200, 2)
+    await vi.waitFor(() => expect(latest()).toBe('{"origins":[200]}'))
+    expect(latest("3")).toBe("{}")
+    expect(send.mock.calls.filter(([id]) => id === "3").some(([, m]) => m.items?.length)).toBe(false)
 })
+it.each(["saída", "expiração", "nova sessão", "expiração durante observação", "expiração com recorte em curso"])(
+    "remove só a tocha provisória que perdeu o gesto por %s",
+    async (reason) => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+        const { reserve, move, latest } = await torchRoom("pair")
+        const a = await reserve("2"),
+            b = await reserve("3")
+        let now = Date.now()
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+        try {
+            move("3", b, 32, 1)
+            await vi.waitFor(() => expect(latest()).toBe('{"origins":[1,32]}'))
+            now += 800
+            move("2", a, 21, 1)
+            await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,32]}'))
+            if (reason === "expiração durante observação" || reason === "expiração com recorte em curso") {
+                const gate = Promise.withResolvers<void>()
+                const crop = Promise.withResolvers<{ origins: number[] }>()
+                now += 800
+                if (reason === "expiração com recorte em curso") {
+                    preview.mockReturnValueOnce(crop.promise)
+                    await vi.advanceTimersByTimeAsync(1000)
+                }
+                reading.mockClear().mockReturnValueOnce(gate.promise)
+                message("1", { type: "observe", member: "a".repeat(24) })
+                try {
+                    await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce())
+                    crop.resolve({ origins: [21, 9] })
+                    await vi.advanceTimersByTimeAsync(1000)
+                    expect(latest()).toBe('{"origins":[21,32]}')
+                } finally {
+                    gate.resolve()
+                }
+                await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,9]}'))
+                return
+            }
+            if (reason === "saída") receive({ id: "3", type: "leave", payload: "" })
+            if (reason === "nova sessão") await reserve("3", 2)
+            if (reason !== "expiração") await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,9]}'))
+            now += 800
+            move("2", a, 24, 2)
+            await vi.waitFor(() => expect(latest()).toBe('{"origins":[24,9]}'))
+        } finally {
+            clock.mockRestore()
+        }
+    },
+)
 it("não entrega o ping rápido enquanto a primeira perspectiva está suspensa", async () => {
     await joined()
     message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })

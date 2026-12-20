@@ -2,7 +2,11 @@ import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route
 import { route as editDraft } from "@/features/campaigns/server/barriers"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
-import { roomScene } from "@/features/campaigns/server/realtime/vision-scene"
+import { Doc } from "yjs"
+import { controller } from "@/features/hocuspocus/server/controller"
+import { admit } from "@/features/campaigns/server/realtime/room"
+import { Assembly } from "@/features/campaigns/vision/reconciliation"
+import * as perception from "@/features/campaigns/vision/perception"
 import { normal, daylight } from "@/features/campaigns/vision/schema"
 let responsible: string
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
@@ -36,6 +40,9 @@ vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.get, deleteFile: m.remove }))
 const permission = vi.hoisted(() => vi.fn())
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: permission }))
+vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async () => 1 }))
+vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
+vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => async () => ({}) }))
 const snapshotAccess = vi.hoisted(() => vi.fn())
 vi.mock("@/features/perfix/server/access", () => ({
     requireAccess: async (key: string) => ({ userId: (await permission(key)).id }),
@@ -319,28 +326,61 @@ it("atualiza o carimbo de uma porta distante sem recalcular a percepção e inva
     await call(add({ kind: "npc", name: "Pet", npcId, sight: { ...normal, member: responsible, range: 3 } }))
     const graph = corridor()
     for (const v of graph.vertices) v.x += 1000
-    const session = await mongoose.startSession()
-    const snapshot = () => roomScene({ campaignId: id, sceneId }, initialGrid, 1, 1, 1, session)
+    await Barriers.create({ campaignId: id, sceneId, live: graph, stamp: "antes" })
+    snapshotAccess.mockImplementation(async (userId: string) => ({ userId, allowed: true }))
+    const scope = { id, sceneId, version: 1, accessVersion: 1 }
+    const actor = (id: string) => ({ id, realUserId: id, viewAs: "none", sessionVersion: 1, expires: Date.now() + 60000 })
+    const assembly = new Assembly(),
+        boards: Board[] = []
+    let receive: Parameters<typeof controller>[1], close: (() => void) | undefined
+    const send = vi.fn((peer, packet) => {
+        if (peer !== "2" || packet.type !== "perspective") return
+        const batch = assembly.append(packet)
+        if (batch) boards.push(batch.board)
+    })
+    vi.mocked(controller).mockImplementationOnce(async (_, onEvent, end) => {
+        receive = onEvent
+        const doc = new Doc()
+        close = () => {
+            end()
+            doc.destroy()
+        }
+        const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
+        return { send, revoke: vi.fn(), grant, close, doc, flush: async () => {} }
+    })
+    const calculate = vi.spyOn(perception, "perception")
+    const playerCalls = () => calculate.mock.calls.filter((args) => args[4] === responsible)
+    async function replace(stamp: string) {
+        calculate.mockClear()
+        const operation = crypto.randomUUID()
+        receive({
+            id: "1",
+            type: "message",
+            payload: JSON.stringify({ type: "command", kind: "barriers", operation, cmd: { action: "replace", stamp, graph } }),
+        })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+        return boards.at(-1)!.barriers!
+    }
     try {
-        await Barriers.create({ campaignId: id, sceneId, live: graph, stamp: "antes" })
-        const first = (await snapshot())(responsible, false)
-        expect(first.perspective.empty).toBe(false)
+        await admit(scope, actor("gm"), 1, false)
+        await admit(scope, actor("p"), 2, true)
+        for (const id of ["1", "2"]) receive!({ id, type: "join", payload: "" })
+        await vi.waitFor(() => expect(boards[0]?.barriers?.stamp).toBe("antes"))
+        expect(boards[0].vision?.empty).toBe(false)
+        expect(playerCalls().length).toBeGreaterThan(0)
         graph.doors[0].open = true
-        await Barriers.updateOne({ campaignId: id, sceneId }, { live: graph, stamp: "depois" })
-        const next = await snapshot()
-        next.previous.set(responsible, first.perspective)
-        const far = next(responsible, false)
-        expect(far.board.barriers?.stamp).toBe("depois")
-        expect(far.perspective.computed).toBe(first.perspective.computed)
-        expect(far.perspective.objects).toBe(0)
+        const far = await replace("antes")
+        expect(far.stamp).not.toBe("antes")
+        expect(far.stamp).toBe((await Barriers.findOne({ campaignId: id, sceneId }))!.stamp)
+        expect(far.doors).toEqual([])
+        expect(playerCalls()).toHaveLength(0)
         for (const v of graph.vertices) v.x -= 1000
-        await Barriers.updateOne({ campaignId: id, sceneId }, { live: graph, stamp: "perto" })
-        const near = await snapshot()
-        near.previous.set(responsible, far.perspective)
-        expect(near.view(responsible).computed).not.toBe(far.perspective.computed)
-        expect(near(responsible, false).board.barriers?.doors).toHaveLength(1)
+        const near = await replace(far.stamp)
+        expect(playerCalls()).toHaveLength(1)
+        expect(near.doors).toMatchObject([{ open: true }])
     } finally {
-        await session.endSession()
+        calculate.mockRestore()
+        close?.()
     }
 })
 it("separa delegação, autorização de visão, escuridão e reversão ambiental", async () => {
