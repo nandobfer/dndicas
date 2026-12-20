@@ -1,5 +1,7 @@
 # Biblioteca privada de campanhas · DND-98
 
+[Battlemaps](campaign-battlemaps.md) compartilha `Jobs`, `schedule` e a cota de imagens. `analysis: true` separa o saldo das análises e `battlemap` exclui essas operações do histórico de mídia. As artes usam o armazenamento privado de mapas.
+
 ## Fronteira de acesso
 
 `/api/campaigns/[id]/media/[[...path]]` delega a `server/media/route.ts`. Exige `campaigns.play`, identidade própria e vínculo ativo, mesmo para administradores. A campanha arquivada só permite leitura. O papel de mestre exige propriedade e membro `owner`. Controlar NPC permite o upload manual já existente; gerar ou reutilizar para NPC exige propriedade da campanha.

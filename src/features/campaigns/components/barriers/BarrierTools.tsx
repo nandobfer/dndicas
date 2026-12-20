@@ -29,6 +29,7 @@ export function BarrierTools({
     undo,
     redo,
     available,
+    geometryOnly = false,
 }: {
     control: Control
     view: Projection
@@ -43,6 +44,7 @@ export function BarrierTools({
     undo?: string
     redo?: string
     available: boolean
+    geometryOnly?: boolean
 }) {
     const [mode, change] = useState<Mode>("Selecionar"),
         [id, select] = useState(""),
@@ -197,10 +199,10 @@ export function BarrierTools({
                         ? "Arraste segmentos e vértices. Clique no ícone para operar a porta ou dê dois cliques para excluir."
                         : `Clique na parede para ${mode.toLowerCase()}.`}
             </p>
-            <label className="flex items-center gap-2">
+            {!geometryOnly && <label className="flex items-center gap-2">
                 <Checkbox disabled={disabled} checked={g.enabled} onCheckedChange={(v) => save({ ...g, enabled: v === true })} />
                 Permitir que jogadores abram e fechem portas
-            </label>
+            </label>}
             {d && (
                 <fieldset disabled={disabled} className="space-y-2 border-t border-white/20 pt-2">
                     <legend>Propriedades da porta</legend>

@@ -1,5 +1,7 @@
 # Paredes e portas · Campanhas humanas · DND-95
 
+[Battlemaps](campaign-battlemaps.md) usa `writePrivateBarrier` na transação da cena. O histórico privado inclui `maps` quando há substituição do mapa; desfazer e refazer verificam o vínculo anterior. O teste de circulação usa `sweepToken` localmente.
+
 O grafo privado incorpora `ambient` opcional. Substituir a geometria preserva esse campo. A [visão](campaign-vision.md) usa segmentos sólidos mesmo com interação de portas desligada; controles de jogadores também dependem da percepção do vão.
 
 ## Controles

@@ -1,4 +1,4 @@
-import { useContext, useImperativeHandle, useState, useRef } from "react"
+import { lazy, Suspense, useContext, useImperativeHandle, useState, useRef } from "react"
 import { isAxiosError } from "axios"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
@@ -13,6 +13,7 @@ import { SceneViewport } from "../maps/SceneViewport"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 
+const Battlemap = lazy(() => import("../battlemaps/BattlemapWindow"))
 export function SceneEditorWindow({
     campaign,
     initial,
@@ -35,6 +36,7 @@ export function SceneEditorWindow({
     visible: boolean
 }) {
     const [base, setBase] = useState(initial),
+        [battle, prepare] = useState(false),
         [name, rename] = useState(initial?.name ?? ""),
         [map, pick] = useState(initial),
         [error, fail] = useState(""),
@@ -83,6 +85,23 @@ export function SceneEditorWindow({
     }
     return (
         <PreparationWindow editor hidden={!visible} title={`Preparando: ${name || "Nova cena"}`} close={leave}>
+            {base && battle && (
+                <Suspense>
+                    <Battlemap
+                        campaign={campaign}
+                        source={{ mapId: base.mapId, versionId: base.mapVersionId, sceneId: base.id }}
+                        close={() => {
+                            prepare(false)
+                            void reload().then((next) => {
+                                if (next) {
+                                    setBase(next)
+                                    pick(next)
+                                }
+                            })
+                        }}
+                    />
+                </Suspense>
+            )}
             <div
                 className="flex h-full flex-col gap-3 overflow-auto p-1"
                 onKeyDown={(e) => {
@@ -100,6 +119,11 @@ export function SceneEditorWindow({
                         op.current = ""
                     }}
                 />
+                {base && (
+                    <Button disabled={locked || busy || dirty} onClick={() => prepare(true)}>
+                        Detectar paredes e portas
+                    </Button>
+                )}
                 {map && (
                     <>
                         {base && base.mapVersionId === map.mapVersionId ? (

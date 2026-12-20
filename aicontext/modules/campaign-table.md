@@ -1,5 +1,7 @@
 # Mesa de Campanhas
 
+Na preparação, [Battlemaps](campaign-battlemaps.md) parte das barreiras privadas ou da geometria publicada quando ainda não existe rascunho. Aplicar altera só a preparação. A ativação explícita continua responsável pela publicação.
+
 `MediaWindow` mantém a [biblioteca](campaign-media.md) fora do ciclo de montagem da cena. Apresentação automática vem de `TableSession.media`; os avisos privados atualizam a lista, inclusive sem sala publicada.
 
 Desde a DND-96 a imagem publicada para jogadores é recortada pelo servidor. Consulte [visão](campaign-vision.md) antes de alterar a entrega do mapa, os caches e o Canvas.

@@ -45,6 +45,8 @@ function featureHooks<T, Dto extends { settings: T }>(feature: string, label: st
 }
 
 const imageGenerator = featureHooks<ImageGeneratorSettings, ImageGeneratorSettingsDto>(IMAGE_GENERATOR_FEATURE, "Gerador de imagens")
+type BattlemapSettings = import('../battlemaps').BattlemapSettings
+export const battlemapHooks = featureHooks<BattlemapSettings, {settings:BattlemapSettings}>('battlemaps','Battlemaps')
 export const useImageGeneratorSettings = imageGenerator.useSettings
 export const useSaveImageGeneratorSettings = imageGenerator.useSave
 

@@ -12,7 +12,7 @@ import { asset, actor, mutate, denied, conflict, checkGeneratorAccess, type Acto
 import { reference, store } from "./files"
 import { notice } from "./realtime"
 const unavailable = () => new DomainError(409, "Gerador indisponível. Envie uma imagem ou escolha na biblioteca.")
-async function settings() {
+export async function settings() {
     const { getImageGeneratorSettings } = await import("@/features/ai/server/settings")
     const { settings: s, availability } = await getImageGeneratorSettings()
     if (!availability.available || !s.provider || !s.model) throw unavailable()
@@ -26,15 +26,23 @@ async function settings() {
     }
 }
 const day = 86400000
-export async function quota(a: Actor, limits: { campaign: number; user: number }, session: ClientSession | null = null) {
-    const all = await Jobs.find({ campaignId: a.campaignId, counts: true, createdAt: { $gt: new Date(Date.now() - day) } })
+export async function quota(a: Actor, limits: { campaign: number; user: number }, session: ClientSession | null = null, analysis = false) {
+    const all = await Jobs.find({
+        campaignId: a.campaignId,
+        analysis: analysis ? true : { $ne: true },
+        counts: true,
+        createdAt: { $gt: new Date(Date.now() - day) },
+    })
         .select("createdBy createdAt")
         .sort({ createdAt: 1 })
         .session(session)
         .lean()
     const mine = all.filter((j) => j.createdBy === a.userId)
     const remaining = Math.max(0, Math.min(limits.campaign - all.length, limits.user - mine.length))
-    const next = Math.max(all[all.length - limits.campaign]?.createdAt.getTime() || 0, mine[mine.length - limits.user]?.createdAt.getTime() || 0)
+    const next = Math.max(
+        all[all.length - limits.campaign]?.createdAt.getTime() || 0,
+        mine[mine.length - limits.user]?.createdAt.getTime() || 0,
+    )
     return { remaining, next: next && limits.campaign && limits.user ? next + day : undefined }
 }
 export async function availability(a: Actor) {
@@ -104,7 +112,7 @@ export async function reserve(a: Actor, operation: string, data: unknown) {
 }
 const waiting = new Map<string, Row>()
 let running = 0
-function schedule(j: Row) {
+export function schedule(j: Row) {
     if (j.status !== "queued") return
     waiting.set(String(j._id), j)
     drain()
@@ -123,6 +131,7 @@ function drain() {
     }
 }
 async function run(j: Row) {
+    if (j.battlemap) return (await import("../battlemaps/jobs")).execute(j)
     const id = String(j._id),
         { campaignId, createdBy } = j
     if (!(await Jobs.updateOne({ _id: id, status: "queued" }, { status: "running", startedAt: new Date() })).modifiedCount) return
@@ -159,7 +168,8 @@ async function run(j: Row) {
                         dedupKey: `campaign-image:${id}`,
                         dispatch: async () => {
                             const now = await actor(campaignId, createdBy, null, true)
-                            if (now.memberId !== j.memberId || JSON.stringify(keys) !== JSON.stringify(await resolve(now, input))) throw denied()
+                            if (now.memberId !== j.memberId || JSON.stringify(keys) !== JSON.stringify(await resolve(now, input)))
+                                throw denied()
                             await checkGeneratorAccess(createdBy)
                             signal.throwIfAborted()
                             if (
@@ -208,7 +218,11 @@ async function run(j: Row) {
     }
 }
 export async function history(a: Actor, key?: string) {
-    const filter = { campaignId: a.campaignId, ...(!a.owner ? { createdBy: a.userId, memberId: a.memberId } : {}) }
+    const filter = {
+        campaignId: a.campaignId,
+        battlemap: { $exists: false },
+        ...(!a.owner ? { createdBy: a.userId, memberId: a.memberId } : {}),
+    }
     const stale = { ...filter, status: { $in: ["running", "saving"] }, startedAt: { $lt: new Date(Date.now() - 240000) } }
     for (const job of await Jobs.find(stale)) {
         const saved = await Assets.findOne({ campaignId: a.campaignId, generationId: String(job._id), status: "ready" })

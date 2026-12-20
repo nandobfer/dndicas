@@ -101,7 +101,7 @@ async function library(campaignId: string, actor: string, target?: string) {
     return ok(target ? data.items[0] : data, { headers: privateHeaders })
 }
 
-async function calibrated(campaignId: string, mapId: string, version: string, newLink: boolean, session: ClientSession) {
+export async function calibrated(campaignId: string, mapId: string, version: string, newLink: boolean, session: ClientSession) {
     const { v } = await snapshot(campaignId, mapId, version, session)
     if (!v.calibrated) throw new DomainError(400, "Confirme a calibração do mapa antes de criar a cena.")
     if (

@@ -1,0 +1,98 @@
+import { gridToWorld, type Point } from "../maps/geometry"
+import type { Grid, Dimensions } from "../maps/schema"
+import { emptyGraph, type Graph, type Segment } from "../barriers/schema"
+import { randomId } from "@/lib/random-id"
+import type { Layout } from "./schema"
+
+export function frame(columns: number, rows: number, { width, height }: Dimensions) {
+    const size = Math.floor(Math.min(width / columns, height / rows))
+    if (!size) throw Error("Resolução insuficiente.")
+    return {
+        size,
+        left: Math.floor((width - size * columns) / 2),
+        top: Math.floor((height - size * rows) / 2),
+        width: size * columns,
+        height: size * rows,
+    }
+}
+export function append(g: Graph, s: Segment, doors: [number, number][] = []) {
+    const vertex = (p: Point) => {
+        const found = g.vertices.find((v) => v.x === p.x && v.y === p.y)
+        if (found) return found.id
+        const id = randomId()
+        g.vertices.push({ id, x: p.x, y: p.y, revision: 0 })
+        return id
+    }
+    const wall = randomId()
+    g.walls.push({ id: wall, a: vertex(s.a), b: vertex(s.b), revision: 0 })
+    for (const [start, end] of doors)
+        g.doors.push({ id: randomId(), wall, start, end, open: false, locked: false, secret: false, revision: 0 })
+}
+export function compilePlan(plan: Layout, grid: Grid, columns: number, rows: number) {
+    const g = emptyGraph(),
+        floor = new Map<number, number>(),
+        edges = new Map<string, number[]>()
+    const fail = () => {
+        throw Error("Confira salas, conexões e aberturas da planta.")
+    }
+    const cell = (x: number, y: number) => floor.get(y * 256 + x)
+    plan.rooms.forEach(({ x, y, w, h }, i) => {
+        if (x + w > columns || y + h > rows) fail()
+        for (let j = y; j < y + h; j++)
+            for (let k = x; k < x + w; k++) {
+                if (cell(k, j) !== undefined) fail()
+                floor.set(j * 256 + k, i)
+            }
+    })
+    const edge = (axis: string, x: number, y: number) => axis + x + ":" + y
+    for (let y = 0; y <= rows; y++)
+        for (let x = 0; x <= columns; x++) {
+            for (const axis of ["x", "y"]) {
+                const a = cell(x, y),
+                    b = axis === "x" ? cell(x, y - 1) : cell(x - 1, y)
+                if (a !== b) edges.set(edge(axis, x, y), [a ?? -1, b ?? -1])
+            }
+        }
+    const links = new Map<number, Set<number>>(),
+        used = new Set<string>()
+    for (const { axis, x, y, width, kind } of plan.openings) {
+        const pair = edges.get(edge(axis, x, y))
+        if (!pair || pair.includes(-1) !== (kind === "entry")) return fail()
+        const dx = +(axis === "x"),
+            dy = 1 - dx
+        for (let i = 0; i < width; i++) {
+            const key = edge(axis, x + i * dx, y + i * dy)
+            if (used.has(key) || String(edges.get(key)) !== String(pair)) fail()
+            used.add(key)
+        }
+        for (const v of pair) links.set(v, new Set([...(links.get(v) ?? []), ...pair]))
+        if (kind !== "entry" && kind !== "passage") {
+            append(g, { a: gridToWorld(grid, { x, y }), b: gridToWorld(grid, { x: x + width * dx, y: y + width * dy }) }, [[0, 1]])
+            const door = g.doors.at(-1)!
+            door.secret = kind === "secret"
+            door.locked = kind === "locked"
+        }
+    }
+    // Não atravesse o exterior para ligar alas internas desconectadas.
+    const seen = new Set([0])
+    for (const n of seen) for (const v of links.get(n) ?? []) if (v !== -1) seen.add(v)
+    if (!links.has(-1) || seen.size !== plan.rooms.length) fail()
+    for (const axis of ["x", "y"]) {
+        const dx = +(axis === "x"),
+            dy = 1 - dx
+        for (let y = 0; y <= rows; y++)
+            for (let x = 0; x <= columns; x++) {
+                const first = edge(axis, x, y)
+                if (!edges.has(first) || used.has(first)) continue
+                let n = 0
+                while (true) {
+                    const k = edge(axis, x + n * dx, y + n * dy)
+                    if (used.has(k) || String(edges.get(k)) !== String(edges.get(first))) break
+                    used.add(k)
+                    n++
+                }
+                append(g, { a: gridToWorld(grid, { x, y }), b: gridToWorld(grid, { x: x + n * dx, y: y + n * dy }) })
+            }
+    }
+    return g
+}
