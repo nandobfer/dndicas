@@ -17,7 +17,6 @@ export function liveKitCron(
         }
     }
     const key = (id: string) => (id === LIVEKIT_JOB ? localKey() : id)
-    const sharedInPreview = (id: string) => id !== LIVEKIT_JOB && !!(env.OPEX_PREVIEW || env.OPEX_PREVIEW_URL)
     return {
         async list() {
             const rows = await (await base()).cronStates.list()
@@ -29,21 +28,21 @@ export function liveKitCron(
         },
         async ensure(id, initial) {
             const job = key(id)
-            if (job && !sharedInPreview(id)) await (await base()).cronStates.ensure(job, initial)
+            if (job) await (await base()).cronStates.ensure(job, initial)
         },
         async reschedule(id, next, options) {
             const job = key(id)
-            if (!job || sharedInPreview(id)) return false
+            if (!job) return false
             return (await base()).cronStates.reschedule(job, next, options)
         },
         async claim(id, claim) {
             const job = key(id)
-            if (!job || (claim.due && sharedInPreview(id))) return false
+            if (!job) return false
             return (await base()).cronStates.claim(job, claim)
         },
         async defer(id, next) {
             const job = key(id)
-            if (!job || sharedInPreview(id)) return false
+            if (!job) return false
             return (await base()).cronStates.defer(job, next)
         },
         async finish(id, owner, result) {

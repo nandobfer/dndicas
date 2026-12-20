@@ -10,16 +10,21 @@ import { requireActiveCampaign, requireCampaignMember } from "../access"
 import type { CampaignCallAccess } from "@/features/livekit/types"
 
 const attempts = new Map<string, number[]>()
-async function participantMap(prefix: string, canonical: string) {
+async function participantMap(prefix: string, canonical: string, version: number) {
     const ids = await MemberModel.distinct("_id", { campaignId: canonical, status: "joined" })
-    return ids.map((mid) => ({ memberId: String(mid), identity: opaque(prefix, canonical, String(mid)) }))
+    const room = campaignRoom(prefix, canonical, version)
+    const members = new Map(ids.map((mid) => [opaque(room, opaque(prefix, canonical, String(mid))), String(mid)]))
+    const rows = await admissions()
+        .find({ _id: { $in: [...members.keys()] }, closing: false }, { projection: { identity: 1 } })
+        .toArray()
+    return rows.map((row) => ({ memberId: members.get(row._id)!, identity: row.identity }))
 }
 export async function roster(id: string, user: string) {
     const { campaign } = await requireCampaignMember(id, user)
     requireActiveCampaign(campaign.status)
     const canonical = String(campaign._id),
         { prefix } = await config()
-    const participants = await participantMap(prefix, canonical)
+    const participants = await participantMap(prefix, canonical, campaign.accessVersion)
     const latest = await requireCampaignMember(canonical, user)
     requireActiveCampaign(latest.campaign.status)
     if (latest.campaign.accessVersion !== campaign.accessVersion) throw new DomainError(409, "Atualize a campanha.")
@@ -45,15 +50,17 @@ export async function admit(
     return withGate(false, async () => {
         const c = await config()
         const room = campaignRoom(c.prefix, canonical, version)
-        const identity = opaque(c.prefix, canonical, String(member._id))
-        const participants = await participantMap(c.prefix, canonical)
+        const binding = opaque(c.prefix, canonical, String(member._id))
+        const _id = opaque(room, binding)
+        const previous = await admissions().findOne({ _id }, { projection: { identity: 1 } })
+        // As abas dividem a geração ativa. Após uma expulsão, nunca reutilize o alvo do SFU.
+        const identity = previous?.identity ?? opaque(binding, randomUUID())
         const grant = await issue(c, room, identity, expires)
         const actor = await requireAccess("campaigns.play")
         if (actor.realUserId !== user || actor.userId !== user) throw new DomainError(403, "Identidade inválida.")
-        const nonce = randomUUID(),
-            _id = opaque(room, identity)
+        const nonce = randomUUID()
         const result = await admissions().updateOne(
-            { _id, closing: { $ne: true } },
+            { _id, identity, closing: { $ne: true } },
             {
                 $set: {
                     instance: c.instance,
@@ -69,9 +76,12 @@ export async function admit(
                     closing: false,
                 },
             },
-            { upsert: true },
+            // Uma leitura anterior à revogação não pode recriar a identidade apagada.
+            { upsert: !previous },
         )
-        if (!result.acknowledged) throw stale()
+        if (!result.acknowledged || (previous && !result.matchedCount)) throw Error("Admissão encerrada.")
+        const participants = await participantMap(c.prefix, canonical, version)
+        if (!participants.some((p) => p.identity === identity)) throw stale()
         const revision = (await config()).version
         const current = await requireCampaignMember(canonical, user)
         requireActiveCampaign(current.campaign.status)

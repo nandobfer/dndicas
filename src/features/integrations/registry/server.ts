@@ -53,7 +53,6 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
  * manutenção, não os lembretes dos usuários.
  */
 export async function runDueOpexJobsTick(now: Date): Promise<void> {
-    if (process.env.OPEX_PREVIEW || process.env.OPEX_PREVIEW_URL) return
     const { runDueOpexJobs } = await import("@/features/opex-agent/server/jobs")
     await runDueOpexJobs(now)
 }

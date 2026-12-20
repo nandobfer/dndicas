@@ -8,11 +8,13 @@ import { diagnostic } from "@/features/livekit/server/diagnostics"
 import { runs } from "@/features/livekit/server/egress"
 import { liveKitCron } from "@/lib/integrations/livekit-cron"
 import { LIVEKIT_JOB } from "@/lib/integrations/catalog"
-import { scopedService } from "@/lib/integrations/scoped"
+import { persistence } from "@nandobfer/integracoes/server"
+import { encryptSecret } from "@/lib/crypto/secretBox"
+import { roster } from "@/features/campaigns/server/call/access"
 import { mongoosePersistence } from "@nandobfer/integracoes/mongoose"
 import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
-import { admissions, review, revoke, rotate, recover } from "@/features/livekit/server/recovery"
+import { admissions, review, revoke, recover } from "@/features/livekit/server/recovery"
 import { deployment } from "@/lib/integrations/deployment"
 const remove = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/db", () => ({ dbConnect: async () => {}, recordAudit: vi.fn() }))
@@ -31,21 +33,28 @@ vi.mock("@/features/users/models/user", () => ({
     User: { findById: () => ({ select: () => ({ lean: async () => ({ sessionVersion: 0 }) }) }) },
 }))
 import { config } from "@/features/livekit/server/config"
-vi.mock("@/features/livekit/server/config", () => ({
-    validateEndpoints: vi.fn(),
-    config: async () => ({
-        ...deployment("livekit"),
-        version: "a",
-        prefix: "test:",
-        sdk,
-        key: "test",
-        secret: "s".repeat(48),
-        rooms: { removeParticipant: remove, listRooms: async () => [] },
-    }),
-}))
+async function seed(env = deployment("livekit")) {
+    const { configs } = mongoosePersistence()
+    if (!(await configs.exists(env.storage))) await configs.create(env.storage, "admin")
+    await configs.set(
+        env.storage,
+        {
+            "publicValues.namespace": env.namespace,
+            "publicValues.internalUrl": "http://livekit:7880",
+            "publicValues.publicUrl": "wss://livekit.nandoburgos.dev",
+            "secretValues.apiKey": encryptSecret(env.namespace),
+            "secretValues.apiSecret": encryptSecret("s".repeat(48)),
+        },
+        "admin",
+    )
+}
 let repl: MongoMemoryReplSet
 beforeEach(async () => {
     vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", "1")
+    vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", Buffer.alloc(32, 9).toString("base64"))
+    vi.spyOn(sdk.RoomServiceClient.prototype, "removeParticipant").mockImplementation(remove)
+    vi.spyOn(sdk.RoomServiceClient.prototype, "listRooms").mockResolvedValue([])
+    await seed()
     remove.mockReset()
     await admissions().deleteMany({})
 })
@@ -81,7 +90,7 @@ it("recupera revogação interrompida sem remover participante de outra prévia"
     await review()
     await review()
     expect(remove).toHaveBeenCalledTimes(2)
-    expect(remove).toHaveBeenCalledWith(expect.stringMatching(/^test:campaign:/), "p", { revokeTokenTs: expect.any(BigInt) })
+    expect(remove).toHaveBeenCalledWith(expect.stringContaining(":campaign:"), "p", { revokeTokenTs: expect.any(BigInt) })
     expect(await admissions().countDocuments()).toBe(1)
 })
 
@@ -116,7 +125,7 @@ it("POST → DELETE do mestre expulsa sem cron e bloqueia reentrada", async () =
     expect(result.status).toBe(200)
     await vi.waitFor(
         async () => {
-            expect(remove).toHaveBeenCalledWith(expect.stringMatching(/^test:campaign:/), data.identity, {
+            expect(remove).toHaveBeenCalledWith(expect.stringContaining(":campaign:"), data.identity, {
                 revokeTokenTs: expect.any(BigInt),
             })
             expect(await admissions().countDocuments({ campaign: id })).toBe(0)
@@ -130,15 +139,23 @@ it("bloqueia ingresso e diagnóstico até a remoção da configuração terminar
     expect((await enter()).status).toBe(200)
     const started = Promise.withResolvers<void>(),
         done = Promise.withResolvers<void>()
-    const base = mongoosePersistence()
-    base.configs.remove = vi.fn(async () => {
+    const other = deployment("livekit", { OPEX_PREVIEW: "1", OPEX_PREVIEW_URL: "https://other.example.org", COMPOSE_PROJECT_NAME: "other" })
+    await seed(other)
+    const documents = mongoose.connection.collection("integration_configs")
+    const local = { integrationId: deployment("livekit").storage },
+        foreign = { integrationId: other.storage }
+    const before = await documents.findOne(local),
+        preserved = await documents.findOne(foreign)
+    expect(before).toBeTruthy()
+    expect(preserved).toBeTruthy()
+    const scoped = await persistence()
+    remove.mockRejectedValueOnce(Error("offline")).mockImplementationOnce(async () => {
         started.resolve()
         await done.promise
     })
-    const scoped = scopedService(async () => base, "livekit", vi.fn(), vi.fn(), rotate)
-    remove.mockRejectedValueOnce(Error("offline"))
     await expect(scoped.configs.remove("livekit")).rejects.toThrow()
-    expect(base.configs.remove).not.toHaveBeenCalled()
+    expect(await documents.findOne(local)).toEqual(before)
+    expect(await documents.findOne(foreign)).toEqual(preserved)
     const pending = scoped.configs.remove("livekit")
     await started.promise
     try {
@@ -147,12 +164,52 @@ it("bloqueia ingresso e diagnóstico até a remoção da configuração terminar
             (await diagnostic(new Request(origin, { method: "POST", headers: { origin }, body: JSON.stringify({ action: "open" }) })))
                 .status,
         ).toBe(503)
-        expect(await admissions().countDocuments()).toBe(0)
+        expect(await documents.findOne(local)).toEqual(before)
         expect(await runs().countDocuments()).toBe(0)
     } finally {
         done.resolve()
         await pending
     }
+    expect(await admissions().countDocuments()).toBe(0)
+    expect(await documents.findOne(local)).toBeNull()
+    expect(await documents.findOne(foreign)).toEqual(preserved)
+    await expect(config()).rejects.toThrow()
+})
+it("remoção atrasada após expiração do lease só alcança a geração anterior", async () => {
+    const { enter, id, memberId } = await fixture()
+    const first = (await (await enter()).json()).data
+    const tab = (await (await enter()).json()).data
+    expect(tab.identity).toBe(first.identity)
+    const row = await admissions().findOne({ campaign: id })
+    const c = await config()
+    const connected = new Set([first.identity])
+    const paused = Promise.withResolvers<void>(),
+        resume = Promise.withResolvers<void>()
+    remove
+        .mockImplementationOnce(async (_, identity) => {
+            paused.resolve()
+            await resume.promise
+            connected.delete(identity)
+        })
+        .mockImplementationOnce(async (_, identity) => {
+            connected.delete(identity)
+        })
+    const late = revoke(row!, c)
+    await paused.promise
+    let current: string
+    try {
+        await admissions().updateOne({ _id: row!._id }, { $set: { claimUntil: Date.now() - 1 } })
+        await review(id)
+        expect(connected.size).toBe(0)
+        current = (await (await enter()).json()).data.identity
+        connected.add(current)
+    } finally {
+        resume.resolve()
+        await late
+    }
+    expect(current).not.toBe(first.identity)
+    expect(connected).toEqual(new Set([current]))
+    expect(await roster(id, "player")).toEqual([{ memberId, identity: current }])
 })
 it("um único revisor expulsa e o snapshot antigo não alcança a readmissão", async () => {
     const { enter, id } = await fixture()
@@ -189,6 +246,7 @@ it("dois projetos compartilham Mongo e recuperam somente suas próprias pendênc
         vi.stubEnv("COMPOSE_PROJECT_NAME", project)
         vi.stubEnv("OPEX_PREVIEW_URL", `https://${project}.example.org`)
         const instance = deployment("livekit").instance
+        await seed()
         await runs().insertOne({ _id: instance, owner: "admin", id: crypto.randomUUID(), deadline: 0, capturing: false })
         await admissions().insertOne({
             _id: project,
@@ -214,7 +272,7 @@ it("dois projetos compartilham Mongo e recuperam somente suas próprias pendênc
         await states.ensure(LIVEKIT_JOB, { scheduleSignature: "minute", nextRunAt: now })
         expect(await states.claim(LIVEKIT_JOB, claim)).toBe(true)
         expect(await states.claim(LIVEKIT_JOB, claim)).toBe(false)
-        expect(await states.claim("shared", claim)).toBe(false)
+        expect(await states.claim("shared", claim)).toBe(project === "preview-a")
         await recover()
         expect(remove).toHaveBeenLastCalledWith(expect.any(String), project, expect.anything())
         expect(await runs().countDocuments()).toBe(project === "preview-a" ? 1 : 0)

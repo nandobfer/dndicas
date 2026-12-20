@@ -43,6 +43,10 @@ Uma segunda rodada passou pelo `LiveKitCard`, `diagnose`, handler `diagnostic`, 
 
 ## Matriz de aceite
 
+### Revisão 2 — aceite externo pendente
+
+Em 19/12/2026 (Brasília), a nova consulta à mesa da DND-93 ainda retornou `previa: null`. A listagem `docker ps --filter name=dndicas --format '{{.Names}}'` retornou apenas `dndicas`. Sem o lobby publicado da tarefa e dois dispositivos em redes externas distintas, não houve nova medição de ICE, TURN/TLS com UDP bloqueado, tráfego bidirecional ou reconexão. A remoção e a reentrada pelo lobby publicado continuam pendentes. A regressão de expiração do lease e readmissão usa MongoDB isolado e SFU simulado.
+
 ### Revisão 1 — bloqueios externos
 
 **Ensaio de proxy isolado (19/12, Brasília).** `nginx -t` passou com o fragmento `dnd-93/livekit-logs.conf` em nginx 1.28.3 temporário, escutando somente em loopback e encaminhando ao SFU real. O marcador sintético na query recebeu 401. Dois Chromium na mesma máquina entraram em 323 e 397 ms com emissão de laboratório e trocaram mídia sintética (um áudio remoto por tela, dois vídeos com largura positiva por tela, zero perdas na amostra). Após fechar os WebSockets e o processo temporário, os logs locais tiveram zero ocorrências do marcador, de `access_token=` e do prefixo JWT. Em `docker logs --since 6m livekit`, 30 linhas, zero ocorrências da query e de JWT por padrão de cabeçalho e payload. O teste não passou pelo domínio público, coletores ou redes externas.

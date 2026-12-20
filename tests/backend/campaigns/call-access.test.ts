@@ -9,7 +9,13 @@ vi.mock("@/features/campaigns/server/access", async (orig) => ({
     requireCampaignMember: mock.member,
 }))
 vi.mock("@/features/campaigns/models", () => ({ MemberModel: { distinct: async () => ["a", "b"] } }))
-vi.mock("@/features/livekit/server/recovery", () => ({ admissions: () => ({ updateOne: mock.write }) }))
+vi.mock("@/features/livekit/server/recovery", () => ({
+    admissions: () => ({
+        findOne: async () => null,
+        updateOne: mock.write,
+        find: () => ({ toArray: async () => [mock.write.mock.lastCall?.[0]] }),
+    }),
+}))
 vi.mock("@/features/livekit/server/config", () => ({ config: mock.config }))
 vi.mock("@/features/livekit/server/rotation", () => ({ withGate: (_: boolean, action: () => Promise<unknown>) => action() }))
 vi.mock("@/features/perfix/server/access", () => ({ requireAccess: mock.access }))
@@ -41,7 +47,7 @@ it.each(["owner", "player"])("admite %s sem depender da presença do mestre e n�
     expect(r.status).toBe(200)
     expect(r.headers.get("cache-control")).toContain("no-store")
     const { data } = await r.json()
-    expect(data.identity).toBe(data.participants[1].identity)
+    expect(data.participants).toContainEqual({ memberId: "b", identity: data.identity })
     expect(JSON.stringify(data)).not.toContain("s".repeat(48))
 })
 it("recusa visitante, falta de permissão, versão antiga e administrador sem vínculo", async () => {
