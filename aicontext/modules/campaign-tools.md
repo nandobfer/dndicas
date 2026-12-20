@@ -1,5 +1,7 @@
 # Ferramentas da mesa publicada · DND-89
 
+A [visão dinâmica](campaign-vision.md) restringe desenhos, prévias, réguas, apontadores e foco. O documento Yjs de desenhos é reconstruído por destinatário.
+
 O mestre dispõe de [Paredes e portas](campaign-barriers.md) nas duas barras. `toolScope` dá prioridade à captura do editor ativo e dos ícones de porta. Espaço continua livre para mover a câmera. A edição privada não envia gestos de token.
 
 DND-110: na sala publicada, `useToolRealtime` usa mensagens dirigidas e `useCampaignDrawings` lê o mapa Yjs preenchido pelo controlador. O cliente mantém a prévia local. O caminho HTTP de gestos descrito abaixo é legado. A confirmação de desenho usa `drawingService` em ambos os transportes.

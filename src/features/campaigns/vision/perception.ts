@@ -1,0 +1,98 @@
+import { spatialIndex } from "../barriers/collision"
+import type { Segment } from "../barriers/schema"
+import type { Grid } from "../maps/schema"
+import type { Point } from "../maps/geometry"
+import type { Shape } from "../tokens/schema"
+import { normal, type Ambient } from "./schema"
+import { field } from "./geometry"
+export type Source = Shape & { responsible?: string | null; public: boolean; missing?: boolean }
+export function eligible(t: Source, member: string, shared: boolean) {
+    const s = t.sight ?? normal
+    return (
+        t.public &&
+        !!t.responsible &&
+        s.enabled &&
+        !s.suspended &&
+        (shared ? s.shared : t.responsible === member) &&
+        (t.kind === "character" || (t.kind === "npc" && s.member === t.responsible))
+    )
+}
+const rgb = (color: string) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255)
+export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
+    const tree = spatialIndex(segments),
+        unit = grid.size / grid.distance
+    const observers = items
+        .filter((t) => eligible(t, member, ambient.shared))
+        .map((t) => {
+            const s = t.sight ?? normal
+            return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
+        })
+    const lights = items.flatMap((t) => {
+        const l = t.light
+        if (!l?.enabled || !l.intensity || t.missing) return []
+        return [
+            {
+                ...field(t.position, (l.bright + l.dim) * unit, t.rotation + l.direction, l.angle, tree),
+                bright: l.bright * unit,
+                power: l.intensity,
+                color: rgb(l.color),
+            },
+        ]
+    })
+    const base = ambient.level === "dark" ? 0 : ambient.intensity * (ambient.level === "dim" ? 0.48 : 1),
+        tone = rgb(ambient.color)
+    function sample(p: Point) {
+        let seen = owner,
+            dark = false
+        for (const o of observers) {
+            const r = o.distance(p)
+            if (r !== Infinity) {
+                seen = true
+                if (o.dark && r <= o.dark) {
+                    dark = true
+                    break
+                }
+            }
+        }
+        if (!seen) return null
+        let power = base,
+            red = tone[0] * base,
+            green = tone[1] * base,
+            blue = tone[2] * base,
+            weight = base
+        for (const l of lights) {
+            const r = l.distance(p)
+            if (r === Infinity) continue
+            const w = l.power * falloff(r, l.bright, l.radius)
+            power = Math.max(power, w)
+            weight += w
+            red += w * l.color[0]
+            green += w * l.color[1]
+            blue += w * l.color[2]
+        }
+        if (!power) return owner || dark ? [0.45, 0.45, 0.45, dark ? 1 : 0] : null
+        const v = (dark ? 1 : Math.max(owner ? 0.42 : 0.1, power)) / weight
+        return [red * v, green * v, blue * v, 0]
+    }
+    const sees = (p: Point) => !!sample(p)
+    function path(points: Point[]) {
+        let budget = 16384
+        for (const [i, b] of points.entries()) {
+            const a = points[i - 1] ?? b,
+                n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2))
+            if ((budget -= n) < 0) return false
+            for (let j = 1; j <= n; j++) if (!sees({ x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n })) return false
+        }
+        return true
+    }
+    const ids = new Set(
+        items
+            .filter((t) => owner || (t.public && ((t.kind === "character" && member === t.responsible) || sees(t.position))))
+            .map((t) => t.id),
+    )
+    return { ids, sample, sees, path, observers, lights, base, tone, empty: !owner && !observers.length }
+}
+export function falloff(r: number, bright: number, radius: number) {
+    if (r <= bright) return 1 - (0.22 * r) / Math.max(1, bright)
+    return 0.78 - (0.71 * (r - bright)) / (radius - bright)
+}

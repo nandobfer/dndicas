@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { readVision, visibleVisual } from "./vision-projection"
 import { withRoute, DomainError } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import mongoose from "mongoose"
@@ -91,8 +92,22 @@ export const tools = withRoute<{ id: string }>(async ({ req, params }) => {
             throw error
         }
         // Um movimento mais recente pode chegar durante a consulta de permissões.
-        const latest = read(), source = latest && frameSender(latest)
-        if (!source || latest?.memberId !== frame.memberId || source.realUserId !== origin.realUserId || source.viewAsHeader !== origin.viewAsHeader) return reply(null)
+        const latest = read(),
+            source = latest && frameSender(latest)
+        if (
+            !source ||
+            latest?.memberId !== frame.memberId ||
+            source.realUserId !== origin.realUserId ||
+            source.viewAsHeader !== origin.viewAsHeader
+        )
+            return reply(null)
+        if (member.role !== "owner" || campaign.ownerId !== actor.id) {
+            const view = await mongoose.connection.transaction(async (session) =>
+                (await readVision({ campaignId, sceneId }, table!.activeScene!.grid, session))(ctx.memberId),
+            )
+            if (!("point" in latest ? view.sees(latest.point) : visibleVisual(view, latest.visual))) return reply(null)
+            if (!(await CampaignModel.exists({ ...publication, revision: campaign.revision }).read("primary"))) return reply(null)
+        }
         return reply(latest)
     }
     if (String(version) !== req.headers.get("If-Match") || String(accessVersion) !== req.headers.get("X-Access-Version")) throw reject()

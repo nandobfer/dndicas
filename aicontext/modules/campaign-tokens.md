@@ -1,5 +1,7 @@
 # Tokens da mesa · DND-88
 
+`light` e `sight` pertencem à representação. `visible` verifica apenas a publicação estática. A [projeção de visão](campaign-vision.md) determina o conjunto final por destinatário, inclusive para imagens e gestos.
+
 Consulte [barreiras](campaign-barriers.md) antes de alterar posição, snap ou histórico. `path` contém deslocamentos mundiais relativos à posição oficial. Preserve `stamp` desde o começo do gesto, inclusive na recuperação HTTP. O jogador só vê a criatura nas prévias autorizadas; o contorno pontilhado indica sua intenção.
 
 `TableSession.indicators` associa o ID de cada token à [projeção de combate](campaign-combat.md). `drawCombat` desenha sobre a posição exibida em `drawToken`. A habilidade de mover continua independente de ler, editar e rolar.

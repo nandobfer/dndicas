@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { light, sight, type Vision } from "../vision/schema"
 import { objectId } from "../scenes/schema"
 export const layers = ["decoration", "objects", "creatures", "master"] as const
 const coordinate = z.number().min(-1e8).max(1e8)
@@ -11,6 +12,8 @@ export const framing = z.strictObject({
 })
 const name = z.string().trim().min(1).max(120)
 const props = z.strictObject({
+    light: light.optional(),
+    sight: sight.optional(),
     name,
     layer: z.enum(layers),
     hidden: z.boolean(),
@@ -23,9 +26,9 @@ const props = z.strictObject({
 })
 export const origin = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("character"), characterId: objectId, name }),
-    z.strictObject({ kind: z.literal("npc"), npcId: objectId, name }),
+    z.strictObject({ kind: z.literal("npc"), npcId: objectId, name, sight: sight.optional() }),
     z.strictObject({ kind: z.literal("image"), assetId: objectId, name }),
-    z.strictObject({ kind: z.literal("pseudo"), name }),
+    z.strictObject({ kind: z.literal("pseudo"), name, light: light.optional() }),
 ])
 export type Origin = z.infer<typeof origin>
 export type Shape = z.infer<typeof props> & {
@@ -37,8 +40,18 @@ export type Shape = z.infer<typeof props> & {
     kind: Origin["kind"]
 }
 export type Token = Shape & Origin
-export type View = Shape & { color: string; canMove: boolean; canFrame: boolean; image?: string; missing?: boolean; gif?: boolean }
+export type View = Shape & {
+    self?: boolean
+    responsible?: string
+    color: string
+    canMove: boolean
+    canFrame: boolean
+    image?: string
+    missing?: boolean
+    gif?: boolean
+}
 export type Board = {
+    vision?: Vision
     barriers?: import("../barriers/schema").Projection
     sequence?: number
     items: View[]

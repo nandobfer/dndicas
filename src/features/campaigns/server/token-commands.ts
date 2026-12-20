@@ -42,13 +42,18 @@ export function executeCommand(
         case "create": {
             const tok = newToken(cmd.origin, uuid(), revision, cmd.position, order),
                 link = access(tok)
-            if (link.missing) throw invalid()
+            if (link.missing || (tok.sight?.member && tok.sight.member !== link.responsible)) throw invalid()
             if (link.asset) tok.size.height = Math.max(0.1, Math.min(100, link.asset.ratio))
             tok.position = snapTokenPosition(grid, cmd.position, tok.size, cmd.free)
             return [inserted(tok)]
         }
         case "edit":
             return selected.map((item, index) => {
+                if (cmd.patch.sight) {
+                    const { member } = cmd.patch.sight
+                    if (item.kind === "npc" ? member && member !== access(item).responsible : item.kind !== "character" || member)
+                        throw invalid()
+                }
                 const next = update(item, cmd.patch)
                 if (item.layer !== next.after.layer) next.after.order = order + index
                 if (

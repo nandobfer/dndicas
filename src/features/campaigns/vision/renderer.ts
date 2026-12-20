@@ -1,0 +1,100 @@
+import type { Control } from "../components/maps/MapViewport"
+import type { View } from "../tokens/schema"
+import type { Graph } from "../barriers/schema"
+import { resolveBlockingSegments } from "../barriers/geometry"
+import { spatialIndex } from "../barriers/collision"
+import { field } from "./geometry"
+import type { Grid } from "../maps/schema"
+import { daylight } from "./schema"
+
+export const blankMap = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+export function mountVision(
+    control: Control,
+    graph: Graph | undefined,
+    tiles: Record<string, string> | undefined,
+    grid: Grid,
+    width: number,
+    height: number,
+    items: () => View[],
+) {
+    if (graph) {
+        const ambient = graph.ambient ?? daylight
+        const tree = spatialIndex(resolveBlockingSegments(graph)),
+            unit = grid.size / grid.distance
+        const paths = new Map<string, { key: string; path: Path2D }>()
+        return control.register("vision", (ctx) => {
+            ctx.fillStyle = ambient.color
+            ctx.globalAlpha = 0.14
+            ctx.globalCompositeOperation = "multiply"
+            ctx.fillRect(0, 0, width, height)
+            ctx.globalCompositeOperation = "source-over"
+            ctx.fillStyle = "#050819"
+            ctx.globalAlpha = 0.65 * (1 - (ambient.level === "bright" ? 1 : ambient.level === "dim" ? 0.5 : 0) * ambient.intensity)
+            ctx.fillRect(0, 0, width, height)
+            ctx.globalCompositeOperation = "screen"
+            const active = new Set<string>()
+            for (const t of items()) {
+                const l = t.light
+                if (!l?.enabled || !l.intensity || t.missing) continue
+                active.add(t.id)
+                const { x, y } = t.position,
+                    radius = (l.bright + l.dim) * unit,
+                    direction = t.rotation + l.direction,
+                    key = [x, y, radius, direction, l.angle].join(":")
+                let cached = paths.get(t.id)
+                if (cached?.key !== key) {
+                    const path = new Path2D()
+                    for (const p of field(t.position, radius, direction, l.angle, tree).polygon()) path.lineTo(p.x, p.y)
+                    path.closePath()
+                    cached = { key, path }
+                    paths.set(t.id, cached)
+                }
+                const g = ctx.createRadialGradient(x, y, 0, x, y, radius)
+                g.addColorStop(0, l.color + "aa")
+                g.addColorStop((l.bright * unit) / radius, l.color + "60")
+                g.addColorStop(1, l.color + "00")
+                ctx.fillStyle = g
+                ctx.globalAlpha = l.intensity
+                ctx.fill(cached.path)
+            }
+            for (const id of paths.keys()) if (!active.has(id)) paths.delete(id)
+        })
+    }
+    const map = document.createElement("canvas"),
+        mask = document.createElement("canvas")
+    for (const canvas of [map, mask]) {
+        canvas.width = width
+        canvas.height = height
+    }
+    const terrain = map.getContext("2d")!,
+        cover = mask.getContext("2d")!
+    cover.fillStyle = "#060811"
+    cover.fillRect(0, 0, width, height)
+    cover.globalCompositeOperation = "destination-out"
+    let disposed = false
+    const images = Object.entries(tiles ?? {}).map(async ([key, data]) => {
+        const [x, y] = key.split(":").map(Number),
+            img = new Image()
+        img.src = "data:image/webp;base64," + data
+        await img.decode()
+        return { img, x, y }
+    })
+    void Promise.all(images)
+        .then((parts) => {
+            if (disposed) return
+            for (const { img, x, y } of parts) {
+                terrain.drawImage(img, x, y)
+                cover.drawImage(img, x, y)
+            }
+            control.invalidate()
+        })
+        .catch(() => control.invalidate())
+    const off = control.register("terrain", (ctx) => ctx.drawImage(map, 0, 0)),
+        end = control.register("mask", (ctx) => ctx.drawImage(mask, 0, 0))
+    return () => {
+        disposed = true
+        off()
+        end()
+        map.width = mask.width = 1
+    }
+}

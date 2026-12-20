@@ -22,7 +22,7 @@ export type Frame = {
     view: Dimensions
     map: Dimensions
 }
-const order = ["objects", "tokens", "vision", "tools", "selection"] as const
+const order = ["terrain", "objects", "tokens", "vision", "tools", "selection", "mask", "self"] as const
 type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
 export interface Renderer {
     draw: (frame: Frame) => void
@@ -157,13 +157,14 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
             ctx.translate(c.x, c.y)
             ctx.scale(c.zoom, c.zoom)
             if (image) ctx.drawImage(image, 0, 0, m.width, m.height)
-            drawGrid(ctx, frame)
-            for (const slot of order)
+            for (const slot of order) {
+                if (slot === "objects") drawGrid(ctx, frame)
                 for (const layer of layers.get(slot) ?? []) {
                     ctx.save()
                     layer(ctx, frame)
                     ctx.restore()
                 }
+            }
             if (frame.selected) {
                 ctx.lineWidth = 2 / c.zoom
                 ctx.strokeStyle = "#60a5fa"

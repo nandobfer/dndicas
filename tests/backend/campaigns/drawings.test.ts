@@ -5,11 +5,14 @@ import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { DomainError } from "@/lib/api/route"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Scenes } from "@/features/campaigns/models/scenes"
+import { Characters } from "@/features/campaigns/models/preparation"
+import { Tokens } from "@/features/campaigns/models/tokens"
+import { newToken } from "@/features/campaigns/tokens/schema"
 import { DrawingOps, Drawings } from "@/features/campaigns/models/drawings"
 import { sceneDrawings } from "@/features/campaigns/server/drawing-scenes"
 import { initialGrid } from "@/features/campaigns/maps/schema"
-import { drawings,drawingService } from "@/features/campaigns/server/drawings"
-import { GET as operationResult } from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'
+import { drawings, drawingService } from "@/features/campaigns/server/drawings"
+import { GET as operationResult } from "@/app/api/campaigns/[id]/table/operations/[operationId]/route"
 import { GET as getTool, POST as postTool } from "@/app/api/campaigns/[id]/table/tools/[[...path]]/route"
 import { DELETE } from "@/app/api/campaigns/[id]/scenes/[[...path]]/route"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -108,21 +111,41 @@ beforeEach(async () => {
             role: userId === "gm" ? "owner" : "player",
         })
         if (userId === "p") player = String(member._id)
+        if (userId !== "gm") {
+            const char = await Characters.collection.insertOne({
+                campaignId: id,
+                memberId: String(member._id),
+                active: true,
+                operation: oid(),
+            })
+            const live = newToken({ kind: "character", characterId: String(char.insertedId), name: userId }, oid(), 1, at, 1)
+            await Tokens.create({ campaignId: id, sceneId, id: live.id, live })
+        }
     }
 })
-it('recupera confirmação perdida só para o autor atual sem repetir auditoria nem conteúdo',async()=>{
-    const operationId=crypto.randomUUID(),params={id,path:['commands']}
-    const req=()=>new NextRequest('http://localhost/',{method:'POST',headers:{'If-Match':'1','X-Operation':operationId,'X-Access-Version':'1'},body:JSON.stringify(create)})
-    await drawingService(params,req(),{id:'p',realUserId:'p'},true)
-    const lookup=async()=> (await (await operationResult(new NextRequest('http://localhost/'),{params:Promise.resolve({id,operationId})})).json()).data.result
-    expect(await lookup()).toEqual({kind:'drawings',revision:1})
-    expect((await drawings(req(),{params:Promise.resolve(params)})).status).toBe(200)
-    expect(await Drawings.countDocuments({campaignId:id})).toBe(1)
+it("recupera confirmação perdida só para o autor atual sem repetir auditoria nem conteúdo", async () => {
+    const operationId = crypto.randomUUID(),
+        params = { id, path: ["commands"] }
+    const req = () =>
+        new NextRequest("http://localhost/", {
+            method: "POST",
+            headers: { "If-Match": "1", "X-Operation": operationId, "X-Access-Version": "1" },
+            body: JSON.stringify(create),
+        })
+    await drawingService(params, req(), { id: "p", realUserId: "p" }, true)
+    const lookup = async () =>
+        (await (await operationResult(new NextRequest("http://localhost/"), { params: Promise.resolve({ id, operationId }) })).json()).data
+            .result
+    expect(await lookup()).toEqual({ kind: "drawings", revision: 1 })
+    expect((await drawings(req(), { params: Promise.resolve(params) })).status).toBe(200)
+    expect(await Drawings.countDocuments({ campaignId: id })).toBe(1)
     expect(m.audit).toHaveBeenCalledOnce()
-    m.user='q';expect(await lookup()).toBeNull()
-    m.user='p';await CampaignModel.updateOne({_id:id},{$inc:{accessVersion:1}})
+    m.user = "q"
     expect(await lookup()).toBeNull()
-    expect((await drawings(req(),{params:Promise.resolve(params)})).status).toBe(409)
+    m.user = "p"
+    await CampaignModel.updateOne({ _id: id }, { $inc: { accessVersion: 1 } })
+    expect(await lookup()).toBeNull()
+    expect((await drawings(req(), { params: Promise.resolve(params) })).status).toBe(409)
 })
 function call(body?: unknown, path = body ? ["commands"] : [], operation = crypto.randomUUID(), version = 1) {
     const handler = path[0] === "gestures" || path[0] === "focus" ? (body ? postTool : getTool) : drawings
@@ -140,17 +163,17 @@ function call(body?: unknown, path = body ? ["commands"] : [], operation = crypt
     )
 }
 it("recarrega medida fixada para outro participante e registra uma operação por UUID", async () => {
-    const options = {mode: "path" as const, angle: 60, width: 3, range: 0, snap: true}
-    const measure = newShape("measure", [at, {x: 20, y: 20}, {x: 50, y: 30}], {options})!
+    const options = { mode: "path" as const, angle: 60, width: 3, range: 0, snap: true }
+    const measure = newShape("measure", [at, { x: 20, y: 20 }, { x: 50, y: 30 }], { options })!
     const op = crypto.randomUUID()
-    for (let i=0; i<2; i++) expect((await call({action: "create", shape: measure}, undefined, op)).status).toBe(200)
+    for (let i = 0; i < 2; i++) expect((await call({ action: "create", shape: measure }, undefined, op)).status).toBe(200)
     m.user = "q"
     const [item] = (await (await call()).json()).data.items
-    expect(item).toMatchObject({shape: measure, author: player, revision: 1})
-    expect(await DrawingOps.countDocuments({campaignId: id})).toBe(1)
+    expect(item).toMatchObject({ shape: measure, author: player, revision: 1 })
+    expect(await DrawingOps.countDocuments({ campaignId: id })).toBe(1)
     expect(m.audit).toHaveBeenCalledOnce()
-    expect((await call({action: "delete", id: item.id, revision: 1})).status).toBe(403)
-    expect(newShape("measure", Array(129).fill(at), {options})).toBeNull()
+    expect((await call({ action: "delete", id: item.id, revision: 1 })).status).toBe(403)
+    expect(newShape("measure", Array(129).fill(at), { options })).toBeNull()
 })
 it("serializa repetições, preserva autoria e nega escrita alheia", async () => {
     const op = crypto.randomUUID()
@@ -211,10 +234,13 @@ it("copia e remove na transação da cena e reverte em falha", async () => {
     expect(await Drawings.countDocuments({ sceneId })).toBe(1)
     expect(await DrawingOps.countDocuments({ sceneId })).toBe(1)
     m.user = "gm"
-    const response = await DELETE(new NextRequest(`http://localhost/api/campaigns/${id}/scenes/${sceneId}`, {
-        method: "DELETE",
-        headers: { "X-Operation": crypto.randomUUID(), "If-Match": "1", "X-Table-Version": "1" },
-    }), { params: Promise.resolve({ id, path: [sceneId] }) })
+    const response = await DELETE(
+        new NextRequest(`http://localhost/api/campaigns/${id}/scenes/${sceneId}`, {
+            method: "DELETE",
+            headers: { "X-Operation": crypto.randomUUID(), "If-Match": "1", "X-Table-Version": "1" },
+        }),
+        { params: Promise.resolve({ id, path: [sceneId] }) },
+    )
     expect(response.status).toBe(200)
     expect(await Scenes.exists({ _id: sceneId })).toBeNull()
     expect(await Drawings.countDocuments({ sceneId: copy })).toBe(1)
@@ -320,8 +346,13 @@ it("entrega a outro jogador a régua recuperada após expirar o ping da mesma ab
 })
 it("recusa a resposta perdida de A mesmo após B cancelar e apagar a geometria", async () => {
     const post = async (body: unknown) => (await (await call(body, ["gestures"])).json()).data
-    const request = (generation: number) => ({ session: "reserve", requestId: crypto.randomUUID(), order: { tab: crypto.randomUUID(), generation } })
-    const a = request(9), b = request(1)
+    const request = (generation: number) => ({
+        session: "reserve",
+        requestId: crypto.randomUUID(),
+        order: { tab: crypto.randomUUID(), generation },
+    })
+    const a = request(9),
+        b = request(1)
     const lost = await post(a)
     expect(lost.session).toBeTruthy()
     const active = await post(b)

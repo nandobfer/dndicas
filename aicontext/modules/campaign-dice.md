@@ -1,5 +1,7 @@
 # Dados da mesa publicada · DND-91
 
+As rolagens de ficha usam rótulo da ação sem o nome espacial da criatura. `publicRoll` também suprime o sufixo de nomes em registros antigos. Veja [visão](campaign-vision.md).
+
 `sheet-roll` leva uma escolha mecânica e a revisão da instância. `resolveRoll` lê a origem oficial e exige ao menos uma representação pública. `commitRoll` salva a iniciativa pendente e o lançamento juntos. O histórico guarda o tipo e o nome do token público em `label`, sem chave da ficha. Veja [combate](campaign-combat.md).
 
 ## Preparação e apresentação

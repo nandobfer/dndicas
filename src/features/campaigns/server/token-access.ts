@@ -38,14 +38,22 @@ export async function tokenAccess(
     })
         .session(session)
         .lean()
+    const characters = new Map(chars.map((c) => [String(c._id), c])),
+        creatures = new Map(npcs.map((c) => [String(c._id), c])),
+        images = new Map(assets.map((a) => [String(a._id), a]))
     return (t: Token) => {
-        const char = t.kind === "character" ? chars.find((c) => String(c._id) === t.characterId) : undefined,
-            npc = t.kind === "npc" ? npcs.find((c) => String(c._id) === t.npcId) : undefined,
-            asset = t.kind === "image" ? assets.find((a) => String(a._id) === t.assetId) : undefined
+        const char = t.kind === "character" ? characters.get(t.characterId) : undefined,
+            npc = t.kind === "npc" ? creatures.get(t.npcId) : undefined,
+            asset = t.kind === "image" ? images.get(t.assetId) : undefined
         const missing = !char && !npc && !asset && t.kind !== "pseudo",
             key = char?.portraitKey ?? npc?.portraitKey ?? asset?.key
         const { id, position, size, name, layer, hidden, locked, rotation, flipX, circle, ring, order, revision, framing, kind } = t
         const view: View = {
+            ...(owner
+                ? { light: t.light, sight: t.sight, responsible: char?.memberId ?? npc?.controllerMemberId ?? undefined }
+                : char?.memberId === memberId
+                  ? { self: true }
+                  : {}),
             id,
             position,
             size,
@@ -76,6 +84,14 @@ export async function tokenAccess(
                   }
                 : {}),
         }
-        return { view, key, missing, public: visible(t) && !missing, asset }
+        const responsible = char?.memberId ?? npc?.controllerMemberId
+        return {
+            view,
+            key,
+            missing,
+            public: visible(t) && !missing,
+            asset,
+            responsible: responsible && colors.has(responsible) ? responsible : undefined,
+        }
     }
 }

@@ -37,6 +37,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
     tokenService: async (_: boolean, _params: unknown, _req: unknown, actor: { id: string }) =>
         Response.json({
             data: {
+                vision: { empty: false, shared: false },
                 items: [
                     {
                         id: "a".repeat(24),
@@ -236,8 +237,10 @@ it("associa a medição à operação e projeta os pontos e opções no document
         },
     })
     const observer = new Doc()
-    applyUpdate(observer, encodeStateAsUpdate(doc))
-    expect(observer.getMap("metadata").get("operation")).toBe(operation)
+    const packet = JSON.parse(send.mock.calls.filter(([id, m]) => id === "1" && m.type === "perspective").at(-1)![1].chunk)
+    applyUpdate(observer, Buffer.from(packet.document, "base64"))
+    expect(packet.operation).toBe(operation)
+    expect(doc.getMap("drawings").size).toBe(0)
     expect(send).toHaveBeenCalledWith("2", { type: "history", cursor: { sequence: 2, undo: operation } })
     expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "history" }))
     expect(observer.getMap("drawings").get("d")).toMatchObject({ shape, author: "p" })
@@ -302,7 +305,12 @@ it("projeta apenas o retorno confirmado do serviço de desenhos e recusa identid
         },
     })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "ack", operation })))
-    expect(doc.getMap("drawings").get("d")).toMatchObject({ id: "d", author: "p", shape: { text: "Mapa" } })
+    const observer = new Doc()
+    const packet = JSON.parse(send.mock.calls.filter(([id, m]) => id === "1" && m.type === "perspective").at(-1)![1].chunk)
+    applyUpdate(observer, Buffer.from(packet.document, "base64"))
+    expect(observer.getMap("drawings").get("d")).toMatchObject({ id: "d", author: "p", shape: { text: "Mapa" } })
+    observer.destroy()
+    expect(doc.getMap("drawings").size).toBe(0)
     expect(doc.getMap("metadata").get("revision")).toBe(2)
     message("2", { type: "reserve", order: 2, requestId: crypto.randomUUID(), member: "gm" })
     await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("2"))

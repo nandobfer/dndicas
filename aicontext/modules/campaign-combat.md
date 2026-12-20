@@ -1,5 +1,7 @@
 # Combate da mesa humana · DND-92
 
+`combat-dto` filtra representações e iniciativa pela [visão do membro](campaign-vision.md). Permissões de leitura de ficha continuam independentes.
+
 Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** acompanha a montagem e a rodada. O mestre pode adicionar, remover, ordenar por iniciativa ou arrastar e usar as setas. A vez é informativa. As regras vivem em `src/features/campaigns/combat/`.
 
 ## Estado e escrita

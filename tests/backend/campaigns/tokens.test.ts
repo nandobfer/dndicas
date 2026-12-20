@@ -2,6 +2,8 @@ import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route
 import { route as editDraft } from "@/features/campaigns/server/barriers"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
+import { normal, daylight } from "@/features/campaigns/vision/schema"
+let responsible: string
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { Drawings } from "@/features/campaigns/models/drawings"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -93,6 +95,7 @@ beforeEach(async () => {
             (userId) => ({ campaignId: id, userId, primaryColor: "#ffffff", role: userId === "p" ? "player" : "owner" }) as const,
         ),
     )
+    responsible = String(player._id)
     await Npcs.create({
         _id: npcId,
         campaignId: id,
@@ -305,7 +308,31 @@ async function read(draft = false): Promise<Board> {
     expect(r.status).toBe(200)
     return (await r.json()).data
 }
-const add = (origin: object = { kind: "npc", name: "Pet", npcId }) => ({ action: "create", origin, position: point, free: false })
+const add = (origin: object = { kind: "npc", name: "Pet", npcId, sight: { ...normal, member: responsible } }) => ({
+    action: "create",
+    origin,
+    position: point,
+    free: false,
+})
+it("separa delegação, autorização de visão, escuridão e reversão ambiental", async () => {
+    await call(add({ kind: "npc", name: "Pet", npcId }))
+    const targets = references((await read()).items)
+    m.actor = "p"
+    expect((await read()).items).toEqual([])
+    expect((await call({ action: "move", targets, position, free: true })).status).toBe(409)
+    const cmd = { action: "ambient", stamp: "", ambient: { ...daylight, level: "dark" } }
+    expect((await publishEdit("vision", cmd)).status).toBe(403)
+    m.actor = "gm"
+    await call({ action: "edit", targets, patch: { sight: { ...normal, member: responsible } } })
+    expect((await publishEdit("vision", cmd)).status).toBe(200)
+    const { undo, barriers } = await read()
+    m.actor = "p"
+    expect((await read()).items).toEqual([])
+    m.actor = "gm"
+    expect((await call({ action: "undo", operation: undo, stamp: barriers!.stamp })).status).toBe(200)
+    m.actor = "p"
+    expect((await read()).items).toHaveLength(1)
+})
 it("preserva a preparação privada, duplica com outros ids, publica e remove a geometria", async () => {
     const graph = corridor(),
         draft = (body: object, version = 1) =>
@@ -520,6 +547,7 @@ function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID())
 }
 const area = newShape("measure", [point, position], { options: { ...initialOptions, mode: "radius", range: 6 } })!
 it.each([true, false])("confere escritas posteriores no campo revertido (mesma cor: %s)", async (overlap) => {
+    await call(add())
     m.actor = "p"
     const create = await publishEdit("drawings", { action: "create", shape: newShape("note", [point], { color: "#ffffff" }, "Nota") })
     const { item } = (await create.json()).data

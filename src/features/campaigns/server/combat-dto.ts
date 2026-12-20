@@ -6,6 +6,8 @@ import { emptyFight } from "../combat/rules"
 import { Combats } from "../models/combats"
 import { Characters, Npcs } from "../models/preparation"
 import { Tokens } from "../models/tokens"
+import { readVision } from "./vision-projection"
+import { CampaignModel } from "../models"
 import { visible } from "../tokens/permissions"
 import { characterAccess } from "./characters"
 import { npcAccess } from "./npcs"
@@ -40,11 +42,14 @@ export async function roster(campaignId: string, sceneId: string, session: Clien
     const dex = new Map<string, number>()
     for (const c of chars) dex.set(`character:${c._id}`, c.sheet.dexterity ?? 10)
     for (const n of npcs) dex.set(`npc:${n._id}`, n.statBlock.attributes?.dexterity ?? 10)
-    return { fight, dex, links, chars, npcs }
+    const active = (await CampaignModel.findById(campaignId).select("table").session(session).lean())?.table?.activeScene
+    const vision = active?.sceneId === sceneId ? await readVision({ campaignId, sceneId }, active.grid, session) : undefined
+    return { fight, dex, links, chars, npcs, vision }
 }
 export function project(data: Awaited<ReturnType<typeof roster>>, memberId: string, owner: boolean, sequence: number): Snapshot {
     const { fight, links, chars, npcs } = data
     const rows = new Map<string, ActorView>()
+    const ids = owner ? undefined : data.vision?.(memberId).ids
     for (const doc of [...chars, ...npcs]) {
         const char = "sheet" in doc
         const kind = char ? "character" : "npc",
@@ -52,7 +57,7 @@ export function project(data: Awaited<ReturnType<typeof roster>>, memberId: stri
         const readChar = char && characterAccess(owner, memberId, doc.memberId)
         const access = char ? { read: readChar, edit: readChar } : npcAccess({ owner, memberId, editable: true }, doc)
         const all = links.get(key) ?? [],
-            pub = all.filter((t) => t.visible),
+            pub = all.filter((t) => t.visible && (!ids || ids.has(t.id))),
             tokens = owner ? all : pub
         if (!access.read && !pub.length) continue
         const sheet = char ? doc.sheet : doc,

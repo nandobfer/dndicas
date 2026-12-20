@@ -1,5 +1,7 @@
 # Paredes e portas · Campanhas humanas · DND-95
 
+O grafo privado incorpora `ambient` opcional. Substituir a geometria preserva esse campo. A [visão](campaign-vision.md) usa segmentos sólidos mesmo com interação de portas desligada; controles de jogadores também dependem da percepção do vão.
+
 ## Controles
 
 Em **Cenas → Preparar**, no lobby ou na preparação privada durante a partida, o mestre edita um rascunho. Na barra da mesa, as alterações entram em vigor após a confirmação do servidor. Use **Paredes e portas**:

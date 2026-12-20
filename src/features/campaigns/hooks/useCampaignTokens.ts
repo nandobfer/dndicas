@@ -47,6 +47,7 @@ export function useCampaignTokens(
     )
     const query = useQuery({
         queryKey: key,
+        enabled: !room?.ready,
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Board>>(url, { signal })).data),
         gcTime: 0,
         refetchInterval: room?.ready ? false : 15000,

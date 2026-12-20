@@ -1,6 +1,7 @@
 import type { ClientSession } from "mongoose"
 import { randomUUID } from "node:crypto"
 import type { BarrierCommand } from "../barriers/schema"
+import type { Ambient } from "../vision/schema"
 import type { BarrierChange } from "../models/table-operations"
 import { Barriers, type BarrierRow } from "../models/barriers"
 import { Tokens, type Change } from "../models/tokens"
@@ -20,7 +21,7 @@ export async function applyBarriers(
     member: string,
     size: number,
     sequence: number,
-    cmd: BarrierCommand | undefined,
+    cmd: BarrierCommand | { action: "ambient"; stamp: string; ambient: Ambient } | undefined,
     undo: boolean,
     delta?: BarrierChange,
     stamp?: string,
@@ -45,7 +46,10 @@ export async function applyBarriers(
     } else {
         if (!owner) throw forbidden()
         if (delta) next = undo ? mergeGraph(delta.after, delta.before, before) : mergeGraph(delta.before, delta.after, before)
-        else if (cmd) next = structuredClone(cmd.graph)
+        else if (cmd)
+            next = structuredClone(
+                cmd.action === "ambient" ? { ...before, ambient: cmd.ambient } : { ...cmd.graph, ambient: before.ambient },
+            )
         else throw changed()
     }
     const after = checked(next, before, sequence)

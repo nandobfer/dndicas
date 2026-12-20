@@ -2,6 +2,8 @@ import type { Board, View, Command } from "./schema"
 import { add } from "../maps/geometry"
 import type { Preview } from "../server/token-realtime"
 export function latestBoard(prev: Board | undefined, next: Board) {
+    if (prev?.vision && (prev.sequence ?? 0) > (next.sequence ?? 0)) return prev
+    if (prev?.vision?.tiles && !next.vision?.tiles && prev.sequence === next.sequence) return prev
     if (prev && prev.revision > next.revision) return prev
     return prev && (prev.sequence ?? 0) > (next.sequence ?? 0)
         ? { ...next, barriers: prev.barriers, sequence: prev.sequence, undo: prev.undo, redo: prev.redo }
