@@ -27,6 +27,12 @@ Ensaio local em Chromium com `MapViewport`, `TableDiceResults` e resultados cont
 
 Os dois arrastes moveram a câmera 40 px para a direita e 17 px para baixo, com zoom constante. Passar o ponteiro sobre o total abriu o detalhamento. Com seis cartões empilhados a faixa passou a permitir rolagem. Ao retornar a dois cartões lado a lado em 1100 × 460, o navegador voltou a pintar o [halo do sucesso crítico além da faixa](dnd-111/halo-simultaneo.png), até os limites do mapa.
 
+## Revisão 2 · Acesso à pilha durante os lançamentos
+
+No Chromium local, em 360 × 550, os seis cartões estavam em “Rolando…” quando a [faixa exibiu as setas](dnd-111/rolagens-em-andamento.png). A roda sobre a seta inferior levou `scrollTop` de 0 a 100 px. Enter avançou até 230 px e um clique na seta superior voltou a 72 px. O zoom permaneceu em 40,95% e a câmera ficou na mesma posição durante os três comandos.
+
+Com os seis cartões ainda pendentes, o arraste central sobre **Desvantagem** moveu a câmera em 40 px na horizontal e 17 px na vertical. Ao reduzir a pilha a dois cartões que cabiam na faixa, as setas desapareceram.
+
 ## Roteiro de aceite na prévia
 
 1. Abrir a mesma mesa como mestre e jogador e o FAB em outra página. Comparar em movimento normal, vantagem e desvantagem. Verificar modo e autor durante “Rolando…”, depois total, descarte riscado e detalhamento. Conferir selo, pulso, giro e borda nos dois críticos.

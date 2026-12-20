@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { act, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 import { TableDiceResults } from "@/features/campaigns/components/dice/TableDiceResults"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
@@ -63,7 +63,7 @@ it("libera os gestos fora do total e só recorta o halo durante transbordamento 
             author: { name: "Lia", primaryColor: "#60a5fa", memberId: "m" },
             result: rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "advantage" }, { randomInt: () => value }),
         }))
-        const { container } = render(<TableDiceResults rows={rows} rolling={[rows[1].result.rollId]} error="" reduced={false} />)
+        const { container, rerender } = render(<TableDiceResults rows={rows} rolling={[rows[1].result.rollId]} error="" reduced={false} />)
         const strip = container.querySelector<HTMLElement>("[aria-live]")!
         expect(screen.getByTestId("critical-highlight")).toBeTruthy()
         expect(screen.getByText("Rolando…")).toBeTruthy()
@@ -71,12 +71,22 @@ it("libera os gestos fora do total e só recorta o halo durante transbordamento 
         expect(strip.querySelectorAll(".pointer-events-auto")).toHaveLength(1)
         expect(strip.querySelector(".pointer-events-auto")).toHaveTextContent("20")
         expect(strip).toHaveClass("overflow-visible")
+        const pending = Array.from({ length: 6 }, (_, i) => ({ ...rows[0], result: { ...rows[0].result, rollId: String(i) } }))
+        rerender(<TableDiceResults rows={pending} rolling={pending.map((row) => row.result.rollId)} error="" reduced={false} />)
+        expect(screen.getAllByText("Rolando…")).toHaveLength(6)
         const height = vi.spyOn(strip.firstElementChild as HTMLElement, "offsetHeight", "get").mockReturnValue(160)
         vi.spyOn(strip, "clientHeight", "get").mockReturnValue(128)
         act(resize)
         expect(strip).toHaveClass("overflow-y-auto")
+        const down = screen.getByRole("button", { name: "Ver resultados abaixo" })
+        expect(down.closest(".pointer-events-auto")).toBeTruthy()
+        fireEvent.click(down)
+        expect(strip.scrollTop).toBeGreaterThan(0)
+        fireEvent.click(screen.getByRole("button", { name: "Ver resultados acima" }))
+        expect(strip.scrollTop).toBe(0)
         height.mockReturnValue(128)
         act(resize)
+        expect(down).not.toBeInTheDocument()
         expect(strip).toHaveClass("overflow-visible")
     } finally {
         vi.unstubAllGlobals()
