@@ -42,11 +42,37 @@ const mocks = {
         export const mediaError=()=>''
         export function session(signal,update){
             const ctx=new AudioContext(),source=ctx.createMediaStreamDestination()
-            const audio=new RemoteAudioTrack(source.stream.getAudioTracks()[0],'test',null,ctx)
+            let audio=new RemoteAudioTrack(source.stream.getAudioTracks()[0],'test',null,ctx)
             const room=new Room({webAudioMix:{audioContext:ctx}})
             room.remoteParticipants.set('b',{audioTrackPublications:new Map([['test',{track:audio}]]),setAudioContext(){}})
             const sync=(blocked,reconnecting)=>update({blocked,reconnecting,peers:[{local:true,identity:'a'},{identity:'b',audio}]})
             window.gain=()=>audio.gainNode.gain.value
+            window.replaceMuted=async()=>{
+                // O medidor fica entre a saída do SDK e o destino físico, antes da troca.
+                const code=\`registerProcessor('peak',class extends AudioWorkletProcessor {
+                    process(inputs){
+                        let peak=0
+                        for(const channel of inputs[0]) for(const sample of channel) peak=Math.max(peak,Math.abs(sample))
+                        this.port.postMessage(peak)
+                        return true
+                    }
+                })\`
+                const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+                await ctx.audioWorklet.addModule(url)
+                URL.revokeObjectURL(url)
+                const meter=new AudioWorkletNode(ctx,'peak')
+                window.peak=0
+                window.blocks=0
+                meter.port.onmessage=({data})=>{window.peak=Math.max(window.peak,data);window.blocks++}
+                meter.connect(ctx.destination)
+                Object.defineProperty(ctx,'destination',{value:meter})
+                const next=ctx.createMediaStreamDestination(),tone=ctx.createOscillator()
+                tone.connect(next)
+                tone.start()
+                audio=new RemoteAudioTrack(next.stream.getAudioTracks()[0],'replacement',null,ctx)
+                room.remoteParticipants.get('b').audioTrackPublications.set('test',{track:audio})
+                sync(false,false)
+            }
             window.resume=async()=>{sync(false,true);await ctx.suspend();await room.startAudio();sync(false,false)}
             return {connect:()=>sync(true,false),listen:window.resume,onLost(){},device(){},outputSelection:false}
         }`,
@@ -107,8 +133,14 @@ async function run() {
             await page.getByRole("dialog").getByLabel("Opções de Bia").click()
             await page.getByText("Silenciar para mim").click()
             await page.evaluate(() => window.resume())
-            await page.waitForFunction(() => window.gain() < 0.001)
-            assert.equal(await page.locator("audio").evaluate((el) => el.muted), true)
+            await page.evaluate(() => window.replaceMuted())
+            await page.waitForFunction(() => window.blocks >= 150)
+            await page.evaluate(() => window.resume())
+            await page.waitForFunction(() => window.blocks >= 200)
+            assert.equal(await page.evaluate(() => window.peak), 0)
+            assert.equal(await page.locator("audio").evaluate((el) => el.srcObject), null)
+            await page.getByText("Voltar a ouvir").click()
+            await page.waitForFunction(() => window.peak > 0.1)
             console.log(mode, "OK: clique sobre cartão, saída do sistema, ganho 25% e 0%")
             await page.close()
         }

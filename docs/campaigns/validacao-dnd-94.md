@@ -15,6 +15,10 @@
 
 `call-continuity.test.tsx` remonta a página sob o layout real de `[id]`. Simula perda e retorno de cada transporte em separado e verifica a identidade do áudio e a interação com o mapa de teste. As quedas de rede reais seguem pendentes.
 
+### Revisão 2 — silêncio local durante troca de faixa
+
+No Chromium, `dnd-94-browser.cjs` substituiu a faixa silenciada por outra com tom contínuo. Um `AudioWorklet` instalado antes da troca mediu todas as amostras desde o primeiro bloco. Antes da correção o pico chegou a 0,743. Após a correção o pico ficou em zero por pelo menos 200 blocos, incluindo a retomada com `Room.startAudio()`. Ao clicar em **Voltar a ouvir**, o pico ultrapassou 0,1 na mesma faixa. A verificação em iPhone físico permanece pendente.
+
 ## Matriz de aceite
 
 Parcial indica evidência de componente ou teste isolado. Bloqueado indica que a verificação exige o ambiente externo. Para concluir, usar uma campanha ativa com cena e tokens, mestre e dois jogadores em sessões independentes, Pusher e Hocuspocus disponíveis e [sinalização segura](livekit.md) verificada. Conferir no servidor a desativação da reativação remota antes de V11.
