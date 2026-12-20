@@ -1,5 +1,6 @@
 import { lazy, Suspense, useContext, useImperativeHandle, useState, useRef } from "react"
 import { isAxiosError } from "axios"
+import { onlineManager } from "@tanstack/react-query"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -14,6 +15,22 @@ import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 
 const Battlemap = lazy(() => import("../battlemaps/BattlemapWindow"))
+
+// A consulta compartilhada pode ficar pausada até a reconexão. O editor pode parar de esperar por ela.
+async function reloadAfterDiscard(reload: () => Promise<Scene | undefined>) {
+    const offline = Promise.withResolvers<undefined>()
+    const unsubscribe = onlineManager.subscribe((online) => {
+        if (!online) offline.resolve(undefined)
+    })
+    try {
+        const request = reload().catch(() => undefined)
+        if (!onlineManager.isOnline()) return undefined
+        return await Promise.race([request, offline.promise])
+    } finally {
+        unsubscribe()
+    }
+}
+
 export function SceneEditorWindow({
     campaign,
     initial,
@@ -37,7 +54,7 @@ export function SceneEditorWindow({
 }) {
     const [base, setBase] = useState(initial),
         [battle, prepare] = useState(false),
-        [restoring, setRestoring] = useState(false),
+        [restore, setRestore] = useState<"loading" | "failed">(),
         [name, rename] = useState(initial?.name ?? ""),
         [map, pick] = useState(initial),
         [error, fail] = useState(""),
@@ -47,10 +64,10 @@ export function SceneEditorWindow({
         [replaceMap, setReplaceMap] = useState(false)
     const lib = useCampaignMaps(campaign, locked),
         op = useRef("")
-    const busy = saving || restoring
+    const busy = saving || restore === "loading"
     const dirty = name !== (base?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
     function requestClose(finish: () => void) {
-        if (busy) return
+        if (saving) return
         if (dirty) ask(() => finish)
         else finish()
     }
@@ -122,7 +139,7 @@ export function SceneEditorWindow({
                     }}
                 />
                 {base && (
-                    <Button disabled={locked || busy || dirty} onClick={() => prepare(true)}>
+                    <Button disabled={locked || busy || dirty || !!restore} onClick={() => prepare(true)}>
                         Detectar paredes e portas
                     </Button>
                 )}
@@ -140,23 +157,26 @@ export function SceneEditorWindow({
                                 }}
                                 map={base}
                                 campaign={campaign}
-                                paused={locked || !visible}
+                                paused={locked || !visible || !!restore}
                                 saved={async (from, to, discarded) => {
                                     if (!discarded) {
                                         setBase((prev) => (prev?.revision === from ? { ...prev, revision: to } : prev))
                                         return
                                     }
                                     // A revisão também identifica a consulta de barreiras. Só avance com o mapa correspondente.
-                                    setRestoring(true)
+                                    setRestore("loading")
                                     compare(undefined)
-                                    const latest = await reload().catch(() => undefined)
-                                    setRestoring(false)
+                                    const latest = await reloadAfterDiscard(reload)
                                     if (!latest || latest.revision !== to) {
+                                        setRestore("failed")
                                         block(true)
                                         compare(latest)
-                                        fail("Rascunho descartado. Confira a revisão atual da cena antes de continuar.")
+                                        fail(onlineManager.isOnline()
+                                            ? "Rascunho descartado. Confira a revisão atual da cena antes de continuar."
+                                            : "Rascunho descartado. Sem conexão. Recarregue a cena quando a conexão voltar.")
                                         return
                                     }
+                                    setRestore(undefined)
                                     setBase(latest)
                                     pick((selected) => selected?.mapVersionId === base.mapVersionId ? latest : selected)
                                     op.current = ""
@@ -253,6 +273,7 @@ export function SceneEditorWindow({
                                 if (map?.mapVersionId === base?.mapVersionId) pick(remote)
                                 if (name === base?.name) rename(remote.name)
                                 setBase(remote)
+                                setRestore(undefined)
                                 block(false)
                                 compare(undefined)
                                 fail("")

@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { useLayoutEffect, type RefObject } from "react"
 import { readFileSync } from 'node:fs'
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { it, expect, vi } from "vitest"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
@@ -134,6 +134,41 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         decode.mockRestore()
         room.disconnect()
         client.clear()
+    }
+})
+it.each([false, true])("permite sair durante a consulta pausada após o descarte (nome alterado: %s)", async (dirty) => {
+    const client = new QueryClient(), close = vi.fn()
+    const key = ["restaurar-cena"]
+    const reload = () => client.fetchQuery({ queryKey: key, queryFn: async () => ({ ...scene, revision: 3 }) })
+    get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
+    post.mockImplementationOnce(async () => {
+        onlineManager.setOnline(false)
+        return { data: { data: { sceneRevision: 3 } } }
+    })
+    vi.stubGlobal("confirm", () => true)
+    const view = render(<QueryClientProvider client={client}>
+        <SceneEditorWindow campaign={campaign} initial={scene} close={close} save={vi.fn()} locked={false} busy={false}
+            maps={vi.fn()} reload={reload} visible />
+    </QueryClientProvider>)
+    try {
+        if (dirty) fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
+        fireEvent.click(await screen.findByLabelText("Paredes e portas"))
+        fireEvent.click(screen.getByText("Descartar rascunho"))
+        await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("paused"))
+        expect(await screen.findByText(/Recarregar sem perder rascunho/)).toBeTruthy()
+        expect(screen.getByText("Salvar preparação")).toBeDisabled()
+        expect(screen.getByText("Descartar rascunho")).toBeDisabled()
+        if (dirty) {
+            fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-x)")!)
+            expect(close).not.toHaveBeenCalled()
+            fireEvent.click(await screen.findByText("Descartar"))
+        } else fireEvent.click(screen.getByText("Cancelar"))
+        expect(close).toHaveBeenCalledOnce()
+    } finally {
+        view.unmount()
+        onlineManager.setOnline(true)
+        client.clear()
+        vi.unstubAllGlobals()
     }
 })
 it.each([false, true])("sincroniza mapa, grade e porta ao descartar a troca sem sair do editor (falha inicial: %s)", async (failure) => {
