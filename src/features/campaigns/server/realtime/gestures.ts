@@ -24,7 +24,7 @@ export const packet = z.discriminatedUnion("type", [
     z.strictObject({
         type: z.literal("command"),
         operation: z.uuid(),
-        kind: z.enum(["tokens", "drawings", "group", "barriers", "vision"]),
+        kind: z.enum(["tokens", "drawings", "group", "barriers", "vision", "exploration"]),
         cmd: z.unknown(),
         finish: z.strictObject(common).optional(),
     }),

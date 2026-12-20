@@ -1,5 +1,7 @@
 # Mapas de campanhas humanas · DND-86
 
+A [exploração](campaign-exploration.md) acompanha a imagem orientada por cena e asset. A grade e a versão da publicação podem mudar sem deslocar a memória. Use a rota privada da mesa para os fragmentos lembrados.
+
 As [ferramentas da mesa](campaign-tools.md) usam `createProjector` com o retângulo atual, dimensões CSS e câmera. O DPR afeta só a resolução interna. `centerOn` espera o fim da captura e descarta pedidos expirados.
 
 Desde a DND-87, `MapViewport` é compartilhado pelo editor e pelas [cenas](campaign-table.md). Preserve versões e arquivos referenciados por preparações e pelo estado publicado, inclusive após arquivamento. A URL de imagem da mesa é independente das URLs privadas desta biblioteca.

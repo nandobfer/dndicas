@@ -1,5 +1,7 @@
 # Iluminação e visão · DND-96
 
+A [exploração persistente](campaign-exploration.md) reutiliza `rasterVisibility` para gravar o terreno observado. Preserve a separação entre a autorização atual e a lembrança ao modificar a iluminação ou os observadores. `empty` descreve a ausência de visão atual e ainda permite consultar lembranças.
+
 Na soltura, a sala processa o encerramento do gesto depois do comando de movimento correspondente. Se houver nova perspectiva, ela substitui a prévia de luz. O observador conserva a posição autorizada de tokens ainda visíveis cuja revisão avançou até `TokenWorkspace` aplicar os recortes e sinalizar a revisão em `renderedTokens`. Um cancelamento sem comando continua imediato.
 
 Se o mesmo jogador iniciar outro arraste durante a decodificação, `TableSession` mantém separadas a prévia em confirmação e a mais recente do novo gesto. `projected` usa a posição da revisão exibida. A luz do novo gesto aguarda a aplicação dos recortes oficiais pelo `TokenWorkspace`.

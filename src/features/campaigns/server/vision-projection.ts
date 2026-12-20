@@ -98,6 +98,15 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
         }
         return {
             ...v,
+            // Identidade privada, estável durante deslocamentos do mesmo observador.
+            observerIds: owner
+                ? ""
+                : JSON.stringify(
+                      sources
+                          .filter((t) => eligible(t, member, ambient.shared))
+                          .map((t) => t.id)
+                          .sort(),
+                  ),
             dependencies: key,
             computed: v,
             lights,

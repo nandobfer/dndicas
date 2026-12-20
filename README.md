@@ -1,5 +1,9 @@
 # Dungeons & Dicas
 
+## Névoa de guerra nas campanhas com mestre
+
+Em **Iluminação e visão**, o mestre pode ligar **Exploração persistente** para que os jogadores reconheçam o terreno visitado e **Névoa manual** para revelar ou ocultar áreas na mesa. A lembrança escurecida mostra apenas o mapa. Use **Ver como** para conferir a perspectiva de cada jogador. Desligar os controles preserva as lembranças; **Reiniciar exploração** apaga o histórico selecionado após confirmação.
+
 ## Instalar o aplicativo
 
 Abra [dndicas.com.br](https://dndicas.com.br/) no navegador. No Chrome para Android, abra o menu e escolha **Instalar aplicativo** ou **Adicionar à tela inicial**. No Safari do iPhone ou iPad, use **Compartilhar → Adicionar à Tela de Início** e mantenha **Abrir como App da Web** ativado quando disponível. No computador, use o ícone de instalação do Chrome ou Edge.

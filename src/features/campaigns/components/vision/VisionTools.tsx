@@ -1,12 +1,13 @@
 import { useState } from "react"
 import { createPortal } from "react-dom"
 import { Sun } from "lucide-react"
-import { GlassSelector } from "@/components/ui/glass-selector"
+import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Button } from "@/components/ui/opex/button"
 import type { Campaign } from "../../types"
 import type { Board } from "../../tokens/schema"
 import { daylight, type Ambient } from "../../vision/schema"
 import { Toggle } from "./TokenLightSettings"
+import { ExplorationSettings } from "./ExplorationSettings"
 export function VisionTools({
     board,
     campaign,
@@ -47,10 +48,10 @@ export function VisionTools({
                         onClick={(e) => e.stopPropagation()}
                     >
                         <h3 className="font-semibold">Iluminação e visão</h3>
-                        <GlassSelector<Ambient["level"]>
+                        <OptionTabs<Ambient["level"]>
                             size="sm"
                             value={v.level}
-                            allowDeselect={false}
+                            aria-label="Luz ambiente"
                             options={[
                                 { label: "Luz plena", value: "bright" },
                                 { label: "Penumbra", value: "dim" },
@@ -82,6 +83,7 @@ export function VisionTools({
                             value={v.shared}
                             set={(shared) => set({ ...v, shared })}
                         />
+                        <ExplorationSettings value={v} set={set} />
                         <div className="flex gap-2">
                             <Button
                                 onClick={() => {

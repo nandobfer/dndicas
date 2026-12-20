@@ -40,10 +40,50 @@ export function crop(
     height = image.info.height,
     allowed?: Buffer,
 ) {
-    const n = width * height,
-        data = Buffer.alloc(n * 4),
-        mask = new Uint8Array(n),
+    const key = `${x}:${y}:${width}:${height}`
+    const prepared = preparedTiles.get(view)
+    const { mask, channels } = prepared?.get(key) ?? rasterVisibility(view, x, y, width, height)
+    prepared?.delete(key)
+    const data = Buffer.alloc(width * height * 4),
         { base, tone } = view
+    let any = false
+    for (let index = 0; index < mask.length; index++) {
+        const m = mask[index],
+            offset = index * 5,
+            end = index * 4
+        if (!m || (allowed && !allowed[end + 3])) continue
+        const weight = channels[offset + 3] + base
+        const start = ((y + Math.floor(index / width)) * image.info.width + x + (index % width)) * 3
+        any = true
+        if (!weight)
+            data[end] =
+                data[end + 1] =
+                data[end + 2] =
+                    Math.round((image.data[start] * 0.299 + image.data[start + 1] * 0.587 + image.data[start + 2] * 0.114) * 0.45)
+        else {
+            const v = (m === 2 ? 1 : Math.max(0.1, base, channels[offset + 4])) / weight
+            for (let k = 0; k < 3; k++) data[end + k] = Math.round(image.data[start + k] * (channels[offset + k] + tone[k] * base) * v)
+        }
+        data[end + 3] = 255
+    }
+    return { any, data, image: sharp(data, { raw: { width, height, channels: 4 } }) }
+}
+// A projeção confirmada pode ser reutilizada pela sala. Limite por perspectiva
+// para que a rasterização de um mapa grande não retenha todos os canais.
+const preparedTiles = new WeakMap<Perspective, Map<string, ReturnType<typeof rasterVisibility>>>()
+export function discoveryMask(view: Perspective, x: number, y: number, width: number, height: number) {
+    const tiles = preparedTiles.get(view) ?? new Map<string, ReturnType<typeof rasterVisibility>>()
+    const data = rasterVisibility(view, x, y, width, height)
+    if (tiles.size < 8) {
+        tiles.set(`${x}:${y}:${width}:${height}`, data)
+        preparedTiles.set(view, tiles)
+    }
+    return data.mask
+}
+export function rasterVisibility(view: Perspective, x: number, y: number, width: number, height: number) {
+    const n = width * height,
+        mask = new Uint8Array(n),
+        { base } = view
     for (const o of view.observers)
         o.raster(x, y, width, height, (i, d) => {
             if (o.dark && d <= o.dark * o.dark) mask[i] = 2
@@ -69,30 +109,8 @@ export function crop(
             channels[k + 4] = Math.max(channels[k + 4], w)
         })
     }
-    let any = false
-    for (let j = 0; j < height; j++)
-        for (let i = 0; i < width; i++) {
-            const index = j * width + i,
-                m = mask[index],
-                offset = index * 5
-            if (!m || (allowed && !allowed[index * 4 + 3])) continue
-            const weight = channels[offset + 3] + base
-            if (!weight && m !== 2) continue
-            any = true
-            const start = ((j + y) * image.info.width + i + x) * 3,
-                end = (j * width + i) * 4
-            if (!weight)
-                data[end] =
-                    data[end + 1] =
-                    data[end + 2] =
-                        Math.round((image.data[start] * 0.299 + image.data[start + 1] * 0.587 + image.data[start + 2] * 0.114) * 0.45)
-            else {
-                const v = (m === 2 ? 1 : Math.max(0.1, base, channels[offset + 4])) / weight
-                for (let k = 0; k < 3; k++) data[end + k] = Math.round(image.data[start + k] * (channels[offset + k] + tone[k] * base) * v)
-            }
-            data[end + 3] = 255
-        }
-    return { any, data, image: sharp(data, { raw: { width, height, channels: 4 } }) }
+    if (!base) for (let i = 0; i < n; i++) if (mask[i] === 1 && !channels[i * 5 + 3]) mask[i] = 0
+    return { mask, channels }
 }
 export function tileKey(view: Perspective, x: number, y: number, size: number) {
     const touches = (o: Perspective["observers"][number] | Perspective["lights"][number]) =>

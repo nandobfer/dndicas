@@ -2,6 +2,8 @@
 
 Desde a DND-96 a imagem publicada para jogadores é recortada pelo servidor. Consulte [visão](campaign-vision.md) antes de alterar a entrega do mapa, os caches e o Canvas.
 
+Desde a DND-97, `commitTable` também registra a [exploração](campaign-exploration.md) após alterações espaciais, dentro da transação. A ação `exploration` tem recuperação por UUID e fica fora da pilha reversível.
+
 Cada cena mantém suas [paredes e portas](campaign-barriers.md) mesmo quando compartilha o mapa com outra cena. Publicar combina preparação e partida; editar a publicação preserva a câmera e a versão da mesa.
 
 `TableCallControls` no cabeçalho e `TableCallOverlay` na área de jogo consomem a [chamada da campanha](livekit.md), inclusive sem cena. Não vincule a sala de mídia ao `TokenWorkspace`, à publicação ou à presença. Os vídeos usam coordenadas locais da camada sobre a mesa, com captura do ponteiro na alça, margens para as ferramentas e dados, e lista rolável se não couberem. **M** é reservado para falar quando o modo está ativo. Espaço continua disponível para a câmera do mapa.

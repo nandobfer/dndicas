@@ -5,6 +5,7 @@ import { useRoom } from "../../table/realtime/session"
 import { mountVision, blankMap } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
+import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
 import { useCampaignBarriers } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
@@ -195,6 +196,17 @@ function Session({
         [preview],
     )
     const [previousMode, rememberMode] = useState(tools.mode)
+    const [presentation, setPresentation] = useState(room?.presentation)
+    if (presentation !== room?.presentation) {
+        setPresentation(room?.presentation)
+        tools.select([])
+        setDrawingConfirm(null)
+        setEditor(null)
+        open(undefined)
+        place(undefined)
+        show(undefined)
+        ask(undefined)
+    }
     if (!draft && previousMode !== tools.mode) {
         rememberMode(tools.mode)
         if (tools.mode !== "select") {
@@ -279,9 +291,10 @@ function Session({
         tiles = data?.vision?.tiles
     const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const admission = room?.admission
+    const switching = room?.switching || room?.ready === false
     useLayoutEffect(() => {
-        if (!hasVision || !control) return
-        const current = vision.current = mountVision(
+        if (!hasVision || !control || switching) return
+        const current = (vision.current = mountVision(
             control,
             graph,
             map.grid,
@@ -289,15 +302,15 @@ function Session({
             map.height,
             () => positions?.current?.() ?? [],
             room,
-        )
+        ))
         return () => {
             current.destroy()
             vision.current = null
         }
-    }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission])
+    }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
     useLayoutEffect(() => {
-        vision.current?.update(tiles)
-    }, [tiles, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission])
+        vision.current?.update(tiles, data?.vision?.memory)
+    }, [tiles, data?.vision?.memory, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
     const revision = data?.revision
     useLayoutEffect(() => {
         if (revision !== undefined) room?.renderedTokens(revision)
@@ -317,6 +330,7 @@ function Session({
     const anchor = t && control?.toScreen(t.position)
     const wallButton = owner && data?.barriers?.graph && (
         <>
+            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} />}
             <VisionTools
                 board={data}
                 campaign={campaign}
@@ -454,7 +468,9 @@ function Session({
             )}
             {data?.vision?.empty && (
                 <p className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-xl bg-black/80 p-3 text-white">
-                    Sem visão. Peça ao mestre para configurar uma criatura para você.
+                    {Object.keys(data.vision.memory?.parts ?? {}).length
+                        ? "Sem visão atual. Você vê apenas as áreas lembradas."
+                        : "Sem visão. Peça ao mestre para configurar uma criatura para você."}
                 </p>
             )}
             {control && data?.barriers && (

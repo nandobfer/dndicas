@@ -1,0 +1,122 @@
+{
+  "dense": false,
+  "large": false,
+  "baseline": true,
+  "stats": [
+    {
+      "received": 77440,
+      "max": 10187,
+      "frames": 109,
+      "http": 2,
+      "requests": [
+        "presence",
+        "presence"
+      ]
+    },
+    {
+      "received": 1255395,
+      "max": 26900,
+      "frames": 112,
+      "http": 2,
+      "requests": [
+        "presence",
+        "presence"
+      ]
+    },
+    {
+      "received": 31224,
+      "max": 10394,
+      "frames": 53,
+      "http": 2,
+      "requests": [
+        "presence",
+        "presence"
+      ]
+    }
+  ],
+  "deliveries": [
+    {
+      "kind": "vision:ambient",
+      "player": 0,
+      "ms": 185.36937099999977
+    },
+    {
+      "kind": "tokens:move",
+      "player": 1,
+      "ms": 146.90896300000168
+    }
+  ],
+  "server": [
+    {
+      "ms": 68.81819600000017,
+      "tiles": 0,
+      "bytes": 4501
+    },
+    {
+      "ms": 280.534095,
+      "calculationMs": 0.08242500000051223,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 10573
+    },
+    {
+      "ms": 134.98757100000057,
+      "calculationMs": 0.12765200000012555,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 25603
+    },
+    {
+      "ms": 112.10403899999983,
+      "tiles": 0,
+      "bytes": 1527
+    },
+    {
+      "ms": 117.0078110000004,
+      "calculationMs": 0.0735210000002553,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 31794
+    },
+    {
+      "ms": 119.98900400000002,
+      "calculationMs": 0.04498700000021927,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 11054
+    },
+    {
+      "ms": 20.047907999999552,
+      "calculationMs": 0.1421940000000177,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 33000
+    },
+    {
+      "ms": 26.913088999999673,
+      "tiles": 0,
+      "bytes": 4811
+    },
+    {
+      "ms": 78.30796299999929,
+      "tiles": 0,
+      "bytes": 2232
+    },
+    {
+      "ms": 82.00471099999959,
+      "calculationMs": 0.08597899999949732,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 30748
+    },
+    {
+      "ms": 83.4046640000015,
+      "calculationMs": 0.025829000000157976,
+      "objects": 8,
+      "tiles": 1,
+      "bytes": 1337
+    }
+  ],
+  "idle": 60.00666740748974,
+  "drag": 50.240487642268675
+}

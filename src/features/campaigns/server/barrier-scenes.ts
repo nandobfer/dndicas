@@ -77,11 +77,12 @@ function mergeItems<T extends { id: string; revision: number }>(base: T[], next:
     return [...result.values()]
 }
 export function mergeGraph(b: Graph, n: Graph, c: Graph): Graph {
-    const base = b.ambient ?? daylight,
-        next = n.ambient ?? daylight,
-        current = c.ambient ?? daylight
+    const normalize = (g: Graph) => ({ manualFog: false, persistent: false, ...(g.ambient ?? daylight) })
+    const base = normalize(b),
+        next = normalize(n),
+        current = normalize(c)
     const ambient = { ...current }
-    for (const field of Object.keys(base) as (keyof typeof base)[]) {
+    for (const field of Object.keys({ ...base, ...next }) as (keyof typeof base)[]) {
         if (base[field] === next[field]) continue
         if (current[field] !== base[field] && current[field] !== next[field]) throw changed()
         Object.assign(ambient, { [field]: next[field] })

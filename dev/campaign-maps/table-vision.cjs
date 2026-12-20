@@ -249,6 +249,13 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     }
     await gm.waitForTimeout(350)
     await panel()
+    const fog = process.argv.includes("--fog"),
+        large = process.argv.includes("--large"),
+        baseline = process.argv.includes("--fog-off")
+    if (fog) {
+        await gm.getByText("Exploração persistente", { exact: true }).click()
+        await gm.getByText("Névoa manual", { exact: true }).click()
+    }
     await gm.getByText("Escuridão", { exact: true }).click()
     await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
     await verify((b) => b.vision.ambient.level === "dark")
@@ -263,8 +270,8 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await gm.getByText(/Voltar à visão do mestre/).click()
     await gm.waitForTimeout(650)
     const b = await p.locator('canvas[aria-label="Mapa"]').boundingBox(),
-        z = 0.91 * Math.min(b.width / 1600, b.height / 1000)
-    const at = (x) => [b.x + b.width / 2 + (x - 800) * z, b.y + b.height / 2 - 45 * z]
+        z = 0.91 * Math.min(b.width / (large ? 8000 : 1600), b.height / (large ? 4000 : 1000))
+    const at = (x) => [b.x + b.width / 2 + (x - (large ? 4000 : 800)) * z, b.y + b.height / 2 - (large ? 1545 : 45) * z]
     await p.evaluate(() => {
         window.times = []
         function tick(t) {
@@ -296,7 +303,117 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         )
     }
     await moves(1)
+    if (baseline) {
+        await shot("movimento")
+        fs.writeFileSync(
+            `${out}/medidas.json`,
+            JSON.stringify({ dense, large, baseline, stats, deliveries, server, idle: fps(idle), drag: fps(times) }, null, 2),
+        )
+        return
+    }
+    if (fog && !process.argv.includes("--drops")) {
+        await shot("movimento")
+        const manifest = async (page) => {
+            const r = await page.request.get(`${base}/table/exploration?version=2`)
+            assert.equal(r.status(), 200)
+            return (await r.json()).data
+        }
+        const a = await manifest(p),
+            other = await manifest(q)
+        assert.notEqual(a.scope, other.scope)
+        assert(Object.keys(a.parts).length)
+        assert.equal(
+            (await q.request.get(`${base}/table/exploration?version=2&scope=${a.scope}&keys=${Object.keys(a.parts)[0]}`)).status(),
+            404,
+        )
+        if (!dense && !large && process.argv.includes("--manual")) {
+            const confirmed = async (action) => {
+                for (let n = 0; n < 100 && !deliveries.some((d) => d.kind === "exploration:" + action) && !refusals.length; n++)
+                    await gm.waitForTimeout(100)
+                assert(
+                    deliveries.some((d) => d.kind === "exploration:" + action),
+                    JSON.stringify({ deliveries, refusals }),
+                )
+            }
+            await gm.getByRole("button", { name: "Névoa de guerra", exact: true }).click()
+            await gm.getByLabel("Editar lembranças de").click()
+            await gm.getByRole("option", { name: "Rui" }).click()
+            const box = await gm.locator('canvas[aria-label="Mapa"]').boundingBox()
+            await gm.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.22)
+            await gm.mouse.down()
+            await gm.mouse.move(box.x + box.width * 0.68, box.y + box.height * 0.22, { steps: 12 })
+            await gm.mouse.up()
+            await confirmed("reveal")
+            await shot("revelacao")
+            assert.deepEqual(await manifest(q), other)
+            assert((await manifest(p)).revision > a.revision)
+            await gm.getByText("Ocultar área", { exact: true }).click()
+            await gm.mouse.click(box.x + box.width * 0.62, box.y + box.height * 0.22)
+            await confirmed("hide")
+            await shot("ocultacao")
+            await gm.getByLabel("Reiniciar para").click()
+            await gm.getByRole("option", { name: "Rui" }).click()
+            await gm.getByText("Reiniciar exploração", { exact: true }).click()
+            await gm.getByRole("alertdialog").getByText("Reiniciar exploração", { exact: true }).click()
+            await confirmed("reset")
+            await shot("reinicio")
+            assert.deepEqual((await manifest(p)).parts, {})
+            assert.deepEqual(await manifest(q), other)
+            await gm.getByRole("region", { name: "Editar névoa" }).getByText("Fechar").click()
+            await panel()
+            await gm.getByText("Visão individual", { exact: true }).click()
+            await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+            await verify((b) => b.vision.shared)
+            await shot("grupo")
+            assert((await read(q)).items.some((t) => t.name === "Lia"))
+            await panel()
+            await gm.getByText("Visão compartilhada", { exact: true }).click()
+            await gm.getByRole("button", { name: "Aplicar", exact: true }).click()
+            await verify((b) => !b.vision.shared)
+            await shot("retorno")
+            assert.deepEqual(await manifest(q), other)
+            assert(!(await read(q)).items.some((t) => t.name === "Lia"))
+            const prior = await manifest(p)
+            wire[1].generation = 0
+            wire[1].tokens.clear()
+            wire[1].tiles = {}
+            await p.reload()
+            await p.getByLabel("Selecionar", { exact: true }).waitFor()
+            await p.getByText("Reconectando à mesa…", { exact: true }).waitFor({ state: "hidden" })
+            await shot("reentrada")
+            assert.deepEqual(await manifest(p), prior)
+        }
+        if (failure) throw failure
+        fs.writeFileSync(
+            `${out}/medidas.json`,
+            JSON.stringify(
+                {
+                    dense,
+                    large,
+                    baseline,
+                    stats,
+                    deliveries,
+                    server,
+                    idle: fps(idle),
+                    drag: fps(times),
+                    tiles: Object.keys(a.parts).length,
+                },
+                null,
+                2,
+            ),
+        )
+        for (const [i, page] of pages.entries())
+            if (page.video()) {
+                const video = page.video()
+                await page.close()
+                await video.saveAs(`${out}/mesa-${i}.webm`)
+                await video.delete()
+            }
+        return
+    }
     if (process.argv.includes("--drops")) {
+        const exploration = async () => (fog ? (await (await p.request.get(`${base}/table/exploration?version=2`)).json()).data : null)
+        const firstMemory = await exploration()
         await p.waitForTimeout(350)
         const points = await p.evaluate(() => {
             const canvas = document.querySelector('canvas[aria-label="Mapa"]')
@@ -349,6 +466,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         await drag(x + 12)
         await p.waitForTimeout(300)
         assert.equal(sent.size, before)
+        assert.deepEqual(await exploration(), firstMemory)
         assert.equal(await p.getByText(/Porta indisponível|Movimento bloqueado/).count(), 0)
         await p.evaluate(() => {
             window.drops = []
@@ -372,9 +490,11 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             return { samples: window.samples, drops: window.drops }
         })
         fs.writeFileSync(`${out}/drops.json`, JSON.stringify({ ...report, points, deliveries }))
+        const confirmedMemory = await exploration()
         await drag(900, 1)
         for (let i = 0; i < 100 && !refusals.length; i++) await p.waitForTimeout(100)
         assert.deepEqual(refusals, ["tokens:move"])
+        assert.deepEqual(await exploration(), confirmedMemory)
         assert.equal((await read(p)).items.find((t) => t.name === "Lia").position.x, x)
         await drag(735)
         await moves(22)

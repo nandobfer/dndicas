@@ -1,0 +1,18 @@
+# Névoa de guerra e exploração · DND-97
+
+`ambient.manualFog` e `ambient.persistent` são independentes e ausentes equivalem a desligados. A preparação usa a mesma edição e publicação de `ambient` das barreiras. O dono com `campaigns.play` edita a mesa publicada. O curinga do Perfix não concede propriedade. Em **Ver como**, os comandos ficam bloqueados.
+
+## Estado e escrita
+
+- `server/exploration.ts` usa `campaign_scene_explorations` por campanha, cena, asset e vínculo. O valor reservado `shared` representa o grupo. A troca de modo seleciona outro histórico. A publicação da mesma imagem conserva o anterior; uma cópia de cena ganha identidade própria. Saída, remoção e exclusão de cena limpam os documentos e seus fragmentos na transação.
+- `campaign_scene_exploration_tiles` contém duas máscaras por origem de 256 × 256 pixels da imagem, compactadas com DEFLATE. A borda parcial mantém o passo de 256. Só a união que acrescenta pixels ou uma remoção efetiva grava a parte. O reinício elimina as partes e avança a geração.
+- `explore` usa a percepção dos jogadores, inclusive desconectados, após alteração oficial. `exploreActive` atende publicação e mudanças de vínculo ou controle. Leituras, gestos, prévias luminosas e observação do mestre nunca gravam. Não chame descoberta a partir da montagem de quadros.
+- `exploration` aceita `reveal`, `hide` e `reset`. O navegador envia geometria em coordenadas de imagem. O servidor valida papel, versão da publicação e do acesso, carimbo de barreiras, revisão e alvo. O UUID identifica a operação na mesma transação da campanha. Ocultar remove ambas as máscaras da região; uma posição confirmada posterior pode redescobri-la. O reinício é irreversível e exige confirmação na interface.
+
+## Entrega privada
+
+`vision.memory` traz escopo opaco, revisão e revisões das partes. `memoryDelta` só omite partes inalteradas no mesmo escopo. Remoções e reinícios trocam o escopo. Mantenha esses dados fora do documento comum, Awareness e Pusher. O escopo não substitui a autorização.
+
+`GET /api/campaigns/[id]/table/exploration?version=…` devolve o manifesto. Para recortes, inclua `scope`, `keys` (até 16 origens `x:y` separadas por vírgula) e `scale` (1, 2 ou 4). Apenas o dono informa `as` com um vínculo ativo de jogador. A autorização é revista após a composição. Os bytes derivam da imagem estática com RGBA zerado fora da máscara antes da redução e do WebP. A camada do Canvas pinta sobre a cobertura opaca com `source-atop`, preservando a visão atual e ocultando entidades fora dela. Nenhuma decisão de acesso usa as lembranças.
+
+Para validar, consulte o [laboratório](../../docs/campaigns/validacao-dnd-97.md) e os testes `exploration*` e `fog-tools` das campanhas. Use somente replica set descartável nos testes de escrita.
