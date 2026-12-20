@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { ImageGenerationDialog } from "@/features/campaigns/components/media/ImageGenerationDialog"
 import type { Campaign } from "@/features/campaigns/types"
 
-const campaign = { id: "c" } as Campaign
+const campaign = { id: "c", me: { id: "m", userId: "player" } } as Campaign
 const to = { kind: "characters" as const, description: "Arqueira", target: "lia", current: "retrato" }
 const ok = (data: unknown) => Response.json({ data })
 afterEach(() => {

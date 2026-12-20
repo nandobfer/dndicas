@@ -8,7 +8,7 @@
 
 ## Fluxos
 
-- A biblioteca usa `Activity` para ocultar o gerador sem perder o UUID, o ID do trabalho e os campos da tentativa. Ao mostrar o painel, a consulta de progresso é retomada para o mesmo ID.
+- `useCampaignImageGeneration` mantém a tentativa na memória da aba por campanha, usuário, vínculo e destino, inclusive durante o POST. Reabrir o seletor restaura os campos e consulta o mesmo trabalho. Falha de GET mantém o bloqueio; falha de POST permite repetir o mesmo pedido com o mesmo UUID. A conclusão ou falha confirmada libera uma nova operação. Após recarregar a página, os resultados continuam disponíveis em Gerações.
 
 - Uma falha de consulta mantém a geração bloqueada até `done` ou `failed`. A nova consulta usa o mesmo ID. A fila revalida conta ativa e `campaigns.play` antes de ler referências, autorizar o despacho e publicar o material na transação.
 - `campaignImageRatios` define `GET /generator.ratios`, validação e execução: GPT Image aceita 1:1, 3:2 e 2:3; DALL-E usa 1:1; Gemini mantém as cinco proporções originais. Retratos continuam quadrados.

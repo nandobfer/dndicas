@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor, render, cleanup } from "@testing-library/react"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import Library from "@/features/campaigns/components/media/CampaignMediaLibrary"
+import { ImageSourcePicker } from "@/features/campaigns/components/media/ImageSourcePicker"
 import { MediaWindow } from "@/features/campaigns/components/media/MediaWindow"
 import type { TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Material, Presentation } from "@/features/campaigns/media/schema"
@@ -61,12 +62,13 @@ it("separa preparação e materiais recebidos, filtra e mantém upload sem gerad
 })
 it("retoma o mesmo trabalho ao ocultar e reabrir após falha na consulta", async () => {
     let reads = 0
+    let finished = false
     fetcher.mockImplementation(async (url: string) => {
         if (url.endsWith("/generator")) return reply({ available: true, remaining: 2, references: true })
         if (url.endsWith("/generations")) return reply({ id: "aceita" })
         if (url.endsWith("/generations/aceita")) {
             if (++reads === 1) throw Error("offline")
-            return reply({ status: "running" })
+            return reply({ status: finished ? "failed" : "running" })
         }
         return reply({ items: [] })
     })
@@ -83,6 +85,71 @@ it("retoma o mesmo trabalho ao ocultar e reabrir após falha na consulta", async
     fireEvent.click(button)
     expect(reads).toBeGreaterThanOrEqual(2)
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/generations"))).toHaveLength(1)
+    finished = true
+    fireEvent(window, new Event("online"))
+    await screen.findByText(/Falhou\. Revise/)
+})
+it.each(["consulta falhou", "POST em andamento"])("retoma pelo seletor de retrato após fechar a janela: %s", async (scenario) => {
+    const post = Promise.withResolvers<Response>()
+    let reads = 0
+    let finished = false
+    fetcher.mockImplementation(async (url: string) => {
+        if (url.endsWith("/generator")) return reply({ available: true, remaining: 2, references: true })
+        if (url.endsWith("/generations")) return post.promise
+        if (url.endsWith("/generations/retrato")) {
+            if (++reads === 1 && scenario === "consulta falhou") throw Error("offline")
+            return reply({ status: finished ? "failed" : "running" })
+        }
+        return reply({ items: [] })
+    })
+    const to = { kind: "characters" as const, target: scenario, description: "Lia", current: "foto" }
+    const own = { ...campaign, me: player }
+    const picker = render(<ImageSourcePicker campaign={own} to={to} />)
+    fireEvent.click(screen.getByText("Alterar retrato"))
+    fireEvent.click(await screen.findByText("Gerar com IA"))
+    fireEvent.change(await screen.findByLabelText("Descrição"), { target: { value: "Lia de armadura" } })
+    fireEvent.click(screen.getByRole("checkbox", { name: "Retrato atual" }))
+    fireEvent.click(screen.getByText("Gerar imagem"))
+    if (scenario === "consulta falhou") {
+        post.resolve(reply({ id: "retrato" }))
+        await screen.findByText("Consultar progresso novamente")
+    }
+    fireEvent.click(screen.getByText("Cancelar"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    if (scenario === "consulta falhou") {
+        for (const other of [
+            { campaign: { ...own, id: "outra" }, to },
+            { campaign, to },
+            { campaign: own, to: { ...to, target: "outro" } },
+        ]) {
+            picker.rerender(<ImageSourcePicker {...other} />)
+            fireEvent.click(screen.getByText("Alterar retrato"))
+            fireEvent.click(await screen.findByText("Gerar com IA"))
+            expect(await screen.findByText("Gerar imagem")).toBeEnabled()
+            expect(screen.getByLabelText("Descrição")).toHaveValue("Lia")
+            fireEvent.click(screen.getByText("Cancelar"))
+        }
+        expect(reads).toBe(1)
+        picker.rerender(<ImageSourcePicker campaign={own} to={to} />)
+    }
+    fireEvent.click(screen.getByText("Alterar retrato"))
+    if (scenario === "POST em andamento") {
+        expect(await screen.findByText("Gerar imagem")).toBeDisabled()
+        post.resolve(reply({ id: "retrato" }))
+    }
+    await screen.findByText("Gerando…")
+    expect(screen.getByLabelText("Descrição")).toHaveValue("Lia de armadura")
+    expect(screen.getByRole("checkbox", { name: "Retrato atual" })).toBeChecked()
+    const button = screen.getByText("Gerar novamente")
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/generations"))).toHaveLength(1)
+    finished = true
+    fireEvent(window, new Event("online"))
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(screen.getByText("Cancelar"))
+    fireEvent.click(screen.getByText("Alterar retrato"))
+    expect(await screen.findByText("Gerar com IA")).toBeEnabled()
 })
 it("gera uma vez por confirmação e não aplica a prévia automaticamente", async () => {
     const apply = vi.fn(),

@@ -15,6 +15,7 @@ import type { Destination } from "./ImageSourcePicker"
 import { MediaShareDialog } from "./MediaShareDialog"
 import { MediaViewer } from "./MediaViewer"
 import { usePreparation } from "../../hooks/usePreparation"
+import { pendingImageRequest } from "../../hooks/useCampaignImageGeneration"
 import type { Card } from "../preparation/CampaignCharacters"
 type Props = {
     campaign: Campaign
@@ -73,13 +74,14 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
         [origin, source] = useState("all"),
         [sort, order] = useState("desc"),
         [page, go] = useState(1)
+    const [initialRequest] = useState(() => destination && pendingImageRequest(campaign, destination))
     const [selected, select] = useState<Material>(),
         [viewer, view] = useState<Material>(),
         [grant, share] = useState<Material>(),
         [error, fail] = useState(""),
         [busy, wait] = useState(false),
-        [generating, generate] = useState(false),
-        [refs, change] = useState<string[]>([])
+        [generating, generate] = useState(!!initialRequest),
+        [refs, change] = useState<string[]>(initialRequest?.references ?? [])
     const shared = section === "shared",
         jobs = section === "jobs",
         portrait = to && to.kind !== "token"
@@ -143,6 +145,7 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
             })
     }
     function start(d: Destination) {
+        change(pendingImageRequest(campaign, d)?.references ?? [])
         dest(d)
         tab("all")
         go(1)

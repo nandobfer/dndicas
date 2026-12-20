@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Checkbox } from "@/core/ui/checkbox"
-import { randomId } from "@/lib/random-id"
-import { base, useMedia, writeMedia } from "../../hooks/useCampaignMedia"
+import { useCampaignImageGeneration } from "../../hooks/useCampaignImageGeneration"
+import { useMedia } from "../../hooks/useCampaignMedia"
 import type { Campaign } from "../../types"
-import type { Availability, ImageRequest, Job } from "../../media/schema"
+import type { Availability, ImageRequest } from "../../media/schema"
 import type { Destination } from "./ImageSourcePicker"
 export const stages: Record<string, string> = {
     queued: "Na fila",
@@ -30,16 +30,10 @@ export function ImageGenerationDialog({
     const currentId = useId()
     const availability = useMedia<Availability>(campaign, "/generator"),
         config = availability.data
-    const [description, describe] = useState(to.description),
-        [ratio, aspect] = useState<ImageRequest["ratio"]>("1:1"),
-        [id, set] = useState(""),
-        [busy, wait] = useState(false),
-        [error, fail] = useState("")
-    const attempt = useRef<{ operation: string; body: string } | undefined>(undefined),
-        lock = useRef(false),
+    const { job, id, attempt, submit, pending } = useCampaignImageGeneration(campaign, to)
+    const [description, describe] = useState(attempt?.input.description ?? to.description),
+        [ratio, aspect] = useState<ImageRequest["ratio"]>(attempt?.input.ratio ?? "1:1"),
         seen = useRef("")
-    const job = useMedia<Job>(campaign, id ? "/generations/" + id : null, 3000)
-    const pending = busy || (!!id && !["done", "failed"].includes(job.data?.status ?? ""))
     const ratios = config?.ratios ?? ["1:1"]
     useEffect(() => {
         if (job.data?.assetId && seen.current !== job.data.assetId) {
@@ -48,25 +42,9 @@ export function ImageGenerationDialog({
         }
     }, [job.data, done])
     async function generate() {
-        if (lock.current || pending) return
-        lock.current = true
-        wait(true)
-        fail("")
-        const input = { kind: to.kind, target: to.target, description, ratio, references: refs },
-            body = JSON.stringify(input)
-        if (attempt.current?.body !== body) attempt.current = { operation: randomId(), body }
-        try {
-            const result = await writeMedia<Job>(base(campaign) + "/generations", input, undefined, "POST", attempt.current.operation)
-            attempt.current = undefined
-            set(result.id)
-            availability.reload()
-        } catch (e) {
-            fail(e instanceof Error ? e.message : "Tente novamente.")
-            availability.reload()
-        } finally {
-            lock.current = false
-            wait(false)
-        }
+        if (pending) return
+        await submit({ kind: to.kind, target: to.target, description, ratio, references: refs })
+        availability.reload()
     }
     if (!config?.available)
         return (
@@ -144,7 +122,7 @@ export function ImageGenerationDialog({
                 {id ? "Gerar novamente" : "Gerar imagem"}
             </Button>
             <p role="status">
-                {busy ? "Preparando…" : error || (job.error ? "Consulte a tentativa em Gerações." : stages[job.data?.status ?? ""])}
+                {attempt?.busy ? "Preparando…" : attempt?.error || (job.error ? "Consulte a tentativa em Gerações." : stages[job.data?.status ?? ""])}
             </p>
         </div>
     )
