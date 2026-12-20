@@ -1,5 +1,7 @@
 # Documentação de Contexto para IA
 
+- [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.
+
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.
 
 - [Hocuspocus](modules/hocuspocus.md): integração, ciclo de vida e autorização da mesa publicada.

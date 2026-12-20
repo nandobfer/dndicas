@@ -63,7 +63,7 @@ describe("GlobalFabGroup", () => {
 
     it("começa em Dados → Agente Opex → Busca, ancorado no canto inferior direito", async () => {
         expect(await renderedOrder()).toEqual(["dice", "opex", "search"])
-        expect(screen.getByTestId("global-fab-group").className).toContain("fixed bottom-6 right-6")
+        expect(screen.getByTestId("global-fab-group")).toHaveClass("fixed", "safe-floating")
         expect(screen.getByTestId("global-search-fab")).toHaveAttribute("data-embedded", "true")
     })
 

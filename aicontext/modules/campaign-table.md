@@ -32,7 +32,7 @@ Envie UUID em `X-Operation`, revisão do item em `If-Match` e `X-Table-Version` 
 
 ## Sincronização e presença
 
-Ao abrir a mesa, o navegador registra `public/campanhas/mesa-offline.js` em contexto seguro. Após a instalação, falhas de rede ou HTTP 5xx na navegação `?mesa=1` exibem uma página de espera genérica. Ela sonda o servidor com HEAD no evento `online` e a cada 3 s. Enquanto houver falha de rede ou 5xx, continua aguardando. As demais respostas permitem recarregar a URL, inclusive para login ou acesso negado. Não intercepta API, imagens nem lobby e não grava dados em cache.
+O [worker global do PWA](pwa.md) atende a navegação `/campanhas/<ObjectId>?mesa=1`. Em falha de rede ou HTTP 5xx, exibe a espera da mesa com tentativa manual e HEAD sem cache ao reconectar e a cada 3 s. As demais respostas permitem retomar a URL, inclusive para login ou acesso negado. Se a navegação continuar falhando após HEAD bem-sucedido, verifica o GET e limita as recargas consecutivas. O lobby recebe o aviso geral em falha de rede. `CampaignTable` não registra worker. A rota `/campanhas/mesa-offline.js` atende registros legados até a migração. A reconexão em sessão ativa continua nos hooks da mesa.
 
 `campaigns.scenes.changed` avisa apenas o mestre. `campaigns.table.changed` leva campanha e versão pelos canais privados dos membros autorizados. A API é a fonte oficial. `table/reconciliation.ts` agrupa eventos e descarta regressões. Consultas de segurança a cada 15 s e revalidação na reconexão. `accessVersion` revoga canais independentemente da versão publicada. O prefixo do lobby cobre também o sufixo `-table`; presença a cada 3 s retorna `online` e `table`, com prioridade da mesa entre abas. Falha do broker dá presença indisponível.
 

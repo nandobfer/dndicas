@@ -42,6 +42,7 @@ describe("DashboardLayout", () => {
         expect(container.querySelector("aside")).toBeNull()
         const content = screen.getByText("Conteúdo").closest("main")!.parentElement!
         expect(content.className).toContain("pt-16")
+        expect(content.parentElement).toHaveClass('safe-frame')
         expect(content.getAttribute("style") ?? "").not.toContain("margin-left")
         // O painel maximizado (Integrações › Logs) usa esta marca para ocupar só a área abaixo do header.
         expect(screen.getByText("Conteúdo").closest("main")).toHaveAttribute("data-dashboard-content")

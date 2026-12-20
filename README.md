@@ -1,5 +1,11 @@
 # Dungeons & Dicas
 
+## Instalar o aplicativo
+
+Abra [dndicas.com.br](https://dndicas.com.br/) no navegador. No Chrome para Android, abra o menu e escolha **Instalar aplicativo** ou **Adicionar à tela inicial**. No Safari do iPhone ou iPad, use **Compartilhar → Adicionar à Tela de Início** e mantenha **Abrir como App da Web** ativado quando disponível. No computador, use o ícone de instalação do Chrome ou Edge.
+
+O ícone abre a página inicial. No iOS pode ser necessário entrar novamente dentro do aplicativo. As publicações chegam sem reinstalação. Após a primeira visita online e a instalação do serviço, abrir uma página sem rede mostra **Tentar novamente**. Catálogo, fichas e campanhas precisam de internet. [Detalhes técnicos e validação](aicontext/modules/pwa.md).
+
 Nas campanhas com mestre humano, clique em **Entrar na chamada** no lobby ou na mesa. Microfone e câmera começam desligados. Use a engrenagem para selecionar dispositivos, ouvir somente áudio ou falar segurando **M**. Na mesa, arraste os vídeos pela alça e use **Reorganizar vídeos** para restaurar a disposição. **Silenciar para mim** altera o volume local. Só o mestre pode **Silenciar microfone** de outro participante. [Validação da chamada](docs/campaigns/validacao-dnd-94.md).
 
 Na mesa publicada, abra **Fichas** para consultar um personagem ou NPC e lançar dados pelos valores da ficha. O mestre monta o encontro em **Combate**, adiciona participantes e pode ajustar a iniciativa, a vez e a rodada. A ordem não bloqueia movimentos nem rolagens. [Regras de visibilidade e acompanhamento](aicontext/modules/campaign-combat.md).

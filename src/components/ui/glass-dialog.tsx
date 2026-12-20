@@ -20,7 +20,7 @@ const GlassDialog = DialogPrimitive.Root
 const GlassDialogTrigger = DialogPrimitive.Trigger
 const GlassDialogPortal = ({ children, ...props }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Portal>) => (
     <DialogPrimitive.Portal {...props}>
-        <div className="fixed inset-0 z-50 flex items-center justify-center">{children}</div>
+        <div className="safe-frame fixed inset-0 z-50 flex items-center justify-center">{children}</div>
     </DialogPrimitive.Portal>
 )
 
@@ -60,7 +60,7 @@ const GlassDialogContent = React.forwardRef<React.ElementRef<typeof DialogPrimit
                     "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
                     "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
                     "data-[state=closed]:slide-out-to-top-[2%] data-[state=open]:slide-in-from-top-[2%]",
-                    className,
+                    className, 'safe-dialog',
                 )}
                 {...props}
             >

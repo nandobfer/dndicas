@@ -1,0 +1,5 @@
+export const NAME = 'Dungeons & Dicas'
+export const BACKGROUND = '#09090B'
+export const WORKER = '/sw.js'
+export const LEGACY = '/campanhas/mesa-offline.js'
+export const READY = 'dndicas:pwa-ready'

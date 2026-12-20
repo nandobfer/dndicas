@@ -48,5 +48,5 @@ export function clampWindowPosition(position: WindowPosition, bounds: WindowDrag
 
 /** Altura máxima da janela para caber entre o header e a parte de baixo da tela. */
 export function getMaxWindowHeight(headerBottom: number): string {
-    return `calc(100dvh - ${headerBottom}px)`
+    return `calc(100dvh - ${headerBottom}px - var(--safe-bottom))`
 }

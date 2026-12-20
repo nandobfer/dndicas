@@ -27,7 +27,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <OpexScopeProvider>
         <DiceRollerProvider>
         {/* `overflow-clip` (não `hidden`): recorta igual, mas não vira contêiner de rolagem — senão nenhum `sticky` das páginas gruda. */}
-        <div className="relative flex min-h-screen w-full bg-background overflow-clip">
+        <div className={cn("relative flex min-h-dvh w-full bg-background overflow-clip", !isOwlbearCatalogEmbed && "safe-frame")}>
             {/* Liquid Glass Background */}
             <LiquidGlassBackground />
 
