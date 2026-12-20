@@ -20,6 +20,7 @@ import {
 import type { Monster } from "@/features/monsters/types/monsters.types"
 import type { DiceRollResponse } from "@/features/dice-roller/types"
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
+import { useNpcDraftImageCleanup } from "../../hooks/useCampaignImageGeneration"
 import { MemberPortraitAvatar } from "@/features/campaign-shared/components/portrait"
 import { usePreparation } from "../../hooks/usePreparation"
 import type { Campaign } from "../../types"
@@ -133,6 +134,7 @@ export function CampaignNpcs({
         if (!form && !draft) clear()
     }, [form, draft])
     const creating = form && "draftId" in form
+    useNpcDraftImageCleanup(campaign, creating ? form.draftId : undefined)
     const current = form && !creating ? rows.find((n) => n.id === form.id) : null
     useEffect(() => {
         if (form && !creating && !current?.access.edit) {

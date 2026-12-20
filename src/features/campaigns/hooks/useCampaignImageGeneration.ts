@@ -18,11 +18,21 @@ function update(key: string, value?: Attempt) {
     else attempts.delete(key)
     listeners.forEach((listener) => listener())
 }
-function keyOf(campaign: Campaign, to: Destination) {
+function keyOf(campaign: Campaign, to: Pick<Destination, "kind" | "target" | "replacement" | "draftId">) {
     return JSON.stringify([campaign.id, campaign.me.id, campaign.me.userId, to.kind, to.target, to.replacement?.id, to.draftId])
 }
 export function pendingImageRequest(campaign: Campaign, to: Destination) {
     return attempts.get(keyOf(campaign, to))?.input
+}
+
+export function useNpcDraftImageCleanup(campaign: Campaign, draftId?: string) {
+    const key = draftId && keyOf(campaign, { kind: "npcs", draftId })
+    useEffect(() => {
+        if (!key) return
+        return () => {
+            if (attempts.has(key)) update(key)
+        }
+    }, [key])
 }
 
 export function useCampaignImageGeneration(campaign: Campaign, to: Destination) {
@@ -42,12 +52,17 @@ export function useCampaignImageGeneration(campaign: Campaign, to: Destination) 
         const previous = attempts.get(key)
         if (previous?.busy || previous?.id) return
         const operation = previous && JSON.stringify(previous.input) === JSON.stringify(input) ? previous.operation : randomId()
-        update(key, { input, operation, busy: true })
+        const sending = { input, operation, busy: true }
+        update(key, sending)
+        // O formulário pode ter descartado esta tentativa enquanto o POST estava em trânsito.
+        function settle(result: Pick<Attempt, "id" | "error">) {
+            if (attempts.get(key) === sending) update(key, { input, operation, busy: false, ...result })
+        }
         try {
             const result = await writeMedia<Job>(base(campaign) + "/generations", input, undefined, "POST", operation)
-            update(key, { input, operation, busy: false, id: result.id })
+            settle({ id: result.id })
         } catch (e) {
-            update(key, { input, operation, busy: false, error: e instanceof Error ? e.message : "Tente novamente." })
+            settle({ error: e instanceof Error ? e.message : "Tente novamente." })
         }
     }
     return { job, id, attempt, submit, pending: attempt?.busy || (!!id && !finished) }

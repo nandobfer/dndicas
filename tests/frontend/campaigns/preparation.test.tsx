@@ -5,6 +5,8 @@ import { renderWithQueryClient } from "../test-utils"
 import { CampaignPreparation } from "@/features/campaigns/components/preparation/CampaignPreparation"
 import { NpcControlDialog } from "@/features/campaigns/components/preparation/NpcControlDialog"
 import { CampaignNpcs, type Npc } from "@/features/campaigns/components/preparation/CampaignNpcs"
+import { pendingImageRequest } from "@/features/campaigns/hooks/useCampaignImageGeneration"
+import * as ids from "@/lib/random-id"
 import { campaignSheetClient } from "@/features/campaigns/api/campaign-sheet-client"
 import { AssistedSheetCreationModal } from "@/features/character-sheets/components/assisted-sheet-creation-modal"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
@@ -98,6 +100,47 @@ it("exibe vários personagens do jogador, arquivamento e erro de consulta", () =
     expect(screen.getByRole("alert")).toBeInTheDocument()
 })
 const uuidV4 = expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i)
+it.each(["sucesso tardio", "erro tardio", "geração em andamento"])("descarta a tentativa local ao encerrar o rascunho de NPC: %s", async (outcome) => {
+    const post = Promise.withResolvers<Response>()
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith("/generations") && init.method === "POST") return post.promise
+        if (url.endsWith("/generations/job")) return Response.json({ data: { status: "running" } })
+        const data = url.endsWith("/generator") ? { available: true, remaining: 3 } : { items: [] }
+        return Response.json({ data })
+    })
+    vi.stubGlobal("fetch", fetcher)
+    const view = renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
+    fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
+    const create = await screen.findByText("Criar NPC")
+    const draftId = ids.randomId()
+    const id = vi.spyOn(ids, "randomId").mockReturnValueOnce(draftId)
+    try {
+        fireEvent.click(create)
+    } finally {
+        id.mockRestore()
+    }
+    const pending = () => pendingImageRequest(campaign, { kind: "npcs", draftId, description: "Criatura" })
+    fireEvent.click(await screen.findByText("Alterar retrato"))
+    fireEvent.click(await screen.findByText("Gerar com IA"))
+    fireEvent.click(await screen.findByText("Gerar imagem"))
+    await screen.findByText("Preparando…")
+    if (outcome === "geração em andamento") {
+        post.resolve(Response.json({ data: { id: "job" } }))
+        await screen.findByText("Gerando…")
+    }
+    fireEvent.click(screen.getByText("Cancelar"))
+    view.rerender(<CampaignNpcs campaign={{ ...campaign }} />)
+    expect(pending()?.description).toBe("Criatura")
+    if (outcome === "geração em andamento") view.unmount()
+    else fireEvent.click(screen.getByText("Descartar NPC"))
+    expect(pending()).toBeUndefined()
+    await act(async () => {
+        if (outcome === "sucesso tardio") post.resolve(Response.json({ data: { id: "job" } }))
+        if (outcome === "erro tardio") post.reject(new Error("Sem conexão"))
+    })
+    expect(pending()).toBeUndefined()
+    expect(fetcher.mock.calls.filter(([, init]) => init.method)).toHaveLength(1)
+})
 it("retoma a geração no mesmo rascunho de NPC e isola o próximo enquanto a primeira está pendente", async () => {
     const posts: RequestInit[] = []
     const reply = (data: unknown) => Response.json({ data })
