@@ -7,15 +7,18 @@ export function gesture(
     radius: number,
     map: { width: number; height: number },
     invalidate: () => void,
-    submit: (s: FogShape) => void,
+    begin: () => (shape: FogShape) => void,
 ) {
     let points: Point[] = []
+    let submit: ReturnType<typeof begin> | undefined
     const clamp = (p: Point) => ({ x: Math.max(0, Math.min(map.width, p.x)), y: Math.max(0, Math.min(map.height, p.y)) })
     function cancel() {
         points = []
+        submit = undefined
         invalidate()
     }
     function complete() {
+        if (!submit) return
         if (kind === "brush") submit({ kind, points, radius })
         else if (points.length >= (kind === "rect" ? 2 : 3)) submit({ kind, points })
         cancel()
@@ -32,6 +35,7 @@ export function gesture(
         move,
         start(p) {
             if (kind !== "polygon") points = []
+            if (!points.length) submit = begin()
             if (points.length < 128) points.push(clamp(p))
             invalidate()
             return true

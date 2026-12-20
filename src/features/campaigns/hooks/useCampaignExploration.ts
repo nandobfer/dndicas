@@ -53,6 +53,10 @@ export function useCampaignExploration(
             setPending(false)
         }
     }
+    const latestSend = useRef(send)
+    useLayoutEffect(() => {
+        latestSend.current = send
+    })
     useLayoutEffect(() => {
         if (!editing || !as || as === "players") return
         const abort = new AbortController(),
@@ -80,9 +84,11 @@ export function useCampaignExploration(
     }, [editing, room, control, as, id, revision, stamp])
     useLayoutEffect(() => {
         if (!editing) return
-        // Preserve a revisão de início: o servidor tolera movimentos intermediários,
-        // mas recusa uma edição anterior a outra operação de névoa (inclusive reinício).
-        const edit = gesture(kind, radius, { width, height }, control.invalidate, (s) => void send(target, s))
+        // O primeiro ponto fixa a revisão para que um reinício durante o gesto continue invalidando a edição.
+        const edit = gesture(kind, radius, { width, height }, control.invalidate, () => {
+            const sendAtStart = latestSend.current
+            return (shape) => void sendAtStart(target, shape)
+        })
         complete.current = edit.complete
         const off = control.addTool(edit.tool),
             remove = control.register("self", (ctx, frame) => {

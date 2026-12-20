@@ -5,7 +5,7 @@ import { act, renderHook } from "@testing-library/react"
 import { useCampaignExploration, type FogProps } from "@/features/campaigns/hooks/useCampaignExploration"
 import type { TableTool } from "@/features/campaigns/table/extensions"
 vi.mock("@/lib/api", () => ({ api: {} }))
-it("preserva vértices durante movimentos e cancela a seleção quando muda a cena", async () => {
+function polygonEditor() {
     let tool: TableTool
     const command = vi.fn()
     const control = {
@@ -39,6 +39,33 @@ it("preserva vértices durante movimentos e cancela a seleção quando muda a ce
         { initialProps: 1 },
     )
     const click = (x: number, y: number) => tool.start({ x, y }, new PointerEvent("pointerdown"))
+    return { hook, click, room, command, cancel: () => tool.cancel() }
+}
+it("usa a revisão recebida antes do primeiro vértice com a ferramenta aberta", async () => {
+    const { hook, click, command } = polygonEditor()
+    hook.rerender(2)
+    click(1, 2)
+    click(8, 2)
+    click(1, 8)
+    await act(async () => hook.result.current.finish())
+    expect(command).toHaveBeenCalledWith("exploration", expect.objectContaining({ revision: 2 }), expect.any(String))
+    hook.unmount()
+})
+it("descarta a revisão do polígono cancelado e captura a atual no próximo gesto", async () => {
+    const { hook, click, command, cancel } = polygonEditor()
+    click(5, 5)
+    hook.rerender(2)
+    cancel()
+    click(1, 2)
+    hook.rerender(3)
+    click(8, 2)
+    click(1, 8)
+    await act(async () => hook.result.current.finish())
+    expect(command).toHaveBeenCalledWith("exploration", expect.objectContaining({ revision: 2 }), expect.any(String))
+    hook.unmount()
+})
+it("preserva revisão e vértices durante movimentos e cancela a seleção quando muda a cena", async () => {
+    const { hook, click, room, command } = polygonEditor()
     click(1, 2)
     click(8, 2)
     room.sceneId = "b"
@@ -72,7 +99,7 @@ it("envia o pincel apenas ao soltar e cancela a prévia com Esc", () => {
     const submit = vi.fn(),
         e = new PointerEvent("pointerdown"),
         p = { x: 1, y: 2 }
-    const { tool } = gesture("brush", 3, { width: 12, height: 20 }, vi.fn(), submit)
+    const { tool } = gesture("brush", 3, { width: 12, height: 20 }, vi.fn(), () => submit)
     tool.start(p, e)
     tool.move(p, e)
     tool.key?.(new KeyboardEvent("keydown", { key: "Escape" }))
@@ -89,7 +116,7 @@ it("envia o pincel apenas ao soltar e cancela a prévia com Esc", () => {
 it("polígono só confirma com três vértices", () => {
     const submit = vi.fn(),
         e = new PointerEvent("pointerdown")
-    const { tool, complete } = gesture("polygon", 3, { width: 12, height: 20 }, vi.fn(), submit)
+    const { tool, complete } = gesture("polygon", 3, { width: 12, height: 20 }, vi.fn(), () => submit)
     for (const p of [
         { x: 1, y: 2 },
         { x: 8, y: 2 },
