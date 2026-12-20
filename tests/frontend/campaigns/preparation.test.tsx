@@ -17,8 +17,16 @@ vi.mock("@/features/classes/api/classes-queries", () => ({ useInfiniteClasses: (
 vi.mock("@/features/character-sheets/components/compact-rich-input", () => ({ CompactRichInput: () => null }))
 vi.mock("@/features/monsters/components/npc-preview", () => ({ NpcPreview: () => <p>Bloco da criatura</p> }))
 vi.mock("@/features/monsters/components/npc-form-modal", () => ({
-    NpcFormModal: ({ onSave }: { onSave: (data: object) => void }) => (
-        <button onClick={() => onSave({ name: "Lobo", hitPointsFormula: "2d8" })}>Editor de criatura</button>
+    NpcFormModal: ({ onSave, onClose, portraitPicker }: {
+        onSave: (data: object) => void
+        onClose: () => void
+        portraitPicker?: (name: string, image: string, select: (url: string) => void) => React.ReactNode
+    }) => (
+        <>
+            <button onClick={() => onSave({ name: "Lobo", hitPointsFormula: "2d8" })}>Editor de criatura</button>
+            <button onClick={onClose}>Descartar NPC</button>
+            {portraitPicker?.("Criatura", "", vi.fn())}
+        </>
     ),
 }))
 let finish: () => void
@@ -90,6 +98,50 @@ it("exibe vários personagens do jogador, arquivamento e erro de consulta", () =
     expect(screen.getByRole("alert")).toBeInTheDocument()
 })
 const uuidV4 = expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i)
+it("retoma a geração no mesmo rascunho de NPC e isola o próximo enquanto a primeira está pendente", async () => {
+    const posts: RequestInit[] = []
+    const reply = (data: unknown) => Response.json({ data })
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith("/generator")) return reply({ available: true, remaining: 3, references: true })
+        if (url.endsWith("/generations")) return reply({ id: `job${posts.push(init)}` })
+        if (url.endsWith("/generations/job1")) return reply({ status: "running" })
+        if (url.endsWith("/generations/job2")) return reply({ status: "queued" })
+        return reply({ items: [{ id: "ref", name: "Floresta", mime: "image/png", size: 100 }] })
+    }))
+    renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
+    async function create() {
+        fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
+        fireEvent.click(await screen.findByText("Criar NPC"))
+        fireEvent.click(await screen.findByText("Alterar retrato"))
+    }
+    await create()
+    fireEvent.click(await screen.findByText("Gerar com IA"))
+    fireEvent.change(await screen.findByLabelText("Descrição"), { target: { value: "Goblin" } })
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Referência" }))
+    fireEvent.click(screen.getByText("Gerar imagem"))
+    await screen.findByText("Gerando…")
+    fireEvent.click(screen.getByText("Cancelar"))
+    fireEvent.click(screen.getByText("Alterar retrato"))
+    await screen.findByText("Gerando…")
+    expect(screen.getByLabelText("Descrição")).toHaveValue("Goblin")
+    expect(await screen.findByRole("checkbox", { name: "Referência" })).toBeChecked()
+    expect(screen.getByText("Gerar novamente")).toBeDisabled()
+    expect(posts).toHaveLength(1)
+    fireEvent.click(screen.getByText("Cancelar"))
+    fireEvent.click(screen.getByText("Descartar NPC"))
+    await create()
+    fireEvent.click(await screen.findByText("Gerar com IA"))
+    expect(await screen.findByLabelText("Descrição")).toHaveValue("Criatura")
+    expect(await screen.findByRole("checkbox", { name: "Referência" })).not.toBeChecked()
+    fireEvent.change(screen.getByLabelText("Descrição"), { target: { value: "Dragão" } })
+    fireEvent.click(screen.getByText("Gerar imagem"))
+    await screen.findByText("Na fila")
+    expect(posts.map((post) => JSON.parse(String(post.body)))).toEqual([
+        { kind: "npcs", description: "Goblin", ratio: "1:1", references: ["ref"] },
+        { kind: "npcs", description: "Dragão", ratio: "1:1", references: [] },
+    ])
+    expect(new Headers(posts[0].headers).get("X-Operation")).not.toBe(new Headers(posts[1].headers).get("X-Operation"))
+})
 
 it("seleciona a origem pelos cards de Minhas Fichas em HTTP e pede confirmação antes da cópia", async () => {
     vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })

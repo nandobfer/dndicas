@@ -8,6 +8,8 @@
 
 ## Fluxos
 
+- Cada abertura de **Criar NPC** gera um `draftId` local. O seletor retoma a geração apenas dentro daquele rascunho. O identificador fica fora do POST; `target` continua reservado ao NPC já cadastrado.
+
 - `useCampaignImageGeneration` mantém a tentativa na memória da aba por campanha, usuário, vínculo e destino, inclusive durante o POST. Reabrir o seletor restaura os campos e consulta o mesmo trabalho. Falha de GET mantém o bloqueio; falha de POST permite repetir o mesmo pedido com o mesmo UUID. A conclusão ou falha confirmada libera uma nova operação. Após recarregar a página, os resultados continuam disponíveis em Gerações.
 
 - Uma falha de consulta mantém a geração bloqueada até `done` ou `failed`. A nova consulta usa o mesmo ID. A fila revalida conta ativa e `campaigns.play` antes de ler referências, autorizar o despacho e publicar o material na transação.

@@ -19,7 +19,7 @@ function update(key: string, value?: Attempt) {
     listeners.forEach((listener) => listener())
 }
 function keyOf(campaign: Campaign, to: Destination) {
-    return JSON.stringify([campaign.id, campaign.me.id, campaign.me.userId, to.kind, to.target, to.replacement?.id])
+    return JSON.stringify([campaign.id, campaign.me.id, campaign.me.userId, to.kind, to.target, to.replacement?.id, to.draftId])
 }
 export function pendingImageRequest(campaign: Campaign, to: Destination) {
     return attempts.get(keyOf(campaign, to))?.input

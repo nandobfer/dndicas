@@ -109,7 +109,7 @@ export function CampaignNpcs({
         [expanded, expand] = useState<string | undefined>(only),
         [picker, pick] = useState<PickerMode>(),
         [draft, prepare] = useState<Draft>()
-    const [form, edit] = useState<"new" | Npc>(),
+    const [form, edit] = useState<{ draftId: string } | Npc>(),
         [control, delegate] = useState<Npc>(),
         [remove, unlink] = useState<Npc>()
     const portrait = useRef<{ file: File; url: string } | null>(null)
@@ -132,13 +132,14 @@ export function CampaignNpcs({
     useEffect(() => {
         if (!form && !draft) clear()
     }, [form, draft])
-    const current = form && form !== "new" ? rows.find((n) => n.id === form.id) : null
+    const creating = form && "draftId" in form
+    const current = form && !creating ? rows.find((n) => n.id === form.id) : null
     useEffect(() => {
-        if (form && form !== "new" && !current?.access.edit) {
+        if (form && !creating && !current?.access.edit) {
             edit(undefined)
             clear()
         }
-    }, [form, current])
+    }, [form, creating, current])
     async function saveImage(n: Npc, image?: string) {
         const file = portrait.current
         if (selection.current && selection.current.url === image)
@@ -177,7 +178,7 @@ export function CampaignNpcs({
                     <div className="min-w-44 flex-1">
                         <SearchInput value={search} onChange={setSearch} placeholder="Buscar NPCs da campanha..." />
                     </div>
-                    {manage && <AddNpcMenu onCreate={() => edit("new")} onPick={pick} />}
+                    {manage && <AddNpcMenu onCreate={() => edit({ draftId: randomId() })} onPick={pick} />}
                 </div>
             )}
             {query.isLoading ? (
@@ -277,16 +278,16 @@ export function CampaignNpcs({
                     }}
                 />
             )}
-            {form && (form === "new" ? manage : current?.access.edit) && (
+            {form && (creating ? manage : current?.access.edit) && (
                 <NpcFormModal
                     isOpen
-                    title={form === "new" ? "Criar NPC" : "Editar NPC"}
+                    title={creating ? "Criar NPC" : "Editar NPC"}
                     subtitle={
                         blocked
                             ? "Falha ao atualizar a campanha. Salvamento pausado. Seu rascunho foi mantido."
                             : "NPC exclusivo desta campanha."
                     }
-                    npc={form === "new" ? null : form.source}
+                    npc={creating ? null : form.source}
                     portraitPicker={
                         manage
                             ? (description, current, choose) => (
@@ -294,7 +295,8 @@ export function CampaignNpcs({
                                       campaign={campaign}
                                       to={{
                                           kind: "npcs",
-                                          target: form === "new" ? undefined : form.id,
+                                          target: creating ? undefined : form.id,
+                                          draftId: creating ? form.draftId : undefined,
                                           description,
                                           current,
                                           apply: async (body) => {
@@ -320,7 +322,7 @@ export function CampaignNpcs({
                         prepare({ operation: randomId(), sourceKind: "custom", monster: { ...data, _id: "draft" } as Monster })
                     }}
                     onSaveChanges={
-                        form === "new"
+                        creating
                             ? undefined
                             : async (changes, image) => {
                                   const updated = await save({

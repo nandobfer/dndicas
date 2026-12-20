@@ -8,6 +8,7 @@ export const Library = lazy(() => import("@/features/campaigns/components/media/
 export type Destination = {
     kind: ImageRequest["kind"]
     target?: string
+    draftId?: string
     current?: string | null
     description: string
     apply?: (choice: Selection) => Promise<unknown>
