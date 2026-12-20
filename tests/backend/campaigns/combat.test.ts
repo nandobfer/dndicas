@@ -78,7 +78,15 @@ beforeEach(async () => {
             campaignId,
             sceneId: scope.sceneId,
             id: oid(),
-            live: { id: oid(), kind: "character", name, characterId: String(hero._id), layer: "creatures" },
+            live: {
+                id: oid(),
+                kind: "character",
+                name,
+                characterId: String(hero._id),
+                layer: "creatures",
+                position: { x: 35, y: 35 },
+                rotation: 0,
+            },
         })
     await send({ action: "create" }, 0)
     await send({ action: "add", key }, 1)
@@ -130,16 +138,27 @@ it("registra uma vez cada dano do bloco, fixo e composto do catálogo", async ()
     ]
     await Npcs.updateOne({ _id: npcId }, { $set: { "statBlock.actions": actions } })
     await Tokens.create({
-        campaignId: scope.id, sceneId: scope.sceneId, id: oid(),
-        live: { id: oid(), kind: "npc", npcId, name: "Goblin", layer: "creatures" },
+        campaignId: scope.id,
+        sceneId: scope.sceneId,
+        id: oid(),
+        live: { id: oid(), kind: "npc", npcId, name: "Goblin", layer: "creatures", position: { x: 70, y: 35 }, rotation: 0 },
     })
     const input = { key: other, operation: uuid(), mode: "normal", revision: 1, roll: "damage", group: "actions", choice: "0" }
     await commitRoll(scope, gm, input)
     expect((await commitRoll(scope, gm, input)).repeated).toBe(true)
     await commitRoll(scope, gm, { ...input, operation: uuid(), choice: "1" })
     expect(await DiceRolls.find({ campaignId: scope.id }).sort({ sequence: 1 }).lean()).toMatchObject([
-        { label: "Dano · Goblin", result: { terms: [], total: 5, diceTotal: 0 } },
-        { label: "Dano · Goblin", result: { terms: [{ dice: "d8", quantity: 1 }, { dice: "d10", quantity: 2 }], modifier: 3 } },
+        { label: "Dano", result: { terms: [], total: 5, diceTotal: 0 } },
+        {
+            label: "Dano",
+            result: {
+                terms: [
+                    { dice: "d8", quantity: 1 },
+                    { dice: "d10", quantity: 2 },
+                ],
+                modifier: 3,
+            },
+        },
     ])
 })
 it("revalida vínculos e ocultação e só a primeira iniciativa autorizada preenche a ordem", async () => {

@@ -18,7 +18,7 @@ export async function resolveRoll(
     const data = await roster(campaignId, sceneId, session),
         { fight, dex } = data
     const row = project(data, memberId, owner, 0).actors.find((a) => a.key === input.key)
-    const token = data.links.get(input.key)?.find((t) => t.visible)
+    const token = data.links.get(input.key)?.find((t) => t.visible && row?.tokens.includes(t.id))
     if (!token || row?.revision !== input.revision || (input.encounter && input.encounter !== fight.encounter)) throw invalid()
     const filter = { campaignId, _id: input.key.split(":")[1], active: true, revision: input.revision }
     const char = row.kind === "character" ? await Characters.findOne(filter).session(session).lean() : null
@@ -27,7 +27,7 @@ export async function resolveRoll(
     if (!roll) throw invalid()
     return {
         ...roll,
-        label: `${roll.label} · ${token.name}`,
+        label: roll.label,
         async apply(total: number, user: string) {
             if (input.encounter && input.roll === "initiative" && row.initiative === null) {
                 if (!step(fight, { action: "initiative", key: input.key, total }, dex, "")) throw invalid()

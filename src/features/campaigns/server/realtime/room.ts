@@ -1,4 +1,9 @@
 import { edit } from "../../table/editor/schema"
+import { tileCache } from "../vision-assets"
+import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
+import { fragments } from "../../vision/reconciliation"
+import { encodeDrawings } from "./vision-drawings"
+import { performance } from "node:perf_hooks"
 import { readBarrierGeometry } from "../barrier-scenes"
 import { spatialIndex, validPrefix } from "../../barriers/collision"
 import { commitTable } from "../table-commands"
@@ -19,10 +24,23 @@ import { commitRoll } from "../dice-rolls"
 import { listeners } from "../combat-refresh"
 import { roomProjection } from "../combat-dto"
 import { commitCombat } from "../combat"
+import type { RoomScene } from "./vision-scene"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 type Peer = {
+    gesturesSeen?: Set<string>
+    dragging?: Map<string, { connection: string; session: string; moved: Position[] }>
+    rendering?: boolean
+    pendingLight?: () => Promise<void>
+    lightEpoch?: number
+    map?: { mapId: string; mapVersionId: string }
+    visibleDrawings?: Drawing[]
+    perspective?: Perspective
+    as?: string
+    generation: number
+    cursor: boolean
+    tiles?: Record<string, string>
     actor: Identity
     member: string
     owner: boolean
@@ -53,7 +71,15 @@ async function check(s: Scope, a: Identity) {
         size: campaign.table.activeScene.grid?.size,
     }
 }
-async function execute(s: Scope, a: Identity, kind: "tokens" | "drawings" | "group" | "barriers", operation?: string, cmd?: unknown) {
+async function execute(
+    s: Scope,
+    a: Identity,
+    kind: "tokens" | "drawings" | "group" | "barriers" | "vision",
+    operation?: string,
+    cmd?: unknown,
+    observe?: Parameters<typeof tokenService>[5],
+    capture?: (scene: RoomScene) => void,
+) {
     const params = { id: s.id, path: operation ? ["commands"] : [] }
     const req = {
         url: "",
@@ -66,9 +92,9 @@ async function execute(s: Scope, a: Identity, kind: "tokens" | "drawings" | "gro
         }),
     }
     const response = await (operation
-        ? commitTable(s.id, req.headers, a, edit.parse({ kind, cmd }), true)
+        ? commitTable(s.id, req.headers, a, edit.parse({ kind, cmd }), true, capture)
         : kind === "tokens"
-          ? tokenService(false, params, req, a, true)
+          ? tokenService(false, params, req, a, true, observe)
           : drawingService(params, req, a, true))
     return (await response.json()).data
 }
@@ -90,20 +116,20 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     const peers = new Map<string, Peer>(),
         gestures = new Gestures()
     const watching = new Map<string, string>()
-    async function distribute(only?: string) {
+    async function distribute(only?: string, scene?: RoomScene) {
         let project: Awaited<ReturnType<typeof roomProjection>> | undefined
         for (const [id, last] of watching) {
             const q = peers.get(id)
             if (!q || !valid(q) || (only && only !== id)) continue
             try {
-                project ??= await roomProjection(s, q.actor.id)
+                project ??= await roomProjection(s, q.actor.id, scene)
                 await verify(q)
             } catch (error) {
                 if (!(error instanceof DomainError)) throw error
                 drop(id)
                 continue
             }
-            const view = project(q.member, q.owner)
+            const view = project(q.as ?? q.member, q.owner && !q.as)
             if (closed || peers.get(id) !== q || !valid(q)) continue
             const signature = JSON.stringify({ ...view, sequence: 0 })
             if (last === signature && !only) continue
@@ -126,10 +152,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function refresh(id: string) {
         if (!closed && s.id === id) chain = chain.then(() => distribute()).catch(() => link.close())
     }
+    const lifetime: { timer?: ReturnType<typeof setInterval> } = {}
     let closed = false,
-        timer: ReturnType<typeof setInterval> | undefined,
         idle = Date.now(),
         pending = 0,
+        spatialWrites = 0,
         chain = Promise.resolve(),
         bytes = 0
     const link = await controller(
@@ -145,44 +172,135 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             let message: ReturnType<typeof packet.parse> | undefined
             if (event.type === "message") {
                 const p = peers.get(event.id)
-                if (!p || !valid(p) || Buffer.byteLength(event.payload) > 65536) return
+                if (!p || (!valid(p) && !(p.owner && p.generation && fresh(p))) || Buffer.byteLength(event.payload) > 65536) return
                 if (!gestures.allowed(p.member)) return drop(event.id)
                 try {
                     message = packet.parse(JSON.parse(event.payload))
                 } catch {
                     return drop(event.id)
                 }
-                if (
-                    message.type === "cancel" ||
-                    (message.type === "frame" && "kind" in message.value && ["measure", "preview"].includes(message.value.kind))
-                ) {
+                if (message.type === "cancel" || (!spatialWrites && message.type === "frame" && "kind" in message.value)) {
                     void handle(event, message).catch(() => link.close())
                     return
                 }
             }
-            const discard = message?.type === "command" && message.finish ? prepareFinish(event.id, message) : undefined
+            const deferred = spatialWrites > 0
+            const discard = !deferred && message?.type === "command" && message.finish ? prepareFinish(event.id, message) : undefined
+            const spatial = message?.type === "command" || message?.type === "observe"
+            if (spatial) spatialWrites++
             pending++
             chain = chain
-                .then(() => handle(event, message, discard))
+                .then(() =>
+                    handle(
+                        event,
+                        message,
+                        deferred && message?.type === "command" && message.finish ? prepareFinish(event.id, message) : discard,
+                    ),
+                )
                 .catch(() => link.close())
                 .finally(() => {
                     pending--
+                    if (spatial && --spatialWrites === 0 && !closed) {
+                        for (const [peer, q] of peers) if (q.pendingLight && valid(q)) drainLights(peer, q)
+                    }
                 })
         },
         () => {
             closed = true
             listeners.delete(refresh)
-            clearInterval(timer)
+            clearInterval(lifetime.timer)
             remove()
         },
     )
-    const drawings = link.doc.getMap<Drawing>("drawings"),
+    const tiles = tileCache(s.id)
+    function clearLight(id: string, p: Peer) {
+        p.lightEpoch = (p.lightEpoch ?? 0) + 1
+        p.pendingLight = undefined
+        if (p.dragging?.size) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
+        p.dragging?.clear()
+    }
+    function pruneLights(id: string, p: Peer) {
+        if (!p.dragging?.size) return false
+        let removed = false
+        for (const [member, drag] of p.dragging) {
+            const gesture = gestures.current.get(member)
+            const sender = peers.get(drag.connection)
+            if (
+                sender &&
+                valid(sender) &&
+                !sender.as &&
+                gesture?.connection === drag.connection &&
+                gesture.session === drag.session &&
+                !gesture.cancelled &&
+                gesture.until > Date.now()
+            )
+                continue
+            p.dragging.delete(member)
+            removed = true
+        }
+        if (removed) renderLights(id, p)
+        return removed
+    }
+    function previewLight(id: string, p: Peer, member: string, connection: string, session: string, moved?: Position[]) {
+        const view = p.perspective
+        if (!view) return
+        pruneLights(id, p)
+        if (!moved?.length) return
+        const active = (p.dragging ??= new Map())
+        const visible = moved.filter((move) => view.movingLight({ ...move, sender: member }))
+        if (visible.length) active.set(member, { connection, session, moved: visible })
+        else if (!active.delete(member)) return
+        renderLights(id, p, !visible.length)
+    }
+    function renderLights(id: string, p: Peer, invalidate = true) {
+        const view = p.perspective,
+            active = p.dragging
+        if (!view || !active) return
+        if (invalidate) p.lightEpoch = (p.lightEpoch ?? 0) + 1
+        if (!active.size) {
+            p.pendingLight = undefined
+            link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
+            return
+        }
+        const epoch = p.lightEpoch
+        p.pendingLight = async () => {
+            if (pruneLights(id, p)) return
+            const lights = view.preview([...active].flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
+            if (!lights) return
+            const changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}))
+            if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return
+            // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
+            if (spatialWrites) return renderLights(id, p, false)
+            if (pruneLights(id, p)) return
+            const text = JSON.stringify(changes)
+            for (let i = 0; i < text.length; i += 32000)
+                link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+        }
+        drainLights(id, p)
+    }
+    function drainLights(id: string, p: Peer) {
+        if (p.rendering || spatialWrites) return
+        p.rendering = true
+        void (async () => {
+            try {
+                while (p.pendingLight && !spatialWrites && !closed && peers.get(id) === p) {
+                    const run = p.pendingLight
+                    p.pendingLight = undefined
+                    await run()
+                }
+            } finally {
+                p.rendering = false
+            }
+        })().catch(() => link.close())
+    }
+    const drawings = new Map<string, Drawing>(),
         meta = link.doc.getMap("metadata")
     link.doc.on("update", (update: Uint8Array) => {
         bytes += update.length
         if (bytes > 12 * 1024 * 1024) link.close()
     })
-    const valid = (p: Peer) => p.active && Date.now() < Math.min(p.actor.expires, p.checked + 10000)
+    const fresh = (p: Peer) => Date.now() < Math.min(p.actor.expires, p.checked + 10000)
+    const valid = (p: Peer) => p.active && fresh(p) && ((p.owner && !p.as) || !!p.perspective)
     function roster() {
         const members = Array.from(peers)
             .filter(([, p]) => valid(p))
@@ -192,6 +310,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function drop(id: string) {
         watching.delete(id)
         peers.delete(id)
+        for (const [peer, q] of peers) pruneLights(peer, q)
         gestures.orders.delete(id)
         link.revoke(id)
         roster()
@@ -204,7 +323,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     }
     function prepareFinish(id: string, m: Extract<ReturnType<typeof packet.parse>, { type: "command" }>) {
         const p = peers.get(id)
-        if (!p || m.kind !== "drawings" || !m.finish) return
+        if (!p || !valid(p) || p.as || m.kind !== "drawings" || !m.finish) return
         const cmd = command.safeParse(m.cmd).data
         if (cmd?.action !== "create" || cmd.shape.text) return
         const { session, sequence } = m.finish
@@ -219,7 +338,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                       style: { color: shape.color, opacity: shape.opacity, stroke: shape.stroke },
                   }
                 : { kind: "preview", shape }
-        const recipients = [...peers].filter(([, q]) => valid(q) && q.member !== p.member)
+        if (p.perspective && !visibleShape(p.perspective, shape)) return
+        const recipients = [...peers].filter(
+            ([, q]) => valid(q) && q.member !== p.member && (!q.perspective || visibleShape(q.perspective, shape)),
+        )
         for (const [peer] of recipients)
             link.send(peer, { type: "finishing", member: p.member, operation: m.operation, session, sequence, visual })
         return () => {
@@ -227,6 +349,92 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 if (!closed && peers.get(peer) === q && valid(q))
                     link.send(peer, { type: "discard", member: p.member, operation: m.operation, session })
         }
+    }
+    async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number) {
+        clearLight(id, p)
+        const previous = p.generation ? p.board : undefined
+        const started = performance.now()
+        const oldView = p.perspective
+        const shared = scene?.(p.as ?? p.member, p.owner && !p.as, p.as)
+        if (shared) p.perspective = p.owner && !p.as ? undefined : shared.perspective
+        const board: Board = shared
+            ? { ...shared.board, undo: p.board.undo, redo: p.board.redo }
+            : drawingSequence !== undefined
+              ? { ...p.board, sequence: drawingSequence }
+              : await execute(s, p.actor, "tokens", undefined, undefined, {
+                    member: p.as,
+                    receive(view, source) {
+                        p.perspective = p.owner && !p.as ? undefined : view
+                        p.map = { mapId: source.mapId, mapVersionId: source.mapVersionId }
+                    },
+                })
+        await syncGeometry(board)
+        const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
+        const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map) : {}
+        const sequence = await verify(p)
+        if (
+            closed ||
+            peers.get(id) !== p ||
+            !fresh(p) ||
+            ((!p.owner || p.as) && !p.perspective) ||
+            (board.sequence !== undefined && sequence !== board.sequence)
+        )
+            throw missing()
+        p.board = board
+        if (!board.vision) return deliver(id, p)
+        const removed = Object.keys(p.tiles ?? {}).filter((k) => !next[k])
+        const diff = Object.fromEntries(Object.entries(next).filter(([k, v]) => p.tiles?.[k] !== v))
+        p.tiles = next
+        const visible =
+            sameScope && !operation && p.visibleDrawings
+                ? p.visibleDrawings
+                : [...drawings.values()].filter((d) => !p.perspective || visibleShape(p.perspective, d.shape))
+        const changed =
+            !previous ||
+            previous.vision?.as !== board.vision.as ||
+            visible.length !== p.visibleDrawings?.length ||
+            visible.some((d, i) => p.visibleDrawings?.[i] !== d)
+        p.visibleDrawings = visible
+        const document = changed ? encodeDrawings(visible) : undefined
+        const byId = new Map(previous?.items.map((t) => [t.id, t]))
+        const items = board.items.filter((t) => JSON.stringify(byId.get(t.id)) !== JSON.stringify(t))
+        const order = board.items.map((t) => t.id)
+        const revoked = previous?.items.filter((t) => !order.includes(t.id)).map((t) => t.id) ?? []
+        if (
+            previous &&
+            !changed &&
+            !items.length &&
+            !revoked.length &&
+            !removed.length &&
+            !Object.keys(diff).length &&
+            JSON.stringify(previous.barriers) === JSON.stringify(board.barriers) &&
+            JSON.stringify(previous.vision) === JSON.stringify(board.vision) &&
+            !operation
+        )
+            return
+        const generation = ++p.generation
+        p.gesturesSeen?.clear()
+        const batch = {
+            board: { ...board, items, vision: { ...board.vision, tiles: diff } },
+            removed,
+            order,
+            revoked,
+            document,
+            operation,
+            revision: Number(meta.get("revision")),
+        }
+        const chunks = fragments(batch, generation)
+        for (const part of chunks) link.send(id, part)
+        performance.mark("campaign.vision", {
+            detail: {
+                ms: performance.now() - started,
+                calculationMs: p.perspective?.calculationMs,
+                objects: p.perspective?.objects,
+                tiles: Object.keys(diff).length,
+                bytes: chunks.reduce((n, c) => n + Buffer.byteLength(JSON.stringify(c)), 0),
+            },
+        })
+        performance.clearMarks("campaign.vision")
     }
     function deliver(id: string, p: Peer) {
         // O quadro completo pode ultrapassar o limite stateless. A fila da sala
@@ -258,10 +466,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             try {
                 // A entrada e os lançamentos passam pela mesma fila. Congele o corte no join, não na emissão do token.
                 p.revision = await verify(p)
-                p.board = await execute(s, p.actor, "tokens")
-                await syncGeometry(p.board)
+                await rebuild(id, p)
                 p.active = true
-                deliver(id, p)
                 roster()
             } catch {
                 drop(id)
@@ -269,6 +475,33 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             return
         }
         if (!m || !valid(p)) return discard?.()
+        if (m.type === "observe") {
+            if (!p.owner) return drop(id)
+            p.active = false
+            p.perspective = undefined
+            p.as = m.member
+            await rebuild(id, p)
+            p.active = true
+            await distribute(id)
+            return
+        }
+        if (p.as && m.type !== "combat-watch") {
+            if (m.type === "combat") link.send(id, { type: "combat-refused", operation: m.operation })
+            if (m.type === "dice-roll" || m.type === "sheet-roll") link.send(id, { type: "dice-refused", operation: m.operation })
+            if (m.type === "command") link.send(id, { type: "refused", operation: m.operation })
+            return discard?.()
+        }
+        if (m.type === "cursor") {
+            if (!p.cursor) return
+            for (const [peer, q] of peers)
+                if (valid(q) && q.member !== p.member)
+                    link.send(peer, {
+                        type: "cursor",
+                        id,
+                        point: m.point && q.perspective && !q.perspective.sees(m.point) ? null : m.point,
+                    })
+            return
+        }
         if (m.type === "combat-watch") {
             await verify(p)
             watching.set(id, "")
@@ -328,7 +561,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             try {
                 await verify(p)
                 if (closed || !valid(p) || peers.get(id) !== p) return discard?.()
-                const result = await execute(s, p.actor, kind, operation, m.cmd)
+                let scene: RoomScene | undefined
+                const result = await execute(s, p.actor, kind, operation, m.cmd, undefined, (value) => {
+                    scene = value
+                })
                 committed = true
                 if (closed) return
                 if (result.repeated) {
@@ -338,51 +574,50 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 if (result.cursor)
                     for (const [peer, q] of peers)
-                        if (valid(q) && q.member === p.member && q.actor.realUserId === p.actor.realUserId)
+                        if (valid(q) && q.member === p.member && !q.as && q.actor.realUserId === p.actor.realUserId) {
+                            q.board.undo = result.cursor.undo
+                            q.board.redo = result.cursor.redo
                             link.send(peer, { type: "history", cursor: result.cursor })
-                if (result.refreshTokens || result.refreshBarriers) {
-                    await distribute()
-                    // Cada aba recebe apenas o quadro autorizado para o seu vínculo.
-                    for (const [peer, q] of peers) {
-                        if (!valid(q)) continue
-                        const board = await execute(s, q.actor, "tokens")
-                        await syncGeometry(board)
-                        await verify(q)
-                        if (closed) return
-                        if (peers.get(peer) === q && valid(q)) {
-                            q.board = board
-                            deliver(peer, q)
                         }
-                    }
-                } else if (result.moved?.length) {
-                    for (const [peer, q] of peers) {
-                        if (!valid(q)) continue
-                        const items = allowedPositions(q.board, result.moved)
-                        if (!items.length) continue
-                        for (const item of items)
-                            Object.assign(
-                                q.board.items.find((i) => i.id === item.id)!,
-                                item,
-                            )
-                        link.send(peer, {
-                            type: "move",
-                            items,
-                            member: p.member,
-                            revision: result.revision,
-                            operation: p.member === q.member ? operation : undefined,
-                        })
-                    }
-                }
                 if (result.updates?.length) {
                     if (result.drawingRevision !== Number(meta.get("revision")) + 1) return link.close()
-                    link.doc.transact(() => {
-                        for (const { id, after } of result.updates)
-                            if (after) drawings.set(id, after)
-                            else drawings.delete(id)
-                        meta.set("revision", result.drawingRevision)
-                        meta.set("operation", operation)
-                    })
-                    await link.flush()
+                    for (const { id, after } of result.updates)
+                        if (after) drawings.set(id, after)
+                        else drawings.delete(id)
+                    meta.set("revision", result.drawingRevision)
+                }
+                if (result.refreshTokens || result.refreshBarriers || result.moved?.length || result.updates?.length) {
+                    const spatial = result.refreshTokens || result.refreshBarriers || result.moved?.length
+                    if (scene && scene.stamp !== stamp) {
+                        solid = spatialIndex(scene.segments)
+                        stamp = scene.stamp
+                    }
+                    // Preencha o cache antes de o mestre consultar as fontes ausentes e o combate consumir as mesmas vistas.
+                    if (scene)
+                        for (const q of peers.values()) if (valid(q) && q.perspective) scene.previous.set(q.as ?? q.member, q.perspective)
+                    await Promise.all([
+                        spatial ? distribute(undefined, scene) : undefined,
+                        ...[...peers].map(([peer, q]) => {
+                            if (!valid(q)) return
+                            if (
+                                !spatial &&
+                                q.perspective &&
+                                q.member !== p.member &&
+                                !result.updates.some(
+                                    ({ id, after }: { id: string; after?: Drawing }) =>
+                                        q.visibleDrawings?.some((d) => d.id === id) || (after && visibleShape(q.perspective!, after.shape)),
+                                )
+                            )
+                                return
+                            return rebuild(
+                                peer,
+                                q,
+                                result.updates?.length ? operation : undefined,
+                                scene,
+                                spatial ? undefined : result.cursor?.sequence,
+                            )
+                        }),
+                    ])
                 }
                 link.send(id, {
                     type: "ack",
@@ -406,6 +641,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             }
             if (closed || peers.get(id) !== p) return
             const session = gestures.reserve(p.member, id, m.requestId, m.order)
+            if (session) for (const [peer, q] of peers) pruneLights(peer, q)
             if (session) link.send(id, { type: "reserved", requestId: m.requestId, session })
             return
         }
@@ -438,9 +674,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             moved = group.map((i) => ({ id: i!.id, revision: i!.revision, position: add(i!.position, delta) }))
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
         for (const [peer, q] of peers) {
+            if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
             if (!valid(q) || q.member === p.member) continue
-            const items = moved && allowedPositions(q.board, moved)
-            if (items && !items.length) continue
+            const items = moved && allowedPositions(q.board, moved).filter((t) => !q.perspective || q.perspective.sees(t.position))
+            if (!value || (items && !items.length)) {
+                if (!q.gesturesSeen?.delete(p.member)) continue
+            }
+            if (
+                value &&
+                "kind" in value &&
+                ((q.perspective && !visibleVisual(q.perspective, value)) || (p.perspective && !visibleVisual(p.perspective, value)))
+            )
+                continue
+            if (!pulse && value && (!items || items.length)) (q.gesturesSeen ??= new Set()).add(p.member)
             link.send(peer, {
                 type: "frame",
                 member: p.member,
@@ -465,10 +711,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         throw e
     }
     listeners.add(refresh)
-    timer = setInterval(() => {
+    lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()
         for (const [id, p] of peers) {
+            pruneLights(id, p)
             if (p.actor.expires <= Date.now() || (!p.active && p.until <= Date.now()) || Date.now() - p.checked >= 10000) drop(id)
             else if (Date.now() - p.checked >= 5000) void verify(p).catch(() => drop(id))
         }
@@ -477,12 +724,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const current = await check(s, a)
         const board = await execute(s, a, "tokens")
         if (closed || peers.size >= 128) throw missing()
-        const g = await link.grant(clientId, cursor)
+        const g = await link.grant(clientId, false)
         if (closed || peers.size >= 128 || a.expires <= Date.now()) {
             link.revoke(g.id)
             throw missing()
         }
-        peers.set(g.id, { ...current, actor: a, board, active: false, checked: Date.now(), until: g.until })
+        peers.set(g.id, { ...current, cursor, generation: 0, actor: a, board, active: false, checked: Date.now(), until: g.until })
         return g
     }
 }

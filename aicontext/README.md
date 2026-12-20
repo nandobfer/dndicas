@@ -11,6 +11,7 @@
 - [Dados da mesa](modules/campaign-dice.md): composição, lançamento multiplayer, recuperação e histórico de rolagens.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
+- [Iluminação e visão](modules/campaign-vision.md): percepção, fontes privadas, recorte do mapa e entrega por conexão.
 
 Esta pasta contém documentação estruturada para desenvolvimento assistido por inteligência artificial no Dungeons & Dicas.
 

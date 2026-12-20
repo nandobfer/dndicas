@@ -8,7 +8,7 @@ import { Tokens } from "../models/tokens"
 import { CampaignModel } from "../models"
 import type { Shape } from "../tokens/schema"
 const scopes = new Map<string, { scope: ReturnType<typeof gestureScope>; timer: ReturnType<typeof setTimeout> }>()
-import {invalidateRooms} from '@/features/hocuspocus/server/lifecycle'
+import { invalidateRooms } from "@/features/hocuspocus/server/lifecycle"
 export async function notifyTokens(campaignId: string, ownerOnly?: string, draft = false) {
     if (!draft) invalidateRooms(campaignId)
     try {
@@ -105,14 +105,7 @@ export function pendingPreview(campaignId: string, version: number, memberId: st
     const frame = pending.get(`${campaignId}:${version}:${memberId}`)
     if (frame && Date.now() - frame.data.at < GESTURE_TTL) return frame
 }
-export function preview(
-    data: Preview,
-    owner: string,
-    privateIds: Set<string>,
-    revision: number,
-    accessVersion: number,
-    dragId: string,
-) {
+export function preview(data: Preview, owner: string, recipients: Set<string>, revision: number, accessVersion: number, dragId: string) {
     const { campaignId, sceneId, version } = data,
         now = Date.now(),
         key = campaignId + ":" + version
@@ -146,19 +139,17 @@ export function preview(
         }, GESTURE_TTL).unref()
         pending.set(slot, { data, revision, accessVersion, timer })
     }
-    return { delivery: publishPreview(data, owner, privateIds, revision, accessVersion) }
+    return { delivery: publishPreview(data, owner, recipients, revision, accessVersion) }
 }
 
-async function publishPreview(data: Preview, owner: string, privateIds: Set<string>, revision: number, accessVersion: number) {
+async function publishPreview(data: Preview, owner: string, recipients: Set<string>, revision: number, accessVersion: number) {
     const { campaignId, sceneId, version } = data
     const cancel = !data.items.length
     const users = await authorizedUsers(campaignId)
     if (!(await CampaignModel.exists({ _id: campaignId, revision, accessVersion, status: "active", "table.version": version }))) return
     const signal = { campaignId, sceneId, version, memberId: data.memberId, kind: data.kind, sequence: data.sequence, at: data.at }
     for (const admin of [false, true]) {
-        const channels = users.filter((u) => (u === owner) === admin).map(campaignsUserChannel)
-        const items = data.items.filter((i) => admin || !privateIds.has(i.id))
-        if (channels.length && (items.length || (cancel && (admin || !privateIds.size))))
-            await publishToChannels(channels, cancel ? events.cancelled : events.preview, signal)
+        const channels = users.filter((u) => (admin ? u === owner : u !== owner && recipients.has(u))).map(campaignsUserChannel)
+        if (channels.length) await publishToChannels(channels, cancel ? events.cancelled : events.preview, signal)
     }
 }

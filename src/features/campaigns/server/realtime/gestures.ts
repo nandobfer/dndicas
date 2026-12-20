@@ -1,11 +1,19 @@
 import { z } from "zod"
-import { move } from "../../tokens/schema"
+import { move, point } from "../../tokens/schema"
 import { frame } from "../../tools/schema"
 import { intent } from "../../dice/schema"
 import { request, linked } from "../../combat/schema"
 
 const common = { session: z.uuid(), sequence: z.int().positive() }
 export const packet = z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("cursor"), point: point.nullable() }),
+    z.strictObject({
+        type: z.literal("observe"),
+        member: z
+            .string()
+            .regex(/^[a-f\d]{24}$/)
+            .optional(),
+    }),
     request.extend({ type: z.literal("combat") }),
     linked.extend({ type: z.literal("sheet-roll") }),
     z.strictObject({ type: z.literal("combat-watch") }),
@@ -16,7 +24,7 @@ export const packet = z.discriminatedUnion("type", [
     z.strictObject({
         type: z.literal("command"),
         operation: z.uuid(),
-        kind: z.enum(["tokens", "drawings", "group", "barriers"]),
+        kind: z.enum(["tokens", "drawings", "group", "barriers", "vision"]),
         cmd: z.unknown(),
         finish: z.strictObject(common).optional(),
     }),

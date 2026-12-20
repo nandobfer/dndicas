@@ -1,0 +1,56 @@
+import type { ClientSession } from "mongoose"
+import { MemberModel } from "../../models"
+import { Tokens } from "../../models/tokens"
+import type { Grid } from "../../maps/schema"
+import type { Board } from "../../tokens/schema"
+import { resolveTokenOrder } from "../../tokens/geometry"
+import { missing } from "../access"
+import { readBarrierGeometry, projectBarriers, type Scope } from "../barrier-scenes"
+import { tokenAccess } from "../token-access"
+import { knownDoor, projectScene, type Perspective } from "../vision-projection"
+
+// A leitura ocorre dentro da transação da alteração, depois das escritas. A função
+// resultante não consulta o banco e nunca atravessa a fronteira HTTP.
+export async function roomScene(scope: Scope, grid: Grid, version: number, sequence: number, revision: number, session: ClientSession) {
+    const rows = await Tokens.find(scope).select("live").session(session).lean()
+    const list = rows.flatMap((r) => (r.live ? [r.live] : [])).sort(resolveTokenOrder)
+    const access = await tokenAccess(scope.campaignId, "", false, list, session, `/api/campaigns/${scope.campaignId}/table/tokens`, version)
+    const { graph: live, stamp, segments } = await readBarrierGeometry(scope, session)
+    const project = projectScene(list, access, live, grid)
+    const members = (
+        await MemberModel.find({ campaignId: scope.campaignId, status: "joined", role: { $ne: "owner" } })
+            .select("_id")
+            .session(session)
+            .lean()
+    ).map((m) => String(m._id))
+    const views = new Map<string, ReturnType<typeof project>>()
+    const previous = new Map<string, Perspective>()
+    function view(id: string, owner = false) {
+        if (!owner && !members.includes(id)) throw missing()
+        let v = views.get(id)
+        if (!v) views.set(id, (v = project(id, owner, previous.get(id))))
+        return v
+    }
+    function build(memberId: string, owner: boolean, as?: string) {
+        const perspective = view(memberId, owner)
+        const barriers = projectBarriers(live, stamp, owner)
+        if (!owner) barriers.doors = barriers.doors.filter((d) => knownDoor(perspective, d))
+        const board: Board = {
+            version,
+            revision,
+            sequence,
+            conflicts: [],
+            barriers,
+            vision: {
+                as,
+                empty: perspective.empty,
+                shared: perspective.ambient.shared,
+                ...(owner ? { ambient: perspective.ambient, missing: members.filter((id) => view(id).empty) } : {}),
+            },
+            items: list.filter((t) => perspective.ids.has(t.id)).map((t) => access(t, { memberId, owner }).view),
+        }
+        return { board, perspective }
+    }
+    return Object.assign(build, { view, previous, sequence, stamp, segments, tokens: rows })
+}
+export type RoomScene = Awaited<ReturnType<typeof roomScene>>

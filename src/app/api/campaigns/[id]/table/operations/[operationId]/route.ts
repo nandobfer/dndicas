@@ -30,7 +30,12 @@ export const GET = withRoute<{ id: string; operationId: string }>(async ({ param
                     ? {
                           kind: current.kind,
                           revision: current.revision,
-                          ...(detail ? { created: current.created, sequence: current.sequence } : {}),
+                          ...(detail
+                              ? {
+                                    created: member.role === "owner" && campaign.ownerId === actor ? current.created : [],
+                                    sequence: current.sequence,
+                                }
+                              : {}),
                       }
                     : null,
             },

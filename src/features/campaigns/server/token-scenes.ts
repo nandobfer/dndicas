@@ -10,10 +10,11 @@ export function mergeFields(base: Token | null, next: Token | null, current: Tok
     const same = (a: Token | null, b: Token | null) => equal(a && { ...a, revision: 0 }, b && { ...b, revision: 0 })
     if (!base || !next || !result) return { value: next, conflict: !same(base, current) }
     let collision = false
-    for (const k of Object.keys(base) as (keyof Token)[]) {
+    for (const k of new Set([...Object.keys(base), ...Object.keys(next)]) as Set<keyof Token>) {
         if (k === "revision" || equal(base[k], next[k])) continue
         if (!equal(result[k], base[k])) collision = true
-        Object.assign(result, { [k]: next[k] })
+        if (next[k] === undefined) delete result[k]
+        else Object.assign(result, { [k]: next[k] })
     }
     result.revision = Math.max(next.revision, result.revision)
     return { value: result, conflict: collision }

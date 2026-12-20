@@ -9,10 +9,11 @@ const tokens = process.argv.includes("--tokens") ? require("./tokens.cjs") : nul
 const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
 const dice = process.argv.includes('--dice')
 const combat=process.argv.includes('--combat')
-const barriers = process.argv.includes("--barriers")
+const vision=process.argv.includes('--vision')
+const barriers = process.argv.includes("--barriers")||vision
 const editor = process.argv.includes("--editor") || dice || combat || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -64,6 +65,7 @@ const lab = {
         await tokens?.seed(app, id)
         if (live) {
             await live.seed(app, id)
+            if (vision) await (await import("./table-vision.cjs")).seed(app, id)
             for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)
         }
         if (tools) for (const m of members) m.id = String((await app.MemberModel.findOne({ campaignId: id, userId: m.userId }))._id)

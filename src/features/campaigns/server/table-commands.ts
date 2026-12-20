@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import { applyBarriers, checkMovement, intendedPath } from "./barrier-commands"
-import { loadBarriers } from "./barrier-scenes"
+import { loadBarriers, projectBarriers } from "./barrier-scenes"
+import { readVision, knownDoor, visibleShape } from "./vision-projection"
 import { createHash } from "node:crypto"
 import { isDeepStrictEqual as same } from "node:util"
 import { z } from "zod"
@@ -30,6 +31,7 @@ import { drawingChanges } from "./drawing-commands"
 import { tokenAccess } from "./token-access"
 import { invalidatePreviews, notifyTokens } from "./token-realtime"
 import { notify } from "./tool-realtime"
+import { roomScene, type RoomScene } from "./realtime/vision-scene"
 
 export const commands = withRoute<{ id: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor("campaigns.play")
@@ -44,6 +46,7 @@ export async function commitTable(
     { id: actor, realUserId }: { id: string; realUserId?: string },
     input: Edit,
     live = false,
+    capture?: (scene: RoomScene) => void,
 ) {
     const operation = z.uuid().safeParse(headers.get("X-Operation")).data
     if (!operation) throw invalid()
@@ -75,7 +78,7 @@ export async function commitTable(
                 const old = await TableOps.findOne(key).session(session).lean()
                 if (old) {
                     if (old.signature !== signature) throw conflict()
-                    return { repeat: true as const, revision: old.revision, created: old.created }
+                    return { repeat: true as const, revision: old.revision, created: owner ? old.created : [] }
                 }
                 const legacy = await TokenOps.findOne(key).session(session).lean()
                 if (legacy) {
@@ -112,6 +115,11 @@ export async function commitTable(
                 const sequence = campaign.revision + 1,
                     dr = scene.drawingRevision ?? 0
                 const stack = await tableStack(who, session)
+                const vision = owner ? null : (await readVision(scope, grid, session))(memberId)
+                if (vision && cmd.action === "operate") {
+                    const door = projectBarriers((await loadBarriers(scope, session)).live, "", false).doors.find((d) => d.id === cmd.door)
+                    if (!door || !knownDoor(vision, door) || !vision.ids.has(cmd.token.id)) throw conflict()
+                }
                 const reversing = cmd.action === "undo" || cmd.action === "redo"
                 const entry = reversing ? stack[cmd.action] : undefined
                 if (reversing && entry?.operation !== cmd.operation) throw conflict()
@@ -140,7 +148,7 @@ export async function commitTable(
                     if (kind === "tokens" && cmd.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
                     for (const d of deltas) if (d.token) for (const t of [d.token.before, d.token.after]) if (t) list.push(t)
                     const access = await tokenAccess(campaignId, memberId, owner, list, session, "", version)
-                    if (!owner) for (const t of list) if (!access(t).public) tokens.delete(t.id)
+                    if (vision) for (const t of list) if (!vision.ids.has(t.id)) tokens.delete(t.id)
                     if (entry)
                         tc = reverse(
                             deltas.flatMap((d) => (d.token ? [d.token] : [])),
@@ -188,7 +196,7 @@ export async function commitTable(
                     checkMovement(await loadBarriers(scope, session), tc, grid.size, stamp, path, cmd.action === "undo")
                 const delta = deltas.find((d) => d.barrier)?.barrier
                 const bc =
-                    kind === "barriers" || delta
+                    kind === "barriers" || kind === "vision" || delta
                         ? await applyBarriers(
                               scope,
                               session,
@@ -196,7 +204,7 @@ export async function commitTable(
                               memberId,
                               grid.size,
                               sequence,
-                              kind === "barriers" ? cmd : undefined,
+                              kind === "barriers" || kind === "vision" ? cmd : undefined,
                               cmd.action === "undo",
                               delta,
                               stamp,
@@ -211,6 +219,7 @@ export async function commitTable(
                 if (drawings.size + dc.reduce((n, d) => n + Number(!!d.after) - Number(!!d.before), 0) > 500)
                     throw new DomainError(400, "Limite de 500 desenhos por cena atingido.")
                 for (const c of dc) {
+                    if (vision && [c.before, c.after].some((d) => d && !visibleShape(vision, d.shape))) throw conflict()
                     if (!canEdit((c.before ?? c.after)!, memberId, owner)) throw forbidden()
                     if (c.after) shape.parse(c.after.shape)
                 }
@@ -314,6 +323,10 @@ export async function commitTable(
                 const next = await tableStack(who, session)
                 return {
                     repeat: false as const,
+                    projection:
+                        capture && (tc.length || bc)
+                            ? await roomScene(scope, grid, version, sequence, scene.tokenRevision ?? 0, session)
+                            : undefined,
                     ownerId: campaign.ownerId,
                     barriers: !!bc,
                     tc,
@@ -338,6 +351,7 @@ export async function commitTable(
             { headers: privateHeaders },
         )
     const { tc, dc, cursor, sceneId, revision, created, tokenRevision, drawingRevision } = result
+    if (result.projection) capture?.(result.projection)
     if (!live) invalidateRooms(campaignId)
     if (tc.length || result.barriers) invalidatePreviews(campaignId, cursor.sequence)
     await recordAudit({
@@ -361,7 +375,7 @@ export async function commitTable(
     if (!live && tc.length)
         synced = await notifyTokens(
             campaignId,
-            tc.every((c) => [c.before, c.after].every((t) => !t || !visible(t))) ? result.ownerId : undefined,
+            tc.every((c) => [c.before, c.after].every((t) => !t || (!visible(t) && !t.light?.enabled))) ? result.ownerId : undefined,
             false,
         )
     if (!live && dc.length) synced = (await notify(campaignId)) && synced

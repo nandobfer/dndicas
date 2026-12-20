@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { daylight } from "../vision/schema"
 import { isDeepStrictEqual as same } from "node:util"
 import type { ClientSession } from "mongoose"
 import { Barriers, type BarrierRow } from "../models/barriers"
@@ -34,6 +35,7 @@ export async function readBarrierGeometry(scope: Scope, session?: ClientSession)
     return { graph: live, stamp, segments: resolveBlockingSegments(live) }
 }
 export function checked(g: Graph, before: Graph, sequence: number) {
+    if (g.ambient == null) delete g.ambient
     if (!graph.safeParse(g).success || !validateBarrierGraph(g))
         throw new DomainError(400, "Confira as conexões das paredes e os limites das portas.")
     const old = new Map([...before.vertices, ...before.walls, ...before.doors].map((o) => [o.id, o]))
@@ -75,7 +77,17 @@ function mergeItems<T extends { id: string; revision: number }>(base: T[], next:
     return [...result.values()]
 }
 export function mergeGraph(b: Graph, n: Graph, c: Graph): Graph {
+    const base = b.ambient ?? daylight,
+        next = n.ambient ?? daylight,
+        current = c.ambient ?? daylight
+    const ambient = { ...current }
+    for (const field of Object.keys(base) as (keyof typeof base)[]) {
+        if (base[field] === next[field]) continue
+        if (current[field] !== base[field] && current[field] !== next[field]) throw changed()
+        Object.assign(ambient, { [field]: next[field] })
+    }
     const result = {
+        ...(b.ambient || n.ambient || c.ambient ? { ambient } : {}),
         enabled: b.enabled === n.enabled ? c.enabled : n.enabled,
         vertices: mergeItems(b.vertices, n.vertices, c.vertices),
         walls: mergeItems(b.walls, n.walls, c.walls),
@@ -105,7 +117,7 @@ export async function sceneBarriers(scope: Scope, action: string, id: string, se
             w.b = ids.get(w.b)!
         }
         for (const d of live.doors) d.wall = ids.get(d.wall)!
-        if (!live.walls.length && !live.enabled) return
+        if (!live.walls.length && !live.enabled && !live.ambient) return
     }
     await Barriers.updateOne(
         { ...scope, sceneId: id },

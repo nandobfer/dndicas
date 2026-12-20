@@ -12,6 +12,8 @@ import type { Point } from "../../maps/geometry"
 import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 import type { DiceEvent } from "../../dice/schema"
+import { Assembly, type Fragment } from "../../vision/reconciliation"
+import { Doc, applyUpdate } from "yjs"
 
 type Sample = Extract<Command, { action: "move" }> | Visual
 export class UnconfirmedOperation extends Error {}
@@ -70,6 +72,30 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
 }
 export class TableSession {
+    private assembly = new Assembly()
+    private tiles: Record<string, string> = {}
+    private visibleDrawings: Drawing[] = []
+    terrainPreview?: { at: number; parts: { x: number; y: number; img?: HTMLImageElement }[] }
+    private terrainEpoch = 0
+    private terrainData = ""
+    private clearTerrain() {
+        this.terrainEpoch++
+        this.terrainData = ""
+        this.terrainPreview = undefined
+        this.paint?.()
+    }
+    private occupants = new Map<string, Board["items"][number]>()
+    observing?: string
+    switching = false
+    observe(member?: string) {
+        if (!this.ready || this.campaign.me.role !== "owner") return
+        this.end()
+        this.cancelCapture?.()
+        this.switching = true
+        this.observing = member
+        this.changed()
+        this.send({ type: "observe", member })
+    }
     private boardData = ""
     movement?: (delta?: Point, count?: number, obstructed?: boolean) => void
     dice?: (event: DiceEvent) => void
@@ -85,6 +111,15 @@ export class TableSession {
     moves = new Map<string, { frame: Preview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
+    bindCanvas(paint?: TableSession["paint"], movement?: TableSession["movement"]) {
+        this.paint = paint
+        this.movement = movement
+    }
+    updateDisplay(campaign: Campaign, hidden: boolean) {
+        this.campaign = campaign
+        this.hidden = hidden
+        this.paint?.()
+    }
     cancelCapture?: () => void
     finishVisual?: (operation: string, entry?: IncomingVisual) => void
     readonly confirmedDrawings = new Map<string, number>()
@@ -166,6 +201,7 @@ export class TableSession {
                 this.cursors.delete(id)
                 this.paint?.()
             }
+        if (this.terrainPreview && now - this.terrainPreview.at > 1500) this.clearTerrain()
     }
     frames() {
         return Array.from(this.moves.values(), ({ frame }) => frame)
@@ -173,7 +209,7 @@ export class TableSession {
     cursor(point: Point | null) {
         if (point && Date.now() - this.lastCursor < 50) return
         this.lastCursor = Date.now()
-        this.provider?.awareness?.setLocalState({ cursor: point })
+        this.send({ type: "cursor", point })
     }
     receive(m: Message | DiceEvent | { type: "roster"; members: Message["members"]; diceSince: number }) {
         if (m.type.startsWith("combat-")) {
@@ -187,6 +223,94 @@ export class TableSession {
         this.receiveTable(m as Message)
     }
     private receiveTable(m: Message) {
+        if (m.type === "terrain-preview") {
+            const { first, last } = m as Message & { first: boolean; last: boolean }
+            this.terrainData = (first ? "" : this.terrainData) + m.chunk
+            if (!last) return
+            const tiles = Object.entries(JSON.parse(this.terrainData) as Record<string, string>)
+            this.terrainData = ""
+            if (!tiles.length) return this.clearTerrain()
+            const epoch = ++this.terrainEpoch
+            void Promise.all(
+                tiles.map(async ([key, data]) => {
+                    const [x, y] = key.split(":").map(Number)
+                    if (!data) return { x, y }
+                    const img = new Image()
+                    img.src = "data:image/webp;base64," + data
+                    await img.decode()
+                    return { x, y, img }
+                }),
+            )
+                .then((parts) => {
+                    if (epoch !== this.terrainEpoch) return
+                    this.terrainPreview = { parts, at: Date.now() }
+                    this.paint?.()
+                })
+                .catch(() => {
+                    if (epoch === this.terrainEpoch) this.clearTerrain()
+                })
+            return
+        }
+        if (m.type === "cursor") {
+            const { id, point } = m as unknown as { id: string; point: Point | null }
+            if (point) this.cursors.set(id, { point, from: this.cursors.get(id)?.point ?? point, at: Date.now() })
+            else this.cursors.delete(id)
+            this.paint?.()
+            return
+        }
+        if (m.type === "perspective") {
+            const part = m as unknown as Fragment
+            if (part.generation > this.assembly.generation) {
+                if (this.assembly.incomplete || part.generation !== this.assembly.generation + 1) {
+                    this.provider?.configuration.websocketProvider.disconnect()
+                    return
+                }
+                if (part.total > 1) {
+                    this.switching = true
+                    this.changed()
+                }
+            }
+            const batch = this.assembly.append(part)
+            if (!batch) return
+            const { board, document, operation, revision } = batch
+            const tiles =
+                batch.removed.length || Object.keys(board.vision?.tiles ?? {}).length
+                    ? { ...this.tiles, ...board.vision?.tiles }
+                    : this.tiles
+            for (const key of batch.removed) delete tiles[key]
+            this.tiles = tiles
+            for (const id of batch.revoked ?? []) this.occupants.delete(id)
+            for (const item of board.items) this.occupants.set(item.id, item)
+            if (batch.order) board.items = batch.order.flatMap((id) => this.occupants.get(id) ?? [])
+            if (board.vision?.as !== this.observing) return
+            if (board.vision) board.vision.tiles = tiles
+            if (document !== undefined) {
+                const doc = new Doc()
+                try {
+                    applyUpdate(
+                        doc,
+                        Uint8Array.from(atob(document), (c) => c.charCodeAt(0)),
+                    )
+                    this.visibleDrawings = [...doc.getMap<Drawing>("drawings").values()]
+                } finally {
+                    doc.destroy()
+                }
+            }
+            const items = this.visibleDrawings
+            this.moves.clear()
+            this.cursors.clear()
+            this.clearTerrain()
+            this.visual?.()
+            this.drawingOperation = operation
+            if (operation) this.confirmDrawing(operation, revision)
+            for (const queryKey of [this.key, this.drawingKey]) void this.client.cancelQueries({ queryKey }, { revert: false })
+            this.client.setQueryData(this.drawingKey, { items, revision, sequence: board.sequence, version: this.version })
+            this.client.setQueryData(this.key, board)
+            this.switching = false
+            this.changed()
+            this.paint?.()
+            return
+        }
         if (m.type === "finishing") {
             const confirmed = this.confirmedDrawings.get(m.operation)
             this.finishVisual?.(m.operation, {
@@ -297,12 +421,12 @@ export class TableSession {
         if (m.type === "ack" || m.type === "refused") this.pending.get(m.operation)?.(m.type === "ack" ? m.result : null)
     }
     async command(
-        kind: "tokens" | "drawings" | "group" | "barriers",
+        kind: "tokens" | "drawings" | "group" | "barriers" | "vision",
         cmd: unknown,
         operation: string,
         finish?: { session: string; sequence: number },
     ) {
-        if (!this.ready) throw Error("Aguarde a reconexão da mesa.")
+        if (!this.ready || this.switching || this.observing) throw Error("Aguarde a reconexão ou volte à visão do mestre.")
         const data = { type: "command", kind, cmd, operation, finish }
         const lookup = async () => {
             const found = (await api.get(`${this.base}/operations/${operation}${kind === "drawings" ? "?editor=1" : ""}`)).data.data.result
@@ -333,8 +457,10 @@ export class TableSession {
             async () =>
                 (
                     await api.post(
-                        kind === "group" || kind === "barriers" ? `${this.base}/commands` : `${this.base}/${kind}/commands`,
-                        kind === "group" || kind === "barriers" ? { kind, cmd } : cmd,
+                        kind === "group" || kind === "barriers" || kind === "vision"
+                            ? `${this.base}/commands`
+                            : `${this.base}/${kind}/commands`,
+                        kind === "group" || kind === "barriers" || kind === "vision" ? { kind, cmd } : cmd,
                         {
                             headers: {
                                 "X-Operation": operation,
@@ -356,6 +482,14 @@ export class TableSession {
         if (g.session) return { session: g.session, sequence: ++g.seq }
     }
     disconnect() {
+        this.clearTerrain()
+        this.occupants.clear()
+        this.assembly = new Assembly()
+        this.tiles = {}
+        this.visibleDrawings = []
+        this.observing = undefined
+        this.switching = false
+        this.indicators.clear()
         this.ready = false
         this.provider = undefined
         this.members.clear()
@@ -419,18 +553,6 @@ export class TableSession {
                     )
                 ).data
                 if (done) return
-                const meta = doc.getMap("metadata"),
-                    drawings = doc.getMap<Drawing>("drawings")
-                doc.on("afterTransaction", () => {
-                    if (done || meta.get("version") !== this.version) return
-                    this.drawingOperation = meta.get("operation") as string | undefined
-                    if (this.drawingOperation) this.confirmDrawing(this.drawingOperation, Number(meta.get("revision")))
-                    this.client.setQueryData(this.drawingKey, {
-                        version: this.version,
-                        revision: meta.get("revision"),
-                        items: [...drawings.values()],
-                    })
-                })
                 const provider = (this.provider = new HocuspocusProvider({
                     document: doc,
                     url: g.url,
@@ -487,17 +609,6 @@ export function useTableSession(c: Campaign, id?: string, version?: number) {
         [id, version, c.id, c.me.id, c.accessVersion, client],
     )
     useEffect(() => room?.connect(publish), [room, publish])
-    useEffect(() => {
-        if (room) {
-            room.campaign = c
-            room.paint?.()
-        }
-    }, [room, c, c.members])
-    useEffect(() => {
-        if (room) {
-            room.hidden = hidden
-            room.paint?.()
-        }
-    }, [room, hidden])
+    useEffect(() => room?.updateDisplay(c, hidden), [room, c, hidden])
     return { room, publish, toggle, hidden, hide }
 }

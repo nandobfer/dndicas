@@ -1,5 +1,7 @@
 # Editor da mesa publicada · DND-109
 
+O comando `vision` compartilha a revisão de barreiras e o histórico do editor. Operações mistas e reversões de jogadores validam a [perspectiva atual](campaign-vision.md).
+
 As edições de [barreiras](campaign-barriers.md) entram na pilha compartilhada. A reversão combina os campos alterados com a geometria vigente; a reversão de movimentos percorre a trajetória em sentido inverso. A preparação mantém pilha própria com `version: -1`.
 
 ## Uso

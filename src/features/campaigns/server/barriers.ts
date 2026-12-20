@@ -16,6 +16,7 @@ import { privateHeaders } from "./table"
 import { notifyScenes } from "./table-realtime"
 import { tableStack, retire } from "./table-history"
 import { objectId } from "../scenes/schema"
+import { readVision, knownDoor } from "./vision-projection"
 
 export async function readProjection(who: Scope, owner: boolean, session: ClientSession) {
     const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
@@ -57,7 +58,15 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
             who = { ...scope, actor, realUserId, memberId: String(member._id), version: draft ? -1 : campaign.table!.version! }
         const scene = await Scenes.findOne({ _id: sceneId, campaignId }).session(session)
         if (!scene) throw missing()
-        if (!cmd || !operation) return { view: await readProjection(who, member.role === "owner" && campaign.ownerId === actor, session) }
+        if (!cmd || !operation) {
+            const owner = member.role === "owner" && campaign.ownerId === actor,
+                view = await readProjection(who, owner, session)
+            if (!owner) {
+                const vision = (await readVision(scope, campaign.table!.activeScene!.grid, session))(who.memberId)
+                view.doors = view.doors.filter((d) => knownDoor(vision, d))
+            }
+            return { view }
+        }
         if (String(campaign.accessVersion) !== req.headers.get("X-Access-Version")) throw changed()
         const signature = createHash("sha256")
             .update(JSON.stringify([who, cmd, req.headers.get("If-Match"), campaign.accessVersion]))
@@ -78,8 +87,10 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
         } else {
             const top = await tableStack(who, session)
             let next
-            if (cmd.action === "replace") {
-                next = structuredClone(cmd.graph)
+            if (cmd.action === "replace" || cmd.action === "ambient") {
+                next = structuredClone(
+                    cmd.action === "ambient" ? { ...before, ambient: cmd.ambient } : { ...cmd.graph, ambient: before.ambient },
+                )
                 const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
                 if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
             } else if (cmd.action === "undo" || cmd.action === "redo") {
@@ -91,7 +102,7 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
                 await TableOps.updateOne({ _id: entry._id }, { $set: { state: cmd.action === "undo" ? "redo" : "undo" } }, { session })
             } else throw invalid()
             const after = checked(next, before, sequence)
-            if (cmd.action === "replace")
+            if (cmd.action === "replace" || cmd.action === "ambient")
                 await new Changes({ ...scope, version: -1, operation, barrier: { before, after } }).save({ session })
             await Barriers.updateOne(
                 scope,
@@ -113,7 +124,7 @@ export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params
             signature,
             accessVersion: campaign.accessVersion,
             kind: "barriers",
-            state: cmd.action === "replace" ? "undo" : "done",
+            state: cmd.action === "replace" || cmd.action === "ambient" ? "undo" : "done",
             revision: scene.revision,
         }).save({ session })
         return { sceneRevision: scene.revision, repeat: false }

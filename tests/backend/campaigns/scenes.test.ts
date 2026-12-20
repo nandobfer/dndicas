@@ -172,10 +172,20 @@ it("protege o arquivo inclusive durante a leitura", async () => {
     const a = await create()
     await call(a + "/activate", "POST")
     actor = "player"
-    m.get.mockResolvedValueOnce({ body: new Response("png").body })
+    const sharp = (await import("sharp")).default
+    const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#ff0000" } })
+        .png()
+        .toBuffer()
+    m.get.mockResolvedValueOnce({ body: new Response(new Uint8Array(png)).body })
     const response = await file()
     expect(response.headers.get("Cache-Control")).toContain("no-store")
-    expect(await response.text()).toBe("png")
+    expect(
+        (
+            await sharp(await response.arrayBuffer())
+                .raw()
+                .toBuffer()
+        ).every((v) => v === 0),
+    ).toBe(true)
     const cancel = vi.fn()
     m.get.mockImplementationOnce(async () => {
         await MemberModel.updateOne({ campaignId: id, userId: "player" }, { status: "removed" })

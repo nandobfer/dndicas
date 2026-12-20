@@ -15,7 +15,7 @@ export function useCampaignBarriers(c: Campaign, id: string, draft: boolean, ver
         networkMode: "always",
         mutationFn: async (cmd: DraftCommand) => {
             const operation = randomId()
-            if (room && !draft) return void (await room.command("barriers", cmd, operation))
+            if (room && !draft) return void (await room.command(cmd.action === "ambient" ? "vision" : "barriers", cmd, operation))
             const path = draft ? `scenes/${id}/barriers` : "table"
             const res = await api.post(`/campaigns/${c.id}/${path}/commands`, draft ? cmd : { kind: "barriers", cmd }, {
                 headers: { "If-Match": version, "X-Operation": operation, "X-Access-Version": c.accessVersion },

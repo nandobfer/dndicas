@@ -6,16 +6,21 @@ import { emptyFight } from "../combat/rules"
 import { Combats } from "../models/combats"
 import { Characters, Npcs } from "../models/preparation"
 import { Tokens } from "../models/tokens"
+import { readVision } from "./vision-projection"
+import { CampaignModel } from "../models"
 import { visible } from "../tokens/permissions"
 import { characterAccess } from "./characters"
 import { npcAccess } from "./npcs"
 import { missing, requireCampaignMember, requireActiveCampaign } from "./access"
 
-export async function roster(campaignId: string, sceneId: string, session: ClientSession) {
-    const tokens = await Tokens.find({ campaignId, sceneId, "live.kind": { $in: ["character", "npc"] } })
-        .select("live")
-        .session(session)
-        .lean()
+import type { RoomScene } from "./realtime/vision-scene"
+export async function roster(campaignId: string, sceneId: string, session: ClientSession, scene?: RoomScene) {
+    const tokens =
+        scene?.tokens ??
+        (await Tokens.find({ campaignId, sceneId, "live.kind": { $in: ["character", "npc"] } })
+            .select("live")
+            .session(session)
+            .lean())
     const chars = await Characters.find({ campaignId, active: true })
         .select(
             "memberId revision conditions focus sheet.name sheet.photo sheet.hpMax sheet.hpCurrent sheet.hpTemp sheet.exhaustion sheet.strength sheet.dexterity sheet.constitution sheet.intelligence sheet.wisdom sheet.charisma sheet.armorClassOverride sheet.armorClassBonuses sheet.unarmoredDefense items.name items.equipped items.catalogAcType items.catalogItemType items.catalogAc items.catalogAcBonus items.catalogArmorType",
@@ -40,11 +45,17 @@ export async function roster(campaignId: string, sceneId: string, session: Clien
     const dex = new Map<string, number>()
     for (const c of chars) dex.set(`character:${c._id}`, c.sheet.dexterity ?? 10)
     for (const n of npcs) dex.set(`npc:${n._id}`, n.statBlock.attributes?.dexterity ?? 10)
-    return { fight, dex, links, chars, npcs }
+    const active = scene
+        ? undefined
+        : (await CampaignModel.findById(campaignId).select("table").session(session).lean())?.table?.activeScene
+    const vision =
+        scene?.view ?? (active?.sceneId === sceneId ? await readVision({ campaignId, sceneId }, active.grid, session) : undefined)
+    return { fight, dex, links, chars, npcs, vision }
 }
 export function project(data: Awaited<ReturnType<typeof roster>>, memberId: string, owner: boolean, sequence: number): Snapshot {
     const { fight, links, chars, npcs } = data
     const rows = new Map<string, ActorView>()
+    const ids = owner ? undefined : data.vision?.(memberId).ids
     for (const doc of [...chars, ...npcs]) {
         const char = "sheet" in doc
         const kind = char ? "character" : "npc",
@@ -52,7 +63,7 @@ export function project(data: Awaited<ReturnType<typeof roster>>, memberId: stri
         const readChar = char && characterAccess(owner, memberId, doc.memberId)
         const access = char ? { read: readChar, edit: readChar } : npcAccess({ owner, memberId, editable: true }, doc)
         const all = links.get(key) ?? [],
-            pub = all.filter((t) => t.visible),
+            pub = all.filter((t) => t.visible && (!ids || ids.has(t.id))),
             tokens = owner ? all : pub
         if (!access.read && !pub.length) continue
         const sheet = char ? doc.sheet : doc,
@@ -122,7 +133,11 @@ export async function snapshot(id: string, userId: string) {
 }
 
 // A admissão e a entrega revalidam cada sessão; as leituras do mapa são comuns à sala.
-export async function roomProjection(scope: { id: string; sceneId: string; version: number; accessVersion: number }, userId: string) {
+export async function roomProjection(
+    scope: { id: string; sceneId: string; version: number; accessVersion: number },
+    userId: string,
+    scene?: RoomScene,
+) {
     return mongoose.connection.transaction(async (session) => {
         const { campaign } = await requireCampaignMember(scope.id, userId, session)
         requireActiveCampaign(campaign.status)
@@ -132,7 +147,7 @@ export async function roomProjection(scope: { id: string; sceneId: string; versi
             campaign.table.activeScene?.sceneId !== scope.sceneId
         )
             throw missing()
-        const data = await roster(String(campaign._id), scope.sceneId, session)
+        const data = await roster(String(campaign._id), scope.sceneId, session, scene?.sequence === campaign.revision ? scene : undefined)
         return (member: string, owner: boolean) => project(data, member, owner, campaign.revision)
     })
 }

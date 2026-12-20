@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ambient, visionCommand } from "../vision/schema"
 import { point } from "../tokens/schema"
 import { objectId } from "../scenes/schema"
 import type { Point } from "../maps/geometry"
@@ -18,6 +19,7 @@ const door = z.strictObject({
     revision,
 })
 export const graph = z.strictObject({
+    ambient: ambient.optional(),
     vertices: z.array(vertex).max(2000),
     walls: z.array(wall).max(2000),
     doors: z.array(door).max(500),
@@ -51,6 +53,7 @@ export const barrierCommand = z.discriminatedUnion("action", [
 ])
 export type BarrierCommand = z.infer<typeof barrierCommand>
 export const draftCommand = z.union([
+    visionCommand,
     barrierCommand,
     z.strictObject({ action: z.enum(["undo", "redo", "discard"]), stamp: z.string().max(50), operation: id.optional() }),
 ])

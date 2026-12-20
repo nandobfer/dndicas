@@ -52,7 +52,7 @@ exports.access = async (req, res, app, id, user) => {
     const { sceneId, version, accessVersion, clientId, cursor } = JSON.parse(data)
     const grant = await app.admit(
         { id, sceneId, version, accessVersion },
-        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + 60000 },
+        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + (process.argv.includes("--vision") ? 300000 : 60000) },
         clientId,
         cursor,
     )
@@ -83,6 +83,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         free: false,
     })
     if(process.argv.includes('--combat'))return require('./table-combat.cjs').run({pages,route,base,out,command,scene})
+    if (process.argv.includes("--vision")) return (await import("./table-vision.cjs")).run({ pages, route, base, out, command, scene })
     if (process.argv.includes('--barriers')) return require('./table-barriers.cjs').run({pages,route,base,out,command,scene,mapId,mapVersionId})
     await command(`/scenes/${scene}/activate`, {}, 2, 1)
     if(process.argv.includes('--dice')) return require('./table-dice.cjs').run({pages,route,base,out,command,mapId,mapVersionId})

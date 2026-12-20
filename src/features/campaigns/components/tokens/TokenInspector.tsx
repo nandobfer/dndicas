@@ -1,16 +1,23 @@
 import { useState } from "react"
+import { TokenLightSettings } from "../vision/TokenLightSettings"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { references, layers, type View, type Command } from "../../tokens/schema"
 import { titles } from "./TokenLayers"
 import { TokenFramingEditor } from "./TokenFramingEditor"
 export function TokenInspector({
+    unit = "m",
+    responsible,
+    preview,
     items,
     owner,
     commit,
     remove,
 }: {
     items: View[]
+    unit?: "m" | "ft"
+    responsible?: string
+    preview?: import("../vision/TokenLightSettings").PreviewOptions
     owner: boolean
     commit: (cmd: Command) => void
     remove: () => void
@@ -59,6 +66,7 @@ export function TokenInspector({
                             <Button disabled={!name.trim()} onClick={() => edit({ size, rotation, ring, name })}>
                                 Aplicar propriedades
                             </Button>
+                            <TokenLightSettings item={t} unit={unit} responsible={responsible} save={edit} preview={preview} />
                         </>
                     )}
                     <div className="flex flex-wrap gap-1">
