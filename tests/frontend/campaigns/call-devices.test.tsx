@@ -45,7 +45,7 @@ it("descarta permissão tardia ao soltar M; troca entrada sem ativar microfone d
 it("detecta remoção sem solicitar permissão e recupera saída padrão", async () => {
     const devices = Object.assign(new EventTarget(), { enumerateDevices: vi.fn(async () => []), getUserMedia: vi.fn() })
     vi.stubGlobal("navigator", { mediaDevices: devices })
-    const call = { device: () => "old", disconnectInput: vi.fn(), select: vi.fn(), onLost: vi.fn() },
+    const call = { outputSelection: true, device: () => "old", disconnectInput: vi.fn(), select: vi.fn(), onLost: vi.fn() },
         warn = vi.fn()
     const v = renderHook(() => useCallDevices(call as unknown as Parameters<typeof useCallDevices>[0], warn, true, false))
     await waitFor(() => expect(call.select).toHaveBeenCalledWith("audiooutput", "default"))

@@ -5,20 +5,26 @@ import { session, mediaError } from "@/features/livekit/client/session"
 import { transport } from "@/features/livekit/client/diagnostic"
 const mock = vi.hoisted(() => ({
     room: vi.fn(),
+    output: vi.fn(() => true),
+    audio: class {
+        setVolume = vi.fn()
+    },
     switchActiveDevice: vi.fn(async () => true),
     subscribe: vi.fn(),
     disconnect: vi.fn(async () => {}),
     stop: vi.fn(),
 }))
 vi.mock("livekit-client", () => ({
+    supportsAudioOutputSelection: mock.output,
+    RemoteAudioTrack: mock.audio,
     RoomEvent: new Proxy({}, { get: (_, k) => k }),
     ConnectionState: { Reconnecting: "reconnecting" },
     DisconnectReason: {},
     Track: { Source: { Microphone: "mic", Camera: "camera" } },
     Room: class extends EventEmitter {
-        constructor() {
+        constructor(options: unknown) {
             super()
-            mock.room(this)
+            mock.room(this, options)
         }
         switchActiveDevice = mock.switchActiveDevice
         localParticipant = {
@@ -33,10 +39,11 @@ vi.mock("livekit-client", () => ({
                     identity: "a",
                     isSpeaking: true,
                     isCameraEnabled: true,
-                    getTrackPublication: (kind: string) => (kind === "mic" ? { track: "audio" } : this.video),
+                    getTrackPublication: (kind: string) => (kind === "mic" ? { track: this.audio } : this.video),
                 },
             ],
         ])
+        audio = new mock.audio()
         video = {
             track: "video",
             isDesired: true,
@@ -54,11 +61,11 @@ it("sincroniza participantes presentes e interrompe câmera obtida depois da sa�
         update = vi.fn(),
         s = session(ac.signal, update, vi.fn())
     await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
-    expect(update.mock.calls[0][0].peers[1].audio).toBe("audio")
+    expect(update.mock.calls[0][0].peers[1].audio).toBeInstanceOf(mock.audio)
     const stop = vi.fn()
     await s.audioOnly(true)
     expect(mock.subscribe).toHaveBeenCalledWith(false)
-    expect(update.mock.lastCall?.[0].peers[1]).toMatchObject({ audio: "audio", video: undefined, speaking: true })
+    expect(update.mock.lastCall?.[0].peers[1]).toMatchObject({ audio: expect.any(mock.audio), video: undefined, speaking: true })
     await s.audioOnly(false)
     expect(mock.subscribe).toHaveBeenLastCalledWith(true)
     const media = Promise.withResolvers<unknown>()
@@ -80,6 +87,7 @@ it("mantém somente áudio para novos participantes, reconcilia ao reconectar e 
         s = session(ac.signal, update, ended)
     await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
     const room = mock.room.mock.lastCall![0]
+    expect(mock.room.mock.lastCall![1].webAudioMix).toBe(false)
     await s.select("audiooutput", "headphones")
     expect(mock.switchActiveDevice).toHaveBeenCalledWith("audiooutput", "headphones")
     await s.audioOnly(true)
@@ -106,6 +114,18 @@ it("mantém somente áudio para novos participantes, reconcilia ao reconectar e 
     expect(video.setSubscribed).toHaveBeenLastCalledWith(true)
     ac.abort()
     expect(room.eventNames()).toHaveLength(0)
+})
+it("usa Web Audio e recusa saída que o SDK não consegue rotear", async () => {
+    mock.output.mockReturnValueOnce(false)
+    mock.switchActiveDevice.mockClear()
+    const ac = new AbortController(),
+        s = session(ac.signal, vi.fn(), vi.fn())
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    expect(mock.room.mock.lastCall![1].webAudioMix).toBe(true)
+    expect(s.outputSelection).toBe(false)
+    await expect(s.select("audiooutput", "headphones")).rejects.toThrow()
+    expect(mock.switchActiveDevice).not.toHaveBeenCalled()
+    ac.abort()
 })
 it.each([
     ["NotAllowedError", "negada"],

@@ -1,9 +1,13 @@
 import { useLayoutEffect, useRef } from "react"
-import type { Track } from "livekit-client"
+import type { RemoteAudioTrack } from "livekit-client"
 import type { Person } from "./CampaignCallProvider"
 import type { Preferences } from "../../call/preferences"
-function Audio({ track, volume }: { track: Track; volume: number }) {
+function Audio({ track, volume }: { track: RemoteAudioTrack; volume: number }) {
     const ref = useRef<HTMLAudioElement>(null)
+    // O SDK guarda o ganho e o reaplica ao anexar ou reconstruir o grafo de áudio.
+    useLayoutEffect(() => {
+        track.setVolume(volume / 100)
+    }, [volume, track])
     useLayoutEffect(() => {
         const el = ref.current!
         track.attach(el)
@@ -11,11 +15,6 @@ function Audio({ track, volume }: { track: Track; volume: number }) {
             track.detach(el)
         }
     }, [track])
-    useLayoutEffect(() => {
-        const el = ref.current!
-        el.volume = volume / 100
-        el.muted = volume === 0
-    }, [volume, track])
     return <audio autoPlay ref={ref} />
 }
 export function CallAudio({ people, prefs }: { people: Person[]; prefs: Preferences }) {

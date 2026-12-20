@@ -31,7 +31,7 @@ const campaign = {
     coverUrl: null,
     updatedAt: "",
 }
-const track = { attach: vi.fn(), detach: vi.fn() }
+const track = { attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn() }
 const snapshot = {
     peers: [
         { identity: "x", mic: true, local: true, speaking: true },
@@ -80,7 +80,7 @@ it("arrasta fora do mapa, preserva volume ao trocar faixa e recolhe sem cortar o
     click("Expandir vídeo de Bia")
     click("Opções de Bia")
     click("Silenciar para mim")
-    expect(document.querySelector("audio")?.volume).toBe(0)
+    expect(track.setVolume).toHaveBeenLastCalledWith(0)
     expect(mock.post).toHaveBeenCalledOnce()
     click("Silenciar microfone")
     expect(mock.post).toHaveBeenLastCalledWith(
@@ -90,7 +90,7 @@ it("arrasta fora do mapa, preserva volume ao trocar faixa e recolhe sem cortar o
     )
     fireEvent.keyDown(document, { key: "Escape" })
     click("Recolher vídeos")
-    const replacement = { attach: vi.fn(), detach: vi.fn() }
+    const replacement = { attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn() }
     act(() =>
         update({
             ...snapshot,
@@ -99,7 +99,7 @@ it("arrasta fora do mapa, preserva volume ao trocar faixa e recolhe sem cortar o
     )
     expect(track.detach).toHaveBeenCalledOnce()
     expect(replacement.attach).toHaveBeenCalledOnce()
-    expect(document.querySelector("audio")?.volume).toBe(0)
+    expect(replacement.setVolume).toHaveBeenCalledWith(0)
     v.rerender(view("Beatriz"))
     click("Mostrar vídeos")
     expect(screen.getByText("Beatriz")).toBeTruthy()

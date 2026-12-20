@@ -9,6 +9,12 @@
 - [Configurações](dnd-94/94-settings.png) e [largura reduzida](dnd-94/94-mobile.png): o modo somente áudio retirou os vídeos. Segurar M com foco no jogo ativou a faixa. O silêncio remoto simulado interrompeu a transmissão e uma nova pressão permitiu falar. Após a saída: zero elementos de áudio e `readyState` do microfone local igual a `ended`.
 - Vitest: a regressão de continuidade falhou antes da mudança com um `abort` ao abrir a mesa. Agora verifica a mesma sala e o mesmo elemento de áudio entre o lobby e a mesa vazia, além da saída explícita. Os testes de moderação usam um cliente administrativo simulado. Não houve medição de tempo de reconexão na rede.
 
+### Revisão 1
+
+`node tests/scripts/dnd-94-browser.cjs` usa o Chromium do Playwright em 390 × 780. Na `CampaignTable` com publicação simulada e os painéis reais de desenho e medição, o teste confirmou a interseção pelo `elementsFromPoint` e clicou por coordenadas nos dois controles. Ambos receberam o clique. Com saída do sistema simulada, `RemoteAudioTrack` e `Room.startAudio()` reais e fonte sintética, o ganho medido após suspender e retomar o contexto foi de 25% e depois zero, mantendo o elemento silenciado. Falta conferir em Safari no iPhone.
+
+`call-continuity.test.tsx` remonta a página sob o layout real de `[id]`. Simula perda e retorno de cada transporte em separado e verifica a identidade do áudio e a interação com o mapa de teste. As quedas de rede reais seguem pendentes.
+
 ## Matriz de aceite
 
 Parcial indica evidência de componente ou teste isolado. Bloqueado indica que a verificação exige o ambiente externo. Para concluir, usar uma campanha ativa com cena e tokens, mestre e dois jogadores em sessões independentes, Pusher e Hocuspocus disponíveis e [sinalização segura](livekit.md) verificada. Conferir no servidor a desativação da reativação remota antes de V11.
@@ -26,9 +32,9 @@ Parcial indica evidência de componente ou teste isolado. Bloqueado indica que a
 | V09 | Parcial | Vídeos retirados e política de assinatura testada. Medir recepção e verificar câmera física. |
 | V10 | Parcial | Tecla, foco, edição, repetição e soltura durante permissão testados. Repetir nos editores da mesa. |
 | V11 | Parcial | Silenciamento simulado e autorização testada. Confirmar moderação real com M pressionado. |
-| V12 | Bloqueado | Interromper só Hocuspocus e conferir continuidade da chamada. |
+| V12 | Parcial | Hocuspocus simulado sem interromper o áudio. Repetir na rede. |
 | V13 | Parcial | Reconexão simulada. Interromper LiveKit, medir recuperação e verificar mapa e áudio. |
-| V14 | Bloqueado | Interromper só Pusher e verificar mídia. |
+| V14 | Parcial | Presença indisponível e recuperada no teste sem mudança de áudio. Repetir com Pusher real. |
 | V15 | Parcial | Saída de participante simulada. Desconectar o mestre e manter dois jogadores conversando. |
 | V16 | Parcial | Tratamento de identidade duplicada testado. Conferir disputa real entre abas. |
 | V17 | Parcial | Remoção simulada. Desconectar dispositivo físico e selecionar outro. |

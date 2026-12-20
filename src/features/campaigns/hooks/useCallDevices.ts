@@ -29,6 +29,7 @@ export function useCallDevices(call: Call | null, warn: (s: string) => void, mic
                 set(items.filter((d) => d.deviceId))
                 for (const kind of Object.keys(labels) as MediaDeviceKind[]) {
                     if (!active || seq !== request) return
+                    if (kind === "audiooutput" && !call.outputSelection) continue
                     const id = call.device(kind)
                     if (id && id !== "default" && !items.some((d) => d.kind === kind && d.deviceId === id)) {
                         lost(kind)
@@ -60,5 +61,5 @@ export function useCallDevices(call: Call | null, warn: (s: string) => void, mic
             if (call === current.current) wait(false)
         }
     }
-    return { devices, select, pending, selected: (kind: MediaDeviceKind) => call?.device(kind) }
+    return { devices, select, pending, outputSelection: call?.outputSelection, selected: (kind: MediaDeviceKind) => call?.device(kind) }
 }

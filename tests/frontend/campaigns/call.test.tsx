@@ -60,7 +60,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 it("recupera o áudio após falha na associação, sem alteração de IDs ou reingresso", async () => {
-    const audio = { attach: vi.fn(), detach: vi.fn() }
+    const audio = { attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn() }
     mock.post.mockResolvedValue({ data: { participants: [] } })
     mock.get.mockRejectedValueOnce(Error("offline")).mockResolvedValue({ data: [{ identity: "peer", memberId: "2" }] })
     mock.connect.mockImplementation(() => update({ ...snapshot, peers: [snapshot.peers[0]] }))
@@ -109,7 +109,7 @@ it("mantém somente um elemento de áudio e solta as faixas ao desmontar", async
     const v = renderWithQueryClient(<CampaignCall campaign={campaign} />)
     click("Entrar na chamada")
     await screen.findByText("Conectado")
-    const audio = { attach: vi.fn(), detach: vi.fn() }
+    const audio = { attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn() }
     const peers = snapshot.peers.map((p) => ({ ...p, audio })) as unknown as Snapshot["peers"]
     act(() => update({ ...snapshot, peers }))
     act(() => update({ ...snapshot, peers, reconnecting: true }))

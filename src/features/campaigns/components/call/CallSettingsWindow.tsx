@@ -31,7 +31,7 @@ export function CallSettingsWindow({ close, table }: { close: () => void; table:
                 >
                     {(["audioinput", "videoinput", "audiooutput"] as const).map((kind) => {
                         const options = d.devices.filter((x) => x.kind === kind)
-                        if (kind === "audiooutput" && !("setSinkId" in HTMLMediaElement.prototype))
+                        if (kind === "audiooutput" && !d.outputSelection)
                             return <p key={kind}>Este navegador usa a saída de áudio do sistema.</p>
                         return (
                             <div className="space-y-1" key={kind}>

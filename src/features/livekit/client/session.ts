@@ -1,4 +1,4 @@
-import type { Room, Track } from "livekit-client"
+import type { RemoteAudioTrack, Room, Track } from "livekit-client"
 import type { CampaignCallAccess } from "../types"
 import { capture } from "./capture"
 
@@ -8,7 +8,7 @@ export interface Peer {
     mic: boolean
     speaking?: boolean
     video?: Track
-    audio?: Track
+    audio?: RemoteAudioTrack
 }
 export interface Snapshot {
     peers: Peer[]
@@ -25,6 +25,7 @@ export function mediaError(e: unknown, device: string) {
 }
 export function session(signal: AbortSignal, update: (s: Snapshot) => void, ended: (reason: "duplicate" | "removed" | "lost") => void) {
     let room: Room | undefined
+    let outputSelection = false
     let mic: ReturnType<typeof capture> | undefined, camera: ReturnType<typeof capture> | undefined
     let only = false
     let refresh = () => {}
@@ -44,9 +45,19 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
     signal.addEventListener("abort", close, { once: true })
     return {
         async connect(g: CampaignCallAccess) {
-            const { Room, RoomEvent: E, Track, DisconnectReason, ConnectionState } = await import("livekit-client")
+            const {
+                Room,
+                RoomEvent: E,
+                Track,
+                RemoteAudioTrack,
+                DisconnectReason,
+                ConnectionState,
+                supportsAudioOutputSelection,
+            } = await import("livekit-client")
             signal.throwIfAborted()
-            const r = (room = new Room({ adaptiveStream: true, dynacast: true }))
+            // WebKit precisa de ganho por faixa. Onde há seleção de saída, preserve o roteamento pelos elementos.
+            outputSelection = supportsAudioOutputSelection()
+            const r = (room = new Room({ adaptiveStream: true, dynacast: true, webAudioMix: !outputSelection }))
             mic = capture(r, Track.Source.Microphone, "audioinput", () => lost("audioinput"))
             camera = capture(r, Track.Source.Camera, "videoinput", () => lost("videoinput"))
             const subscribe = () => {
@@ -61,14 +72,17 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
             let connected = false
             const sync = () => {
                 if (signal.aborted || room !== r || !connected) return
-                const peers = [r.localParticipant, ...r.remoteParticipants.values()].map((p) => ({
-                    identity: p.identity,
-                    local: p === r.localParticipant,
-                    speaking: p.isSpeaking,
-                    mic: p.isMicrophoneEnabled,
-                    video: !only && p.isCameraEnabled ? p.getTrackPublication(Track.Source.Camera)?.track : undefined,
-                    audio: p !== r.localParticipant ? p.getTrackPublication(Track.Source.Microphone)?.track : undefined,
-                }))
+                const peers = [r.localParticipant, ...r.remoteParticipants.values()].map((p) => {
+                    const audio = p !== r.localParticipant ? p.getTrackPublication(Track.Source.Microphone)?.track : undefined
+                    return {
+                        identity: p.identity,
+                        local: p === r.localParticipant,
+                        speaking: p.isSpeaking,
+                        mic: p.isMicrophoneEnabled,
+                        video: !only && p.isCameraEnabled ? p.getTrackPublication(Track.Source.Camera)?.track : undefined,
+                        audio: audio instanceof RemoteAudioTrack ? audio : undefined,
+                    }
+                })
                 update({
                     peers,
                     blocked: !r.canPlaybackAudio,
@@ -130,6 +144,9 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
             only = value
             refresh()
         },
+        get outputSelection() {
+            return outputSelection
+        },
         device(kind: MediaDeviceKind) {
             return kind === "audioinput" ? mic?.device() : kind === "videoinput" ? camera?.device() : room?.getActiveDevice(kind)
         },
@@ -139,7 +156,7 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
         disconnectInput: (kind: MediaDeviceKind) => (kind === "audioinput" ? mic : camera)?.set(false, ""),
         async select(kind: MediaDeviceKind, id: string) {
             if (kind === "audiooutput") {
-                if (!(await room?.switchActiveDevice(kind, id))) throw Error()
+                if (!outputSelection || !(await room?.switchActiveDevice(kind, id))) throw Error()
             } else await (kind === "audioinput" ? mic : camera)?.select(id)
         },
         async toggle(device: "microfone" | "câmera") {

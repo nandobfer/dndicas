@@ -34,7 +34,7 @@ function Cards() {
     )
     const overflow = cards.some((card) => card.overflow)
     return (
-        <div ref={ref} className="pointer-events-none absolute inset-x-14 bottom-24 z-30 max-sm:left-12 max-sm:right-3" data-call-overlay>
+        <div ref={ref} className="pointer-events-none absolute inset-x-14 bottom-24 z-10 max-sm:left-12 max-sm:right-3" data-call-overlay>
             {w > 0 && h >= 38 && (
                 <div
                     className={

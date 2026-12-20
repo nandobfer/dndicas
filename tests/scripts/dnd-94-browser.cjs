@@ -1,0 +1,122 @@
+// node tests/scripts/dnd-94-browser.cjs — happy-dom não calcula o alvo do clique por coordenadas.
+const { chromium } = require("playwright")
+const { build } = require("esbuild")
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+const tailwind = require("@tailwindcss/postcss")
+const postcss = require(require.resolve("postcss", { paths: [require.resolve("@tailwindcss/postcss")] }))
+
+const app = `
+import {createRoot} from 'react-dom/client'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {CampaignCallProvider} from '@/features/campaigns/components/call/CampaignCallProvider'
+import Table from '@/features/campaigns/components/table/CampaignTable'
+import {defaults} from '@/features/campaigns/call/preferences'
+const me={id:'a',userId:'u',name:'Ana',role:'player',primaryColor:'#ff0000'}
+const campaign={id:'c',accessVersion:1,me,members:[me,{...me,id:'b',name:'Bia'}]}
+localStorage.setItem('call:c:u:a',JSON.stringify({...defaults,volume:{b:25},positions:{a:{x:20,y:10}}}))
+createRoot(document.querySelector('main')).render(<QueryClientProvider client={new QueryClient()}>
+    <CampaignCallProvider campaign={campaign}><Table campaign={campaign}/></CampaignCallProvider>
+</QueryClientProvider>)`
+
+const mocks = {
+    "next/link": 'export default "a"',
+    "../../hooks/useCampaigns": "export function useCampaign(){}",
+    "../../hooks/useCampaignRealtime": 'export const presenceLabel=()=>"Online"',
+    "../../hooks/useCampaignTable": 'export const useCampaignResource=()=>({data:{version:1,activeScene:{id:"s",name:"Praça"}}})',
+    "../../table/realtime/session":
+        'import {createContext} from "react";export const TableContext=createContext(null),useTableSession=()=>({})',
+    "../preparation/CampaignPreparation": "export const CampaignPreparation=()=>null",
+    "../dice/TableDiceHistory": "export const HistoryButton=()=>null,SceneLessHistory=()=>null",
+    "@/lib/api": `export const unwrapApi=x=>x,api={post:async()=>({data:{participants:[{identity:'b',memberId:'b'}]}})}`,
+    "../tokens/TokenWorkspace": `
+        import {DrawingOptions} from '@/features/campaigns/components/tools/DrawingOptions'
+        import {MeasurementOptions} from '@/features/campaigns/components/tools/MeasurementOptions'
+        export function TokenWorkspace(){return <div className="relative flex min-h-48 min-w-0 flex-1">
+            {location.hash==='#draw'?<DrawingOptions mode="draw" style={{color:'#ffffff',width:1}} onKind={()=>window.clicked='draw'}/>:
+            <MeasurementOptions options={{mode:'path'}} grid={{unit:'m'}} onChange={()=>window.clicked='measure'}/>}
+        </div>}`,
+    "@/features/livekit/client/session": `
+        import {RemoteAudioTrack, Room} from 'livekit-client'
+        export const mediaError=()=>''
+        export function session(signal,update){
+            const ctx=new AudioContext(),source=ctx.createMediaStreamDestination()
+            const audio=new RemoteAudioTrack(source.stream.getAudioTracks()[0],'test',null,ctx)
+            const room=new Room({webAudioMix:{audioContext:ctx}})
+            room.remoteParticipants.set('b',{audioTrackPublications:new Map([['test',{track:audio}]]),setAudioContext(){}})
+            const sync=(blocked,reconnecting)=>update({blocked,reconnecting,peers:[{local:true,identity:'a'},{identity:'b',audio}]})
+            window.gain=()=>audio.gainNode.gain.value
+            window.resume=async()=>{sync(false,true);await ctx.suspend();await room.startAudio();sync(false,false)}
+            return {connect:()=>sync(true,false),listen:window.resume,onLost(){},device(){},outputSelection:false}
+        }`,
+}
+
+async function run() {
+    const { outputFiles } = await build({
+        stdin: { contents: app, loader: "tsx", resolveDir: process.cwd() },
+        write: false,
+        bundle: true,
+        jsx: "automatic",
+        define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+        plugins: [
+            {
+                name: "isolated",
+                setup(b) {
+                    b.onResolve({ filter: /.*/ }, ({ path }) => (Object.hasOwn(mocks, path) ? { path, namespace: "mock" } : null))
+                    b.onLoad({ filter: /.*/, namespace: "mock" }, ({ path }) => ({
+                        contents: mocks[path],
+                        loader: "tsx",
+                        resolveDir: process.cwd(),
+                    }))
+                },
+            },
+        ],
+    })
+    const from = path.resolve("src/app/globals.css")
+    const { css } = await postcss([tailwind()]).process(fs.readFileSync(from, "utf8"), { from })
+    const browser = await chromium.launch()
+    try {
+        for (const mode of ["draw", "measure"]) {
+            const page = await browser.newPage({ viewport: { width: 390, height: 780 } })
+            page.setDefaultTimeout(3500)
+            page.on("pageerror", (e) => console.error(e.message))
+            await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: "<main></main>" }))
+            await page.goto("https://test.invalid/#" + mode)
+            await page.addStyleTag({ content: css })
+            await page.addScriptTag({ content: outputFiles[0].text })
+            await page.getByText("Entrar na chamada").click()
+            await page.getByTitle("Arrastar vídeo").first().waitFor()
+            const target = page.locator('section[aria-label^="Opções"] [role=group] button').first()
+            const { x, y } = await target.evaluate((el) => {
+                const box = el.getBoundingClientRect(),
+                    x = box.x + box.width / 2,
+                    y = box.y + box.height / 2
+                if (!document.elementsFromPoint(x, y).some((node) => node.closest("[data-call-overlay]")))
+                    throw Error("Sem interseção com cartão")
+                return { x, y }
+            })
+            await page.mouse.click(x, y)
+            assert.equal(await page.evaluate(() => window.clicked), mode)
+            await page.getByText("Ouvir chamada").click()
+            await page.evaluate(() => window.resume())
+            await page.waitForFunction(() => Math.abs(window.gain() - 0.25) < 0.001)
+            assert.equal(await page.locator("audio").evaluate((el) => el.muted), true)
+            await page.getByLabel("Configurar chamada").click()
+            await page.getByText("Este navegador usa a saída de áudio do sistema.").waitFor()
+            await page.getByRole("dialog").getByLabel("Opções de Bia").click()
+            await page.getByText("Silenciar para mim").click()
+            await page.evaluate(() => window.resume())
+            await page.waitForFunction(() => window.gain() < 0.001)
+            assert.equal(await page.locator("audio").evaluate((el) => el.muted), true)
+            console.log(mode, "OK: clique sobre cartão, saída do sistema, ganho 25% e 0%")
+            await page.close()
+        }
+    } finally {
+        await browser.close()
+    }
+}
+run().catch((e) => {
+    console.error(e)
+    process.exitCode = 1
+})
