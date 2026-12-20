@@ -20,7 +20,7 @@ export function SceneEditorWindow({
     close,
     save,
     locked,
-    busy,
+    busy: saving,
     maps,
     reload,
     visible,
@@ -37,6 +37,7 @@ export function SceneEditorWindow({
 }) {
     const [base, setBase] = useState(initial),
         [battle, prepare] = useState(false),
+        [restoring, setRestoring] = useState(false),
         [name, rename] = useState(initial?.name ?? ""),
         [map, pick] = useState(initial),
         [error, fail] = useState(""),
@@ -46,6 +47,7 @@ export function SceneEditorWindow({
         [replaceMap, setReplaceMap] = useState(false)
     const lib = useCampaignMaps(campaign, locked),
         op = useRef("")
+    const busy = saving || restoring
     const dirty = name !== (base?.name ?? "") || map?.mapVersionId !== base?.mapVersionId
     function requestClose(finish: () => void) {
         if (busy) return
@@ -139,7 +141,28 @@ export function SceneEditorWindow({
                                 map={base}
                                 campaign={campaign}
                                 paused={locked || !visible}
-                                saved={(from, to) => setBase((prev) => (prev?.revision === from ? { ...prev, revision: to } : prev))}
+                                saved={async (from, to, discarded) => {
+                                    if (!discarded) {
+                                        setBase((prev) => (prev?.revision === from ? { ...prev, revision: to } : prev))
+                                        return
+                                    }
+                                    // A revisão também identifica a consulta de barreiras. Só avance com o mapa correspondente.
+                                    setRestoring(true)
+                                    compare(undefined)
+                                    const latest = await reload().catch(() => undefined)
+                                    setRestoring(false)
+                                    if (!latest || latest.revision !== to) {
+                                        block(true)
+                                        compare(latest)
+                                        fail("Rascunho descartado. Confira a revisão atual da cena antes de continuar.")
+                                        return
+                                    }
+                                    setBase(latest)
+                                    pick((selected) => selected?.mapVersionId === base.mapVersionId ? latest : selected)
+                                    op.current = ""
+                                    fail("")
+                                    block(false)
+                                }}
                             />
                         ) : (
                             <SceneViewport key={map.mapVersionId} map={map} />
@@ -244,7 +267,7 @@ export function SceneEditorWindow({
                     <Button variant="ghost" onClick={leave}>
                         Cancelar
                     </Button>
-                    <Button disabled={locked || !dirty || !name.trim() || !map || conflict} onClick={submit}>
+                    <Button disabled={locked || busy || !dirty || !name.trim() || !map || conflict} onClick={submit}>
                         Salvar preparação
                     </Button>
                 </div>

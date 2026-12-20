@@ -6,7 +6,9 @@ import type { Campaign } from "../types"
 import type { DraftCommand } from "../barriers/schema"
 import { useRoom } from "../table/realtime/session"
 
-export function useCampaignBarriers(c: Campaign, id: string, draft: boolean, version: number, saved?: (from: number, to: number) => void) {
+export type BarrierSaved = (from: number, to: number, discarded?: boolean) => void | Promise<void>
+
+export function useCampaignBarriers(c: Campaign, id: string, draft: boolean, version: number, saved?: BarrierSaved) {
     const room = useRoom(),
         client = useQueryClient()
     return useMutation({
@@ -20,7 +22,7 @@ export function useCampaignBarriers(c: Campaign, id: string, draft: boolean, ver
             const res = await api.post(`/campaigns/${c.id}/${path}/commands`, draft ? cmd : { kind: "barriers", cmd }, {
                 headers: { "If-Match": version, "X-Operation": operation, "X-Access-Version": c.accessVersion },
             })
-            if (draft) saved?.(version, res.data.data.sceneRevision)
+            if (draft) await saved?.(version, res.data.data.sceneRevision, cmd.action === "discard")
         },
         onError: (e) => {
             toast.error(apiErrorMessage(e, "A cena mudou. Confira a mesa e tente outra vez."))

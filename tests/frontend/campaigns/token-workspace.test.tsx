@@ -12,6 +12,9 @@ import { fragments } from "@/features/campaigns/vision/reconciliation"
 import { projected } from "@/features/campaigns/tokens/reconciliation"
 import type { Board } from "@/features/campaigns/tokens/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
+import { emptyGraph } from "@/features/campaigns/barriers/schema"
+import { toolScope } from "@/features/campaigns/table/extensions"
+import { corridor } from "../../backend/campaigns/barrier-fixture"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
 
@@ -42,13 +45,21 @@ vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () =>
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
 vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInteraction: vi.fn() }))
 const cameras: RefObject<unknown>[] = []
+const tools = toolScope()
 vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
             cameras.push(camera)
-            onControl({ toScreen: () => ({ x: 10, y: 10 }), focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn() })
+            const element = document.createElement("canvas")
+            onControl({
+                element: () => element,
+                addTool: tools.add,
+                camera: () => ({ zoom: 1 }),
+                toScreen: () => ({ x: 10, y: 10 }),
+                focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
+            })
         }, [camera, onControl])
-        return <canvas aria-label={map.image} />
+        return <canvas aria-label={map.image} data-cell={map.grid.size} />
     },
 }))
 const board = (version: number) => ({ data: { version, revision: version, items: [], conflicts: [] } })
@@ -123,6 +134,49 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         decode.mockRestore()
         room.disconnect()
         client.clear()
+    }
+})
+it.each([false, true])("sincroniza mapa, grade e porta ao descartar a troca sem sair do editor (falha inicial: %s)", async (failure) => {
+    const restored = { ...scene, revision: 3, image: "/original", mapName: "Original", mapId: "b", mapVersionId: "v2", grid: { ...initialGrid, size: 90 } }
+    const pending = Promise.withResolvers<typeof restored | undefined>()
+    const reload = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(restored)
+    const graph = corridor(false, true)
+    get.mockResolvedValue({ data: { ...board(2).data, barriers: { graph: emptyGraph(), doors: [], stamp: "b", pendingMap: true } } })
+    post.mockImplementationOnce(async () => {
+        get.mockResolvedValue({ data: { ...board(3).data, barriers: { graph, stamp: "a", enabled: true, doors: [
+            { ...graph.doors[0], a: { x: 105, y: 0 }, b: { x: 105, y: 70 } },
+        ] } } })
+        return { data: { data: { sceneRevision: 3 } } }
+    })
+    vi.stubGlobal("confirm", () => true)
+    try {
+        render(<QueryClientProvider client={new QueryClient()}>
+            <SceneEditorWindow campaign={campaign} initial={scene} close={vi.fn()} save={vi.fn()} locked={false} busy={false}
+                maps={vi.fn()} reload={reload} visible />
+        </QueryClientProvider>)
+        fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
+        fireEvent.click(await screen.findByLabelText("Paredes e portas"))
+        fireEvent.click(screen.getByText("Descartar rascunho"))
+        await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+        expect(screen.getByText("Descartar rascunho")).toBeDisabled()
+        await act(async () => pending.resolve(failure ? undefined : restored))
+        if (failure) {
+            expect(screen.getByText("Salvar preparação")).toBeDisabled()
+            fireEvent.click(await screen.findByText("Recarregar sem perder rascunho"))
+            fireEvent.click(await screen.findByText(/Usar revisão atual/))
+        }
+        expect(await screen.findByLabelText("/original")).toHaveAttribute("data-cell", "90")
+        expect(screen.queryByLabelText("/map")).toBeNull()
+        expect(screen.getByText(/Original · v1/)).toBeTruthy()
+        expect(screen.getByDisplayValue("Local")).toBeTruthy()
+        await waitFor(() => expect(screen.getByLabelText("Paredes e portas")).toBeEnabled())
+        act(() => {
+            for (const type of ["pointerdown", "pointerup"]) tools.dispatch(new PointerEvent(type), { x: 105, y: 15 })
+        })
+        expect(screen.getByLabelText("Largura (%)")).toBeTruthy()
+        expect(screen.queryByText("Descartar rascunho")).toBeNull()
+    } finally {
+        vi.unstubAllGlobals()
     }
 })
 it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar a preparação", async () => {
