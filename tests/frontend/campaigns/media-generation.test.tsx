@@ -1,0 +1,53 @@
+/** @vitest-environment happy-dom */
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { afterEach, expect, it, vi } from "vitest"
+import { ImageGenerationDialog } from "@/features/campaigns/components/media/ImageGenerationDialog"
+import type { Campaign } from "@/features/campaigns/types"
+
+const campaign = { id: "c" } as Campaign
+const to = { kind: "characters" as const, description: "Arqueira", target: "lia", current: "retrato" }
+const ok = (data: unknown) => Response.json({ data })
+afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+})
+
+it("repete a operação após erro de rede e troca o UUID na regeneração deliberada", async () => {
+    const attempts: string[] = []
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init: RequestInit) => {
+            if (url.endsWith("/generator")) return ok({ available: true, references: true, remaining: 5 })
+            if (url.endsWith("/generations")) {
+                attempts.push(new Headers(init.headers).get("X-Operation")!)
+                expect(JSON.parse(String(init.body)).references).toEqual(["current"])
+                if (attempts.length === 1) throw Error("Sem conexão")
+                return ok({ id: "job" + attempts.length })
+            }
+            return ok({ status: "done", assetId: url.split("/").pop() })
+        }),
+    )
+    const done = vi.fn()
+    render(<ImageGenerationDialog campaign={campaign} to={to} refs={["current"]} change={vi.fn()} done={done} />)
+    fireEvent.click(await screen.findByText("Gerar imagem"))
+    await screen.findByText("Sem conexão")
+    fireEvent.click(screen.getByText("Gerar imagem"))
+    await waitFor(() => expect(done).toHaveBeenCalledWith("job2"))
+    fireEvent.click(screen.getByText("Gerar novamente"))
+    await waitFor(() => expect(done).toHaveBeenCalledWith("job3"))
+    expect(attempts[0]).toBeTruthy()
+    expect(attempts[1]).toBe(attempts[0])
+    expect(attempts[2]).not.toBe(attempts[1])
+})
+
+it("exige remoção explícita de referências após a troca de capacidade", async () => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ok({ available: true, references: false, remaining: 1 })),
+    )
+    const change = vi.fn()
+    render(<ImageGenerationDialog campaign={campaign} to={to} refs={["current"]} change={change} done={vi.fn()} />)
+    expect(await screen.findByText("Gerar imagem")).toBeDisabled()
+    fireEvent.click(screen.getByText("Remover referências"))
+    expect(change).toHaveBeenCalledWith([])
+})

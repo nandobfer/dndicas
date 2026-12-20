@@ -6,10 +6,22 @@ import { IntegrationTabs } from "@/features/integrations/components/tabs/Integra
 import type { Campaign } from "../../types"
 import { CampaignCharacters } from "./CampaignCharacters"
 import { CampaignNpcs } from "./CampaignNpcs"
+import { Library } from "../media/ImageSourcePicker"
+import { Library as Books } from "lucide-react"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
-export function CampaignPreparation({ campaign, paused, start }: { campaign: Campaign; paused?: boolean; start?: "scenes" | "create" }) {
-    const [tab, setTab] = useState<"characters" | "npcs" | "maps" | "scenes">(start ? "scenes" : "characters")
+export function CampaignPreparation({
+    campaign,
+    paused,
+    start,
+    presence,
+}: {
+    campaign: Campaign
+    paused?: boolean
+    start?: "scenes" | "create"
+    presence?: ReturnType<typeof import("../../hooks/useCampaignRealtime").useCampaignPresence>
+}) {
+    const [tab, setTab] = useState<"characters" | "npcs" | "maps" | "scenes" | "media">(start ? "scenes" : "characters")
     const [scenes, visitScenes] = useState(!!start)
     const [visited, setVisited] = useState(false)
     const owner = campaign.me.role === "owner"
@@ -21,6 +33,7 @@ export function CampaignPreparation({ campaign, paused, start }: { campaign: Cam
                     { id: "npcs", label: "NPCs", icon: Shield },
                     ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
                     ...(owner ? [{ id: "scenes" as const, label: "Cenas", icon: Layers }] : []),
+                    { id: "media", label: "Biblioteca", icon: Books },
                 ]}
                 label="Preparação da campanha"
                 active={tab}
@@ -37,6 +50,10 @@ export function CampaignPreparation({ campaign, paused, start }: { campaign: Cam
                     <CampaignCharacters campaign={campaign} paused={paused} />
                 ) : tab === "npcs" ? (
                     <CampaignNpcs campaign={campaign} paused={paused} />
+                ) : tab === "media" ? (
+                    <Suspense fallback="Carregando biblioteca…">
+                        <Library campaign={campaign} presence={presence} />
+                    </Suspense>
                 ) : null}
             </IntegrationTabs>
             {owner && visited && <CampaignMaps campaign={campaign} paused={!!paused} visible={tab === "maps"} />}

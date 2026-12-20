@@ -27,6 +27,8 @@ export const imageGeneratorSettingsSchema = z
         model: z.string().trim().max(200).nullable(),
         instructions: instructionsField,
         defaultAspectRatio: z.enum(IMAGE_ASPECT_RATIOS),
+        campaignLimit: z.number().int().min(0).max(10000).optional(),
+        campaignUserLimit: z.number().int().min(0).max(10000).optional(),
     })
     .superRefine((value, ctx) => {
         if (!value.enabled) return
@@ -42,6 +44,8 @@ export const DEFAULT_IMAGE_GENERATOR_SETTINGS: ImageGeneratorSettings = {
     model: null,
     instructions: DEFAULT_IMAGE_GENERATOR_INSTRUCTIONS,
     defaultAspectRatio: "1:1",
+    campaignLimit: 10,
+    campaignUserLimit: 10,
 }
 
 // ── Entender com IA ──────────────────────────────────────────────────────────
@@ -88,7 +92,12 @@ export const entityImportSettingsSchema = z
         agent: z.string().trim().max(100).nullable(),
         variant: z.string().trim().max(50).nullable(),
         temperature: z.number({ error: "Informe um número" }).min(0, "Mínimo 0").max(2, "Máximo 2").nullable(),
-        maxOutputTokens: z.number({ error: "Informe um número" }).int("Use um número inteiro").min(256, "Mínimo 256").max(65_536, "Máximo 65.536").nullable(),
+        maxOutputTokens: z
+            .number({ error: "Informe um número" })
+            .int("Use um número inteiro")
+            .min(256, "Mínimo 256")
+            .max(65_536, "Máximo 65.536")
+            .nullable(),
         instructions: instructionsField,
     })
     .superRefine((value, ctx) => {
@@ -109,4 +118,3 @@ export const DEFAULT_ENTITY_IMPORT_SETTINGS: EntityImportSettings = {
     maxOutputTokens: null,
     instructions: DEFAULT_ENTITY_IMPORT_INSTRUCTIONS,
 }
-

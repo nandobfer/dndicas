@@ -246,7 +246,9 @@ export class TableSession {
         this.lastCursor = Date.now()
         this.send({ type: "cursor", point })
     }
-    receive(m: Message | DiceEvent | { type: "roster"; members: Message["members"]; diceSince: number }) {
+    media?: (event:import('../../media/schema').Presentation)=>void
+    receive(m: Message | DiceEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
+        if(m.type==='media-present'){if(this.ready&&!this.observing&&'presentationId' in m)this.media?.(m);return}
         if (m.type.startsWith("combat-")) {
             if (this.ready) this.combat?.(m as unknown as import("../../combat/schema").CombatEvent)
             return

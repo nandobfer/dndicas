@@ -19,6 +19,8 @@ import {
 } from "@/features/monsters/components/instances"
 import type { Monster } from "@/features/monsters/types/monsters.types"
 import type { DiceRollResponse } from "@/features/dice-roller/types"
+import { ImageSourcePicker } from "../media/ImageSourcePicker"
+import { MemberPortraitAvatar } from "@/features/campaign-shared/components/portrait"
 import { usePreparation } from "../../hooks/usePreparation"
 import type { Campaign } from "../../types"
 import { NpcControlDialog } from "./NpcControlDialog"
@@ -113,8 +115,10 @@ export function CampaignNpcs({
     const portrait = useRef<{ file: File; url: string } | null>(null)
     const roll = useRef<{ operation: string; animationId?: string; previewId?: string } | null>(null)
     const confirming = useRef(false)
+    const selection = useRef<{ url: string; body: import("../../media/schema").Selection } | null>(null)
     const [withoutPortrait, offerSkip] = useState<{ method: string; value?: number; rollId?: string }>()
     function clear() {
+        selection.current = null
         if (portrait.current) URL.revokeObjectURL(portrait.current.url)
         portrait.current = null
     }
@@ -137,7 +141,9 @@ export function CampaignNpcs({
     }, [form, current])
     async function saveImage(n: Npc, image?: string) {
         const file = portrait.current
-        if (file && image === file.url) {
+        if (selection.current && selection.current.url === image)
+            await save({ suffix: `/${n.id}/portrait`, revision: n.revision, body: selection.current.body })
+        else if (file && image === file.url) {
             const body = new FormData()
             body.set("file", file.file)
             await save({ suffix: `/${n.id}/portrait`, revision: n.revision, body })
@@ -163,9 +169,7 @@ export function CampaignNpcs({
             await saveImage(result, monster.image).catch(() => toast.error("NPC criado. Reenvie o retrato em Editar NPC."))
         return result
     }
-    const filtered = rows.filter((n) =>
-        only ? n.id === only : n.source.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
-    )
+    const filtered = rows.filter((n) => (only ? n.id === only : n.source.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
     return (
         <div className="space-y-4 pt-4">
             {!only && (
@@ -204,6 +208,19 @@ export function CampaignNpcs({
                             onRequestRemove={manage ? unlink : undefined}
                         />
                         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                            <MemberPortraitAvatar name={n.source.name} imageUrl={n.source.image ?? null} />
+                            {manage && (
+                                <ImageSourcePicker
+                                    campaign={campaign}
+                                    to={{
+                                        kind: "npcs",
+                                        target: n.id,
+                                        current: n.source.image,
+                                        description: [n.source.name, n.source.type, n.source.size].filter(Boolean).join(", "),
+                                        apply: (body) => save({ suffix: `/${n.id}/portrait`, body, revision: n.revision }),
+                                    }}
+                                />
+                            )}
                             {owner
                                 ? (campaign.members.find((m) => m.id === n.controllerMemberId)?.name ?? "Mestre")
                                 : n.access.move
@@ -270,6 +287,27 @@ export function CampaignNpcs({
                             : "NPC exclusivo desta campanha."
                     }
                     npc={form === "new" ? null : form.source}
+                    portraitPicker={
+                        manage
+                            ? (description, current, choose) => (
+                                  <ImageSourcePicker
+                                      campaign={campaign}
+                                      to={{
+                                          kind: "npcs",
+                                          target: form === "new" ? undefined : form.id,
+                                          description,
+                                          current,
+                                          apply: async (body) => {
+                                              clear()
+                                              const url = `/api/campaigns/${campaign.id}/media/${body.assetId}/file`
+                                              selection.current = { url, body }
+                                              choose(url)
+                                          },
+                                      }}
+                                  />
+                              )
+                            : undefined
+                    }
                     isSubmitting={pending || blocked}
                     onClose={() => edit(undefined)}
                     upload={async (file) => {
@@ -291,9 +329,7 @@ export function CampaignNpcs({
                                       revision: form.revision,
                                       body: { statBlock: changes },
                                   })
-                                  await saveImage(updated, image).catch(() =>
-                                      toast.error("Ficha salva. Abra a edição para reenviar o retrato."),
-                                  )
+                                  await saveImage(updated, image).catch(() => toast.error("Ficha salva. Abra a edição para reenviar o retrato."))
                               }
                     }
                 />

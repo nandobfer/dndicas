@@ -245,6 +245,11 @@ function Session({
         show(undefined)
         minimize(false)
     }
+    useLayoutEffect(()=>{
+        if(!owner||draft||paused||blocked||!visible)return
+        const start=(event:Event)=>{const {id,origin,image}=(event as CustomEvent).detail;if(id!==campaign.id||room?.observing)return;escape();mode(false);place(origin);show(image);control?.focus()}
+        window.addEventListener('campaign-place',start);return()=>window.removeEventListener('campaign-place',start)
+    })
     function remove() {
         ask({ action: "delete", targets })
     }
@@ -778,6 +783,7 @@ function Session({
                                 ) : (
                                     t && (
                                         <TokenInspector
+                                            campaign={campaign}
                                             preview={{ control, graph, scale: map.grid.size / map.grid.distance }}
                                             unit={map.grid.unit}
                                             responsible={campaign.members.find((m) => m.id === t.responsible)?.name}

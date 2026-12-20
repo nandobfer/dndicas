@@ -1,0 +1,33 @@
+import { z } from "zod"
+import { framing } from "../tokens/schema"
+export const id = z.string().regex(/^[a-f0-9]{24}$/)
+export const title = z.string().trim().min(1).max(120)
+export const selection = z.strictObject({ assetId: id, framing })
+export const requestImage = z.strictObject({
+    kind: z.enum(["characters", "npcs", "token"]),
+    target: id.optional(),
+    description: z.string().trim().min(1).max(4000),
+    references: z.array(z.union([id, z.literal("current")])).max(6),
+    ratio: z.enum(["1:1", "16:9", "9:16", "4:3", "3:4"]),
+})
+export const grant = z.strictObject({ title, recipients: z.union([z.literal("all"), z.array(id).min(1).max(500)]) })
+export type Selection = z.infer<typeof selection>
+export type ImageRequest = z.infer<typeof requestImage>
+export type Presentation = { type: "media-present"; shareId: string; presentationId: string; revision: number }
+export type Material = {
+    id: string
+    name: string
+    mime: string
+    size: number
+    ratio?: number
+    origin: string
+    revision: number
+    inUse?: boolean
+    shareId?: string
+    recipients?: string[]
+    presentationId?: string
+    portrait?: boolean
+    createdAt: string
+}
+export type Job = { id: string; status: string; assetId?: string; counts: boolean; createdAt: string }
+export type Availability = { available: boolean; references: boolean; remaining: number; next?: number }

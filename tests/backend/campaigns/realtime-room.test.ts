@@ -13,6 +13,8 @@ import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
+import {presentations} from '@/features/campaigns/server/media/realtime'
+vi.mock('@/features/campaigns/models/media',()=>({Shares:{exists:async({recipients}:{recipients:string})=>recipients==='p'}}))
 import { QueryClient } from "@tanstack/react-query"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Campaign } from "@/features/campaigns/types"
@@ -162,6 +164,13 @@ async function joined() {
     for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster", diceSince: 1 })))
 }
+it('apresenta na conexão autorizada sem incluir material no documento ou avisar outro jogador',async()=>{
+ await joined();await admit(scope,actor('novo'),3,true);receive({id:'3',type:'join',payload:''});await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('3',expect.objectContaining({type:'roster'})))
+ const before=encodeStateAsUpdate(doc),event={type:'media-present' as const,presentationId:crypto.randomUUID(),shareId:'carta',revision:1}
+ for(const present of presentations)present(scope.id,event)
+ await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('2',event));expect(send.mock.calls.filter(([,data])=>data.type==='media-present')).toEqual([['2',event]])
+ expect(encodeStateAsUpdate(doc)).toEqual(before)
+})
 async function torchRoom(mode: "pair" | "dark") {
     torches = mode
     await joined()

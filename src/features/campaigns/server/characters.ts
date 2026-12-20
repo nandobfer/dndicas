@@ -226,6 +226,8 @@ export async function characters(ctx: Context): Promise<Result> {
         if (!ctx.write) return { data: null, key: doc.portraitKey }
         if (ctx.preflight) return { data: null }
         previous = doc.portraitKey
+        const choice=ctx.body as import('../media/schema').Selection|null
+        doc.portraitAsset=choice?.assetId;doc.portraitFrame=choice?.framing
         doc.portraitKey = ctx.portraitKey
         doc.sheet.photo = ctx.portraitKey ? `/api/campaigns/${campaignId}/characters/${resource}/portrait?v=${doc.revision + 1}` : null
     } else if (action) throw missing()

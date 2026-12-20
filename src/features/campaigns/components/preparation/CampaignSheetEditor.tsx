@@ -11,17 +11,49 @@ import { campaignSheetClient } from "../../api/campaign-sheet-client"
 import type { Campaign } from "../../types"
 import type { Card } from "./CampaignCharacters"
 
-function Editor({ id, editable, compact }: { id: string; editable: boolean; compact: boolean }) {
+import { ImageSourcePicker } from "../media/ImageSourcePicker"
+function Editor({
+    id,
+    editable,
+    compact,
+    campaign,
+    applyPortrait,
+}: {
+    id: string
+    editable: boolean
+    compact: boolean
+    campaign: Campaign
+    applyPortrait: ReturnType<typeof campaignSheetClient>["applyPortrait"]
+}) {
     const query = useSheet(id)
     if (!query.data) return <p>{query.isError ? "Não foi possível abrir a ficha." : "Carregando ficha…"}</p>
     const sheet = query.data as typeof query.data & { canEdit: boolean }
     return (
-        <SheetForm
-            sheet={sheet}
-            layoutMode={compact ? "compact" : "responsive"}
-            editMode={editable && sheet.canEdit ? "editable" : "read-only"}
-            navigateOnSlugChange={false}
-        />
+        <>
+            {editable && sheet.canEdit && (
+                <ImageSourcePicker
+                    campaign={campaign}
+                    to={{
+                        kind: "characters",
+                        target: id,
+                        current: sheet.photo,
+                        description: [sheet.name, sheet.race, sheet.class, sheet.appearance, sheet.hair, sheet.eyes, sheet.skin]
+                            .filter(Boolean)
+                            .join(", "),
+                        apply: async (choice) => {
+                            await applyPortrait(choice)
+                            await query.refetch()
+                        },
+                    }}
+                />
+            )}
+            <SheetForm
+                sheet={sheet}
+                layoutMode={compact ? "compact" : "responsive"}
+                editMode={editable && sheet.canEdit ? "editable" : "read-only"}
+                navigateOnSlugChange={false}
+            />
+        </>
     )
 }
 export function CampaignSheetEditor({
@@ -102,7 +134,7 @@ export function CampaignSheetEditor({
             )}
             <div inert={paused}>
                 <CharacterSheetClientProvider config={hpBusy ? { ...editor.config, hpBusy } : editor.config}>
-                    <Editor id={card._id} editable={editable} compact={!!apply} />
+                    <Editor id={card._id} editable={editable} compact={!!apply} campaign={campaign} applyPortrait={editor.applyPortrait} />
                 </CharacterSheetClientProvider>
             </div>
             <ConfirmDialog

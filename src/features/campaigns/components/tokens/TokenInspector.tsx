@@ -5,7 +5,9 @@ import { Input } from "@/components/ui/opex/input"
 import { references, layers, type View, type Command } from "../../tokens/schema"
 import { titles } from "./TokenLayers"
 import { TokenFramingEditor } from "./TokenFramingEditor"
+import { ImageSourcePicker } from "../media/ImageSourcePicker"
 export function TokenInspector({
+    campaign,
     unit = "m",
     responsible,
     preview,
@@ -15,6 +17,7 @@ export function TokenInspector({
     remove,
 }: {
     items: View[]
+    campaign?: import("../../types").Campaign
     unit?: "m" | "ft"
     responsible?: string
     preview?: import("../vision/TokenLightSettings").PreviewOptions
@@ -67,17 +70,28 @@ export function TokenInspector({
                                 Aplicar propriedades
                             </Button>
                             <TokenLightSettings item={t} unit={unit} responsible={responsible} save={edit} preview={preview} />
+                            {campaign && t.kind === "image" && (
+                                <ImageSourcePicker
+                                    campaign={campaign}
+                                    label="Trocar imagem"
+                                    to={{
+                                        kind: "token",
+                                        description: t.name,
+                                        current: t.image,
+                                        replacement: t,
+                                        token: (assetId, _, __, framing) => commit({ action: "replaceImage", target, assetId, framing }),
+                                    }}
+                                />
+                            )}
+                            {(t.kind === "character" || t.kind === "npc") && (
+                                <p>Altere o retrato na ficha para atualizar todas as representações.</p>
+                            )}
                         </>
                     )}
                     <div className="flex flex-wrap gap-1">
                         {!items.some((i) => i.kind === "pseudo") &&
                             layers.map((l) => (
-                                <Button
-                                    size="sm"
-                                    key={l}
-                                    variant={l === t.layer ? "default" : "secondary"}
-                                    onClick={() => edit({ layer: l })}
-                                >
+                                <Button size="sm" key={l} variant={l === t.layer ? "default" : "secondary"} onClick={() => edit({ layer: l })}>
                                     {titles[l]}
                                 </Button>
                             ))}

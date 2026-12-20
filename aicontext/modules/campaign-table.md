@@ -1,5 +1,7 @@
 # Mesa de Campanhas
 
+`MediaWindow` mantém a [biblioteca](campaign-media.md) fora do ciclo de montagem da cena. Apresentação automática vem de `TableSession.media`; os avisos privados atualizam a lista, inclusive sem sala publicada.
+
 Desde a DND-96 a imagem publicada para jogadores é recortada pelo servidor. Consulte [visão](campaign-vision.md) antes de alterar a entrega do mapa, os caches e o Canvas.
 
 Desde a DND-97, `commitTable` também registra a [exploração](campaign-exploration.md) após alterações espaciais, dentro da transação. A ação `exploration` tem recuperação por UUID e fica fora da pilha reversível.

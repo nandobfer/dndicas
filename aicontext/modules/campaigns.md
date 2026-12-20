@@ -1,5 +1,7 @@
 # Campanhas com mestre humano
 
+A [biblioteca](campaign-media.md) é privada por campanha. Saída e remoção retiram o membro das concessões na mesma transação. A escolha de retrato usa `If-Match` e a fila de gravação da ficha.
+
 O [combate](campaign-combat.md) pertence à campanha e sobrevive à troca de cena. A preparação e a mesa editam as mesmas instâncias. Ao desvincular, retire a referência do encontro na transação. Depois da confirmação, `refreshCombat` atualiza a sala mesmo sem Pusher.
 
 O [histórico de dados](campaign-dice.md) é da campanha e sobrevive à troca ou exclusão de cenas. Exige `campaigns.play` e vínculo ativo. O arquivamento impede novos lançamentos.

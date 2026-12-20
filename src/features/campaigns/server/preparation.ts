@@ -77,20 +77,31 @@ export function checkVersion(ctx: Context, revision: number) {
 }
 export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Result>) {
     return withRoute<{ id: string }>(async ({ req, params }) => {
-        const { id: userId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
+        const { id: userId, realUserId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
         const path = (params as { path?: string[] }).path ?? []
         const [resource, action, row] = path
-        if (path.length > 3 || (resource && !objectId.safeParse(resource).success) || (row && !objectId.safeParse(row).success))
-            throw missing()
+        if (path.length > 3 || (resource && !objectId.safeParse(resource).success) || (row && !objectId.safeParse(row).success)) throw missing()
         const write = req.method !== "GET",
             portrait = action === "portrait"
         const body = write && !portrait && req.method !== "DELETE" ? await req.json().catch(() => null) : null
         let portraitKey: string | undefined, originalKey: string | undefined
+        const choice =
+            portrait && req.method === "POST" && req.headers.get("content-type")?.includes("application/json")
+                ? (await import("../media/schema")).selection.safeParse(await req.json().catch(() => null))
+                : undefined
+        if (choice && realUserId && realUserId !== userId) throw missing()
+        if (choice && !choice.success) throw invalid()
         await dbConnect()
         async function execute(session: ClientSession, preflight = false) {
             const { campaign, member } = await requireCampaignMember(params.id, userId, session)
             const id = String(campaign._id)
             const owner = campaign.ownerId === userId && member.role === "owner"
+            if (choice?.data) {
+                if (kind === "npcs" && !owner) throw forbidden()
+                await (
+                    await import("./media/access")
+                ).asset({ campaignId: id, owner, memberId: String(member._id) }, choice.data.assetId, session)
+            }
             if (write) {
                 requireActiveCampaign(campaign.status)
                 if (!preflight) {
@@ -106,7 +117,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 editable: campaign.status === "active",
                 session,
                 req,
-                body,
+                body: choice?.data ?? body,
                 resource,
                 action,
                 row,
@@ -120,7 +131,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 await (await import("./combat")).detach(id, `${kind === "characters" ? "character" : "npc"}:${resource}`, userId, session)
             if (!preflight && result.effect && (action === "control" || (!action && req.method === "DELETE")))
                 await (await import("./exploration")).exploreActive(id, campaign.table?.activeScene, session)
-            return { ...result, id, ownerId: campaign.ownerId }
+            return { ...result, id, ownerId: campaign.ownerId, owner, memberId: String(member._id) }
         }
         async function prepare() {
             // Primeiro autoriza a origem. O storage fica fora dos retries e a transação final revalida o acesso.
@@ -129,8 +140,11 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                 if (check.revision !== undefined || check.preview) return check
                 originalKey = sourceKey(check.sourceImage, kind)
                 if (portrait || originalKey) {
-                    portraitKey = `campaigns/${check.id}/${randomUUID()}`
-                    if (originalKey && /^https?:\/\//i.test(originalKey)) await copyCatalogPortrait(originalKey, portraitKey)
+                    portraitKey = choice?.data
+                        ? `campaigns/${check.id}/media/${choice.data.assetId}/variants/${randomUUID()}`
+                        : `campaigns/${check.id}/${randomUUID()}`
+                    if (choice?.data) await (await import("./media/files")).crop({ ...check, campaignId: check.id }, choice.data, portraitKey)
+                    else if (originalKey && /^https?:\/\//i.test(originalKey)) await copyCatalogPortrait(originalKey, portraitKey)
                     else if (originalKey) await copyFile(originalKey, portraitKey)
                     else await uploadCampaignImage(req, portraitKey)
                 }
@@ -148,6 +162,12 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
         if (portrait && !write) {
             if (!result.key) throw missing()
             const file = await getFileObject(result.key)
+            try {
+                if ((await mongoose.connection.transaction((s) => execute(s))).key !== result.key) throw missing()
+            } catch (error) {
+                await file.body?.cancel().catch(() => undefined)
+                throw error
+            }
             return new Response(file.body, {
                 headers: {
                     "Cache-Control": "private, no-store",

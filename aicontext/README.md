@@ -111,6 +111,7 @@ Arquivos:
 - **[opex-agent.md](./modules/opex-agent.md)**: Agente Opex, o assistente por chat para todos (visitantes, usuários e administradores)
 - **[maddox.md](./modules/maddox.md)**: Agente Maddox e a fundação das Campanhas Maddox (modelos, configuração, roteiros de entrevista, sessões do OpenCode)
 - **[campaigns.md](./modules/campaigns.md)**: campanhas com mestre humano, lobby, participantes, cores, convites e presença versionada (`/campanhas`).
+- **[campaign-media.md](./modules/campaign-media.md)**: biblioteca privada, retratos, geração, cotas, concessões e apresentações dirigidas.
 - **[campaign-maps.md](./modules/campaign-maps.md)**: biblioteca privada, versões, Canvas 2D e calibração da grade.
 - **[campaign-table.md](./modules/campaign-table.md)**: cenas privadas, publicação, mesa, presença e extensões do Canvas.
 - **[campaign-tokens.md](./modules/campaign-tokens.md)**: tokens, camadas, permissões de movimento, gestos, arquivos e histórico da mesa.

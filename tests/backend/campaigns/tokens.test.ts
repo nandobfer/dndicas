@@ -299,6 +299,18 @@ it("permite cancelar enquanto o aviso inicial ao mestre ainda aguarda o Pusher",
         release()
     }
 })
+it.each([true,false])('troca apenas a imagem da biblioteca e conserva histórico; rascunho=%s',async draft=>{
+ const keys=await Promise.all(['a','b'].map(async key=>String((await TokenAssets.create({campaignId:id,operation:oid(),mediaId:oid(),state:'ready',ratio:1,key,mime:'image/png'}))._id)))
+ expect((await call(add({kind:'image',assetId:keys[0],name:'Selo'}),{draft})).status).toBe(200)
+ const original=(await read(draft)).items[0],target=references([original])[0]
+ expect((await call({action:'replaceImage',target,assetId:keys[1]},{draft,version:(await read(draft)).version})).status).toBe(200)
+ const next=await read(draft);expect(next.items[0]).toMatchObject({id:original.id,position:original.position,size:original.size,framing:original.framing});expect(next.items[0].image).not.toBe(original.image)
+ await TokenAssets.updateMany({campaignId:id},{updatedAt:new Date(0)},{timestamps:false});await collectOrphans(id,'gm');expect(m.remove).not.toHaveBeenCalled()
+ expect((await call({action:'undo',operation:next.undo},{draft,version:next.version})).status).toBe(200)
+ const undone=await read(draft)
+ expect((await call({action:'redo',operation:undone.redo},{draft,version:undone.version})).status).toBe(200)
+ const row=await Tokens.findOne({campaignId:id,id:original.id});expect(draft?row?.draft:row?.live).toMatchObject({assetId:keys[1]})
+})
 it("limpa apenas imagens sem referência na cena ou no histórico reversível", async () => {
     const keys = ["livre", "compartilhado", "historico"]
     for (const key of keys) {

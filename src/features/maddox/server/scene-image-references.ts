@@ -53,28 +53,7 @@ export function storageKeyOfUrl(url: string): string | null {
     }
 }
 
-async function readLimited(stream: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array | null> {
-    const reader = stream.getReader()
-    const chunks: Uint8Array[] = []
-    let size = 0
-    for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        size += value.byteLength
-        if (size > max) {
-            await reader.cancel().catch(() => undefined)
-            return null
-        }
-        chunks.push(value)
-    }
-    const out = new Uint8Array(size)
-    let offset = 0
-    for (const chunk of chunks) {
-        out.set(chunk, offset)
-        offset += chunk.byteLength
-    }
-    return out
-}
+import {readLimited} from '@/features/ai/server/image-references'
 
 /** Carrega uma imagem cadastrada: do storage (URL do proxy) ou por `fetch` (URL externa), com teto de tamanho e tempo. */
 export async function loadReferenceImage(url: string): Promise<AiReferenceImage | null> {

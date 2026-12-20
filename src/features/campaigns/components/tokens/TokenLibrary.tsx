@@ -5,6 +5,7 @@ import { StaticMemberAvatar } from "@/features/campaign-shared/components/visual
 import type { Campaign } from "../../types"
 import type { Origin } from "../../tokens/schema"
 import { usePreparation } from "../../hooks/usePreparation"
+import { ImageSourcePicker } from "../media/ImageSourcePicker"
 import { TokenUploadDialog } from "./TokenUploadDialog"
 export function TokenLibrary({ campaign, choose }: { campaign: Campaign; choose: (o: Origin, image?: string) => void }) {
     const [tab, pick] = useState(0),
@@ -40,7 +41,18 @@ export function TokenLibrary({ campaign, choose }: { campaign: Campaign; choose:
                 ))}
             </div>
             {tab === 2 ? (
-                <TokenUploadDialog campaignId={campaign.id} choose={choose} />
+                <>
+                    <TokenUploadDialog campaignId={campaign.id} choose={choose} />
+                    <ImageSourcePicker
+                        label="Gerar com IA ou escolher da biblioteca"
+                        campaign={campaign}
+                        to={{
+                            kind: "token",
+                            description: "",
+                            token: (assetId, name, image, framing) => choose({ kind: "image", assetId, name, framing }, image),
+                        }}
+                    />
+                </>
             ) : tab === 3 ? (
                 <Button onClick={() => choose({ kind: "pseudo", name: "Marcador privado" })}>Posicionar marcador privado</Button>
             ) : (
@@ -58,9 +70,7 @@ export function TokenLibrary({ campaign, choose }: { campaign: Campaign; choose:
                                       <button
                                           key={origin.kind === "npc" ? origin.npcId : origin.characterId}
                                           draggable
-                                          onDragStart={(e) =>
-                                              e.dataTransfer.setData("application/x-campaign-token", JSON.stringify(origin))
-                                          }
+                                          onDragStart={(e) => e.dataTransfer.setData("application/x-campaign-token", JSON.stringify(origin))}
                                           className="flex w-full items-center gap-3 rounded-xl border border-white/10 p-2 text-left hover:bg-primary/15"
                                           onClick={() => (img ? choose(origin, img) : choose(origin))}
                                       >
