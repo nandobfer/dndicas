@@ -115,17 +115,29 @@ it("mantém somente áudio para novos participantes, reconcilia ao reconectar e 
     ac.abort()
     expect(room.eventNames()).toHaveLength(0)
 })
-it("usa Web Audio e recusa saída que o SDK não consegue rotear", async () => {
+it("usa Web Audio e recusa saída que o SDK não consegue rotear", async ({ onTestFinished }) => {
+    const close = vi.fn(async () => {})
+    class TestAudioContext {
+        close = close
+    }
+    vi.stubGlobal("AudioContext", TestAudioContext)
+    onTestFinished(() => {
+        vi.unstubAllGlobals()
+    })
     mock.output.mockReturnValueOnce(false)
     mock.switchActiveDevice.mockClear()
     const ac = new AbortController(),
-        s = session(ac.signal, vi.fn(), vi.fn())
+        update = vi.fn(),
+        s = session(ac.signal, update, vi.fn())
     await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
-    expect(mock.room.mock.lastCall![1].webAudioMix).toBe(true)
+    const context = mock.room.mock.lastCall![1].webAudioMix.audioContext
+    expect(context).toBeInstanceOf(AudioContext)
+    expect(update.mock.lastCall![0].peers[1].audioContext).toBe(context)
     expect(s.outputSelection).toBe(false)
     await expect(s.select("audiooutput", "headphones")).rejects.toThrow()
     expect(mock.switchActiveDevice).not.toHaveBeenCalled()
     ac.abort()
+    expect(close).toHaveBeenCalledOnce()
 })
 it.each([
     ["NotAllowedError", "negada"],

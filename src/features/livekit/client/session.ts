@@ -9,6 +9,7 @@ export interface Peer {
     speaking?: boolean
     video?: Track
     audio?: RemoteAudioTrack
+    audioContext?: AudioContext
 }
 export interface Snapshot {
     peers: Peer[]
@@ -25,12 +26,16 @@ export function mediaError(e: unknown, device: string) {
 }
 export function session(signal: AbortSignal, update: (s: Snapshot) => void, ended: (reason: "duplicate" | "removed" | "lost") => void) {
     let room: Room | undefined
+    let mix: AudioContext | undefined
     let outputSelection = false
     let mic: ReturnType<typeof capture> | undefined, camera: ReturnType<typeof capture> | undefined
     let only = false
     let refresh = () => {}
     let lost: (kind: MediaDeviceKind) => void = () => {}
     function close() {
+        const context = mix
+        mix = undefined
+        if (context) void context.close().catch(() => {})
         const r = room
         if (!r) return
         room = undefined
@@ -57,7 +62,8 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
             signal.throwIfAborted()
             // WebKit precisa de ganho por faixa. Onde há seleção de saída, preserve o roteamento pelos elementos.
             outputSelection = supportsAudioOutputSelection()
-            const r = (room = new Room({ adaptiveStream: true, dynacast: true, webAudioMix: !outputSelection }))
+            mix = outputSelection ? undefined : new AudioContext()
+            const r = (room = new Room({ adaptiveStream: true, dynacast: true, webAudioMix: mix ? { audioContext: mix } : false }))
             mic = capture(r, Track.Source.Microphone, "audioinput", () => lost("audioinput"))
             camera = capture(r, Track.Source.Camera, "videoinput", () => lost("videoinput"))
             const subscribe = () => {
@@ -81,6 +87,7 @@ export function session(signal: AbortSignal, update: (s: Snapshot) => void, ende
                         mic: p.isMicrophoneEnabled,
                         video: !only && p.isCameraEnabled ? p.getTrackPublication(Track.Source.Camera)?.track : undefined,
                         audio: audio instanceof RemoteAudioTrack ? audio : undefined,
+                        audioContext: mix,
                     }
                 })
                 update({

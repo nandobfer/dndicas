@@ -19,6 +19,10 @@
 
 No Chromium, `dnd-94-browser.cjs` substituiu a faixa silenciada por outra com tom contínuo. Um `AudioWorklet` instalado antes da troca mediu todas as amostras desde o primeiro bloco. Antes da correção o pico chegou a 0,743. Após a correção o pico ficou em zero por pelo menos 200 blocos, incluindo a retomada com `Room.startAudio()`. Ao clicar em **Voltar a ouvir**, o pico ultrapassou 0,1 na mesma faixa. A verificação em iPhone físico permanece pendente.
 
+### Revisão 3 — retomada a 1%
+
+No mesmo ensaio, a seta direita no controle deslizante elevou o volume de 0% a 1%. O `AudioWorklet` registrou o pico desde antes da alteração até pelo menos 100 blocos após detectar o tom. Antes da correção, o pico chegou a 0,873. Depois, ficou em 0,010 tanto na faixa substituta quanto ao repetir a transição na mesma faixa. O silêncio em zero e a retomada pelo botão também passaram. Ensaio em Chromium com Web Audio; falta validar em iPhone físico.
+
 ## Matriz de aceite
 
 Parcial indica evidência de componente ou teste isolado. Bloqueado indica que a verificação exige o ambiente externo. Para concluir, usar uma campanha ativa com cena e tokens, mestre e dois jogadores em sessões independentes, Pusher e Hocuspocus disponíveis e [sinalização segura](livekit.md) verificada. Conferir no servidor a desativação da reativação remota antes de V11.

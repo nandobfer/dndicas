@@ -45,8 +45,8 @@ const mocks = {
             let audio=new RemoteAudioTrack(source.stream.getAudioTracks()[0],'test',null,ctx)
             const room=new Room({webAudioMix:{audioContext:ctx}})
             room.remoteParticipants.set('b',{audioTrackPublications:new Map([['test',{track:audio}]]),setAudioContext(){}})
-            const sync=(blocked,reconnecting)=>update({blocked,reconnecting,peers:[{local:true,identity:'a'},{identity:'b',audio}]})
-            window.gain=()=>audio.gainNode.gain.value
+            const sync=(blocked,reconnecting)=>update({blocked,reconnecting,peers:[{local:true,identity:'a'},{identity:'b',audio,audioContext:ctx}]})
+            window.gain=()=>audio.gainNode.gain.value*(audio.webAudioPluginNodes[0]?.gain.value??1)
             window.replaceMuted=async()=>{
                 // O medidor fica entre a saída do SDK e o destino físico, antes da troca.
                 const code=\`registerProcessor('peak',class extends AudioWorkletProcessor {
@@ -125,6 +125,7 @@ async function run() {
             await page.mouse.click(x, y)
             assert.equal(await page.evaluate(() => window.clicked), mode)
             await page.getByText("Ouvir chamada").click()
+            await page.getByText("Ouvir chamada").waitFor({ state: "hidden" })
             await page.evaluate(() => window.resume())
             await page.waitForFunction(() => Math.abs(window.gain() - 0.25) < 0.001)
             assert.equal(await page.locator("audio").evaluate((el) => el.muted), true)
@@ -139,6 +140,22 @@ async function run() {
             await page.waitForFunction(() => window.blocks >= 200)
             assert.equal(await page.evaluate(() => window.peak), 0)
             assert.equal(await page.locator("audio").evaluate((el) => el.srcObject), null)
+            const slider = page.getByRole("slider", { name: "Volume de Bia" })
+            for (const transition of ["faixa substituída", "mesma faixa"]) {
+                await slider.press("ArrowRight")
+                assert.equal(await slider.getAttribute("aria-valuenow"), "1")
+                await page.waitForFunction(() => window.peak > 0.009)
+                const start = await page.evaluate(() => window.blocks)
+                await page.waitForFunction((n) => window.blocks >= n + 100, start)
+                const peak = await page.evaluate(() => window.peak)
+                console.log(transition, "pico de 0% a 1%:", peak)
+                assert.ok(peak <= 0.0101)
+                await slider.press("ArrowLeft")
+                await page.waitForFunction(() => document.querySelector("audio").srcObject === null)
+                const muted = await page.evaluate(() => window.blocks)
+                await page.waitForFunction((n) => window.blocks >= n + 50, muted)
+                await page.evaluate(() => { window.peak = 0 })
+            }
             await page.getByText("Voltar a ouvir").click()
             await page.waitForFunction(() => window.peak > 0.1)
             console.log(mode, "OK: clique sobre cartão, saída do sistema, ganho 25% e 0%")
