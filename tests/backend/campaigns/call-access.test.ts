@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server"
-import { beforeEach, it, expect, vi } from "vitest"
+import { afterEach, beforeEach, it, expect, vi } from "vitest"
+afterEach(() => vi.unstubAllEnvs())
 import { POST } from "@/app/api/campaigns/[id]/call/access/route"
 import { DomainError } from "@/lib/api/route"
 const mock = vi.hoisted(() => ({ access: vi.fn(), member: vi.fn(), write: vi.fn(), jwt: vi.fn(), config: vi.fn() }))
@@ -10,6 +11,7 @@ vi.mock("@/features/campaigns/server/access", async (orig) => ({
 vi.mock("@/features/campaigns/models", () => ({ MemberModel: { distinct: async () => ["a", "b"] } }))
 vi.mock("@/features/livekit/server/recovery", () => ({ admissions: () => ({ updateOne: mock.write }) }))
 vi.mock("@/features/livekit/server/config", () => ({ config: mock.config }))
+vi.mock("@/features/livekit/server/rotation", () => ({ withGate: (_: boolean, action: () => Promise<unknown>) => action() }))
 vi.mock("@/features/perfix/server/access", () => ({ requireAccess: mock.access }))
 vi.mock("next-auth/jwt", () => ({ getToken: mock.jwt }))
 vi.mock("@/features/auth/auth-options", () => ({ getAuthIntegrationSettings: async () => ({ maxAgeSeconds: 900 }) }))
@@ -25,6 +27,7 @@ const send = (body: unknown = { accessVersion: 1 }, origin = "https://teste.loca
     )
 const link = { campaign: { _id: "abc", status: "active", accessVersion: 1 }, member: { _id: "b", role: "player" } }
 beforeEach(async () => {
+    vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", "1")
     vi.resetAllMocks()
     mock.access.mockResolvedValue({ userId: "user", realUserId: "user" })
     mock.member.mockResolvedValue(link)

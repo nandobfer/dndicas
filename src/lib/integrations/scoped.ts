@@ -16,7 +16,7 @@ export function scopedService(
     name: "livekit" | "hocuspocus",
     settings: (values: Record<string, unknown>) => unknown,
     invalidateRooms: () => void,
-    beforeChange?: () => Promise<void>,
+    withChange?: (save: () => Promise<void>) => Promise<void>,
 ) {
     const key = (id: string) => (id === name ? deployment(name).storage : id)
     function logical<T extends { integrationId: string }>(row: T): T {
@@ -54,13 +54,15 @@ export function scopedService(
                             )
                         }
                     }
-                    if (id === name) await beforeChange?.()
-                    await store.set(key(id), v, a)
+                    const save = () => store.set(key(id), v, a)
+                    if (id === name && withChange) await withChange(save)
+                    else await save()
                     if (id === name) invalidateRooms()
                 },
                 async remove(id) {
-                    if (id === name) await beforeChange?.()
-                    await (await base()).configs.remove(key(id))
+                    const remove = async () => (await base()).configs.remove(key(id))
+                    if (id === name && withChange) await withChange(remove)
+                    else await remove()
                     if (id === name) invalidateRooms()
                 },
             },

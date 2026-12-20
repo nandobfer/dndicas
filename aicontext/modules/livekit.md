@@ -1,5 +1,11 @@
 # LiveKit — DND-93
 
+`LIVEKIT_SIGNAL_LOGS_SAFE=1` é a confirmação do operador de que o proxy e os coletores foram protegidos. Sem ela `issue` recusa ingressos, inclusive no diagnóstico. Ver procedimento em [operação](../../docs/campaigns/livekit.md).
+
+O documento em `livekit_rotation` coordena processos por implantação. Ingressos e diagnósticos usam leases compartilhados; a alteração administrativa exige exclusividade antes de consultar pendências e até concluir a persistência. O lease dura 120 s, renovado a cada 30 s. A alteração falha se ainda houver um diagnóstico ou uma admissão após a drenagem. Cada expulsão reivindica atomicamente um `claim` por 60 s, além do `nonce`. Só o titular pode finalizar ou devolver o trabalho. O `closing` continua bloqueando reentrada após falha. A central usa `livekit-recovery:<instância>` para a agenda e o lease, preservando o ID lógico na interface. A prévia não reivindica as demais rotinas automáticas.
+
+No lobby, participantes remotos sem associação disparam nova leitura do mapa com atraso de 1 a 15 s. A tentativa é cancelada ao resolver a identidade, sair ou desmontar o card.
+
 `src/features/livekit` concentra SDKs, diagnóstico e recuperação. O cliente carrega `livekit-client` após o gesto. `session` controla sala, eventos, faixas e encerramento; `CampaignCall` anexa cada faixa ao seu elemento e exclui retorno local de áudio. Pusher atualiza dados do lobby, LiveKit determina quem está conectado. O card da campanha não tem operação de gravação.
 
 `POST /api/campaigns/[id]/call/access` recebe somente `{accessVersion}`. Auth.js fornece identidade e validade, Perfix exige `campaigns.play` e o domínio exige `joined` e `active`. A API compara origem, identidade e versão, emite JWT de até 60 s e revalida a campanha. Resposta `private, no-store`; não usar cache de queries, URL, eventos ou logs para transportar o token. GET no mesmo caminho atualiza a associação identidade/vínculo sem emitir JWT. A identidade é estável por vínculo e implantação; a sala inclui também a versão de acesso. A segunda aba substitui a primeira.

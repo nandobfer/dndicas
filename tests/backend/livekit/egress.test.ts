@@ -23,6 +23,7 @@ vi.mock("mongoose", () => ({ default: { connection: { collection: () => mock } }
 vi.mock("@/features/livekit/server/config", () => ({ config: async () => c }))
 vi.mock("@/features/perfix/server/access", () => mock)
 vi.mock("@/lib/db", () => ({ recordAudit: vi.fn() }))
+vi.mock("@/features/livekit/server/rotation", () => ({ withGate: (_: boolean, action: () => Promise<unknown>) => action() }))
 vi.mock("@/lib/integrations/config", () => ({
     getIntegration: async () => ({
         version: "v",

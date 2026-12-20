@@ -1,9 +1,15 @@
-import { expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
+afterEach(() => vi.unstubAllEnvs())
 import * as sdk from "livekit-server-sdk"
 import { campaignRoom, issue } from "@/features/livekit/server/tokens"
 import type { Config } from "@/features/livekit/server/config"
 const c = { sdk, key: "preview", secret: "s".repeat(48), prefix: "preview:1:", serverUrl: "wss://example.org" } as Config
+it.each([true, false])("bloqueia JWT sem liberação do proxy, diagnóstico=%s", async (diagnostic) => {
+    vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", undefined)
+    await expect(issue(c, c.prefix + "room", "opaque", Date.now() + 60000, diagnostic)).rejects.toThrow("Sinalização pública")
+})
 it("isola sala e versão e concede somente mídia com prazo curto", async () => {
+    vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", "1")
     const room = campaignRoom(c.prefix, "abc", 1)
     expect(new Set([room, campaignRoom(c.prefix, "abc", 2), campaignRoom("prod:", "abc", 1), campaignRoom(c.prefix, "b", 1)]).size).toBe(4)
     const g = await issue(c, room, "opaque", Date.now() + 240000)

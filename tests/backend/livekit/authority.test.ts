@@ -56,7 +56,7 @@ it.each(["sessão", "permissão", "vínculo"])("revoga ao perder %s", async (cau
     if (cause === "vínculo") stubs.isActiveCampaignMember.mockResolvedValue(false)
     await review()
     expect(stubs.removeParticipant).toHaveBeenCalledTimes(1)
-    expect(stubs.deleteOne).toHaveBeenCalledWith({ _id: "id", nonce: "nonce" })
+    expect(stubs.deleteOne).toHaveBeenCalledWith({ _id: "id", nonce: "nonce", claim: expect.any(String) })
 })
 it("descarta revalidação anterior ao novo ingresso", async () => {
     stubs.updateOne.mockResolvedValue({ matchedCount: 0 })

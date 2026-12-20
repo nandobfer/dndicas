@@ -4,6 +4,7 @@ import { requireAccess } from "@/features/perfix/server/access"
 import { config } from "@/features/livekit/server/config"
 import { campaignRoom, issue, opaque } from "@/features/livekit/server/tokens"
 import { admissions } from "@/features/livekit/server/recovery"
+import { withGate } from "@/features/livekit/server/rotation"
 import { MemberModel } from "../../models"
 import { requireActiveCampaign, requireCampaignMember } from "../access"
 import type { CampaignCallAccess } from "@/features/livekit/types"
@@ -41,44 +42,46 @@ export async function admit(
     const recent = (attempts.get(user) ?? []).filter((t) => t > now - 60000)
     if (recent.length >= 10) throw new DomainError(429, "Aguarde um minuto para tentar novamente.")
     attempts.set(user, [...recent, now])
-    const c = await config()
-    const room = campaignRoom(c.prefix, canonical, version)
-    const identity = opaque(c.prefix, canonical, String(member._id))
-    const participants = await participantMap(c.prefix, canonical)
-    const grant = await issue(c, room, identity, expires)
-    const actor = await requireAccess("campaigns.play")
-    if (actor.realUserId !== user || actor.userId !== user) throw new DomainError(403, "Identidade inválida.")
-    const nonce = randomUUID(),
-        _id = opaque(room, identity)
-    const result = await admissions().updateOne(
-        { _id, closing: { $ne: true } },
-        {
-            $set: {
-                instance: c.instance,
-                campaign: canonical,
-                user,
-                identity,
-                version,
-                sessionVersion,
-                expires,
-                revision: c.version,
-                viewAs: actor.viewAsHeader,
-                nonce,
-                closing: false,
+    return withGate(false, async () => {
+        const c = await config()
+        const room = campaignRoom(c.prefix, canonical, version)
+        const identity = opaque(c.prefix, canonical, String(member._id))
+        const participants = await participantMap(c.prefix, canonical)
+        const grant = await issue(c, room, identity, expires)
+        const actor = await requireAccess("campaigns.play")
+        if (actor.realUserId !== user || actor.userId !== user) throw new DomainError(403, "Identidade inválida.")
+        const nonce = randomUUID(),
+            _id = opaque(room, identity)
+        const result = await admissions().updateOne(
+            { _id, closing: { $ne: true } },
+            {
+                $set: {
+                    instance: c.instance,
+                    campaign: canonical,
+                    user,
+                    identity,
+                    version,
+                    sessionVersion,
+                    expires,
+                    revision: c.version,
+                    viewAs: actor.viewAsHeader,
+                    nonce,
+                    closing: false,
+                },
             },
-        },
-        { upsert: true },
-    )
-    if (!result.acknowledged) throw stale()
-    const revision = (await config()).version
-    const current = await requireCampaignMember(canonical, user)
-    requireActiveCampaign(current.campaign.status)
-    if (
-        current.campaign.accessVersion !== version ||
-        String(current.member._id) !== String(member._id) ||
-        revision !== c.version ||
-        Date.parse(grant.expiresAt) <= Date.now()
-    )
-        throw stale()
-    return { ...grant, accessVersion: version, participants }
+            { upsert: true },
+        )
+        if (!result.acknowledged) throw stale()
+        const revision = (await config()).version
+        const current = await requireCampaignMember(canonical, user)
+        requireActiveCampaign(current.campaign.status)
+        if (
+            current.campaign.accessVersion !== version ||
+            String(current.member._id) !== String(member._id) ||
+            revision !== c.version ||
+            Date.parse(grant.expiresAt) <= Date.now()
+        )
+            throw stale()
+        return { ...grant, accessVersion: version, participants }
+    })
 }

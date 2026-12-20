@@ -17,6 +17,7 @@ import { authorizeIntegrationRequest, integrationPermissions } from "./authorize
 import { legacyEnv } from "./legacy-env"
 import { scopedPersistence } from '@/features/hocuspocus/server/persistence'
 import { scopedService } from './scoped'
+import { liveKitCron } from './livekit-cron'
 import { validateEndpoints } from '@/features/livekit/server/config'
 import { scheduleReview } from '@/features/livekit/server/events'
 import { withLegacyEnvDecrypt, withLegacyEnvKeys } from "./legacy-ai-keys"
@@ -40,9 +41,9 @@ let mongoosePersistence: Promise<IntegrationsPersistence> | null = null
 const basePersistence = () => (mongoosePersistence ??= import("@nandobfer/integracoes/mongoose").then((module) => module.mongoosePersistence()))
 
 const tablePersistence = scopedPersistence(basePersistence)
-const scoped = scopedService(async () => tablePersistence, 'livekit', validateEndpoints, () => scheduleReview(), async () => {
+const scoped = scopedService(async () => tablePersistence, 'livekit', validateEndpoints, () => scheduleReview(), async (save) => {
     try {
-        await (await import('@/features/livekit/server/recovery')).prepareRotation()
+        await (await import('@/features/livekit/server/recovery')).rotate(save)
     } catch {
         throw new IntegrationUpdateError('Aguarde o encerramento dos diagnósticos e das chamadas antes de substituir as credenciais.')
     }
@@ -55,7 +56,7 @@ export const integrations = createIntegrationsServer<IntegrationConfigMap>({
     },
     // `GOOGLE_API_KEY` do `.env` legado continua valendo para o Gemini sem chaveiro salvo (lida em memória, nunca gravada).
     secretBox: withLegacyEnvDecrypt(secretBox),
-    persistence: extendPersistence({ configs: { list: async () => withLegacyEnvKeys(await scoped.configs.list()) } }, async()=>scoped),
+    persistence: extendPersistence({ configs: { list: async () => withLegacyEnvKeys(await scoped.configs.list()) }, cronStates: liveKitCron(basePersistence) }, async()=>scoped),
     audit: (entry) => recordAudit({ userId: entry.userId, entidade: entry.entidade, entidadeId: entry.entidadeId, acao: entry.acao as AcaoAuditoriaTipo, antes: entry.antes, depois: entry.depois }),
     logger: centralLogger,
     realtime: {

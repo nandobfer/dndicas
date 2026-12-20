@@ -5,9 +5,9 @@ import { renderWithQueryClient } from "../test-utils"
 import { CampaignCall } from "@/features/campaigns/components/call/CampaignCall"
 import type { Campaign } from "@/features/campaigns/types"
 import type { Snapshot } from "@/features/livekit/client/session"
-const mock = vi.hoisted(() => ({ post: vi.fn(), toggle: vi.fn(), connect: vi.fn(), listen: vi.fn(), stop: vi.fn() }))
+const mock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toggle: vi.fn(), connect: vi.fn(), listen: vi.fn(), stop: vi.fn() }))
 vi.mock("@/lib/api", () => ({
-    api: { post: mock.post, get: async () => ({ data: [{ identity: "peer", memberId: "2" }] }) },
+    api: { post: mock.post, get: mock.get },
     unwrapApi: (x: unknown) => x,
 }))
 let update: (s: Snapshot) => void, end: (reason: string) => void
@@ -51,6 +51,21 @@ beforeEach(() => {
     mock.connect.mockImplementation(() => update(snapshot))
 })
 afterEach(() => vi.unstubAllGlobals())
+it("recupera o áudio após falha na associação, sem alteração de IDs ou reingresso", async () => {
+    const audio = { attach: vi.fn(), detach: vi.fn() }
+    mock.post.mockResolvedValue({ data: { participants: [] } })
+    mock.get.mockRejectedValueOnce(Error("offline")).mockResolvedValue({ data: [{ identity: "peer", memberId: "2" }] })
+    mock.connect.mockImplementation(() => update({ ...snapshot, peers: [snapshot.peers[0]] }))
+    renderWithQueryClient(<CampaignCall campaign={campaign} />)
+    click("Entrar na chamada")
+    await screen.findByText("Conectado")
+    act(() => update({ ...snapshot, peers: [snapshot.peers[0], { ...snapshot.peers[1], audio }] } as unknown as Snapshot))
+    expect(screen.queryByText("Bia")).toBeNull()
+    await screen.findByText("Bia", {}, { timeout: 3500 })
+    expect(mock.get).toHaveBeenCalledTimes(2)
+    expect(mock.connect).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(audio.attach).toHaveBeenCalledTimes(1))
+})
 it("entra como ouvinte, trata autoplay, negativa de câmera e outra aba", async () => {
     renderWithQueryClient(<CampaignCall campaign={campaign} />)
     expect(mock.post).not.toHaveBeenCalled()

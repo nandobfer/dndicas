@@ -35,5 +35,7 @@ export async function health() {
                 : "Serviço interno LiveKit indisponível. Confira a rede e o endereço.",
         )
     }
+    if (process.env.LIVEKIT_SIGNAL_LOGS_SAFE !== "1")
+        throw Error("API interna autenticada. Verifique os logs do proxy antes de liberar a sinalização pública.")
     return `API interna autenticada (${c.label}). Teste a mídia no navegador.`
 }

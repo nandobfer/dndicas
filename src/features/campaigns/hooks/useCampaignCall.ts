@@ -18,6 +18,11 @@ export function useCampaignCall(campaign: Campaign) {
     const current = useRef<ReturnType<typeof session> | null>(null)
     const [names, roster] = useState(new Map<string, string>())
     const members = campaign.members.map((m) => m.id).join(",")
+    const missing = snapshot?.peers
+        .filter((p) => !p.local && !names.has(p.identity))
+        .map((p) => p.identity)
+        .sort()
+        .join(",")
     useEffect(() => {
         if (!joined) return
         const ac = new AbortController(),
@@ -73,16 +78,34 @@ export function useCampaignCall(campaign: Campaign) {
         }
     }, [id, joined, accessVersion, client, user])
     useEffect(() => {
-        if (!joined) return
+        if (!joined || !missing) return
         const ac = new AbortController()
-        void api
-            .get<ApiResponse<CampaignCallAccess["participants"]>>(`/campaigns/${id}/call/access`, { signal: ac.signal })
-            .then((r) => {
-                if (!ac.signal.aborted) roster(new Map(unwrapApi(r.data).map((p) => [p.identity, p.memberId])))
-            })
-            .catch(() => {})
-        return () => ac.abort()
-    }, [members, id, joined, accessVersion])
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let delay = 1000
+        async function refresh() {
+            try {
+                const { data } = await api.get<ApiResponse<CampaignCallAccess["participants"]>>(`/campaigns/${id}/call/access`, {
+                    signal: ac.signal,
+                    timeout: 10000,
+                })
+                if (ac.signal.aborted) return
+                const next = new Map(unwrapApi(data).map((p) => [p.identity, p.memberId]))
+                roster(next)
+                if (missing?.split(",").every((identity) => next.has(identity))) return
+            } catch {
+                // Uma atualização do lobby pode chegar antes da associação de mídia.
+            }
+            if (!ac.signal.aborted) {
+                timer = setTimeout(refresh, delay)
+                delay = Math.min(delay * 2, 15000)
+            }
+        }
+        void refresh()
+        return () => {
+            ac.abort()
+            clearTimeout(timer)
+        }
+    }, [members, id, joined, accessVersion, missing])
     async function toggle(device: "microfone" | "câmera" | "áudio") {
         const call = current.current
         wait(true)

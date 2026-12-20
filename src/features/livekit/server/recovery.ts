@@ -3,6 +3,8 @@ import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { config, type Config } from "./config"
 import { campaignRoom } from "./tokens"
+import { randomUUID } from "node:crypto"
+import { withGate } from "./rotation"
 
 // Registrado antes de entregar o JWT. Permanece até confirmar a revogação no SFU.
 export interface Admission {
@@ -18,13 +20,21 @@ export interface Admission {
     viewAs: string
     nonce: string
     closing: boolean
+    claim?: string
+    claimUntil?: number
 }
 export const admissions = () => mongoose.connection.collection<Admission>("livekit_admissions")
-export async function prepareRotation() {
-    const { runs } = await import("@/features/livekit/server/egress")
-    if (await runs().findOne({ _id: deployment("livekit").instance })) throw Error("Diagnóstico em andamento.")
-    // Usar a credencial vigente antes que uma remoção a torne indisponível.
-    await review(undefined, true)
+export async function rotate(save: () => Promise<void>) {
+    await withGate(true, async (assertHeld) => {
+        const { runs } = await import("@/features/livekit/server/egress")
+        const instance = deployment("livekit").instance
+        if (await runs().findOne({ _id: instance })) throw Error("Diagnóstico em andamento.")
+        await review(undefined, true)
+        // Uma revisão concorrente pode já ter reivindicado uma das expulsões.
+        if (await admissions().findOne({ instance })) throw Error("Revogação pendente.")
+        await assertHeld()
+        await save()
+    })
 }
 async function authorized(a: Admission, c: Config) {
     if (a.closing || a.expires <= Date.now() || a.revision !== c.version) return false
@@ -48,10 +58,22 @@ async function authorized(a: Admission, c: Config) {
 export async function revoke(a: Admission, c: Config) {
     if (a.instance !== c.instance) throw Error("Ambiente inválido.")
     const match = { _id: a._id, nonce: a.nonce }
-    if (!(await admissions().updateOne(match, { $set: { closing: true } })).matchedCount) return
+    const claim = randomUUID()
+    const now = Date.now()
+    // O timeout do RoomService é de 5 s. Após uma queda, outra passagem pode assumir o trabalho.
+    const result = await admissions().updateOne(
+        { ...match, $or: [{ claimUntil: { $exists: false } }, { claimUntil: { $lte: now } }] },
+        { $set: { closing: true, claim, claimUntil: now + 60_000 } },
+    )
+    if (!result.matchedCount) return
     const room = campaignRoom(c.prefix, a.campaign, a.version)
-    await c.rooms.removeParticipant(room, a.identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000) + 1) })
-    await admissions().deleteOne(match)
+    try {
+        await c.rooms.removeParticipant(room, a.identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000) + 1) })
+        await admissions().deleteOne({ ...match, claim })
+    } catch (error) {
+        await admissions().updateOne({ ...match, claim }, { $unset: { claim: 1, claimUntil: 1 } })
+        throw error
+    }
 }
 export async function review(campaign?: string, drain = false) {
     if (mongoose.connection.readyState !== 1) return

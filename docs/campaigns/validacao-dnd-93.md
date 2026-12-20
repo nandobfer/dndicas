@@ -43,6 +43,14 @@ Uma segunda rodada passou pelo `LiveKitCard`, `diagnose`, handler `diagnostic`, 
 
 ## Matriz de aceite
 
+### Revisão 1 — bloqueios externos
+
+**Ensaio de proxy isolado (19/12, Brasília).** `nginx -t` passou com o fragmento `dnd-93/livekit-logs.conf` em nginx 1.28.3 temporário, escutando somente em loopback e encaminhando ao SFU real. O marcador sintético na query recebeu 401. Dois Chromium na mesma máquina entraram em 323 e 397 ms com emissão de laboratório e trocaram mídia sintética (um áudio remoto por tela, dois vídeos com largura positiva por tela, zero perdas na amostra). Após fechar os WebSockets e o processo temporário, os logs locais tiveram zero ocorrências do marcador, de `access_token=` e do prefixo JWT. Em `docker logs --since 6m livekit`, 30 linhas, zero ocorrências da query e de JWT por padrão de cabeçalho e payload. O teste não passou pelo domínio público, coletores ou redes externas.
+
+Em 19/12/2026 (Brasília), `opex_mesa.get_workbench` indicou `previa: null` e `docker ps --filter name=dndicas --format '{{.Names}}'` mostrou somente `dndicas`. A inspeção de `/etc/nginx/sites-enabled/livekit.nandoburgos.dev` confirmou que os dois servidores ainda herdam os logs. A configuração proposta está no repositório, sem aplicação no host. Nenhuma chamada pública foi iniciada nesta rodada. A emissão de JWT passou a exigir a [liberação operacional](livekit.md#liberação-da-sinalização).
+
+O teste de regressão em `tests/backend/campaigns/call-lifecycle.test.ts` agora executa os handlers de ingresso e remoção com os mesmos documentos no replica set isolado, observa a expulsão antes do cron e confirma HTTP 404 no novo ingresso. O SFU e as identidades são simulados. Continuam faltando as duas contas no lobby HTTPS em redes distintas, uma com UDP bloqueado, o par ICE selecionado e bytes recebidos nos dois sentidos, a reconexão cronometrada, a remoção pelo botão do mestre, a tentativa com o JWT anterior e a inspeção dos logs após a chamada pública.
+
 - V01–V02, V04–V12, V15–V17, V20, V23–V24: há cobertura parcial em testes isolados e no laboratório. Pendente repetir no lobby publicado com Auth.js, Pusher, duas contas, duas prévias, dispositivos reais, interrupção de rede, indisponibilidade de serviços e reinício durante captura. Cronometrar reconexão nessa etapa.
 - V03, V18 e V19: pendentes duas redes externas, confirmação de relay e rede com UDP bloqueado, incluindo TURN/TLS 5349.
 - V13–V14: revogação no SFU comprovada diretamente. Pendente o fluxo completo pelo botão de remoção da campanha com tentativa de reentrada.

@@ -18,10 +18,16 @@ const values = {
     publicUrl: "wss://livekit.nandoburgos.dev",
 }
 beforeEach(() => {
+    vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", "1")
     vi.resetAllMocks()
     mock.getIntegration.mockResolvedValue({ values })
 })
 afterEach(() => vi.unstubAllEnvs())
+it("sinaliza o bloqueio do proxy mesmo com a API interna disponível", async () => {
+    vi.stubEnv("LIVEKIT_SIGNAL_LOGS_SAFE", "0")
+    await expect(health()).rejects.toThrow("logs do proxy")
+    expect(mock.listRooms).toHaveBeenCalledOnce()
+})
 
 it("consulta apenas a sala reservada e protege credenciais no cofre", async () => {
     vi.stubEnv("INTEGRATIONS_ENCRYPTION_KEY", Buffer.alloc(32, 42).toString("base64"))
