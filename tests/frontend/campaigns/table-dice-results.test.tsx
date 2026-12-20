@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
-import { render, screen } from "@testing-library/react"
-import { expect, it } from "vitest"
+import { act, render, screen } from "@testing-library/react"
+import { expect, it, vi } from "vitest"
 import { TableDiceResults } from "@/features/campaigns/components/dice/TableDiceResults"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import type { DiceRollMode, DiceRollResponse } from "@/features/dice-roller/types"
@@ -46,6 +46,41 @@ it.each<[DiceRollMode, number, number, number, string | null]>([
         expect(screen.queryByTestId("critical-highlight")).toBeNull()
         const border = container.querySelector("[data-launch]")?.getAttribute("data-border-color")
         expect(border).toBe(mode === "advantage" ? "#10B981" : mode === "disadvantage" ? "#EF4444" : null)
+    }
+})
+
+it("libera os gestos fora do total e só recorta o halo durante transbordamento real", () => {
+    let resize!: () => void
+    vi.stubGlobal("ResizeObserver", class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+            super(callback)
+            resize = () => callback([], this)
+        }
+    })
+    try {
+        const rows = [20, 5].map((value, sequence) => ({
+            sequence,
+            author: { name: "Lia", primaryColor: "#60a5fa", memberId: "m" },
+            result: rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "advantage" }, { randomInt: () => value }),
+        }))
+        const { container } = render(<TableDiceResults rows={rows} rolling={[rows[1].result.rollId]} error="" reduced={false} />)
+        const strip = container.querySelector<HTMLElement>("[aria-live]")!
+        expect(screen.getByTestId("critical-highlight")).toBeTruthy()
+        expect(screen.getByText("Rolando…")).toBeTruthy()
+        for (const card of strip.querySelectorAll("[data-launch]")) expect(card).toHaveClass("pointer-events-none")
+        expect(strip.querySelectorAll(".pointer-events-auto")).toHaveLength(1)
+        expect(strip.querySelector(".pointer-events-auto")).toHaveTextContent("20")
+        expect(strip).toHaveClass("overflow-visible")
+        const height = vi.spyOn(strip.firstElementChild as HTMLElement, "offsetHeight", "get").mockReturnValue(160)
+        vi.spyOn(strip, "clientHeight", "get").mockReturnValue(128)
+        act(resize)
+        expect(strip).toHaveClass("overflow-y-auto")
+        height.mockReturnValue(128)
+        act(resize)
+        expect(strip).toHaveClass("overflow-visible")
+    } finally {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
     }
 })
 

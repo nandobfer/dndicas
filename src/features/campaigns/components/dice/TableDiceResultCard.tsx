@@ -6,9 +6,9 @@ import { resultPresentation } from "../../dice/result-presentation"
 import type { Entry } from "../../dice/schema"
 import { authorStyle } from "./author-style"
 
-type Props = { entry: Entry; rolling: boolean; reduced: boolean; multiple: boolean }
+type Props = { entry: Entry; rolling: boolean; reduced: boolean }
 
-export function TableDiceResultCard({ entry, rolling, reduced, multiple }: Props) {
+export function TableDiceResultCard({ entry, rolling, reduced }: Props) {
     const { author, label, result } = entry
     const { critical, modeColor, modeLabel, pair } = resultPresentation(result, rolling)
     const badge = critical && CRITICAL_STAGE_CONFIG[critical]
@@ -28,7 +28,7 @@ export function TableDiceResultCard({ entry, rolling, reduced, multiple }: Props
                 boxShadow: color ? (badge ? criticalBoxShadow(color) : `inset 0 0 32px ${color}16, 0 0 42px ${color}12`) : "0 4px 12px #0003",
             }}
             transition={reduced ? { duration: 0 } : { duration: 0.18, borderColor: { duration: 0.5 }, boxShadow: { duration: 0.5 } }}
-            className={`relative isolate max-w-full overflow-hidden rounded-2xl border border-white/20 bg-slate-950/90 text-sm shadow-xl backdrop-blur-lg ${multiple ? "pointer-events-auto" : ""} ${rolling || reduced ? "" : "animate-out fade-out duration-200 [animation-delay:4.8s]"}`}
+            className={`pointer-events-none relative isolate max-w-full overflow-hidden rounded-2xl border border-white/20 bg-slate-950/90 text-sm shadow-xl backdrop-blur-lg ${rolling || reduced ? "" : "animate-out fade-out duration-200 [animation-delay:4.8s]"}`}
         >
             {critical && !reduced && (
                 <div className="pointer-events-none absolute -inset-2">

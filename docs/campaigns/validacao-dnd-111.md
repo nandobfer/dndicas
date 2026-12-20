@@ -16,6 +16,17 @@ Ensaio específico sobre o laboratório da [DND-91](validacao-dnd-91.md), com Mo
 
 A mesa do Opex não tinha prévia publicada durante a implementação. A conferência no ambiente publicado, incluindo o FAB aberto pela página normal, permanece pendente. Os extremos, empates, recusa de acesso, mesa sem cena e indicador de rodada têm cobertura automatizada.
 
+## Revisão 1 · Gestos e halo com cartões simultâneos
+
+Ensaio local em Chromium com `MapViewport`, `TableDiceResults` e resultados controlados. Em 360 × 550, com dois cartões empilhados, o arraste com o botão central começou sobre o texto **Desvantagem** do segundo cartão. A leitura de `control.camera()` confirmou os deslocamentos:
+
+| Estado do segundo cartão | Câmera inicial (x; y) | Câmera final (x; y) |
+| --- | --- | --- |
+| Rolando | 16,2; 152,15 | 56,2; 169,15 |
+| Concluído | 56,2; 169,15 | 96,2; 186,15 |
+
+Os dois arrastes moveram a câmera 40 px para a direita e 17 px para baixo, com zoom constante. Passar o ponteiro sobre o total abriu o detalhamento. Com seis cartões empilhados a faixa passou a permitir rolagem. Ao retornar a dois cartões lado a lado em 1100 × 460, o navegador voltou a pintar o [halo do sucesso crítico além da faixa](dnd-111/halo-simultaneo.png), até os limites do mapa.
+
 ## Roteiro de aceite na prévia
 
 1. Abrir a mesma mesa como mestre e jogador e o FAB em outra página. Comparar em movimento normal, vantagem e desvantagem. Verificar modo e autor durante “Rolando…”, depois total, descarte riscado e detalhamento. Conferir selo, pulso, giro e borda nos dois críticos.
