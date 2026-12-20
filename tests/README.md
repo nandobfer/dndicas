@@ -187,8 +187,9 @@ Veja os testes exemplo em:
 ## Continuous Integration
 
 `.github/workflows/ci-cd.yml` roda a suíte em 4 shards paralelos (`pnpm test --shard=i/4`) e o
-`tsc --noEmit` em todo pull request e push na `main`; o build e o deploy só acontecem na `main`,
-depois de todos os shards e do TypeScript. Os checks aparecem como "Vitest (1/4)"…"Vitest (4/4)" e
+`tsc --noEmit` em todo pull request e push na `main`; o build e o deploy só acontecem na `main`.
+O build da imagem roda em paralelo com os testes e publica só a tag do commit; o deploy espera os
+shards, o TypeScript e o build verdes, promove essa imagem a `latest` e recria o serviço. Os checks aparecem como "Vitest (1/4)"…"Vitest (4/4)" e
 "TypeScript".
 
 ## Troubleshooting
