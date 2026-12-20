@@ -2,7 +2,15 @@
 import { it, beforeEach, afterEach, expect, vi } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { renderWithQueryClient } from "../test-utils"
-import { CampaignCall } from "@/features/campaigns/components/call/CampaignCall"
+import { CampaignCall as LobbyCard } from "@/features/campaigns/components/call/CampaignCall"
+import { CampaignCallProvider } from "@/features/campaigns/components/call/CampaignCallProvider"
+function CampaignCall({ campaign }: { campaign: Campaign }) {
+    return (
+        <CampaignCallProvider campaign={campaign}>
+            <LobbyCard />
+        </CampaignCallProvider>
+    )
+}
 import type { Campaign } from "@/features/campaigns/types"
 import type { Snapshot } from "@/features/livekit/client/session"
 const mock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toggle: vi.fn(), connect: vi.fn(), listen: vi.fn(), stop: vi.fn() }))
@@ -52,7 +60,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 it("recupera o áudio após falha na associação, sem alteração de IDs ou reingresso", async () => {
-    const audio = { attach: vi.fn(), detach: vi.fn() }
+    const audio = { attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn() }
     mock.post.mockResolvedValue({ data: { participants: [] } })
     mock.get.mockRejectedValueOnce(Error("offline")).mockResolvedValue({ data: [{ identity: "peer", memberId: "2" }] })
     mock.connect.mockImplementation(() => update({ ...snapshot, peers: [snapshot.peers[0]] }))
@@ -82,7 +90,7 @@ it("entra como ouvinte, trata autoplay, negativa de câmera e outra aba", async 
     click("Ligar microfone")
     expect(mock.toggle).toHaveBeenCalledWith("microfone")
     act(() => update({ ...snapshot, reconnecting: true }))
-    expect(screen.getByText("Reconectando…")).toBeTruthy()
+    expect(screen.getByText("Reconectando à chamada…")).toBeTruthy()
     act(() => end("duplicate"))
     expect(screen.getByText(/outra aba/)).toBeTruthy()
     expect(mock.stop).toHaveBeenCalledTimes(1)
@@ -101,7 +109,7 @@ it("mantém somente um elemento de áudio e solta as faixas ao desmontar", async
     const v = renderWithQueryClient(<CampaignCall campaign={campaign} />)
     click("Entrar na chamada")
     await screen.findByText("Conectado")
-    const audio = { attach: vi.fn(), detach: vi.fn() }
+    const audio = { attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn() }
     const peers = snapshot.peers.map((p) => ({ ...p, audio })) as unknown as Snapshot["peers"]
     act(() => update({ ...snapshot, peers }))
     act(() => update({ ...snapshot, peers, reconnecting: true }))

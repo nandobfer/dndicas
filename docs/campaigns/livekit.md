@@ -1,5 +1,9 @@
 # Operação do LiveKit no D&Dicas
 
+## Chamada da campanha (DND-94)
+
+Mantenha a reativação remota de microfone desabilitada no servidor LiveKit (`room.enable_remote_unmute: false`). Confira a configuração efetiva antes do aceite. Somente o jogador pode voltar a transmitir depois do silenciamento pelo mestre. Não conceda privilégios administrativos aos JWTs de participantes. Teste a troca de publicação e a saída do jogador antes de repetir uma moderação recusada. Para ouvir após bloqueio de autoplay, use **Ouvir chamada**. Se o navegador não oferecer seleção de saída, use a configuração do sistema. [Matriz e evidências](validacao-dnd-94.md).
+
 ## Antes de habilitar
 
 **Bloqueio de segurança:** `LIVEKIT_SIGNAL_LOGS_SAFE` começa em `0`. Enquanto o operador não confirmar a proteção dos logs, o servidor recusa emitir JWT de campanha e de diagnóstico. A verificação interna continua disponível e informa o bloqueio. A revogação e a limpeza de capturas continuam funcionando.

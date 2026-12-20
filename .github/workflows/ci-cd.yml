@@ -2,8 +2,9 @@ name: CI/CD
 
 # CI (Vitest em shards + TypeScript) roda em todo push na main e em todo pull request.
 # Localmente, a IA roda só os testes afetados pela mudança (AGENTS.md, seção 5).
-# CD (build + deploy) roda apenas para a main, depois de todos os shards e do typecheck:
-# constrói a imagem, publica no Docker Hub e recria o serviço no servidor por SSH.
+# CD roda apenas para a main: o build corre em paralelo com o CI e publica a imagem no Docker Hub
+# só com a tag do commit; o deploy espera os shards, o typecheck e o build verdes, promove essa
+# imagem a `latest` e recria o serviço no servidor por SSH.
 on:
   push:
     branches: [main]
@@ -73,15 +74,13 @@ jobs:
       - name: Rodar o TypeScript
         run: pnpm exec tsc --noEmit
 
-  build-and-deploy:
-    name: Build and Deploy
-    needs: [vitest, typecheck]
+  build:
+    name: Build image
+    # Sem `needs`: roda junto com os testes. A tag do commit não é usada pelo servidor;
+    # só o deploy, com tudo verde, a promove a `latest`.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    concurrency:
-      group: deploy-production
-      cancel-in-progress: false
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
@@ -105,10 +104,35 @@ jobs:
           file: ./Dockerfile
           network: host
           push: true
-          tags: nandoburgos/dndicas:latest
+          tags: nandoburgos/dndicas:${{ github.sha }}
           build-args: |
             AUTH_URL=${{ secrets.AUTH_URL }}
             NEXT_PUBLIC_APP_URL=${{ secrets.NEXT_PUBLIC_APP_URL }}
+
+  deploy:
+    name: Deploy
+    needs: [vitest, typecheck, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Promote image to latest
+        run: |
+          docker buildx imagetools create \
+            --tag nandoburgos/dndicas:latest \
+            nandoburgos/dndicas:${{ github.sha }}
 
       - name: Validate SSH secrets
         env:

@@ -1,0 +1,108 @@
+import { useLayoutEffect, useRef, type ReactNode } from "react"
+import { AudioLines, MicOff, Ellipsis, Crown } from "lucide-react"
+import type { Track } from "livekit-client"
+import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
+import { Popover, PopoverContent, PopoverTrigger } from "@/core/ui/popover"
+import { GlassCard } from "@/components/ui/glass-card"
+import { Button } from "@/components/ui/opex/button"
+import { Slider } from "@/components/ui/opex/slider"
+import { useCall, type Person } from "./CampaignCallProvider"
+function Video({ track }: { track: Track }) {
+    const ref = useRef<HTMLVideoElement>(null)
+    useLayoutEffect(() => {
+        const el = ref.current!
+        track.attach(el)
+        return () => {
+            track.detach(el)
+        }
+    }, [track])
+    return <video muted autoPlay playsInline ref={ref} className="absolute inset-0 size-full object-cover" />
+}
+export function ParticipantMenu({ person: { peer, member }, table }: { person: Person; table: boolean }) {
+    const { prefs, set, campaign, mute, people } = useCall(),
+        id = member.id
+    const volume = prefs.volume[id] ?? 100
+    const adjust = (v: number) => set({ ...prefs, volume: { ...prefs.volume, [id]: v } })
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button variant="ghost" size="sm" className="size-7 shrink-0 p-0" aria-label={`Opções de ${member.name}`}>
+                    <Ellipsis />
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent className="grid w-60 gap-3 text-sm" collisionPadding={8}>
+                <strong className="truncate">{member.name}</strong>
+                {!peer.local && (
+                    <>
+                        Volume · {volume}%
+                        <Slider aria-label={`Volume de ${member.name}`} value={volume} onChange={adjust} min={0} max={100} />
+                        <Button size="sm" variant="outline" onClick={() => adjust(volume ? 0 : 100)}>
+                            {volume ? "Silenciar para mim" : "Voltar a ouvir"}
+                        </Button>
+                        {campaign.me.role === "owner" && member.role === "player" && (
+                            <Button size="sm" variant="destructive" disabled={!peer.mic} onClick={() => void mute(id)}>
+                                Silenciar microfone
+                            </Button>
+                        )}
+                    </>
+                )}
+                {table && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                            set({
+                                ...prefs,
+                                hidden: false,
+                                order: [id, ...people.map((p) => p.member.id).filter((x) => x !== id)],
+                                positions: {},
+                            })
+                        }
+                    >
+                        Mover para o início
+                    </Button>
+                )}
+            </PopoverContent>
+        </Popover>
+    )
+}
+export function CallParticipant({ person, small, children }: { person: Person; small?: boolean; children?: ReactNode }) {
+    const { peer, member } = person
+    return (
+        <GlassCard
+            animate={false}
+            className={`overflow-hidden border-2 bg-slate-950/85 text-white backdrop-blur-lg ${children ? "size-full" : "aspect-video"} ${peer.speaking ? "ring-2 ring-emerald-400 ring-offset-1 ring-offset-black" : ""}`}
+            style={{ borderColor: member.primaryColor }}
+        >
+            <div className={small ? "absolute left-1 top-1" : "absolute inset-0 grid place-items-center"}>
+                {!small && peer.video ? (
+                    <Video track={peer.video} />
+                ) : (
+                    <StaticMemberAvatar
+                        name={member.name}
+                        color={member.primaryColor}
+                        imageUrl={member.avatarUrl}
+                        className={small ? "size-6" : children ? "size-10" : "size-16"}
+                    />
+                )}
+            </div>
+            <div
+                className={`absolute inset-x-0 bottom-0 flex items-center gap-1 px-1 text-xs ${small ? "h-full pl-8 [&>button]:ml-12" : "bg-gradient-to-t from-black/95 pt-4 pb-1"}`}
+            >
+                {children && member.role === "owner" && <Crown aria-label="Mestre" className="size-3 shrink-0 text-amber-300" />}
+                <span
+                    className="min-w-0 flex-1 truncate"
+                    title={`${member.name}${peer.local ? " · Você" : ""}${member.role === "owner" ? " · Mestre" : ""}`}
+                >
+                    {member.name}
+                    {peer.local ? " · Você" : ""}
+                    {!children && member.role === "owner" ? " · Mestre" : ""}
+                </span>
+                {peer.speaking && <AudioLines className="size-4 shrink-0 text-emerald-300" aria-label="Falando" />}
+                {!peer.mic && <MicOff className="size-3 shrink-0" aria-label="Microfone desligado" />}
+                {(children || !peer.local) && <ParticipantMenu person={person} table={!!children} />}
+            </div>
+            {children}
+        </GlassCard>
+    )
+}

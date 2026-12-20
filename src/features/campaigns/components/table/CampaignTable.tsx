@@ -13,6 +13,8 @@ import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
+import { TableCallControls } from "../call/CallControls"
+import { TableCallOverlay } from "../call/TableCallOverlay"
 import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
 
 export default function CampaignTable({
@@ -58,6 +60,7 @@ export default function CampaignTable({
                     ))}
                 </div>
                 <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
+                    <TableCallControls />
                     {room && (
                         <>
                             {!room.ready && (
@@ -89,6 +92,7 @@ export default function CampaignTable({
                     </div>
                 </div>
             </header>
+            <TableCallOverlay />
             {disconnected && (
                 <p role="status" className="text-sm text-amber-400">
                     {table.lost ? "Acesso indisponível." : "Reconectando à mesa…"}{" "}

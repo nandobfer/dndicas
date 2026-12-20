@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { usePushToTalk } from "./usePushToTalk"
+import { useCallDevices } from "./useCallDevices"
 import { useQueryClient } from "@tanstack/react-query"
+import { isAxiosError } from "axios"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { CampaignCallAccess } from "@/features/livekit/types"
@@ -16,6 +19,21 @@ export function useCampaignCall(campaign: Campaign) {
         [error, warn] = useState(""),
         [busy, wait] = useState(false)
     const current = useRef<ReturnType<typeof session> | null>(null)
+    const moderation = useRef<AbortController | null>(null)
+    const [ptt, setPtt] = useState(false),
+        [only, setOnly] = useState(false)
+    const me = snapshot?.peers.find((p) => p.local)
+    const transmit = useCallback((on: boolean) => {
+        const call = current.current
+        void call?.microphone(on)?.catch((e) => {
+            if (call === current.current) warn(mediaError(e, "microfone"))
+        })
+    }, [])
+    const devices = useCallDevices(me ? current.current : null, warn, !!me?.mic, !!me?.video)
+    const hold = usePushToTalk(ptt && !!me && !snapshot?.reconnecting && !devices.pending && !busy, transmit)
+    useEffect(() => {
+        if (!me?.mic) hold.release()
+    }, [me?.mic, hold.release])
     const [names, roster] = useState(new Map<string, string>())
     const members = campaign.members.map((m) => m.id).join(",")
     const missing = snapshot?.peers
@@ -28,6 +46,9 @@ export function useCampaignCall(campaign: Campaign) {
         const ac = new AbortController(),
             { signal } = ac
         set(undefined)
+        setOnly(false)
+        setPtt(false)
+        roster(new Map())
         warn("")
         wait(false)
         label("Preparando chamada…")
@@ -42,7 +63,7 @@ export function useCampaignCall(campaign: Campaign) {
             signal,
             (s) => {
                 set(s)
-                label(s.reconnecting ? "Reconectando…" : "Conectado")
+                label(s.reconnecting ? "Reconectando à chamada…" : "Conectado")
             },
             (reason) => {
                 if (reason === "removed") {
@@ -71,9 +92,11 @@ export function useCampaignCall(campaign: Campaign) {
                 throw e
             }
         }
+        window.addEventListener("pagehide", () => fail("Chamada encerrada."), { signal })
         void start().catch(() => fail("Chamada indisponível. Confira seu acesso e tente novamente."))
         return () => {
             ac.abort()
+            moderation.current?.abort()
             current.current = null
         }
     }, [id, joined, accessVersion, client, user])
@@ -92,7 +115,13 @@ export function useCampaignCall(campaign: Campaign) {
                 const next = new Map(unwrapApi(data).map((p) => [p.identity, p.memberId]))
                 roster(next)
                 if (missing?.split(",").every((identity) => next.has(identity))) return
-            } catch {
+            } catch (e) {
+                if (!ac.signal.aborted && isAxiosError(e) && [401, 403, 404].includes(e.response?.status ?? 0)) {
+                    join(false)
+                    set(undefined)
+                    warn("Confira seu acesso à campanha antes de entrar novamente.")
+                    return
+                }
                 // Uma atualização do lobby pode chegar antes da associação de mídia.
             }
             if (!ac.signal.aborted) {
@@ -120,6 +149,42 @@ export function useCampaignCall(campaign: Campaign) {
         }
     }
     return {
+        me,
+        devices,
+        ptt,
+        hold,
+        only,
+        changePtt() {
+            hold.release()
+            transmit(false)
+            setPtt(!ptt)
+        },
+        async changeOnly() {
+            const call = current.current
+            wait(true)
+            warn("")
+            try {
+                await call?.audioOnly(!only)
+                if (call === current.current) setOnly(!only)
+            } catch {
+                if (call === current.current) warn("Não foi possível alterar o modo de vídeo.")
+            } finally {
+                if (call === current.current) wait(false)
+            }
+        },
+        async mute(memberId: string) {
+            if (moderation.current) return
+            const ac = new AbortController()
+            moderation.current = ac
+            warn("")
+            try {
+                await api.post(`/campaigns/${id}/call/mute`, { memberId, accessVersion }, { signal: ac.signal, timeout: 15000 })
+            } catch {
+                if (!ac.signal.aborted) warn("Não foi possível silenciar. Confira se a pessoa ainda está na chamada e tente novamente.")
+            } finally {
+                moderation.current = null
+            }
+        },
         snapshot,
         joined,
         status,
