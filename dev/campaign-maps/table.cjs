@@ -9,9 +9,10 @@ const tokens = process.argv.includes("--tokens") ? require("./tokens.cjs") : nul
 const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
 const dice = process.argv.includes('--dice')
 const combat=process.argv.includes('--combat')
-const editor = process.argv.includes("--editor") || dice || combat
+const barriers = process.argv.includes("--barriers")
+const editor = process.argv.includes("--editor") || dice || combat || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -125,8 +126,9 @@ const lab = {
             res.end()
             return true
         }
-        const sceneId = section === "scenes" && parts[1] === "tokens" ? parts[0] : undefined
+        const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
+            sceneId && parts[1] === "barriers" ? app.barrierRoute :
             section==='table'&&parts[0]==='combat'?(parts.splice(0,2),app.combatRoute):
             section==='table' && parts[0]==='rolls' ? (parts.shift(),parts.length?app.lookupRoute:app.historyRoute) :
             section === "table" && ["drawings", "tools", "commands", "operations"].includes(parts[0])
@@ -172,6 +174,7 @@ const lab = {
 }
 lab.exports += `;export * from '@/features/campaigns/server/tools';export * from '@/features/campaigns/server/drawings'`
 lab.exports += `;export * from '@/features/campaigns/server/combat'`
+if (barriers) lab.exports += `;export {route as barrierRoute} from '@/features/campaigns/server/barriers'`
 if (editor)
     lab.exports += `;export {commands} from '@/features/campaigns/server/table-commands';export {GET as operations} from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'`
 if (live) {
@@ -198,6 +201,7 @@ async function main() {
         "@/lib/pusher/client": `const events=new EventSource('/events'+location.search),listeners=new Map();events.onmessage=e=>{const {event,data}=JSON.parse(e.data);listeners.get(event)?.(data)};const c={bind:(k,v)=>listeners.set(k,v),unbind:k=>listeners.delete(k)};export const isPusherClientAvailable=()=>true,acquireChannel=name=>name.startsWith('presence-')?{bind:(k,v)=>{if(k==='pusher:subscription_succeeded')queueMicrotask(v)},unbind(){}}:c,releaseChannel=()=>{},getPusherClient=()=>({connection:c})`,
     }
     fixtures['@/lib/pusher/client']+=';export function resetPusherClient(){}'
+    if (barriers) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
     fixtures['@/features/rules/components/entity-renderers']+=';export const ENTITY_RENDERERS={}'
     if(combat){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
     const js = await build({
@@ -278,6 +282,7 @@ async function main() {
                 data,
                 headers: {
                     "X-Operation": crypto.randomUUID(),
+                    ...(barriers ? { "X-Access-Version": "1" } : {}),
                     "X-Map-Name": "Fortaleza",
                     "If-Match": String(revision),
                     "X-Table-Version": String(version),

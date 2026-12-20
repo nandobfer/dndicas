@@ -9,7 +9,7 @@ import { shapes, type Drawing } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
 import { layers, references, type View, type Command } from "../tokens/schema"
 import { titles } from "../components/tokens/TokenLayers"
-import {useCombatMenu} from '../components/combat/CombatProvider'
+import { useCombatMenu } from "../components/combat/CombatProvider"
 import { candidates, drawingRef, matches, tokenRef } from "../table/editor/selection"
 import { commands, shortcut, type Action } from "../table/editor/commands"
 import { groupCenter } from "../table/editor/geometry"
@@ -30,6 +30,7 @@ export function useTableEditor(
     drawings: ReturnType<typeof useCampaignDrawings>,
     busy: boolean,
     actions: {
+        stamp?: string
         undo?: () => void
         redo?: () => void
         library: () => void
@@ -43,7 +44,8 @@ export function useTableEditor(
     const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[] }>(),
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
-    const [moving, hold] = useState<Group>()
+    const [held, hold] = useState<Group>()
+    const moving = held?.stamp && held.stamp !== actions.stamp ? undefined : held
     const cursor = useRef<Point | undefined>(undefined),
         placeAt = useRef<Point | undefined>(undefined),
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
@@ -87,8 +89,9 @@ export function useTableEditor(
         select,
         canEdit: allowed,
         preview: show,
-        commit: (cmd) => {
-            if (cmd.action === "move") hold(cmd)
+        commit: (cmd, approved) => {
+            if (cmd.action === "move" && (owner || !cmd.stamp)) hold(cmd)
+            else if (cmd.action === "move" && approved) hold({ ...cmd, delta: approved })
             mutation.mutate(cmd, { onError: () => hold(undefined) })
         },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),
@@ -129,7 +132,7 @@ export function useTableEditor(
         actions.redo,
     )
     const options: Action[] = []
-    const combatMenu=useCombatMenu()
+    const combatMenu = useCombatMenu()
     if (menu) {
         const { at, hits } = menu,
             t = tokens[0],
@@ -171,7 +174,7 @@ export function useTableEditor(
                     { label: "Chamar atenção", key: "C", run: () => actions.focus(at) },
                 )
         } else if (refs.length === 1 && t) {
-            if(!t.missing)options.push(...combatMenu(t.id))
+            if (!t.missing) options.push(...combatMenu(t.id))
             if (owner) options.push({ label: "Propriedades", run: actions.inspect })
             if (t.canFrame) options.push({ label: "Enquadrar", run: actions.inspect })
             if (owner) {

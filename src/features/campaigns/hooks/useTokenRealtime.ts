@@ -116,6 +116,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         }
     }, [user, id, member, sceneId, version, draft, refresh, available])
     function send(cmd: Command, cancel = false, retry?: "limited" | "expired") {
+        if (draft) return
         if (room) {
             if (cancel) room.end()
             else if (cmd.action === "move") room.update(cmd)
@@ -135,7 +136,7 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
         if (!cancel && (resend.current !== undefined || (!retry && now - last.current < 50))) return
         const url = `/campaigns/${id}/table/tokens/gestures`
         const sequence = ++counter.current
-        const headers = { "If-Match": version, "X-Sequence": sequence }
+        const headers = { "If-Match": version, "X-Sequence": sequence, "X-Access-Version": c.accessVersion }
         if (!cancel && (!drag.current || now - last.current >= GESTURE_TTL)) {
             const opening: Promise<DragSession | null> = api
                 .post<{ data: { ticket: string | null } }>(url, cmd, { headers: { ...headers, "X-Gesture": "reserve" } })

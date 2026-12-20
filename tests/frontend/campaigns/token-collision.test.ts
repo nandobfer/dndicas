@@ -1,0 +1,232 @@
+/** @vitest-environment happy-dom */
+import { expect, it, vi } from "vitest"
+import { tokenTool } from "@/features/campaigns/tokens/interaction"
+import { newToken } from "@/features/campaigns/tokens/schema"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import { latestBoard, pendingBoard } from "@/features/campaigns/tokens/reconciliation"
+import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
+import { TableSession } from "@/features/campaigns/table/realtime/session"
+import { QueryClient } from "@tanstack/react-query"
+import type { Campaign } from "@/features/campaigns/types"
+import { newShape } from "@/features/campaigns/drawings/geometry"
+
+const t = {
+    ...newToken({ kind: "npc", npcId: "n", name: "Luz" }, "a", 1, { x: 35, y: 35 }, 1),
+    color: "#ffffff",
+    canMove: true,
+    canFrame: false,
+}
+function setup(editor?: import("@/features/campaigns/table/editor/interaction").Editor) {
+    const actions = {
+        editor,
+        stamp: "inicial",
+        items: [t],
+        selected: [t],
+        grid: initialGrid,
+        owner: false,
+        blocked: false,
+        pan: false,
+        select: vi.fn(),
+        send: vi.fn(),
+        commit: vi.fn(),
+        escape: vi.fn(),
+        shortcut: vi.fn(),
+        warnPath: vi.fn(),
+    }
+    const tool = tokenTool(
+        () => actions,
+        vi.fn(),
+        () => 1,
+    )
+    tool.tool.start({ x: 40, y: 40 }, new PointerEvent("pointerdown"))
+    const move = (x: number, y: number) => tool.tool.move({ x, y }, new PointerEvent("pointermove", { shiftKey: true }))
+    return { ...tool, actions, move }
+}
+it.each([true, false])("mantém a última autorização entre soltura e resposta: sucesso=%s", async (success) => {
+    const { actions, tool, move, movement } = setup()
+    const request = Promise.withResolvers<{ revision: number }>()
+    const queue = new PendingMoves(() => request.promise, vi.fn(), vi.fn())
+    actions.commit.mockImplementation((cmd, position) => queue.push(cmd, position))
+    const board = { version: 1, revision: 1, items: [t], conflicts: [], barriers: { stamp: "inicial", enabled: true, doors: [] } }
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    tool.finish({ x: 130, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(queue.project(board)?.items[0].position.x).toBe(105)
+    expect(queue.project({ ...board, barriers: { ...board.barriers, stamp: "nova" } })?.items[0].position.x).toBe(35)
+    if (success) {
+        board.items = [{ ...t, revision: 2, position: { x: 125, y: 35 } }]
+        request.resolve({ revision: 2 })
+    } else request.reject()
+    await vi.waitFor(() => expect(queue.entries).toHaveLength(0))
+    expect(queue.project(board)?.items[0].position.x).toBe(success ? 125 : 35)
+})
+it("descarta a segunda obstrução do caminho anterior sem perder o desvio autorizado", () => {
+    const { actions, move, movement, state, tool } = setup()
+    const room = new TableSession({ id: "c", me: { userId: "p" } } as Campaign, "s", 1, new QueryClient(), vi.fn())
+    room.ready = true
+    room.movement = movement
+    const receive = (data: object) => room.receive({ session: "g", ...data } as Parameters<TableSession["receive"]>[0])
+    actions.send.mockImplementation((cmd, end) => {
+        if (end) return room.end()
+        room.update(cmd)
+        const g = room.gesture!
+        g.last = 0
+        if (!g.session) receive({ type: "reserved", requestId: g.requestId })
+        else room.tick()
+    })
+    move(60, 40)
+    move(180, 40)
+    move(190, 40)
+    const blocked = { type: "obstructed", count: 1, delta: { x: 20, y: 0 } }
+    receive({ ...blocked, sequence: 2 })
+    move(60, 210)
+    receive({ ...blocked, sequence: 3 })
+    receive({ type: "allowed", sequence: 4, count: 2, delta: { x: 20, y: 170 } })
+    receive({ ...blocked, sequence: 2 })
+    expect(state.local[0].position).toEqual({ x: 55, y: 205 })
+    tool.finish({ x: 180, y: 210 }, new PointerEvent("pointerup"))
+    expect(actions.commit.mock.calls[0][0].path[1]).toEqual({ x: 20, y: 170 })
+})
+function mixedSetup() {
+    const preview = vi.fn(),
+        commit = vi.fn()
+    const gesture = setup({
+        items: [
+            {
+                id: "d",
+                revision: 1,
+                author: "p",
+                shape: newShape("line", [
+                    { x: 0, y: 0 },
+                    { x: 20, y: 20 },
+                ])!,
+            },
+        ],
+        refs: [
+            { type: "token", id: "a", revision: 1 },
+            { type: "drawing", id: "d", revision: 1 },
+        ],
+        preview,
+        commit,
+        select: vi.fn(),
+        edit: vi.fn(),
+        canEdit: () => true,
+        busy: false,
+        snap: "center",
+        warn: vi.fn(),
+    })
+    return { ...gesture, preview, commit }
+}
+it.each([0, 3])("mantém a seleção mista unida ao voltar à origem com autorização anterior em trânsito (%i px)", (offset) => {
+    const { actions, move, tool, movement, state, preview, commit } = mixedSetup()
+    move(43, 40)
+    expect(actions.send).not.toHaveBeenCalled()
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    move(180, 40)
+    move(40 + offset, 40)
+    expect(actions.send.mock.calls.at(-1)?.[0]).toMatchObject({
+        position: t.position,
+        path: [{ x: 70, y: 0 }, { x: 140, y: 0 }, { x: offset, y: 0 }],
+    })
+    const check = (delta: number) => {
+        expect(state.local[0].position.x).toBe(t.position.x + delta)
+        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0].x).toBe(delta)
+    }
+    check(70)
+    movement({ x: 140, y: 0 }, 2)
+    check(70)
+    movement({ x: 0, y: 0 }, 3)
+    check(0)
+    tool.finish({ x: 40 + offset, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(commit).not.toHaveBeenCalled()
+})
+it.each(["soltar", "cancelar"])("preserva a seleção mista ao voltar à origem com 900 amostras até %s", (end) => {
+    const { actions, move, tool, movement, state, preview, commit } = mixedSetup()
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    for (let i = 1; i < 900; i++) move(110 + i, 40)
+    expect(actions.send.mock.calls.at(-1)?.[0].path).toHaveLength(900)
+    move(40, 40)
+    const check = () => {
+        expect(state.local[0]?.position).toEqual({ x: 105, y: 35 })
+        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0]).toMatchObject({ x: 70, y: 0 })
+    }
+    check()
+    movement({ x: 969, y: 0 }, 900)
+    check()
+    expect(actions.send).toHaveBeenCalledTimes(900)
+    if (end === "cancelar") tool.cancel()
+    else tool.finish({ x: 40, y: 40 }, new PointerEvent("pointerup"))
+    expect(actions.editor?.warn).toHaveBeenCalledOnce()
+    expect(commit).not.toHaveBeenCalled()
+    expect(state.local).toEqual([])
+    expect(preview).toHaveBeenLastCalledWith([])
+})
+it("mantém o caminho bruto e projeta desenho e token juntos no encaixe autorizado", () => {
+    const { actions, tool, movement, state, preview, commit } = mixedSetup()
+    tool.move({ x: 100, y: 40 }, new PointerEvent("pointermove"))
+    expect(actions.send.mock.calls[0][0]).toMatchObject({ position: { x: 105, y: 35 }, path: [{ x: 60, y: 0 }] })
+    expect(preview).not.toHaveBeenCalled()
+    movement({ x: 70, y: 0 }, 1)
+    expect(state.local[0].position.x).toBe(105)
+    expect(preview.mock.calls[0][0][0].shape.points[0].x).toBe(70)
+    tool.finish({ x: 100, y: 40 }, new PointerEvent("pointerup"))
+    expect(commit.mock.calls[0][0].delta.x).toBe(70)
+})
+it("desenha a intenção, conserva a posição autorizada e permite contornar no mesmo arraste", () => {
+    const { actions, state, tool, move, movement, obstructed } = setup()
+    move(60, 40)
+    expect(state.local).toEqual([])
+    movement({ x: 20, y: 0 }, 1)
+    move(180, 40)
+    movement()
+    expect(obstructed()).toBe(true)
+    expect(state.local[0].position).toEqual({ x: 55, y: 35 })
+    expect(state.destination[0].position).toEqual({ x: 175, y: 35 })
+    move(60, 210)
+    move(180, 210)
+    tool.finish({ x: 180, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(actions.commit.mock.calls[0][0]).toMatchObject({
+        stamp: "inicial",
+        position: { x: 175, y: 35 },
+        path: [
+            { x: 20, y: 0 },
+            { x: 20, y: 170 },
+            { x: 140, y: 170 },
+            { x: 140, y: 0 },
+        ],
+    })
+})
+it("invalida a captura se o mestre muda a geometria e recusa percurso truncado", () => {
+    const { actions, tool, move, stale } = setup()
+    move(41, 50)
+    actions.stamp = "alterada"
+    expect(stale()).toBe(true)
+    tool.cancel()
+    const other = setup()
+    for (let x = 0; x < 910; x++) other.move(x, 60)
+    other.tool.finish({ x: 100, y: 60 }, new PointerEvent("pointerup"))
+    expect(other.actions.warnPath).toHaveBeenCalledOnce()
+    expect(other.actions.commit).not.toHaveBeenCalled()
+})
+it("uma resposta tardia não revela uma porta novamente nem antecipa a posição pendente", () => {
+    const board = {
+        sequence: 5,
+        version: 1,
+        revision: 1,
+        conflicts: [],
+        items: [t],
+        barriers: { stamp: "nova", enabled: false, doors: [] },
+    }
+    const old = { ...board, sequence: 4, barriers: { ...board.barriers, stamp: "antiga" } }
+    expect(latestBoard(board, old).barriers).toEqual(board.barriers)
+    const pending = pendingBoard(board, {
+        action: "move",
+        stamp: "nova",
+        targets: [{ id: "a", revision: 1 }],
+        position: { x: 300, y: 0 },
+        free: true,
+    })
+    expect(pending?.items[0].position).toEqual(t.position)
+})

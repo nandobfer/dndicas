@@ -1,4 +1,7 @@
 import { useTableEditor } from "../../hooks/useTableEditor"
+import { BrickWall } from "lucide-react"
+import { BarrierTools } from "../barriers/BarrierTools"
+import { useCampaignBarriers } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
 import { TableContextMenu } from "../tools/TableContextMenu"
 import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
@@ -11,7 +14,7 @@ import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { SceneViewport } from "../maps/SceneViewport"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
-import {CombatProvider} from '../combat/CombatProvider'
+import { CombatProvider } from "../combat/CombatProvider"
 import type { Control } from "../maps/MapViewport"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
@@ -99,6 +102,8 @@ function Session({
             initial: string
         } | null>(null)
     const visible = useContext(PreparationVisible)
+    const [editingWalls, setWalls] = useState(false)
+    const barriers = useCampaignBarriers(campaign, map.id, draft, publication, saved)
     const {
         data,
         blocked: tokenBlocked,
@@ -131,9 +136,10 @@ function Session({
             onDrawingsChanged: drawings.refresh,
             drawingRevision: drawings.revision,
         })
-    const saving = tokenBlocked || (!draft && (drawings.blocked || !!drawings.failed)),
+    const saving = barriers.isPending || tokenBlocked || (!draft && (drawings.blocked || !!drawings.failed)),
         busy = saving || moving
     const table = useTableEditor(campaign, publication, map.grid, control, tools, items, drawings, busy, {
+        stamp: data?.barriers?.stamp,
         undo: data?.undo ? () => history("undo") : undefined,
         redo: data?.redo ? () => history("redo") : undefined,
         library: () => open("library"),
@@ -160,7 +166,7 @@ function Session({
         map,
         publication: publication ?? 0,
         draft,
-        paused: sessionPaused || !!editor || !!drawingConfirm,
+        paused: sessionPaused || editingWalls || !!editor || !!drawingConfirm,
         tools,
         drawings: {
             ...drawings,
@@ -198,10 +204,16 @@ function Session({
         return () => window.removeEventListener("keydown", cancel)
     }, [editor, drawingConfirm])
     function history(action: "undo" | "redo") {
+        if (editingWalls && draft) {
+            const b = data?.barriers
+            if (b?.[action] && !busy) barriers.mutate({ action, operation: b[action], stamp: b.stamp })
+            return
+        }
         const operation = data?.[action]
         if (!busy && !table.working && operation) commit({ action, operation })
     }
     function escape() {
+        setWalls(false)
         table.placeAt.current = undefined
         open(undefined)
         select([])
@@ -230,11 +242,15 @@ function Session({
         {
             owner,
             selected,
+            stamp: data?.barriers?.stamp,
+            draft,
+            privateTool: draft || editingWalls,
+            warnPath: () => toast.warning("Movimento longo demais. Faça o percurso em etapas."),
             editor: draft ? undefined : table.editor,
             items: draft ? items : table.tokenItems,
             select,
             pan: pan && (draft || tools.mode === "pan"),
-            inactive: !draft && tools.mode !== "select" && tools.mode !== "pan",
+            inactive: editingWalls || (!draft && tools.mode !== "select" && tools.mode !== "pan"),
             placing,
             preview,
             escape,
@@ -259,6 +275,27 @@ function Session({
                 ? `${selected.length} selecionados`
                 : t?.name
     const anchor = t && control?.toScreen(t.position)
+    const wallButton = owner && data?.barriers?.graph && (
+        <Button
+            size="sm"
+            title="Paredes e portas"
+            aria-label="Paredes e portas"
+            variant={editingWalls ? "default" : "ghost"}
+            aria-pressed={editingWalls}
+            disabled={blocked || moving}
+            onClick={() => {
+                control?.cancel()
+                escape()
+                mode(false)
+                tools.setMode("select")
+                setWalls(!editingWalls)
+                control?.focus()
+            }}
+        >
+            <BrickWall />
+        </Button>
+    )
+    const top = draft && editingWalls ? data?.barriers : data
     return (
         <div
             className="relative flex min-h-48 min-w-0 flex-1"
@@ -285,6 +322,10 @@ function Session({
                 }
             }}
             onContextMenu={(e) => {
+                if (editingWalls) {
+                    e.preventDefault()
+                    return
+                }
                 if (!draft) {
                     if (e.target === control?.element()) {
                         place(undefined)
@@ -325,6 +366,24 @@ function Session({
                 />
             )}
             <SceneViewport map={map} onControl={attach} retained={camera} dice={!draft && <TableDiceOverlay />} />
+            {control && data?.barriers && (
+                <BarrierTools
+                    key={`${map.id}:${editingWalls}`}
+                    control={control}
+                    grid={map.grid}
+                    view={data.barriers}
+                    active={editingWalls}
+                    exit={() => setWalls(false)}
+                    disabled={blocked || moving}
+                    available={!sessionPaused && !pan && (draft || tools.mode === "select") && !placing}
+                    send={barriers.mutate}
+                    history={history}
+                    undo={top?.undo}
+                    redo={top?.redo}
+                    items={items}
+                    selection={selected}
+                />
+            )}
             {draft && outdated && (
                 <Button className="absolute bottom-8 left-16" onClick={reload}>
                     Cena alterada · Revisar sem perder rascunho
@@ -332,6 +391,7 @@ function Session({
             )}
             {control && draft && (
                 <TokenToolbar
+                    extra={wallButton}
                     owner={owner}
                     pan={pan}
                     mode={(v) => {
@@ -343,13 +403,15 @@ function Session({
                         open(p)
                     }}
                     disabled={blocked}
-                    undo={data?.undo ? () => history("undo") : undefined}
-                    redo={data?.redo ? () => history("redo") : undefined}
+                    undo={top?.undo ? () => history("undo") : undefined}
+                    redo={top?.redo ? () => history("redo") : undefined}
                 />
             )}
             {!draft && control && (
                 <>
                     <TableToolbar
+                        onTool={() => setWalls(false)}
+                        extra={wallButton}
                         tools={tools}
                         focus={table.focus}
                         pan={pan}

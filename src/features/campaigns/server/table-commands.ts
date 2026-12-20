@@ -1,4 +1,6 @@
 import mongoose from "mongoose"
+import { applyBarriers, checkMovement, intendedPath } from "./barrier-commands"
+import { loadBarriers } from "./barrier-scenes"
 import { createHash } from "node:crypto"
 import { isDeepStrictEqual as same } from "node:util"
 import { z } from "zod"
@@ -32,7 +34,7 @@ import { notify } from "./tool-realtime"
 export const commands = withRoute<{ id: string }>(async ({ params, req }) => {
     const actor = await requirePermissionActor("campaigns.play")
     const input = edit.safeParse(await req.json().catch(() => null)).data
-    if (!input || !req.headers.has("X-Access-Version")) throw invalid()
+    if (!input || !req.headers.has("X-Access-Version") || Buffer.byteLength(JSON.stringify(input)) > 1_000_000) throw invalid()
     return commitTable(params.id, req.headers, actor, input)
 })
 
@@ -128,7 +130,7 @@ export async function commitTable(
                         .session(session)
                         .lean())
                         if (row.live) tokens.set(row.live.id, row.live)
-                if (entry ? deltas.some((d) => d.drawing) : kind !== "tokens")
+                if (entry ? deltas.some((d) => d.drawing) : kind === "group" || kind === "drawings")
                     for (const { _id, author, shape, revision } of await Drawings.find(scope).session(session).lean())
                         drawings.set(String(_id), { id: String(_id), author, shape, revision })
                 let tc: Change[] = [],
@@ -174,11 +176,38 @@ export async function commitTable(
                             if (entry && access(c.after).missing) throw conflict()
                         }
                 }
+                const path = entry
+                    ? deltas.find((d) => d.path)?.path
+                    : cmd.action === "move"
+                      ? "position" in cmd
+                          ? intendedPath(tc, cmd.position, cmd.path)
+                          : cmd.path
+                      : undefined
+                const stamp = "stamp" in cmd ? cmd.stamp : undefined
+                if (!owner && tc.length && (entry || cmd.action === "move"))
+                    checkMovement(await loadBarriers(scope, session), tc, grid.size, stamp, path, cmd.action === "undo")
+                const delta = deltas.find((d) => d.barrier)?.barrier
+                const bc =
+                    kind === "barriers" || delta
+                        ? await applyBarriers(
+                              scope,
+                              session,
+                              owner,
+                              memberId,
+                              grid.size,
+                              sequence,
+                              kind === "barriers" ? cmd : undefined,
+                              cmd.action === "undo",
+                              delta,
+                              stamp,
+                          )
+                        : undefined
+                const operational = cmd.action === "operate"
                 if (entry)
                     dc = deltas.flatMap(({ drawing: d }) =>
                         d ? [reverseDrawing(d, cmd.action === "undo", drawings.get(d.id) ?? null)] : [],
                     )
-                else if (kind !== "tokens") dc = drawingChanges(cmd, drawings, memberId, owner, dr, grid.size)
+                else if (kind === "group" || kind === "drawings") dc = drawingChanges(cmd, drawings, memberId, owner, dr, grid.size)
                 if (drawings.size + dc.reduce((n, d) => n + Number(!!d.after) - Number(!!d.before), 0) > 500)
                     throw new DomainError(400, "Limite de 500 desenhos por cena atingido.")
                 for (const c of dc) {
@@ -187,7 +216,7 @@ export async function commitTable(
                 }
                 tc = tc.filter((c) => !same(c.before, c.after))
                 dc = dc.filter((c) => !same(c.before, c.after))
-                if (!tc.length && !dc.length) throw invalid()
+                if (!tc.length && !dc.length && !bc) throw invalid()
                 const fields = drawingFields(dc)
                 const tokenKeys = tokenFields(tc)
                 if (
@@ -242,14 +271,18 @@ export async function commitTable(
                     )
                 if (entry)
                     await TableOps.updateOne({ _id: entry._id }, { $set: { state: cmd.action === "undo" ? "redo" : "undo" } }, { session })
-                else {
+                else if (!operational) {
                     const stale = stack.rows
                         .filter((r) => r.state === "redo")
                         .concat(stack.rows.filter((r) => r.state === "undo").slice(49))
                     if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
                     const header = { ...scope, version, operation }
                     await Changes.insertMany(
-                        [...tc.map((token) => ({ ...header, token })), ...dc.map((drawing) => ({ ...header, drawing }))],
+                        [
+                            ...tc.map((token, i) => ({ ...header, token, path: i === 0 ? path : undefined })),
+                            ...dc.map((drawing) => ({ ...header, drawing })),
+                            ...(bc ? [{ ...header, barrier: bc }] : []),
+                        ],
                         { session, ordered: true },
                     )
                 }
@@ -264,7 +297,7 @@ export async function commitTable(
                     created,
                     drawingFields: fields.length ? fields : undefined,
                     tokenFields: tokenKeys.length ? tokenKeys : undefined,
-                    state: entry ? "done" : "undo",
+                    state: entry || operational ? "done" : "undo",
                     accessVersion: campaign.accessVersion,
                 }).save({ session })
                 if (kind === "drawings")
@@ -282,6 +315,7 @@ export async function commitTable(
                 return {
                     repeat: false as const,
                     ownerId: campaign.ownerId,
+                    barriers: !!bc,
                     tc,
                     dc,
                     sceneId,
@@ -305,10 +339,10 @@ export async function commitTable(
         )
     const { tc, dc, cursor, sceneId, revision, created, tokenRevision, drawingRevision } = result
     if (!live) invalidateRooms(campaignId)
-    if (tc.length) invalidatePreviews(campaignId, cursor.sequence)
+    if (tc.length || result.barriers) invalidatePreviews(campaignId, cursor.sequence)
     await recordAudit({
         userId: actor,
-        entidade: tc.length ? "TokenCena" : "DesenhoCena",
+        entidade: result.barriers ? "BarreiraCena" : tc.length ? "TokenCena" : "DesenhoCena",
         entidadeId: sceneId,
         acao: "ATUALIZAR",
         depois: {
@@ -323,6 +357,7 @@ export async function commitTable(
         },
     })
     let synced = true
+    if (!live && result.barriers) synced = await notifyTokens(campaignId, undefined, false)
     if (!live && tc.length)
         synced = await notifyTokens(
             campaignId,
@@ -345,6 +380,7 @@ export async function commitTable(
             synced,
             moved,
             refreshTokens: live && !!tc.length && !moved,
+            refreshBarriers: live && result.barriers,
             updates: live ? dc.map(({ id, after }) => ({ id, after })) : undefined,
             item: kind === "drawings" ? (dc[0]?.after ?? undefined) : undefined,
         },

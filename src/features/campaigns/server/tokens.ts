@@ -1,4 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose"
+import { readProjection } from "./barriers"
+import { loadBarriers } from "./barrier-scenes"
+import { checkMovement, intendedPath } from "./barrier-commands"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
 import { withRoute } from "@/lib/api/route"
@@ -49,6 +52,7 @@ export async function tokenService(
     const cmd = write ? command.safeParse(body).data : undefined
     const operation = z.uuid().safeParse(req.headers.get("X-Operation")).data
     if (write && (!cmd || (!gesture && !operation) || (gesture && cmd.action !== "move"))) throw invalid()
+    if (!draft && cmd && "stamp" in cmd && cmd.stamp && !req.headers.has("X-Access-Version")) throw invalid()
     if (cmd && !draft && !gesture) return commitTable(campaignId, req.headers, { id: actor, realUserId }, { kind: "tokens", cmd }, live)
     const accessVersion = req.headers.get("X-Access-Version")
     const signature = JSON.stringify([
@@ -130,6 +134,14 @@ export async function tokenService(
         }
         if (gesture && cmd?.action === "move") {
             const changes = executeCommand(cmd, items, access, owner, grid, revision)
+            if (!owner && req.headers.get("X-Cancel") !== "1")
+                checkMovement(
+                    await loadBarriers(scope, session),
+                    changes,
+                    grid.size,
+                    cmd.stamp,
+                    intendedPath(changes, cmd.position, cmd.path),
+                )
             const sequence = Number(req.headers.get("X-Sequence")),
                 cancel = req.headers.get("X-Cancel") === "1"
             if (!Number.isSafeInteger(sequence) || sequence < 1) throw invalid()
@@ -149,6 +161,7 @@ export async function tokenService(
         if (!cmd) {
             const top = draft ? stack : await tableStack({ ...scope, actor, memberId, realUserId, version }, session)
             const board: Board = {
+                barriers: await readProjection({ ...scope, actor, realUserId, memberId, version: draft ? -1 : version }, owner, session),
                 sequence: revision,
                 items: [...items.values()].sort(resolveTokenOrder).map((t) => access(t).view),
                 version,

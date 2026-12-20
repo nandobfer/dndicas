@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { point, command as tokens } from "../../tokens/schema"
+import { point, command as tokens, trajectory } from "../../tokens/schema"
+import { barrierCommand } from "../../barriers/schema"
 import { command as drawings } from "../../drawings/schema"
 const ref = z.strictObject({ type: z.enum(["token", "drawing"]), id: z.string().regex(/^[a-f0-9]{24}$/), revision: z.int().positive() })
 export type Ref = z.infer<typeof ref>
@@ -8,6 +9,7 @@ export const group = z
         action: z.enum(["move", "duplicate", "paste", "delete"]),
         targets: z.array(ref).min(1).max(600),
         delta: point.optional(),
+        ...trajectory,
     })
     .refine(
         (c) =>
@@ -17,6 +19,7 @@ export const group = z
     )
 export type Group = z.infer<typeof group>
 export const edit = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("barriers"), cmd: barrierCommand }),
     z.strictObject({ kind: z.literal("tokens"), cmd: tokens }),
     z.strictObject({ kind: z.literal("drawings"), cmd: drawings }),
     z.strictObject({ kind: z.literal("group"), cmd: group }),

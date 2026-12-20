@@ -6,6 +6,8 @@ import type { TableTools } from "../../hooks/useTableTools"
 
 const strip = (label: string) => label.replace(/ \(.*\)$/, "")
 export function TableToolbar({
+    extra,
+    onTool,
     tools,
     focus,
     mode,
@@ -15,6 +17,8 @@ export function TableToolbar({
     disabled,
 }: {
     tools: TableTools
+    extra?: React.ReactNode
+    onTool?: () => void
     focus?: () => void
     pan: boolean
     mode: (v: boolean) => void
@@ -67,16 +71,17 @@ export function TableToolbar({
                             aria-label={caption}
                             aria-pressed={active}
                             disabled={disabled}
-                            onClick={() =>
-                                target === "select" || target === "pan"
-                                    ? mode(!active && target === "pan")
-                                    : tools.setMode(active ? "select" : target)
-                            }
+                            onClick={() => {
+                                onTool?.()
+                                if (target === "select" || target === "pan") mode(!active && target === "pan")
+                                else tools.setMode(active ? "select" : target)
+                            }}
                         >
                             <Icon />
                         </Button>
                     )
                 })}
+            {extra}
             <span className="my-0.5 h-px w-7 shrink-0 bg-white/20" />
             {tools.owner && (
                 <Button

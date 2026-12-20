@@ -1,5 +1,7 @@
 # Hocuspocus · DND-110
 
+Para [barreiras](campaign-barriers.md), envie `command` com `kind: barriers`. A sala entrega lotes privados `boardData` antes do `board` e responde ao autor da prévia com `allowed` ou `obstructed`. Geometria e intenção de deslocamento ficam fora de Yjs e Awareness. As prévias remotas de tokens são discretas para evitar cortes de canto entre amostras.
+
 O cliente assina [combate](campaign-combat.md) com `combat-watch` a cada admissão. A fila da sala recebe `combat` e `sheet-roll`, envia `combat-part`/`combat-state` por destinatário e confirma só ao autor. Escritas externas usam `server/combat-refresh.ts` para entrar na mesma fila.
 
 [Dados da mesa](campaign-dice.md): `dice-roll` segue pela fila serial; `dice-result`, `dice-ack` e `dice-refused` são mensagens stateless dirigidas. A recuperação consulta o MongoDB por HTTP. Yjs e Awareness não contêm rolagens.

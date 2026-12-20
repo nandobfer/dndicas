@@ -231,7 +231,7 @@ export function SceneEditorWindow({
                     if (!open) setReplaceMap(false)
                 }}
                 title="Trocar o mapa desta cena?"
-                description="Os desenhos, textos e anotações existentes manterão as coordenadas atuais e não serão redimensionados nem removidos."
+                description="Os desenhos, textos, anotações, paredes e portas manterão as coordenadas atuais. Confira o alinhamento das barreiras com o novo mapa antes de publicar."
                 confirmLabel="Salvar com novo mapa"
                 onConfirm={() => {
                     setReplaceMap(false)

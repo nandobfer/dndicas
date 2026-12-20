@@ -1,7 +1,7 @@
 import type { Command, Board } from "../../tokens/schema"
 import { pendingBoard } from "../../tokens/reconciliation"
 type Move = Extract<Command, { action: "move" }>
-type Entry = { cmd: Move; operation: string; started: boolean }
+type Entry = { cmd: Move; operation: string; started: boolean; approved?: Move["position"] }
 
 /** Uma dependência existe apenas entre movimentos que compartilham pelo menos um alvo. */
 export class PendingMoves {
@@ -12,10 +12,10 @@ export class PendingMoves {
         private failed: () => void,
     ) {}
     project(board: Board | undefined) {
-        return this.entries.reduce((b, e) => pendingBoard(b, e.cmd), board)
+        return this.entries.reduce((b, e) => pendingBoard(b, e.cmd, e.approved), board)
     }
-    push(cmd: Move) {
-        this.entries.push({ cmd, operation: crypto.randomUUID(), started: false })
+    push(cmd: Move, approved?: Move["position"]) {
+        this.entries.push({ cmd, approved, operation: crypto.randomUUID(), started: false })
         this.changed()
         this.drain()
     }

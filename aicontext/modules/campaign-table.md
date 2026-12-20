@@ -1,5 +1,7 @@
 # Mesa de Campanhas
 
+Cada cena mantém suas [paredes e portas](campaign-barriers.md) mesmo quando compartilha o mapa com outra cena. Publicar combina preparação e partida; editar a publicação preserva a câmera e a versão da mesa.
+
 `TableCallControls` no cabeçalho e `TableCallOverlay` na área de jogo consomem a [chamada da campanha](livekit.md), inclusive sem cena. Não vincule a sala de mídia ao `TokenWorkspace`, à publicação ou à presença. Os vídeos usam coordenadas locais da camada sobre a mesa, com captura do ponteiro na alça, margens para as ferramentas e dados, e lista rolável se não couberem. **M** é reservado para falar quando o modo está ativo. Espaço continua disponível para a câmera do mapa.
 
 O cabeçalho agrupa os controles de cursores da sala, Cenas (mestre), Fichas e Combate com rodada (`campaign-combat-controls`) e Histórico de rolagens (`campaign-history-controls`). O mestre também controla o compartilhamento do próprio cursor. O histórico independe do combate e segue disponível na mesa sem cena para os dois papéis. Veja [dados da mesa](campaign-dice.md).

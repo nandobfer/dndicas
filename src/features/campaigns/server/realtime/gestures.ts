@@ -2,13 +2,13 @@ import { z } from "zod"
 import { move } from "../../tokens/schema"
 import { frame } from "../../tools/schema"
 import { intent } from "../../dice/schema"
-import {request,linked} from '../../combat/schema'
+import { request, linked } from "../../combat/schema"
 
 const common = { session: z.uuid(), sequence: z.int().positive() }
 export const packet = z.discriminatedUnion("type", [
-    request.extend({type:z.literal('combat')}),
-    linked.extend({type:z.literal('sheet-roll')}),
-    z.strictObject({type:z.literal('combat-watch')}),
+    request.extend({ type: z.literal("combat") }),
+    linked.extend({ type: z.literal("sheet-roll") }),
+    z.strictObject({ type: z.literal("combat-watch") }),
     z.strictObject({ type: z.literal("dice-roll"), ...intent.shape }),
     z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive() }),
     z.strictObject({ type: z.literal("frame"), ...common, value: z.union([move, frame]) }),
@@ -16,7 +16,7 @@ export const packet = z.discriminatedUnion("type", [
     z.strictObject({
         type: z.literal("command"),
         operation: z.uuid(),
-        kind: z.enum(["tokens", "drawings", "group"]),
+        kind: z.enum(["tokens", "drawings", "group", "barriers"]),
         cmd: z.unknown(),
         finish: z.strictObject(common).optional(),
     }),

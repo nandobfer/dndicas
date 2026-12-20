@@ -39,6 +39,7 @@ export type Shape = z.infer<typeof props> & {
 export type Token = Shape & Origin
 export type View = Shape & { color: string; canMove: boolean; canFrame: boolean; image?: string; missing?: boolean; gif?: boolean }
 export type Board = {
+    barriers?: import("../barriers/schema").Projection
     sequence?: number
     items: View[]
     revision: number
@@ -53,7 +54,8 @@ const targets = z
     .min(1)
     .max(100)
     .refine((a) => new Set(a.map((t) => t.id)).size === a.length)
-export const move = z.strictObject({ action: z.literal("move"), targets, position: point, free: z.boolean() })
+export const trajectory = { stamp: z.string().max(50).optional(), path: z.array(point).max(900).optional() }
+export const move = z.strictObject({ action: z.literal("move"), targets, position: point, free: z.boolean(), ...trajectory })
 export const command = z.discriminatedUnion("action", [
     move,
     z.strictObject({ action: z.literal("create"), origin, position: point, free: z.boolean() }),
@@ -61,7 +63,7 @@ export const command = z.discriminatedUnion("action", [
     z.strictObject({ action: z.literal("frame"), target: ref, framing }),
     z.strictObject({ action: z.enum(["delete", "duplicate", "discard"]), targets }),
     z.strictObject({ action: z.literal("order"), target: ref, direction: z.enum(["front", "back", "up", "down"]) }),
-    z.strictObject({ action: z.enum(["undo", "redo"]), operation: z.uuid() }),
+    z.strictObject({ action: z.enum(["undo", "redo"]), operation: z.uuid(), stamp: trajectory.stamp }),
 ])
 export type Command = z.infer<typeof command>
 export const initialFrame = { scale: 1, offsetX: 0, offsetY: 0 }

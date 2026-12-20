@@ -1,4 +1,7 @@
 import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
+import { route as editDraft } from "@/features/campaigns/server/barriers"
+import { Barriers } from "@/features/campaigns/models/barriers"
+import { corridor } from "./barrier-fixture"
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { Drawings } from "@/features/campaigns/models/drawings"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -48,7 +51,7 @@ beforeAll(async () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     await mongoose.connect(db.getUri())
     await Promise.all(
-        [TableOps, Changes, Drawings, Tokens, TokenAssets, TokenOps, Scenes, Npcs, MemberModel, CampaignModel].map((model) =>
+        [Barriers, TableOps, Changes, Drawings, Tokens, TokenAssets, TokenOps, Scenes, Npcs, MemberModel, CampaignModel].map((model) =>
             model.createIndexes(),
         ),
     )
@@ -182,6 +185,7 @@ function call(
                 "X-Operation": operation,
                 "If-Match": String(version),
                 "X-Sequence": String(sequence),
+                ...(body && typeof body === "object" && "stamp" in body ? { "X-Access-Version": "1" } : {}),
                 "X-Cancel": cancel ? "1" : "0",
                 "X-Gesture": drag,
                 "X-Reservation": ticket,
@@ -302,6 +306,208 @@ async function read(draft = false): Promise<Board> {
     return (await r.json()).data
 }
 const add = (origin: object = { kind: "npc", name: "Pet", npcId }) => ({ action: "create", origin, position: point, free: false })
+it("preserva a preparação privada, duplica com outros ids, publica e remove a geometria", async () => {
+    const graph = corridor(),
+        draft = (body: object, version = 1) =>
+            editDraft(
+                new NextRequest("http://localhost/", {
+                    method: "POST",
+                    headers: { "X-Operation": crypto.randomUUID(), "X-Access-Version": "1", "If-Match": String(version) },
+                    body: JSON.stringify(body),
+                }),
+                { params: Promise.resolve({ id, sceneId, path: ["commands"] }) },
+            )
+    const command = { action: "replace", stamp: "", graph }
+    m.actor = "p"
+    expect((await draft(command)).status).toBe(403)
+    m.actor = "gm"
+    expect((await draft(command)).status).toBe(200)
+    expect((await read()).barriers?.doors).toHaveLength(0)
+    const b = (await read(true)).barriers!
+    expect(b.graph?.doors[0].id).toBe(graph.doors[0].id)
+    expect((await draft({ action: "undo", stamp: b.stamp, operation: b.undo }, 2)).status).toBe(200)
+    const u = (await read(true)).barriers!
+    expect(u.doors).toHaveLength(0)
+    expect((await draft({ action: "redo", stamp: u.stamp, operation: u.redo }, 3)).status).toBe(200)
+    expect((await sceneAction("duplicate", sceneId, 4)).status).toBe(201)
+    const other = await Barriers.findOne({ campaignId: id, sceneId: { $ne: sceneId } })
+    expect(other!.live.doors[0].id).not.toBe(graph.doors[0].id)
+    expect((await sceneAction("delete", other!.sceneId, 1)).status).toBe(200)
+    expect(await Barriers.countDocuments({ campaignId: id })).toBe(1)
+    expect((await sceneAction("activate", sceneId, 4)).status).toBe(200)
+    expect((await read()).barriers?.doors[0].id).toBe(graph.doors[0].id)
+})
+it("protege portas secretas e recusa gestos antigos mesmo com NPC delegado", async () => {
+    await call(add())
+    const graph = corridor(false, true),
+        op = crypto.randomUUID()
+    const cmd = { action: "replace", stamp: "", graph }
+    expect((await publishEdit("barriers", cmd, op)).status).toBe(200)
+    expect((await publishEdit("barriers", cmd, op)).status).toBe(200)
+    m.actor = "p"
+    const board = await read(),
+        stamp = board.barriers!.stamp,
+        targets = references(board.items)
+    expect(JSON.stringify(board)).not.toContain(graph.doors[0].id)
+    const move = { action: "move", targets, position: { x: 175, y: 35 }, free: true, stamp }
+    expect((await call(move)).status).toBe(409)
+    expect((await publishEdit("barriers", { ...cmd, stamp })).status).toBe(403)
+    m.actor = "gm"
+    graph.doors[0].secret = false
+    expect((await publishEdit("barriers", { ...cmd, stamp })).status).toBe(200)
+    m.actor = "p"
+    const b = (await read()).barriers!,
+        door = b.doors[0]
+    const open = { action: "operate", token: targets[0], door: door.id, revision: door.revision, stamp: b.stamp, open: true }
+    expect((await publishEdit("barriers", open)).status).toBe(200)
+    expect((await publishEdit("barriers", open)).status).toBe(409)
+    expect((await call(move)).status).toBe(409)
+    expect((await call({ ...move, stamp: (await read()).barriers!.stamp })).status).toBe(200)
+})
+it("recupera por UUID o mesmo comando WebSocket atrasado depois do fechamento da porta", async () => {
+    const { TableSession } = await import("@/features/campaigns/table/realtime/session")
+    const { QueryClient } = await import("@tanstack/react-query")
+    const { api } = await import("@/lib/api")
+    const { commitTable } = await import("@/features/campaigns/server/table-commands")
+    await call(add())
+    const graph = corridor(true)
+    await publishEdit("barriers", { action: "replace", stamp: "", graph })
+    m.actor = "p"
+    const before = await read()
+    const move = {
+        action: "move" as const,
+        stamp: before.barriers!.stamp,
+        position: { x: 175, y: 35 },
+        free: true,
+        path: [
+            { x: 70, y: 0 },
+            { x: 140, y: 0 },
+        ],
+        targets: references(before.items),
+    }
+    const client = new QueryClient()
+    const room = new TableSession(
+        { id, me: { userId: "p" }, accessVersion: 1 } as import("@/features/campaigns/types").Campaign,
+        sceneId,
+        1,
+        client,
+        vi.fn(),
+    )
+    const wire = vi.spyOn(room, "send").mockImplementation(() => {})
+    const operation = crypto.randomUUID()
+    room.ready = true
+    room.begin(move)
+    room.receive({ type: "reserved", requestId: room.gesture!.requestId, session: crypto.randomUUID() } as Parameters<
+        typeof room.receive
+    >[0])
+    expect(wire).toHaveBeenCalledWith(expect.objectContaining({ type: "frame", value: move }))
+    const pending = room.command("tokens", move, operation)
+    const packet = JSON.parse(JSON.stringify(wire.mock.calls.at(-1)![0]))
+    expect(packet).toMatchObject({ type: "command", kind: "tokens", cmd: move, operation })
+    m.actor = "gm"
+    graph.doors[0].open = false
+    expect((await publishEdit("barriers", { action: "replace", stamp: before.barriers!.stamp, graph })).status).toBe(200)
+    m.actor = "p"
+    // A entrega do comando na sala ficou retida. A recusa não volta pelo socket.
+    const headers = new Headers({ "X-Operation": packet.operation, "If-Match": "1", "X-Access-Version": "1" })
+    await expect(
+        commitTable(id, headers, { id: "p", realUserId: "p" }, { kind: packet.kind, cmd: packet.cmd }, true),
+    ).rejects.toMatchObject({ status: 409 })
+    const get = vi.spyOn(api, "get").mockImplementation(async (url) => {
+        const operationId = url.split("/").at(-1)!
+        const response = await operationResult(new NextRequest("http://localhost/"), { params: Promise.resolve({ id, operationId }) })
+        return { data: await response.json() }
+    })
+    const post = vi.spyOn(api, "post").mockImplementation(async (url, body, config) => {
+        const response = await tableTokens(
+            new NextRequest(`http://localhost${url}`, {
+                method: "POST",
+                body: JSON.stringify(body),
+                headers: config?.headers as HeadersInit,
+            }),
+            { params: Promise.resolve({ id, path: ["commands"] }) },
+        )
+        if (!response.ok) throw Object.assign(Error("Recusa"), { isAxiosError: true, response: { status: response.status } })
+        return { data: await response.json() }
+    })
+    try {
+        room.disconnect()
+        await expect(pending).rejects.toMatchObject({ response: { status: 409 } })
+        expect(get).toHaveBeenCalledWith(`${room.base}/operations/${operation}`)
+        expect(post).toHaveBeenCalledWith(
+            `${room.base}/tokens/commands`,
+            packet.cmd,
+            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1 } }),
+        )
+        const board = await read()
+        expect(board.items[0].position).toEqual(point)
+        expect(board.barriers!.stamp).not.toBe(move.stamp)
+        room.ready = true
+        room.receive({ type: "board", board } as Parameters<typeof room.receive>[0])
+        expect(client.getQueryData<Board>(room.key)?.items[0].position).toEqual(point)
+    } finally {
+        get.mockRestore()
+        post.mockRestore()
+        client.clear()
+    }
+})
+it("recusa revisão vencida nos gestos legados e mantém o histórico do mestre", async () => {
+    await call(add())
+    const graph = corridor(true)
+    await publishEdit("barriers", { action: "replace", stamp: "", graph })
+    const before = await read(),
+        stamp = before.barriers!.stamp
+    graph.doors[0].open = false
+    expect((await publishEdit("barriers", { action: "replace", stamp, graph })).status).toBe(200)
+    m.actor = "p"
+    const move = { action: "move", stamp, position: { x: 175, y: 35 }, free: true, targets: references(before.items) }
+    expect((await call(move, { path: ["gestures"] })).status).toBe(409)
+    expect((await publishEdit("tokens", move)).status).toBe(409)
+    expect((await read()).items[0].position).toEqual(point)
+    m.actor = "gm"
+    const current = await read()
+    expect((await call({ action: "undo", operation: current.undo, stamp: current.barriers!.stamp })).status).toBe(200)
+    const next = await read()
+    expect(next.barriers!.doors[0].open).toBe(true)
+    expect((await call({ action: "redo", operation: next.redo, stamp: next.barriers!.stamp })).status).toBe(200)
+    expect((await read()).barriers!.doors[0].open).toBe(false)
+})
+it("revalida percurso, grupos, desfazer e refazer contra a geometria publicada", async () => {
+    await call(add())
+    const graph = corridor()
+    await publishEdit("barriers", { action: "replace", stamp: "", graph })
+    m.actor = "p"
+    const b = await read(),
+        stamp = b.barriers!.stamp,
+        targets = references(b.items)
+    const move = { action: "move", targets, position: { x: 175, y: 35 }, free: true, stamp }
+    expect(
+        (
+            await publishEdit("group", {
+                action: "move",
+                targets: targets.map((t) => ({ ...t, type: "token" })),
+                delta: { x: 140, y: 0 },
+                stamp,
+            })
+        ).status,
+    ).toBe(409)
+    expect(
+        (
+            await call({
+                ...move,
+                path: [
+                    { x: 0, y: 150 },
+                    { x: 140, y: 150 },
+                ],
+            })
+        ).status,
+    ).toBe(200)
+    expect((await call({ action: "undo", operation: (await read()).undo, stamp })).status).toBe(200)
+    expect((await read()).items[0].position).toEqual(point)
+    expect((await call({ action: "redo", operation: (await read()).redo, stamp })).status).toBe(200)
+    m.actor = "gm"
+    expect((await call({ ...move, targets: references((await read()).items), position: point })).status).toBe(200)
+})
 function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID()) {
     return editTable(
         new NextRequest("http://localhost/", {

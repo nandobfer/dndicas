@@ -25,7 +25,8 @@ export function useCampaignTokens(
         user = c.me.userId,
         id = c.id
     const key = ["campaigns", user, id, "tokens", section, sceneId, publication]
-    const room = useRoom(),
+    const connected = useRoom(),
+        room = draft ? null : connected,
         [, changed] = useReducer((n) => n + 1, 0)
     const refresh = useCallback(() => {
         void client.invalidateQueries({ queryKey: ["campaigns", user, id, "tokens"] })
@@ -37,7 +38,7 @@ export function useCampaignTokens(
                       (cmd, operation) => room.command("tokens", cmd, operation),
                       changed,
                       () => {
-                          toast.error("A posição mudou. Confira a mesa antes de mover novamente.")
+                          toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
                           refresh()
                       },
                   )
@@ -100,9 +101,10 @@ export function useCampaignTokens(
         moving: !!queue?.entries.length,
         outdated,
         error: query.isError,
-        commit: (cmd: Command) => {
+        commit: (cmd: Command, approved?: Board["items"][number]["position"]) => {
             if (blocked) return
-            if (queue && cmd.action === "move") queue.push(cmd)
+            if (!draft && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
+            if (queue && cmd.action === "move") queue.push(cmd, approved)
             else if (!queue?.entries.length) mutation.mutate(cmd)
         },
     }
