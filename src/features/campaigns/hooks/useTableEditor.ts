@@ -30,6 +30,7 @@ export function useTableEditor(
     drawings: ReturnType<typeof useCampaignDrawings>,
     busy: boolean,
     actions: {
+        stamp?: string
         undo?: () => void
         redo?: () => void
         library: () => void
@@ -43,7 +44,8 @@ export function useTableEditor(
     const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[] }>(),
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
-    const [moving, hold] = useState<Group>()
+    const [held, hold] = useState<Group>()
+    const moving = held?.stamp && held.stamp !== actions.stamp ? undefined : held
     const cursor = useRef<Point | undefined>(undefined),
         placeAt = useRef<Point | undefined>(undefined),
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
@@ -87,8 +89,9 @@ export function useTableEditor(
         select,
         canEdit: allowed,
         preview: show,
-        commit: (cmd) => {
+        commit: (cmd, approved) => {
             if (cmd.action === "move" && (owner || !cmd.stamp)) hold(cmd)
+            else if (cmd.action === "move" && approved) hold({ ...cmd, delta: approved })
             mutation.mutate(cmd, { onError: () => hold(undefined) })
         },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),

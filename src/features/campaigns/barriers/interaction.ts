@@ -26,6 +26,7 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
         start: Point | undefined,
         id = "",
         control: Portal | undefined,
+        dragged = false,
         preview: Graph | undefined,
         last = 0,
         timer: ReturnType<typeof setTimeout> | undefined,
@@ -58,6 +59,7 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
         reset()
     }
     function move(p: Point, e: PointerEvent) {
+        if (control && start && length(diff(p, start)) * zoom() > 3) dragged = true
         const { view, mode, grid } = read(),
             g = view.graph
         if (!g || !mode) return
@@ -83,11 +85,25 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
                 preview = copy
             }
             if (mode === "Selecionar" && length(diff(start, p)) * zoom() > 3) {
-                if (wall)
-                    for (const v of copy.vertices) {
-                        if (v.id === wall.a || v.id === wall.b) Object.assign(v, add(v, diff(p, start)))
+                if (wall) {
+                    const from = start
+                    const ends = copy.vertices.filter((v) => v.id === wall.a || v.id === wall.b)
+                    const fixed = {
+                        ...g,
+                        vertices: g.vertices.filter((v) => v.id !== wall.a && v.id !== wall.b),
+                        walls: g.walls.filter((w) => !ends.some((v) => w.a === v.id || w.b === v.id)),
                     }
-                else if (copy.vertices.some((v) => v.id === id))
+                    let delta = diff(p, start)
+                    for (const v of ends.sort((a, b) => length(diff(a, from)) - length(diff(b, from)))) {
+                        const target = add(v, delta)
+                        const snap = snapBarrierPoint(fixed, target, grid, zoom(), e.shiftKey)
+                        if (snap !== target) {
+                            delta = diff(snap, v)
+                            break
+                        }
+                    }
+                    for (const v of ends) Object.assign(v, add(v, delta))
+                } else if (copy.vertices.some((v) => v.id === id))
                     Object.assign(
                         copy.vertices.find((v) => v.id === id)!,
                         q,
@@ -99,11 +115,16 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
         paint()
     }
     const tool: TableTool = {
+        releaseDrag(p) {
+            return !!control && !!start && !read().mode && length(diff(p, start)) * zoom() > 3
+        },
         start(p, e) {
             const { view, mode, disabled, grid, select, remove } = read(),
                 g = view.graph
             if (disabled) return !!mode
             control = view.doors.find((d) => length(diff(at(d, 0.5), p)) * zoom() <= 13)
+            dragged = false
+            if (control) start = p
             if (!mode || !g) return !!control
             start = p
             preview = undefined
@@ -151,8 +172,10 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
             const { mode, operate, remove, save } = read()
             if (control) {
                 const d = control
+                const click = !dragged && start && length(diff(p, start)) * zoom() <= 3 && length(diff(at(d, 0.5), p)) * zoom() <= 13
                 control = undefined
                 start = undefined
+                if (!click) return
                 if (!mode) operate(d)
                 else if (timer && pendingDoor === d.id) {
                     clearTimeout(timer)
@@ -176,6 +199,17 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
                 attempt(() => {
                     const v = copy.vertices.find((v) => v.id === id)
                     if (v) connect(copy, v, uid, id)
+                    if (mode === "Selecionar") {
+                        const wall = copy.walls.find((w) => w.id === id)
+                        if (wall)
+                            for (const end of [wall.a, wall.b])
+                                connect(
+                                    copy,
+                                    copy.vertices.find((v) => v.id === end)!,
+                                    uid,
+                                    end,
+                                )
+                    }
                     if (mode === "Porta") read().select(copy.doors.at(-1)!.id)
                     save(copy)
                 })

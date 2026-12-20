@@ -53,6 +53,8 @@ type Message = {
     visual: Visual
 }
 type Gesture = {
+    answered: number
+    truncated?: boolean
     requestId: string
     order: number
     seq: number
@@ -128,12 +130,12 @@ export class TableSession {
         this.end()
         const requestId = crypto.randomUUID(),
             order = ++this.order
-        this.gesture = { requestId, order, value, seq: 0, last: 0, dirty: true, requested: Date.now(), attempts: 1 }
+        this.gesture = { requestId, order, value, seq: 0, answered: 0, last: 0, dirty: true, requested: Date.now(), attempts: 1 }
         this.send({ type: "reserve", requestId, order })
     }
     update(value: Sample) {
         if (!this.gesture) this.begin(value)
-        else Object.assign(this.gesture, { value, dirty: true })
+        else Object.assign(this.gesture, { value, dirty: true, truncated: false })
     }
     end() {
         const g = this.gesture
@@ -148,7 +150,7 @@ export class TableSession {
             g.attempts++
             g.requested = now
         }
-        if (g?.session && now - g.last >= (g.dirty ? 50 : 500)) {
+        if (g?.session && !g.truncated && now - g.last >= (g.dirty ? 50 : 500)) {
             this.send({ type: "frame", session: g.session, sequence: ++g.seq, value: g.value })
             g.last = now
             g.dirty = false
@@ -201,8 +203,23 @@ export class TableSession {
         if (m.type === "discard") this.finishVisual?.(m.operation)
         if (m.type === "boardPart") this.boardParts.push(...m.part)
         if (m.type === "boardData") this.boardData += m.chunk
-        if ((m.type === "allowed" || m.type === "obstructed") && this.gesture?.session === m.session)
-            this.movement?.(m.delta, m.count, m.type === "obstructed")
+        if (m.type === "allowed" || m.type === "obstructed") {
+            const g = this.gesture
+            if (
+                !g?.session ||
+                g.session !== m.session ||
+                !Number.isSafeInteger(m.sequence) ||
+                m.sequence <= g.answered ||
+                m.sequence > g.seq
+            )
+                return
+            const blocked = m.type === "obstructed"
+            // O corte do caminho invalida todos os quadros enviados antes dele,
+            // mesmo os de sequência maior que ainda estão em trânsito.
+            g.answered = blocked ? g.seq : m.sequence
+            g.truncated = blocked
+            this.movement?.(m.delta, m.count, blocked)
+        }
         if (m.type === "board") {
             if (this.boardData) m.board.barriers = JSON.parse(this.boardData)
             this.boardData = ""

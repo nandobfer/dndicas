@@ -101,10 +101,10 @@ export function useCampaignTokens(
         moving: !!queue?.entries.length,
         outdated,
         error: query.isError,
-        commit: (cmd: Command) => {
+        commit: (cmd: Command, approved?: Board["items"][number]["position"]) => {
             if (blocked) return
             if (!draft && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
-            if (queue && cmd.action === "move") queue.push(cmd)
+            if (queue && cmd.action === "move") queue.push(cmd, approved)
             else if (!queue?.entries.length) mutation.mutate(cmd)
         },
     }

@@ -4,6 +4,11 @@ import { tokenTool } from "@/features/campaigns/tokens/interaction"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { latestBoard, pendingBoard } from "@/features/campaigns/tokens/reconciliation"
+import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
+import { TableSession } from "@/features/campaigns/table/realtime/session"
+import { QueryClient } from "@tanstack/react-query"
+import type { Campaign } from "@/features/campaigns/types"
+import { newShape } from "@/features/campaigns/drawings/geometry"
 
 const t = {
     ...newToken({ kind: "npc", npcId: "n", name: "Luz" }, "a", 1, { x: 35, y: 35 }, 1),
@@ -11,8 +16,9 @@ const t = {
     canMove: true,
     canFrame: false,
 }
-function setup() {
+function setup(editor?: import("@/features/campaigns/table/editor/interaction").Editor) {
     const actions = {
+        editor,
         stamp: "inicial",
         items: [t],
         selected: [t],
@@ -27,11 +33,97 @@ function setup() {
         shortcut: vi.fn(),
         warnPath: vi.fn(),
     }
-    const tool = tokenTool(() => actions, vi.fn(), () => 1)
+    const tool = tokenTool(
+        () => actions,
+        vi.fn(),
+        () => 1,
+    )
     tool.tool.start({ x: 40, y: 40 }, new PointerEvent("pointerdown"))
     const move = (x: number, y: number) => tool.tool.move({ x, y }, new PointerEvent("pointermove", { shiftKey: true }))
     return { ...tool, actions, move }
 }
+it.each([true, false])("mantém a última autorização entre soltura e resposta: sucesso=%s", async (success) => {
+    const { actions, tool, move, movement } = setup()
+    const request = Promise.withResolvers<{ revision: number }>()
+    const queue = new PendingMoves(() => request.promise, vi.fn(), vi.fn())
+    actions.commit.mockImplementation((cmd, position) => queue.push(cmd, position))
+    const board = { version: 1, revision: 1, items: [t], conflicts: [], barriers: { stamp: "inicial", enabled: true, doors: [] } }
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    tool.finish({ x: 130, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(queue.project(board)?.items[0].position.x).toBe(105)
+    expect(queue.project({ ...board, barriers: { ...board.barriers, stamp: "nova" } })?.items[0].position.x).toBe(35)
+    if (success) {
+        board.items = [{ ...t, revision: 2, position: { x: 125, y: 35 } }]
+        request.resolve({ revision: 2 })
+    } else request.reject()
+    await vi.waitFor(() => expect(queue.entries).toHaveLength(0))
+    expect(queue.project(board)?.items[0].position.x).toBe(success ? 125 : 35)
+})
+it("descarta a segunda obstrução do caminho anterior sem perder o desvio autorizado", () => {
+    const { actions, move, movement, state, tool } = setup()
+    const room = new TableSession({ id: "c", me: { userId: "p" } } as Campaign, "s", 1, new QueryClient(), vi.fn())
+    room.ready = true
+    room.movement = movement
+    const receive = (data: object) => room.receive({ session: "g", ...data } as Parameters<TableSession["receive"]>[0])
+    actions.send.mockImplementation((cmd, end) => {
+        if (end) return room.end()
+        room.update(cmd)
+        const g = room.gesture!
+        g.last = 0
+        if (!g.session) receive({ type: "reserved", requestId: g.requestId })
+        else room.tick()
+    })
+    move(60, 40)
+    move(180, 40)
+    move(190, 40)
+    const blocked = { type: "obstructed", count: 1, delta: { x: 20, y: 0 } }
+    receive({ ...blocked, sequence: 2 })
+    move(60, 210)
+    receive({ ...blocked, sequence: 3 })
+    receive({ type: "allowed", sequence: 4, count: 2, delta: { x: 20, y: 170 } })
+    receive({ ...blocked, sequence: 2 })
+    expect(state.local[0].position).toEqual({ x: 55, y: 205 })
+    tool.finish({ x: 180, y: 210 }, new PointerEvent("pointerup"))
+    expect(actions.commit.mock.calls[0][0].path[1]).toEqual({ x: 20, y: 170 })
+})
+it("mantém o caminho bruto e projeta desenho e token juntos no encaixe autorizado", () => {
+    const preview = vi.fn(),
+        commit = vi.fn()
+    const { actions, tool, movement, state } = setup({
+        items: [
+            {
+                id: "d",
+                revision: 1,
+                author: "p",
+                shape: newShape("line", [
+                    { x: 0, y: 0 },
+                    { x: 20, y: 20 },
+                ])!,
+            },
+        ],
+        refs: [
+            { type: "token", id: "a", revision: 1 },
+            { type: "drawing", id: "d", revision: 1 },
+        ],
+        preview,
+        commit,
+        select: vi.fn(),
+        edit: vi.fn(),
+        canEdit: () => true,
+        busy: false,
+        snap: "center",
+        warn: vi.fn(),
+    })
+    tool.move({ x: 100, y: 40 }, new PointerEvent("pointermove"))
+    expect(actions.send.mock.calls[0][0]).toMatchObject({ position: { x: 105, y: 35 }, path: [{ x: 60, y: 0 }] })
+    expect(preview).not.toHaveBeenCalled()
+    movement({ x: 70, y: 0 }, 1)
+    expect(state.local[0].position.x).toBe(105)
+    expect(preview.mock.calls[0][0][0].shape.points[0].x).toBe(70)
+    tool.finish({ x: 100, y: 40 }, new PointerEvent("pointerup"))
+    expect(commit.mock.calls[0][0].delta.x).toBe(70)
+})
 it("desenha a intenção, conserva a posição autorizada e permite contornar no mesmo arraste", () => {
     const { actions, state, tool, move, movement, obstructed } = setup()
     move(60, 40)
@@ -48,7 +140,12 @@ it("desenha a intenção, conserva a posição autorizada e permite contornar no
     expect(actions.commit.mock.calls[0][0]).toMatchObject({
         stamp: "inicial",
         position: { x: 175, y: 35 },
-        path: [{ x: 20, y: 0 }, { x: 20, y: 170 }, { x: 140, y: 170 }, { x: 140, y: 0 }],
+        path: [
+            { x: 20, y: 0 },
+            { x: 20, y: 170 },
+            { x: 140, y: 170 },
+            { x: 140, y: 0 },
+        ],
     })
 })
 it("invalida a captura se o mestre muda a geometria e recusa percurso truncado", () => {
@@ -64,9 +161,22 @@ it("invalida a captura se o mestre muda a geometria e recusa percurso truncado",
     expect(other.actions.commit).not.toHaveBeenCalled()
 })
 it("uma resposta tardia não revela uma porta novamente nem antecipa a posição pendente", () => {
-    const board = { sequence: 5, version: 1, revision: 1, conflicts: [], items: [t], barriers: { stamp: "nova", enabled: false, doors: [] } }
+    const board = {
+        sequence: 5,
+        version: 1,
+        revision: 1,
+        conflicts: [],
+        items: [t],
+        barriers: { stamp: "nova", enabled: false, doors: [] },
+    }
     const old = { ...board, sequence: 4, barriers: { ...board.barriers, stamp: "antiga" } }
     expect(latestBoard(board, old).barriers).toEqual(board.barriers)
-    const pending = pendingBoard(board, { action: "move", stamp: "nova", targets: [{ id: "a", revision: 1 }], position: { x: 300, y: 0 }, free: true })
+    const pending = pendingBoard(board, {
+        action: "move",
+        stamp: "nova",
+        targets: [{ id: "a", revision: 1 }],
+        position: { x: 300, y: 0 },
+        free: true,
+    })
     expect(pending?.items[0].position).toEqual(t.position)
 })

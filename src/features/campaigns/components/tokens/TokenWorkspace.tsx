@@ -139,6 +139,7 @@ function Session({
     const saving = barriers.isPending || tokenBlocked || (!draft && (drawings.blocked || !!drawings.failed)),
         busy = saving || moving
     const table = useTableEditor(campaign, publication, map.grid, control, tools, items, drawings, busy, {
+        stamp: data?.barriers?.stamp,
         undo: data?.undo ? () => history("undo") : undefined,
         redo: data?.redo ? () => history("redo") : undefined,
         library: () => open("library"),

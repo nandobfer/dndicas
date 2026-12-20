@@ -165,9 +165,18 @@ it("protege o segredo nos lotes do quadro, bloqueia prévia atravessando parede 
         type: "frame",
         session,
         sequence: 1,
-        value: { action: "move", free: true, stamp: "opaque", targets: [{ id: "a".repeat(24), revision: 1 }], position: { x: 180, y: 2 } },
+        value: {
+            action: "move",
+            free: true,
+            stamp: "opaque",
+            targets: [{ id: "a".repeat(24), revision: 1 }],
+            path: [{ x: 60, y: 0 }],
+            position: { x: 71, y: 2 },
+        },
     })
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "obstructed" })))
+    await vi.waitFor(() =>
+        expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "obstructed", count: 1, delta: { x: 60, y: 0 } })),
+    )
     expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
     expect(encodeStateAsUpdate(doc)).toEqual(before)
     expect(readBarrierGeometry).toHaveBeenCalledOnce()

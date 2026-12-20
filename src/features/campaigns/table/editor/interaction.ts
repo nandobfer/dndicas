@@ -14,12 +14,21 @@ export type Editor = {
     busy: boolean
     select: (refs: Ref[]) => void
     edit: (d: Drawing, s: Shape) => void
-    commit: (g: Group) => void
+    commit: (g: Group, approved?: Point) => void
     canEdit: (d: Drawing) => boolean
     warn: () => void
     preview: (items: Drawing[]) => void
 }
-export function beginSelection(editor: Editor, tokens: View[], grid: Grid, start: Point, zoom: number, toggle: boolean, stamp?: string) {
+export function beginSelection(
+    editor: Editor,
+    tokens: View[],
+    grid: Grid,
+    start: Point,
+    zoom: number,
+    toggle: boolean,
+    stamp?: string,
+    owner = false,
+) {
     const path: Point[] = []
     const { refs, items, canEdit } = editor
     const selected = refs.length === 1 && refs[0].type === "drawing" ? items.find((d) => d.id === refs[0].id) : undefined
@@ -36,11 +45,17 @@ export function beginSelection(editor: Editor, tokens: View[], grid: Grid, start
     editor.select(targets)
     const group = tokens.filter((t) => targets.some((r) => r.type === "token" && t.id === r.id))
     const reference = drawings.find((d) => hit?.type === "drawing" && d.id === hit.id) ?? drawings[0]
-    let warned = false
+    let warned = false,
+        approved: Point | undefined
+    const preview = (delta: Point) => editor.preview(drawings.map((d) => ({ ...d, shape: translateShape(d.shape, delta) })))
     return {
         click: false,
         group,
         path,
+        approve(delta: Point) {
+            approved = delta
+            preview(delta)
+        },
         move(p: Point, free: boolean, finish: boolean) {
             const raw = add(p, start, -1)
             if (Math.hypot(raw.x, raw.y) * zoom <= 3) {
@@ -68,8 +83,12 @@ export function beginSelection(editor: Editor, tokens: View[], grid: Grid, start
                 path.push(raw)
             }
             if (finish) {
-                if (delta.x || delta.y) editor.commit({ action: "move", targets, delta, ...(path.length ? { stamp, path } : {}) })
-            } else editor.preview(drawings.map((d) => ({ ...d, shape: translateShape(d.shape, delta) })))
+                if (delta.x || delta.y) {
+                    const cmd = { action: "move" as const, targets, delta, ...(path.length ? { stamp, path } : {}) }
+                    if (approved) editor.commit(cmd, approved)
+                    else editor.commit(cmd)
+                }
+            } else if (owner || !stamp || !group.length) preview(delta)
             return group.map((t) => ({ ...t, position: add(t.position, delta) }))
         },
     } as const

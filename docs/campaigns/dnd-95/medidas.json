@@ -1,0 +1,30 @@
+{
+  "aberturaAteLeituraMs": 157,
+  "conexoes": 2,
+  "recusaPerdida": true,
+  "recuperacaoHTTP": 409,
+  "pontosConferidos": 19,
+  "posicoes": [
+    {
+      "position": {
+        "x": 385,
+        "y": 455
+      },
+      "revision": 7
+    },
+    {
+      "position": {
+        "x": 385,
+        "y": 455
+      },
+      "revision": 7
+    },
+    {
+      "position": {
+        "x": 595,
+        "y": 455
+      },
+      "revision": 12
+    }
+  ]
+}

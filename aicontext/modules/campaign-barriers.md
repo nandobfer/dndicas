@@ -9,7 +9,11 @@ Em **Cenas → Preparar**, no lobby ou na preparação privada durante a partida
 - **Porta**: arraste sobre uma parede. O trecho vermelho indica fechamento e o verde indica abertura. Clique no ícone para operar. Em **Selecionar**, clique no trecho para editar posição e largura (percentuais da parede), tranca, abertura e sigilo. Duplo clique no ícone solicita remoção. Trancar também fecha. Desmarcar **Secreta** revela a passagem ao grupo.
 - Ctrl/Cmd+Z desfaz; Ctrl/Cmd+Shift+Z ou Ctrl+Y refaz. Histórico de até 50 edições por participante e publicação. Operar como jogador não entra nessa pilha.
 
+Ao arrastar uma parede, o encaixe parte de uma extremidade e aplica o mesmo deslocamento às duas. Shift suspende o encaixe. Fora da edição, soltar sobre o ícone com deslocamento de até 3 px opera a porta. Acima desse limite, o arraste começa no token móvel sob o ícone, mantendo o ponto de pega original.
+
 ## Autoridade e transporte
+
+Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova amostra após o corte pode avançar o gesto. Em seleção mista, o caminho registra o movimento bruto e a prévia inclui o destino encaixado. A sala valida também esse último trecho. Desenhos e tokens seguem o mesmo deslocamento autorizado. Ao soltar, a fila mantém a última posição autorizada separada do comando até a resposta, a mudança de revisão ou a perda de controle. A recuperação usa o comando original.
 
 `campaigns.play`, vínculo ativo e campanha ativa são necessários. Só o proprietário com papel `owner` edita e reposiciona através de paredes. **Permitir que jogadores abram e fechem portas** começa desligado. A interação exige porta conhecida, destrancada, personagem ou NPC visível com `canMove`, a até uma célula da borda ao vão, sem outra parede no caminho. O servidor relê a ficha de controle do token e confere sua revisão.
 

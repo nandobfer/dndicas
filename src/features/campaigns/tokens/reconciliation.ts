@@ -14,12 +14,12 @@ export function projected(items: View[], events: Preview[]) {
         return target ? { ...t, position: target.position } : t
     })
 }
-export function pendingBoard(board: Board | undefined, cmd?: Command) {
+export function pendingBoard(board: Board | undefined, cmd?: Command, approved?: View["position"]) {
     if (!board || cmd?.action !== "move") return board
-    if (cmd.stamp && !board.barriers?.graph) return board
+    if (cmd.stamp && (cmd.stamp !== board.barriers?.stamp || (!board.barriers.graph && !approved))) return board
     const group = cmd.targets.map((ref) => board.items.find((t) => t.id === ref.id && t.revision === ref.revision && t.canMove))
     const anchor = group[0]
     if (!anchor || group.includes(undefined)) return board
-    const delta = add(cmd.position, anchor.position, -1)
+    const delta = add(approved ?? cmd.position, anchor.position, -1)
     return { ...board, items: board.items.map((t) => (group.includes(t) ? { ...t, position: add(t.position, delta) } : t)) }
 }

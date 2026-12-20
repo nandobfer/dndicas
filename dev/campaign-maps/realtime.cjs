@@ -83,6 +83,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         free: false,
     })
     if(process.argv.includes('--combat'))return require('./table-combat.cjs').run({pages,route,base,out,command,scene})
+    if (process.argv.includes('--barriers')) return require('./table-barriers.cjs').run({pages,route,base,out,command,scene,mapId,mapVersionId})
     await command(`/scenes/${scene}/activate`, {}, 2, 1)
     if(process.argv.includes('--dice')) return require('./table-dice.cjs').run({pages,route,base,out,command,mapId,mapVersionId})
     const [m, p, q] = pages,

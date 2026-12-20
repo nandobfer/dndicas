@@ -364,7 +364,94 @@ it("protege portas secretas e recusa gestos antigos mesmo com NPC delegado", asy
     expect((await call(move)).status).toBe(409)
     expect((await call({ ...move, stamp: (await read()).barriers!.stamp })).status).toBe(200)
 })
-it("fecha durante o gesto, recusa a recuperação com revisão vencida e mantém o histórico do mestre", async () => {
+it("recupera por UUID o mesmo comando WebSocket atrasado depois do fechamento da porta", async () => {
+    const { TableSession } = await import("@/features/campaigns/table/realtime/session")
+    const { QueryClient } = await import("@tanstack/react-query")
+    const { api } = await import("@/lib/api")
+    const { commitTable } = await import("@/features/campaigns/server/table-commands")
+    await call(add())
+    const graph = corridor(true)
+    await publishEdit("barriers", { action: "replace", stamp: "", graph })
+    m.actor = "p"
+    const before = await read()
+    const move = {
+        action: "move" as const,
+        stamp: before.barriers!.stamp,
+        position: { x: 175, y: 35 },
+        free: true,
+        path: [
+            { x: 70, y: 0 },
+            { x: 140, y: 0 },
+        ],
+        targets: references(before.items),
+    }
+    const client = new QueryClient()
+    const room = new TableSession(
+        { id, me: { userId: "p" }, accessVersion: 1 } as import("@/features/campaigns/types").Campaign,
+        sceneId,
+        1,
+        client,
+        vi.fn(),
+    )
+    const wire = vi.spyOn(room, "send").mockImplementation(() => {})
+    const operation = crypto.randomUUID()
+    room.ready = true
+    room.begin(move)
+    room.receive({ type: "reserved", requestId: room.gesture!.requestId, session: crypto.randomUUID() } as Parameters<
+        typeof room.receive
+    >[0])
+    expect(wire).toHaveBeenCalledWith(expect.objectContaining({ type: "frame", value: move }))
+    const pending = room.command("tokens", move, operation)
+    const packet = JSON.parse(JSON.stringify(wire.mock.calls.at(-1)![0]))
+    expect(packet).toMatchObject({ type: "command", kind: "tokens", cmd: move, operation })
+    m.actor = "gm"
+    graph.doors[0].open = false
+    expect((await publishEdit("barriers", { action: "replace", stamp: before.barriers!.stamp, graph })).status).toBe(200)
+    m.actor = "p"
+    // A entrega do comando na sala ficou retida. A recusa não volta pelo socket.
+    const headers = new Headers({ "X-Operation": packet.operation, "If-Match": "1", "X-Access-Version": "1" })
+    await expect(
+        commitTable(id, headers, { id: "p", realUserId: "p" }, { kind: packet.kind, cmd: packet.cmd }, true),
+    ).rejects.toMatchObject({ status: 409 })
+    const get = vi.spyOn(api, "get").mockImplementation(async (url) => {
+        const operationId = url.split("/").at(-1)!
+        const response = await operationResult(new NextRequest("http://localhost/"), { params: Promise.resolve({ id, operationId }) })
+        return { data: await response.json() }
+    })
+    const post = vi.spyOn(api, "post").mockImplementation(async (url, body, config) => {
+        const response = await tableTokens(
+            new NextRequest(`http://localhost${url}`, {
+                method: "POST",
+                body: JSON.stringify(body),
+                headers: config?.headers as HeadersInit,
+            }),
+            { params: Promise.resolve({ id, path: ["commands"] }) },
+        )
+        if (!response.ok) throw Object.assign(Error("Recusa"), { isAxiosError: true, response: { status: response.status } })
+        return { data: await response.json() }
+    })
+    try {
+        room.disconnect()
+        await expect(pending).rejects.toMatchObject({ response: { status: 409 } })
+        expect(get).toHaveBeenCalledWith(`${room.base}/operations/${operation}`)
+        expect(post).toHaveBeenCalledWith(
+            `${room.base}/tokens/commands`,
+            packet.cmd,
+            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1 } }),
+        )
+        const board = await read()
+        expect(board.items[0].position).toEqual(point)
+        expect(board.barriers!.stamp).not.toBe(move.stamp)
+        room.ready = true
+        room.receive({ type: "board", board } as Parameters<typeof room.receive>[0])
+        expect(client.getQueryData<Board>(room.key)?.items[0].position).toEqual(point)
+    } finally {
+        get.mockRestore()
+        post.mockRestore()
+        client.clear()
+    }
+})
+it("recusa revisão vencida nos gestos legados e mantém o histórico do mestre", async () => {
     await call(add())
     const graph = corridor(true)
     await publishEdit("barriers", { action: "replace", stamp: "", graph })
