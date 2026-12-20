@@ -52,9 +52,10 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     },
 }))
 const board = (version: number) => ({ data: { version, revision: version, items: [], conflicts: [] } })
-it.each(["sem arraste", "novo arraste", "novo arraste com luz"])("aplica a perspectiva do observador no Canvas: %s", async (scenario) => {
+it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "cancelar com luz"])("aplica a perspectiva do observador no Canvas: %s", async (scenario) => {
     const again = scenario !== "sem arraste"
-    const nextLight = scenario === "novo arraste com luz"
+    const nextLight = scenario.endsWith("com luz")
+    const cancel = scenario.startsWith("cancelar")
     const client = new QueryClient()
     const observer = { ...campaign, me: { ...campaign.me, role: "player" as const } }
     const room = new TableSession(observer, scene.id, 1, client, vi.fn())
@@ -100,14 +101,22 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz"])("aplica a persp
             })
             expect(decode).toHaveBeenCalledTimes(2)
         }
+        if (cancel) {
+            if (nextLight) {
+                receive({ type: "terrain-preview", first: true, last: true, chunk: "{}" })
+                expect(room.terrainPreview).toBe(light)
+            }
+            receive({ type: "frame", member: "p", session: "drag-2", sequence: 2 })
+            expect(room.frames()).toHaveLength(1)
+        }
         expect(x()).toBe(99)
         expect(room.terrainPreview).toBe(light)
         await act(async () => decoding.resolve())
         await waitFor(() => expect(drawImage).toHaveBeenCalledWith(room.terrain.image("0:0", "webp"), 0, 0))
-        if (nextLight) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0 }])
+        if (nextLight && !cancel) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0 }])
         else expect(room.terrainPreview).toBeUndefined()
-        expect(x()).toBe(again ? 161 : 105)
-        expect(room.frames()).toHaveLength(again ? 1 : 0)
+        expect(x()).toBe(again && !cancel ? 161 : 105)
+        expect(room.frames()).toHaveLength(again && !cancel ? 1 : 0)
         view.unmount()
     } finally {
         context.mockRestore()

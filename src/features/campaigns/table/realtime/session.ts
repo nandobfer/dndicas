@@ -35,6 +35,7 @@ export async function postWithRecovery(kind: string, send: () => Promise<Drawing
     }
     throw new UnconfirmedOperation(`Confirmação pendente: ${kind}`)
 }
+type MovePreview = Preview & { session: string }
 type Message = {
     chunk: string
     count: number
@@ -75,7 +76,7 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
 export class TableSession {
     readonly terrain = new TerrainFrame()
     private presented = false
-    private confirming = new Map<string, Preview>()
+    private confirming = new Map<string, MovePreview>()
     private assembly = new Assembly()
     private tiles: Record<string, string> = {}
     private visibleDrawings: Drawing[] = []
@@ -83,11 +84,14 @@ export class TableSession {
     private nextTerrain?: TableSession["terrainPreview"]
     private terrainEpoch = 0
     private terrainData = ""
-    private clearTerrain() {
+    private clearNextTerrain() {
         this.terrainEpoch++
         this.terrainData = ""
-        this.terrainPreview = undefined
         this.nextTerrain = undefined
+    }
+    private clearTerrain() {
+        this.clearNextTerrain()
+        this.terrainPreview = undefined
         this.paint?.()
     }
     private occupants = new Map<string, Board["items"][number]>()
@@ -119,7 +123,7 @@ export class TableSession {
     hidden = false
     members = new Map<string, string>()
     cursors = new Map<string, { point: Point; at: number; from: Point }>()
-    moves = new Map<string, { frame: Preview }>()
+    moves = new Map<string, { frame: MovePreview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
     bindCanvas(paint?: TableSession["paint"], movement?: TableSession["movement"]) {
@@ -252,7 +256,8 @@ export class TableSession {
             if (!last) return
             const tiles = Object.entries(JSON.parse(this.terrainData) as Record<string, string>)
             this.terrainData = ""
-            if (!tiles.length) return this.clearTerrain()
+            // A sala pode limpar a luz do novo gesto antes de enviar seu cancelamento.
+            if (!tiles.length) return this.confirming.size ? this.clearNextTerrain() : this.clearTerrain()
             const epoch = ++this.terrainEpoch
             void Promise.all(
                 tiles.map(async ([key, data]) => {
@@ -328,7 +333,7 @@ export class TableSession {
             // Guarde em separado o gesto ainda visível no quadro anterior.
             this.publishedRevision = undefined
             this.nextTerrain = undefined
-            const confirming = new Map<string, Preview>()
+            const confirming = new Map<string, MovePreview>()
             for (const frame of this.frames()) {
                 if (protectedChange || board.vision?.empty || !frame.items.length || confirming.has(frame.memberId)) continue
                 if (frame.items.every((ref) => board.items.some((t) => t.id === ref.id && t.revision > ref.revision)))
@@ -431,10 +436,10 @@ export class TableSession {
         if (m.type === "frame") {
             const at = Date.now(),
                 memberId = m.member
-            if (!m.items?.length && this.confirming.delete(memberId)) this.clearTerrain()
-            if (m.items) {
+            if (m.items?.length) {
                 this.moves.set(memberId, {
                     frame: {
+                        session: m.session,
                         items: m.items,
                         at,
                         memberId,
@@ -445,7 +450,18 @@ export class TableSession {
                         version: this.version,
                     },
                 })
-            } else this.moves.delete(memberId)
+            } else {
+                const held = this.confirming.get(memberId)
+                const active = this.moves.get(memberId)
+                if (held && held.session === m.session) {
+                    this.confirming.delete(memberId)
+                    this.clearTerrain()
+                }
+                if (active && active.frame.session === m.session) {
+                    this.moves.delete(memberId)
+                    if (held) this.clearNextTerrain()
+                }
+            }
             if (!m.items)
                 this.visual?.(
                     m.visual

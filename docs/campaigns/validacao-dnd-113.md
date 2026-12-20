@@ -1,5 +1,9 @@
 # DND-113 · Soltura de tokens na mesa publicada
 
+## Revisão 3 — cancelamento do segundo arraste
+
+Os dois casos novos do `TokenWorkspace` falharam antes da correção: o cancelamento removia as duas posições e a limpeza de luz antecipada apagava a iluminação da primeira soltura. Com a decodificação da revisão 2 bloqueada, o observador agora mantém x=99 e a primeira luz ao cancelar o segundo gesto. Ao liberar os recortes, vê x=105 sem prévias restantes. Foram aprovados 75 testes em 9 arquivos focados. Validação com Canvas simulado em happy-dom, sem nova gravação.
+
 ## Revisão 2 — arrastes consecutivos no observador
 
 Com `TokenWorkspace` montado em happy-dom e a decodificação da revisão 2 suspensa, a prévia do segundo arraste fazia o token voltar de x=99 para x=35. A regressão agora exige x=99 até aplicar os recortes e x=161 depois, ou x=105 se não houver novo gesto. A luz seguinte também foi testada chegando antes dos recortes. Remover temporariamente a chamada de `renderedTokens` no componente fez o teste falhar pela permanência da luz antiga. Foram aprovados 55 testes em 8 arquivos focados e a checagem de tipos. As operações do Canvas foram simuladas; não houve nova gravação nesta rodada.
