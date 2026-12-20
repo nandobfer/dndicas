@@ -51,6 +51,21 @@ it("substitui a tocha no recorte confirmado sem revelar o terreno novo", async (
     expect(v.sees({ x: 20, y: 35 })).toBe(true)
     expect(v.sees({ x: 90, y: 35 })).toBe(false)
 })
+it("a tocha controlada sai do círculo inicial sem reacender a origem nem revelar pixels novos", async () => {
+    const image = await sharp({ create: { width: 200, height: 100, channels: 3, background: "#ffffff" } })
+        .raw()
+        .toBuffer({ resolveWithObject: true })
+    const v = view(true, true)
+    const move = { id: hero.id, position: { x: 95, y: 35 } }
+    expect(v.sees(move.position)).toBe(false)
+    expect(v.preview([{ ...move, sender: "b" }])).toBeUndefined()
+    const lights = v.preview([{ ...move, sender: "a" }])!
+    expect(lights[0].origin).toEqual(move.position)
+    const changes = await previewTiles(image, v, lights, ["0:0"])
+    const raw = await sharp(Buffer.from(changes["0:0"], "base64")).ensureAlpha().raw().toBuffer()
+    const alpha = (x: number) => raw[(35 * 200 + x) * 4 + 3]
+    expect([alpha(35), alpha(75), alpha(95)]).toEqual([0, 255, 0])
+})
 it("zera RGB e alfa atrás da porta e libera só após a abertura", async () => {
     const image = await sharp({ create: { width: 200, height: 100, channels: 3, background: "#ff0000" } })
         .raw()

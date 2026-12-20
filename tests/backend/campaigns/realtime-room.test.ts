@@ -12,13 +12,16 @@ import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
 import { admit } from "@/features/campaigns/server/realtime/room"
-import { projectScene } from "@/features/campaigns/server/vision-projection"
+import { projectScene, type Perspective } from "@/features/campaigns/server/vision-projection"
+import { daylight } from "@/features/campaigns/vision/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => async () => ({}) }))
+let torches = false
+const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
+vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { preview }) }))
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
@@ -53,19 +56,25 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
         if (observe) {
             await reading()
             const t = newToken({ kind: "character", characterId: "a", name: "Lia" }, "a".repeat(24), 1, { x: 1, y: 2 }, 1)
+            const light = { enabled: true, bright: 2, dim: 1, intensity: 1, angle: 360, direction: 0, color: "#ffffff" }
             const view = projectScene(
-                [t],
-                () => ({
+                torches
+                    ? [
+                          { ...t, light },
+                          { ...t, id: "b".repeat(24), position: { x: 9, y: 10 }, light },
+                      ]
+                    : [t],
+                (token) => ({
                     view: { ...t, color: "#ffffff", canMove: true, canFrame: true },
                     key: undefined,
                     asset: undefined,
                     public: true,
                     missing: false,
-                    responsible: "p",
+                    responsible: token.id === t.id ? "p" : "novo",
                 }),
-                geometry ?? emptyGraph(),
+                torches ? { ...emptyGraph(), ambient: { ...daylight, shared: true } } : (geometry ?? emptyGraph()),
                 initialGrid,
-            )("p")
+            )(torches ? actor.id : "p")
             observe.receive(view, { mapId: "m", mapVersionId: "v" })
         }
         return Response.json({
@@ -81,7 +90,9 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                         size: { width: 1, height: 1 },
                         circle: true,
                     },
-                    ...(actor.id === "gm" ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1 }] : []),
+                    ...(actor.id === "gm" || torches
+                        ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1 }]
+                        : []),
                 ],
                 barriers: geometry ? projectBarriers(geometry, "opaque", actor.id === "gm") : undefined,
             },
@@ -116,6 +127,7 @@ const send = vi.fn(),
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 beforeEach(() => {
     campaignRevision = 1
+    torches = false
     geometry = undefined
     vi.clearAllMocks()
     doc = new Doc()
@@ -134,6 +146,51 @@ async function joined() {
     for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster", diceSince: 1 })))
 }
+it.each(["saída", "expiração", "nova sessão"])("remove só a tocha provisória que perdeu o gesto por %s", async (reason) => {
+    torches = true
+    await joined()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    async function reserve(id: string, order = 1) {
+        const requestId = crypto.randomUUID()
+        message(id, { type: "reserve", requestId, order })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith(id, expect.objectContaining({ type: "reserved", requestId })))
+        return send.mock.calls.find(([, m]) => m.requestId === requestId)![1].session
+    }
+    const a = await reserve("2"),
+        b = await reserve("3")
+    const move = (id: string, session: string, x: number, sequence: number) =>
+        message(id, {
+            type: "frame",
+            session,
+            sequence,
+            value: {
+                action: "move",
+                free: true,
+                position: { x, y: 5 },
+                targets: [{ id: (id === "2" ? "a" : "b").repeat(24), revision: 1 }],
+            },
+        })
+    const latest = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "terrain-preview").at(-1)?.[1].chunk
+    let now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    try {
+        move("3", b, 32, 1)
+        await vi.waitFor(() => expect(latest()).toBe('{"origins":[1,32]}'))
+        now += 800
+        move("2", a, 21, 1)
+        await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,32]}'))
+        if (reason === "saída") receive({ id: "3", type: "leave", payload: "" })
+        if (reason === "nova sessão") await reserve("3", 2)
+        if (reason !== "expiração") await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,9]}'))
+        now += 800
+        move("2", a, 24, 2)
+        await vi.waitFor(() => expect(latest()).toBe('{"origins":[24,9]}'))
+    } finally {
+        clock.mockRestore()
+    }
+})
 it("não entrega o ping rápido enquanto a primeira perspectiva está suspensa", async () => {
     await joined()
     message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })

@@ -20,6 +20,8 @@ O servidor conhece emissores privados e retorna ao jogador somente o efeito agre
 
 Somente conexões com projeção confirmada recebem gestos. O documento comum fica sem desenhos e a concessão proíbe coordenadas de Awareness. Cursores, gestos e finalizações passam pelo controlador. O Pusher não anuncia gestos de ferramentas e filtra prévias legadas de tokens por origem e destino. Em “Ver como”, combate e dados ficam suspensos e comandos recebem recusa explícita.
 
-`terrain-preview` substitui temporariamente os fragmentos afetados pela luz em movimento, com a máscara de pixels já autorizados. A sala agrupa movimentos concorrentes, descarta resultados cancelados e mantém observadores e ocupantes confirmados até o commit. Não gravar posições intermediárias.
+Antes de calcular a percepção, a sala compara por membro o ambiente, a grade, os observadores autorizados, os ocupantes no alcance, as luzes incidentes e a geometria local. Paredes e vãos abertos são comparados separadamente. Quando nada relevante mudou, a percepção é reutilizada (`objects: 0`), mas o carimbo de colisão, as portas e os controles dos tokens vêm da cena atual.
+
+`terrain-preview` substitui temporariamente os fragmentos afetados pela luz em movimento, com a máscara de pixels já autorizados. O autor pode levar uma luz identificada e controlável para um destino escuro após validação do movimento. Para os demais o destino precisa continuar visível. Cada contribuição pertence à conexão e à sessão do gesto. Saída, expiração, cancelamento ou troca de sessão retiram a contribuição e recompõem as restantes. Observadores e ocupantes permanecem confirmados até o commit. Não gravar posições intermediárias.
 
 Os testes usam o replica set descartável em `tests/backend/campaigns`, e happy-dom em `tests/frontend/campaigns`. Para a prévia e os limites medidos, consulte [validação](../../docs/campaigns/validacao-dnd-96.md).

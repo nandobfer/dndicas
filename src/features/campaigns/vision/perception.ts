@@ -18,16 +18,8 @@ export function eligible(t: Source, member: string, shared: boolean) {
     )
 }
 const rgb = (color: string) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255)
-export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
-    const tree = spatialIndex(segments),
-        unit = grid.size / grid.distance
-    const observers = items
-        .filter((t) => eligible(t, member, ambient.shared))
-        .map((t) => {
-            const s = t.sight ?? normal
-            return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
-        })
-    const lights = items.flatMap((t) => {
+export function lightFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number) {
+    return items.flatMap((t) => {
         const l = t.light
         if (!l?.enabled || !l.intensity || t.missing) return []
         return [
@@ -39,6 +31,17 @@ export function perception(items: Source[], segments: Segment[], grid: Grid, amb
             },
         ]
     })
+}
+export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
+    const tree = spatialIndex(segments),
+        unit = grid.size / grid.distance
+    const observers = items
+        .filter((t) => eligible(t, member, ambient.shared))
+        .map((t) => {
+            const s = t.sight ?? normal
+            return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
+        })
+    const lights = lightFields(items, tree, unit)
     const base = ambient.level === "dark" ? 0 : ambient.intensity * (ambient.level === "dim" ? 0.48 : 1),
         tone = rgb(ambient.color)
     function sample(p: Point) {

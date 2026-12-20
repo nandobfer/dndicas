@@ -7,7 +7,7 @@ import { resolveTokenOrder } from "../../tokens/geometry"
 import { missing } from "../access"
 import { readBarrierGeometry, projectBarriers, type Scope } from "../barrier-scenes"
 import { tokenAccess } from "../token-access"
-import { knownDoor, projectScene } from "../vision-projection"
+import { knownDoor, projectScene, type Perspective } from "../vision-projection"
 
 // A leitura ocorre dentro da transação da alteração, depois das escritas. A função
 // resultante não consulta o banco e nunca atravessa a fronteira HTTP.
@@ -24,10 +24,11 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
             .lean()
     ).map((m) => String(m._id))
     const views = new Map<string, ReturnType<typeof project>>()
+    const previous = new Map<string, Perspective>()
     function view(id: string, owner = false) {
         if (!owner && !members.includes(id)) throw missing()
         let v = views.get(id)
-        if (!v) views.set(id, (v = project(id, owner)))
+        if (!v) views.set(id, (v = project(id, owner, previous.get(id))))
         return v
     }
     function build(memberId: string, owner: boolean, as?: string) {
@@ -50,6 +51,6 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
         }
         return { board, perspective }
     }
-    return Object.assign(build, { view, sequence, stamp, segments, tokens: rows })
+    return Object.assign(build, { view, previous, sequence, stamp, segments, tokens: rows })
 }
 export type RoomScene = Awaited<ReturnType<typeof roomScene>>

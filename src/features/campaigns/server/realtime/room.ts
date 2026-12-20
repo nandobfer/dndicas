@@ -30,7 +30,7 @@ type Identity = { id: string; realUserId: string; viewAs: string; expires: numbe
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 type Peer = {
     gesturesSeen?: Set<string>
-    dragging?: Map<string, Position[]>
+    dragging?: Map<string, { connection: string; session: string; moved: Position[] }>
     rendering?: boolean
     pendingLight?: () => Promise<void>
     lightEpoch?: number
@@ -217,25 +217,57 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (p.dragging?.size) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
         p.dragging?.clear()
     }
-    function previewLight(id: string, p: Peer, member: string, moved?: Position[]) {
+    function pruneLights(id: string, p: Peer) {
+        if (!p.dragging?.size) return false
+        let removed = false
+        for (const [member, drag] of p.dragging) {
+            const gesture = gestures.current.get(member)
+            const sender = peers.get(drag.connection)
+            if (
+                sender &&
+                valid(sender) &&
+                !sender.as &&
+                gesture?.connection === drag.connection &&
+                gesture.session === drag.session &&
+                !gesture.cancelled &&
+                gesture.until > Date.now()
+            )
+                continue
+            p.dragging.delete(member)
+            removed = true
+        }
+        if (removed) renderLights(id, p)
+        return removed
+    }
+    function previewLight(id: string, p: Peer, member: string, connection: string, session: string, moved?: Position[]) {
         const view = p.perspective
         if (!view) return
-        const prior = p.dragging?.has(member)
-        if (!prior && !moved?.length) return
+        pruneLights(id, p)
+        if (!moved?.length) return
         const active = (p.dragging ??= new Map())
-        if (moved?.some(view.movingLight)) active.set(member, moved)
-        else if (!prior) return
-        else if (active.size === 1) return clearLight(id, p)
-        else {
-            active.delete(member)
-            p.lightEpoch = (p.lightEpoch ?? 0) + 1
+        const visible = moved.filter((move) => view.movingLight({ ...move, sender: member }))
+        if (visible.length) active.set(member, { connection, session, moved: visible })
+        else if (!active.delete(member)) return
+        renderLights(id, p, !visible.length)
+    }
+    function renderLights(id: string, p: Peer, invalidate = true) {
+        const view = p.perspective,
+            active = p.dragging
+        if (!view || !active) return
+        if (invalidate) p.lightEpoch = (p.lightEpoch ?? 0) + 1
+        if (!active.size) {
+            p.pendingLight = undefined
+            link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
+            return
         }
         const epoch = p.lightEpoch
         p.pendingLight = async () => {
-            const lights = view.preview([...active.values()].flat())
+            if (pruneLights(id, p)) return
+            const lights = view.preview([...active].flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
             if (!lights) return
             const changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}))
             if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch || spatialWrites) return
+            if (pruneLights(id, p)) return
             const text = JSON.stringify(changes)
             for (let i = 0; i < text.length; i += 32000)
                 link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
@@ -271,6 +303,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function drop(id: string) {
         watching.delete(id)
         peers.delete(id)
+        for (const [peer, q] of peers) pruneLights(peer, q)
         gestures.orders.delete(id)
         link.revoke(id)
         roster()
@@ -552,6 +585,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                         solid = spatialIndex(scene.segments)
                         stamp = scene.stamp
                     }
+                    // Preencha o cache antes de o mestre consultar as fontes ausentes e o combate consumir as mesmas vistas.
+                    if (scene)
+                        for (const q of peers.values()) if (valid(q) && q.perspective) scene.previous.set(q.as ?? q.member, q.perspective)
                     await Promise.all([
                         spatial ? distribute(undefined, scene) : undefined,
                         ...[...peers].map(([peer, q]) => {
@@ -598,6 +634,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             }
             if (closed || peers.get(id) !== p) return
             const session = gestures.reserve(p.member, id, m.requestId, m.order)
+            if (session) for (const [peer, q] of peers) pruneLights(peer, q)
             if (session) link.send(id, { type: "reserved", requestId: m.requestId, session })
             return
         }
@@ -630,7 +667,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             moved = group.map((i) => ({ id: i!.id, revision: i!.revision, position: add(i!.position, delta) }))
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
         for (const [peer, q] of peers) {
-            if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, moved)
+            if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
             if (!valid(q) || q.member === p.member) continue
             const items = moved && allowedPositions(q.board, moved).filter((t) => !q.perspective || q.perspective.sees(t.position))
             if (!value || (items && !items.length)) {
@@ -671,6 +708,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()
         for (const [id, p] of peers) {
+            pruneLights(id, p)
             if (p.actor.expires <= Date.now() || (!p.active && p.until <= Date.now()) || Date.now() - p.checked >= 10000) drop(id)
             else if (Date.now() - p.checked >= 5000) void verify(p).catch(() => drop(id))
         }

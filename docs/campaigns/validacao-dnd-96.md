@@ -26,6 +26,12 @@ Compare [Ver como Rui](dnd-96/ver-como.jpg) e [Ver como Rui na cena densa](dnd-9
 
 O roteiro confirma no servidor a mudança ambiental para escuridão, separação inicial, união compartilhada e operação da porta. O cenário simples também confirma a remoção ao retornar para individual. O laboratório procura a marca privada nas mensagens recebidas pelos jogadores. Os testes de recorte verificam os quatro canais do PNG e reconstroem os documentos Yjs após abrir e fechar a porta.
 
+## Rodada 2 de revisão
+
+O teste de `tokens.test.ts` abre uma porta distante, verifica a troca do carimbo de colisão e confirma que o jogador reutiliza a mesma percepção (`objects: 0`). Ao aproximar a porta, a percepção muda e o controle aparece. `vision-assets.test.ts` mede o alfa na origem, na interseção e no destino escuro da tocha. `realtime-room.test.ts` confere as duas origens luminosas após saída sem cancelamento, expiração e substituição da sessão de um dos arrastes.
+
+Na [nova execução densa](dnd-96/dense-review-2.json), a porta central fica dentro do alcance do grupo. Nenhum lote enviado registrou `objects: 0`. O reaproveitamento para a porta distante foi verificado no teste isolado. Percepção p50/p95: 1,40/54,86 ms (16 amostras). Projeção por conexão: 1.198,50/2.592,38 ms (25 amostras). Repouso, zoom, arraste e movimentos simultâneos: 27,0 / 24,0 / 26,3 / 26,5 FPS. Os três movimentos foram confirmados. Maior quadro: 32.179 bytes. As 22 requisições durante o arraste foram de presença, mesa e áudio. O ensaio em host compartilhado ficou abaixo da meta de fluidez e acima da meta de latência.
+
 ## Rodada 1 de revisão
 
 A [auditoria WebSocket](dnd-96/audit-review.json) reconstruiu os lotes dos dois jogadores na visão individual, abertura e fechamento da porta, visão de grupo, retorno à individual e atualização posterior à revogação. As 12 verificações passaram: ocupantes, notas Yjs, transparência dos pixels de referência e coordenadas de cursor. Ao encerrar o banco temporário, duas consultas pendentes (combate e desenhos) registraram `MongoClientClosedError` após a gravação dos resultados.

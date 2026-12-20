@@ -2,6 +2,7 @@ import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route
 import { route as editDraft } from "@/features/campaigns/server/barriers"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
+import { roomScene } from "@/features/campaigns/server/realtime/vision-scene"
 import { normal, daylight } from "@/features/campaigns/vision/schema"
 let responsible: string
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
@@ -313,6 +314,34 @@ const add = (origin: object = { kind: "npc", name: "Pet", npcId, sight: { ...nor
     origin,
     position: point,
     free: false,
+})
+it("atualiza o carimbo de uma porta distante sem recalcular a percepção e invalida ao aproximá-la", async () => {
+    await call(add({ kind: "npc", name: "Pet", npcId, sight: { ...normal, member: responsible, range: 3 } }))
+    const graph = corridor()
+    for (const v of graph.vertices) v.x += 1000
+    const session = await mongoose.startSession()
+    const snapshot = () => roomScene({ campaignId: id, sceneId }, initialGrid, 1, 1, 1, session)
+    try {
+        await Barriers.create({ campaignId: id, sceneId, live: graph, stamp: "antes" })
+        const first = (await snapshot())(responsible, false)
+        expect(first.perspective.empty).toBe(false)
+        graph.doors[0].open = true
+        await Barriers.updateOne({ campaignId: id, sceneId }, { live: graph, stamp: "depois" })
+        const next = await snapshot()
+        next.previous.set(responsible, first.perspective)
+        const far = next(responsible, false)
+        expect(far.board.barriers?.stamp).toBe("depois")
+        expect(far.perspective.computed).toBe(first.perspective.computed)
+        expect(far.perspective.objects).toBe(0)
+        for (const v of graph.vertices) v.x -= 1000
+        await Barriers.updateOne({ campaignId: id, sceneId }, { live: graph, stamp: "perto" })
+        const near = await snapshot()
+        near.previous.set(responsible, far.perspective)
+        expect(near.view(responsible).computed).not.toBe(far.perspective.computed)
+        expect(near(responsible, false).board.barriers?.doors).toHaveLength(1)
+    } finally {
+        await session.endSession()
+    }
 })
 it("separa delegação, autorização de visão, escuridão e reversão ambiental", async () => {
     await call(add({ kind: "npc", name: "Pet", npcId }))
