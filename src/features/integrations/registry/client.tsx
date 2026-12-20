@@ -29,6 +29,7 @@ import { EngramindEditorForm } from "@/features/engramind/components/integration
 import { ExternalAppsEditor } from "@/features/external-apps/components/ExternalAppsEditor"
 import { McpServerCard } from "../components/internal-api/McpServerCard"
 import {HocuspocusCard} from '@/features/hocuspocus/Card'
+import {LiveKitCard} from '@/features/livekit/Card'
 
 /**
  * Partes de cliente das integrações do DnDicas sobre a central `@nandobfer/integracoes` (DND-79): os módulos da
@@ -55,6 +56,7 @@ export function appClientAdapters(): readonly IntegrationClientAdapter[] {
         ),
         authClient(),
         defineIntegrationClient({id:'hocuspocus',cards:HocuspocusCard}),
+        defineIntegrationClient({id:'livekit',cards:LiveKitCard}),
         perfixClient({
             texts: {
                 globalRolesHref: `${INTEGRATIONS_BASE_PATH}/perfix/perfis`,

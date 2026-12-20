@@ -6,6 +6,8 @@ O [histórico de dados](campaign-dice.md) é da campanha e sobrevive à troca ou
 
 Na publicação, [Hocuspocus](hocuspocus.md) mantém a presença e os gestos. Invalide a sala quando o vínculo mudar, inclusive se o Pusher estiver fora do ar. Preparação e lobby mantêm seus transportes.
 
+O card [Voz e vídeo](livekit.md) fica entre participantes e preparação no lobby ativo. `useCampaignCall` só conecta após a entrada voluntária. Ao abrir a mesa, desmontar ou sair, a sessão libera dispositivos. Mudanças de `accessVersion` renovam a admissão, com os dispositivos desligados. Cor e descrição preservam a chamada. Remoção, saída e arquivamento disparam revalidação no servidor depois da transação.
+
 As [ferramentas da mesa](campaign-tools.md) usam `campaigns.play`. Remover um membro invalida os gestos e conserva seus desenhos sob administração do mestre.
 
 Os [tokens de cena](campaign-tokens.md) usam a instância da campanha e a cor atual do membro responsável. `permissions.move` funciona independentemente de `read` e `edit`. Preserve a invalidação dos tokens ao trocar controle, remover um vínculo ou alterar um retrato.

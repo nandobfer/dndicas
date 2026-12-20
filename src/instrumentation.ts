@@ -17,6 +17,7 @@ export async function register() {
     const [{ dbConnect }, { logger }] = await Promise.all([import("@/lib/db"), import("@/lib/logger")])
     try {
         await dbConnect()
+        void import('@/features/livekit/server/recovery').then(m=>m.recover()).catch(()=>logger.warn('Recuperação LiveKit pendente.'))
     } catch (error) {
         logger.error({ err: error }, "[boot] Falha ao conectar no banco ou rodar as migrações; nova tentativa no primeiro acesso")
     }

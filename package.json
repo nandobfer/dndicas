@@ -89,6 +89,8 @@
         "framer-motion": "^12.43.0",
         "fuse.js": "^7.5.0",
         "gifuct-js": "^2.1.2",
+        "livekit-client": "2.26.3",
+        "livekit-server-sdk": "2.21.0",
         "lucide-react": "^0.563.0",
         "mini-svg-data-uri": "^1.4.4",
         "mongoose": "^9.13.1",

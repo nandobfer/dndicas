@@ -7,6 +7,7 @@ import {
     ENGRAMIND_AGENT_TOKEN_FIELDS,
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     HEALTH_CHECK_JOB_ID,
+    LIVEKIT_JOB,
     INTEGRATION_IDS,
     INTEGRATIONS,
     LEGACY_AI_PROVIDER_IDS,
@@ -96,8 +97,10 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
         expect(envOf("analytics_umami")).toEqual([])
     })
 
-    it("as rotinas padrão são a verificação de status (5 min), a limpeza do Agente Opex, a sincronização das memórias das campanhas com o Engramind (15 min), a das sessões do Maddox (60 min) e a retomada das preparações de combate e das tarefas do mestre pelo terminal (1 min)", () => {
+    it("mantém os intervalos das rotinas e revalida o LiveKit a cada minuto", () => {
+        expect(DEFAULT_CRON_JOBS.find(job=>job.id===LIVEKIT_JOB)?.enabled).toBe(true)
         expect(DEFAULT_CRON_JOBS.map((job) => [job.id, job.schedule])).toEqual([
+            [LIVEKIT_JOB, {type:'interval',minutes:1}],
             [HEALTH_CHECK_JOB_ID, { type: "interval", minutes: 5 }],
             [OPEX_FILES_CLEANUP_JOB_ID, { type: "interval", minutes: 60 }],
             [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID, { type: "interval", minutes: 15 }],

@@ -3,6 +3,7 @@
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.
 
 - [Hocuspocus](modules/hocuspocus.md): integração, ciclo de vida e autorização da mesa publicada.
+- [LiveKit](modules/livekit.md): voz e vídeo no lobby, revogação e diagnósticos de mídia.
 
 - [Editor da mesa publicada](modules/campaign-table-editor.md): seleção mista, encaixe, atalhos, comandos e histórico.
 - [Dados da mesa](modules/campaign-dice.md): composição, lançamento multiplayer, recuperação e histórico de rolagens.

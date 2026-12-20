@@ -23,14 +23,18 @@ services:
       - PUSHER_SCHEME=http
       - OPEX_PREVIEW=${OPEX_PREVIEW:-}
       - OPEX_PREVIEW_URL=${OPEX_PREVIEW_URL:-}
+      - LIVEKIT_SIGNAL_LOGS_SAFE=${LIVEKIT_SIGNAL_LOGS_SAFE:-0}
       - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:?Informe o projeto Compose}
     networks:
       - mongodb-network
       - minio-network
       - soketi-network
       - hocuspocus-network
+      - livekit-network
 
 networks:
+  livekit-network:
+    external: true
   hocuspocus-network:
     external: true
   mongodb-network:

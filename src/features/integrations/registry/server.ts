@@ -11,6 +11,7 @@ import { termosAiSettingsRoutes, termosServer } from "@nandobfer/integracoes/ter
 import {
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
+    LIVEKIT_JOB,
     MADDOX_COMBAT_PREP_RECOVERY_JOB_ID,
     MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID,
     MADDOX_SESSIONS_CLEANUP_JOB_ID,
@@ -33,6 +34,7 @@ import { APP_TESTERS } from "../testers/app-testers"
 
 /** Rotinas internas do app (a verificação de status das integrações vem da biblioteca). */
 const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
+    [LIVEKIT_JOB]: async () => (await import('@/features/livekit/server/recovery')).recover(),
     [OPEX_FILES_CLEANUP_JOB_ID]: async () => {
         const [{ cleanupPendingOpexFiles }, { purgeExpiredAnonymousSessions }] = await Promise.all([import("@/features/opex-agent/server/files"), import("@/features/opex-agent/server/sessions")])
         const files = await cleanupPendingOpexFiles()

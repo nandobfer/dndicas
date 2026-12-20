@@ -115,6 +115,7 @@ const testExternalApps: IntegrationTester = async ({ emit }) => {
 }
 
 export const APP_TESTERS: Partial<Record<IntegrationId, IntegrationTester>> = {
+    livekit:async()=> (await import('@/features/livekit/server/config')).health(),
     hocuspocus:async()=>{
         const {controller}=await import('@/features/hocuspocus/server/controller')
         const link=await controller('diagnostic',()=>{},()=>{})

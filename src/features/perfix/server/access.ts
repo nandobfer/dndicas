@@ -97,7 +97,10 @@ export async function authorityTransaction<T>(initial: AccessContext, keys: stri
         requirePermissions(current, ...keys)
         return action(current, session)
     })
-    if(keys.includes('roles.edit')||keys.includes('users.edit'))invalidateRooms()
+    if(keys.includes('roles.edit')||keys.includes('users.edit')){
+        invalidateRooms()
+        ;(await import('@/features/livekit/server/events')).scheduleReview()
+    }
     return result
 }
 export const REPLICA_SET_REQUIRED_MESSAGE = "A administração de acessos exige MongoDB com replica set (transações). Inicie o mongod com --replSet e execute rs.initiate() antes de usar o Perfix."
