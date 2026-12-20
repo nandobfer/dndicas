@@ -21,14 +21,15 @@ export function memoryLayer(room: TableSession, paint: () => void) {
         as: string | undefined,
         abort = new AbortController(),
         busy = false,
-        failed = false,
+        retry: ReturnType<typeof setTimeout> | undefined,
         retries = 0
     const images = new Map<string, { img: HTMLImageElement; revision: number; scale: number }>()
     function reset() {
         abort.abort()
         abort = new AbortController()
         busy = false
-        failed = false
+        clearTimeout(retry)
+        retry = undefined
         retries = 0
         images.clear()
         state = undefined
@@ -55,14 +56,12 @@ export function memoryLayer(room: TableSession, paint: () => void) {
             if (!signal.aborted) retries = 0
         } catch {
             if (!signal.aborted) {
-                failed = true
-                if (++retries <= 3)
-                    setTimeout(() => {
-                        if (!signal.aborted) {
-                            failed = false
-                            paint()
-                        }
-                    }, 300 * retries)
+                const delay = ++retries <= 3 ? 300 * retries : 10000
+                retry = setTimeout(() => {
+                    if (signal.aborted) return
+                    retry = undefined
+                    paint()
+                }, delay)
             }
         } finally {
             if (!signal.aborted) {
@@ -73,7 +72,11 @@ export function memoryLayer(room: TableSession, paint: () => void) {
     }
     function update(next?: Manifest, target?: string) {
         if (next?.scope !== state?.scope || target !== as) reset()
-        if (next?.revision !== state?.revision) failed = false
+        if (next?.revision !== state?.revision) {
+            clearTimeout(retry)
+            retry = undefined
+            retries = 0
+        }
         state = next
         as = target
         for (const [key, i] of images) if (i.revision !== next?.parts[key]) images.delete(key)
@@ -92,7 +95,7 @@ export function memoryLayer(room: TableSession, paint: () => void) {
                 painted?.set(key, part.img)
             }
         }
-        if (!busy && !failed && missing.length) void load(state, missing.slice(0, 16), scale)
+        if (!busy && retry === undefined && missing.length) void load(state, missing.slice(0, 16), scale)
     }
     return { reset, update, draw }
 }

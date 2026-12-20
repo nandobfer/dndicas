@@ -8,6 +8,58 @@ import type { Campaign } from "@/features/campaigns/types"
 import { newToken, type Board } from "@/features/campaigns/tokens/schema"
 import { projected } from "@/features/campaigns/tokens/reconciliation"
 vi.mock("@/lib/api", () => ({ api: {} }))
+it("revoga só o ocupante sem cobrir ou decodificar de novo o terreno autorizado", async () => {
+    const client = new QueryClient()
+    const session = new TableSession({ id: "c", me: { userId: "p", role: "player" } } as Campaign, "scene", 1, client, vi.fn())
+    const decode = vi
+        .spyOn(HTMLImageElement.prototype, "decode")
+        .mockResolvedValueOnce(undefined)
+        .mockReturnValue(new Promise(() => {}))
+    const receive = (m: object) => session.receive(m as Parameters<TableSession["receive"]>[0])
+    const enemy = {
+        ...newToken({ kind: "npc", name: "Inimigo", npcId: "n" }, "a", 1, { x: 35, y: 35 }, 1),
+        color: "#fff",
+        canFrame: false,
+        canMove: false,
+    }
+    const board: Board = {
+        version: 1,
+        revision: 1,
+        conflicts: [],
+        items: [enemy],
+        vision: { shared: false, empty: false, tiles: { "0:0": "webp" } },
+    }
+    try {
+        session.ready = true
+        fragments({ board, revision: 1, removed: [] }, 1).forEach(receive)
+        await vi.waitFor(() => expect(client.getQueryData<Board>(session.key)?.items).toHaveLength(1))
+        const img = session.terrain.image("0:0", "webp")
+        expect(img).toBeDefined()
+        fragments(
+            {
+                board: {
+                    ...board,
+                    items: [],
+                    revision: 2,
+                    vision: { ...board.vision!, tiles: {} },
+                },
+                revision: 2,
+                removed: [],
+                revoked: ["a"],
+                order: [],
+            },
+            2,
+        ).forEach(receive)
+        expect(client.getQueryData<Board>(session.key)?.items).toEqual([])
+        expect(session.switching).toBe(false)
+        expect(session.terrain.image("0:0", "webp")).toBe(img)
+        expect(decode).toHaveBeenCalledOnce()
+    } finally {
+        decode.mockRestore()
+        session.disconnect()
+        client.clear()
+    }
+})
 it.each(["confirmar", "cancelar", "revogar", "trocar"])("observador durante a decodificação: %s", async (action) => {
     const client = new QueryClient()
     const session = new TableSession({ id: "c", me: { userId: "m", role: "owner" } } as Campaign, "scene", 1, client, vi.fn())
@@ -19,10 +71,21 @@ it.each(["confirmar", "cancelar", "revogar", "trocar"])("observador durante a de
         canFrame: false,
         canMove: false,
     }
-    const board: Board = { version: 1, revision: 1, conflicts: [], items: [token], vision: { shared: true, empty: false, tiles: {} } }
+    const board: Board = {
+        version: 1,
+        revision: 1,
+        conflicts: [],
+        items: [token],
+        vision: { shared: true, empty: false, tiles: {} },
+    }
     fragments({ board, revision: 1, removed: [] }, 1).forEach(receive)
     const x = () => projected(client.getQueryData<Board>(session.key)!.items, session.frames())[0]?.position.x
-    receive({ type: "frame", member: "p", sequence: 1, items: [{ id: "a", revision: 1, position: { x: 99, y: 35 } }] })
+    receive({
+        type: "frame",
+        member: "p",
+        sequence: 1,
+        items: [{ id: "a", revision: 1, position: { x: 99, y: 35 } }],
+    })
     session.terrainPreview = { at: Date.now(), parts: [{ x: 0, y: 0 }] }
     expect(x()).toBe(99)
     session.bindCanvas(vi.fn())
@@ -36,12 +99,25 @@ it.each(["confirmar", "cancelar", "revogar", "trocar"])("observador durante a de
             items: revoked ? [] : [{ ...token, revision: 2, position: { x: 105, y: 35 } }],
             vision: { ...board.vision!, tiles: { "0:0": "webp" } },
         }
-        fragments({ board: next, revision: 2, removed: [], revoked: revoked ? ["a"] : [] }, 2).forEach(receive)
+        fragments(
+            {
+                board: next,
+                revision: 2,
+                removed: [],
+                revoked: revoked ? ["a"] : [],
+            },
+            2,
+        ).forEach(receive)
         expect(decode).toHaveBeenCalledOnce()
         if (action === "trocar") session.observe("outro")
         if (action === "cancelar") {
             receive({ type: "frame", member: "p", sequence: 2 })
-            receive({ type: "terrain-preview", first: true, last: true, chunk: "{}" })
+            receive({
+                type: "terrain-preview",
+                first: true,
+                last: true,
+                chunk: "{}",
+            })
         }
         if (action === "confirmar") {
             expect(x()).toBe(99)
@@ -82,7 +158,11 @@ it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revo
             revision: 1,
             conflicts: [],
             items: open ? [{ ...token, color: "#fff", canMove: false, canFrame: false }] : [],
-            vision: { shared: open, empty: !open, tiles: open ? { "0:0": "privado".repeat(3000) } : {} },
+            vision: {
+                shared: open,
+                empty: !open,
+                tiles: open ? { "0:0": "privado".repeat(3000) } : {},
+            },
         }
         return fragments(
             {

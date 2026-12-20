@@ -474,7 +474,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 previous.vision?.memory?.scope !== board.vision.memory?.scope ||
                 oldView?.observerIds !== p.perspective.observerIds ||
                 lostDrawing ||
-                revoked.length ||
+                // A saída isolada de um ocupante é aplicada no lote, sem invalidar o terreno.
+                (revoked.length && (removed.length || Object.keys(diff).length)) ||
                 previous.vision?.empty !== board.vision.empty)
         )
             link.send(id, { type: "cover" })

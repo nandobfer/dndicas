@@ -24,6 +24,7 @@ import { newToken } from "@/features/campaigns/tokens/schema"
 import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
 let torches: false | "pair" | "dark" = false
+let enemy = false
 const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
 vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { preview }) }))
 import { controller } from "@/features/hocuspocus/server/controller"
@@ -96,7 +97,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                         size: { width: 1, height: 1 },
                         circle: true,
                     },
-                    ...(actor.id === "gm" || torches
+                    ...(actor.id === "gm" || torches || (enemy && !moved)
                         ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1 }]
                         : []),
                 ],
@@ -137,6 +138,7 @@ const send = vi.fn(),
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 beforeEach(() => {
     moved = false
+    enemy = false
     campaignRevision = 1
     torches = false
     geometry = undefined
@@ -404,6 +406,21 @@ it("protege o segredo nos lotes do quadro, bloqueia prévia atravessando parede 
     expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
     expect(encodeStateAsUpdate(doc)).toEqual(before)
     expect(readBarrierGeometry).toHaveBeenCalledOnce()
+})
+it("retira o adversário sem enviar cobertura se o terreno continua autorizado", async () => {
+    enemy = true
+    await joined()
+    send.mockClear()
+    message("1", {
+        type: "command",
+        kind: "tokens",
+        operation: crypto.randomUUID(),
+        cmd: { action: "move", free: true, position: { x: 210, y: 5 }, targets: [{ id: "b".repeat(24), revision: 1 }] },
+    })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "perspective" })))
+    const parts = send.mock.calls.filter(([id, m]) => id === "2" && m.type === "perspective")
+    expect(JSON.parse(parts.map(([, m]) => m.chunk).join("")).revoked).toEqual(["b".repeat(24)])
+    expect(send).not.toHaveBeenCalledWith("2", expect.objectContaining({ type: "cover" }))
 })
 it("abre uma vez, aguarda a confirmação da projeção e filtra movimento misto", async () => {
     await joined()

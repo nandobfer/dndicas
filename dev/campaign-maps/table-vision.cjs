@@ -322,6 +322,9 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             other = await manifest(q)
         assert.notEqual(a.scope, other.scope)
         assert(Object.keys(a.parts).length)
+        if (process.argv.includes("--transition")) {
+            return require("./fog-transition.cjs")({ gm, p, base, out, a, other, manifest, packet, wire })
+        }
         assert.equal(
             (await q.request.get(`${base}/table/exploration?version=2&scope=${a.scope}&keys=${Object.keys(a.parts)[0]}`)).status(),
             404,

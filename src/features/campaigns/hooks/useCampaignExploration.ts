@@ -9,7 +9,12 @@ import type { TableSession } from "../table/realtime/session"
 import type { Board } from "../tokens/schema"
 import type { Preview } from "../scenes/schema"
 
-export type FogProps = { room: TableSession; control: Control; map: Preview & { name?: string }; board: Board }
+export type FogProps = {
+    room: TableSession
+    control: Control
+    map: Preview & { name?: string }
+    board: Board
+}
 export function useCampaignExploration(
     { room, control, map, board }: FogProps,
     active: boolean,
@@ -22,13 +27,24 @@ export function useCampaignExploration(
         complete = useRef<() => void>(() => {})
     const revision = board.vision?.fogRevision ?? board.sequence,
         stamp = board.barriers?.stamp
+    const { width, height } = map
+    const id = room.sceneId
+    const editing = active && !pending && !room.switching && room.ready && !room.observing && !!board.vision?.ambient?.manualFog
+    const layer = useRef<ReturnType<typeof memoryLayer> | null>(null)
+    const as = target === "shared" ? room.campaign.members.find((m) => m.role === "player")?.id : target
     async function send(recipient: string, shape?: FogShape) {
-        if (pending || revision === undefined || stamp === undefined) return
+        if (pending || !room.ready || room.switching || room.observing || revision === undefined || stamp === undefined) return
         setPending(true)
         try {
             await room.command(
                 "exploration",
-                { action: shape ? (hide ? "hide" : "reveal") : "reset", shape, target: recipient, revision, stamp },
+                {
+                    action: shape ? (hide ? "hide" : "reveal") : "reset",
+                    shape,
+                    target: recipient,
+                    revision,
+                    stamp,
+                },
                 crypto.randomUUID(),
             )
         } catch {
@@ -38,42 +54,73 @@ export function useCampaignExploration(
         }
     }
     useLayoutEffect(() => {
-        if (!active || pending || room.switching || !room.ready) return
-        const edit = gesture(kind, radius, map, control.invalidate, (s) => void send(target, s))
-        complete.current = edit.complete
+        if (!editing || !as || as === "players") return
         const abort = new AbortController(),
-            layer = memoryLayer(room, control.invalidate)
-        const as = target === "shared" ? room.campaign.members.find((m) => m.role === "player")?.id : target
-        if (as && as !== "players")
-            void api
-                .get(`${room.base}/exploration`, { signal: abort.signal, params: { version: room.version, as } })
-                .then(({ data }) => {
-                    if (!abort.signal.aborted) {
-                        layer.update(data.data as Manifest, as)
-                        control.invalidate()
-                    }
-                })
-                .catch(() => {
-                    if (!abort.signal.aborted) toast.error("Não foi possível carregar as lembranças.")
-                })
+            preview = memoryLayer(room, control.invalidate)
+        layer.current = preview
+        void api
+            .get(`${room.base}/exploration`, {
+                signal: abort.signal,
+                params: { version: room.version, as },
+            })
+            .then(({ data }) => {
+                if (!abort.signal.aborted) {
+                    preview.update(data.data as Manifest, as)
+                    control.invalidate()
+                }
+            })
+            .catch(() => {
+                if (!abort.signal.aborted) toast.error("Não foi possível carregar as lembranças.")
+            })
+        return () => {
+            abort.abort()
+            preview.reset()
+            layer.current = null
+        }
+    }, [editing, room, control, as, id, revision, stamp])
+    useLayoutEffect(() => {
+        if (!editing) return
+        // Preserve a revisão de início: o servidor tolera movimentos intermediários,
+        // mas recusa uma edição anterior a outra operação de névoa (inclusive reinício).
+        const edit = gesture(kind, radius, { width, height }, control.invalidate, (s) => void send(target, s))
+        complete.current = edit.complete
         const off = control.addTool(edit.tool),
             remove = control.register("self", (ctx, frame) => {
                 if (as && as !== "players") {
                     ctx.fillStyle = "#03061566"
                     ctx.fillRect(0, 0, map.width, map.height)
                     ctx.globalCompositeOperation = "screen"
-                    layer.draw(ctx, frame)
+                    layer.current?.draw(ctx, frame)
                     ctx.globalCompositeOperation = "source-over"
                 }
                 edit.draw(ctx, hide)
             })
         return () => {
-            abort.abort()
-            layer.reset()
+            edit.tool.cancel()
             off()
             remove()
             complete.current = () => {}
         }
-    }, [room, room.ready, room.switching, control, map, active, target, kind, radius, hide, pending, revision, stamp])
-    return { pending, finish: () => complete.current(), reset: (recipient: string) => send(recipient) }
+    }, [
+        editing,
+        room,
+        room.presentation,
+        control,
+        id,
+        width,
+        height,
+        board.version,
+        board.vision?.shared,
+        as,
+        target,
+        kind,
+        radius,
+        hide,
+        stamp,
+    ])
+    return {
+        pending,
+        finish: () => complete.current(),
+        reset: (recipient: string) => send(recipient),
+    }
 }

@@ -1,6 +1,73 @@
 /** @vitest-environment happy-dom */
 import { it, expect, vi } from "vitest"
 import { gesture } from "@/features/campaigns/exploration/interaction"
+import { act, renderHook } from "@testing-library/react"
+import { useCampaignExploration, type FogProps } from "@/features/campaigns/hooks/useCampaignExploration"
+import type { TableTool } from "@/features/campaigns/table/extensions"
+vi.mock("@/lib/api", () => ({ api: {} }))
+it("preserva vértices durante movimentos e cancela a seleção quando muda a cena", async () => {
+    let tool: TableTool
+    const command = vi.fn()
+    const control = {
+        addTool(t: TableTool) {
+            tool = t
+            return vi.fn()
+        },
+        register: () => vi.fn(),
+        invalidate: vi.fn(),
+    }
+    const room = { ready: true, sceneId: "a", command }
+    const hook = renderHook(
+        (revision: number) =>
+            useCampaignExploration(
+                {
+                    room,
+                    control,
+                    map: { width: 100, height: 100 },
+                    board: {
+                        version: 1,
+                        barriers: { stamp: "s" },
+                        vision: { ambient: { manualFog: true }, fogRevision: revision },
+                    },
+                } as unknown as FogProps,
+                true,
+                "players",
+                "polygon",
+                3,
+                false,
+            ),
+        { initialProps: 1 },
+    )
+    const click = (x: number, y: number) => tool.start({ x, y }, new PointerEvent("pointerdown"))
+    click(1, 2)
+    click(8, 2)
+    room.sceneId = "b"
+    hook.rerender(2)
+    click(1, 8)
+    hook.result.current.finish()
+    expect(command).not.toHaveBeenCalled()
+    click(1, 2)
+    click(8, 2)
+    hook.rerender(3)
+    click(1, 8)
+    await act(async () => hook.result.current.finish())
+    expect(command).toHaveBeenCalledWith(
+        "exploration",
+        expect.objectContaining({
+            revision: 2,
+            shape: {
+                kind: "polygon",
+                points: [
+                    { x: 1, y: 2 },
+                    { x: 8, y: 2 },
+                    { x: 1, y: 8 },
+                ],
+            },
+        }),
+        expect.any(String),
+    )
+    hook.unmount()
+})
 it("envia o pincel apenas ao soltar e cancela a prévia com Esc", () => {
     const submit = vi.fn(),
         e = new PointerEvent("pointerdown"),
@@ -13,7 +80,11 @@ it("envia o pincel apenas ao soltar e cancela a prévia com Esc", () => {
     expect(submit).not.toHaveBeenCalled()
     tool.start(p, e)
     tool.finish({ x: 20, y: 21 }, e)
-    expect(submit).toHaveBeenCalledWith({ kind: "brush", radius: 3, points: [p, { x: 12, y: 20 }] })
+    expect(submit).toHaveBeenCalledWith({
+        kind: "brush",
+        radius: 3,
+        points: [p, { x: 12, y: 20 }],
+    })
 })
 it("polígono só confirma com três vértices", () => {
     const submit = vi.fn(),

@@ -121,7 +121,16 @@ const lab = {
         }
         if (!url.pathname.startsWith(`/api/campaigns/${id}/`)) return false
         const [section, ...parts] = url.pathname.split("/").slice(4)
-        if (live && section === "table" && parts[0] === "realtime") return live.access(req, res, app, id, user)
+        if (live && section === "table" && parts[0] === "realtime") {
+            try {
+                return await live.access(req, res, app, id, user)
+            } catch (error) {
+                if (error.name !== "DomainError" || ![403, 404].includes(error.status)) throw error
+                res.writeHead(error.status, { "Content-Type": "application/json" })
+                res.end(JSON.stringify({ success: false, message: "Acesso indisponível." }))
+                return true
+            }
+        }
         if (section === "remove" && user === "u") {
             const member = await app.MemberModel.findOne({ campaignId: id, userId: "q" })
             await app.removeMember(id, user, String(member._id))

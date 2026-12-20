@@ -37,6 +37,13 @@ node dev/campaign-maps/table.cjs --vision --fog --drops --rtt150 --no-video
 
 Repita as duas execuções de comparação com `--dense` e depois com `--large`. Os testes automatizados ficam em `tests/{backend,frontend}/campaigns/` (`exploration*` e `fog-tools`).
 
+## Rodada 1 · Troca de conta e revogação durante queda de rede
+
+Reprodução: `node dev/campaign-maps/table.cjs --vision --fog --transition --no-video`. O laboratório troca o cookie de Rui pelo de Ada e recarrega a mesma aba, preservando o contexto do Chromium. Atrasa a decodificação em 150 ms e amostra dois pontos do Canvas a cada `requestAnimationFrame` quando a cobertura preta está ausente, ignorando o fundo branco de inicialização.
+
+- [Primeiro quadro de Ada](dnd-97/primeiro.jpg): 1.903 ms desde a navegação até a primeira amostra com terreno na sala direita. A sala de Rui ficou coberta (RGB 6, 8, 17). O lote privado trouxe Ada e 16 recortes, nenhum igual aos recortes anteriores de Rui. O manifesto coincidiu com o da sessão independente de Ada. Uma consulta com o escopo de Rui recebeu 404.
+- Com a rede de Ada desligada e o socket fechado, o mestre removeu Ada. Após restaurar a rede, a consulta ao escopo anterior e a recuperação da mesa receberam 404. Em 222 callbacks de animação, nenhum quadro do mapa ficou exposto e nenhum lote de perspectiva chegou. [Tela de acesso revogado](dnd-97/revogado.jpg) · [Tráfego e amostras](dnd-97/transition.json).
+
 ## Limites da validação
 
-A gravação usa recarga e mudança de modo. A revogação durante queda de rede, a troca de conta no mesmo navegador e todas as combinações de publicação e de reinício não foram gravadas. O laboratório não mediu estabilidade de heap em sessão prolongada, custo separado de cada fase da persistência, bytes HTTP totais, tempo até a primeira pintura nem FPS específico de pan e zoom. A inspeção do tráfego cobre a entrega privada e as requisições do cenário; não foi realizada uma auditoria completa de caches do navegador.
+A gravação usa recarga e mudança de modo. As transições da rodada 1 têm capturas e amostras de tráfego. A medição do primeiro quadro cobre a troca de conta. O laboratório não mediu estabilidade de heap em sessão prolongada, custo separado de cada fase da persistência, bytes HTTP totais nem FPS específico de pan e zoom. A comparação cobre os recortes entregues e o quadro exibido; não foi realizada uma auditoria completa de caches do navegador.
