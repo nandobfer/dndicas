@@ -277,19 +277,27 @@ function Session({
     const graph = data?.barriers?.graph,
         hasVision = !!data?.vision,
         tiles = data?.vision?.tiles
+    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
+    const admission = room?.admission
     useLayoutEffect(() => {
         if (!hasVision || !control) return
-        return mountVision(
+        const current = vision.current = mountVision(
             control,
             graph,
-            tiles,
             map.grid,
             map.width,
             map.height,
             () => positions?.current?.() ?? [],
-            () => room?.terrainPreview,
+            room,
         )
-    }, [graph, tiles, control, map.grid, map.width, map.height, positions, hasVision, room])
+        return () => {
+            current.destroy()
+            vision.current = null
+        }
+    }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission])
+    useLayoutEffect(() => {
+        vision.current?.update(tiles)
+    }, [tiles, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission])
     function world(e: MouseEvent) {
         if (!control) return
         return control.toWorldClient(e.clientX, e.clientY)

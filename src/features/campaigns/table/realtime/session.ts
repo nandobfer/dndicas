@@ -13,6 +13,7 @@ import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 import type { DiceEvent } from "../../dice/schema"
 import { Assembly, type Fragment } from "../../vision/reconciliation"
+import { TerrainFrame } from "../../vision/terrain-frame"
 import { Doc, applyUpdate } from "yjs"
 
 type Sample = Extract<Command, { action: "move" }> | Visual
@@ -72,6 +73,8 @@ export function interpolate(a: Point, b: Point, elapsed: number) {
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
 }
 export class TableSession {
+    readonly terrain = new TerrainFrame()
+    private presented = false
     private assembly = new Assembly()
     private tiles: Record<string, string> = {}
     private visibleDrawings: Drawing[] = []
@@ -92,6 +95,9 @@ export class TableSession {
         this.end()
         this.cancelCapture?.()
         this.switching = true
+        this.presented = false
+        this.terrain.reset()
+        this.clearTerrain()
         this.observing = member
         this.changed()
         this.send({ type: "observe", member })
@@ -265,7 +271,7 @@ export class TableSession {
                     this.provider?.configuration.websocketProvider.disconnect()
                     return
                 }
-                if (part.total > 1) {
+                if (part.total > 1 && !this.presented) {
                     this.switching = true
                     this.changed()
                 }
@@ -303,12 +309,27 @@ export class TableSession {
             this.visual?.()
             this.drawingOperation = operation
             if (operation) this.confirmDrawing(operation, revision)
-            for (const queryKey of [this.key, this.drawingKey]) void this.client.cancelQueries({ queryKey }, { revert: false })
-            this.client.setQueryData(this.drawingKey, { items, revision, sequence: board.sequence, version: this.version })
-            this.client.setQueryData(this.key, board)
-            this.switching = false
-            this.changed()
-            this.paint?.()
+            const publish = () => {
+                this.clearTerrain()
+                for (const queryKey of [this.key, this.drawingKey]) void this.client.cancelQueries({ queryKey }, { revert: false })
+                this.client.setQueryData(this.drawingKey, { items, revision, sequence: board.sequence, version: this.version })
+                this.client.setQueryData(this.key, board)
+                this.presented = true
+                this.switching = false
+                this.changed()
+                this.paint?.()
+            }
+            if (!board.vision || board.barriers?.graph) return publish()
+            const previous = this.client.getQueryData<Board>(this.key)
+            if (!this.presented || previous?.barriers?.stamp !== board.barriers?.stamp) {
+                this.switching = true
+                this.changed()
+            }
+            this.terrain.prepare(tiles, publish, () => {
+                this.switching = true
+                this.changed()
+                this.provider?.configuration.websocketProvider.disconnect()
+            })
             return
         }
         if (m.type === "finishing") {
@@ -482,6 +503,8 @@ export class TableSession {
         if (g.session) return { session: g.session, sequence: ++g.seq }
     }
     disconnect() {
+        this.terrain.reset()
+        this.presented = false
         this.clearTerrain()
         this.occupants.clear()
         this.assembly = new Assembly()

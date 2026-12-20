@@ -1,5 +1,7 @@
 # Iluminação e visão · DND-96
 
+Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada durante a montagem de fragmentos da mesma sessão. `TerrainFrame` reaproveita imagens por coordenada e conteúdo, decodifica os novos WebP e publica o quadro completo com desenhos e ocupantes. Cada geração invalida a preparação anterior. `mountVision` mantém os Canvas registrados e atualiza terreno e máscara na mesma passagem, cobrindo também os recortes removidos. Troca de observador e desconexão invalidam imagens e prévias; falha de decodificação protege a mesa e provoca reconexão.
+
 ## Edição
 
 `campaigns.play`, campanha ativa e vínculo atual são pré-requisitos. Somente o proprietário com papel de mestre escreve luz, capacidades e ambiente ou solicita `observe`. A observação é local ao WebSocket e mantém a identidade original. O servidor confere o vínculo do jogador observado a cada projeção.

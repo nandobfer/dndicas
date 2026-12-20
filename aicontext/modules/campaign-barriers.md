@@ -15,7 +15,9 @@ Ao arrastar uma parede, o encaixe parte de uma extremidade e aplica o mesmo desl
 
 ## Autoridade e transporte
 
-Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova amostra após o corte pode avançar o gesto. Em seleção mista, o caminho registra o movimento bruto e a prévia inclui o destino encaixado. A sala valida também esse último trecho. Desenhos e tokens seguem o mesmo deslocamento autorizado. Ao soltar, a fila mantém a última posição autorizada separada do comando até a resposta, a mudança de revisão ou a perda de controle. A recuperação usa o comando original.
+Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova amostra após o corte pode avançar o gesto. Em seleção mista, o caminho registra o movimento bruto e a prévia inclui o destino encaixado. A sala valida também esse último trecho. Durante o gesto, desenhos e tokens seguem o mesmo deslocamento autorizado. Ao soltar sem obstrução conhecida, a fila projeta o destino localmente. A recuperação usa o comando original.
+
+`doorCandidates` separa elegibilidade e distância. Abrir uma porta fechada, habilitada e destrancada com todos os personagens ou NPCs controláveis fora de alcance termina sem aviso e sem comando. Fechamento, tranca, ausência de controle e erros reais preservam os avisos. A abertura continua sujeita a `canReachDoor` no servidor.
 
 `campaigns.play`, vínculo ativo e campanha ativa são necessários. Só o proprietário com papel `owner` edita e reposiciona através de paredes. **Permitir que jogadores abram e fechem portas** começa desligado. A interação exige porta conhecida, destrancada, personagem ou NPC visível com `canMove`, a até uma célula da borda ao vão, sem outra parede no caminho. O servidor relê a ficha de controle do token e confere sua revisão.
 

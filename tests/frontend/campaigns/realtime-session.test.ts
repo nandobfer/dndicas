@@ -84,6 +84,25 @@ it("aguarda só os alvos compartilhados e interrompe a cadeia recusada", async (
     expect(send).toHaveBeenCalledTimes(3)
     expect(queue.entries).toHaveLength(0)
 })
+it.each([false,true])("segura o destino após ACK e reconcilia ajuste=%s antes do próximo envio", async adjusted => {
+    const token = {id:"a",revision:1,position:{x:0,y:0},canMove:true} as Board["items"][number]
+    const board = {items:[token],version:1,revision:1,conflicts:[]}
+    const ready = Promise.withResolvers<Board>()
+    const send = vi.fn().mockResolvedValue({revision:2}), failed=vi.fn()
+    const queue = new PendingMoves(send,vi.fn(),failed,()=>ready.promise)
+    queue.push(move("a"),undefined,board)
+    await Promise.resolve()
+    expect(queue.project(board)?.items[0].position).toEqual(move("a").position)
+    queue.push({...move("a"),position:{x:80,y:99}})
+    expect(send).toHaveBeenCalledOnce()
+    const official={...board,items:[{...token,revision:2,position:adjusted?{x:22,y:99}:move("a").position}]}
+    expect(queue.project(official)?.items[0].position.x).toBe(adjusted ? 22 : 80)
+    ready.resolve(official)
+    await vi.waitFor(()=>expect(queue.entries).toHaveLength(0))
+    expect(send).toHaveBeenCalledTimes(adjusted?1:2)
+    expect(failed).toHaveBeenCalledTimes(adjusted?1:0)
+    expect(queue.project(official)).toEqual(official)
+})
 it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async () => {
     const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())
     room.ready = true

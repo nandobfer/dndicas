@@ -40,6 +40,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     }))
     let failure
     const deliveries = []
+    const refusals = []
     const sent = new Map()
     function packet(payload) {
         const text = payload.toString(),
@@ -51,6 +52,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         const m = packet(payload),
             w = wire[i]
         if (m?.type === "cursor") w.cursors.push(m.point)
+        if (m?.type === "refused" && sent.has(m.operation)) refusals.push(sent.get(m.operation).kind)
         if (m?.type === "terrain-preview" && m.last && m.chunk !== "{}") w.previews++
         if (m?.type === "ack" && sent.has(m.operation)) {
             const { at, kind, player } = sent.get(m.operation)
@@ -294,6 +296,104 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         )
     }
     await moves(1)
+    if (process.argv.includes("--drops")) {
+        await p.waitForTimeout(350)
+        const points = await p.evaluate(() => {
+            const canvas = document.querySelector('canvas[aria-label="Mapa"]')
+            const ctx = canvas.getContext("2d")
+            const z = 0.91 * Math.min(canvas.width / 1600, canvas.height / 1000)
+            const point = (x) => [Math.round(canvas.width / 2 + (x - 800) * z), Math.round(canvas.height / 2 - 110 * z)]
+            const visible = point(665),
+                hidden = point(870)
+            const pixel = (pos) => Math.max(...ctx.getImageData(...pos, 1, 1).data.slice(0, 3))
+            window.samples = []
+            window.drops = []
+            const text = ctx.fillText
+            ctx.fillText = function (label, ...args) {
+                if (label === "Lia" && window.drop) {
+                    const x = Math.round((ctx.getTransform().e - canvas.width / 2) / z + 800)
+                    window.drop.positions.push([performance.now() - window.drop.at, x])
+                }
+                return text.call(this, label, ...args)
+            }
+            canvas.addEventListener(
+                "pointerup",
+                () => {
+                    window.drop = { at: performance.now(), positions: [] }
+                    window.drops.push(window.drop)
+                },
+                true,
+            )
+            function frame() {
+                window.samples.push([pixel(visible), pixel(hidden), !!document.querySelector(".absolute.inset-0.z-20.bg-black")])
+                window.raf = requestAnimationFrame(frame)
+            }
+            frame()
+            return { visible, hidden, box: canvas.getBoundingClientRect().toJSON(), viewport: [innerWidth, innerHeight] }
+        })
+        let x = wire[1].tokens.get(hero.id)?.position.x ?? [...wire[1].tokens.values()].find((t) => t.name === "Lia").position.x
+        const drag = async (to, steps = 4) => {
+            await p.mouse.move(...at(x))
+            await p.mouse.down()
+            await p.mouse.move(...at(to), { steps })
+            await p.mouse.up()
+        }
+        const before = sent.size
+        const door = () => p.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+        await door()
+        await p.mouse.move(...at(x))
+        await p.mouse.down()
+        await p.mouse.move(...at(x + 90))
+        await p.mouse.move(...at(x))
+        await p.mouse.up()
+        await drag(x + 12)
+        await p.waitForTimeout(300)
+        assert.equal(sent.size, before)
+        assert.equal(await p.getByText(/Porta indisponível|Movimento bloqueado/).count(), 0)
+        await p.evaluate(() => {
+            window.drops = []
+            window.samples = []
+            const marker = document.createElement("div")
+            marker.id = "recording-drops"
+            marker.style.cssText = "position:fixed;top:510px;left:0;width:20px;height:60px;background:lime;z-index:9999"
+            document.body.appendChild(marker)
+        })
+        for (let i = 0; i < 20; i++) {
+            const target = [665, 735, 665, 595][i % 4]
+            await drag(target + 9)
+            await moves(i + 2)
+            await p.waitForTimeout(120)
+            for (const w of wire.slice(0, 2)) assert.equal([...w.tokens.values()].find((t) => t.name === "Lia").position.x, target)
+            x = target
+        }
+        const report = await p.evaluate(() => {
+            cancelAnimationFrame(window.raf)
+            document.getElementById("recording-drops").remove()
+            return { samples: window.samples, drops: window.drops }
+        })
+        fs.writeFileSync(`${out}/drops.json`, JSON.stringify({ ...report, points, deliveries }))
+        await drag(900, 1)
+        for (let i = 0; i < 100 && !refusals.length; i++) await p.waitForTimeout(100)
+        assert.deepEqual(refusals, ["tokens:move"])
+        assert.equal((await read(p)).items.find((t) => t.name === "Lia").position.x, x)
+        await drag(735)
+        await moves(22)
+        await p.waitForTimeout(450)
+        await door()
+        await verify((b) => b.barriers.graph.doors[0].open)
+        if (p.video()) {
+            await p.close()
+            await p.video().saveAs(`${out}/drops.webm`)
+        }
+        assert(
+            report.samples.every(([lit, dark, covered]) => lit > 20 && dark < 25 && !covered),
+            JSON.stringify(report.samples.filter(([l, d, c]) => l <= 20 || d >= 25 || c).slice(0, 5)),
+        )
+        assert.equal(report.drops.length, 20)
+        report.drops.forEach((d, i) => assert.equal(d.positions[0]?.[1], [665, 735, 665, 595][i % 4]))
+        console.log("Solturas:", report.drops.length, "quadros:", report.samples.length)
+        return
+    }
     if (audit) {
         await gm.getByLabel("Paredes e portas", { exact: true }).click()
         const box = await gm.locator('canvas[aria-label="Mapa"]').boundingBox()

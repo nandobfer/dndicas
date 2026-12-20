@@ -16,12 +16,12 @@ it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revo
         if (open) doc.getMap("drawings").set("a", { id: "privado" })
         const document = Buffer.from(encodeStateAsUpdate(doc)).toString("base64")
         doc.destroy()
-        const token = newToken({kind:'character',characterId:'a',name:'Lia'}, 'privado', 1, {x:10,y:10}, 1)
+        const token = newToken({ kind: "character", characterId: "a", name: "Lia" }, "privado", 1, { x: 10, y: 10 }, 1)
         const board: Board = {
             version: 1,
             revision: 1,
             conflicts: [],
-            items: open ? [{ ...token, color:'#fff', canMove:false, canFrame:false }] : [],
+            items: open ? [{ ...token, color: "#fff", canMove: false, canFrame: false }] : [],
             vision: { shared: open, empty: !open, tiles: open ? { "0:0": "privado".repeat(3000) } : {} },
         }
         return fragments(
@@ -36,6 +36,7 @@ it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revo
             open ? 1 : 2,
         )
     }
+    const prepare = vi.spyOn(session.terrain, "prepare").mockImplementation((_tiles, publish) => publish())
     const old = batch(true)
     receive(old[0])
     expect(session.switching).toBe(true)
@@ -43,7 +44,12 @@ it("remove pixels, ocupantes e desenhos na mesma geração e rejeita o lote revo
     old.slice(1).forEach(receive)
     const state = () => JSON.stringify([client.getQueryData(session.key), client.getQueryData(session.drawingKey)])
     expect(state()).toContain("privado")
-    batch(false).forEach(receive)
+    const next = old.map((m) => ({ ...m, generation: 2 }))
+    receive(next[0])
+    expect(session.switching).toBe(false)
+    next.slice(1).forEach(receive)
+    expect(prepare).toHaveBeenCalledTimes(2)
+    batch(false).forEach((m) => receive({ ...m, generation: 3 }))
     old.forEach(receive)
     expect(state()).not.toContain("privado")
     expect(session.switching).toBe(false)

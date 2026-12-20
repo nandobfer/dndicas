@@ -12,19 +12,18 @@ export const blankMap = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAA
 export function mountVision(
     control: Control,
     graph: Graph | undefined,
-    tiles: Record<string, string> | undefined,
     grid: Grid,
     width: number,
     height: number,
     items: () => View[],
-    preview?: () => TableSession["terrainPreview"],
+    room: TableSession | null,
 ) {
     if (graph) {
         const ambient = graph.ambient ?? daylight
         const tree = spatialIndex(resolveBlockingSegments(graph)),
             unit = grid.size / grid.distance
         const paths = new Map<string, { key: string; path: Path2D }>()
-        return control.register("vision", (ctx) => {
+        const destroy = control.register("vision", (ctx) => {
             ctx.fillStyle = ambient.color
             ctx.globalAlpha = 0.14
             ctx.globalCompositeOperation = "multiply"
@@ -61,6 +60,7 @@ export function mountVision(
             }
             for (const id of paths.keys()) if (!active.has(id)) paths.delete(id)
         })
+        return { destroy, update: () => {} }
     }
     const map = document.createElement("canvas"),
         mask = document.createElement("canvas")
@@ -72,28 +72,29 @@ export function mountVision(
         cover = mask.getContext("2d")!
     cover.fillStyle = "#060811"
     cover.fillRect(0, 0, width, height)
-    cover.globalCompositeOperation = "destination-out"
-    let disposed = false
-    const images = Object.entries(tiles ?? {}).map(async ([key, data]) => {
-        const [x, y] = key.split(":").map(Number),
-            img = new Image()
-        img.src = "data:image/webp;base64," + data
-        await img.decode()
-        return { img, x, y }
-    })
-    void Promise.all(images)
-        .then((parts) => {
-            if (disposed) return
-            for (const { img, x, y } of parts) {
+    const drawn = new Map<string, HTMLImageElement>()
+    // Todos os recortes já foram decodificados. Atualize cor e alfa antes da próxima pintura.
+    function update(tiles: Record<string, string> = {}) {
+        for (const key of new Set([...drawn.keys(), ...Object.keys(tiles)])) {
+            const img = room?.terrain.image(key, tiles[key])
+            if (img === drawn.get(key)) continue
+            const [x, y] = key.split(":").map(Number)
+            terrain.clearRect(x, y, 256, 256)
+            cover.globalCompositeOperation = "source-over"
+            cover.fillRect(x, y, 256, 256)
+            if (!img) drawn.delete(key)
+            else {
                 terrain.drawImage(img, x, y)
+                cover.globalCompositeOperation = "destination-out"
                 cover.drawImage(img, x, y)
+                drawn.set(key, img)
             }
-            control.invalidate()
-        })
-        .catch(() => control.invalidate())
+        }
+        control.invalidate()
+    }
     const off = control.register("terrain", (ctx) => {
         ctx.drawImage(map, 0, 0)
-        const frame = preview?.()
+        const frame = room?.terrainPreview
         if (!frame) return
         ctx.fillStyle = "#060811"
         for (const { x, y, img } of frame.parts) {
@@ -102,10 +103,10 @@ export function mountVision(
         }
     })
     const end = control.register("mask", (ctx) => ctx.drawImage(mask, 0, 0))
-    return () => {
-        disposed = true
+    function destroy() {
         off()
         end()
         map.width = mask.width = 1
     }
+    return { destroy, update }
 }
