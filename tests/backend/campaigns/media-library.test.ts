@@ -19,6 +19,8 @@ const m = vi.hoisted(() => ({
     read: vi.fn(),
     upload: vi.fn(),
     generate: vi.fn(),
+    sdk: vi.fn(),
+    consumption: vi.fn(),
     limit: 10,
     available: true,
     allowed: true,
@@ -41,12 +43,18 @@ vi.mock("@/features/auth/server/actor", () => ({
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.read, uploadFile: m.upload, deleteFile: vi.fn() }))
 vi.mock("@/features/ai/server/settings", () => ({
+    loadImageGeneratorSettings: async () => ({ settings: { provider: "openai", model: m.model, instructions: "", defaultAspectRatio: "1:1" } }),
+    availabilityOfImageGenerator: async () => ({ available: true }),
     getImageGeneratorSettings: async () => ({
         availability: { available: m.available },
         settings: { provider: m.model.startsWith("gemini") ? "gemini" : "openai", model: m.model, campaignLimit: m.limit },
     }),
 }))
 vi.mock("@/features/ai/server/image-generator", () => ({ generateAndStoreDndImage: m.generate }))
+vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: async () => "" }))
+vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: m.consumption }))
+vi.mock("@/lib/ai/openai", () => ({ createOpenaiProvider: async () => ({ provider: { image: () => ({}) }, currentKeyId: () => "key" }) }))
+vi.mock("ai", () => ({ generateImage: m.sdk }))
 let db: MongoMemoryReplSet, id: string, a: string, b: string, png: Buffer
 const files = new Map<string, { body: Buffer; type: string }>()
 beforeAll(async () => {
@@ -120,6 +128,17 @@ const sheet = async () =>
             ._id,
     )
 const input = { kind: "token", description: "marcador privado", ratio: "1:1", references: [] }
+it("repassa 3:2 do POST pelo gerador central até o SDK e conclui a operação", async () => {
+    m.model = "gpt-image-1"
+    const central = await vi.importActual<typeof import("@/features/ai/server/image-generator")>("@/features/ai/server/image-generator")
+    m.generate.mockImplementationOnce(central.generateAndStoreDndImage)
+    m.sdk.mockResolvedValueOnce({ image: { uint8Array: png, mediaType: "image/png" }, usage: { totalTokens: 12 }, responses: [] })
+    const job = await data(call("generations", "POST", { ...input, ratio: "3:2" }))
+    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "done", counts: true }), { timeout: 3000 })
+    expect(m.sdk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ size: "1536x1024" }))
+    expect(m.consumption).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ dedupKey: `campaign-image:${job.id}` }))
+    expect((await data(call(`generations/${job.id}`))).assetId).toBeTruthy()
+})
 it("reutiliza uma associação de token sem duplicar bytes e não deixa apagar a imagem compartilhada", async () => {
     const key = await upload(),
         uploads = m.upload.mock.calls.length

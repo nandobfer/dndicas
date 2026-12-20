@@ -59,6 +59,31 @@ it("separa preparação e materiais recebidos, filtra e mantém upload sem gerad
     expect(screen.getByText("Enviar imagem")).toBeVisible()
     expect(screen.getByText("Castelo")).toBeVisible()
 })
+it("retoma o mesmo trabalho ao ocultar e reabrir após falha na consulta", async () => {
+    let reads = 0
+    fetcher.mockImplementation(async (url: string) => {
+        if (url.endsWith("/generator")) return reply({ available: true, remaining: 2, references: true })
+        if (url.endsWith("/generations")) return reply({ id: "aceita" })
+        if (url.endsWith("/generations/aceita")) {
+            if (++reads === 1) throw Error("offline")
+            return reply({ status: "running" })
+        }
+        return reply({ items: [] })
+    })
+    render(<Library campaign={campaign} destination={{ kind: "characters", description: "Lia", target: "person" }} />)
+    fireEvent.click(screen.getByText("Gerar com IA"))
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar imagem" }))
+    await screen.findByText("Consultar progresso novamente")
+    fireEvent.click(screen.getByText("Ocultar gerador"))
+    expect(screen.queryByRole("button", { name: "Gerar novamente" })).toBeNull()
+    fireEvent.click(screen.getByText("Gerar com IA"))
+    await screen.findByText("Gerando…")
+    const button = screen.getByRole("button", { name: "Gerar novamente" })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(reads).toBeGreaterThanOrEqual(2)
+    expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/generations"))).toHaveLength(1)
+})
 it("gera uma vez por confirmação e não aplica a prévia automaticamente", async () => {
     const apply = vi.fn(),
         close = vi.fn()

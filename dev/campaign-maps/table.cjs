@@ -206,9 +206,12 @@ if (live) {
 if (media) {
     global.labSharp = sharp
     lab.exports += `;export {mediaRoute} from '@/features/campaigns/server/media/route';export {GET as detail} from '@/app/api/campaigns/[id]/route'`
-    lab.fixtures['@/features/ai/server/settings'] = `export const getImageGeneratorSettings=async()=>({availability:{available:true},settings:{provider:'openai',model:'gpt-image-1'}})`
+    lab.fixtures['@/features/ai/server/settings'] = `export const getImageGeneratorSettings=async()=>({availability:{available:true},settings:{provider:'openai',model:'gpt-image-1',campaignLimit:3}})`
+    global.labDispatches = []
     lab.fixtures['@/features/ai/server/image-generator'] = `export async function generateAndStoreDndImage({privateGeneration:job,referenceImages}){
-        await job.dispatch(); const buffer=await global.labSharp(referenceImages[0].data).modulate({hue:155}).png().toBuffer();
+        if(referenceImages.length !== 1) throw Error('Esperada uma referência')
+        await job.dispatch(); global.labDispatches.push(job.dedupKey)
+        const buffer=await global.labSharp(referenceImages[0].data).modulate({hue:global.labDispatches.length===2?155:240}).png().toBuffer();
         await job.save({buffer,mimeType:'image/png',referencesUsed:1})}`
 }
 async function main() {

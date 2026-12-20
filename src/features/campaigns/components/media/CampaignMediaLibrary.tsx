@@ -1,4 +1,4 @@
-import { useId, useState } from "react"
+import { Activity, useId, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { GlassSelector } from "@/components/ui/glass-selector"
@@ -224,7 +224,11 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                             )}
                         </div>
                         {!to && section === "portraits" && <Characters campaign={campaign} choose={start} />}
-                        {to && generating && <ImageGenerationDialog campaign={campaign} to={to} refs={refs} change={change} done={pick} />}
+                        {to && (
+                            <Activity mode={generating ? "visible" : "hidden"}>
+                                <ImageGenerationDialog campaign={campaign} to={to} refs={refs} change={change} done={pick} />
+                            </Activity>
+                        )}
                     </>
                 )}
                 {selected && (

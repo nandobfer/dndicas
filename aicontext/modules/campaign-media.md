@@ -8,6 +8,8 @@
 
 ## Fluxos
 
+- A biblioteca usa `Activity` para ocultar o gerador sem perder o UUID, o ID do trabalho e os campos da tentativa. Ao mostrar o painel, a consulta de progresso é retomada para o mesmo ID.
+
 - Uma falha de consulta mantém a geração bloqueada até `done` ou `failed`. A nova consulta usa o mesmo ID. A fila revalida conta ativa e `campaigns.play` antes de ler referências, autorizar o despacho e publicar o material na transação.
 - `campaignImageRatios` define `GET /generator.ratios`, validação e execução: GPT Image aceita 1:1, 3:2 e 2:3; DALL-E usa 1:1; Gemini mantém as cinco proporções originais. Retratos continuam quadrados.
 - Desvincular o personagem remove `portraitAsset` na mesma transação. Posicionar pelo cabeçalho cancela o gesto em andamento e ativa Selecionar antes do clique no Canvas.
