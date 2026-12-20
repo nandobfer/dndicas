@@ -3,19 +3,55 @@ import { EventEmitter } from "node:events"
 import { it, expect, vi } from "vitest"
 import { session, mediaError } from "@/features/livekit/client/session"
 import { transport } from "@/features/livekit/client/diagnostic"
-const mock = vi.hoisted(() => ({ setCameraEnabled: vi.fn(), disconnect: vi.fn(async () => {}), stop: vi.fn() }))
+const mock = vi.hoisted(() => ({
+    room: vi.fn(),
+    output: vi.fn(() => true),
+    audio: class {
+        setVolume = vi.fn()
+    },
+    switchActiveDevice: vi.fn(async () => true),
+    subscribe: vi.fn(),
+    disconnect: vi.fn(async () => {}),
+    stop: vi.fn(),
+}))
 vi.mock("livekit-client", () => ({
+    supportsAudioOutputSelection: mock.output,
+    RemoteAudioTrack: mock.audio,
     RoomEvent: new Proxy({}, { get: (_, k) => k }),
     ConnectionState: { Reconnecting: "reconnecting" },
     DisconnectReason: {},
-    Track: { Source: { Microphone: "mic" } },
+    Track: { Source: { Microphone: "mic", Camera: "camera" } },
     Room: class extends EventEmitter {
+        constructor(options: unknown) {
+            super()
+            mock.room(this, options)
+        }
+        switchActiveDevice = mock.switchActiveDevice
         localParticipant = {
             identity: "me",
             getTrackPublications: () => [{ track: { stop: mock.stop } }],
-            setCameraEnabled: mock.setCameraEnabled,
+            getTrackPublication: vi.fn(),
         }
-        remoteParticipants = new Map([["a", { identity: "a", getTrackPublication: () => ({ track: "audio" }) }]])
+        remoteParticipants = new Map([
+            [
+                "a",
+                {
+                    identity: "a",
+                    isSpeaking: true,
+                    isCameraEnabled: true,
+                    getTrackPublication: (kind: string) => (kind === "mic" ? { track: this.audio } : this.video),
+                },
+            ],
+        ])
+        audio = new mock.audio()
+        video = {
+            track: "video",
+            isDesired: true,
+            setSubscribed: (v: boolean) => {
+                this.video.isDesired = v
+                mock.subscribe(v)
+            },
+        }
         connect = vi.fn()
         disconnect = mock.disconnect
     },
@@ -25,15 +61,105 @@ it("sincroniza participantes presentes e interrompe câmera obtida depois da sa�
         update = vi.fn(),
         s = session(ac.signal, update, vi.fn())
     await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
-    expect(update.mock.calls[0][0].peers[1].audio).toBe("audio")
+    expect(update.mock.calls[0][0].peers[1].audio).toBeInstanceOf(mock.audio)
     const stop = vi.fn()
-    mock.setCameraEnabled.mockResolvedValue({ track: { stop } })
+    await s.audioOnly(true)
+    expect(mock.subscribe).toHaveBeenCalledWith(false)
+    expect(update.mock.lastCall?.[0].peers[1]).toMatchObject({ audio: expect.any(mock.audio), video: undefined, speaking: true })
+    await s.audioOnly(false)
+    expect(mock.subscribe).toHaveBeenLastCalledWith(true)
+    const media = Promise.withResolvers<unknown>()
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => media.promise } })
     const pending = s.toggle("câmera")
+    await Promise.resolve()
     ac.abort()
+    media.resolve({ getTracks: () => [{ stop }] })
     await pending
+    vi.unstubAllGlobals()
     expect(stop).toHaveBeenCalled()
     expect(mock.stop).toHaveBeenCalled()
     expect(mock.disconnect).toHaveBeenCalledTimes(1)
+})
+it("mantém somente áudio para novos participantes, reconcilia ao reconectar e conserva a sala quando outro sai", async () => {
+    const ac = new AbortController(),
+        update = vi.fn(),
+        ended = vi.fn(),
+        s = session(ac.signal, update, ended)
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    const room = mock.room.mock.lastCall![0]
+    expect(mock.room.mock.lastCall![1].webAudioMix).toBe(false)
+    await s.select("audiooutput", "headphones")
+    expect(mock.switchActiveDevice).toHaveBeenCalledWith("audiooutput", "headphones")
+    await s.audioOnly(true)
+    const video = {
+        isDesired: true,
+        setSubscribed: vi.fn((v: boolean) => {
+            video.isDesired = v
+        }),
+    }
+    room.remoteParticipants.set("b", { identity: "b", isSpeaking: true, getTrackPublication: () => video })
+    room.emit("TrackPublished")
+    expect(video.setSubscribed).toHaveBeenCalledWith(false)
+    expect(update.mock.lastCall![0].peers.filter((p: { speaking: boolean }) => p.speaking)).toHaveLength(2)
+    room.state = "reconnecting"
+    room.emit("Reconnecting")
+    expect(update.mock.lastCall![0].reconnecting).toBe(true)
+    room.state = "connected"
+    room.emit("Reconnected")
+    expect(update.mock.lastCall![0].reconnecting).toBe(false)
+    room.remoteParticipants.delete("a")
+    room.emit("ParticipantDisconnected")
+    expect(ended).not.toHaveBeenCalled()
+    await s.audioOnly(false)
+    expect(video.setSubscribed).toHaveBeenLastCalledWith(true)
+    ac.abort()
+    expect(room.eventNames()).toHaveLength(0)
+})
+it("usa Web Audio e recusa saída que o SDK não consegue rotear", async ({ onTestFinished }) => {
+    const close = vi.fn(async () => {})
+    class TestAudioContext extends EventTarget {
+        onstatechange: (() => void) | null = null
+        state = "suspended"
+        resume = vi.fn(async () => {})
+        close = close
+    }
+    vi.stubGlobal("AudioContext", TestAudioContext)
+    onTestFinished(() => {
+        vi.unstubAllGlobals()
+    })
+    mock.output.mockReturnValueOnce(false)
+    mock.switchActiveDevice.mockClear()
+    const ac = new AbortController(),
+        update = vi.fn(),
+        s = session(ac.signal, update, vi.fn())
+    await s.connect({ identity: "me", participants: [], token: "t", serverUrl: "wss://test", expiresAt: "", accessVersion: 1 })
+    const context = mock.room.mock.lastCall![1].webAudioMix.audioContext
+    expect(context).toBeInstanceOf(AudioContext)
+    expect(update.mock.lastCall![0].peers[1].audioContext).toBe(context)
+    const room = mock.room.mock.lastCall![0]
+    room.canPlaybackAudio = true
+    room.emit("AudioPlaybackStatusChanged")
+    expect(update.mock.lastCall![0].blocked).toBe(true)
+    room.startAudio = vi.fn(async () => {})
+    const pending = s.listen()
+    expect(context.resume).toHaveBeenCalledOnce()
+    expect(room.startAudio).toHaveBeenCalledOnce()
+    await pending
+    expect(update.mock.lastCall![0].blocked).toBe(true)
+    for (const state of ["running", "interrupted", "suspended", "running"]) {
+        context.state = state
+        context.onstatechange?.()
+        expect(update.mock.lastCall![0].blocked).toBe(state !== "running")
+    }
+    room.canPlaybackAudio = false
+    room.emit("AudioPlaybackStatusChanged")
+    expect(update.mock.lastCall![0].blocked).toBe(true)
+    expect(s.outputSelection).toBe(false)
+    await expect(s.select("audiooutput", "headphones")).rejects.toThrow()
+    expect(mock.switchActiveDevice).not.toHaveBeenCalled()
+    ac.abort()
+    expect(close).toHaveBeenCalledOnce()
+    expect(context.onstatechange).toBeNull()
 })
 it.each([
     ["NotAllowedError", "negada"],

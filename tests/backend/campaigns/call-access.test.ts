@@ -94,6 +94,16 @@ it("recusa origem, corpo arbitrário, impersonação e sessão expirada", async 
     expect((await send()).status).toBe(401)
     expect(mock.write).not.toHaveBeenCalled()
 })
+it("exige identidade efetiva, sessão vigente e titular correspondente antes da emissão", async () => {
+    mock.access.mockResolvedValueOnce({})
+    expect((await send()).status).toBe(403)
+    mock.jwt.mockResolvedValueOnce({ id: "outro", iat: Date.now() / 1000, exp: Date.now() / 1000 + 600 })
+    expect((await send()).status).toBe(401)
+    mock.jwt.mockResolvedValueOnce({ id: "user", iat: 1, exp: Date.now() / 1000 + 600 })
+    expect((await send()).status).toBe(401)
+    expect(mock.config).not.toHaveBeenCalled()
+    expect(mock.write).not.toHaveBeenCalled()
+})
 it("revalida remoção durante emissão, campanha arquivada e falha da integração", async () => {
     mock.member.mockResolvedValueOnce(link).mockRejectedValueOnce(new DomainError(404, "Ausente"))
     expect((await send()).status).toBe(404)

@@ -1,5 +1,6 @@
 "use client"
-import { useState, lazy, Suspense } from "react"
+import { useContext, useState, lazy, Suspense } from "react"
+import { CampaignScope, CampaignQuery } from "./call/CampaignCallProvider"
 import { isAxiosError } from "axios"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
@@ -18,7 +19,7 @@ import {
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { CampaignInvitePanel } from "@/features/campaign-shared/components/CampaignInvitePanel"
 import { withBasePath } from "@/lib/base-path"
-import { useCampaign, useCampaignAction, useInviteLink, type Action } from "../hooks/useCampaigns"
+import { useCampaignAction, useInviteLink, type Action } from "../hooks/useCampaigns"
 import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime"
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
@@ -48,8 +49,13 @@ const confirmations = {
 const Table = lazy(() => import("./table/CampaignTable"))
 export function CampaignPage({ campaignId, table = false }: { campaignId: string; table?: boolean }) {
     const id = campaignId.toLowerCase()
+    const query = useContext(CampaignQuery)
+    const content = <CampaignContent id={id} table={table} />
+    return query ? content : <CampaignScope id={id}>{content}</CampaignScope>
+}
+function CampaignContent({ id, table }: { id: string; table: boolean }) {
     const router = useRouter(),
-        query = useCampaign(id),
+        query = useContext(CampaignQuery)!,
         action = useCampaignAction(id)
     const campaign = query.data,
         online = useCampaignPresence(query.isError ? undefined : campaign, table && campaign?.status === "active")
@@ -167,7 +173,7 @@ export function CampaignPage({ campaignId, table = false }: { campaignId: string
                     </CampaignParticipantRow>
                 ))}
             </CampaignParticipants>
-            {active && <CampaignCall key={`${id}:${campaign.me.id}`} campaign={campaign} />}
+            {active && <CampaignCall />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
             <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} />
             {editing && active && owner && (

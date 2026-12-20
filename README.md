@@ -1,5 +1,7 @@
 # Dungeons & Dicas
 
+Nas campanhas com mestre humano, clique em **Entrar na chamada** no lobby ou na mesa. Microfone e câmera começam desligados. Use a engrenagem para selecionar dispositivos, ouvir somente áudio ou falar segurando **M**. Na mesa, arraste os vídeos pela alça e use **Reorganizar vídeos** para restaurar a disposição. **Silenciar para mim** altera o volume local. Só o mestre pode **Silenciar microfone** de outro participante. [Validação da chamada](docs/campaigns/validacao-dnd-94.md).
+
 Na mesa publicada, abra **Fichas** para consultar um personagem ou NPC e lançar dados pelos valores da ficha. O mestre monta o encontro em **Combate**, adiciona participantes e pode ajustar a iniciativa, a vez e a rodada. A ordem não bloqueia movimentos nem rolagens. [Regras de visibilidade e acompanhamento](aicontext/modules/campaign-combat.md).
 
 Na mesa publicada, escolha dados na barra inferior, ajuste as parcelas em **± Mod.** e clique nos dados centrais ou em **Jogar**. Com um único d20, escolha vantagem ou desvantagem. O cartão mostra o modo durante a jogada e destaca o crítico quando o dado para. Abra o [histórico compartilhado da campanha](aicontext/modules/campaign-dice.md) pelo relógio da barra ou por **Histórico de rolagens** no topo, inclusive com a barra recolhida ou sem cena publicada.

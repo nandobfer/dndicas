@@ -60,7 +60,7 @@ beforeEach(() => {
     api.get.mockImplementation(async (path: string) => ok(path.endsWith("/invite") ? { token: "abc" } : campaign))
 })
 
-it('oferece chamada apenas no lobby ativo e não solicita ingresso na abertura',async()=>{
+it('oferece chamada no lobby ativo e não solicita ingresso na abertura',async()=>{
  const view=renderWithQueryClient(<CampaignPage campaignId="c1"/>)
  expect(await screen.findByRole('button',{name:'Entrar na chamada'})).toBeTruthy()
  expect(api.post).not.toHaveBeenCalled()
