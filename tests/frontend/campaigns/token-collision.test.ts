@@ -141,6 +141,28 @@ it.each([0, 3])("mantém a seleção mista unida ao voltar à origem com autoriz
     tool.finish({ x: 40 + offset, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
     expect(commit).not.toHaveBeenCalled()
 })
+it.each(["soltar", "cancelar"])("preserva a seleção mista ao voltar à origem com 900 amostras até %s", (end) => {
+    const { actions, move, tool, movement, state, preview, commit } = mixedSetup()
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    for (let i = 1; i < 900; i++) move(110 + i, 40)
+    expect(actions.send.mock.calls.at(-1)?.[0].path).toHaveLength(900)
+    move(40, 40)
+    const check = () => {
+        expect(state.local[0]?.position).toEqual({ x: 105, y: 35 })
+        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0]).toMatchObject({ x: 70, y: 0 })
+    }
+    check()
+    movement({ x: 969, y: 0 }, 900)
+    check()
+    expect(actions.send).toHaveBeenCalledTimes(900)
+    if (end === "cancelar") tool.cancel()
+    else tool.finish({ x: 40, y: 40 }, new PointerEvent("pointerup"))
+    expect(actions.editor?.warn).toHaveBeenCalledOnce()
+    expect(commit).not.toHaveBeenCalled()
+    expect(state.local).toEqual([])
+    expect(preview).toHaveBeenLastCalledWith([])
+})
 it("mantém o caminho bruto e projeta desenho e token juntos no encaixe autorizado", () => {
     const { actions, tool, movement, state, preview, commit } = mixedSetup()
     tool.move({ x: 100, y: 40 }, new PointerEvent("pointermove"))

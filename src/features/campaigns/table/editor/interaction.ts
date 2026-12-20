@@ -46,6 +46,7 @@ export function beginSelection(
     const group = tokens.filter((t) => targets.some((r) => r.type === "token" && t.id === r.id))
     const reference = drawings.find((d) => hit?.type === "drawing" && d.id === hit.id) ?? drawings[0]
     let warned = false,
+        full = false,
         returnAt = 0,
         approved: Point | undefined
     const preview = (delta: Point) => editor.preview(drawings.map((d) => ({ ...d, shape: translateShape(d.shape, delta) })))
@@ -53,8 +54,12 @@ export function beginSelection(
         click: false,
         group,
         path,
+        get full() {
+            return full
+        },
         accepts(count: number, obstructed: boolean) {
             // Uma obstrução corta a trajetória e pode reutilizar os índices anteriores.
+            if (full) return false
             if (obstructed) returnAt = 0
             return count >= returnAt
         },
@@ -63,6 +68,7 @@ export function beginSelection(
             preview(delta)
         },
         move(p: Point, free: boolean, finish: boolean) {
+            if (full) return []
             const raw = add(p, start, -1)
             const atOrigin = Math.hypot(raw.x, raw.y) * zoom <= 3
             if (atOrigin && (owner || !path.length)) {
@@ -85,6 +91,7 @@ export function beginSelection(
                 if (path.length >= 900) {
                     if (!warned) editor.warn()
                     warned = true
+                    full = true
                     return []
                 }
                 path.push(raw)

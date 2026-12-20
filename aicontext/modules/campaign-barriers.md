@@ -19,6 +19,8 @@ Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova 
 
 Na seleção mista do jogador com barreiras, voltar à zona de 3 px após iniciar o arraste registra o percurso bruto com destino na origem. Desenho e token mantêm a última posição autorizada até a resposta do retorno. Autorizações anteriores ao retorno são descartadas; obstruções continuam cortando a trajetória.
 
+Ao tentar exceder 900 amostras na seleção mista, o gesto preserva a última prévia autorizada de token e desenho, ignora respostas atrasadas e termina sem gravar o percurso incompleto ao soltar ou cancelar.
+
 Rotas sob `/api/campaigns/[id]`:
 
 - `GET scenes/[sceneId]/barriers` e `POST scenes/[sceneId]/barriers/commands` para o mestre. `replace`, `undo`, `redo` e `discard` usam `stamp`, `X-Operation`, `If-Match` da cena e `X-Access-Version`.

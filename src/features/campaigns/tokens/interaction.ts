@@ -67,6 +67,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         if (mixed) {
             if (!mixed.click) {
                 const intended = mixed.move(p, e.shiftKey, false)
+                if (mixed.full) return
                 if (stamp && !read().owner && intended.length) {
                     group = mixed.group
                     path = mixed.path
