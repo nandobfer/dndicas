@@ -13,6 +13,23 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { GlassImageUploader } from "@/components/ui/glass-image-uploader"
 import { useAuth } from "@/core/hooks/useAuth"
 import { notifyAuthSessionChanged } from "./auth-session-events"
+import { BASE_PATH, withBasePath } from '@/lib/base-path'
+
+// Auth.js recebe a URL pública. O router do Next acrescenta o prefixo por conta própria.
+function authDestination(value: string, publicPath: boolean) {
+    if (!BASE_PATH) return value
+    const home = publicPath ? withBasePath('/') : '/'
+    try {
+        const url = new URL(value, window.location.origin)
+        if (url.origin !== window.location.origin) return home
+        const prefixed = url.pathname === BASE_PATH || url.pathname.startsWith(`${BASE_PATH}/`)
+        const path = (prefixed ? url.pathname.slice(BASE_PATH.length) : url.pathname) || '/'
+        if (path.startsWith('//')) return home
+        return (publicPath ? withBasePath(path) : path) + url.search + url.hash
+    } catch {
+        return home
+    }
+}
 
 export function SignedIn({ children }: { children: React.ReactNode }) {
     const { isSignedIn } = useAuth()
@@ -36,8 +53,8 @@ export function UserButton({ afterSignOutUrl = "/" }: { afterSignOutUrl?: string
         if (isSigningOut) return
         setIsSigningOut(true)
         try {
-            await authSignOut(afterSignOutUrl)
-            router.replace(afterSignOutUrl)
+            await authSignOut(authDestination(afterSignOutUrl, true))
+            router.replace(authDestination(afterSignOutUrl, false))
             router.refresh()
         } finally {
             setIsSigningOut(false)
@@ -109,7 +126,7 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
             identifier,
             password,
             redirect: false,
-            callbackUrl,
+            callbackUrl: authDestination(callbackUrl, true),
         })
 
         setIsSubmitting(false)
@@ -120,12 +137,12 @@ export function SignIn({ fallbackRedirectUrl, forceRedirectUrl, forgotPasswordAv
         }
 
         notifyAuthSessionChanged("signed-in")
-        router.push(result.url || callbackUrl)
+        router.push(authDestination(result.url || callbackUrl, false))
         router.refresh()
     }
 
     function handleGoogleSignIn() {
-        void signIn("google", { callbackUrl })
+        void signIn("google", { callbackUrl: authDestination(callbackUrl, true) })
     }
 
     // O login com Google depende da integração "Autenticação" (Integrações).
@@ -216,7 +233,7 @@ export function SignUp({ termsVersion = null }: { termsVersion?: number | null }
         }
         setIsSubmitting(true)
 
-        const response = await fetch("/api/auth/register", {
+        const response = await fetch(withBasePath('/api/auth/register'), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ username, email, name, password, acceptedTermsVersion: termsVersion && acceptedTerms ? termsVersion : null }),
@@ -233,7 +250,7 @@ export function SignUp({ termsVersion = null }: { termsVersion?: number | null }
             identifier: email,
             password,
             redirect: false,
-            callbackUrl: "/",
+            callbackUrl: withBasePath('/'),
         })
 
         setIsSubmitting(false)
@@ -244,7 +261,7 @@ export function SignUp({ termsVersion = null }: { termsVersion?: number | null }
         }
 
         notifyAuthSessionChanged("signed-in")
-        router.push(result.url || "/")
+        router.push(authDestination(result.url || '/', false))
         router.refresh()
     }
 
@@ -366,7 +383,7 @@ export function UserProfile({ path = "/profile" }: { path?: string }) {
             setMcpError(null)
 
             try {
-                const response = await fetch("/api/auth/profile", { cache: "no-store", credentials: "same-origin", signal: controller.signal })
+                const response = await fetch(withBasePath('/api/auth/profile'), { cache: "no-store", credentials: "same-origin", signal: controller.signal })
                 if (!response.ok) throw new Error("Não foi possível carregar seu perfil.")
                 const profile = await response.json() as ProfileResponse
                 if (cancelled) return
@@ -397,7 +414,7 @@ export function UserProfile({ path = "/profile" }: { path?: string }) {
         setError(null)
         setIsSubmitting(true)
 
-        const response = await fetch("/api/auth/profile", {
+        const response = await fetch(withBasePath('/api/auth/profile'), {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ name, username, avatarUrl }),
@@ -422,7 +439,7 @@ export function UserProfile({ path = "/profile" }: { path?: string }) {
         setCopiedToken(false)
         setIsGeneratingToken(true)
 
-        const response = await fetch("/api/auth/profile/mcp-token", {
+        const response = await fetch(withBasePath('/api/auth/profile/mcp-token'), {
             method: "POST",
             credentials: "same-origin",
         })
@@ -450,7 +467,7 @@ export function UserProfile({ path = "/profile" }: { path?: string }) {
         setCopiedToken(false)
         setIsDeletingToken(true)
 
-        const response = await fetch("/api/auth/profile/mcp-token", {
+        const response = await fetch(withBasePath('/api/auth/profile/mcp-token'), {
             method: "DELETE",
             credentials: "same-origin",
         })

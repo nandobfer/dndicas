@@ -22,11 +22,11 @@ async function prepare() {
 
 // O escopo em desativação leva o aviso embutido; nunca disputa o cache da raiz.
 self.addEventListener('install', event => event.waitUntil((async () => {
-    if (!config.legacyPage) await prepare();
+    if (!config.legacy) await prepare();
     await self.skipWaiting();
 })()));
 self.addEventListener('activate', event => event.waitUntil((async () => {
-    if (!config.legacyPage) {
+    if (!config.legacy) {
         for (const key of await caches.keys()) {
             if (key.startsWith(config.prefix) && key !== cacheName) await caches.delete(key);
         }
@@ -34,7 +34,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     await self.clients.claim();
 })()));
 self.addEventListener('message', event => {
-    if (config.legacyPage || event.data !== config.ready) return;
+    if (config.legacy || event.data !== config.ready) return;
     event.waitUntil((async () => {
         // O sistema pode descartar o cache sem remover o registro.
         const cache = await caches.open(cacheName);
@@ -49,9 +49,13 @@ async function navigate(request, table) {
         return table && response.status >= 500 ? html(config.table) : response;
     } catch {
         if (table) return html(config.table);
-        if (config.legacyPage) return html(config.legacyPage);
-        const cache = await caches.open(cacheName);
-        return (await cache.match(offline)) || Response.error();
+        if (config.legacy) return html(config.page);
+        try {
+            const cache = await caches.open(cacheName);
+            return (await cache.match(offline)) || html(config.page);
+        } catch {
+            return html(config.page);
+        }
     }
 }
 self.addEventListener('fetch', event => {
@@ -85,7 +89,7 @@ export async function workerResponse(legacy = false, basePath = BASE_PATH) {
     const hash = digest(page)
     const version = digest(JSON.stringify([id, root, source, READY, tablePage, hash])).slice(0, 20)
     const config = { version, root, hash, prefix: `dndicas-offline:${encodeURIComponent(root)}:`,
-        table: tablePage, ready: READY, legacyPage: legacy ? page : null }
+        table: tablePage, ready: READY, legacy, page }
     return new Response(`"use strict";const config=${JSON.stringify(config)};\n${source}`, { headers: {
         'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-cache, no-store, must-revalidate',
     } })

@@ -18,6 +18,12 @@
 
 O ensaio foi repetido em `https://127.0.0.1:46527` após acrescentar a recuperação do cache descartado. A migração, a mudança A/B, a espera da mesa e o retorno à URL passaram novamente; restou apenas `/offline.html?v=b73970d1fb538b96afbc`. A recuperação após descarte foi coberta em teste com Cache Storage simulado.
 
+## Revisão 1 — 20/12/2026
+
+Em `https://127.0.0.1:44661`, com o mesmo Chromium e os handlers locais, a mesa recebeu 503 na abertura e nas duas primeiras recargas. O HEAD e o GET de confirmação respondiam 200. A quarta navegação recuperou a mesa sem clique ou novo evento `online`. Depois de excluir o cache e desconectar a rede, o aviso apareceu. A origem continuou inacessível por mais 8 s após a reconexão e o retorno automático preservou `/spells?teste=1#item`.
+
+Nos testes de interface, os dois portais receberam 44 px à esquerda e 8 px à direita. O cliente Auth.js usou `/app/api/auth` para sessão, login, cadastro e saída com HTTP simulado. A validação da autenticação em publicação real com prefixo continua pendente.
+
 ## Roteiro pendente na prévia HTTPS do Opex
 
 Registrar data, URL, versões A/B, dispositivo, SO, navegador e resultado por cenário. Anexar capturas sem credenciais ou dados privados. Usar a mesma origem isolada nas duas publicações.

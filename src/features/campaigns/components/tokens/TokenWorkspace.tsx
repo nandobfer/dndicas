@@ -562,7 +562,7 @@ function Session({
                     <div
                         hidden={!visible || mini}
                         inert={!visible || mini}
-                        className="pointer-events-none fixed inset-0 z-[49]"
+                        className="safe-window-layer pointer-events-none fixed inset-0 z-[49]"
                         onContextMenu={(e) => e.stopPropagation()}
                     >
                         <GlassWindow

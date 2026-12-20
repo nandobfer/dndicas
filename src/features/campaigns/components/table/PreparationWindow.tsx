@@ -25,7 +25,7 @@ export function PreparationWindow({
     const visible = useContext(PreparationVisible) && !hidden && !mini
     const guard = useRef<CloseGuard | null>(null)
     return createPortal(
-        <div hidden={hidden} className="pointer-events-none fixed inset-0 z-[48]">
+        <div hidden={hidden} className="safe-window-layer pointer-events-none fixed inset-0 z-[48]">
             <div hidden={mini}>
                 <GlassWindow
                     id={editor ? "scene-editor" : "preparation"}

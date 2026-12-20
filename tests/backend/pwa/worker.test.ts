@@ -56,16 +56,41 @@ it('guarda apenas a página pública verificada e limpa somente a versão anteri
     const text = await page.text()
     expect(text).toContain('data:image/png;base64,')
     expect(text).toContain('Você está sem conexão')
-    const location = {reload:vi.fn()}, addEventListener = vi.fn(), button = {onclick:vi.fn()}
-    const probe = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue({status:200})
-    runInNewContext(text.match(/<script>([\s\S]+)<\/script>/)![1],{location,addEventListener,document:{getElementById:()=>button},
-        navigator:{onLine:true},fetch:probe,setTimeout:(callback:()=>void)=>callback()})
-    button.onclick()
-    expect(addEventListener.mock.calls[0][0]).toBe('online')
-    await addEventListener.mock.calls[0][1]()
-    expect(probe).toHaveBeenCalledTimes(2)
-    expect(location.reload).toHaveBeenCalledTimes(2)
     expect(sw.put).toHaveBeenCalledOnce()
+})
+
+it.each([false,true])('sem cache mantém a marca e retoma mesmo se a origem demorar (online inicial: %s)', async onLine => {
+    const sw = await runtime()
+    sw.fetch.mockRejectedValue(Error('offline'))
+    if (onLine) sw.match.mockRejectedValue(Error('cache indisponível'))
+    const text = await (await sw.navigate('/spells?teste=1')).text()
+    expect(text).toBe(await (await offline()).text())
+    expect(text).toContain('Tentar novamente')
+    expect(text).toContain('data:image/png;base64,')
+    const location = {href:'https://app.test/spells?teste=1#item',reload:vi.fn()}
+    const addEventListener = vi.fn(), button = {onclick:vi.fn()}, navigator = {onLine}
+    const probe = vi.fn().mockRejectedValue(Error())
+    vi.useFakeTimers()
+    try {
+        runInNewContext(text.match(/<script>([\s\S]+)<\/script>/)![1],{location,addEventListener,document:{getElementById:()=>button},
+            navigator,fetch:probe,setTimeout,clearTimeout,history:{replaceState:vi.fn()}})
+        if (!onLine) {
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(probe).not.toHaveBeenCalled()
+            navigator.onLine = true
+            expect(addEventListener.mock.calls[0][0]).toBe('online')
+            addEventListener.mock.calls[0][1]()
+        }
+        await vi.advanceTimersByTimeAsync(8000)
+        expect(probe.mock.calls.length).toBeGreaterThan(3)
+        expect(location.reload).not.toHaveBeenCalled()
+        probe.mockResolvedValue({status:200})
+        await vi.advanceTimersByTimeAsync(30000)
+        expect(probe).toHaveBeenLastCalledWith(location.href,expect.objectContaining({method:'HEAD',cache:'no-store'}))
+        expect(location.reload).toHaveBeenCalledOnce()
+        button.onclick()
+        expect(location.reload).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
 })
 
 it('recompõe o aviso descartado antes de confirmar a migração', async () => {

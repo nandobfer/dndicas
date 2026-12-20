@@ -38,6 +38,31 @@ it.each([500, 502, 503, 504])("continua aguardando após HTTP %i na navegação 
     expect(location.reload).toHaveBeenCalledOnce()
 })
 
+it('retoma após duas navegações frustradas sem precisar de novo evento online', async () => {
+    const script = (await (await navigate(new Response(null, {status:503}))).text()).match(/<script>([\s\S]+)<\/script>/)![1]
+    const history = { state: {}, replaceState(state: object) { this.state = state } }
+    const location = {href:url, reload:vi.fn()}
+    const fetch = vi.fn().mockResolvedValue({status:200})
+    function load() {
+        const setInterval = vi.fn()
+        runInNewContext(script, {fetch, location, history, navigator:{onLine:true}, setInterval,
+            addEventListener:vi.fn(), document:{getElementById:()=>({})}})
+        return setInterval.mock.calls[0][0]
+    }
+    await load()()
+    await load()()
+    expect(location.reload).toHaveBeenCalledTimes(2)
+    const tick = load()
+    await tick()
+    expect(location.reload).toHaveBeenCalledTimes(2)
+    fetch.mockResolvedValueOnce({status:200}).mockResolvedValueOnce({status:503})
+    await tick()
+    expect(location.reload).toHaveBeenCalledTimes(2)
+    await tick()
+    expect(location.reload).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenLastCalledWith(url, {cache:'no-store'})
+})
+
 it('sem rede aguarda; HEAD simultâneo e GET ainda indisponível não provocam recargas', async () => {
     const text = await (await navigate()).text()
     expect(text).toContain('Reconectando à mesa…')

@@ -17,10 +17,12 @@ Para reproduzir os quatro PNGs, com Node 22.6+ e dependências instaladas, rode 
 
 ## Navegação
 
-Somente GET de documento principal elegível usa o fallback. A rede é consultada primeiro. Respostas HTTP seguem intactas, exceto 5xx na [mesa humana](campaign-table.md). Não armazenar respostas de navegação, API, sessão, RSC, arquivos, convites ou dados de jogo. O único item do Cache Storage é o aviso público autossuficiente. Na página geral, `online` dispara até três sondagens HEAD com espera crescente antes da recarga, pois a rede pode voltar depois do evento. O botão tenta imediatamente. Em ambos os casos a URL permanece a solicitada. O primeiro acesso sem rede, antes da ativação, depende da tela do navegador.
+Somente GET de documento principal elegível usa o fallback. A rede é consultada primeiro. Respostas HTTP seguem intactas, exceto 5xx na [mesa humana](campaign-table.md). Não armazenar respostas de navegação, API, sessão, RSC, arquivos, convites ou dados de jogo. O único item do Cache Storage é o aviso público autossuficiente. Se o cache sumir ou ficar inacessível, o worker ativo serve a mesma página embutida. Antes da primeira ativação, a tela depende do navegador.
+
+O aviso geral inicia sondagens HEAD na abertura com rede e no evento `online`. Enquanto a origem estiver inacessível, repete com espera crescente de até 15 s. Ao receber resposta, recarrega a mesma URL. O botão tenta imediatamente. Na mesa, o HEAD continua a cada 3 s; depois de recargas frustradas, a confirmação por GET aguarda até 30 s e a recuperação continua automática. Os contadores em `history.state` pertencem à entrada atual.
 
 ## Interface
 
-`globals.css` define `--safe-*` e utilitários compartilhados. Elementos fixos e portais precisam de recuos próprios. O dashboard desconta as bordas da região útil; as alturas das campanhas usam `--safe-height`, já descontados topo e base. Evite descontar de novo na barra de dados. Os toasts recebem `mobileOffset` no layout. Preserve `overflow-clip` e o histórico atual das telas.
+`globals.css` define `--safe-*` e utilitários compartilhados. Os portais da preparação e das camadas usam `safe-window-layer` para deslocar a origem da janela pelos recuos laterais. O dashboard desconta as bordas da região útil; as alturas das campanhas usam `--safe-height`, já descontados topo e base. Evite descontar de novo na barra de dados. Os toasts recebem `mobileOffset` no layout. Preserve `overflow-clip` e o histórico atual das telas.
 
 [Roteiro e evidências](../../docs/pwa/validacao-dnd-112.md). Testes: `pnpm exec vitest run tests/backend/pwa tests/frontend/pwa tests/frontend/campaigns/mesa-offline.test.ts`.

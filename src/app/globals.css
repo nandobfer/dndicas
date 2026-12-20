@@ -207,7 +207,7 @@ button {
 .safe-sheet[data-side=top] { bottom: auto; }
 .safe-sheet[data-side=bottom] { top: auto; }
 /* A camada pertence ao WindowProvider do core; o Y das janelas já mede o fim do header. */
-[data-testid=glass-windows-layer] { left: var(--safe-left); right: var(--safe-right); }
+[data-testid=glass-windows-layer], .safe-window-layer { left: var(--safe-left); right: var(--safe-right); }
 [data-testid=glass-windows-taskbar] {
   margin: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
   max-width: calc(var(--safe-width) - 1rem);

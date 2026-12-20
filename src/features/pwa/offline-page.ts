@@ -18,21 +18,26 @@ export async function offlinePage() {
         'O Dungeons &amp; Dicas precisa de internet para continuar. Assim que a conexão voltar, a página será recarregada.',
         `document.getElementById('retry').onclick = () => location.reload();
          // O evento online pode chegar antes de a rede estar disponível no worker.
-         let checking = false;
+         let checking = false, timer;
+         const failures = history.state?.offlineRetry || 0;
+         let delay = Math.min(15000, 500 * 2 ** failures);
          async function retry() {
-             if (checking) return;
+             if (checking || !navigator.onLine) return;
              checking = true;
-             for (const delay of [500, 1500, 3000]) {
-                 await new Promise(resolve => setTimeout(resolve, delay));
-                 if (!navigator.onLine) break;
-                 try {
-                     await fetch(location.href, {method:'HEAD', cache:'no-store', redirect:'manual'});
-                 } catch { continue; }
+             try {
+                 await fetch(location.href, {method:'HEAD', cache:'no-store', redirect:'manual'});
+                 history.replaceState({...history.state, offlineRetry:Math.min(5, failures + 1)}, '');
                  location.reload();
-                 return;
+             } catch {
+                 checking = false;
+                 delay = Math.min(15000, delay * 2);
+                 timer = setTimeout(retry, delay);
              }
-             checking = false;
          }
-         addEventListener('online', retry);`,
+         addEventListener('online', () => {
+             clearTimeout(timer);
+             timer = setTimeout(retry, 500);
+         });
+         if (navigator.onLine) timer = setTimeout(retry, delay);`,
         `<img width="128" height="128" alt="Dungeons &amp; Dicas" src="data:image/png;base64,${mark}">`)
 }
