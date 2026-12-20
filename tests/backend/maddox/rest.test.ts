@@ -497,8 +497,9 @@ describe("DND-58 — revisão: trocas só com a ficha preparada, falhas do Maddo
         const reopen = (characterId: string, prep: string) => collection.updateOne({ _id: message._id }, { $set: { "rest.characters.$[c].prep.status": prep, "rest.characters.$[c].exchange.status": "open" } }, { arrayFilters: [{ "c.characterId": new Types.ObjectId(characterId) }] })
         await reopen(t.lyra.characterId, "running")
         await expect(rest.submitRestExchange(t.id, String(message._id), t.lyra.characterId, "Troco uma magia.", t.player)).rejects.toMatchObject({ status: 409, code: "REST_PREP_PENDING" })
-        const dto = (await game.getGameState(t.id, t.player)).messages.find((item) => item.kind === "rest")!.rest!
-        expect(dto.characters.find((entry) => entry.name === "Lyra")!.can.exchange).toBe(false)
+        // getGameState retoma preparações interrompidas. Leia a mesma página sem disparar a retomada da ficha simulada.
+        const dto = (await game.listGameMessages(t.id, null, t.player)).messages.find((item) => item.kind === "rest")!.rest!
+        expect(dto.characters.find((entry) => entry.name === "Lyra")).toMatchObject({ prep: { status: "running" }, exchange: { status: "open" }, can: { exchange: false } })
         expect(await MaddoxCampaignMessageModel.countDocuments({ campaignId: t.id, kind: "rest-request" })).toBe(0)
 
         // O Opex também espera a ficha: com a preparação em curso, o agente não é chamado para o descanso.
