@@ -10,7 +10,7 @@ import { gridToWorld, type Point, type Camera } from "../../maps/geometry"
 import { at, diff, length, resolveBlockingSegments } from "../../barriers/geometry"
 import { drawBarriers } from "../../barriers/renderer"
 import { sweepToken } from "../../barriers/collision"
-import { decide } from "../../battlemaps/alignment"
+import { decide, matchDoors } from "../../battlemaps/alignment"
 import { portals } from "../../battlemaps/reconciliation"
 import type { Draft, Content } from "../../battlemaps/schema"
 import type { Workspace } from "../../hooks/useCampaignBattlemaps"
@@ -311,12 +311,11 @@ export function BattlemapReview({
                                             <Button
                                                 size="sm"
                                                 onClick={() => {
-                                                    if (
-                                                        !selected.target ||
-                                                        window.confirm(
-                                                            "Substituir esta parede e seus vãos? Portas sem correspondência serão removidas.",
-                                                        )
-                                                    )
+                                                    const { removed } = matchDoors(c, selected)
+                                                    const warning = removed.length
+                                                        ? `\nRemoções: ${removed.join("; ")}. Vãos novos serão comuns, fechados e sem tranca.`
+                                                        : ""
+                                                    if (!selected.target || window.confirm(`Substituir esta parede e seus vãos?${warning}`))
                                                         change(decide(c, selected, true))
                                                 }}
                                             >

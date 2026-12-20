@@ -71,17 +71,40 @@ export function compare(d: Draft, detected: z.infer<typeof analysis>, contrast: 
         warn({ a: point([0, 0]), b: point([1000, 1000]) }, "Nenhuma parede identificada. Confira manualmente.", "empty")
     return issues
 }
+/** Projeta os vãos no eixo anterior, inclusive quando a sugestão inverte ou encurta a parede. */
+export function matchDoors(c: Content, i: Issue) {
+    const prior = c.graph.doors.filter((o) => o.wall === i.target)
+    const old = i.target && wallsOf(c.graph).get(i.target)
+    const candidates = (i.doors ?? []).map(([start, end]) => {
+        if (!old) return []
+        const axis = diff(old.b, old.a)
+        const project = (t: number) => {
+            const p = diff(at(i, t), old.a)
+            return (axis.x * p.x + axis.y * p.y) / (axis.x ** 2 + axis.y ** 2)
+        }
+        const [a, b] = [project(start), project(end)].sort((x, y) => x - y)
+        return prior.filter((o) => Math.min(b, o.end) - Math.max(a, o.start) + 1e-9 >= 0.5 * Math.max(b - a, o.end - o.start))
+    })
+    const matches = candidates.map((list) =>
+        list.length === 1 && candidates.filter((others) => others.includes(list[0])).length === 1 ? list[0] : undefined,
+    )
+    const removed = prior
+        .filter((o) => !matches.includes(o))
+        .map((o) => {
+            const flags = [o.secret && "secreta", o.locked && "trancada", o.open ? "aberta" : "fechada"].filter(Boolean)
+            return `Porta ${c.graph.doors.indexOf(o) + 1} (${flags.join(", ")})`
+        })
+    return { matches, removed }
+}
 export function decide(c: Content, i: Issue, accept: boolean) {
     const g = structuredClone(c.graph)
     if (accept && i.doors) {
-        const prior = g.doors.filter((o) => o.wall === i.target).sort((a, b) => a.start - b.start)
-        const old = i.target && wallsOf(g).get(i.target)
-        if (old && error(old, flip(i)) < error(old, i)) prior.reverse()
+        const { matches } = matchDoors(c, i)
         if (i.target) removeElement(g, i.target)
         append(g, i, i.doors)
-        for (let n = 0; n < i.doors.length; n++)
-            if (prior[n]) {
-                const { secret, locked, open } = prior[n]
+        for (const [n, match] of matches.entries())
+            if (match) {
+                const { secret, locked, open } = match
                 Object.assign(g.doors[g.doors.length - i.doors.length + n], { secret, locked, open })
             }
     }

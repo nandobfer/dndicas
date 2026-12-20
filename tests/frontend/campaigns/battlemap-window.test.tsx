@@ -13,7 +13,8 @@ const m = vi.hoisted(() => ({
     busy: false,
     list: [],
     target: "",
-    scenes: [],
+    scenes: [] as { id: string; name: string; revision: number; mapVersionId: string }[],
+    view: undefined as { stamp: string; graph: ReturnType<typeof emptyGraph> } | undefined,
     run: vi.fn(),
     edit: vi.fn(),
     capacity: { plan: { remaining: 1, available: true } },
@@ -36,6 +37,9 @@ const click = (label: string) => fireEvent.click(screen.getByText(label))
 beforeEach(() => {
     vi.clearAllMocks()
     m.forbidden = false
+    m.scenes = []
+    m.target = ""
+    m.view = undefined
     m.capacity.plan.remaining = 1
     m.draft = {
         id: "a",
@@ -94,6 +98,22 @@ it("testa passagem localmente e remove interface ao revogar", () => {
     ui.rerender(view())
     expect(screen.queryByText(/Cripta/)).toBeNull()
     expect(screen.getByText(/Acesso à preparação/)).toBeTruthy()
+})
+it("exige confirmação da nova base antes de aplicar à cena renomeada", () => {
+    Object.assign(m.draft!, { saved: 2, scene: "s", sceneRevision: 1, stamp: "xy", versionId: "v" })
+    m.scenes = [{ id: "s", name: "Depois", revision: 2, mapVersionId: "v" }]
+    m.target = "s"
+    m.view = { stamp: "xy", graph: emptyGraph() }
+    const confirm = vi.fn().mockReturnValue(false)
+    vi.stubGlobal("confirm", confirm)
+    render(view())
+    click("Aplicar à cena")
+    expect(screen.getByText("Confirmar aplicação privada")).toBeDisabled()
+    click("Atualizar base da cena")
+    expect(m.run).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    click("Atualizar base da cena")
+    expect(m.run).toHaveBeenCalledWith("refresh-base", { sceneId: "s", revision: 2, name: "Depois", stamp: "xy", replace: false })
 })
 it("bloqueia geração sem saldo e exige confirmação da aplicação", () => {
     m.capacity.plan.remaining = 0

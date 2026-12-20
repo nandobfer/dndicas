@@ -13,11 +13,20 @@ const plan = {
 exports.fixtures = {
     "@/features/ai/server/settings": `export const availability=async()=>({available:true}), getImageGeneratorSettings=async()=>({settings:{provider:'openai',model:'gpt-image-1'},availability:{available:true}})`,
     "@/features/ai/server/battlemaps": `const model={provider:'openai',model:'simulado',instructions:'teste'};export const loadBattlemap=async()=>({settings:{plan:model,vision:model,campaign:10,user:10}})`,
-    "@/lib/ai/stream": `export async function generateAiText({dispatch,messages}){await dispatch();return {text:JSON.stringify(messages?{grid:false,walls:[{a:[510,0],b:[510,133],doors:[],uncertain:true}]}:${JSON.stringify(plan)})}}`,
-    "@/features/ai/server/image-generator": `export async function generateAndStoreDndImage({privateGeneration:j,referenceImages:r}){await j.dispatch();return {key:await j.save({buffer:r[0].data})}}`,
+    "@/lib/ai/stream": `export async function generateAiText({dispatch,messages}){
+        await dispatch();if(!messages)return {text:JSON.stringify(${JSON.stringify(plan)})}
+        const {width,height}=await global.labSharp(messages[0].content[1].image).metadata()
+        const wall=width/height>1.5?{a:[75,100],b:[375,100],doors:[]}:
+            {a:[500,4000/30],b:[500,200],doors:[[6000/68,63000/68]]}
+        return {text:JSON.stringify({grid:false,walls:[{...wall,uncertain:true}]})}
+    }`,
+    "@/features/ai/server/image-generator": `export async function generateAndStoreDndImage({privateGeneration:j}){await j.dispatch();return {key:await j.save({buffer:require('node:fs').readFileSync('docs/campaigns/dnd-99/cripta-real.webp')})}}`,
 }
-exports.run = async ({ pages: [master, player], route, base, out, command, map }) => {
-    master.setDefaultTimeout(30000)
+exports.run = async ({ pages: [master, player], route, base, out, command, map, character, scene }) => {
+    master.setDefaultTimeout(12000)
+    master.on("response", async (r) => {
+        if (r.status() >= 400) console.warn(r.status(), r.url(), await r.text())
+    })
     master.on("dialog", (d) => d.accept())
     const click = (name) => master.getByText(name, { exact: true }).first().click(),
         shot = (name) => master.screenshot({ path: `${out}/${name}.jpg`, quality: 83, animations: "disabled" })
@@ -60,7 +69,7 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map }
     await shot("passagem")
     await click("Encerrar teste")
     await click("Aceitar sugestão")
-    await click("Desfazer")
+    await shot("correcao")
     while (await master.getByText("Manter e marcar revisada").count()) await click("Manter e marcar revisada")
     await click("Guardar ajustes")
     await click("Aprovar revisão")
@@ -80,9 +89,74 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map }
     assert.equal((await (await player.request.get(base + "/table")).json()).data.activeScene.name, "Entrada")
     const draft = (await (await master.request.get(base + "/battlemaps/" + rows[0]._id)).json()).data
     assert.equal((await player.request.get(`${base}/battlemaps/${draft.id}/versions/${draft.revision}/image`)).status(), 403)
-    await command("/scenes/" + draft.scene + "/activate", {}, draft.sceneRevision, 1)
+    const read = async (path, page = master) => (await (await page.request.get(base + path)).json()).data
+    const path = `/scenes/${draft.scene}`
+    const { graph, stamp } = await read(path + "/barriers")
+    const north = graph.doors.find((o) => !o.secret && !o.locked)
+    assert.ok(Math.abs((north.end - north.start) * 68 - 57) < 0.01)
+    const enabled = await command(
+        path + "/barriers/commands",
+        { action: "replace", stamp, graph: { ...graph, enabled: true } },
+        draft.sceneRevision,
+    )
+    const placed = await command(
+        path + "/tokens/commands",
+        { action: "create", origin: { kind: "character", name: "Lia", characterId: character }, position: { x: 1295, y: 350 }, free: true },
+        enabled.sceneRevision,
+    )
+    await command(path + "/activate", {}, placed.sceneRevision, 1)
     assert.equal((await (await player.request.get(base + "/table")).json()).data.activeScene.name, "Cripta")
-    const upload = await command("/battlemaps", { mapId: map.id, versionId: map.versionId }, 0)
+    const board = () => read("/table/tokens", player)
+    const published = await board()
+    assert.equal(published.barriers.doors.length, 2)
+    assert.ok(!JSON.stringify(published).includes(graph.doors.find((o) => o.secret).id))
+    assert.equal(published.items[0].canMove, true)
+    await player.goto(route)
+    await player.getByLabel("Selecionar", { exact: true }).waitFor()
+    await player.getByText("Reconectando à mesa…", { exact: true }).waitFor({ state: "hidden" })
+    await player.waitForTimeout(900)
+    const b = await player.locator('canvas[aria-label="Mapa"]').boundingBox(),
+        z = 0.91 * Math.min(b.width / 2800, b.height / 2100)
+    const coords = (x) => [b.x + b.width / 2 + (x - 1400) * z, b.y + b.height / 2 - 700 * z]
+    const drag = async (name, from) => {
+        await player.keyboard.down("Shift")
+        await player.mouse.move(...coords(from))
+        await player.mouse.down()
+        await player.mouse.move(...coords(1575), { steps: 18 })
+        await player.waitForTimeout(400)
+        await player.screenshot({ path: `${out}/${name}.jpg` })
+        await player.mouse.up()
+        await player.keyboard.up("Shift")
+        await player.waitForTimeout(750)
+        return (await board()).items[0].position
+    }
+    const blocked = await drag("jogador-fechada", 1295)
+    assert.ok(blocked.x > 1295 && blocked.x <= 1365)
+    await player.mouse.click(...coords(1400))
+    await player.waitForTimeout(650)
+    assert.ok((await board()).barriers.doors.some((o) => o.open))
+    const crossed = await drag("jogador-aberta", blocked.x)
+    console.log({ blocked, crossed })
+    assert.ok(crossed.x > 1450)
+    const manual = {
+        vertices: [120, 900].map((y) => ({ id: crypto.randomUUID(), x: 1480, y, revision: 0 })),
+        walls: [],
+        doors: [],
+        enabled: false,
+    }
+    manual.walls.push({ id: crypto.randomUUID(), revision: 0, a: manual.vertices[0].id, b: manual.vertices[1].id })
+    manual.doors.push({
+        id: crypto.randomUUID(),
+        wall: manual.walls[0].id,
+        revision: 0,
+        start: 0.3,
+        end: 0.5,
+        secret: true,
+        open: false,
+        locked: true,
+    })
+    await command(`/scenes/${scene}/barriers/commands`, { action: "replace", stamp: "", graph: manual }, 1)
+    const upload = await command("/battlemaps", { mapId: map.id, versionId: map.versionId, sceneId: scene }, 0)
     await command("/battlemaps/" + upload.id + "/detect", {}, upload.revision)
     await master.reload()
     await click("Mapas")
@@ -97,4 +171,20 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map }
         .last()
         .waitFor()
     await shot("upload")
+    await click("Aceitar sugestão")
+    while (await master.getByText("Manter e marcar revisada").count()) await click("Manter e marcar revisada")
+    await click("Guardar ajustes")
+    await click("Aprovar revisão")
+    await click("Salvar mapa")
+    await click("Aplicar à cena")
+    await click("Entrada")
+    await click("Confirmar aplicação privada")
+    await master.getByText(/Preparação vinculada à revisão 3/).waitFor()
+    const applied = await read(`/scenes/${scene}/barriers`)
+    assert.equal(applied.graph.walls.length, 2)
+    assert.ok(applied.graph.walls.some((o) => o.id === manual.walls[0].id))
+    assert.deepEqual(applied.graph.doors, upload.original.doors)
+    assert.deepEqual((await read(`/battlemaps/${upload.id}`)).grid, upload.grid)
+    await fit()
+    await shot("upload-aplicado")
 }

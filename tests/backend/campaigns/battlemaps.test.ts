@@ -12,12 +12,15 @@ import { TableOps } from "@/features/campaigns/models/table-operations"
 import { GET } from "@/app/api/campaigns/[id]/battlemaps/[[...path]]/route"
 import { route as barriers } from "@/features/campaigns/server/barriers"
 import { initialGrid } from "@/features/campaigns/maps/schema"
+import { append } from "@/features/campaigns/battlemaps/geometry"
+import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { execute } from "@/features/campaigns/server/battlemaps/jobs"
 import type { Draft } from "@/features/campaigns/battlemaps/schema"
 const m = vi.hoisted(() => ({
     actor: "owner",
     audit: vi.fn(),
     generate: vi.fn(),
+    image: vi.fn(),
     quota: 10,
     files: new Map<string, Buffer>(),
     publish: vi.fn(),
@@ -51,6 +54,7 @@ vi.mock("@/features/ai/server/image-generator", () => ({
         referenceImages: { data: Buffer }[]
     }) => {
         await j.dispatch()
+        await m.image()
         return { key: await j.save({ buffer: r[0].data }) }
     },
 }))
@@ -200,6 +204,91 @@ it("preserva grade e versão do upload", async () => {
     expect(d.grid).toEqual(grid)
     expect(d.current.asset).toBe(String(asset._id))
 })
+const update = (d: Draft, cmd: string, input: unknown = {}) => data(call(`${d.id}/${cmd}`, input, d.revision))
+async function correctedMap() {
+    let d = await generate(await start(), "plan")
+    append(d.current.graph, { a: { x: 70, y: 70 }, b: { x: 70, y: 350 } }, [[0.25, 0.75]])
+    d.current.graph.doors[0].secret = true
+    d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: [] })
+    d = await generate(await update(d, "approve"), "image")
+    d = await generate(d, "review")
+    d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: d.current.issues.map((i) => i.key) })
+    return update(await update(d, "approve"), "save")
+}
+it.each(["plan", "image"])(
+    "retoma %s após falha sem perder mapa e correção aceita",
+    async (stage) => {
+        const saved = await correctedMap()
+        if (stage === "plan")
+            m.generate.mockImplementationOnce(async ({ dispatch }) => {
+                await dispatch()
+                return { text: JSON.stringify({ ...saved.current.plan, openings: [] }) }
+            })
+        else m.image.mockRejectedValueOnce(Error("falha privada"))
+        expect((await generate(saved, stage)).error).toBeTruthy()
+        const reopened = await data(call(saved.id))
+        expect(reopened.current).toEqual(saved.accepted)
+        expect(reopened.accepted?.graph.doors[0].secret).toBe(true)
+        expect(m.image).toHaveBeenCalledTimes(stage === "plan" ? 1 : 2)
+        const retried = await generate(reopened, stage)
+        expect(retried.error).toBeFalsy()
+        expect(retried.accepted).toEqual(saved.accepted)
+        expect((await update(await update(retried, "discard"), "save")).mapId).toBe(saved.mapId)
+        expect(await Maps.countDocuments({ campaignId: id })).toBe(1)
+    },
+    30000,
+)
+it("atualiza a base após renomear e rejeita outra edição concorrente até nova confirmação", async () => {
+    const d = await update(await correctedMap(), "apply", { name: "Antes", replace: false })
+    const sceneId = d.scene!,
+        scope = { campaignId: id, sceneId }
+    await Scenes.updateOne({ _id: sceneId }, { $set: { name: "Depois" }, $inc: { revision: 1 } })
+    const choice = { name: "Depois", sceneId, revision: d.sceneRevision! + 1, stamp: d.stamp, replace: false }
+    expect((await call(d.id + "/apply", choice, d.revision)).status).toBe(409)
+    const refreshed = await update(d, "refresh-base", choice)
+    expect(refreshed.current).toEqual(d.current)
+    const applied = await update(refreshed, "apply", choice)
+    const row = await Barriers.findOne(scope).orFail()
+    const graph = row.draft!
+    append(graph, { a: { x: 440, y: 50 }, b: { x: 440, y: 200 } })
+    await Barriers.updateOne(scope, { draft: graph, draftStamp: "concorrente" })
+    const stale = { ...choice, revision: applied.sceneRevision, stamp: applied.stamp }
+    for (const cmd of ["apply", "refresh-base"]) expect((await call(d.id + "/" + cmd, stale, applied.revision)).status).toBe(409)
+    const fresh = { ...stale, stamp: "concorrente" }
+    const renewed = await update(applied, "refresh-base", fresh)
+    expect(renewed.original).toEqual(graph)
+    await update(renewed, "apply", fresh)
+    expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(graph.walls.length)
+}, 30000)
+it("descarta mapa e grade junto com as barreiras sem desfazer a abertura ao vivo", async () => {
+    const d = await correctedMap(),
+        grid = { ...initialGrid, size: 60, rotation: 1 }
+    const link = { mapId: String(new mongoose.Types.ObjectId()), mapVersionId: String(new mongoose.Types.ObjectId()), grid }
+    const scene = await Scenes.create({ ...link, campaignId: id, name: "Entrada", revision: 1 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId },
+        live = emptyGraph()
+    append(live, { a: { x: 120, y: 0 }, b: { x: 120, y: 480 } }, [[0.25, 0.5]])
+    await Barriers.create({ ...scope, stamp: "antes", live })
+    await CampaignModel.updateOne(
+        { _id: id },
+        { table: { version: 1, activeScene: { ...link, sceneId, name: "Entrada", sceneRevision: 1 } } },
+    )
+    const applied = await update(d, "apply", { name: "Entrada", sceneId, revision: 1, stamp: "antes", replace: true })
+    expect((await Scenes.findById(sceneId))?.mapId).toBe(d.mapId)
+    await Barriers.updateOne(scope, { $set: { "live.doors.0.open": true, stamp: "aberta" } })
+    const params = Promise.resolve({ id, sceneId, path: ["commands"] })
+    const r = await barriers(request("POST", applied.sceneRevision!, { action: "discard", stamp: applied.stamp }, crypto.randomUUID()), {
+        params,
+    })
+    expect(r.status).toBe(200)
+    expect(await Scenes.findById(sceneId).lean()).toMatchObject(link)
+    const after = await Barriers.findOne(scope).orFail()
+    expect(after.draft).toBeUndefined()
+    expect(after.baseMap).toBeUndefined()
+    expect(after.live.doors[0].open).toBe(true)
+    expect((await CampaignModel.findById(id))?.table?.activeScene?.mapId).toBe(link.mapId)
+}, 30000)
 it("gera com referência privada, revisa, salva uma vez e desfaz/refaz na preparação", async () => {
     let d = await generate(await start(), "plan")
     expect(d.error).toBeFalsy()

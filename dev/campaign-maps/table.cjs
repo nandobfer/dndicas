@@ -13,7 +13,7 @@ const vision=process.argv.includes('--vision')
 const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
 const barriers = process.argv.includes("--barriers")||vision||!!battlemaps
 const media = process.argv.includes("--media")
-const editor = media || process.argv.includes("--editor") || dice || combat || (barriers&&!battlemaps)
+const editor = media || process.argv.includes("--editor") || dice || combat || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
 const out = battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
@@ -198,6 +198,7 @@ lab.exports += `;export * from '@/features/campaigns/server/tools';export * from
 lab.exports += `;export * from '@/features/campaigns/server/combat'`
 if (barriers) lab.exports += `;export {route as barrierRoute} from '@/features/campaigns/server/barriers'`
 if (battlemaps) {
+    global.labSharp = sharp
     lab.exports += `;export {route as battlemapRoute} from '@/features/campaigns/server/battlemaps/route'`
     Object.assign(lab.fixtures,battlemaps.fixtures)
 }
@@ -340,7 +341,6 @@ async function main() {
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
         await command("/scenes/" + a.id + "/activate", {})
-        if(battlemaps)return await battlemaps.run({pages,route,base,out,command,map:v})
         if (live) return await live.run({ pages, route, base, out, command, scene: a.id, mapId:map.id,mapVersionId:v.versionId })
         if (tools) return await tools.run({ pages, route, base, out, command, scene: a.id, map })
         if (tokens) return await tokens.run({ pages, route, base, out, command, scene: a.id })

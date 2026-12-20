@@ -149,6 +149,18 @@ export async function save(d: Draft, { campaignId, userId }: Actor, operation: s
     d.saved = d.revision + 1
     d.lastSaved = c
 }
+export async function refreshSceneBase(d: Draft, input: unknown, session: ClientSession, campaignId: string) {
+    const choice = apply.safeParse(input).data
+    if (!choice?.sceneId || choice.sceneId !== d.scene || !d.saved) throw invalid()
+    const scene = await Scenes.findOne({ campaignId, _id: choice.sceneId }).session(session)
+    const row = await loadBarriers({ campaignId, sceneId: choice.sceneId }, session)
+    const stamp = row.draftStamp ?? row.stamp
+    if (!scene || scene.revision !== choice.revision || stamp !== choice.stamp) throw conflict()
+    d.sceneRevision = scene.revision
+    d.stamp = stamp
+    d.original = row.draft ?? row.live
+}
+
 export async function applyToScene(d: Draft, input: unknown, a: Actor, operation: string, signature: string, session: ClientSession) {
     const choice = apply.safeParse(input).data
     if (!choice || !d.saved || !d.mapId || !d.versionId) throw invalid()

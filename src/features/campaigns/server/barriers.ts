@@ -119,7 +119,8 @@ export async function writePrivateBarrier({
     if (cmd.stamp !== (row.draftStamp ?? row.stamp)) throw changed()
     const sequence = ++campaign.revision
     if (cmd.action === "discard") {
-        await Barriers.updateOne(scope, { $unset: { draft: 1, base: 1, draftStamp: 1 } }, { session })
+        if (row.baseMap) Object.assign(scene, row.baseMap)
+        await Barriers.updateOne(scope, { $unset: { draft: 1, base: 1, baseMap: 1, draftStamp: 1 } }, { session })
         await retire({ ...scope, version: -1 }, session)
     } else {
         const top = await tableStack(who, session)
@@ -149,7 +150,8 @@ export async function writePrivateBarrier({
         await Barriers.updateOne(
             scope,
             {
-                $set: { base: row.base ?? row.live, draft: after, draftStamp: randomUUID() },
+                $set: { base: row.base ?? row.live, draft: after, draftStamp: randomUUID(),
+                    ...(maps && !row.baseMap ? { baseMap: maps.before } : {}) },
                 $setOnInsert: { live: row.live, stamp: row.stamp },
             },
             { session, upsert: true },

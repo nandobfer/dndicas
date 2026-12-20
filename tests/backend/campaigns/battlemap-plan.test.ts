@@ -5,7 +5,7 @@ import { initialGrid } from "@/features/campaigns/maps/schema"
 import { compilePlan, frame, append } from "@/features/campaigns/battlemaps/geometry"
 import { layout, type Draft } from "@/features/campaigns/battlemaps/schema"
 import { validate } from "@/features/campaigns/battlemaps/validation"
-import { compare, decide } from "@/features/campaigns/battlemaps/alignment"
+import { compare, decide, matchDoors } from "@/features/campaigns/battlemaps/alignment"
 import { reference, normalize, inspectImage } from "@/features/campaigns/server/battlemaps/artwork"
 import { sweepToken } from "@/features/campaigns/barriers/collision"
 import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
@@ -41,6 +41,45 @@ function crypt(): Draft {
         },
     }
 }
+it.each([false, true])("mantém sigilo e tranca pela posição quando falta a primeira porta (invertida=%s)", (reverse) => {
+    const c = crypt().current
+    c.graph = emptyGraph()
+    const a = { x: 0, y: 0 },
+        b = { x: 1000, y: 0 }
+    append(c.graph, { a, b }, [
+        [0.1, 0.2],
+        [0.8, 0.9],
+    ])
+    Object.assign(c.graph.doors[1], { secret: true, locked: true })
+    const issue = {
+        a: reverse ? b : a,
+        b: reverse ? a : b,
+        key: "x",
+        message: "",
+        target: c.graph.walls[0].id,
+        doors: [reverse ? [0.1, 0.2] : [0.8, 0.9]] as [number, number][],
+    }
+    expect(matchDoors(c, issue).removed).toEqual(["Porta 1 (fechada)"])
+    expect(decide(c, issue, true).graph.doors).toMatchObject([{ secret: true, locked: true }])
+    const split = {
+        ...issue,
+        a,
+        b,
+        doors: [
+            [0.8, 0.85],
+            [0.85, 0.9],
+        ] as [number, number][],
+    }
+    expect(matchDoors(c, split).removed.join()).toContain("secreta, trancada")
+    expect(decide(c, split, true).graph.doors.every((o) => !o.secret && !o.locked)).toBe(true)
+})
+it("permite a travessia centralizada no vão de 57 px medido na arte de 34 px por célula", () => {
+    const d = crypt()
+    Object.assign(d.current.graph.doors[0], { start: 6 / 68, end: 63 / 68 })
+    expect(validate(d, d.current)).toBeUndefined()
+    d.current.graph.doors[0].end = 39 / 68
+    expect(validate(d, d.current)).toMatch(/passagem/)
+})
 it("liga as três câmaras ao salão com duas entradas e passagem secreta", () => {
     const d = crypt()
     expect(validate(d, d.current)).toBeUndefined()

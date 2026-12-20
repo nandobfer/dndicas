@@ -45,6 +45,7 @@ function Apply({ w, d }: { w: Workspace; d: Draft }) {
     const [overwrite, choose] = useState("")
     const replace = !!scene && (scene.mapVersionId !== d.versionId || overwrite === scene.id)
     const summary = old && reconcile(old, g, replace)
+    const changed = scene && scene.id === d.scene && w.view && (scene.revision !== d.sceneRevision || w.view.stamp !== d.stamp)
     return (
         <details className="rounded-xl border p-3">
             <summary className="cursor-pointer font-semibold">Aplicar à cena</summary>
@@ -80,8 +81,33 @@ function Apply({ w, d }: { w: Workspace; d: Draft }) {
                     {scene.mapVersionId !== d.versionId ? "O mapa e a escala também serão substituídos." : ""}
                 </p>
             )}
+            {changed && scene && old && (
+                <div role="alert">
+                    A cena mudou para a revisão {scene.revision}. Confira {old.walls.length} paredes e {old.doors.length} portas atuais
+                    antes de aplicar.
+                    <Button
+                        disabled={w.busy}
+                        onClick={() => {
+                            if (
+                                window.confirm(
+                                    `Usar a revisão ${scene.revision} de ${scene.name} como base? Seus ajustes serão mantidos e a cena permanecerá intacta.`,
+                                )
+                            )
+                                w.run("refresh-base", {
+                                    name: scene.name,
+                                    sceneId: scene.id,
+                                    revision: scene.revision,
+                                    stamp: w.view?.stamp,
+                                    replace: false,
+                                })
+                        }}
+                    >
+                        Atualizar base da cena
+                    </Button>
+                </div>
+            )}
             <Button
-                disabled={w.busy || !!summary?.conflicts || (!!w.target && (!scene || !w.view))}
+                disabled={w.busy || !!changed || !!summary?.conflicts || (!!w.target && (!scene || !w.view))}
                 onClick={() => {
                     if (
                         window.confirm(

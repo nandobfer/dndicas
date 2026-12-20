@@ -288,7 +288,7 @@ export function BarrierTools({
                     <Button
                         disabled={disabled}
                         onClick={() => {
-                            if (window.confirm("Descartar as alterações privadas das barreiras?")) send({ action: "discard", stamp })
+                            if (window.confirm("Descartar as alterações privadas das barreiras e reverter eventuais trocas de mapa e grade feitas pelo battlemap?")) send({ action: "discard", stamp })
                         }}
                     >
                         Descartar rascunho

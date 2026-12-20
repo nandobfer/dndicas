@@ -60,8 +60,23 @@ function reachable(d: Draft, g: Graph, { rooms, openings }: NonNullable<Content[
     const point = (x: number, y: number) => gridToWorld(d.grid, { x: x + 0.5, y: y + 0.5 })
     const visit = (p: Point, x: number, y: number) => {
         const k = y * 256 + x
-        if (x >= 0 && x < columns && y >= 0 && y < rows && floor.has(k) && !seen.has(k) && !sweepToken(body, p, point(x, y), size, index))
+        if (x < 0 || x >= columns || y < 0 || y >= rows || !floor.has(k) || seen.has(k)) return
+        const q = point(x, y)
+        if (!sweepToken(body, p, q, size, index)) {
             seen.add(k)
+            return
+        }
+        // Um vão corrigido pela arte pode ficar entre duas linhas de centros de células.
+        for (const sign of [-0.5, 0.5]) {
+            const dx = (q.y - p.y) * sign,
+                dy = (p.x - q.x) * sign
+            const a = { x: p.x + dx, y: p.y + dy },
+                b = { x: q.x + dx, y: q.y + dy }
+            if (!sweepToken(body, p, a, size, index) && !sweepToken(body, a, b, size, index) && !sweepToken(body, b, q, size, index)) {
+                seen.add(k)
+                break
+            }
+        }
     }
     const center = ({ x, y, w, h }: (typeof rooms)[number]) => (y + Math.floor(h / 2)) * 256 + x + Math.floor(w / 2)
     seen.add(center(rooms[0]))

@@ -12,7 +12,7 @@ import { objectId } from "../../scenes/schema"
 import { actor, conflict, denied, mutate } from "../media/access"
 import { missing, requireCampaignOwner } from "../access"
 import { notifyScenes } from "../table-realtime"
-import { create, edit, approve, save, applyToScene, invalid } from "./service"
+import { create, edit, approve, save, applyToScene, refreshSceneBase, invalid } from "./service"
 import { reference } from "./artwork"
 import { capacity, asset, reserve, configuration, recover } from "./jobs"
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" }
@@ -152,6 +152,9 @@ export const route = withRoute<{ id: string }>(async ({ params, req }) => {
                     break
                 case "save":
                     await save(data, a, operation, session)
+                    break
+                case "refresh-base":
+                    await refreshSceneBase(data, input, session, campaignId)
                     break
                 case "apply":
                     await applyToScene(data, input, a, operation, signature, session)
