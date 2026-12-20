@@ -63,7 +63,7 @@ const GlassSheetContent = React.forwardRef<React.ElementRef<typeof SheetPrimitiv
     ({ side = "right", className, children, hideCloseButton = false, ...props }, ref) => (
         <GlassSheetPortal>
             <GlassSheetOverlay />
-            <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
+            <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className, 'safe-sheet')} {...props} data-side={side}>
                 <GlassBackdrop />
                 {!hideCloseButton && (
                     <SheetPrimitive.Close className="absolute right-4 top-4 rounded-sm p-1 opacity-70 ring-offset-transparent transition-all hover:opacity-100 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white/20 disabled:pointer-events-none">

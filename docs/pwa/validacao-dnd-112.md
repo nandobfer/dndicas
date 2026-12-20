@@ -1,0 +1,29 @@
+# DND-112 — validação do aplicativo instalável
+
+## Ensaio local de 20/12/2026
+
+**Chromium headless 161.0.8219.4, Linux, Playwright, viewport 390 × 844.** Origem HTTPS temporária `https://127.0.0.1:46841`, certificado local, handlers do worktree em servidor de ensaio com página de controle simples. A mesa do Opex ainda não indicava uma prévia. Este ensaio cobre os recursos e o ciclo do worker isoladamente. O layout completo do Next, a CDN, a autenticação real e a instalação pelo sistema operacional permanecem pendentes.
+
+| GET sem sessão | Resultado observado |
+|---|---|
+| `/manifest.webmanifest` | 200 `application/manifest+json` |
+| `/sw.js`, `/campanhas/mesa-offline.js` | 200 `application/javascript; charset=utf-8` |
+| `/offline.html` | 200 `text/html; charset=utf-8` |
+| `/pwa/icon-192.png`, `/pwa/icon-512.png` | 200 `image/png`, 192 × 192 e 512 × 512 |
+| `/pwa/icon-maskable-512.png`, `/pwa/apple-touch-icon.png` | 200 `image/png`, 512 × 512 e 180 × 180 |
+
+- Registro da rota compatível no escopo de campanhas, seguido pelo registrador global: restou um registro. Simulação dos identificadores de publicação A e B na mesma origem: cache substituído e valor do campo de controle preservado. O ensaio usou identificadores simulados, sem deploy.
+- Navegação de mesa com 503: apareceu “Mesa indisponível”; ao normalizar o servidor, o navegador retomou a mesa.
+- Rede desligada: [captura do aviso](dnd-112-offline.png). A primeira execução revelou que `online` podia anteceder a restauração da rede. Após a inclusão da sondagem, o retorno automático preservou `/spells?teste=1#item`. O Cache Storage continha unicamente `/offline.html?v=9143b382c9f9f79a6303` no ensaio registrado.
+
+O ensaio foi repetido em `https://127.0.0.1:46527` após acrescentar a recuperação do cache descartado. A migração, a mudança A/B, a espera da mesa e o retorno à URL passaram novamente; restou apenas `/offline.html?v=b73970d1fb538b96afbc`. A recuperação após descarte foi coberta em teste com Cache Storage simulado.
+
+## Roteiro pendente na prévia HTTPS do Opex
+
+Registrar data, URL, versões A/B, dispositivo, SO, navegador e resultado por cenário. Anexar capturas sem credenciais ou dados privados. Usar a mesma origem isolada nas duas publicações.
+
+1. Em sessão anônima, conferir no HTML um único manifesto, ícone Apple, viewport e tema. Repetir os GETs acima com as URLs exatas do HTML e manifesto. Verificar bytes, MIME, dimensões, ausência de redirecionamentos e `no-store` dos scripts na borda. Repetir em produção após publicação autorizada.
+2. Instalar pelo Chrome Android, Safari iPhone/iPad e Chrome/Edge desktop. Registrar ícone sob diferentes máscaras, abertura pelo ícone na raiz sem barra, orientação, retorno do segundo plano e comportamento do voltar.
+3. Testar início visitante e autenticado, login local e Google quando disponível, logout, links diretos, catálogo, busca, ficha com teclado e autosave, modais, janelas, menu e mesa. Verificar recortes e barra de gestos em retrato e paisagem. Conferir Owlbear incorporado, áudio e tempo real.
+4. Após ativação, abrir URL interna sem rede, testar botão e retorno automático. Na mesa, testar queda e 5xx com HEAD a cada 3 s, recuperação e acesso revogado. Repetir no lobby e catálogo. Conferir registros e cache em instalação limpa e com o worker anterior.
+5. Manter uma ficha em edição e uma campanha aberta em A. Publicar B, alternar segundo plano e voltar. Conferir sessão, edição e campanha sem recarga; fechar e abrir, verificar versão B sem reinstalação e cache antigo removido. Registrar limitações de cada aparelho.

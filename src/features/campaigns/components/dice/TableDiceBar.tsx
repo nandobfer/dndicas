@@ -45,7 +45,7 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
             >
                 <AnimatePresence>{!fold && !!d.terms.length && <TableDiceStandby d={d} />}</AnimatePresence>
             </div>
-            <div className="absolute inset-x-0 bottom-[max(2rem,env(safe-area-inset-bottom))] z-10 flex max-h-[50%] justify-center pl-14 pr-2 text-white sm:px-16">
+            <div className="absolute inset-x-0 bottom-8 z-10 flex max-h-[50%] justify-center pl-14 pr-2 text-white sm:px-16">
                 <div ref={ref} className="relative flex w-[31rem] max-w-full min-w-0 flex-col" style={fold ? { width: "auto" } : undefined}>
                     {editor !== null && (
                         <TableDiceModifierEditor

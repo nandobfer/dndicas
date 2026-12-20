@@ -1,0 +1,115 @@
+import { runInNewContext } from 'node:vm'
+import { it, expect, vi } from 'vitest'
+import { GET } from '@/app/sw.js/route'
+import { GET as legacy } from '@/app/campanhas/mesa-offline.js/route'
+import { GET as offline } from '@/app/offline.html/route'
+import * as version from '@/features/pwa/version'
+import { READY } from '@/features/pwa/constants'
+
+async function runtime(route = GET) {
+    const handlers: Record<string, (event: object) => void> = {}
+    const fetch = vi.fn(), put = vi.fn(), match = vi.fn(), remove = vi.fn(), claim = vi.fn(), skipWaiting = vi.fn()
+    const open = vi.fn(async () => ({put,match}))
+    const caches = {open,delete:remove,keys:async()=>['dndicas-offline:%2F:old','dndicas-offline:%2Fapp%2F:other','foreign',open.mock.calls[0]?.at(0)]}
+    const showNotification = vi.fn(), openWindow = vi.fn()
+    const self = {location:new URL('https://app.test/sw.js'),skipWaiting,clients:{claim,openWindow},registration:{showNotification},
+        addEventListener:(key:string, fn: (event:object)=>void)=>{handlers[key]=fn}}
+    runInNewContext(await (await route()).text(), {self,fetch,caches,URL,Response,crypto})
+    function dispatch(key:string, params = {}) {
+        const handle = vi.fn()
+        handlers[key]({respondWith:handle,waitUntil:handle,...params})
+        return handle.mock.calls[0]?.[0]
+    }
+    function navigate(path:string, overrides = {}) {
+        return dispatch('fetch',{request:{url:new URL(path,self.location).href,method:'GET',mode:'navigate',destination:'document',headers:new Headers(),...overrides}})
+    }
+    return {navigate, dispatch, fetch, put, match, remove, claim, skipWaiting, showNotification, openWindow}
+}
+
+it.each([GET,legacy])('recalcula o script por publicação com revalidação', async route => {
+    const id = vi.spyOn(version,'buildId').mockResolvedValue('A')
+    try {
+        const first = await route()
+        expect(first.headers.get('cache-control')).toContain('no-store')
+        expect(first.headers.get('content-type')).toContain('javascript')
+        const text = await first.text()
+        expect(await (await route()).text()).toBe(text)
+        id.mockResolvedValue('B')
+        expect(await (await route()).text()).not.toBe(text)
+    } finally {id.mockRestore()}
+})
+
+it('guarda apenas a página pública verificada e limpa somente a versão anterior', async () => {
+    const sw = await runtime()
+    sw.fetch.mockResolvedValueOnce(await offline())
+    await sw.dispatch('install')
+    expect(sw.skipWaiting).toHaveBeenCalledOnce()
+    await sw.dispatch('activate')
+    expect(sw.claim).toHaveBeenCalledOnce()
+    expect(sw.remove.mock.calls).toEqual([['dndicas-offline:%2F:old']])
+    expect(sw.put.mock.calls[0][0]).toMatch(/^\/offline.html\?v=/)
+    const response = new Response('erro',{status:503})
+    sw.fetch.mockResolvedValueOnce(response).mockRejectedValue(Error('offline'))
+    expect(await sw.navigate('/campanhas/abc')).toBe(response)
+    sw.match.mockResolvedValue(sw.put.mock.calls[0][1])
+    const page = await sw.navigate('/sheets/minha?aba=x')
+    const text = await page.text()
+    expect(text).toContain('data:image/png;base64,')
+    expect(text).toContain('Você está sem conexão')
+    const location = {reload:vi.fn()}, addEventListener = vi.fn(), button = {onclick:vi.fn()}
+    const probe = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue({status:200})
+    runInNewContext(text.match(/<script>([\s\S]+)<\/script>/)![1],{location,addEventListener,document:{getElementById:()=>button},
+        navigator:{onLine:true},fetch:probe,setTimeout:(callback:()=>void)=>callback()})
+    button.onclick()
+    expect(addEventListener.mock.calls[0][0]).toBe('online')
+    await addEventListener.mock.calls[0][1]()
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(location.reload).toHaveBeenCalledTimes(2)
+    expect(sw.put).toHaveBeenCalledOnce()
+})
+
+it('recompõe o aviso descartado antes de confirmar a migração', async () => {
+    const sw = await runtime()
+    sw.fetch.mockResolvedValue(await offline())
+    const postMessage = vi.fn()
+    await sw.dispatch('message', {data:READY, ports:[{postMessage}]})
+    expect(sw.put).toHaveBeenCalledOnce()
+    expect(postMessage).toHaveBeenCalledWith(READY)
+})
+
+it('recusa HTML inesperado mesmo com HTTP 200', async () => {
+    const sw = await runtime()
+    sw.fetch.mockResolvedValue(new Response('privado',{headers:{'content-type':'text/html'}}))
+    await expect(sw.dispatch('install')).rejects.toThrow()
+    expect(sw.skipWaiting).not.toHaveBeenCalled()
+    expect(sw.put).not.toHaveBeenCalled()
+    expect(sw.remove).not.toHaveBeenCalled()
+})
+
+it('ignora APIs, mídia, RSC, embeds, outras origens e métodos', async () => {
+    const sw = await runtime()
+    for (const path of ['/api/auth/session','/api/upload','/_next/static/a','/owlbear','/?owlbearCatalogEmbed=1','/a?_rsc=x','/audio.mp3','https://other.test/']) expect(sw.navigate(path)).toBeUndefined()
+    for (const options of [{method:'POST'},{method:'HEAD'},{mode:'cors'},{destination:'iframe'},{headers:new Headers({RSC:'1'})}]) expect(sw.navigate('/',options)).toBeUndefined()
+    expect(sw.fetch).not.toHaveBeenCalled()
+})
+
+it('legado atende o lobby e só trata 5xx da mesa humana', async () => {
+    const sw = await runtime(legacy)
+    const id = 'a'.repeat(24)
+    const error = new Response(null,{status:502})
+    sw.fetch.mockResolvedValue(error)
+    for (const path of [`/campanhas/${id}`,`/campanhas/${id}?mesa=0`,'/campanhas/convite/t?mesa=1','/campanhas/abc?mesa=1',`/campanhas-maddox/${id}?mesa=1`]) expect(await sw.navigate(path)).toBe(error)
+    expect(await (await sw.navigate(`/campanhas/${id}?extra=1&mesa=1`)).text()).toContain('Mesa indisponível')
+    sw.fetch.mockRejectedValue(Error())
+    expect(await (await sw.navigate(`/campanhas/${id}`)).text()).toContain('Você está sem conexão')
+})
+
+it('preserva push e clique', async () => {
+    const sw = await runtime()
+    sw.dispatch('push',{data:{json:()=>({title:'Teste',body:'Mensagem'})}})
+    expect(sw.showNotification).toHaveBeenCalledWith('Teste',expect.objectContaining({body:'Mensagem'}))
+    const close = vi.fn()
+    sw.dispatch('notificationclick',{notification:{close}})
+    expect(close).toHaveBeenCalledOnce()
+    expect(sw.openWindow).toHaveBeenCalledWith('https://app.test/')
+})

@@ -1,5 +1,9 @@
 import Script from "next/script";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { ServiceWorkerRegistrar } from '@/features/pwa/components/ServiceWorkerRegistrar'
+import { BACKGROUND, NAME } from '@/features/pwa/constants'
+import { iconUrl } from '@/features/pwa/version'
+import { toastMobileOffset } from '@/components/ui/safe-area'
 import "./globals.css";
 import { cn } from "@/core/utils";
 import { AppProvider } from "@/core/context/app-context"
@@ -20,9 +24,15 @@ import { getAnalyticsConfig } from "@/lib/integrations/analytics"
  */
 export const dynamic = "force-dynamic"
 
-export const metadata: Metadata = {
-    title: "Dungeons & Dicas",
-    description: "Dungeons & Dragons em Português",
+export const viewport: Viewport = { viewportFit: 'cover', themeColor: BACKGROUND }
+
+export async function generateMetadata(): Promise<Metadata> {
+    return {
+        title: NAME,
+        description: 'Dungeons & Dragons em Português',
+        appleWebApp: { capable: true, title: NAME, statusBarStyle: 'black' },
+        icons: { apple: [{ url: await iconUrl('apple-touch-icon'), sizes: '180x180', type: 'image/png' }] },
+    }
 }
 
 export default async function RootLayout({
@@ -39,6 +49,7 @@ export default async function RootLayout({
             <body className={cn("min-h-screen bg-background font-sans antialiased")}>
                 <PusherConfigBridge config={pusherConfig} />
                 <ChunkLoadRecovery />
+                <ServiceWorkerRegistrar />
                 <DiceBoxPreloader />
                 <ScrollToTop />
                 <AppProvider>
@@ -46,7 +57,7 @@ export default async function RootLayout({
                         <GlassTooltipProvider>
                             <WindowProvider>
                                 {children}
-                                <Toaster />
+                                <Toaster mobileOffset={toastMobileOffset} />
                             </WindowProvider>
                         </GlassTooltipProvider>
                     </AuthSessionProvider>

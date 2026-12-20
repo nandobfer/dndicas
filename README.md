@@ -1,5 +1,11 @@
 # Dungeons & Dicas
 
+## Instalar o aplicativo
+
+Abra [dndicas.com.br](https://dndicas.com.br/) no navegador. No Chrome para Android, abra o menu e escolha **Instalar aplicativo** ou **Adicionar à tela inicial**. No Safari do iPhone ou iPad, use **Compartilhar → Adicionar à Tela de Início** e mantenha **Abrir como App da Web** ativado quando disponível. No computador, use o ícone de instalação do Chrome ou Edge.
+
+O ícone abre a página inicial. No iOS pode ser necessário entrar novamente dentro do aplicativo. As publicações chegam sem reinstalação. Após a primeira visita online e a instalação do serviço, abrir uma página sem rede mostra **Tentar novamente**. Catálogo, fichas e campanhas precisam de internet. [Detalhes técnicos e validação](aicontext/modules/pwa.md).
+
 Na mesa publicada, abra **Fichas** para consultar um personagem ou NPC e lançar dados pelos valores da ficha. O mestre monta o encontro em **Combate**, adiciona participantes e pode ajustar a iniciativa, a vez e a rodada. A ordem não bloqueia movimentos nem rolagens. [Regras de visibilidade e acompanhamento](aicontext/modules/campaign-combat.md).
 
 Na mesa publicada, escolha dados na barra inferior, ajuste as parcelas em **± Mod.** e clique nos dados centrais ou em **Jogar**. Com um único d20, escolha vantagem ou desvantagem. O cartão mostra o modo durante a jogada e destaca o crítico quando o dado para. Abra o [histórico compartilhado da campanha](aicontext/modules/campaign-dice.md) pelo relógio da barra ou por **Histórico de rolagens** no topo, inclusive com a barra recolhida ou sem cena publicada.

@@ -351,7 +351,7 @@ describe("layout e estilo da conversa", () => {
         const page = screen.getByTestId("interview-page")
         expect(page.className).not.toMatch(/mx-auto|max-w-/)
         expect(page).toHaveAttribute("data-layout", "fill")
-        for (const cls of ["flex", "flex-col", "lg:h-[calc(100dvh_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]", "lg:min-h-[640px]", "h-[calc(100dvh_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]", "min-h-[480px]"]) expect(page.className.split(" ")).toContain(cls)
+        for (const cls of ["flex", "flex-col", "lg:h-[calc(var(--safe-height)_-_3rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]", "lg:min-h-[640px]", "h-[calc(var(--safe-height)_-_2rem_-_var(--view-as-banner-height,0px)_-_var(--legal-notice-height,0px))]", "min-h-[480px]"]) expect(page.className.split(" ")).toContain(cls)
         expect(page.className).not.toContain("18rem")
         const area = screen.getByTestId("interview-chat-area")
         expect(area.className.split(" ")).toEqual(expect.arrayContaining(["min-h-0", "flex-1"]))

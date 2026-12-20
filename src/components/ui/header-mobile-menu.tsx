@@ -77,7 +77,7 @@ export function HeaderMobileMenu({ categories, active, pathname }: HeaderMobileM
                                 animate={{ opacity: 1, y: 0 }}
                                 exit={{ opacity: 0, y: -16 }}
                                 transition={{ duration: 0.2, ease: "easeOut" }}
-                                className="fixed inset-x-2 top-2 z-[61] flex max-h-[calc(100dvh-1rem)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/70 shadow-2xl shadow-black/50 backdrop-blur-xl"
+                                className="safe-menu fixed z-[61] flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-black/70 shadow-2xl shadow-black/50 backdrop-blur-xl"
                             >
                                 <div className="flex h-14 items-center justify-between border-b border-white/10 p-2" data-testid="header-mobile-menu-bar">
                                     <VisuallyHidden>

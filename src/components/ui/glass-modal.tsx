@@ -42,7 +42,7 @@ const GlassModalTrigger = DialogPrimitive.Trigger
  */
 const GlassModalPortal = ({ children, ...props }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Portal>) => (
     <DialogPrimitive.Portal {...props}>
-        <div className="fixed inset-0 z-50 flex items-center justify-center">{children}</div>
+        <div className="safe-frame fixed inset-0 z-50 flex items-center justify-center">{children}</div>
     </DialogPrimitive.Portal>
 )
 
@@ -95,7 +95,7 @@ const GlassModalContent = React.forwardRef<React.ElementRef<typeof DialogPrimiti
                         "w-full rounded-xl relative overflow-y-auto backdrop-blur-sm",
                         "border border-white/10 max-h-[90vh] custom-scrollbar",
                         sizeClasses[size],
-                        className
+                        className, 'safe-dialog'
                     )}
                     variants={motionConfig.variants.scaleUp}
                     initial="initial"

@@ -273,6 +273,7 @@ describe("GlassHeader › espaçamento e alinhamento", () => {
         expect(classes.filter((name) => /^(?:[a-z]+:)?p[xytrbl]?-/.test(name))).toEqual(["p-2.5"])
         expect(screen.getByRole("banner").className).toContain("h-16")
         expect(screen.getByRole("banner")).toHaveAttribute("data-app-header")
+        expect(screen.getByRole('banner')).toHaveClass('top-[var(--safe-top)]','pl-[var(--safe-left)]','pr-[var(--safe-right)]')
     })
 
     it("alinha a navegação à esquerda, logo após o logo, e leva o usuário para a direita", () => {
