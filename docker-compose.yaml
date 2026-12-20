@@ -29,8 +29,11 @@ services:
       - minio-network
       - soketi-network
       - hocuspocus-network
+      - livekit-network
 
 networks:
+  livekit-network:
+    external: true
   hocuspocus-network:
     external: true
   mongodb-network:

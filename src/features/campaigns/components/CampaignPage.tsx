@@ -22,6 +22,7 @@ import { useCampaign, useCampaignAction, useInviteLink, type Action } from "../h
 import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime"
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
+import {CampaignCall} from './call/CampaignCall'
 import { CampaignBadges } from "./CampaignCard"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CampaignPreparation } from "./preparation/CampaignPreparation"
@@ -166,6 +167,7 @@ export function CampaignPage({ campaignId, table = false }: { campaignId: string
                     </CampaignParticipantRow>
                 ))}
             </CampaignParticipants>
+            {active && <CampaignCall key={`${id}:${campaign.me.id}`} campaign={campaign} />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
             <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} />
             {editing && active && owner && (

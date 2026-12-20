@@ -60,6 +60,16 @@ beforeEach(() => {
     api.get.mockImplementation(async (path: string) => ok(path.endsWith("/invite") ? { token: "abc" } : campaign))
 })
 
+it('oferece chamada apenas no lobby ativo e não solicita ingresso na abertura',async()=>{
+ const view=renderWithQueryClient(<CampaignPage campaignId="c1"/>)
+ expect(await screen.findByRole('button',{name:'Entrar na chamada'})).toBeTruthy()
+ expect(api.post).not.toHaveBeenCalled()
+ view.unmount()
+ api.get.mockResolvedValue(ok({...campaign,status:'archived'}))
+ renderWithQueryClient(<CampaignPage campaignId="c1"/>)
+ await screen.findByText('Ilha')
+ expect(screen.queryByText('Voz e vídeo')).toBeNull()
+})
 it.each([me,player])('entra sem cena e volta sem sair da campanha: $name',async(member)=>{
  api.get.mockImplementation(async(path:string)=>ok(path.endsWith('/table')?{version:0,activeScene:null}:{...campaign,me:member}))
  const view=renderWithQueryClient(<CampaignPage campaignId="c1" table/>)

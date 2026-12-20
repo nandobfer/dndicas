@@ -6,6 +6,7 @@ import type { IntegrationId } from "@/lib/integrations/catalog"
  * autorização da própria central (a ação da rota, conferida no Perfix por `authorize`).
  */
 export const APP_ROUTES: Partial<Record<IntegrationId, readonly IntegrationRoute[]>> = {
+    livekit:[route('POST','livekit/diagnostic',async({request})=>(await import('@/features/livekit/server/diagnostics')).diagnostic(request),{action:'test'})],
     hocuspocus:[
         route('GET','hocuspocus/environment',async()=>okResponse((await import('@/features/hocuspocus/server/environment')).environment().label),{action:'view'}),
         route('POST','hocuspocus/diagnostic',async({request})=>(await import('@/features/hocuspocus/server/controller')).diagnostic(request),{action:'test'}),

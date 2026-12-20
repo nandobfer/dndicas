@@ -46,6 +46,7 @@ export {
 export type { ExplorerAdapterDef, FieldCondition, FieldOption, PublicFieldDef, PublicFieldKind, PublicFieldValue, SecretFieldDef, CronJobKind, CronJobScope } from "@nandobfer/integracoes"
 
 export const INTEGRATION_IDS = [
+    "livekit",
     "hocuspocus",
     "auth",
     "perfix",
@@ -135,6 +136,7 @@ export interface IntegrationDef extends Omit<IntegrationDefinition, "id" | "pare
 export type CronJobConfig = LibCronJobConfig
 
 export const HEALTH_CHECK_JOB_ID = HEALTH_CHECK_JOB.job.id
+export const LIVEKIT_JOB = 'livekit-recovery'
 /**
  * Limpeza do Agente Opex: arquivos do chat enviados e não usados numa mensagem em 24 h (S3 + metadados)
  * e sessões de visitantes expiradas (com mensagens, ações e arquivos).
@@ -151,6 +153,7 @@ export const ENGRAMIND_CAMPAIGN_SYNC_JOB_ID = "engramind-campaign-memories-sync"
 
 /** Rotinas internas do app, declaradas na integração Crons (a verificação de status vem da biblioteca). */
 export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
+    {id: LIVEKIT_JOB, label:'Revalidar chamadas e finalizar diagnósticos LiveKit',kind:'internal',schedule:{type:'interval',minutes:1},enabled:true},
     HEALTH_CHECK_JOB.job,
     {
         id: OPEX_FILES_CLEANUP_JOB_ID,
@@ -245,6 +248,15 @@ const AI_DEFINITIONS: ReadonlyMap<string, IntegrationDefinition> = (() => {
 })()
 
 const APP_DEFINITIONS: readonly IntegrationDefinition[] = [
+    {
+        id:'livekit', name:'LiveKit', description:'Voz e vídeo no lobby de campanhas humanas', streamsDebugOverPusher:false,
+        publicFields:[
+            {key:'internalUrl',kind:'url',label:'URL interna',required:true,description:'http://livekit:7880 ou, em desenvolvimento, http://127.0.0.1:3012'},
+            {key:'publicUrl',kind:'text',label:'URL WebSocket pública',required:true,description:'wss://livekit.nandoburgos.dev'},
+            {key:'namespace',kind:'text',label:'Namespace',required:true,description:'dndicas em produção; dndicaspreview nas prévias e no desenvolvimento.'},
+        ],
+        secretFields:[{key:'apiKey',label:'API Key',required:true,description:'Identificador correspondente ao namespace.'},{key:'apiSecret',label:'API Secret',required:true,description:'Segredo de assinatura do ambiente.'}],
+    },
     {
         id: "hocuspocus", name: "Hocuspocus", description: "Presença, desenhos e movimentos na mesa de campanhas humanas",
         streamsDebugOverPusher:false,

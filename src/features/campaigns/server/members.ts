@@ -1,4 +1,5 @@
 import mongoose from "mongoose"
+import {scheduleReview} from '@/features/livekit/server/events'
 import { dbConnect } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { MemberModel } from "../models"
@@ -63,6 +64,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
         return { id, userId: target.userId, controls }
     })
     clearTools(revoked.id)
+    scheduleReview(revoked.id)
     await changed(
         revoked.id,
         userId,

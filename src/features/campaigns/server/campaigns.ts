@@ -52,6 +52,7 @@ export async function archiveCampaign(id: string, userId: string) {
     })
     clearTokenGestures(id.toLowerCase())
     clearTools(id.toLowerCase())
+    ;(await import('@/features/livekit/server/events')).scheduleReview(id.toLowerCase())
     await changed(id, userId, "ATUALIZAR", { status: "archived" })
     return { archived: true }
 }

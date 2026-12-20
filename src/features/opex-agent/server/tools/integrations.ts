@@ -43,7 +43,7 @@ function fieldsOf(id: IntegrationId) {
 }
 
 const updateInput = z.object({
-    id: integrationId,
+    id: integrationId.exclude(['livekit']),
     publicValuesJson: z.string().optional().describe('Objeto JSON com os campos públicos a alterar (chave → valor), ex.: {"internalBaseUrl": "http://localhost:4005"}'),
     secrets: z
         .array(z.object({ key: z.string(), value: z.string().nullable().describe("null limpa o segredo") }))
