@@ -22,11 +22,12 @@ const m = vi.hoisted(() => ({
     audit: vi.fn(),
     generate: vi.fn(),
     image: vi.fn(),
-    quota: 10,
+    vision: true,
+    permissions: ["*"],
     files: new Map<string, Buffer>(),
     publish: vi.fn(),
 }))
-vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: m.actor, permissions: ["*"] }) }))
+vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: m.actor, permissions: m.permissions }) }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: vi.fn(), requirePermissions: vi.fn() }))
 vi.mock("@/lib/storage/s3", () => ({
@@ -37,12 +38,13 @@ vi.mock("@/lib/storage/s3", () => ({
 vi.mock("@/features/campaigns/server/table-realtime", () => ({ notifyScenes: m.publish }))
 vi.mock("@/features/ai/server/battlemaps", () => ({
     loadBattlemap: async () => {
-        const model = { provider: "openai", model: "vision", instructions: "sem grade" }
-        return { settings: { campaign: m.quota, user: 10, plan: model, vision: model } }
+        const model = { enabled: true, provider: "openai", model: "vision", instructions: "sem grade" }
+        // Configuração legada (anterior ao DND-115) com cota zerada: não pode bloquear nada.
+        return { settings: { campaign: 0, user: 0, plan: model, vision: { ...model, enabled: m.vision } } }
     },
 }))
 vi.mock("@/features/ai/server/settings", () => ({
-    availability: async () => ({ available: true }),
+    availability: async (s: { enabled: boolean }) => ({ available: s.enabled }),
     getImageGeneratorSettings: async () => ({ settings: { provider: "openai", model: "gpt-image-1" }, availability: { available: true } }),
 }))
 vi.mock("@/lib/ai/stream", () => ({ generateAiText: m.generate }))
@@ -85,7 +87,8 @@ afterAll(async () => {
 }, 30000)
 beforeEach(async () => {
     m.actor = "owner"
-    m.quota = 10
+    m.vision = true
+    m.permissions = ["*"]
     vi.clearAllMocks()
     m.generate.mockImplementation(async ({ dispatch, messages }) => {
         await dispatch()
@@ -130,17 +133,25 @@ async function generate(d: Draft, stage: string) {
     await execute(await Jobs.findById(row.job).orFail())
     return data(call(d.id))
 }
-it("reserva a última análise uma vez e recusa revisão obsoleta", async () => {
-    m.quota = 1
+it("reserva uma vez por operação, sem cota interna, e recusa revisão obsoleta", async () => {
     const d = await start(),
         e = await start(),
         op = crypto.randomUUID()
     const send = () => call(d.id + "/plan", {}, 1, op)
     expect((await Promise.all([send(), send()])).map((r) => r.status)).toEqual([200, 200])
-    expect((await call(e.id + "/plan", {}, 1)).status).toBe(429)
-    expect(await Jobs.countDocuments({ campaignId: id })).toBe(1)
+    expect((await call(e.id + "/plan", {}, 1)).status).toBe(200)
+    expect(await Jobs.countDocuments({ campaignId: id })).toBe(2)
     expect((await call(d.id + "/approve", {}, 1)).status).toBe(409)
+    // Outra operação sobre o mesmo rascunho com trabalho em curso não cria um segundo trabalho.
+    expect((await call(d.id + "/plan", {}, 2)).status).toBe(409)
+    expect(await Jobs.countDocuments({ campaignId: id })).toBe(2)
 })
+it("aceita mais etapas que o antigo limite de 20 com a configuração legada zerada", async () => {
+    let d = await start()
+    for (let n = 0; n < 22; n++) d = await generate(d, "plan")
+    expect(d.error).toBeFalsy()
+    expect(await Jobs.countDocuments({ campaignId: id, battlemap: d.id, status: "done" })).toBe(22)
+}, 30000)
 it.each([true, false])("controla a cota após falha com despacho=%s", async (sent) => {
     m.generate.mockImplementationOnce(async ({ dispatch }) => {
         if (sent) await dispatch()
@@ -362,4 +373,102 @@ it("gera com referência privada, revisa, salva uma vez e desfaz/refaz na prepar
     }
     expect(JSON.stringify(m.audit.mock.calls)).not.toContain(settings.description)
     expect(m.generate.mock.calls[0][0]).toMatchObject({ endUser: "owner", consumption: { origin: "campaign-battlemap-plan" } })
+}, 30000)
+
+// DND-115: aprovação manual independente da análise por IA, sem cotas internas.
+async function artReady() {
+    let d = await generate(await start(), "plan")
+    d = await update(d, "approve")
+    d = await generate(d, "image")
+    expect(d.current.asset).toBeTruthy()
+    expect(d.current.checked).toBe(false)
+    return d
+}
+const analyses = () => Jobs.countDocuments({ campaignId: id, request: { $in: ["review", "detect"] } })
+it("aprova manualmente a arte com a confer\u00eancia desativada, salva e aplica sem an\u00e1lise nem cobran\u00e7a", async () => {
+    const d = await artReady()
+    m.vision = false
+    const calls = m.generate.mock.calls.length
+    const approved = await update(d, "approve")
+    expect(approved.current.approval).toBe("manual")
+    expect(approved.current.checked).toBe(false)
+    const saved = await update(approved, "save")
+    expect(saved.mapId).toBeTruthy()
+    const applied = await update(saved, "apply", { name: "Castelo", replace: false })
+    expect(applied.scene).toBeTruthy()
+    expect(await analyses()).toBe(0)
+    expect(m.generate.mock.calls.length).toBe(calls)
+    expect((await call(saved.id + "/review", {}, applied.revision)).status).toBe(409)
+    const audit = JSON.stringify(m.audit.mock.calls)
+    expect(audit).toContain('"approval":"manual"')
+}, 30000)
+it("exige decidir as pend\u00eancias de uma an\u00e1lise feita e registra a aprova\u00e7\u00e3o com IA", async () => {
+    let d = await generate(await artReady(), "review")
+    expect(d.current.issues.length).toBeGreaterThan(0)
+    expect((await call(d.id + "/approve", {}, d.revision)).status).toBe(400)
+    d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: d.current.issues.map((i) => i.key) })
+    d = await update(d, "approve")
+    expect(d.current.approval).toBe("ai")
+}, 30000)
+it("mant\u00e9m salv\u00e1vel o rascunho aprovado antes do DND-115 (checked sem approval)", async () => {
+    let d = await generate(await artReady(), "review")
+    d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: d.current.issues.map((i) => i.key) })
+    d = await update(d, "approve")
+    await Versions.updateOne({ id: d.id, revision: d.revision }, { $unset: { "data.current.approval": 1, "data.accepted.approval": 1 } })
+    const legacy = await data(call(d.id))
+    expect(legacy.current.approval).toBeUndefined()
+    expect((await update(legacy, "save")).mapId).toBeTruthy()
+}, 30000)
+it("limpa a aprova\u00e7\u00e3o ao editar e recusa salvar sem nova aprova\u00e7\u00e3o", async () => {
+    let d = await update(await artReady(), "approve")
+    expect(d.current.approval).toBe("manual")
+    append(d.current.graph, { a: { x: 70, y: 70 }, b: { x: 70, y: 350 } })
+    d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: [] })
+    expect(d.current.approval).toBeUndefined()
+    expect((await call(d.id + "/save", {}, d.revision)).status).toBe(409)
+    expect(await Maps.countDocuments({ campaignId: id })).toBe(0)
+}, 30000)
+it("falha da confer\u00eancia preserva a arte e a aprova\u00e7\u00e3o manual continua poss\u00edvel", async () => {
+    const d = await artReady()
+    m.generate.mockImplementationOnce(async ({ dispatch }) => {
+        await dispatch()
+        throw Error("chave-secreta")
+    })
+    const failed = await generate(d, "review")
+    expect(failed.failure).toEqual({ stage: "review", code: "failed" })
+    expect(failed.current.asset).toBe(d.current.asset)
+    expect(JSON.stringify(failed)).not.toContain("chave-secreta")
+    expect((await update(failed, "approve")).current.approval).toBe("manual")
+}, 30000)
+it("classifica o limite do provedor sem expor a mensagem bruta", async () => {
+    m.generate.mockImplementationOnce(async () => {
+        throw Object.assign(Error("Limite do plano atingido (HTTP 429) conta-privada"), { status: 429 })
+    })
+    const d = await generate(await start(), "plan")
+    expect(d.failure).toEqual({ stage: "plan", code: "provider-limit" })
+    expect(d.error).toContain("limite de uso ou plano")
+    expect(JSON.stringify(d)).not.toContain("conta-privada")
+    const retried = await generate(d, "plan")
+    expect(retried.failure).toBeUndefined()
+    expect(retried.error).toBeFalsy()
+})
+it("informa disponibilidade por etapa sem saldo e se a pessoa pode configurar", async () => {
+    const read = async () => (await (await call("availability")).json()).data
+    let a = await read()
+    expect(a).toEqual({ plan: { available: true }, vision: { available: true }, image: { available: true }, configurable: true })
+    m.vision = false
+    m.permissions = ["campaigns.play"]
+    a = await read()
+    expect(a.vision).toEqual({ available: false, reason: "disabled" })
+    expect(a.configurable).toBe(false)
+    expect(JSON.stringify(a)).not.toMatch(/remaining|next/)
+})
+it("imagens de battlemap n\u00e3o consomem nem s\u00e3o bloqueadas pela cota de m\u00eddia", async () => {
+    const { quota } = await import("@/features/campaigns/server/media/generations")
+    const who = { campaignId: id, userId: "owner", memberId: "", owner: true } as Parameters<typeof quota>[0]
+    await artReady()
+    expect(await Jobs.countDocuments({ campaignId: id, request: "image", counts: true })).toBe(1)
+    expect((await quota(who, { campaign: 1, user: 1 })).remaining).toBe(1)
+    await Jobs.collection.insertOne({ campaignId: id, createdBy: "owner", counts: true, status: "done", createdAt: new Date() })
+    expect((await quota(who, { campaign: 1, user: 1 })).remaining).toBe(0)
 }, 30000)

@@ -49,7 +49,8 @@ export function BarrierTools({
     const [mode, change] = useState<Mode>("Selecionar"),
         [id, select] = useState(""),
         [pending, ask] = useState<{ graph: Graph; description: string; stamp: string }>(),
-        [candidate, choose] = useState<Portal>()
+        [candidate, choose] = useState<Portal>(),
+        [discarding, discard] = useState("")
     const g = view.graph,
         d = g?.doors.find((o) => o.id === id),
         stamp = view.stamp
@@ -287,13 +288,25 @@ export function BarrierTools({
                     {view.conflict ? "Conflito com a mesa." : "Troca de mapa pendente."}{" "}
                     <Button
                         disabled={disabled}
-                        onClick={() => {
-                            if (window.confirm("Descartar as alterações privadas das barreiras e reverter eventuais trocas de mapa e grade feitas pelo battlemap?")) send({ action: "discard", stamp })
-                        }}
+                        onClick={() => discard(stamp)}
                     >
                         Descartar rascunho
                     </Button>
                 </p>
+            )}
+            {available && discarding === stamp && (
+                <ConfirmDialog
+                    open
+                    title="Descartar o rascunho?"
+                    description="As alterações privadas das barreiras serão perdidas e eventuais trocas de mapa e grade feitas pelo battlemap serão revertidas."
+                    variant="destructive"
+                    confirmLabel="Confirmar descarte"
+                    onOpenChange={() => discard("")}
+                    onConfirm={() => {
+                        discard("")
+                        send({ action: "discard", stamp })
+                    }}
+                />
             )}
             {confirm && (
                 <ConfirmDialog

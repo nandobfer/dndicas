@@ -60,10 +60,16 @@ export type Content = z.infer<typeof edits> & {
     plan?: Layout
     asset?: string
     stale?: boolean
+    /** Existe resultado de análise visual (detecção ou conferência). Não é a aprovação do mestre. */
     checked: boolean
+    /** Aprovação da arte pelo mestre (DND-115): manual, ou depois de decidir as pendências de uma análise por IA. */
+    approval?: Approval
     issues: Issue[]
     rejected: string[]
 }
+export type Approval = "manual" | "ai"
+export type FailureCode = "provider-limit" | "unavailable" | "invalid" | "failed"
+export type Failure = { stage: Stage; code: FailureCode }
 export type Draft = Dimensions & {
     id: string
     revision: number
@@ -77,7 +83,10 @@ export type Draft = Dimensions & {
     saved?: number
     lastSaved?: Content
     job?: string
+    /** Etapa do trabalho em andamento, para mostrar o que está sendo gerado (DND-115). */
+    running?: Stage
     error?: string
+    failure?: Failure
     scene?: string
     stamp?: string
     sceneRevision?: number
@@ -91,5 +100,9 @@ export const apply = z.strictObject({
     replace: z.boolean(),
 })
 export type Stage = "plan" | "image" | "detect" | "review"
-export type Balance = { remaining: number; next?: number; available: boolean }
-export type Availability = { image: Balance; plan: Balance; vision: Balance }
+export type UnavailableReason = "disabled" | "model" | "provider" | "references"
+export type StageAvailability = { available: boolean; reason?: UnavailableReason }
+/** Disponibilidade por etapa, sem saldo nem cota interna (DND-115). `configurable`: a pessoa pode abrir a configuração do agente. */
+export type Availability = { image: StageAvailability; plan: StageAvailability; vision: StageAvailability; configurable: boolean }
+/** Versão aprovada pelo mestre: `approval` ou, em rascunhos anteriores ao DND-115, `checked` com a arte aceita. */
+export const isApproved = (c: Content) => !!c.asset && (!!c.approval || c.checked)

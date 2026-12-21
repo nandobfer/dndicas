@@ -1,65 +1,97 @@
 import { useState, useEffect } from "react"
 import { useForm, useWatch } from "react-hook-form"
+import { AnimatePresence, motion } from "framer-motion"
+import { Info, Loader2, Save, Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { Input } from "@/components/ui/opex/input"
-import { Checkbox } from "@/core/ui/checkbox"
+import { Skeleton } from "@/components/ui/opex/skeleton"
+import { ToggleCard } from "@/components/ui/opex/toggle-card"
+import { GlassCard as Card, GlassCardContent as CardContent } from "@/components/ui/glass-card"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { battlemapHooks, useAiProviderStatuses } from "../../hooks/useAi"
-import { defaults, battlemapSettings } from "../../battlemaps"
+import { defaults, battlemapSettings, type BattlemapSettings } from "../../battlemaps"
 import { ProviderModelCard } from "./ProviderModelCard"
 
+const stages = {
+    plan: {
+        label: "Planta",
+        toggle: "Planta por IA",
+        description: "Gera a planta (salas, paredes e portas) a partir da descrição. A arte usa o Gerador de imagens com referência.",
+    },
+    vision: {
+        label: "Detecção e conferência",
+        toggle: "Detecção e conferência por IA",
+        description: "Análise visual opcional da arte. Desligada, o mestre aprova o mapa manualmente. Escolha um modelo multimodal.",
+    },
+} as const
+const notice = { initial: { opacity: 0, height: 0 }, animate: { opacity: 1, height: "auto" }, exit: { opacity: 0, height: 0 } }
+
+/** Integrações → Agentes → Battlemaps (DND-115): uma chave por etapa, sem cotas internas. */
 export function BattlemapTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
     const q = battlemapHooks.useSettings(),
         save = battlemapHooks.useSave(),
         { providers } = useAiProviderStatuses()
-    const [mode, switchTo] = useState("plan"),
+    const [mode, switchTo] = useState<"plan" | "vision">("plan"),
         [error, fail] = useState("")
     const p = useForm({ defaultValues: defaults.plan }),
-        v = useForm({ defaultValues: defaults.vision }),
-        limits = useForm({ defaultValues: { campaign: 20, user: 20 } })
-    const dirty = [p.formState.isDirty, v.formState.isDirty, limits.formState.isDirty].some(Boolean)
-    const planEnabled = useWatch({ control: p.control, name: "enabled" }),
-        visionEnabled = useWatch({ control: v.control, name: "enabled" })
+        v = useForm({ defaultValues: defaults.vision })
+    const dirty = p.formState.isDirty || v.formState.isDirty
+    const enabled = {
+        plan: useWatch({ control: p.control, name: "enabled" }),
+        vision: useWatch({ control: v.control, name: "enabled" }),
+    }
     useEffect(() => {
         onDirtyChange(dirty)
         return () => onDirtyChange(false)
     }, [dirty, onDirtyChange])
-    const reset = (s: typeof defaults) => {
+    const reset = (s: BattlemapSettings) => {
         p.reset(s.plan)
         v.reset(s.vision)
-        limits.reset({ campaign: s.campaign, user: s.user })
         fail("")
     }
     useEffect(() => {
         if (q.data && !dirty) {
-            const { plan, vision, campaign, user } = q.data.settings
-            p.reset(plan)
-            v.reset(vision)
-            limits.reset({ campaign, user })
+            p.reset(q.data.settings.plan)
+            v.reset(q.data.settings.vision)
         }
-    }, [q.data, dirty, p, v, limits])
-    if (!q.data) return <p>{q.isError ? "Falha ao carregar Battlemaps." : "Carregando…"}</p>
-    const f = mode === "plan" ? p : v
+    }, [q.data, dirty, p, v])
+    if (!q.data)
+        return q.isError ? (
+            <p role="alert">Falha ao carregar Battlemaps.</p>
+        ) : (
+            <div className="space-y-4" aria-busy="true" aria-label="Carregando Battlemaps">
+                <Skeleton className="h-10 w-72" />
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-40 w-full" />
+            </div>
+        )
+    const f = mode === "plan" ? p : v,
+        reason = q.data.availability?.[mode]
     return (
         <section className="space-y-4">
-            <OptionTabs
-                value={mode}
-                onChange={switchTo}
-                options={[
-                    { value: "plan", label: "Planta" },
-                    { value: "vision", label: "Detecção e conferência" },
-                ]}
-            />
-            <p>
-                {mode === "plan" ? "A arte usa o Gerador de imagens com referência." : "Escolha um modelo multimodal que aceite imagens."}
-            </p>
-            <label className="flex gap-2">
-                <Checkbox
-                    checked={mode === "plan" ? planEnabled : visionEnabled}
-                    onCheckedChange={(b) => f.setValue("enabled", !!b, { shouldDirty: true })}
-                />
-                Ativar esta etapa
-            </label>
+            <OptionTabs value={mode} onChange={switchTo} options={(["plan", "vision"] as const).map((value) => ({ value, label: stages[value].label }))} />
+            <Card>
+                <CardContent className="space-y-3 p-6">
+                    {(["plan", "vision"] as const).map((k) => (
+                        <ToggleCard
+                            key={k}
+                            id={`battlemap-${k}-enabled`}
+                            label={stages[k].toggle}
+                            description={stages[k].description}
+                            checked={!!enabled[k]}
+                            onCheckedChange={(b) => (k === "plan" ? p : v).setValue("enabled", b, { shouldDirty: true })}
+                            onLabel="Ligado"
+                            offLabel="Desligado"
+                        />
+                    ))}
+                    <AnimatePresence initial={false}>
+                        {!dirty && reason && !reason.available && reason.reason && (
+                            <motion.p key={mode} {...notice} className="flex items-start gap-2 overflow-hidden text-xs text-muted-foreground">
+                                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> {stages[mode].label}: {reason.reason}
+                            </motion.p>
+                        )}
+                    </AnimatePresence>
+                </CardContent>
+            </Card>
             <ProviderModelCard
                 key={mode}
                 providers={providers}
@@ -70,32 +102,29 @@ export function BattlemapTab({ onDirtyChange }: { onDirtyChange: (dirty: boolean
                     for (const k of ["model", "agent", "variant"] as const) f.setValue(k, null, { shouldDirty: true })
                 }}
             />
-            <label>
-                Instruções complementares
-                <textarea key={mode} className="block w-full rounded border bg-transparent p-3" {...f.register("instructions")} />
+            <label className="block space-y-1 text-sm font-medium">
+                Instruções complementares · {stages[mode].label}
+                <textarea key={mode} className="block min-h-28 w-full rounded-xl border bg-transparent p-3 font-normal" {...f.register("instructions")} />
             </label>
-            <div className="grid gap-4 sm:grid-cols-2">
-                {(["campaign", "user"] as const).map((k) => (
-                    <label key={k}>
-                        Análises por {k === "user" ? "pessoa" : "campanha"} em 24 h
-                        <Input type="number" min={0} max={10000} {...limits.register(k, { valueAsNumber: true })} />
-                    </label>
-                ))}
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <div className="flex flex-wrap justify-end gap-2 border-t pt-6">
+                <Button type="button" variant="outline" className="gap-1.5" disabled={!dirty || save.isPending} onClick={() => reset(q.data.settings)}>
+                    <Undo2 className="h-4 w-4" aria-hidden /> Desfazer
+                </Button>
+                <Button
+                    type="button"
+                    className="gap-1.5"
+                    disabled={!dirty || save.isPending}
+                    onClick={() => {
+                        const r = battlemapSettings.safeParse({ plan: p.getValues(), vision: v.getValues() })
+                        if (!r.success) return fail("Confira os modelos e as instruções nas duas etapas.")
+                        save.mutate(r.data, { onSuccess: (s) => reset(s.settings) })
+                    }}
+                >
+                    {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Save className="h-4 w-4" aria-hidden />}
+                    Salvar
+                </Button>
             </div>
-            {error && <p role="alert">{error}</p>}
-            <Button
-                disabled={!dirty || save.isPending}
-                onClick={() => {
-                    const r = battlemapSettings.safeParse({ plan: p.getValues(), vision: v.getValues(), ...limits.getValues() })
-                    if (!r.success) return fail("Confira os modelos, as instruções e as cotas nas duas etapas.")
-                    save.mutate(r.data, { onSuccess: (s) => reset(s.settings) })
-                }}
-            >
-                Salvar configurações
-            </Button>{" "}
-            <Button variant="ghost" onClick={() => reset(q.data.settings)}>
-                Desfazer
-            </Button>
         </section>
     )
 }

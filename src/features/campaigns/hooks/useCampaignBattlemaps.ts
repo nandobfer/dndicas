@@ -8,9 +8,12 @@ import type { Campaign } from "../types"
 import type { Draft, Availability } from "../battlemaps/schema"
 import type { Library } from "../scenes/schema"
 import type { Projection } from "../barriers/schema"
-export type Summary = { _id: string; name: string; versionId?: string; job?: string; saved?: number }
+export type Summary = { _id: string; name: string; versionId?: string; job?: string; saved?: number; updated?: string }
 const denied = (e: unknown) => isAxiosError(e) && [401, 403, 404].includes(e.response?.status ?? 0)
 type Write = { cmd: string; input?: unknown; draft?: Draft }
+/** Retorno por chamada: o diálogo fecha no sucesso e mostra o erro sem perder o trabalho (DND-115). */
+export type RunOptions = { onSuccess?: (d: Draft) => void; onError?: (message: string) => void }
+const failure = (e: unknown) => apiErrorMessage(e, "Falha ao salvar. Repita a operação.")
 export function useCampaignBattlemaps(c: Campaign, start?: string) {
     const client = useQueryClient(),
         key = ["campaigns", c.me.userId, c.id],
@@ -84,6 +87,8 @@ export function useCampaignBattlemaps(c: Campaign, start?: string) {
             void client.invalidateQueries({ queryKey: key })
         },
     })
+    const call = (vars: Write, o?: RunOptions) =>
+        action.mutate(vars, { onSuccess: (d) => o?.onSuccess?.(d), onError: (e) => o?.onError?.(failure(e)) })
     const forbidden = lost || [draft, list, capacity, scenes, barriers].some((q) => denied(q.error))
     useEffect(() => {
         if (!forbidden) return
@@ -101,11 +106,16 @@ export function useCampaignBattlemaps(c: Campaign, start?: string) {
         scenes: scenes.data?.items ?? [],
         view: barriers.data,
         forbidden,
+        loading: { list: list.isPending, draft: !!id && draft.isPending, capacity: capacity.isPending },
         busy: action.isPending || !!draft.data?.job,
-        run: (cmd: string, input?: unknown) => action.mutate({ cmd, input, draft: cmd === "create" ? undefined : draft.data }),
+        pendingCmd: action.isPending ? action.variables?.cmd : undefined,
+        run: (cmd: string, input?: unknown, o?: RunOptions) => call({ cmd, input, draft: cmd === "create" ? undefined : draft.data }, o),
+        /** Cria o rascunho e já solicita a planta (uma ação só). Se a planta falhar, o rascunho criado fica aberto. */
+        request: (setup: unknown, o?: RunOptions) =>
+            call({ cmd: "create", input: setup }, { onSuccess: (created) => call({ cmd: "plan", draft: created }, o), onError: o?.onError }),
         edit: (draft: Draft, input: unknown, done: () => void) => action.mutate({ cmd: "edit", input, draft }, { onSuccess: done }),
         error: action.error
-            ? apiErrorMessage(action.error, "Falha ao salvar. Repita a operação.")
+            ? failure(action.error)
             : draft.error || list.error
               ? "Falha ao consultar. A consulta será retomada."
               : draft.data?.error,

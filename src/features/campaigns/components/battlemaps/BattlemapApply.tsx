@@ -1,0 +1,108 @@
+import { useState } from "react"
+import { AlertTriangle, EyeOff } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { Switch } from "@/components/ui/opex/switch"
+import { Label } from "@/components/ui/opex/label"
+import { GlassSelector } from "@/components/ui/glass-selector"
+import type { Draft } from "../../battlemaps/schema"
+import type { Workspace } from "../../hooks/useCampaignBattlemaps"
+import { reconcile } from "../../battlemaps/reconciliation"
+import { confirmations } from "./battlemap-confirmations"
+import type { Ask } from "./BattlemapConfirm"
+
+/** Aplicação do mapa salvo como preparação privada de uma cena nova ou existente (DND-115: sem caixas nativas). */
+export function BattlemapApply({ w, d, ask }: { w: Workspace; d: Draft; ask: Ask }) {
+    const scene = w.scenes.find((s) => s.id === w.target),
+        g = d.current.graph,
+        old = w.view?.graph
+    const [overwrite, choose] = useState("")
+    const replace = !!scene && (scene.mapVersionId !== d.versionId || overwrite === scene.id)
+    const summary = old && reconcile(old, g, replace)
+    const changed = scene && scene.id === d.scene && w.view && (scene.revision !== d.sceneRevision || w.view.stamp !== d.stamp)
+    return (
+        <section className="space-y-3 rounded-xl border bg-muted/20 p-4" aria-labelledby="battlemap-apply">
+            <div>
+                <h3 id="battlemap-apply" className="font-semibold">
+                    Aplicar à cena
+                </h3>
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden /> Preparação privada: os jogadores só veem depois da publicação, feita na
+                    biblioteca de cenas.
+                </p>
+            </div>
+            <GlassSelector
+                layout="grid"
+                cols={2}
+                smCols={3}
+                value={w.target}
+                onChange={(v) => w.pick(String(v))}
+                options={[{ value: "", label: "Nova cena" }, ...w.scenes.map((s) => ({ value: s.id, label: s.name }))]}
+                layoutId="battlemap-apply-scene"
+            />
+            <p className="text-sm">
+                {g.walls.length} paredes · {g.doors.length} portas ({g.doors.filter((o) => o.secret).length} secretas,{" "}
+                {g.doors.filter((o) => o.locked).length} trancadas). {d.current.lights.length} sugestões de luz privadas.
+            </p>
+            {scene && summary && (
+                <p className="text-sm">
+                    Paredes: {summary.added} adicionadas, {summary.preserved} mantidas, {summary.removed} removidas · {summary.conflicts} conflitos.
+                </p>
+            )}
+            {scene && scene.mapVersionId === d.versionId && !!old?.walls.length && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/40 p-3">
+                    <Label htmlFor="battlemap-replace" className="text-sm font-medium">
+                        Substituir a geometria existente
+                    </Label>
+                    <Switch id="battlemap-replace" role="switch" aria-checked={replace} checked={replace} onCheckedChange={(b) => choose(b ? scene.id : "")} />
+                </div>
+            )}
+            {replace && scene && (
+                <p role="status" className="flex items-start gap-2 text-sm text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                    Substituir {old?.walls.length ?? 0} paredes e {old?.doors.length ?? 0} portas da preparação.{" "}
+                    {scene.mapVersionId !== d.versionId ? "O mapa e a escala também serão substituídos." : ""}
+                </p>
+            )}
+            {changed && scene && old && (
+                <div role="alert" className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                    <p>
+                        A cena mudou para a revisão {scene.revision}. Confira {old.walls.length} paredes e {old.doors.length} portas atuais antes
+                        de aplicar.
+                    </p>
+                    <Button
+                        variant="outline"
+                        disabled={w.busy}
+                        onClick={() =>
+                            ask(confirmations.refresh(scene.name, scene.revision), (o) =>
+                                w.run(
+                                    "refresh-base",
+                                    { name: scene.name, sceneId: scene.id, revision: scene.revision, stamp: w.view?.stamp, replace: false },
+                                    o,
+                                ),
+                            )
+                        }
+                    >
+                        Atualizar base da cena
+                    </Button>
+                </div>
+            )}
+            <div className="flex justify-end">
+                <Button
+                    disabled={w.busy || !!changed || !!summary?.conflicts || (!!w.target && (!scene || !w.view))}
+                    onClick={() =>
+                        ask(confirmations.apply(scene?.name, replace), (o) =>
+                            w.run(
+                                "apply",
+                                { name: d.settings.name, sceneId: scene?.id, revision: scene?.revision, stamp: scene ? w.view?.stamp : undefined, replace },
+                                o,
+                            ),
+                        )
+                    }
+                >
+                    {replace ? "Substituir preparação" : "Aplicar como preparação privada"}
+                </Button>
+            </div>
+            {d.scene && <p className="text-xs text-muted-foreground">Preparação vinculada à revisão {d.sceneRevision}. Publique pela biblioteca de cenas.</p>}
+        </section>
+    )
+}

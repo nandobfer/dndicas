@@ -73,13 +73,19 @@ it("preserva o aviso de tranca mesmo à distância", () => {
 })
 it("oferece descarte confirmado da troca de mapa mesmo sem conflito ao vivo", () => {
     const { send } = setup(true, 35, true, false, true)
-    vi.stubGlobal("confirm", vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true))
+    const confirm = vi.fn()
+    vi.stubGlobal("confirm", confirm)
     try {
         const button = screen.getByText("Descartar rascunho")
         fireEvent.click(button)
+        expect(screen.getByRole("alertdialog").textContent).toContain("serão perdidas")
+        fireEvent.click(screen.getByText("Voltar"))
+        expect(screen.queryByRole("alertdialog")).toBeNull()
         expect(send).not.toHaveBeenCalled()
         fireEvent.click(button)
+        fireEvent.click(screen.getByText("Confirmar descarte"))
         expect(send).toHaveBeenCalledWith({ action: "discard", stamp: "s" })
+        expect(confirm).not.toHaveBeenCalled()
     } finally {
         vi.unstubAllGlobals()
     }

@@ -4,6 +4,7 @@ import { recordAudit } from "@/lib/db"
 import { withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { requirePermissionActor } from "@/features/auth/server/actor"
+import { can } from "@/features/perfix/catalog"
 import { Versions } from "../../models/battlemaps"
 import { Jobs } from "../../models/media"
 import { MapAssets, MapVersions } from "../../models/maps"
@@ -18,11 +19,13 @@ import { capacity, asset, reserve, configuration, recover } from "./jobs"
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" }
 const reply = (v: unknown) => ok(v, { headers })
 export const route = withRoute<{ id: string }>(async ({ params, req }) => {
+    let configurable = false
     async function access() {
         const u = await requirePermissionActor("campaigns.play")
         if (u.realUserId && u.realUserId !== u.id) throw denied()
         const a = await actor(params.id, u.id, null, true)
         if (!a.owner) throw denied()
+        configurable = can(new Set(u.permissions), "integrations.ai.view")
         return a
     }
     const a = await access(),
@@ -30,7 +33,7 @@ export const route = withRoute<{ id: string }>(async ({ params, req }) => {
         scope = { campaignId, owner },
         path = (params as { path?: string[] }).path ?? [],
         [id, action, key, file] = path
-    if (req.method === "GET" && id === "availability") return reply(await capacity(a))
+    if (req.method === "GET" && id === "availability") return reply(await capacity(configurable))
     if (id && !objectId.safeParse(id).success) throw missing()
     if (req.method === "GET") {
         if (!id) {
@@ -118,6 +121,7 @@ export const route = withRoute<{ id: string }>(async ({ params, req }) => {
         if (!data) throw missing()
         if (data.job || data.revision !== revision) throw conflict()
         delete data.error
+        delete data.failure
         let cleanup: string | undefined
         if (stage && config) await reserve(a, data, stage, operation, accessVersion, config, session)
         else
@@ -174,7 +178,13 @@ export const route = withRoute<{ id: string }>(async ({ params, req }) => {
             entidade: "Battlemap",
             entidadeId: data.id,
             acao: "ATUALIZAR",
-            depois: { campaignId, operation, action: cmd, revision: data.revision },
+            depois: {
+                campaignId,
+                operation,
+                action: cmd,
+                revision: data.revision,
+                ...(cmd === "approve" && data.current.approval ? { approval: data.current.approval } : {}),
+            },
         })
         if (cmd === "apply") await notifyScenes(campaignId, owner)
     }

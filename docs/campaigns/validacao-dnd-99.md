@@ -35,3 +35,10 @@ O ensaio 3:2 usa 1536 × 1024, área útil 1360 × 1020 em (88, 2) e saída 2800
 ## Limites da evidência
 
 Este ensaio mede uma geração real, sem reforço estrutural, com uma correção persistida. Os outros três vãos visíveis mantiveram a largura da planta. A amostra não estima taxas de erro por modelo. A chamada de geração ocorreu fora da central do aplicativo; a leitura multimodal e a planta continuam simuladas. A primeira tentativa de guardar o vão medido identificou que a validação considerava apenas trajetórias por centros de casas. Após incluir trajetórias intermediárias com `sweepToken`, a revisão foi salva e a travessia confirmada pelo jogador na mesa publicada.
+
+## DND-115 · Aprovação manual, sem cotas internas e sem caixas nativas
+
+- A aprovação da revisão não depende mais da conferência por IA: com **Detecção e conferência** desligada, um rascunho com arte pronta (como "Castelo de strahd · v9") pode ser aprovado manualmente, salvo e aplicado sem refazer planta ou arte e sem nova cobrança. A aprovação fica registrada como `manual` ou `ai` (auditoria de `approve`).
+- As cotas internas de 24 h (`campaign`/`user`) saíram da configuração, da reserva e da interface; jobs de battlemap também deixaram de contar na cota de mídia. Configurações antigas com esses campos continuam lidas sem perder modelos e instruções.
+- As confirmações do fluxo (inclusive "Descartar rascunho" em `BarrierTools`) usam o `ConfirmDialog` do sistema. Ensaios: `tests/backend/campaigns/battlemaps.test.ts`, `tests/backend/ai/battlemap-settings.test.ts`, `tests/frontend/campaigns/battlemap-flow.test.ts`, `tests/frontend/campaigns/battlemap-window.test.tsx`, `tests/frontend/ai/battlemap-tab.test.tsx`.
+- Fora do escopo: `MediaShareDialog` e `CampaignMediaLibrary` ainda usam caixas nativas e não fazem parte do fluxo de Battlemaps.
