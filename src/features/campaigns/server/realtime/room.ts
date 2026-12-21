@@ -14,7 +14,7 @@ import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
-import { Gestures, packet } from "./gestures"
+import { Gestures, advance, packet } from "./gestures"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
 import { command } from "../../drawings/schema"
@@ -811,18 +811,23 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 return
             }
             if (!p.owner && stamp) {
-                const path = [...(value.path ?? []), delta]
-                const count = validPrefix(
-                    group.map((t) => t!),
-                    path,
-                    scale,
-                    solid,
+                const gesture = gestures.current.get(p.member)!
+                const verdict = advance(gesture, (m.type === "frame" && m.from) || 0, value.path ?? [], delta, (path, start) =>
+                    validPrefix(
+                        group.map((t) => t!),
+                        path,
+                        scale,
+                        solid,
+                        start,
+                    ),
                 )
-                if (count !== path.length) {
-                    link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence, count, delta: path[count - 1] })
+                if (!verdict) return
+                if (verdict.blocked) {
+                    const { count, tip } = gesture.trail!
+                    link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence, count, delta: count ? tip : undefined })
                     return
                 }
-                link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: value.path?.length ?? 0 })
+                link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: gesture.trail!.count })
             }
             moved = group.map((i) => ({ id: i!.id, revision: i!.revision, position: add(i!.position, delta) }))
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return

@@ -58,12 +58,6 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             ctx.globalAlpha = 0.7
             ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
             for (const t of state.destination) drawSelection(ctx, t, f, false)
-            if (tool.obstructed() && state.destination.length) {
-                const p = state.destination[0].position
-                ctx.fillStyle = "#b91c1c"
-                ctx.font = `bold ${14 / f.camera.zoom}px sans-serif`
-                ctx.fillText("Movimento bloqueado", p.x, p.y)
-            }
             ctx.restore()
             for (const t of items())
                 if (selected.some((s) => s.id === t.id))

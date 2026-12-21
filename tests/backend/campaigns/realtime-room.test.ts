@@ -6,6 +6,11 @@ vi.mock("@/features/campaigns/server/barrier-scenes", async (importOriginal) => 
     const original: object = await importOriginal()
     return { ...original, readBarrierGeometry: vi.fn() }
 })
+vi.mock("@/features/campaigns/barriers/collision", async (importOriginal) => {
+    const original: typeof import("@/features/campaigns/barriers/collision") = await importOriginal()
+    return { ...original, validPrefix: vi.fn(original.validPrefix) }
+})
+import { validPrefix } from "@/features/campaigns/barriers/collision"
 let geometry: ReturnType<typeof corridor> | undefined
 let campaignRevision = 1
 let moved = false
@@ -499,6 +504,103 @@ it("protege o segredo nos lotes do quadro, bloqueia prévia atravessando parede 
     expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
     expect(encodeStateAsUpdate(doc)).toEqual(before)
     expect(readBarrierGeometry).toHaveBeenCalledOnce()
+})
+async function corridorGesture() {
+    geometry = corridor(false, true)
+    vi.mocked(readBarrierGeometry).mockResolvedValue({ graph: geometry, stamp: "opaque", segments: resolveBlockingSegments(geometry) })
+    await joined()
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.at(-1)![1].session
+    let now = Date.now(),
+        sequence = 0
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    const step = async (path: number[], from?: number, wait = 50) => {
+        now += wait
+        const seq = ++sequence
+        const x = path.at(-1) ?? 0
+        message("2", {
+            type: "frame",
+            session,
+            sequence: seq,
+            ...(from === undefined ? {} : { from }),
+            value: {
+                action: "move",
+                free: true,
+                stamp: "opaque",
+                targets: [{ id: "a".repeat(24), revision: 1 }],
+                path: path.map((x) => ({ x, y: 0 })),
+                position: { x: x + 1, y: 2 },
+            },
+        })
+        const answer = () => send.mock.calls.find(([id, m]) => id === "2" && m.sequence === seq && m.session === session)?.[1]
+        for (let i = 0; i < 20 && !answer(); i++) await new Promise((r) => setTimeout(r, 10))
+        return answer()
+    }
+    return { step, clock }
+}
+it("valida só o trecho novo a partir do último ponto aceito e responde com contagem absoluta", async () => {
+    const { step, clock } = await corridorGesture()
+    try {
+        const call = () => vi.mocked(validPrefix).mock.calls.at(-1)!
+        expect(await step([10, 20, 30])).toMatchObject({ type: "allowed", count: 3, delta: { x: 30, y: 0 } })
+        expect(call()[1]).toHaveLength(4)
+        expect(call()[4]).toEqual({ x: 0, y: 0 })
+        // Segundo quadro: só o ponto novo e o destino, partindo da ponta validada.
+        expect(await step([40], 3)).toMatchObject({ type: "allowed", count: 4 })
+        expect(call()[1]).toEqual([
+            { x: 40, y: 0 },
+            { x: 40, y: 0 },
+        ])
+        expect(call()[4]).toEqual({ x: 30, y: 0 })
+        // Resposta em trânsito: o trecho repetido é descartado depois de conferir a emenda.
+        expect(await step([30, 40, 50], 2)).toMatchObject({ type: "allowed", count: 5 })
+        expect(call()[1]).toEqual([
+            { x: 50, y: 0 },
+            { x: 50, y: 0 },
+        ])
+        expect(call()[4]).toEqual({ x: 40, y: 0 })
+        // Quadro barrado pela taxa não responde nem abre buraco: o seguinte reenvia desde o aceito.
+        const calls = vi.mocked(validPrefix).mock.calls.length
+        expect(await step([55], 5, 0)).toBeUndefined()
+        expect(vi.mocked(validPrefix).mock.calls).toHaveLength(calls)
+        // Emenda divergente: recusa sem andar.
+        expect(await step([99, 60], 3)).toMatchObject({ type: "obstructed", count: 5, delta: { x: 50, y: 0 } })
+        // Quadro além do teto de 900 pontos.
+        expect(await step(Array.from({ length: 896 }, (_, i) => 50 + i / 100), 5)).toMatchObject({ type: "obstructed", count: 5 })
+        // Colisão no trecho novo: avança até o último ponto livre, em contagem absoluta.
+        expect(await step([55, 60, 80], 5)).toMatchObject({ type: "obstructed", count: 7, delta: { x: 60, y: 0 } })
+        expect(call()[4]).toEqual({ x: 50, y: 0 })
+        expect(await step([60, 50, 30], 6)).toMatchObject({ type: "allowed", count: 9, delta: { x: 30, y: 0 } })
+        // Quadro de um caminho à frente do que a sala conhece é ignorado.
+        expect(await step([10], 12)).toBeUndefined()
+        // Cliente antigo (caminho inteiro, sem `from`) continua funcionando.
+        expect(await step([10, 20, 30, 40, 50, 55, 60, 50, 30, 20])).toMatchObject({ type: "allowed", count: 10 })
+        expect(call()[4]).toEqual({ x: 30, y: 0 })
+    } finally {
+        clock.mockRestore()
+    }
+})
+it("repassa o movimento validado mesmo com a luz da prévia ainda em cálculo", async () => {
+    torches = "dark"
+    const { step, clock } = await corridorGesture()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    preview.mockImplementation(() => new Promise(() => {}))
+    try {
+        expect(await step([10])).toMatchObject({ type: "allowed", count: 1 })
+        await vi.waitFor(() => expect(preview).toHaveBeenCalled())
+        expect(await step([20], 1)).toMatchObject({ type: "allowed", count: 2 })
+        expect(await step([30], 2)).toMatchObject({ type: "allowed", count: 3 })
+        const frames = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "frame")
+        expect(frames.at(-1)?.[1].items[0].position).toEqual({ x: 31, y: 2 })
+    } finally {
+        clock.mockRestore()
+        preview.mockReset().mockImplementation(async (_view: Perspective, lights: Perspective["lights"]) => ({
+            origins: lights.map((l) => l.origin.x),
+        }))
+    }
 })
 it("retira o adversário sem enviar cobertura se o terreno continua autorizado", async () => {
     enemy = true

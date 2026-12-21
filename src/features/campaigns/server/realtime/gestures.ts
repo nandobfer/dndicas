@@ -24,7 +24,13 @@ export const packet = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("combat-watch") }),
     z.strictObject({ type: z.literal("dice-roll"), ...intent.shape }),
     z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive(), as }),
-    z.strictObject({ type: z.literal("frame"), ...common, value: z.union([move, frame]) }),
+    z.strictObject({
+        type: z.literal("frame"),
+        ...common,
+        /** Índice absoluto do primeiro ponto de `value.path`: o cliente reenvia só o trecho ainda não confirmado. */
+        from: z.int().min(0).max(900).optional(),
+        value: z.union([move, frame]),
+    }),
     z.strictObject({ type: z.literal("cancel"), ...common }),
     z.strictObject({
         type: z.literal("command"),
@@ -35,6 +41,45 @@ export const packet = z.discriminatedUnion("type", [
     }),
 ])
 export const RETENTION = 30000
+type Point = z.infer<typeof point>
+/** Cadeia já validada do gesto: quantos pontos do caminho passaram e o último deles. */
+export type Trail = { count: number; tip: Point }
+const MAX_PATH = 900
+const same = (a: Point | undefined, b: Point) => !!a && a.x === b.x && a.y === b.y
+/**
+ * Valida só o trecho novo do caminho, a partir do último ponto aceito (`tip`).
+ * `sent` começa no índice absoluto `from`; o trecho já validado que ainda vem
+ * no pacote (resposta em trânsito) é descartado depois de conferir a emenda.
+ * `check` devolve quantos pontos de `path` passam partindo de `start`.
+ * Sem retorno: quadro de um caminho que o servidor ainda não conhece (ignorar).
+ */
+export function advance(
+    gesture: { trail?: Trail },
+    from: number,
+    sent: Point[],
+    delta: Point,
+    check: (path: Point[], start: Point) => number,
+): { blocked: boolean } | undefined {
+    let trail = (gesture.trail ??= { count: 0, tip: { x: 0, y: 0 } })
+    if (from > trail.count) return
+    const end = from + sent.length
+    if (end > MAX_PATH) return { blocked: true }
+    const seam = trail.count && (end < trail.count || (from < trail.count && !same(sent[trail.count - 1 - from], trail.tip)))
+    if (seam) {
+        // O caminho completo (cliente antigo ou recuperação) recomeça da origem.
+        if (from) return { blocked: true }
+        trail = gesture.trail = { count: 0, tip: { x: 0, y: 0 } }
+    }
+    const fresh = sent.slice(trail.count - from),
+        steps = [...fresh, delta]
+    const passed = check(steps, trail.tip),
+        valid = Math.min(passed, fresh.length)
+    if (valid) {
+        trail.count += valid
+        trail.tip = fresh[valid - 1]
+    }
+    return { blocked: passed < steps.length }
+}
 export class Gestures {
     attempts = new Map<string, { session: string; until: number }>()
     orders = new Map<string, number>()
@@ -49,7 +94,16 @@ export class Gestures {
     }
     current = new Map<
         string,
-        { connection: string; session: string; seq: number; last: number; until: number; cancelled: boolean; name?: string }
+        {
+            connection: string
+            session: string
+            seq: number
+            last: number
+            until: number
+            cancelled: boolean
+            name?: string
+            trail?: Trail
+        }
     >()
     reserve(member: string, connection: string, id: string, order: number, now = Date.now(), name?: string) {
         for (const [k, v] of this.attempts) if (v.until <= now) this.attempts.delete(k)

@@ -91,13 +91,14 @@ export function sweepToken(token: Body, from: Point, to: Point, size: number, se
     const hit = ({ a, b }: Segment) => (token.circle ? circleHit : boxHit)({ a: local(a), b: local(b) }, v)
     return Array.isArray(segments) ? segments.some(hit) : overlaps(segments, bounds, hit)
 }
-// Deslocamentos relativos à origem oficial, compartilhados pelo grupo.
-export function validPrefix(tokens: Body[], path: Point[], size: number, segments: Segment[] | Node) {
+// Deslocamentos relativos à origem oficial, compartilhados pelo grupo. `start` é o
+// deslocamento já validado de onde o trecho parte (a origem, por padrão).
+export function validPrefix(tokens: Body[], path: Point[], size: number, segments: Segment[] | Node, start: Point = zero) {
     if (Array.isArray(segments) && !segments.length) return path.length
     const index = Array.isArray(segments) ? spatialIndex(segments) : segments
     for (let i = 0; i < path.length; i++) {
         for (const token of tokens) {
-            const from = i === 0 ? token.position : add(token.position, path[i - 1]),
+            const from = add(token.position, i === 0 ? start : path[i - 1]),
                 to = add(token.position, path[i])
             if (sweepToken(token, from, to, size, index)) return i
         }
