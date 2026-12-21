@@ -318,6 +318,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
+        /** Gesto das alças em curso: a luz e a visão seguem a forma confirmada até soltar. */
+        handles: () => !!start && (mode === "resize" || mode === "rotate"),
         /** Shift apertado ou solto no meio do gesto das alças recalcula o encaixe na hora. */
         shift(down: boolean) {
             if (mode !== "resize" && mode !== "rotate") return
@@ -358,11 +360,15 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             group.some((t) => {
                 const current = read().items.find((i) => i.id === t.id)
                 if (!current || current.canMove !== t.canMove) return true
+                // A confirmação de uma soltura anterior só troca a revisão: a captura segue se a forma usada no início não mudou.
+                const handle = mode === "resize" || mode === "rotate"
                 if (
                     current.revision !== t.revision &&
-                    mode === "move" &&
+                    (mode === "move" || handle) &&
                     current.position.x === t.position.x &&
-                    current.position.y === t.position.y
+                    current.position.y === t.position.y &&
+                    (!handle ||
+                        (current.size.width === t.size.width && current.size.height === t.size.height && current.rotation === t.rotation))
                 )
                     group = group.map((i) => (i === t ? current : i))
                 else if (current.revision !== t.revision) return true

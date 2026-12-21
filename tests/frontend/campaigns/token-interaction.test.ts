@@ -146,6 +146,22 @@ it("gira em múltiplos de 15° e livre com Shift", () => {
     tool.finish(p, new PointerEvent("pointerup"))
     expect(a.commit).toHaveBeenCalledExactlyOnceWith({ action: "edit", targets: [{ id: "a", revision: 1 }], patch: { rotation: 30 } })
 })
+it("a confirmação da soltura anterior só renova a revisão da alça em curso; outra forma cancela", () => {
+    const { tool, state, a, stale } = handles()
+    const r = (37 * Math.PI) / 180,
+        p = { x: 35 + Math.sin(r) * 60, y: 35 - Math.cos(r) * 60 }
+    tool.start(knob, new PointerEvent("pointerdown"))
+    tool.move(p, new PointerEvent("pointermove"))
+    a.items = [{ ...a.selected[0], revision: 2 }, a.items[1]]
+    expect(stale()).toBe(false)
+    expect(state.local[0].rotation).toBe(30)
+    tool.finish(p, new PointerEvent("pointerup"))
+    expect(a.commit).toHaveBeenCalledExactlyOnceWith({ action: "edit", targets: [{ id: "a", revision: 2 }], patch: { rotation: 30 } })
+    tool.start(knob, new PointerEvent("pointerdown"))
+    tool.move(p, new PointerEvent("pointermove"))
+    a.items = [{ ...a.selected[0], revision: 3, size: { width: 2, height: 2 } }, a.items[1]]
+    expect(stale()).toBe(true)
+})
 it("Esc cancela o gesto da alça sem gravar e encerra a prévia", () => {
     const { tool, state, a } = handles()
     tool.start(handle, new PointerEvent("pointerdown"))

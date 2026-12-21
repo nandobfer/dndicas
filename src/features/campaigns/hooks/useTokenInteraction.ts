@@ -36,7 +36,8 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             ),
             ...state.local.filter((t) => t.id === "preview"),
         ]
-        positions.current = items
+        // A luz do mestre não acompanha a forma provisória das alças; a prévia do arraste continua.
+        positions.current = () => (tool.handles() ? projected(latest.current.actions.items, room?.frames() ?? latest.current.frames) : items())
         const remove = control.addTool ? control.addTool(tool.tool) : control.registerTool(tool.tool)
         const layers = (["objects", "tokens"] as const).map((slot) =>
             control.register(slot, (ctx, f) => {

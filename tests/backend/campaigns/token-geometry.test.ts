@@ -99,6 +99,16 @@ it("mantém largura e altura iguais no token redondo", () => {
         p = { x: handle.x + 14, y: handle.y + 3 }
     expect(resizeToken(round, p, cells, handle).size).toEqual({ width: 2, height: 2 })
     expect(resizeToken(round, p, cells, handle, true).size).toEqual({ width: 2.4, height: 2.4 })
+    // Redondo gravado 2 × 1 pelo inspetor: a alça volta a um único lado.
+    for (const size of [
+        { width: 2, height: 1 },
+        { width: 1, height: 2 },
+    ]) {
+        const uneven = { ...round, size },
+            corner = resizeHandle(uneven, 10)
+        for (const free of [false, true])
+            expect(resizeToken(uneven, { x: corner.x + 10, y: corner.y + 10 }, cells, corner, free).size).toEqual({ width: 3, height: 3 })
+    }
 })
 it("põe o centro no encaixe do novo tamanho em grade e token girados", () => {
     const t = { ...a, circle: false, rotation: 30, position: { x: 33, y: -41 } },

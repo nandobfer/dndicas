@@ -60,9 +60,9 @@ export function resizeToken(t: Shape, p: Point, grid: Grid, start = resizeHandle
         d = rotate(add(p, start, -1), -t.rotation),
         snap = !free && grid.enabled && grid.snap,
         side = snap ? snapTokenSide : freeSide
-    const dx = t.circle ? Math.max(d.x, d.y) : d.x,
-        dy = t.circle ? dx : d.y
-    const size = { width: side(t.size.width + dx / s), height: side(t.size.height + dy / s) }
+    // O redondo tem um único lado, mesmo que tenha sido gravado com medidas diferentes pelo inspetor.
+    const round = t.circle ? side(Math.max(t.size.width, t.size.height) + Math.max(d.x, d.y) / s) : 0
+    const size = t.circle ? { width: round, height: round } : { width: side(t.size.width + d.x / s), height: side(t.size.height + d.y / s) }
     const corner = add(t.position, rotate({ x: (t.size.width * s) / 2, y: (t.size.height * s) / 2 }, t.rotation), -1)
     const center = add(corner, rotate({ x: (size.width * s) / 2, y: (size.height * s) / 2 }, t.rotation))
     return { size, position: snapTokenPosition(grid, center, size, !snap) }

@@ -56,6 +56,8 @@ export function executeCommand(
         }
         case "edit":
             return selected.map((item, index) => {
+                // A posição pela alça de tamanho segue a mesma trava do movimento; o resto do inspetor vale em token bloqueado.
+                if (cmd.patch.position && !access(item).view.canMove) throw forbidden()
                 if (cmd.patch.sight) {
                     const { member } = cmd.patch.sight
                     if (item.kind === "npc" ? member && member !== access(item).responsible : item.kind !== "character" || member)
