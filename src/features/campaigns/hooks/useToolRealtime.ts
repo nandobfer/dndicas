@@ -25,6 +25,8 @@ export type IncomingVisual = {
     at: number
     expires: number
     sequence: number
+    /** Nome de autoria resolvido pela sala (personagem, token ou `mestre`). */
+    name?: string
 }
 export type LocalVisual = { visual: Visual; at: number; expires: number }
 const CANCEL = Symbol("cancel")
@@ -642,6 +644,7 @@ export function useToolRealtime({
             local,
             localFocus,
             offline: !room.ready,
+            localName: () => room.actingName(),
             begin: (v: Visual) => {
                 show(v)
                 room.begin(v)
@@ -668,6 +671,7 @@ export function useToolRealtime({
         local,
         localFocus,
         offline: !available || offline,
+        localName: (): string | undefined => undefined,
         begin,
         update,
         end,

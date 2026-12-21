@@ -1,0 +1,110 @@
+{
+  "http": [
+    {
+      "phase": "troca",
+      "path": "table",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "rolls",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "tokens",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "combat",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "drawings",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "access",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "image",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "image",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "rolls",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "combat",
+      "status": 200
+    },
+    {
+      "phase": "troca",
+      "path": "exploration",
+      "status": 200
+    },
+    {
+      "phase": "retorno",
+      "path": "table",
+      "status": 404
+    }
+  ],
+  "batches": [
+    {
+      "phase": "troca",
+      "tiles": 16,
+      "reused": 0,
+      "lia": false,
+      "ada": true
+    }
+  ],
+  "firstMs": 1903,
+  "samples": [
+    {
+      "ms": 1903,
+      "left": [
+        6,
+        8,
+        17,
+        255
+      ],
+      "right": [
+        41,
+        41,
+        41,
+        255
+      ]
+    },
+    {
+      "ms": 1969,
+      "left": [
+        6,
+        8,
+        17,
+        255
+      ],
+      "right": [
+        41,
+        41,
+        41,
+        255
+      ]
+    }
+  ],
+  "oldScope": 404,
+  "revokedScope": 404,
+  "after": [],
+  "ticksAfter": 222
+}

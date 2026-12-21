@@ -3,7 +3,12 @@ import { useState } from "react"
 import { randomId } from "@/lib/random-id"
 import { GlassButton } from "@/components/ui/glass-button"
 import { GlassModal, GlassModalContent, GlassModalTitle, GlassModalDescription } from "@/components/ui/glass-modal"
-import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
+import {
+    GlassDropdownMenu,
+    GlassDropdownMenuContent,
+    GlassDropdownMenuItem,
+    GlassDropdownMenuTrigger,
+} from "@/components/ui/glass-dropdown-menu"
 import { AssistedSheetCreationModal } from "@/features/character-sheets/components/assisted-sheet-creation-modal"
 import { SheetsList } from "@/features/character-sheets/components/sheets-list"
 import { SheetsSearch } from "@/features/character-sheets/components/sheets-search"
@@ -13,6 +18,11 @@ import type { CharacterSheet } from "@/features/character-sheets/types/character
 import { usePreparation } from "../../hooks/usePreparation"
 import type { Campaign } from "../../types"
 import { CampaignSheetEditor } from "./CampaignSheetEditor"
+import { ImageSourcePicker } from "../media/ImageSourcePicker"
+import { ChevronDown, UserPlus, Users } from "lucide-react"
+import { PreparationToolbar } from "./PreparationToolbar"
+import { PreparationState, preparationStatus } from "./PreparationState"
+import { CharactersSkeleton } from "./PreparationSkeletons"
 
 export type Card = CharacterSheet & { revision: number; memberId: string }
 function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; pending: boolean }) {
@@ -23,8 +33,8 @@ function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; 
         <GlassModalContent size="full" className="space-y-4">
             <GlassModalTitle>Vincular ficha existente</GlassModalTitle>
             <GlassModalDescription>
-                Uma cópia desta ficha será criada para a campanha. As alterações feitas aqui não modificarão sua ficha original. Se já existir uma
-                cópia, ela será reaberta.
+                Uma cópia desta ficha será criada para a campanha. As alterações feitas aqui não modificarão sua ficha original. Se já existir
+                uma cópia, ela será reaberta.
             </GlassModalDescription>
             {choice ? (
                 <div className="flex flex-wrap items-center gap-2">
@@ -42,15 +52,20 @@ function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; 
                     {query.isError ? (
                         <p role="alert">Não foi possível consultar suas fichas.</p>
                     ) : (
-                        <SheetsList {...query} sheets={query.data?.pages.flatMap((p) => p.sheets) ?? []} onSheetOpen={select} showDelete={false} />
+                        <SheetsList
+                            {...query}
+                            sheets={query.data?.pages.flatMap((p) => p.sheets) ?? []}
+                            onSheetOpen={select}
+                            showDelete={false}
+                        />
                     )}
                 </>
             )}
         </GlassModalContent>
     )
 }
-export function CampaignCharacters({ campaign, paused }: { campaign: Campaign; paused?: boolean }) {
-    const { query, rows, save, pending } = usePreparation<Card>(campaign, "characters", paused)
+export function CampaignCharacters({ campaign, paused, active = true }: { campaign: Campaign; paused?: boolean; active?: boolean }) {
+    const { query, rows, save, pending } = usePreparation<Card>(campaign, "characters", paused, { active })
     const [modal, setModal] = useState<"create" | "pick">(),
         [operation, setOperation] = useState(""),
         [open, setOpen] = useState<string>(),
@@ -65,53 +80,101 @@ export function CampaignCharacters({ campaign, paused }: { campaign: Campaign; p
     }
     const editable = campaign.status === "active",
         current = rows.find((r) => r._id === open)
+    const status = preparationStatus({ loading: query.isLoading, error: query.isError, count: rows.length, filtered: false })
+    const members = Array.from(new Set(rows.map((s) => s.memberId)))
+    const add = (label = "Adicionar personagem") => (
+        <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger asChild>
+                <GlassButton size="sm">
+                    <UserPlus className="size-4" aria-hidden />
+                    {label}
+                    <ChevronDown className="size-3.5 opacity-70" aria-hidden />
+                </GlassButton>
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent align="end">
+                <GlassDropdownMenuItem onSelect={() => begin("create")}>Criar personagem</GlassDropdownMenuItem>
+                <GlassDropdownMenuItem onSelect={() => begin("pick")}>Vincular ficha existente</GlassDropdownMenuItem>
+            </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
+    )
     return (
         <div className="space-y-4 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3>Personagens vinculados à campanha</h3>
-                {editable && (
-                    <GlassDropdownMenu>
-                        <GlassDropdownMenuTrigger asChild>
-                            <GlassButton>Adicionar personagem</GlassButton>
-                        </GlassDropdownMenuTrigger>
-                        <GlassDropdownMenuContent align="end">
-                            <GlassDropdownMenuItem onSelect={() => begin("create")}>Criar personagem</GlassDropdownMenuItem>
-                            <GlassDropdownMenuItem onSelect={() => begin("pick")}>Vincular ficha existente</GlassDropdownMenuItem>
-                        </GlassDropdownMenuContent>
-                    </GlassDropdownMenu>
-                )}
-            </div>
-            {query.isLoading ? (
-                <p>Carregando personagens…</p>
-            ) : query.isError ? (
-                <p role="alert">
-                    Não foi possível carregar os personagens. <button onClick={() => void query.refetch()}>Tentar novamente</button>
-                </p>
-            ) : (
-                !rows.length && <p className="text-muted-foreground">Nenhum personagem vinculado.</p>
-            )}
-            {Array.from(new Set(rows.map((s) => s.memberId))).map((id) => {
-                const member = campaign.members.find((m) => m.id === id)
-                return (
-                    <section className="space-y-2" key={id}>
-                        <h4 className="flex items-center gap-2 font-semibold" style={{ color: member?.primaryColor }}>
-                            {member?.avatarUrl && <img alt="" src={member.avatarUrl} className="size-8 rounded-full" />}
-                            {member?.name ?? "Participante ausente"}
-                        </h4>
-                        <SheetsList
-                            actionLabel="Desvincular personagem"
-                            sheets={rows.filter((s) => s.memberId === id)}
-                            isLoading={false}
-                            hasNextPage={false}
-                            isFetchingNextPage={false}
-                            fetchNextPage={() => undefined}
-                            onSheetOpen={select}
-                            showDelete={editable}
-                            onRequestDelete={(s) => setRemove(rows.find((r) => r._id === s._id))}
-                        />
-                    </section>
-                )
-            })}
+            <PreparationToolbar
+                icon={Users}
+                title="Personagens vinculados à campanha"
+                count={status === "ready" ? rows.length : undefined}
+                refreshing={query.isFetching && !query.isLoading}
+                actions={editable && add()}
+            />
+            <PreparationState
+                status={status}
+                loading={<CharactersSkeleton />}
+                error={{
+                    title: "Não foi possível carregar os personagens.",
+                    description: "Verifique a conexão e tente de novo.",
+                    onRetry: () => void query.refetch(),
+                    retrying: query.isFetching,
+                }}
+                empty={{
+                    icon: Users,
+                    title: "Nenhum personagem vinculado.",
+                    description: editable
+                        ? "Crie um personagem ou vincule uma ficha sua. A cópia da campanha não altera a ficha original."
+                        : "A campanha está encerrada: não é possível vincular personagens.",
+                    action: editable ? { label: "Criar o primeiro personagem", onClick: () => begin("create") } : undefined,
+                    secondaryAction: editable ? { label: "Vincular uma ficha", onClick: () => begin("pick") } : undefined,
+                }}
+            >
+                <div className="space-y-6">
+                    {members.map((id) => {
+                        const member = campaign.members.find((m) => m.id === id)
+                        return (
+                            <section className="space-y-3" key={id} aria-label={`Personagens de ${member?.name ?? "participante ausente"}`}>
+                                <h4 className="flex items-center gap-2 text-sm font-semibold" style={{ color: member?.primaryColor }}>
+                                    {member?.avatarUrl ? (
+                                        <img alt="" src={member.avatarUrl} className="size-8 rounded-full border border-white/10 object-cover" />
+                                    ) : (
+                                        <span className="grid size-8 place-items-center rounded-full border border-white/10 bg-white/5 text-xs" aria-hidden>
+                                            {(member?.name ?? "?").charAt(0).toUpperCase()}
+                                        </span>
+                                    )}
+                                    {member?.name ?? "Participante ausente"}
+                                </h4>
+                                <SheetsList
+                                    actionLabel="Desvincular personagem"
+                                    sheets={rows.filter((s) => s.memberId === id)}
+                                    isLoading={false}
+                                    hasNextPage={false}
+                                    isFetchingNextPage={false}
+                                    fetchNextPage={() => undefined}
+                                    onSheetOpen={select}
+                                    showDelete={editable}
+                                    onRequestDelete={(s) => setRemove(rows.find((r) => r._id === s._id))}
+                                    footer={
+                                        editable
+                                            ? (sheet) => {
+                                                  const s = rows.find((r) => r._id === sheet._id)!
+                                                  return (
+                                                      <ImageSourcePicker
+                                                          campaign={campaign}
+                                                          to={{
+                                                              kind: "characters",
+                                                              target: s._id,
+                                                              current: s.photo,
+                                                              description: [s.name, s.race, s.class].filter(Boolean).join(", "),
+                                                              apply: (body) => save({ suffix: `/${s._id}/portrait`, body, revision: s.revision }),
+                                                          }}
+                                                      />
+                                                  )
+                                              }
+                                            : undefined
+                                    }
+                                />
+                            </section>
+                        )
+                    })}
+                </div>
+            </PreparationState>
             {modal === "create" && (
                 <AssistedSheetCreationModal
                     open
@@ -124,7 +187,9 @@ export function CampaignCharacters({ campaign, paused }: { campaign: Campaign; p
             )}
             {modal === "pick" && (
                 <GlassModal open onOpenChange={() => !pending && setModal(undefined)}>
-                    <CharacterSheetClientProvider config={{ apiBase: "/api/character-sheets", scope: ["personal", campaign.me.userId, campaign.id] }}>
+                    <CharacterSheetClientProvider
+                        config={{ apiBase: "/api/character-sheets", scope: ["personal", campaign.me.userId, campaign.id] }}
+                    >
                         <Picker
                             pending={pending}
                             choose={(s) =>

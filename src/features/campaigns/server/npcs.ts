@@ -214,6 +214,8 @@ export async function npcs(ctx: Context): Promise<Result> {
         } else if (action === "portrait" && ["DELETE", "POST"].includes(method)) {
             if (ctx.preflight) return { data: null }
             previous = doc.portraitKey
+            const choice=ctx.body as import('../media/schema').Selection|null
+            doc.portraitAsset=choice?.assetId;doc.portraitFrame=choice?.framing
             doc.portraitKey = ctx.portraitKey
             doc.statBlock = {
                 ...doc.statBlock,
@@ -222,6 +224,7 @@ export async function npcs(ctx: Context): Promise<Result> {
         } else if (!action && method === "DELETE") {
             previous = doc.portraitKey
             doc.portraitKey = undefined
+            doc.portraitAsset=undefined;doc.portraitFrame=undefined
             doc.active = false
             doc.controllerMemberId = null
             doc.set("permissions", undefined)

@@ -33,7 +33,8 @@ async function requireValidInvite(token: string, userId: string, session: Client
     if (!campaign) throw invalid()
     requireActiveCampaign(campaign.status)
     const member = await MemberModel.findOne({ campaignId: campaign._id, userId }).session(session)
-    if (member?.status === "removed") throw new DomainError(403, "Você foi removido desta campanha e não pode voltar por convite.", "MEMBER_REMOVED")
+    if (member?.status === "removed")
+        throw new DomainError(403, "Você foi removido desta campanha e não pode voltar por convite.", "MEMBER_REMOVED")
     return { campaign, member }
 }
 
@@ -56,7 +57,11 @@ async function persistJoin(token: string, userId: string) {
         const campaignId = String(campaign._id)
         if (member?.status === "joined") return { campaignId, joined: false }
         // Escrever na campanha antes do vínculo serializa aceites, renovação e arquivamento.
-        const result = await CampaignModel.updateOne({ _id: campaign._id, "invite.token": token, status: "active" }, { $inc: { revision: 1 } }, { session })
+        const result = await CampaignModel.updateOne(
+            { _id: campaign._id, "invite.token": token, status: "active" },
+            { $inc: { revision: 1 } },
+            { session },
+        )
         if (!result.modifiedCount) throw invalid()
         if (member) {
             member.status = "joined"
@@ -69,6 +74,7 @@ async function persistJoin(token: string, userId: string) {
             const primaryColor = CAMPAIGN_COLORS.reduce((best, color) => (count(color) < count(best) ? color : best))
             await new MemberModel({ campaignId, userId, role: "player", primaryColor, invitedBy: campaign.ownerId }).save({ session })
         }
+        await (await import("./exploration")).exploreActive(campaignId, campaign.table?.activeScene, session)
         return { campaignId, joined: true }
     })
 }

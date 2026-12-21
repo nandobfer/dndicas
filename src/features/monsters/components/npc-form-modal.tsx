@@ -173,6 +173,7 @@ function SpeedFields({ watch, setValue, unregister, disabled }: { watch: any; se
 }
 
 export interface NpcFormModalProps {
+    portraitPicker?: (name:string, image:string, select:(url:string)=>void)=>React.ReactNode
     onSaveChanges?: (changes: Record<string, unknown>, image?: string) => Promise<void>
     upload?: (file: File) => Promise<string>
     npc: Monster | null
@@ -192,6 +193,7 @@ export interface NpcFormModalProps {
 
 export function NpcFormModal({
     onSaveChanges,
+    portraitPicker,
     upload,
     npc,
     isOpen,
@@ -398,6 +400,7 @@ export function NpcFormModal({
                             </div>
                         </div>
 
+                        {portraitPicker?.([watch('name'),watch('type'),watch('size')].filter(Boolean).join(', '),watch('image')??'',url=>setValue('image',url,{shouldDirty:true}))}
                         <ImageAndDescriptionSection
                             upload={upload}
                             control={control}

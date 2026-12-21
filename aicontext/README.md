@@ -1,5 +1,7 @@
 # Documentação de Contexto para IA
 
+- [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução e retenção.
+
 - [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.
 
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.
@@ -11,6 +13,8 @@
 - [Dados da mesa](modules/campaign-dice.md): composição, lançamento multiplayer, recuperação e histórico de rolagens.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
+- [Iluminação e visão](modules/campaign-vision.md): percepção, fontes privadas, recorte do mapa e entrega por conexão.
+- [Névoa e exploração](modules/campaign-exploration.md): memória por perspectiva, ferramentas do mestre e fragmentos protegidos.
 
 Esta pasta contém documentação estruturada para desenvolvimento assistido por inteligência artificial no Dungeons & Dicas.
 
@@ -109,7 +113,9 @@ Arquivos:
 - **[opex-agent.md](./modules/opex-agent.md)**: Agente Opex, o assistente por chat para todos (visitantes, usuários e administradores)
 - **[maddox.md](./modules/maddox.md)**: Agente Maddox e a fundação das Campanhas Maddox (modelos, configuração, roteiros de entrevista, sessões do OpenCode)
 - **[campaigns.md](./modules/campaigns.md)**: campanhas com mestre humano, lobby, participantes, cores, convites e presença versionada (`/campanhas`).
+- **[campaign-media.md](./modules/campaign-media.md)**: biblioteca privada, retratos, geração, cotas, concessões e apresentações dirigidas.
 - **[campaign-maps.md](./modules/campaign-maps.md)**: biblioteca privada, versões, Canvas 2D e calibração da grade.
+- **[campaign-battlemaps.md](./modules/campaign-battlemaps.md)**: planta, arte, detecção, revisão, cotas e aplicação à preparação privada.
 - **[campaign-table.md](./modules/campaign-table.md)**: cenas privadas, publicação, mesa, presença e extensões do Canvas.
 - **[campaign-tokens.md](./modules/campaign-tokens.md)**: tokens, camadas, permissões de movimento, gestos, arquivos e histórico da mesa.
 - **[maddox-terminal.md](./modules/maddox-terminal.md)**: jogar uma campanha Maddox singleplayer pelo terminal (MCP `dndicas-campanhas`, a IA do harness como mestre)

@@ -1,0 +1,235 @@
+{
+  "dense": false,
+  "large": false,
+  "baseline": false,
+  "stats": [
+    {
+      "received": 91622,
+      "max": 10229,
+      "frames": 140,
+      "http": 4,
+      "requests": [
+        "presence",
+        "presence",
+        "table",
+        "presence"
+      ]
+    },
+    {
+      "received": 1366926,
+      "max": 26900,
+      "frames": 144,
+      "http": 4,
+      "requests": [
+        "presence",
+        "presence",
+        "table",
+        "presence"
+      ]
+    },
+    {
+      "received": 74638,
+      "max": 10394,
+      "frames": 76,
+      "http": 4,
+      "requests": [
+        "presence",
+        "presence",
+        "table",
+        "presence"
+      ]
+    }
+  ],
+  "deliveries": [
+    {
+      "kind": "vision:ambient",
+      "player": 0,
+      "ms": 424.98563300000023
+    },
+    {
+      "kind": "tokens:move",
+      "player": 1,
+      "ms": 487.7346859999998
+    },
+    {
+      "kind": "exploration:reveal",
+      "player": 0,
+      "ms": 56.11285599999974
+    },
+    {
+      "kind": "exploration:hide",
+      "player": 0,
+      "ms": 50.67475099999865
+    },
+    {
+      "kind": "exploration:reset",
+      "player": 0,
+      "ms": 48.88037299999996
+    },
+    {
+      "kind": "vision:ambient",
+      "player": 0,
+      "ms": 218.9314860000013
+    },
+    {
+      "kind": "vision:ambient",
+      "player": 0,
+      "ms": 240.38112200000614
+    }
+  ],
+  "server": [
+    {
+      "ms": 586.3174490000001,
+      "calculationMs": 0.13952900000003865,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 25603
+    },
+    {
+      "ms": 108.3831850000006,
+      "tiles": 0,
+      "bytes": 4501
+    },
+    {
+      "ms": 321.6084520000004,
+      "calculationMs": 0.09893899999951827,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 10573
+    },
+    {
+      "ms": 19.58129700000063,
+      "tiles": 0,
+      "bytes": 1623
+    },
+    {
+      "ms": 204.04131299999972,
+      "calculationMs": 0.21207800000047428,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 11401
+    },
+    {
+      "ms": 205.7922839999992,
+      "calculationMs": 0.1137510000007751,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 32121
+    },
+    {
+      "ms": 46.585682999999335,
+      "calculationMs": 0.131917999999132,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 33327
+    },
+    {
+      "ms": 20.738718000000517,
+      "tiles": 0,
+      "bytes": 4907
+    },
+    {
+      "ms": 66.7597620000015,
+      "tiles": 0,
+      "bytes": 2328
+    },
+    {
+      "ms": 126.48801300000196,
+      "calculationMs": 0.15088699999978417,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 30919
+    },
+    {
+      "ms": 207.2121580000021,
+      "calculationMs": 0.12850199999957113,
+      "objects": 8,
+      "tiles": 1,
+      "bytes": 1468
+    },
+    {
+      "ms": 9.64711200000238,
+      "tiles": 0,
+      "bytes": 1625
+    },
+    {
+      "ms": 20.17684200000076,
+      "calculationMs": 0.08303399999931571,
+      "objects": 0,
+      "tiles": 0,
+      "bytes": 806
+    },
+    {
+      "ms": 5.914551000001666,
+      "tiles": 0,
+      "bytes": 1625
+    },
+    {
+      "ms": 8.612268000000768,
+      "calculationMs": 0.08007100000031642,
+      "objects": 0,
+      "tiles": 0,
+      "bytes": 1002
+    },
+    {
+      "ms": 4.1890370000000985,
+      "tiles": 0,
+      "bytes": 1625
+    },
+    {
+      "ms": 15.88737399999809,
+      "calculationMs": 0.0889839999981632,
+      "objects": 0,
+      "tiles": 0,
+      "bytes": 782
+    },
+    {
+      "ms": 19.47433699999965,
+      "tiles": 0,
+      "bytes": 1622
+    },
+    {
+      "ms": 99.15133700000297,
+      "calculationMs": 0.06734099999812315,
+      "objects": 9,
+      "tiles": 16,
+      "bytes": 34296
+    },
+    {
+      "ms": 100.4055929999995,
+      "calculationMs": 0.20954600000186474,
+      "objects": 9,
+      "tiles": 16,
+      "bytes": 15131
+    },
+    {
+      "ms": 41.30789999999979,
+      "tiles": 0,
+      "bytes": 1626
+    },
+    {
+      "ms": 46.66350099999545,
+      "calculationMs": 0.1030250000039814,
+      "objects": 8,
+      "tiles": 4,
+      "bytes": 3812
+    },
+    {
+      "ms": 49.09592700000212,
+      "calculationMs": 0.14519799999834504,
+      "objects": 8,
+      "tiles": 4,
+      "bytes": 3902
+    },
+    {
+      "ms": 23.144663999999466,
+      "calculationMs": 0.14912500000355067,
+      "objects": 8,
+      "tiles": 16,
+      "bytes": 31625
+    }
+  ],
+  "idle": 60.00666740748974,
+  "drag": 19.096600588088496,
+  "tiles": 16
+}

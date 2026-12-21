@@ -75,7 +75,7 @@ async function discard(id: string) {
 export async function collectOrphans(campaignId: string, userId: string) {
     const cutoff = new Date(Date.now() - 86400000)
     let ok = true
-    const candidates = await TokenAssets.find({ campaignId, updatedAt: { $lt: cutoff } })
+    const candidates = await TokenAssets.find({ campaignId, mediaId:{$exists:false}, updatedAt: { $lt: cutoff } })
         .sort({ updatedAt: 1 })
         .limit(5)
     for (const candidate of candidates) {

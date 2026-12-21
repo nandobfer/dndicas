@@ -1,12 +1,19 @@
 import { useTableEditor } from "../../hooks/useTableEditor"
 import { BrickWall } from "lucide-react"
+import { useLayoutEffect } from "react"
+import { useRoom } from "../../table/realtime/session"
+import { mountVision, blankMap } from "../../vision/renderer"
+import { presets } from "../../vision/presets"
+import { VisionTools } from "../vision/VisionTools"
+import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
-import { useCampaignBarriers } from "../../hooks/useCampaignBarriers"
+import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
+import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
 import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
 import { PreparationVisible } from "../table/PreparationWindow"
-import type { Camera } from "../../maps/geometry"
+import type { Camera, Point } from "../../maps/geometry"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -36,6 +43,9 @@ import type { Drawing, Shape } from "../../drawings/schema"
 import { TokenLibrary } from "./TokenLibrary"
 import { TokenLayers } from "./TokenLayers"
 import { TokenInspector } from "./TokenInspector"
+function clearPlacement(ref: RefObject<Point | undefined>) {
+    ref.current = undefined
+}
 const position = { x: 42, y: 0 }
 export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camera">) {
     const camera = useRef<Camera | null>(null)
@@ -83,7 +93,7 @@ function Session({
     publication?: number
     draft?: boolean
     paused: boolean
-    saved?: (from: number, to: number) => void
+    saved?: BarrierSaved
 }) {
     const [control, attach] = useState<Control | null>(null),
         [pan, mode] = useState(false),
@@ -113,14 +123,20 @@ function Session({
         commit,
         outdated,
     } = useCampaignTokens(campaign, map.id, draft, publication, paused || !visible, saved)
-    const owner = campaign.me.role === "owner",
+    const connected = useRoom(),
+        room = draft ? null : connected,
+        watch = room?.observing
+    const owner = campaign.me.role === "owner" && !watch,
         items = data?.items ?? [],
         tools = useTableTools(owner, campaign.me.primaryColor),
         select = (ids: string[]) => tools.select(items.filter((t) => ids.includes(t.id)).map(tokenRef)),
         selected = items.filter((t) => tools.selection.some((r) => r.type === "token" && r.id === t.id)),
         targets = references(selected),
         t = selected[0]
-    const sessionPaused = paused || !visible,
+    const preparation = usePendingPreparation(campaign, map.id, owner && !draft && editingWalls)
+    // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
+    useActingToken(room, tools.selection, tools.mode)
+    const sessionPaused = paused || !visible || !!watch,
         drawings = useCampaignDrawings(campaign, publication ?? 0, draft, sessionPaused, (id) => {
             tools.setMode("select")
             tools.setSelectedDrawingId(id)
@@ -158,7 +174,7 @@ function Session({
         },
         focus: (at) => void realtime.sendFocus(at),
     })
-    const blocked = saving || table.working,
+    const blocked = saving || table.working || !!watch,
         snap = { value: tools.snap, change: tools.setSnap, enabled: map.grid.enabled }
     useTableToolCanvas({
         control,
@@ -183,8 +199,20 @@ function Session({
         },
         [preview],
     )
-    useEffect(() => {
-        if (draft) return
+    const [previousMode, rememberMode] = useState(tools.mode)
+    const [presentation, setPresentation] = useState(room?.presentation)
+    if (presentation !== room?.presentation) {
+        setPresentation(room?.presentation)
+        tools.select([])
+        setDrawingConfirm(null)
+        setEditor(null)
+        open(undefined)
+        place(undefined)
+        show(undefined)
+        ask(undefined)
+    }
+    if (!draft && previousMode !== tools.mode) {
+        rememberMode(tools.mode)
         if (tools.mode !== "select") {
             place(undefined)
             if (tools.mode !== "edit") select([])
@@ -192,7 +220,7 @@ function Session({
         }
         if (tools.mode === "pan") mode(true)
         else mode(false)
-    }, [draft, tools.mode])
+    }
     useEffect(() => {
         if (!editor && !drawingConfirm) return
         const cancel = (e: KeyboardEvent) => {
@@ -214,13 +242,28 @@ function Session({
     }
     function escape() {
         setWalls(false)
-        table.placeAt.current = undefined
+        clearPlacement(table.placeAt)
         open(undefined)
         select([])
         place(undefined)
         show(undefined)
         minimize(false)
     }
+    useLayoutEffect(()=>{
+        if(!owner||draft||paused||blocked||!visible)return
+        const start = (event: Event) => {
+            const { id, origin, image } = (event as CustomEvent).detail
+            if (id !== campaign.id || room?.observing) return
+            control?.cancel()
+            escape()
+            tools.setMode("select")
+            mode(false)
+            place(origin)
+            show(image)
+            control?.focus()
+        }
+        window.addEventListener('campaign-place',start);return()=>window.removeEventListener('campaign-place',start)
+    })
     function remove() {
         ask({ action: "delete", targets })
     }
@@ -237,7 +280,7 @@ function Session({
         else return false
         return true
     }
-    useTokenInteraction(
+    const positions = useTokenInteraction(
         control,
         {
             owner,
@@ -262,6 +305,35 @@ function Session({
         },
         tokenRealtime.frames,
     )
+    const graph = data?.barriers?.graph,
+        hasVision = !!data?.vision,
+        tiles = data?.vision?.tiles
+    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
+    const admission = room?.admission
+    const switching = room?.switching || room?.ready === false
+    useLayoutEffect(() => {
+        if (!hasVision || !control || switching) return
+        const current = (vision.current = mountVision(
+            control,
+            graph,
+            map.grid,
+            map.width,
+            map.height,
+            () => positions?.current?.() ?? [],
+            room,
+        ))
+        return () => {
+            current.destroy()
+            vision.current = null
+        }
+    }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+    useLayoutEffect(() => {
+        vision.current?.update(tiles, data?.vision?.memory)
+    }, [tiles, data?.vision?.memory, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+    const revision = data?.revision
+    useLayoutEffect(() => {
+        if (revision !== undefined) room?.renderedTokens(revision)
+    }, [room, revision])
     function world(e: MouseEvent) {
         if (!control) return
         return control.toWorldClient(e.clientX, e.clientY)
@@ -274,26 +346,59 @@ function Session({
               : selected.length > 1
                 ? `${selected.length} selecionados`
                 : t?.name
-    const anchor = t && control?.toScreen(t.position)
     const wallButton = owner && data?.barriers?.graph && (
-        <Button
-            size="sm"
-            title="Paredes e portas"
-            aria-label="Paredes e portas"
-            variant={editingWalls ? "default" : "ghost"}
-            aria-pressed={editingWalls}
-            disabled={blocked || moving}
-            onClick={() => {
-                control?.cancel()
-                escape()
-                mode(false)
-                tools.setMode("select")
-                setWalls(!editingWalls)
-                control?.focus()
-            }}
-        >
-            <BrickWall />
-        </Button>
+        <>
+            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} />}
+            <VisionTools
+                board={data}
+                campaign={campaign}
+                save={(ambient) => barriers.mutate({ action: "ambient", stamp: data.barriers!.stamp, ambient })}
+                inspect={(id) => {
+                    select([id])
+                    open("inspect")
+                }}
+                observe={
+                    room
+                        ? (id) => {
+                              escape()
+                              room.observe(id)
+                          }
+                        : undefined
+                }
+                add={() => {
+                    const position = control
+                        ? {
+                              x: (control.element().clientWidth / 2 - control.camera().x) / control.camera().zoom,
+                              y: (control.element().clientHeight / 2 - control.camera().y) / control.camera().zoom,
+                          }
+                        : { x: map.width / 2, y: map.height / 2 }
+                    submit({
+                        action: "create",
+                        origin: { kind: "pseudo", name: "Luz invisível", light: presets(map.grid.unit).Tocha },
+                        free: true,
+                        position,
+                    })
+                }}
+            />
+            <Button
+                size="sm"
+                title="Paredes e portas"
+                aria-label="Paredes e portas"
+                variant={editingWalls ? "default" : "ghost"}
+                aria-pressed={editingWalls}
+                disabled={blocked || moving}
+                onClick={() => {
+                    control?.cancel()
+                    escape()
+                    mode(false)
+                    tools.setMode("select")
+                    setWalls(!editingWalls)
+                    control?.focus()
+                }}
+            >
+                <BrickWall />
+            </Button>
+        </>
     )
     const top = draft && editingWalls ? data?.barriers : data
     return (
@@ -365,16 +470,38 @@ function Session({
                     }}
                 />
             )}
-            <SceneViewport map={map} onControl={attach} retained={camera} dice={!draft && <TableDiceOverlay />} />
+            <SceneViewport
+                map={owner || draft ? map : { ...map, image: blankMap }}
+                onControl={attach}
+                retained={camera}
+                dice={!draft && <TableDiceOverlay />}
+            />
+            {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !data?.vision?.tiles)))) && (
+                <div className="absolute inset-0 z-20 bg-black" />
+            )}
+            {watch && (
+                <Button className="absolute top-3 left-1/2 z-30 -translate-x-1/2" onClick={() => room?.observe()}>
+                    Ver como {campaign.members.find((m) => m.id === watch)?.name} · Voltar à visão do mestre
+                </Button>
+            )}
+            {data?.vision?.empty && (
+                <p className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-xl bg-black/80 p-3 text-white">
+                    {Object.keys(data.vision.memory?.parts ?? {}).length
+                        ? "Sem visão atual. Você vê apenas as áreas lembradas."
+                        : "Sem visão. Peça ao mestre para configurar uma criatura para você."}
+                </p>
+            )}
             {control && data?.barriers && (
                 <BarrierTools
                     key={`${map.id}:${editingWalls}`}
                     control={control}
                     grid={map.grid}
-                    view={data.barriers}
+                    view={preparation ? { ...data.barriers, pending: preparation.pending } : data.barriers}
                     active={editingWalls}
                     exit={() => setWalls(false)}
                     disabled={blocked || moving}
+                    draft={draft}
+                    working={barriers.isPending}
                     available={!sessionPaused && !pan && (draft || tools.mode === "select") && !placing}
                     send={barriers.mutate}
                     history={history}
@@ -407,7 +534,7 @@ function Session({
                     redo={top?.redo ? () => history("redo") : undefined}
                 />
             )}
-            {!draft && control && (
+            {!draft && control && !watch && (
                 <>
                     <TableToolbar
                         onTool={() => setWalls(false)}
@@ -571,22 +698,6 @@ function Session({
                     }}
                 />
             )}
-            {anchor &&
-                !table.editor.refs.some((r) => r.type === "drawing") &&
-                !panel &&
-                (owner || (selected.length === 1 && t.canFrame)) && (
-                    <Button
-                        className="absolute"
-                        style={{
-                            left: `clamp(0px,${anchor.x + 22}px,100% - 110px)`,
-                            top: `clamp(48px,${anchor.y - 48}px,100% - 40px)`,
-                        }}
-                        size="sm"
-                        onClick={() => open("inspect")}
-                    >
-                        {owner ? "Propriedades" : "Enquadrar"}
-                    </Button>
-                )}
             {placing && (
                 <Button className="absolute bottom-8 left-16" onClick={escape}>
                     Posicionar {placing.name} · Cancelar
@@ -671,6 +782,10 @@ function Session({
                                 ) : (
                                     t && (
                                         <TokenInspector
+                                            campaign={campaign}
+                                            preview={{ control, graph, scale: map.grid.size / map.grid.distance }}
+                                            unit={map.grid.unit}
+                                            responsible={campaign.members.find((m) => m.id === t.responsible)?.name}
                                             key={targets.map((a) => a.id + a.revision).join()}
                                             items={selected}
                                             owner={owner}

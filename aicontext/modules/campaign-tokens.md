@@ -1,5 +1,11 @@
 # Tokens da mesa · DND-88
 
+`replaceImage` troca apenas `assetId` de uma peça avulsa do mestre, com alvo e revisão, na preparação ou na mesa. Carregue o novo asset no `tokenAccess` antes do comando. `mediaId` identifica originais da [biblioteca](campaign-media.md); sua remoção deve verificar cenas e históricos dos dois modos.
+
+Na soltura (DND-113), `sameDrop` compara o destino final com a origem na grade, respeitando Shift, tamanho e rotação. Voltar à mesma casa encerra a prévia sem comando nem histórico. Com barreiras, o comando conserva a trajetória bruta e a posição pretendida; a projeção local usa o destino encaixado. Uma obstrução conhecida limita o percurso à parte válida. `PendingMoves` espera a confirmação e a revisão dos alvos no cache da sala antes de liberar dependentes. Recusa ou ajuste incompatível descarta movimentos dependentes; os demais continuam. A posição antecipada não alimenta a visão do jogador.
+
+`light` e `sight` pertencem à representação. `visible` verifica apenas a publicação estática. A [projeção de visão](campaign-vision.md) determina o conjunto final por destinatário, inclusive para imagens e gestos.
+
 Consulte [barreiras](campaign-barriers.md) antes de alterar posição, snap ou histórico. `path` contém deslocamentos mundiais relativos à posição oficial. Preserve `stamp` desde o começo do gesto, inclusive na recuperação HTTP. O jogador só vê a criatura nas prévias autorizadas; o contorno pontilhado indica sua intenção.
 
 `TableSession.indicators` associa o ID de cada token à [projeção de combate](campaign-combat.md). `drawCombat` desenha sobre a posição exibida em `drawToken`. A habilidade de mover continua independente de ler, editar e rolar.
@@ -14,7 +20,7 @@ Edições de rascunho preservam a sala e seus gestos. Na publicação, alteraç�
 
 O mestre escolhe um personagem ou uma instância de NPC na biblioteca e clica na posição do mapa ou arrasta o cartão. Também pode enviar uma imagem avulsa ou colocar um pseudo-token privado. Duplicar uma representação preserva o vínculo e os PV da instância. Para PV independentes, prepare outro NPC no lobby.
 
-Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use **Propriedades** ou o botão direito para editar, **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete pede confirmação, Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
+Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no menu de contexto), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete pede confirmação, Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
 
 ## Persistência e acesso
 

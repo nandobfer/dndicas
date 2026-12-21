@@ -8,8 +8,12 @@ type Gate = { _id: string; leases: Lease[] }
 
 // Uma operação de escrita exige ausência de leitores; ingressos podem coexistir.
 // O documento é compartilhado pelos processos da mesma implantação durante deploys.
-export async function withGate<T>(rotation: boolean, action: (assertHeld: () => Promise<void>) => Promise<T>): Promise<T> {
-    const _id = deployment("livekit").instance
+export async function withGate<T>(
+    rotation: boolean,
+    action: (assertHeld: () => Promise<void>) => Promise<T>,
+    sharedStorage = false,
+): Promise<T> {
+    const _id = sharedStorage ? "shared:storage_s3" : deployment("livekit").instance
     const gate = mongoose.connection.collection<Gate>("livekit_rotation")
     const id = randomUUID()
     const now = Date.now()

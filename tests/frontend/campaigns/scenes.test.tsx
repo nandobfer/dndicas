@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
-import { expect, it, vi, beforeEach } from "vitest"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { expect, it, vi, beforeEach, afterEach } from "vitest"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
 import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
 import type { Campaign } from "@/features/campaigns/types"
@@ -19,16 +19,20 @@ const scene = {
     thumbnail: "/thumb",
     image: "/map",
 }
+const state = vi.hoisted(() => ({ list: undefined as Record<string, unknown> | undefined }))
+const initialList = () => ({
+    data: {
+        items: [scene],
+        version: 3,
+        active: { id: "s", name: "Original", revision: 1, mapName: "Ilha", mapVersion: 4, thumbnail: "/ilha" },
+    },
+    refetch: async () => ({ data: { items: [{ ...scene, name: "Nova torre", revision: 3 }] } }),
+})
 vi.mock("@/features/campaigns/hooks/useCampaignScenes", () => ({
     useCampaignScenes: () => ({
-        list: {
-            data: {
-                items: [scene],
-                version: 3,
-                active: { id: "s", name: "Original", revision: 1, mapName: "Ilha", mapVersion: 4, thumbnail: "/ilha" },
-            },
-            refetch: async () => ({ data: { items: [{ ...scene, name: "Nova torre", revision: 3 }] } }),
-        },
+        requiredRevision: {},
+        isCurrent: () => true,
+        list: state.list ?? initialList(),
         save,
     }),
 }))
@@ -37,6 +41,41 @@ vi.mock("@/features/rules/components/entity-renderers", () => ({ renderEntity: v
 vi.mock("@/features/campaigns/components/maps/SceneViewport", () => ({ SceneViewport: () => <canvas /> }))
 vi.mock('@/features/campaigns/components/tokens/TokenWorkspace',()=>({TokenWorkspace:()=> <canvas/>}))
 const close = vi.fn()
+function standalone(list: Record<string, unknown>, maps = vi.fn()) {
+    cleanup()
+    state.list = list
+    render(<CampaignScenes campaign={campaign} paused={false} visible maps={maps} />)
+}
+afterEach(() => {
+    state.list = undefined
+})
+it("mostra o skeleton das cenas no primeiro carregamento", () => {
+    standalone({ isLoading: true, refetch: vi.fn() })
+    expect(screen.getByRole("status", { name: /Carregando cenas/ })).toBeTruthy()
+    expect(screen.queryByText("Carregando cenas…", { selector: "p,div" })).toBeNull()
+})
+it("vazio oferece Nova cena e Ir para Mapas", () => {
+    const maps = vi.fn()
+    standalone({ data: { items: [], version: 1 }, refetch: vi.fn() }, maps)
+    expect(screen.getByText("Nenhuma cena preparada.")).toBeTruthy()
+    expect(screen.getAllByRole("button", { name: /Nova cena/ }).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole("button", { name: "Ir para Mapas" }))
+    expect(maps).toHaveBeenCalledOnce()
+})
+it("erro sem dados oferece nova tentativa", () => {
+    const refetch = vi.fn()
+    standalone({ paused: true, refetch })
+    fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/ }))
+    expect(refetch).toHaveBeenCalled()
+})
+it("põe Duplicar e Excluir no menu ⋯ sobre a miniatura", async () => {
+    const card = screen.getByRole("article", { name: "Torre" })
+    const trigger = within(card).getByRole("button", { name: "Ações de Torre" })
+    expect(within(card).getByAltText("Torre").parentElement!.contains(trigger)).toBe(true)
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    expect(await screen.findByRole("menuitem", { name: "Duplicar" })).toBeTruthy()
+    expect(screen.getByRole("menuitem", { name: "Excluir" })).toBeTruthy()
+})
 beforeEach(() => {
     save.mockReset()
     close.mockReset()

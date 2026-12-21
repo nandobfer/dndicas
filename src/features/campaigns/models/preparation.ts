@@ -16,6 +16,8 @@ const common = {
     revision: { type: Number, default: 1 },
     active: { type: Boolean, default: true },
     portraitKey: String,
+    portraitAsset: String,
+    portraitFrame: Schema.Types.Mixed,
 } as const
 function embedded<T>(schema: Schema<T>) {
     const child = schema.clone()
@@ -32,6 +34,8 @@ interface CharacterAggregate {
     revision: number
     active: boolean
     portraitKey?: string
+    portraitAsset?: string
+    portraitFrame?: unknown
     sourceSheetId?: string
     operation: string
     sheet: InstanceType<typeof CharacterSheet>
@@ -55,7 +59,10 @@ const character = new Schema<CharacterAggregate>(
     },
     { timestamps: true, collection: "campaign_characters" },
 )
-character.index({ campaignId: 1, memberId: 1, sourceSheetId: 1 }, { unique: true, partialFilterExpression: { sourceSheetId: { $type: "string" } } })
+character.index(
+    { campaignId: 1, memberId: 1, sourceSheetId: 1 },
+    { unique: true, partialFilterExpression: { sourceSheetId: { $type: "string" } } },
+)
 const npc = new Schema(
     {
         ...common,

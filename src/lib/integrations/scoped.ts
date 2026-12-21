@@ -19,6 +19,31 @@ export function scopedService(
     withChange?: (save: () => Promise<void>) => Promise<void>,
 ) {
     const key = (id: string) => (id === name ? deployment(name).storage : id)
+    async function protectDestination(id: string, save: () => Promise<void>, values?: Record<string, unknown>) {
+        if (name !== "livekit" || id !== "storage_s3") return save()
+        const { withGate } = await import("@/features/livekit/server/rotation")
+        return withGate(
+            true,
+            async (held) => {
+                const current = (await (await base()).configs.list()).find((row) => row.integrationId === id)?.publicValues
+                if (
+                    values &&
+                    !["endpoint", "bucket", "region"].some(
+                        (k) => "publicValues." + k in values && values["publicValues." + k] !== current?.[k],
+                    )
+                )
+                    return save()
+                const { sessions } = await import("@/features/campaigns/models/recordings")
+                if (await sessions().findOne({ $or: [{ open: true }, { retryAudio: true }, { audioStatus: { $in: ["available", "deleting"] } }] }))
+                    throw new IntegrationUpdateError(
+                        "Há gravações neste destino. Conclua as sessões e remova os áudios antes de alterá-lo.",
+                    )
+                await held()
+                await save()
+            },
+            true,
+        )
+    }
     function logical<T extends { integrationId: string }>(row: T): T {
         return row.integrationId.startsWith(name) && row.integrationId === key(name) ? { ...row, integrationId: name } : row
     }
@@ -36,12 +61,23 @@ export function scopedService(
                     return (await base()).configs.exists(key(id))
                 },
                 async create(id, a) {
-                    await (await base()).configs.create(key(id), a)
+                    await protectDestination(id, async () => (await base()).configs.create(key(id), a))
                 },
                 async set(id, v, a) {
                     const store = (await base()).configs
+                    let policyOnly = false
                     if (id === name && Object.keys(v).some((k) => k.startsWith("publicValues."))) {
                         const fields = { ...(await store.list()).find((r) => r.integrationId === key(id))?.publicValues }
+                        const days = v["publicValues.recordingRetentionDays"]
+                        if (name === "livekit" && days !== undefined) {
+                            if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 365)
+                                throw new IntegrationUpdateError("Informe de 1 a 365 dias.")
+                            policyOnly = Object.entries(v).every(
+                                ([k, value]) =>
+                                    k === "publicValues.recordingRetentionDays" ||
+                                    (k.startsWith("publicValues.") && fields[k.slice(13)] === value),
+                            )
+                        }
                         for (const [k, value] of Object.entries(v))
                             if (k.startsWith("publicValues.")) Object.assign(fields, { [k.slice(13)]: value })
                         try {
@@ -55,14 +91,16 @@ export function scopedService(
                         }
                     }
                     const save = () => store.set(key(id), v, a)
+                    if (policyOnly)
+                        return store.set(key(id), { "publicValues.recordingRetentionDays": v["publicValues.recordingRetentionDays"] }, a)
                     if (id === name && withChange) await withChange(save)
-                    else await save()
+                    else await protectDestination(id, save, v)
                     if (id === name) invalidateRooms()
                 },
                 async remove(id) {
                     const remove = async () => (await base()).configs.remove(key(id))
                     if (id === name && withChange) await withChange(remove)
-                    else await remove()
+                    else await protectDestination(id, remove)
                     if (id === name) invalidateRooms()
                 },
             },

@@ -11,6 +11,7 @@ import { denied } from "./useCampaignTable"
 import { useRoom } from "../table/realtime/session"
 
 export type DrawingBoard = {
+    sequence?: number
     version: number
     revision: number
     items: Drawing[]
@@ -22,7 +23,11 @@ export type DrawingResult = {
     item?: Drawing
 }
 const latestDrawings = (prev: DrawingBoard | undefined, next: DrawingBoard) =>
-    prev && prev.version === next.version && prev.revision > next.revision ? prev : next
+    prev &&
+    prev.version === next.version &&
+    (prev.revision > next.revision || (prev.revision === next.revision && (prev.sequence ?? 0) > (next.sequence ?? 0)))
+        ? prev
+        : next
 
 function applyBoard(board: DrawingBoard, cmd: Command, memberId: string, tempId?: string, result?: DrawingResult): DrawingBoard {
     let items = board.items
@@ -69,7 +74,7 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
     }, [client, user, id])
     const query = useQuery({
         queryKey: key,
-        enabled: !draft,
+        enabled: !draft && !room?.ready,
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<DrawingBoard>>(url, { signal })).data),
         gcTime: 0,
         refetchInterval: room?.ready ? false : 15000,
@@ -151,6 +156,8 @@ export function useCampaignDrawings(c: Campaign, publication: number, draft: boo
         realtimeOffline: false,
         commit(cmd: Command) {
             if (blocked) return
+            // A autoria do desenho segue o token ativo no momento da criação.
+            if (cmd.action === "create" && room?.acting && !cmd.as) cmd = { ...cmd, as: room.acting }
             const tempId = cmd.action === "create" ? randomId() : undefined
             const finish = cmd.action === "create" ? room?.finalizePreview() : undefined
             mutation.mutate({ cmd, tempId, operation: randomId(), finish })

@@ -1,0 +1,251 @@
+import { useContext, useEffect, useMemo, useState } from "react"
+import { AnimatePresence, MotionConfig, motion } from "framer-motion"
+import { CheckCircle2, Loader2 } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { Skeleton } from "@/components/ui/opex/skeleton"
+import { fadeUp, tabSwap } from "@/components/motion/presets"
+import type { Campaign } from "../../types"
+import type { Draft, Setup } from "../../battlemaps/schema"
+import { battlemapFlow, RUNNING_LABELS, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
+import { useCampaignBattlemaps } from "../../hooks/useCampaignBattlemaps"
+import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
+import { BattlemapReview, type CandidateState } from "./BattlemapReview"
+import { BattlemapHeader } from "./BattlemapHeader"
+import { BattlemapRequest } from "./BattlemapRequest"
+import { BattlemapActions, BattlemapNotices } from "./BattlemapActions"
+import { BattlemapApply } from "./BattlemapApply"
+import { DraftSkeleton } from "./BattlemapSkeletons"
+import { confirmations } from "./battlemap-confirmations"
+import { useBattlemapConfirm, type Ask } from "./BattlemapConfirm"
+
+/** Saída com ajustes locais pede confirmação pelo diálogo do sistema, nunca por caixa nativa. */
+function LeaveGuard({ dirty, ask }: { dirty: boolean; ask: Ask }) {
+    const guard = useContext(PreparationCloseGuard)
+    useEffect(() => {
+        if (!guard) return
+        guard.current = dirty
+            ? (close) =>
+                  ask(confirmations.leave(), (o) => {
+                      o.onSuccess()
+                      close()
+                  })
+            : null
+        return () => {
+            guard.current = null
+        }
+    }, [guard, dirty, ask])
+    return null
+}
+
+const initial: Setup = { name: "", description: "", columns: 40, rows: 30, unit: "m", distance: 1.5, style: "" }
+export default function BattlemapWindow({
+    campaign,
+    source,
+    close,
+}: {
+    campaign: Campaign
+    source?: { mapId: string; versionId: string; sceneId?: string }
+    close: () => void
+}) {
+    const w = useCampaignBattlemaps(campaign),
+        { ask, dialog } = useBattlemapConfirm(),
+        [settings, update] = useState(initial),
+        [view, setView] = useState<{ step: StepId; at: StepId }>(),
+        [last, shown] = useState<string>(),
+        [candidateState, see] = useState<CandidateState>("loading"),
+        [dirty, mark] = useState(false),
+        [base, pin] = useState<Draft>(),
+        [remote, compareRemote] = useState(false)
+    const d = base ?? w.draft,
+        c = d?.current,
+        flow = d && battlemapFlow(d, w.capacity, dirty),
+        // A consulta de uma etapa vale só enquanto o fluxo não avança: ao mudar a etapa atual, a janela abre a nova.
+        step = (view && view.at === flow?.current ? view.step : flow?.current) || "request",
+        consulting = !!flow && step !== flow.current
+    const inspect = (s: StepId) => flow && setView({ step: s, at: flow.current })
+    // Revisão em que o conteúdo mudou: reservas e mudanças só de job não recarregam nem remontam a prévia.
+    const signature = c ? JSON.stringify(c) : ""
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const contentRevision = useMemo(() => d?.revision ?? 0, [d?.id, signature])
+    // A versão aceita tem revisão própria: aprovar a planta muda `accepted` sem mudar a candidata.
+    const acceptedSignature = d?.accepted ? JSON.stringify(d.accepted) : ""
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const acceptedRevision = useMemo(() => d?.revision ?? 0, [d?.id, acceptedSignature])
+    if (w.forbidden)
+        return (
+            <PreparationWindow title="Acesso encerrado" close={close}>
+                Acesso à preparação indisponível.
+            </PreparationWindow>
+        )
+    const saved = base && w.draft && base.revision !== w.draft.revision && w.draft.id === base.id
+    const act = (a: Action) => {
+        if (!d || !c) return
+        const run = (cmd: string) => (o: Parameters<Parameters<Ask>[1]>[0]) => w.run(cmd, undefined, o)
+        if (a.id === "resume") setView(undefined)
+        else if (a.id === "plan") ask(confirmations.plan(!!c.plan, !!c.asset), run("plan"))
+        else if (a.id === "image") ask(confirmations.image(!!c.asset), run("image"))
+        else if (a.id === "detect") ask(confirmations.detect(), run("detect"))
+        else if (a.id === "review") ask(confirmations.review(), run("review"))
+        else if (a.id === "approve-plan") ask(confirmations.approvePlan(), run("approve"))
+        else if (a.id === "approve") ask(confirmations.approve(!!c.stale, c.checked), run("approve"))
+        else if (a.id === "save") ask(confirmations.save(), run("save"))
+        else if (a.id === "discard") ask(confirmations.discard(), run("discard"))
+        else if (a.id === "restore") ask(confirmations.restore(), run("discard"))
+        else if (a.id === "apply") {
+            inspect("finish")
+            document.getElementById("battlemap-apply")?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+        }
+    }
+    const configurable = !!w.capacity?.configurable
+    const failed = d?.failure?.stage,
+        stage = failed === "image" ? "image" : failed === "plan" ? "plan" : "vision"
+    const topError = w.error && w.error !== d?.error ? w.error : ""
+    return (
+        <PreparationWindow wide title="Battlemaps · Preparação privada" close={close}>
+            <MotionConfig reducedMotion="user">
+                <LeaveGuard dirty={dirty} ask={ask} />
+                {dialog}
+                <div className="flex h-full flex-col gap-3 overflow-auto p-3 text-sm">
+                    <AnimatePresence initial={false}>
+                        {topError && (
+                            <motion.p key="error" role="alert" variants={fadeUp} initial="hidden" animate="visible" exit="exit" className="rounded-xl border border-destructive/40 bg-destructive/10 p-2.5 text-destructive">
+                                {topError}
+                            </motion.p>
+                        )}
+                    </AnimatePresence>
+                    {saved && (
+                        <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5">
+                            <span className="mr-auto">A revisão {w.draft?.revision} chegou do servidor enquanto você ajustava esta cópia.</span>
+                            <Button variant="ghost" onClick={() => compareRemote(!remote)}>
+                                {remote ? "Voltar aos ajustes locais" : "Comparar revisão do servidor"}
+                            </Button>
+                            <Button
+                                variant="outline"
+                                onClick={() =>
+                                    ask(confirmations.server(w.draft?.revision ?? 0), (o) => {
+                                        compareRemote(false)
+                                        pin(undefined)
+                                        mark(false)
+                                        o.onSuccess()
+                                    })
+                                }
+                            >
+                                Carregar revisão {w.draft?.revision} do servidor
+                            </Button>
+                        </div>
+                    )}
+                    {!d && w.id ? (
+                        <DraftSkeleton />
+                    ) : !d || !c || !flow ? (
+                        <BattlemapRequest w={w} source={source} settings={settings} update={update} ask={ask} />
+                    ) : (
+                        <>
+                            <BattlemapHeader d={d} flow={flow} view={step} inspect={inspect} />
+                            <BattlemapNotices flow={flow} configurable={configurable} stage={stage} />
+                            <AnimatePresence mode="wait" initial={false}>
+                                <motion.div key={step} variants={tabSwap} initial="hidden" animate="visible" exit="exit" className="space-y-3">
+                                    {step === "request" && (
+                                        <section className="rounded-xl border bg-muted/20 p-4">
+                                            <h3 className="font-semibold">Solicitação</h3>
+                                            <p className="mt-1 whitespace-pre-wrap">{d.settings.description}</p>
+                                            <p className="mt-2 text-xs text-muted-foreground">
+                                                {d.settings.columns} × {d.settings.rows} células · {d.settings.distance} {d.settings.unit}/célula
+                                                {d.settings.style ? ` · ${d.settings.style}` : ""}
+                                            </p>
+                                        </section>
+                                    )}
+                                    {flow.running && (
+                                        <section role="status" className="flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-4">
+                                            <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-hidden />
+                                            <div>
+                                                <p className="font-medium">{RUNNING_LABELS[flow.running]}</p>
+                                                <p className="text-xs text-muted-foreground">Você pode fechar a janela e retomar depois; o rascunho fica preservado.</p>
+                                            </div>
+                                        </section>
+                                    )}
+                                    {step === "finish" && flow.approval && (
+                                        <p className="flex items-center gap-2 text-emerald-300">
+                                            <CheckCircle2 className="h-4 w-4" aria-hidden />
+                                            {flow.approval === "ai" ? "Aprovado com conferência por IA" : "Aprovado manualmente"}
+                                            {d.saved ? " · salvo na biblioteca de mapas" : " · salve o mapa para aplicá-lo a uma cena"}
+                                        </p>
+                                    )}
+                                    {step === "finish" && d.saved && !dirty && <BattlemapApply w={w} d={d} ask={ask} />}
+                                </motion.div>
+                            </AnimatePresence>
+                            {saved && remote && w.draft && (
+                                <div className="flex min-h-96 flex-1 flex-col">
+                                    <BattlemapReview
+                                        key={"server" + w.draft.revision}
+                                        d={w.draft}
+                                        w={{ ...w, busy: true }}
+                                        campaignId={campaign.id}
+                                        reference={false}
+                                        ask={ask}
+                                        dirty={() => {}}
+                                    />
+                                </div>
+                            )}
+                            {c.plan || c.asset ? (
+                                <motion.div
+                                    key={c.asset ?? "plan"}
+                                    initial={{ opacity: 0, scale: 0.99 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    transition={{ duration: 0.3 }}
+                                    className={saved && remote ? "hidden" : "flex min-h-96 flex-1 flex-col gap-2"}
+                                >
+                                    <BattlemapReview
+                                        key={contentRevision}
+                                        campaignId={campaign.id}
+                                        d={d}
+                                        w={w}
+                                        ask={ask}
+                                        imageRevision={contentRevision}
+                                        acceptedRevision={acceptedRevision}
+                                        candidate={see}
+                                        placeholder={last}
+                                        shown={shown}
+                                        reference={step === "plan" || step === "request"}
+                                        dirty={(v) => {
+                                            mark(v)
+                                            pin(v ? d : undefined)
+                                        }}
+                                    />
+                                </motion.div>
+                            ) : flow.running ? (
+                                <Skeleton className="min-h-96 flex-1 rounded-xl" data-testid="battlemap-preview-skeleton" />
+                            ) : (
+                                <p className="text-muted-foreground">Solicite a planta para revisar as paredes e gerar a arte.</p>
+                            )}
+                            <BattlemapActions
+                                flow={
+                                    consulting
+                                        ? // Consultando outra etapa, só é possível voltar: nada avança com a prévia errada na tela.
+                                          { ...flow, primary: { id: "resume", label: `Voltar para ${STEP_LABELS[flow.current]}` }, secondary: [], destructive: [] }
+                                        : // Aprovar só depois de a candidata atual aparecer na prévia (DND-115).
+                                          (flow.primary?.id === "approve" || flow.primary?.id === "approve-plan") &&
+                                            !flow.primary.disabled &&
+                                            candidateState !== "visible"
+                                          ? {
+                                                ...flow,
+                                                primary: {
+                                                    ...flow.primary,
+                                                    disabled:
+                                                        // Imagem já carregada com a camada oculta: esperar não libera, é preciso reexibir.
+                                                        candidateState === "hidden"
+                                                            ? "Ative Arte em Camadas ou selecione Só imagem para aprovar."
+                                                            : flow.primary.id === "approve"
+                                                              ? "Aguarde a arte atual aparecer na prévia para aprovar."
+                                                              : "Aguarde a planta aparecer na prévia para aprovar.",
+                                                },
+                                            }
+                                          : flow
+                                }
+                                busy={w.busy} loading={w.loading.capacity} configurable={configurable} act={act} />
+                        </>
+                    )}
+                </div>
+            </MotionConfig>
+        </PreparationWindow>
+    )
+}

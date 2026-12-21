@@ -2,6 +2,9 @@ import { S3Client, CopyObjectCommand, DeleteObjectCommand, PutObjectCommand, Get
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import { getIntegration } from "@/lib/integrations/config"
 import { integrationDebug } from "@/lib/integrations/debug"
+import { GetBucketVersioningCommand,ListObjectVersionsCommand } from '@aws-sdk/client-s3'
+import {createReadStream} from 'node:fs'
+import {createHash} from 'node:crypto'
 
 /**
  * Serviço de storage do core.
@@ -78,8 +81,10 @@ function withPublicPrefix(signed: string, prefix: string): string {
 const makeClient = (endpoint: string, region: string, accessKeyId: string, secretAccessKey: string) =>
     new S3Client({ region, endpoint, credentials: { accessKeyId, secretAccessKey }, forcePathStyle: true /* MinIO */ })
 
-async function getStorage(audience: SignedUrlAudience = "server"): Promise<{ client: S3Client; bucket: string; expiresIn: number; prefix: string }> {
+export const storageTarget=(v:{endpoint?:string;bucket?:string;region?:string})=>createHash('sha256').update(JSON.stringify([v.endpoint,v.bucket,v.region])).digest('hex')
+async function getStorage(audience: SignedUrlAudience = "server",target?:string): Promise<{ client: S3Client; bucket: string; expiresIn: number; prefix: string }> {
     const { values, version } = await getIntegration("storage_s3")
+    if(target && storageTarget(values)!==target) throw Error('Destino de mídia alterado.')
     if (!values.accessKey || !values.secretKey || !values.endpoint) {
         dbg.error("Storage S3 sem endpoint ou credenciais configurados")
         throw new Error("S3 Client not initialized")
@@ -191,9 +196,9 @@ export interface StoredFile {
  * Arquivo do storage como stream web, com tipo e tamanho (repasse do conteúdo por uma rota do app).
  * `range` (cabeçalho `Range`) devolve só o trecho pedido — necessário para o `Range` das mídias.
  */
-export const getFileObject = async (key: string, options: { range?: string } = {}): Promise<StoredFile> => {
-    const { client, bucket } = await getStorage()
-    const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key, ...(options.range ? { Range: options.range } : {}) }))
+export const getFileObject = async (key: string, options: { range?: string;target?:string;signal?:AbortSignal } = {}): Promise<StoredFile> => {
+    const { client, bucket } = await getStorage('server',options.target)
+    const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key, ...(options.range ? { Range: options.range } : {}) }),{abortSignal:options.signal})
     const body = response.Body as { transformToWebStream?: () => ReadableStream<Uint8Array> } | undefined
     return {
         body: body?.transformToWebStream?.() ?? null,
@@ -204,6 +209,19 @@ export const getFileObject = async (key: string, options: { range?: string } = {
         acceptRanges: response.AcceptRanges,
         etag: response.ETag,
     }
+}
+
+export async function recordingStorage(target:string){
+ const {client,bucket:Bucket}=await getStorage('server',target)
+ const versioned=!!(await client.send(new GetBucketVersioningCommand({Bucket}))).Status
+ return {
+ async put(Key:string,path:string,ContentLength:number){await client.send(new PutObjectCommand({Bucket,Key,ContentLength,Body:createReadStream(path),ContentType:'audio/mp4'}))},
+ async remove(Key:string){
+ if(!versioned){await client.send(new DeleteObjectCommand({Bucket,Key}));return}
+ const list=await client.send(new ListObjectVersionsCommand({Bucket,Prefix:Key}))
+ for(const v of [...list.Versions??[],...list.DeleteMarkers??[]]) if(v.Key===Key && v.VersionId) await client.send(new DeleteObjectCommand({Bucket,Key,VersionId:v.VersionId}))
+ if(list.IsTruncated)throw Error('Limpeza de versões pendente.')
+ }}
 }
 
 /**
@@ -242,8 +260,8 @@ export const deleteFile = async (key: string): Promise<void> => {
  * Não usa Range: proxies também podem alterar esses cabeçalhos. A autorização continua sendo
  * verificada pelo S3; se o GET falhar, seu erro é propagado, nunca se assume sucesso.
  */
-export const headFile = async (key: string): Promise<{ contentType: string | undefined; contentLength: number | undefined; lastModified: Date | undefined }> => {
-    const { client, bucket } = await getStorage()
+export const headFile = async (key: string,target?:string): Promise<{ contentType: string | undefined; contentLength: number | undefined; lastModified: Date | undefined }> => {
+    const { client, bucket } = await getStorage('server',target)
     try {
         const response = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }))
         return { contentType: response.ContentType, contentLength: response.ContentLength, lastModified: response.LastModified }

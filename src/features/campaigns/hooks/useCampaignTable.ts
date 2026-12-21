@@ -6,11 +6,16 @@ import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign } from "../types"
 import type { Table, Library } from "../scenes/schema"
 import { latestTable } from "../table/reconciliation"
+import { useRefreshOnShow } from "./useRefreshOnShow"
 
 export function denied(e: unknown) {
     return isAxiosError(e) && [401, 403, 404].includes(e.response?.status ?? 0)
 }
-export function useCampaignResource<T extends Table | Library>(campaign: Campaign, section: "table" | "scenes") {
+export function useCampaignResource<T extends Table | Library>(
+    campaign: Campaign,
+    section: "table" | "scenes",
+    { active = true }: { active?: boolean } = {},
+) {
     const client = useQueryClient(),
         key = ["campaigns", campaign.me.userId, campaign.id]
     const [offline, setOffline] = useState(false)
@@ -18,13 +23,15 @@ export function useCampaignResource<T extends Table | Library>(campaign: Campaig
         queryKey: [...key, section],
         gcTime: 0,
         retry: false,
-        refetchInterval: 15000,
+        refetchInterval: active ? 15000 : false,
+        refetchOnMount: active,
         refetchOnReconnect: "always",
-        refetchOnWindowFocus: "always",
+        refetchOnWindowFocus: active ? "always" : false,
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<T>>(`/campaigns/${campaign.id}/${section}`, { signal })).data),
         structuralSharing: section === "table" ? (prev, next) => latestTable(prev as Table | undefined, next as Table) : true,
     })
     const lost = denied(query.error)
+    useRefreshOnShow(active && !lost, () => query.refetch())
     useEffect(() => {
         if (lost || query.isError) void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id], exact: true })
     }, [client, lost, query.isError, campaign.id, campaign.me.userId])

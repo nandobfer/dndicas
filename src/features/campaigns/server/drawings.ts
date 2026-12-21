@@ -1,4 +1,5 @@
 import mongoose from "mongoose"
+import { readVision, visibleShape } from "./vision-projection"
 import { commitTable } from "./table-commands"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
@@ -47,18 +48,26 @@ export async function drawingService(
             const revision = scene.drawingRevision ?? 0
             {
                 const rows = await Drawings.find(scope).sort({ _id: 1 }).session(session).lean()
+                const vision =
+                    live || (member.role === "owner" && campaign.ownerId === actor)
+                        ? null
+                        : (await readVision(scope, campaign.table!.activeScene!.grid, session))(String(member._id))
                 return {
                     sceneId,
                     accessVersion: campaign.accessVersion,
                     board: {
                         version,
                         revision,
-                        items: rows.map(({ _id, author, revision, shape }) => ({
-                            id: String(_id),
-                            author,
-                            revision,
-                            shape,
-                        })),
+                        sequence: campaign.revision,
+                        items: rows
+                            .filter((r) => !vision || visibleShape(vision, r.shape))
+                            .map(({ _id, author, authorName, revision, shape }) => ({
+                                id: String(_id),
+                                author,
+                                ...(authorName ? { authorName } : {}),
+                                revision,
+                                shape,
+                            })),
                     },
                 }
             }
@@ -72,6 +81,7 @@ export async function drawingService(
         requireActiveCampaign(campaign.status)
         if (
             campaign.accessVersion !== result.accessVersion ||
+            campaign.revision !== result.board.sequence ||
             campaign.table?.version !== result.board.version ||
             campaign.table.activeScene?.sceneId !== result.sceneId
         )

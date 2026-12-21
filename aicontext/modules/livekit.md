@@ -1,5 +1,7 @@
 # LiveKit — DND-93 e DND-94
 
+As [sessões gravadas](campaign-recordings.md) reutilizam o cliente e a saída S3 do diagnóstico. A recuperação inclui capturas, finalizações e retenção. A rotação espera o encerramento das sessões abertas.
+
 `LIVEKIT_SIGNAL_LOGS_SAFE=1` é a confirmação do operador de que o proxy e os coletores foram protegidos. Sem ela `issue` recusa ingressos, inclusive no diagnóstico. Ver procedimento em [operação](../../docs/campaigns/livekit.md).
 
 O documento em `livekit_rotation` coordena processos por implantação. Ingressos e diagnósticos usam leases compartilhados; a alteração administrativa exige exclusividade antes de consultar pendências e até concluir a persistência. O lease dura 120 s, renovado a cada 30 s. A alteração falha se ainda houver um diagnóstico ou uma admissão após a drenagem. Cada expulsão reivindica atomicamente um `claim` por 60 s, além do `nonce`. Só o titular pode finalizar ou devolver o trabalho. O `closing` continua bloqueando reentrada após falha. A central usa `livekit-recovery:<instância>` para a agenda e o lease, preservando o ID lógico na interface. As demais rotinas mantêm as chaves originais e os lembretes do Agente Opex seguem ativos nas prévias.

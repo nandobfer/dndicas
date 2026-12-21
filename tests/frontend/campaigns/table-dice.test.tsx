@@ -3,8 +3,8 @@ import { it, expect, vi, beforeEach, afterEach } from "vitest"
 import { act, render, fireEvent, screen, cleanup, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { DiceContext, useCampaignDice } from "@/features/campaigns/hooks/useCampaignDice"
-import { TableSession } from "@/features/campaigns/table/realtime/session"
-import { TableDiceOverlay } from "@/features/campaigns/components/dice/TableDiceOverlay"
+import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
+import { DiceProvider, TableDiceOverlay } from "@/features/campaigns/components/dice/TableDiceOverlay"
 import type { Campaign } from "@/features/campaigns/types"
 import type { SurfaceEvents } from "@/features/dice-roller/visual/dice-surface"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
@@ -59,6 +59,23 @@ beforeEach(() => {
 afterEach(() => {
     cleanup()
     vi.useRealTimers()
+})
+it("retira os controles de dados ao entrar em Ver como", () => {
+    const client = new QueryClient()
+    const session = new TableSession(c, "s", 1, client, vi.fn())
+    session.ready = true
+    const table = () => (
+        <QueryClientProvider client={client}>
+            <TableContext.Provider value={session}>
+                <DiceProvider campaign={c}><TableDiceOverlay /></DiceProvider>
+            </TableContext.Provider>
+        </QueryClientProvider>
+    )
+    const { rerender } = render(table())
+    click("Adicionar d20")
+    session.observing = "outro"
+    rerender(table())
+    expect(screen.queryByRole("button", { name: "Adicionar d20" })).toBeNull()
 })
 it("compõe, remove e limpa sem disparar; restringe o seletor e envia as parcelas", () => {
     setup()

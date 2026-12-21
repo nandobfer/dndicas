@@ -2,7 +2,12 @@ import { LEGAL_AI_AGENT } from "@nandobfer/integracoes/termos"
 
 /** Rótulos das origens do consumo de IA (agentes do DnDicas), no painel de consumo de cada provedor. */
 export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
+    'campaign-battlemap-plan':'Battlemaps — Planta',
+    'campaign-battlemap-image':'Battlemaps — Arte',
+    'campaign-battlemap-detection':'Battlemaps — Detecção',
+    'campaign-battlemap-review':'Battlemaps — Conferência',
     "image-generator": "Gerador de imagens",
+    'campaign-image':'Campanhas — Geração de imagens',
     "entity-understanding": "Entender com IA",
     "entity-import": "Importador 5etools",
     "memory-curator": "Curador de memórias (migração para o Engramind)",

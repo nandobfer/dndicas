@@ -3,6 +3,7 @@ import { resizeAnchor, transformDrag, translateShape } from "../../drawings/geom
 import { add, type Point } from "../../maps/geometry"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
+import { sameDrop } from "../../tokens/geometry"
 import type { Group, Ref } from "./schema"
 import { snapPoint, type Snap } from "../../tools/snapping"
 import { candidates, selectHit } from "./selection"
@@ -14,7 +15,7 @@ export type Editor = {
     busy: boolean
     select: (refs: Ref[]) => void
     edit: (d: Drawing, s: Shape) => void
-    commit: (g: Group, approved?: Point) => void
+    commit: (g: Group) => void
     canEdit: (d: Drawing) => boolean
     warn: () => void
     preview: (items: Drawing[]) => void
@@ -47,8 +48,7 @@ export function beginSelection(
     const reference = drawings.find((d) => hit?.type === "drawing" && d.id === hit.id) ?? drawings[0]
     let warned = false,
         full = false,
-        returnAt = 0,
-        approved: Point | undefined
+        returnAt = 0
     const preview = (delta: Point) => editor.preview(drawings.map((d) => ({ ...d, shape: translateShape(d.shape, delta) })))
     return {
         click: false,
@@ -64,7 +64,6 @@ export function beginSelection(
             return count >= returnAt
         },
         approve(delta: Point) {
-            approved = delta
             preview(delta)
         },
         move(p: Point, free: boolean, finish: boolean) {
@@ -98,10 +97,9 @@ export function beginSelection(
                 if (atOrigin) returnAt = path.length
             }
             if (finish) {
-                if (delta.x || delta.y) {
+                if ((delta.x || delta.y) && (!group.length || !sameDrop(group[0], grid, add(group[0].position, delta), free))) {
                     const cmd = { action: "move" as const, targets, delta, ...(path.length ? { stamp, path } : {}) }
-                    if (approved) editor.commit(cmd, approved)
-                    else editor.commit(cmd)
+                    editor.commit(cmd)
                 }
             } else if (owner || !stamp || !group.length) preview(delta)
             return group.map((t) => ({ ...t, position: add(t.position, delta) }))

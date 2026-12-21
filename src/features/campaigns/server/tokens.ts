@@ -1,5 +1,7 @@
 import mongoose, { type ClientSession } from "mongoose"
 import { readProjection } from "./barriers"
+import { projectScene, knownDoor, type Perspective } from "./vision-projection"
+import { MemberModel } from "../models"
 import { loadBarriers } from "./barrier-scenes"
 import { checkMovement, intendedPath } from "./barrier-commands"
 import { z } from "zod"
@@ -40,6 +42,7 @@ export async function tokenService(
     req: Pick<Request, "headers" | "method" | "json" | "url">,
     { id: actor, realUserId }: { id: string; realUserId?: string },
     live = false,
+    observe?: { member?: string; receive: (view: Perspective, map: { mapId: string; mapVersionId: string }) => void },
 ) {
     const path = (params as { path?: string[] }).path ?? [],
         write = req.method === "POST",
@@ -68,8 +71,18 @@ export async function tokenService(
         const { campaign, member } = await requireCampaignMember(campaignId, actor, session)
         requireActiveCampaign(campaign.status)
         if (accessVersion && String(campaign.accessVersion) !== accessVersion) throw conflict()
-        const owner = member.role === "owner" && actor === campaign.ownerId,
-            memberId = String(member._id)
+        const master = member.role === "owner" && actor === campaign.ownerId
+        if (observe?.member) {
+            if (
+                !master ||
+                write ||
+                draft ||
+                !(await MemberModel.exists({ _id: observe.member, campaignId, status: "joined", role: { $ne: "owner" } }).session(session))
+            )
+                throw forbidden()
+        }
+        const owner = master && !observe?.member,
+            memberId = observe?.member ?? String(member._id)
         if (draft && !owner) throw forbidden()
         const active = campaign.table?.activeScene,
             sceneId = draft ? params.sceneId : active?.sceneId
@@ -98,17 +111,7 @@ export async function tokenService(
             (!frame || frame.data.sceneId !== sceneId || frame.revision !== revision || frame.accessVersion !== campaign.accessVersion)
         )
             return { type: "delivery" as const, frame: undefined, items: [] }
-        const rows = await Tokens.find({
-            ...scope,
-            ...(!owner ? { "live.hidden": false, "live.layer": { $ne: "master" }, "live.kind": { $ne: "pseudo" } } : {}),
-            ...(frame
-                ? { id: { $in: frame.data.items.map((t) => t.id) } }
-                : image
-                  ? { id: path[0] }
-                  : gesture && cmd?.action === "move"
-                    ? { id: { $in: cmd.targets.map((t) => t.id) } }
-                    : {}),
-        })
+        const rows = await Tokens.find(scope)
             .select(draft ? "id live base draft" : "id live")
             .session(session)
             .lean()
@@ -122,10 +125,19 @@ export async function tokenService(
         const base = `/api/campaigns/${campaignId}/${draft ? "scenes/" + sceneId : "table"}/tokens`
         const list = [...items.values()]
         if (cmd?.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
+        if(cmd?.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
         const access = await tokenAccess(campaignId, memberId, owner, list, session, base, version)
-        if (!owner) for (const t of list) if (!access(t).public) items.delete(t.id)
+        const row = await loadBarriers(scope, session),
+            graph = draft ? (row.draft ?? row.live) : row.live
+        const project = projectScene(list, access, graph, grid),
+            vision = project(memberId, owner)
+        if (!owner) for (const id of items.keys()) if (!vision.ids.has(id)) items.delete(id)
         if (frame)
-            return { type: "delivery" as const, frame, items: frame.data.items.filter((t) => items.get(t.id)?.revision === t.revision) }
+            return {
+                type: "delivery" as const,
+                frame,
+                items: frame.data.items.filter((t) => items.get(t.id)?.revision === t.revision && (owner || vision.sees(t.position))),
+            }
         if (image) {
             const item = items.get(path[0]),
                 key = item && access(item).key
@@ -148,12 +160,19 @@ export async function tokenService(
             const moved = changes.flatMap(({ after }) =>
                 after ? [{ id: after.id, revision: after.revision, position: after.position }] : [],
             )
+            const recipients = new Set<string>()
+            if (req.headers.get("X-Gesture") !== "reserve") {
+                for (const m of await MemberModel.find({ campaignId, status: "joined" }).session(session).lean()) {
+                    const recipient = project(String(m._id))
+                    if (moved.some((t) => recipient.ids.has(t.id) && recipient.sees(t.position))) recipients.add(m.userId)
+                }
+            }
             return {
                 type: "gesture" as const,
                 accessVersion: campaign.accessVersion,
                 revision,
                 owner: campaign.ownerId,
-                privateIds: new Set(moved.filter((t) => !access(items.get(t.id)!).public).map((t) => t.id)),
+                recipients,
                 data: { ...scope, version, memberId, sequence, kind: "move", at: Date.now(), items: cancel ? [] : moved },
             }
         }
@@ -161,6 +180,23 @@ export async function tokenService(
         if (!cmd) {
             const top = draft ? stack : await tableStack({ ...scope, actor, memberId, realUserId, version }, session)
             const board: Board = {
+                vision: {
+                    shared: vision.ambient.shared,
+                    empty: vision.empty,
+                    as: observe?.member,
+                    ...(owner
+                        ? {
+                              ambient: vision.ambient,
+                              missing: (
+                                  await MemberModel.find({ campaignId, status: "joined", role: { $ne: "owner" } })
+                                      .session(session)
+                                      .lean()
+                              )
+                                  .map((m) => String(m._id))
+                                  .filter((id) => project(id).empty),
+                          }
+                        : {}),
+                },
                 barriers: await readProjection({ ...scope, actor, realUserId, memberId, version: draft ? -1 : version }, owner, session),
                 sequence: revision,
                 items: [...items.values()].sort(resolveTokenOrder).map((t) => access(t).view),
@@ -170,6 +206,8 @@ export async function tokenService(
                 undo: top.undo?.operation,
                 redo: top.redo?.operation,
             }
+            if (!owner && board.barriers) board.barriers.doors = board.barriers.doors.filter((d) => knownDoor(vision, d))
+            if (active) observe?.receive(vision, active)
             return { type: "read" as const, board }
         }
         const sequence = revision + 1
@@ -250,7 +288,8 @@ export async function tokenService(
     if (result.type === "image") {
         const file = await getFileObject(result.key)
         try {
-            if ((await requirePermissionActor("campaigns.play")).id !== actor) throw missing()
+            const current = await requirePermissionActor("campaigns.play")
+            if (current.id !== actor || current.realUserId !== realUserId) throw missing()
             const check = await execute()
             if (check.type !== "image" || check.key !== result.key) throw missing()
             return new Response(file.body, {
@@ -300,14 +339,14 @@ export async function tokenService(
         if (drag === "start" && result.data.items.length) {
             const session = startDrag(result.data, req.headers.get("X-Reservation") ?? "")
             if (!session) return ok({ drag: null, accepted: false }, { headers: privateHeaders })
-            const first = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, session)
+            const first = preview(result.data, result.owner, result.recipients, result.revision, result.accessVersion, session)
             if (typeof first === "string") return ok({ drag: session, accepted: false }, { headers: privateHeaders })
             // O registro já é consultável. O aviso não pode bloquear a posse da sessão nem seu cancelamento.
             void first.delivery.catch(() => logger.warn({ campaignId }, "Falha ao avisar sobre a prévia inicial do arrasto"))
             return ok({ drag: session, accepted: true }, { headers: privateHeaders })
         }
         if (!drag || !z.uuid().safeParse(drag).success) throw invalid()
-        const frame = preview(result.data, result.owner, result.privateIds, result.revision, result.accessVersion, drag)
+        const frame = preview(result.data, result.owner, result.recipients, result.revision, result.accessVersion, drag)
         if (typeof frame === "string") return ok({ synced: false, rejected: frame }, { headers: privateHeaders })
         await frame.delivery
     }

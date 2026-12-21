@@ -13,6 +13,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         room = actions.draft ? null : connected
     const latest = useRef({ actions, frames }),
         active = useRef<ReturnType<typeof tokenTool> | null>(null)
+    const positions = useRef<(() => Actions["items"]) | null>(null)
     useLayoutEffect(() => {
         latest.current = { actions, frames }
         if (actions.blocked || active.current?.stale()) control?.cancel()
@@ -35,6 +36,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             ),
             ...state.local.filter((t) => t.id === "preview"),
         ]
+        positions.current = items
         const remove = control.addTool ? control.addTool(tool.tool) : control.registerTool(tool.tool)
         const layers = (["objects", "tokens"] as const).map((slot) =>
             control.register(slot, (ctx, f) => {
@@ -43,6 +45,11 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 for (const t of visible)
                     if ((slot === "objects") === (t.layer === "decoration" || t.layer === "objects"))
                         drawToken(ctx, t, f, pool, room?.indicators?.get(t.id))
+            }),
+        )
+        layers.push(
+            control.register("self", (ctx, f) => {
+                for (const t of items()) if (t.self && inView(t, f)) drawToken(ctx, t, f, pool, room?.indicators?.get(t.id))
             }),
         )
         const selection = control.register("selection", (ctx, f) => {
@@ -77,8 +84,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             room.cursor(privateAction || e.type === "pointerleave" || a.blocked ? null : control.toWorldClient(e.clientX, e.clientY))
         }
         if (room) {
-            room.paint = control.invalidate
-            room.movement = tool.movement
+            room.bindCanvas(control.invalidate, tool.movement)
             control.element().addEventListener("pointermove", pointer)
             control.element().addEventListener("pointerleave", pointer)
         }
@@ -106,27 +112,29 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                       ctx.textAlign = "left"
                       ctx.textBaseline = "middle"
                       ctx.fillStyle = "#121521"
-                      ctx.fillRect(12, 12, ctx.measureText(member.name).width + 12, 22)
+                      const label = c.name ?? member.name
+                      ctx.fillRect(12, 12, ctx.measureText(label).width + 12, 22)
                       ctx.fillStyle = "white"
-                      ctx.fillText(member.name, 18, 23)
+                      ctx.fillText(label, 18, 23)
                       ctx.restore()
                   }
               })
             : undefined
         return () => {
             if (room) {
-                room.paint = undefined
-                room.movement = undefined
+                room.bindCanvas()
                 control.element().removeEventListener("pointermove", pointer)
                 control.element().removeEventListener("pointerleave", pointer)
                 room.cursor(null)
                 cursors?.()
             }
             active.current = null
+            positions.current = null
             remove()
             selection()
             layers.forEach((off) => off())
             pool.destroy()
         }
     }, [control, room])
+    return positions
 }

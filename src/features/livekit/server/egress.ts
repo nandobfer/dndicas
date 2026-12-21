@@ -7,7 +7,14 @@ import { config, type Config } from "./config"
 
 // Uma única prova de mídia por implantação. O nome da sala permite recuperar
 // até um StartTrackEgress aceito pelo SFU cuja resposta se perdeu.
-export type Run = { _id: string; id: string; owner: string; deadline: number; capturing: boolean; storage?: string }
+export type Run = {
+    _id: string
+    id: string
+    owner: string
+    deadline: number
+    capturing: boolean
+    storage?: string
+}
 export const runs = () => mongoose.connection.collection<Run>("livekit_diagnostics")
 export const identities = ["tone440", "tone880"]
 export function testRoom(c: Config, r: Run) {
@@ -15,7 +22,7 @@ export function testRoom(c: Config, r: Run) {
     return `${c.prefix}diagnostic:${r.id}`
 }
 const files = (r: Run) => identities.map((name) => `campaigns/diagnostics/livekit/${r._id}/${r.id}/${name}.ogg`)
-const client = (c: Config) => new c.sdk.EgressClient(c.internal, c.key, c.secret, { requestTimeout: 8 })
+export const client = (c: Config) => new c.sdk.EgressClient(c.internal, c.key, c.secret, { requestTimeout: 8 })
 export async function stop(c: Config, r: Run) {
     const roomName = testRoom(c, r),
         egress = client(c)
@@ -40,7 +47,10 @@ export async function cleanup(c: Config, r: Run) {
     await runs().deleteOne({ _id: r._id, id: r.id })
 }
 export async function recoverRuns() {
-    const r = await runs().findOne({ _id: deployment("livekit").instance, deadline: { $lte: Date.now() } })
+    const r = await runs().findOne({
+        _id: deployment("livekit").instance,
+        deadline: { $lte: Date.now() },
+    })
     if (r) await cleanup(await config(), r)
 }
 export async function capture(c: Config, r: Run) {
@@ -59,27 +69,7 @@ export async function capture(c: Config, r: Run) {
                 .find((p) => p.identity === name)
                 ?.tracks.find((t) => t.source === c.sdk.TrackSource.MICROPHONE && t.type === c.sdk.TrackType.AUDIO && !t.muted)
             if (!track || Date.now() >= r.deadline) throw Error("Faixa ausente.")
-            const endpoint =
-                /^https?:\/\/(localhost|127\.0\.0\.1):9000\/?$/.test(s.endpoint) ||
-                s.endpoint.replace(/\/$/, "") === "https://s3.nandoburgos.dev"
-                    ? "http://minio:9000"
-                    : s.endpoint
-            const output = new c.sdk.DirectFileOutput({
-                filepath: paths[i],
-                disableManifest: true,
-                output: {
-                    case: "s3",
-                    value: new c.sdk.S3Upload({
-                        endpoint,
-                        bucket: s.bucket,
-                        region: s.region,
-                        accessKey: s.accessKey,
-                        secret: s.secretKey,
-                        forcePathStyle: true,
-                    }),
-                },
-            })
-            ids.push((await egress.startTrackEgress(roomName, output, track.sid)).egressId)
+            ids.push((await egress.startTrackEgress(roomName, outputFor(c, s, paths[i]), track.sid)).egressId)
         }
         for (let i = 0; i < 20; i++) {
             const list = await egress.listEgress({ roomName })
@@ -91,6 +81,44 @@ export async function capture(c: Config, r: Run) {
     } finally {
         await stop(c, r)
     }
+    return validateCapture(c, r, ids)
+}
+export function outputFor(
+    c: Config,
+    s: {
+        endpoint?: string
+        bucket: string
+        region: string
+        accessKey?: string
+        secretKey?: string
+    },
+    path: string,
+) {
+    if (!s.bucket || !s.accessKey || !s.secretKey || !s.endpoint) throw Error("Storage indisponível.")
+    const endpoint =
+        /^https?:\/\/(localhost|127\.0\.0\.1):9000\/?$/.test(s.endpoint) || s.endpoint.replace(/\/$/, "") === "https://s3.nandoburgos.dev"
+            ? "http://minio:9000"
+            : s.endpoint
+    return new c.sdk.DirectFileOutput({
+        filepath: path,
+        disableManifest: true,
+        output: {
+            case: "s3",
+            value: new c.sdk.S3Upload({
+                endpoint,
+                bucket: s.bucket,
+                region: s.region,
+                accessKey: s.accessKey,
+                secret: s.secretKey,
+                forcePathStyle: true,
+            }),
+        },
+    })
+}
+async function validateCapture(c: Config, r: Run, ids: string[]) {
+    const roomName = testRoom(c, r),
+        egress = client(c),
+        paths = files(r)
     const done = await egress.listEgress({ roomName })
     if (!ids.every((id) => done.some((e) => e.egressId === id && e.status === c.sdk.EgressStatus.EGRESS_COMPLETE)))
         throw Error("Captura incompleta.")

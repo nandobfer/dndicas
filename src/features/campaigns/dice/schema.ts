@@ -15,6 +15,11 @@ export const intent = z
                     .refine((p) => p.value !== 0),
             )
             .max(MAX_PARTS),
+        /** Token selecionado por quem rola. Só indica a autoria; o nome sai do servidor. */
+        as: z
+            .string()
+            .regex(/^[a-f\d]{24}$/)
+            .optional(),
     })
     .refine(
         ({ terms, mode }) =>

@@ -42,7 +42,7 @@ export function DrawingInspector({
     const selected = items.find((d) => d.id === selectedId),
         selectedEditable = selected ? owner || selected.author === memberId : false,
         ownCount = items.filter((d) => d.author === memberId).length,
-        authorName = (author: string) => members.find((m) => m.id === author)?.name ?? "Participante",
+        authorName = (item: Drawing) => item.authorName ?? members.find((m) => m.id === item.author)?.name ?? "Participante",
         number = (value: string, min: number, max: number) => {
             const n = Number(value)
             return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined
@@ -81,7 +81,7 @@ export function DrawingInspector({
                                     {item.shape.text ? ` · ${item.shape.text.replace(/\s+/g, " ").slice(0, 28)}` : ""}
                                 </span>
                                 <span className="shrink-0 text-muted-foreground">
-                                    {authorName(item.author)}
+                                    {authorName(item)}
                                     {item.author === memberId ? " (você)" : ""}
                                 </span>
                             </button>
@@ -92,7 +92,7 @@ export function DrawingInspector({
             {selected && (
                 <div className="space-y-2 rounded-lg border border-white/10 p-2">
                     <p className="text-muted-foreground">
-                        {kindTitle(selected.shape)} por {authorName(selected.author)}
+                        {kindTitle(selected.shape)} por {authorName(selected)}
                         {selected.author === memberId ? " (você)" : ""} · revisão {selected.revision}
                     </p>
                     {selected.shape.text && <p className="whitespace-pre-wrap break-words">{selected.shape.text}</p>}

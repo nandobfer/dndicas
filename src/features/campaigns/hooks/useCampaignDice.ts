@@ -38,8 +38,15 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         edit({ ...next, mode: singleD20(groupDice(next.dice.map((u) => u.die))) ? next.mode : "normal" })
     }
     function launch() {
-        if (!room?.ready || current.current || lost) return
-        const parsed = intent.safeParse({ operation: randomId(), terms, mode: draft.mode, modifierParts })
+        if (!room?.ready || room.observing || room.switching || current.current || lost) return
+        // A seleção do início da rolagem fica congelada no pedido, inclusive nas recuperações.
+        const parsed = intent.safeParse({
+            operation: randomId(),
+            terms,
+            mode: draft.mode,
+            modifierParts,
+            ...(room.acting ? { as: room.acting } : {}),
+        })
         if (!parsed.success) return warn("Use de 1 a 20 dados e modificadores inteiros de −100 a +100, diferentes de zero.")
         const request = { draft, input: parsed.data, room, admission: room.admission }
         again(0)
@@ -109,6 +116,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
                     room.campaign.accessVersion !== request.room.campaign.accessVersion
                 )
                     return finish(request)
+                if (room.observing) return finish(request)
                 sendRoll(room, request.input)
                 timer = setTimeout(() => warn("Confirmação pendente."), 9000)
             } catch (e) {
@@ -131,7 +139,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         modifierParts,
         launch,
         sheet(input: import("../combat/schema").Linked) {
-            if (!room?.ready || current.current || lost) return
+            if (!room?.ready || room.observing || room.switching || current.current || lost) return
             const request = { input, room, admission: room.admission }
             current.current = request
             setPending(request)
@@ -151,7 +159,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         error,
         pending: !!pending,
         submitting: pending?.draft === draft,
-        enabled: ready && !pending && !lost,
+        enabled: ready && !room?.observing && !room?.switching && !pending && !lost,
         retry: () => {
             warn("")
             again((n) => n + 1)

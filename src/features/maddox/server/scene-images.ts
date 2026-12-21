@@ -299,21 +299,7 @@ async function notify(campaignId: Types.ObjectId) {
     await publishGameChanged(campaignId)
 }
 
-async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-            controller.abort()
-            reject(new Error(`a geração da imagem passou de ${Math.round(ms / 1000)} s`))
-        }, ms)
-    })
-    try {
-        return await Promise.race([run(controller.signal), timeout])
-    } finally {
-        if (timer) clearTimeout(timer)
-    }
-}
+import {withTimeout} from '@/features/ai/server/image-runtime'
 
 /**
  * Pedido ao gerador (DND-33): abertura e estilo da mesa (sem mudança de estética), a cena a retratar AGORA, a aparência

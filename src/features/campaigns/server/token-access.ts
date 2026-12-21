@@ -38,14 +38,23 @@ export async function tokenAccess(
     })
         .session(session)
         .lean()
-    return (t: Token) => {
-        const char = t.kind === "character" ? chars.find((c) => String(c._id) === t.characterId) : undefined,
-            npc = t.kind === "npc" ? npcs.find((c) => String(c._id) === t.npcId) : undefined,
-            asset = t.kind === "image" ? assets.find((a) => String(a._id) === t.assetId) : undefined
+    const characters = new Map(chars.map((c) => [String(c._id), c])),
+        creatures = new Map(npcs.map((c) => [String(c._id), c])),
+        images = new Map(assets.map((a) => [String(a._id), a]))
+    return (t: Token, viewer?: { memberId: string; owner: boolean }) => {
+        const { memberId: recipient, owner: master } = viewer ?? { memberId, owner }
+        const char = t.kind === "character" ? characters.get(t.characterId) : undefined,
+            npc = t.kind === "npc" ? creatures.get(t.npcId) : undefined,
+            asset = t.kind === "image" ? images.get(t.assetId) : undefined
         const missing = !char && !npc && !asset && t.kind !== "pseudo",
             key = char?.portraitKey ?? npc?.portraitKey ?? asset?.key
         const { id, position, size, name, layer, hidden, locked, rotation, flipX, circle, ring, order, revision, framing, kind } = t
         const view: View = {
+            ...(master
+                ? { light: t.light, sight: t.sight, responsible: char?.memberId ?? npc?.controllerMemberId ?? undefined }
+                : char?.memberId === recipient
+                  ? { self: true }
+                  : {}),
             id,
             position,
             size,
@@ -64,18 +73,26 @@ export async function tokenAccess(
             color: colors.get(char?.memberId ?? npc?.controllerMemberId ?? "") ?? fallback,
             ...capabilities(
                 t,
-                owner,
-                !!char && characterAccess(owner, memberId, char.memberId),
-                !!npc && npcAccess({ memberId, owner, editable: true }, npc).move,
+                master,
+                !!char && characterAccess(master, recipient, char.memberId),
+                !!npc && npcAccess({ memberId: recipient, owner: master, editable: true }, npc).move,
             ),
-            ...(owner ? { missing } : {}),
+            ...(master ? { missing } : {}),
             ...(key
                 ? {
-                      image: withBasePath(`${path}/${id}/image?v=${version}&r=${char?.revision ?? npc?.revision ?? 1}`),
+                      image: withBasePath(`${path}/${id}/image?v=${version}&r=${char?.revision ?? npc?.revision ?? revision}`),
                       gif: asset?.mime === "image/gif",
                   }
                 : {}),
         }
-        return { view, key, missing, public: visible(t) && !missing, asset }
+        const responsible = char?.memberId ?? npc?.controllerMemberId
+        return {
+            view,
+            key,
+            missing,
+            public: visible(t) && !missing,
+            asset,
+            responsible: responsible && colors.has(responsible) ? responsible : undefined,
+        }
     }
 }

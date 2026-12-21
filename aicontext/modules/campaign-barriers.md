@@ -1,5 +1,9 @@
 # Paredes e portas · Campanhas humanas · DND-95
 
+[Battlemaps](campaign-battlemaps.md) usa `writePrivateBarrier` na transação da cena. O histórico privado inclui `maps` quando há substituição do mapa; desfazer e refazer verificam o vínculo anterior. O teste de circulação usa `sweepToken` localmente.
+
+O grafo privado incorpora `ambient` opcional. Substituir a geometria preserva esse campo. A [visão](campaign-vision.md) usa segmentos sólidos mesmo com interação de portas desligada; controles de jogadores também dependem da percepção do vão.
+
 ## Controles
 
 Em **Cenas → Preparar**, no lobby ou na preparação privada durante a partida, o mestre edita um rascunho. Na barra da mesa, as alterações entram em vigor após a confirmação do servidor. Use **Paredes e portas**:
@@ -11,9 +15,19 @@ Em **Cenas → Preparar**, no lobby ou na preparação privada durante a partida
 
 Ao arrastar uma parede, o encaixe parte de uma extremidade e aplica o mesmo deslocamento às duas. Shift suspende o encaixe. Fora da edição, soltar sobre o ícone com deslocamento de até 3 px opera a porta. Acima desse limite, o arraste começa no token móvel sob o ícone, mantendo o ponto de pega original.
 
+### Descarte, preparação pendente e paredes do battlemap (DND-117)
+
+- **Descartar rascunho** existe só na preparação (`BarrierTools` com `draft`) e só com `conflict` ou `pendingMap`. O pedido de descarte é um estado explícito `{ stamp }`: o carimbo vazio de uma cena sem documento em `campaign_scene_barriers` nunca abre o diálogo sozinho. **Voltar** limpa o pedido e devolve o foco ao gatilho; **Confirmar descarte** limpa antes de enviar. A confirmação mostra o resumo `discard` da projeção da preparação (só dono, só com `draft`, montado em `discardSummary` no servidor e formatado por `barriers/discard.ts`): mapa e versão de volta quando há `baseMap`, paredes e portas do rascunho que diferem da versão publicada, entradas do histórico privado que serão apagadas, configurações de iluminação (nível, intensidade, cor, visão compartilhada, névoa manual, exploração persistente) e a permissão de jogadores abrirem portas que voltam ao valor publicado (`settings`, de `revertedSettings`, que compara o valor efetivo antes de formatar e mostra a intensidade sem arredondar) e o que continua publicado.
+- Na mesa publicada, a projeção do dono traz `pending: true` quando a cena ativa tem `draft`, e o editor avisa que os jogadores só veem a preparação depois de **Publicar alterações** em Cenas. Jogadores nunca recebem `pending`. Com a sala conectada, o quadro do WebSocket só muda quando a mesa muda; por isso, enquanto o editor de paredes da mesa está aberto, `usePendingPreparation` lê `GET /campaigns/:id/table/barriers` numa chave sob `scenes`, invalidada pelo evento privado de cenas que `notifyScenes` manda ao dono em toda escrita, descarte ou ativação da preparação. Nada é republicado para a mesa nem enviado aos jogadores.
+- Na preparação, `battlemap: true` (só dono, só `version === -1`) indica que a versão do mapa da cena tem geometria salva pelo battlemap ainda ausente do rascunho: parede ou vão de porta (comparação por `fingerprint`). O botão **Usar paredes do battlemap** envia `{ action: "battlemap", stamp }`: o servidor relê a geometria (`savedGeometry`), faz `mergeSaved` preservando ajustes e estados de portas e grava como edição do histórico (desfazível). Cruzamento com parede da cena ou vão sobreposto a outra porta devolve 409 sem gravar.
+
 ## Autoridade e transporte
 
-Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova amostra após o corte pode avançar o gesto. Em seleção mista, o caminho registra o movimento bruto e a prévia inclui o destino encaixado. A sala valida também esse último trecho. Desenhos e tokens seguem o mesmo deslocamento autorizado. Ao soltar, a fila mantém a última posição autorizada separada do comando até a resposta, a mudança de revisão ou a perda de controle. A recuperação usa o comando original.
+Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova amostra após o corte pode avançar o gesto. Em seleção mista, o caminho registra o movimento bruto e a prévia inclui o destino encaixado. A sala valida também esse último trecho. Durante o gesto, desenhos e tokens seguem o mesmo deslocamento autorizado. Ao soltar sem obstrução conhecida, a fila projeta o destino localmente. A recuperação usa o comando original.
+
+`doorCandidates` separa elegibilidade e distância. Abrir uma porta fechada, habilitada e destrancada com todos os personagens ou NPCs controláveis fora de alcance termina sem aviso e sem comando. Fechamento, tranca, ausência de controle e erros reais preservam os avisos. A abertura continua sujeita a `canReachDoor` no servidor.
+
+Movimento recusado pela parede também é silencioso (DND-114). `checkMovement` lança 409 com código `MOVE_BLOCKED` (`barriers/blocked.ts`) só na colisão geométrica; o carimbo desatualizado sai como 409 sem código ("As paredes ou portas mudaram…") e mantém o aviso; a sala repassa só esse código no `refused`, `TableSession.command` e `postWithRecovery` o transformam em `MoveBlocked`, e `PendingMoves`, `useCampaignTokens` e `useTableCommands` (seleção mista) voltam à posição oficial sem toast. Conexão sem confirmação (`UnconfirmedOperation`), paredes ou portas alteradas durante o arraste, destino anterior alterado, permissão e falhas do servidor continuam avisando. O aviso desenhado no Canvas durante o arraste não é toast e permanece.
 
 `campaigns.play`, vínculo ativo e campanha ativa são necessários. Só o proprietário com papel `owner` edita e reposiciona através de paredes. **Permitir que jogadores abram e fechem portas** começa desligado. A interação exige porta conhecida, destrancada, personagem ou NPC visível com `canMove`, a até uma célula da borda ao vão, sem outra parede no caminho. O servidor relê a ficha de controle do token e confere sua revisão.
 

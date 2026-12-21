@@ -1,5 +1,7 @@
 # Módulo: Integrações (`/integracoes`)
 
+LiveKit: `recordingRetentionDays` determina o prazo das próximas [sessões encerradas](campaign-recordings.md) (1–365 dias, padrão 30). Alterar só esse campo preserva a versão de conexão.
+
 O [Hocuspocus](hocuspocus.md) tem armazenamento por ambiente em `scopedPersistence`. O teste interno é agendável; o card adicional testa o navegador com ingresso descartável. A chave permite substituição e tem revelação desativada.
 
 [LiveKit](livekit.md) e Hocuspocus compartilham `deployment` e `scopedService` em `src/lib/integrations/` para separar configurações, saúde e logs. O LiveKit usa o editor padrão e o cofre para os dois campos privados, sem revelação ou atualização pelo Agente Opex. Apenas o teste interno pode ser agendado. O diagnóstico extra aceita ações explícitas do navegador.

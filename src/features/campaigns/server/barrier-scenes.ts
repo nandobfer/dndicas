@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { daylight } from "../vision/schema"
 import { isDeepStrictEqual as same } from "node:util"
 import type { ClientSession } from "mongoose"
 import { Barriers, type BarrierRow } from "../models/barriers"
@@ -29,11 +30,17 @@ export function projectBarriers(g: Graph, stamp: string, owner: boolean): Projec
 }
 /** Contrato privado da cena publicada para visão e iluminação. */
 export async function readBarrierGeometry(scope: Scope, session?: ClientSession) {
-    const { live, stamp } = await loadBarriers(scope, session)
+    const { live, stamp, draft } = await loadBarriers(scope, session)
     if (!validateBarrierGraph(live)) throw changed()
-    return { graph: live, stamp, segments: resolveBlockingSegments(live) }
+    return { graph: live, stamp, segments: resolveBlockingSegments(live), ...(draft ? { pending: true } : {}) } as {
+        graph: Graph
+        stamp: string
+        segments: ReturnType<typeof resolveBlockingSegments>
+        pending?: boolean
+    }
 }
 export function checked(g: Graph, before: Graph, sequence: number) {
+    if (g.ambient == null) delete g.ambient
     if (!graph.safeParse(g).success || !validateBarrierGraph(g))
         throw new DomainError(400, "Confira as conexões das paredes e os limites das portas.")
     const old = new Map([...before.vertices, ...before.walls, ...before.doors].map((o) => [o.id, o]))
@@ -75,7 +82,18 @@ function mergeItems<T extends { id: string; revision: number }>(base: T[], next:
     return [...result.values()]
 }
 export function mergeGraph(b: Graph, n: Graph, c: Graph): Graph {
+    const normalize = (g: Graph) => ({ manualFog: false, persistent: false, ...(g.ambient ?? daylight) })
+    const base = normalize(b),
+        next = normalize(n),
+        current = normalize(c)
+    const ambient = { ...current }
+    for (const field of Object.keys({ ...base, ...next }) as (keyof typeof base)[]) {
+        if (base[field] === next[field]) continue
+        if (current[field] !== base[field] && current[field] !== next[field]) throw changed()
+        Object.assign(ambient, { [field]: next[field] })
+    }
     const result = {
+        ...(b.ambient || n.ambient || c.ambient ? { ambient } : {}),
         enabled: b.enabled === n.enabled ? c.enabled : n.enabled,
         vertices: mergeItems(b.vertices, n.vertices, c.vertices),
         walls: mergeItems(b.walls, n.walls, c.walls),
@@ -105,11 +123,11 @@ export async function sceneBarriers(scope: Scope, action: string, id: string, se
             w.b = ids.get(w.b)!
         }
         for (const d of live.doors) d.wall = ids.get(d.wall)!
-        if (!live.walls.length && !live.enabled) return
+        if (!live.walls.length && !live.enabled && !live.ambient) return
     }
     await Barriers.updateOne(
         { ...scope, sceneId: id },
-        { $set: { live, stamp: randomUUID() }, $unset: { base: 1, draft: 1, draftStamp: 1 } },
+        { $set: { live, stamp: randomUUID() }, $unset: { base: 1, baseMap: 1, draft: 1, draftStamp: 1 } },
         { session, upsert: true },
     )
 }

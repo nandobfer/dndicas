@@ -1,0 +1,61 @@
+import { Schema, model, models, type InferSchemaType, type Model } from "mongoose"
+const common = {
+    campaignId: { type: String, required: true },
+    createdBy: { type: String, required: true },
+    memberId: { type: String, required: true },
+    revision: { type: Number, default: 1 },
+}
+const text = { type: String, required: true }
+const assets = new Schema(
+    {
+        ...common,
+        name: text,
+        mime: text,
+        size: { type: Number, required: true },
+        key: text,
+        thumbnail: String,
+        ratio: Number,
+        width: Number,
+        height: Number,
+        portrait: Boolean,
+        origin: text,
+        status: text,
+        generationId: String,
+    },
+    { timestamps: true, collection: "campaign_media_assets" },
+)
+assets.index({ campaignId: 1, status: 1, memberId: 1, createdAt: -1 })
+assets.index({ campaignId: 1, status: 1, origin: 1, mime: 1, createdAt: -1 })
+const shares = new Schema(
+    { ...common, assetId: text, title: text, recipients: [String], operation: text, presentationId: text, revokedAt: Date, mode: String },
+    { timestamps: true, collection: "campaign_media_shares" },
+)
+shares.index({ campaignId: 1, assetId: 1 }, { unique: true })
+shares.index({ campaignId: 1, recipients: 1 })
+const jobs = new Schema(
+    {
+        ...common,
+        operation: text,
+        request: text,
+        battlemap: String,
+        analysis: Boolean,
+        accessVersion: Number,
+        status: text,
+        assetId: String,
+        counts: { type: Boolean, default: true },
+        startedAt: Date,
+        completedAt: Date,
+        model: String,
+        provider: String,
+        responseId: String,
+        used: Number,
+        dispatched: Boolean,
+    },
+    { timestamps: true, collection: "campaign_image_generations" },
+)
+jobs.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
+jobs.index({ campaignId: 1, counts: 1, createdAt: -1 })
+jobs.index({ responseId: 1 }, { sparse: true })
+export const Assets = (models.CampaignMedia as Model<InferSchemaType<typeof assets>>) || model("CampaignMedia", assets)
+export const Shares = (models.CampaignShare as Model<InferSchemaType<typeof shares>>) || model("CampaignShare", shares)
+export const Jobs = (models.CampaignGeneration as Model<InferSchemaType<typeof jobs>>) || model("CampaignGeneration", jobs)

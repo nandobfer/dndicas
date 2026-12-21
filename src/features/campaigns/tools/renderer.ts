@@ -5,7 +5,7 @@ import { evaluateMeasurement, measurementPolygons } from "./measurements"
 import type { Visual } from "./schema"
 
 export type VisualMeta = { memberId: string; name: string; color: string; stroke?: number; opacity?: number; rotation?: number }
-export type VisualEntry = { memberId: string; visual: Visual; at: number }
+export type VisualEntry = { memberId: string; visual: Visual; at: number; name?: string }
 
 export function drawLabel(ctx: CanvasRenderingContext2D, text: string, at: Point, color: string, zoom: number) {
     if (!text) return
@@ -149,5 +149,8 @@ export function drawVisuals(
     metaOf: (memberId: string) => VisualMeta,
     now = Date.now(),
 ) {
-    for (const entry of entries) drawVisual(ctx, frame, entry, metaOf(entry.memberId), now)
+    for (const entry of entries) {
+        const meta = metaOf(entry.memberId)
+        drawVisual(ctx, frame, entry, entry.name ? { ...meta, name: entry.name } : meta, now)
+    }
 }

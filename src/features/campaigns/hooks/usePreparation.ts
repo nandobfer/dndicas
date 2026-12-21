@@ -5,8 +5,10 @@ import { isAxiosError } from "axios"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign } from "../types"
+import { useRefreshOnShow } from "./useRefreshOnShow"
 
-export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs", paused = false) {
+/** `active: false` (aba oculta da Preparação) desliga o polling; ao voltar, a consulta atualiza em segundo plano. */
+export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs", paused = false, { active = true }: { active?: boolean } = {}) {
     const path = `/campaigns/${campaign.id}/${kind}`,
         client = useQueryClient()
     const queryKey = ["campaigns", campaign.me.userId, campaign.id, kind]
@@ -22,10 +24,12 @@ export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs
                 throw error
             }
         },
-        refetchInterval: 15000,
+        refetchInterval: active ? 15000 : false,
+        refetchOnMount: active,
         gcTime: 0,
         retry: false,
     })
+    useRefreshOnShow(active, () => query.refetch())
     const mutation = useMutation({
         gcTime: 0,
         mutationFn: async ({

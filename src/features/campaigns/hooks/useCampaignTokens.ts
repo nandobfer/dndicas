@@ -10,7 +10,36 @@ import type { Board, Command } from "../tokens/schema"
 import { latestBoard, pendingBoard } from "../tokens/reconciliation"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
+import { MoveBlocked, isMoveBlockedResponse } from "../barriers/blocked"
 import { useTokenRealtime } from "./useTokenRealtime"
+import type { TableSession } from "../table/realtime/session"
+
+// A revisão do ACK é a do participante alterado, não a revisão global da coleção.
+function confirmedBoard(room: TableSession, cmd: Extract<Command, { action: "move" }>, revision: number) {
+    return new Promise<Board>((resolve, reject) => {
+        const check = () => {
+            const board = room.client.getQueryData<Board>(room.key)
+            if (
+                !board ||
+                cmd.targets.some((ref) => {
+                    const t = board.items.find((i) => i.id === ref.id)
+                    return t ? t.revision < revision : (board.sequence ?? 0) < revision
+                })
+            )
+                return
+            clearTimeout(timer)
+            unsubscribe()
+            resolve(board)
+        }
+        const unsubscribe = room.client.getQueryCache().subscribe(check)
+        const timer = setTimeout(() => {
+            unsubscribe()
+            room.provider?.configuration.websocketProvider.disconnect()
+            reject(Error("Confirmação da mesa pendente."))
+        }, 9000)
+        check()
+    })
+}
 export function useCampaignTokens(
     c: Campaign,
     sceneId: string,
@@ -37,16 +66,19 @@ export function useCampaignTokens(
                 ? new PendingMoves(
                       (cmd, operation) => room.command("tokens", cmd, operation),
                       changed,
-                      () => {
-                          toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
+                      (error) => {
+                          // A parede é o bloqueio normal da mesa: só volta à posição oficial, sem aviso.
+                          if (!(error instanceof MoveBlocked)) toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
                           refresh()
                       },
+                      (cmd, revision) => confirmedBoard(room, cmd, revision),
                   )
                 : null,
         [room, refresh],
     )
     const query = useQuery({
         queryKey: key,
+        enabled: !room?.ready,
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<Board>>(url, { signal })).data),
         gcTime: 0,
         refetchInterval: room?.ready ? false : 15000,
@@ -84,6 +116,7 @@ export function useCampaignTokens(
             if (!result.synced) toast.warning("Salvo. A sincronização da mesa pode demorar.")
         },
         onError: (e) => {
+            if (e instanceof MoveBlocked || isMoveBlockedResponse(e)) return
             toast.error(apiErrorMessage(e, "Não foi possível aplicar a alteração. Confira a mesa."))
         },
         onSettled: async (_, error) => {
@@ -94,17 +127,18 @@ export function useCampaignTokens(
         },
     })
     const blocked = paused || room?.ready === false || !data || query.isError || mutation.isPending
+    const projected = queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined)
     return {
-        data: queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined),
+        data: projected,
         realtime,
         blocked,
         moving: !!queue?.entries.length,
         outdated,
         error: query.isError,
-        commit: (cmd: Command, approved?: Board["items"][number]["position"]) => {
+        commit: (cmd: Command, destination?: Board["items"][number]["position"]) => {
             if (blocked) return
             if (!draft && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
-            if (queue && cmd.action === "move") queue.push(cmd, approved)
+            if (queue && cmd.action === "move") queue.push(cmd, destination, projected)
             else if (!queue?.entries.length) mutation.mutate(cmd)
         },
     }

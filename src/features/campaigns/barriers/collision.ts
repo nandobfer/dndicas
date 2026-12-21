@@ -20,7 +20,7 @@ export function spatialIndex(segments: Segment[]): Node {
         mid = sorted.length >> 1
     return { ...bounds, children: [spatialIndex(sorted.slice(0, mid)), spatialIndex(sorted.slice(mid))] }
 }
-function overlaps(node: Node, b: Bounds, hit: (s: Segment) => boolean): boolean {
+export function overlaps(node: Node, b: Bounds, hit: (s: Segment) => boolean): boolean {
     if (node.left > b.right || node.right < b.left || node.top > b.bottom || node.bottom < b.top) return false
     return "items" in node ? node.items.some(hit) : node.children.some((child) => overlaps(child, b, hit))
 }

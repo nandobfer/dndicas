@@ -45,7 +45,9 @@ export function useTableEditor(
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
     const [held, hold] = useState<Group>()
-    const moving = held?.stamp && held.stamp !== actions.stamp ? undefined : held
+    const invalid = held && ((held.stamp && held.stamp !== actions.stamp) || held.targets.some(r =>
+        r.type === "token" && !items.some(t => t.id === r.id && t.canMove)))
+    const moving = invalid ? undefined : held
     const cursor = useRef<Point | undefined>(undefined),
         placeAt = useRef<Point | undefined>(undefined),
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
@@ -78,8 +80,8 @@ export function useTableEditor(
     const heldTokens = moving ? items.filter((t) => pending("token", t)) : []
     const waiting = !!(heldDrawings.length || heldTokens.length)
     useEffect(() => {
-        if (moving && !waiting) hold(undefined)
-    }, [moving, waiting])
+        if (held && !waiting) hold(undefined)
+    }, [held, waiting])
     const blocked = busy || mutation.isPending || waiting
     const editor: Editor = {
         items: drawings.items,
@@ -89,9 +91,8 @@ export function useTableEditor(
         select,
         canEdit: allowed,
         preview: show,
-        commit: (cmd, approved) => {
-            if (cmd.action === "move" && (owner || !cmd.stamp)) hold(cmd)
-            else if (cmd.action === "move" && approved) hold({ ...cmd, delta: approved })
+        commit: (cmd) => {
+            if (cmd.action === "move") hold(cmd)
             mutation.mutate(cmd, { onError: () => hold(undefined) })
         },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),
@@ -146,7 +147,7 @@ export function useTableEditor(
                         r.type === "token"
                             ? `Token · ${items.find((x) => x.id === r.id)?.name}`
                             : item
-                              ? `${shapes[item.shape.kind]} ${item.shape.text.slice(0, 24)} · ${c.members.find((m) => m.id === item.author)?.name ?? "Participante"}`
+                              ? `${shapes[item.shape.kind]} ${item.shape.text.slice(0, 24)} · ${item.authorName ?? c.members.find((m) => m.id === item.author)?.name ?? "Participante"}`
                               : "Desenho"
                     return { label, run: () => select([r]) }
                 }),

@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
+import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { discardLines } from "../../barriers/discard"
 import { Checkbox } from "@/core/ui/checkbox"
 import type { Control } from "../maps/MapViewport"
 import { barrierInteraction, type Mode, type Inputs } from "../../barriers/interaction"
 import { drawBarriers } from "../../barriers/renderer"
 import { graph, type DraftCommand, type Graph, type Portal, type Projection } from "../../barriers/schema"
 import { removeElement, validateBarrierGraph } from "../../barriers/graph"
-import { nearDoor } from "../../barriers/doors"
+import { doorCandidates } from "../../barriers/doors"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 
@@ -29,6 +31,9 @@ export function BarrierTools({
     undo,
     redo,
     available,
+    geometryOnly = false,
+    draft = false,
+    working = false,
 }: {
     control: Control
     view: Projection
@@ -43,11 +48,20 @@ export function BarrierTools({
     undo?: string
     redo?: string
     available: boolean
+    geometryOnly?: boolean
+    /** Preparação privada: só nela existe rascunho a descartar ou geometria do battlemap a mesclar. */
+    draft?: boolean
+    /** Um comando das barreiras aguarda o servidor. */
+    working?: boolean
 }) {
     const [mode, change] = useState<Mode>("Selecionar"),
         [id, select] = useState(""),
         [pending, ask] = useState<{ graph: Graph; description: string; stamp: string }>(),
-        [candidate, choose] = useState<Portal>()
+        [candidate, choose] = useState<Portal>(),
+        // Pedido explícito de descarte, preso ao carimbo do rascunho. O carimbo vazio (cena sem barreiras gravadas) é
+        // válido e nunca pode abrir o diálogo sozinho (DND-117).
+        [discarding, discard] = useState<{ stamp: string }>(),
+        discardButton = useRef<HTMLButtonElement>(null)
     const g = view.graph,
         d = g?.doors.find((o) => o.id === id),
         stamp = view.stamp
@@ -69,12 +83,8 @@ export function BarrierTools({
             description: `Serão removidos: ${g.walls.length - copy.walls.length} segmento(s) e ${g.doors.length - copy.doors.length} porta(s).`,
         })
     }
-    const candidates = (door: Portal) =>
-        items
-            .filter(
-                (t) => view.enabled && !door.locked && t.canMove && ["character", "npc"].includes(t.kind) && nearDoor(t, door, grid.size),
-            )
-            .sort((a, b) => Number(selection.includes(b)) - Number(selection.includes(a)))
+    const candidates = (door: Portal) => doorCandidates(items, view.enabled, door, grid.size).tokens
+        .sort((a, b) => Number(selection.includes(b)) - Number(selection.includes(a)))
     const operateAs = (door: Portal, t: View) => {
         choose(undefined)
         send({
@@ -96,7 +106,8 @@ export function BarrierTools({
             save(copy)
             return
         }
-        const tokens = candidates(door)
+        const { tokens, distant } = doorCandidates(items, view.enabled, door, grid.size)
+        if (distant) return
         if (!tokens.length) return void toast.info("Porta indisponível. Confira a distância e as permissões.")
         if (tokens.length === 1) operateAs(door, tokens[0])
         else choose(door)
@@ -200,10 +211,10 @@ export function BarrierTools({
                         ? "Arraste segmentos e vértices. Clique no ícone para operar a porta ou dê dois cliques para excluir."
                         : `Clique na parede para ${mode.toLowerCase()}.`}
             </p>
-            <label className="flex items-center gap-2">
+            {!geometryOnly && <label className="flex items-center gap-2">
                 <Checkbox disabled={disabled} checked={g.enabled} onCheckedChange={(v) => save({ ...g, enabled: v === true })} />
                 Permitir que jogadores abram e fechem portas
-            </label>
+            </label>}
             {d && (
                 <fieldset disabled={disabled} className="space-y-2 border-t border-white/20 pt-2">
                     <legend>Propriedades da porta</legend>
@@ -283,18 +294,57 @@ export function BarrierTools({
                     </Button>
                 )}
             </div>
-            {view.conflict && (
+            {draft && view.battlemap && (
+                <div className="space-y-1 border-t border-white/20 pt-2">
+                    <p className="text-xs text-slate-300">
+                        Este mapa tem paredes e portas aprovadas no battlemap. Elas entram mescladas com os ajustes da cena, como
+                        preparação privada.
+                    </p>
+                    <Button size="sm" disabled={disabled || working} onClick={() => send({ action: "battlemap", stamp })}>
+                        {working && <Loader2 className="animate-spin" aria-hidden />}
+                        Usar paredes do battlemap
+                    </Button>
+                </div>
+            )}
+            {!draft && view.pending && (
+                <p role="status" className="rounded-lg bg-amber-500/15 p-2 text-xs text-amber-200">
+                    Há preparação privada nesta cena. Os jogadores só a veem depois de <strong>Publicar alterações</strong> em
+                    Cenas.
+                </p>
+            )}
+            {draft && (view.conflict || view.pendingMap) && (
                 <p>
-                    Conflito com a mesa.{" "}
-                    <Button
-                        disabled={disabled}
-                        onClick={() => {
-                            if (window.confirm("Descartar as alterações privadas das barreiras?")) send({ action: "discard", stamp })
-                        }}
-                    >
+                    {view.conflict ? "Conflito com a mesa." : "Troca de mapa pendente."}{" "}
+                    <Button ref={discardButton} disabled={disabled} onClick={() => discard({ stamp })}>
                         Descartar rascunho
                     </Button>
                 </p>
+            )}
+            {draft && available && discarding?.stamp === stamp && (
+                <ConfirmDialog
+                    open
+                    title="Descartar o rascunho?"
+                    description={
+                        <span className="block space-y-1" data-testid="discard-summary">
+                            {discardLines(view.discard).map((line) => (
+                                <span key={line} className="block">
+                                    {line}
+                                </span>
+                            ))}
+                        </span>
+                    }
+                    variant="destructive"
+                    confirmLabel="Confirmar descarte"
+                    onOpenChange={() => {
+                        discard(undefined)
+                        // Diálogo controlado, sem Trigger do Radix: o foco volta ao botão que o abriu.
+                        setTimeout(() => discardButton.current?.focus(), 0)
+                    }}
+                    onConfirm={() => {
+                        discard(undefined)
+                        send({ action: "discard", stamp })
+                    }}
+                />
             )}
             {confirm && (
                 <ConfirmDialog

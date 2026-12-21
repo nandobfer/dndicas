@@ -2,6 +2,13 @@ import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route
 import { route as editDraft } from "@/features/campaigns/server/barriers"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
+import { Doc } from "yjs"
+import { controller } from "@/features/hocuspocus/server/controller"
+import { admit } from "@/features/campaigns/server/realtime/room"
+import { Assembly } from "@/features/campaigns/vision/reconciliation"
+import * as perception from "@/features/campaigns/vision/perception"
+import { normal, daylight } from "@/features/campaigns/vision/schema"
+let responsible: string
 import { Changes, TableOps } from "@/features/campaigns/models/table-operations"
 import { Drawings } from "@/features/campaigns/models/drawings"
 import { newShape } from "@/features/campaigns/drawings/geometry"
@@ -33,6 +40,9 @@ vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
 vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.get, deleteFile: m.remove }))
 const permission = vi.hoisted(() => vi.fn())
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: permission }))
+vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async () => 1 }))
+vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
+vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => async () => ({}) }))
 const snapshotAccess = vi.hoisted(() => vi.fn())
 vi.mock("@/features/perfix/server/access", () => ({
     requireAccess: async (key: string) => ({ userId: (await permission(key)).id }),
@@ -93,6 +103,7 @@ beforeEach(async () => {
             (userId) => ({ campaignId: id, userId, primaryColor: "#ffffff", role: userId === "p" ? "player" : "owner" }) as const,
         ),
     )
+    responsible = String(player._id)
     await Npcs.create({
         _id: npcId,
         campaignId: id,
@@ -288,6 +299,18 @@ it("permite cancelar enquanto o aviso inicial ao mestre ainda aguarda o Pusher",
         release()
     }
 })
+it.each([true,false])('troca apenas a imagem da biblioteca e conserva histórico; rascunho=%s',async draft=>{
+ const keys=await Promise.all(['a','b'].map(async key=>String((await TokenAssets.create({campaignId:id,operation:oid(),mediaId:oid(),state:'ready',ratio:1,key,mime:'image/png'}))._id)))
+ expect((await call(add({kind:'image',assetId:keys[0],name:'Selo'}),{draft})).status).toBe(200)
+ const original=(await read(draft)).items[0],target=references([original])[0]
+ expect((await call({action:'replaceImage',target,assetId:keys[1]},{draft,version:(await read(draft)).version})).status).toBe(200)
+ const next=await read(draft);expect(next.items[0]).toMatchObject({id:original.id,position:original.position,size:original.size,framing:original.framing});expect(next.items[0].image).not.toBe(original.image)
+ await TokenAssets.updateMany({campaignId:id},{updatedAt:new Date(0)},{timestamps:false});await collectOrphans(id,'gm');expect(m.remove).not.toHaveBeenCalled()
+ expect((await call({action:'undo',operation:next.undo},{draft,version:next.version})).status).toBe(200)
+ const undone=await read(draft)
+ expect((await call({action:'redo',operation:undone.redo},{draft,version:undone.version})).status).toBe(200)
+ const row=await Tokens.findOne({campaignId:id,id:original.id});expect(draft?row?.draft:row?.live).toMatchObject({assetId:keys[1]})
+})
 it("limpa apenas imagens sem referência na cena ou no histórico reversível", async () => {
     const keys = ["livre", "compartilhado", "historico"]
     for (const key of keys) {
@@ -305,7 +328,92 @@ async function read(draft = false): Promise<Board> {
     expect(r.status).toBe(200)
     return (await r.json()).data
 }
-const add = (origin: object = { kind: "npc", name: "Pet", npcId }) => ({ action: "create", origin, position: point, free: false })
+const add = (origin: object = { kind: "npc", name: "Pet", npcId, sight: { ...normal, member: responsible } }) => ({
+    action: "create",
+    origin,
+    position: point,
+    free: false,
+})
+it("atualiza o carimbo de uma porta distante sem recalcular a percepção e invalida ao aproximá-la", async () => {
+    await call(add({ kind: "npc", name: "Pet", npcId, sight: { ...normal, member: responsible, range: 3 } }))
+    const graph = corridor()
+    for (const v of graph.vertices) v.x += 1000
+    await Barriers.create({ campaignId: id, sceneId, live: graph, stamp: "antes" })
+    snapshotAccess.mockImplementation(async (userId: string) => ({ userId, allowed: true }))
+    const scope = { id, sceneId, version: 1, accessVersion: 1 }
+    const actor = (id: string) => ({ id, realUserId: id, viewAs: "none", sessionVersion: 1, expires: Date.now() + 60000 })
+    const assembly = new Assembly(),
+        boards: Board[] = []
+    let receive: Parameters<typeof controller>[1], close: (() => void) | undefined
+    const send = vi.fn((peer, packet) => {
+        if (peer !== "2" || packet.type !== "perspective") return
+        const batch = assembly.append(packet)
+        if (batch) boards.push(batch.board)
+    })
+    vi.mocked(controller).mockImplementationOnce(async (_, onEvent, end) => {
+        receive = onEvent
+        const doc = new Doc()
+        close = () => {
+            end()
+            doc.destroy()
+        }
+        const grant = async (client: number) => ({ id: String(client), token: "", until: Date.now() + 30000, url: "", name: "" })
+        return { send, revoke: vi.fn(), grant, close, doc, flush: async () => {} }
+    })
+    const calculate = vi.spyOn(perception, "perception")
+    const playerCalls = () => calculate.mock.calls.filter((args) => args[4] === responsible)
+    async function replace(stamp: string) {
+        calculate.mockClear()
+        const operation = crypto.randomUUID()
+        receive({
+            id: "1",
+            type: "message",
+            payload: JSON.stringify({ type: "command", kind: "barriers", operation, cmd: { action: "replace", stamp, graph } }),
+        })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+        return boards.at(-1)!.barriers!
+    }
+    try {
+        await admit(scope, actor("gm"), 1, false)
+        await admit(scope, actor("p"), 2, true)
+        for (const id of ["1", "2"]) receive!({ id, type: "join", payload: "" })
+        await vi.waitFor(() => expect(boards[0]?.barriers?.stamp).toBe("antes"))
+        expect(boards[0].vision?.empty).toBe(false)
+        expect(playerCalls().length).toBeGreaterThan(0)
+        graph.doors[0].open = true
+        const far = await replace("antes")
+        expect(far.stamp).not.toBe("antes")
+        expect(far.stamp).toBe((await Barriers.findOne({ campaignId: id, sceneId }))!.stamp)
+        expect(far.doors).toEqual([])
+        expect(playerCalls()).toHaveLength(0)
+        for (const v of graph.vertices) v.x -= 1000
+        const near = await replace(far.stamp)
+        expect(playerCalls()).toHaveLength(1)
+        expect(near.doors).toMatchObject([{ open: true }])
+    } finally {
+        calculate.mockRestore()
+        close?.()
+    }
+})
+it("separa delegação, autorização de visão, escuridão e reversão ambiental", async () => {
+    await call(add({ kind: "npc", name: "Pet", npcId }))
+    const targets = references((await read()).items)
+    m.actor = "p"
+    expect((await read()).items).toEqual([])
+    expect((await call({ action: "move", targets, position, free: true })).status).toBe(409)
+    const cmd = { action: "ambient", stamp: "", ambient: { ...daylight, level: "dark" } }
+    expect((await publishEdit("vision", cmd)).status).toBe(403)
+    m.actor = "gm"
+    await call({ action: "edit", targets, patch: { sight: { ...normal, member: responsible } } })
+    expect((await publishEdit("vision", cmd)).status).toBe(200)
+    const { undo, barriers } = await read()
+    m.actor = "p"
+    expect((await read()).items).toEqual([])
+    m.actor = "gm"
+    expect((await call({ action: "undo", operation: undo, stamp: barriers!.stamp })).status).toBe(200)
+    m.actor = "p"
+    expect((await read()).items).toHaveLength(1)
+})
 it("preserva a preparação privada, duplica com outros ids, publica e remove a geometria", async () => {
     const graph = corridor(),
         draft = (body: object, version = 1) =>
@@ -520,6 +628,7 @@ function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID())
 }
 const area = newShape("measure", [point, position], { options: { ...initialOptions, mode: "radius", range: 6 } })!
 it.each([true, false])("confere escritas posteriores no campo revertido (mesma cor: %s)", async (overlap) => {
+    await call(add())
     m.actor = "p"
     const create = await publishEdit("drawings", { action: "create", shape: newShape("note", [point], { color: "#ffffff" }, "Nota") })
     const { item } = (await create.json()).data
@@ -568,6 +677,9 @@ it("percorre cinco operações intercaladas, restaura autoria e recusa o topo er
         { ...references((await read()).items)[0], type: "token" },
         { type: "drawing", id: fixed.item.id, revision: change.item.revision },
     ]
+    // O nome congelado na criação sobrevive à edição e volta junto no desfazer.
+    expect(fixed.item.authorName).toEqual(expect.any(String))
+    expect(change.item.authorName).toBe(fixed.item.authorName)
     const remove = await write("group", { action: "delete", targets })
     expect((await read()).items).toHaveLength(0)
     expect((await call({ action: "undo", operation: line.operation })).status).toBe(409)
@@ -576,7 +688,11 @@ it("percorre cinco operações intercaladas, restaura autoria e recusa o topo er
         expect((await read()).undo).toBe(row.operation)
         await write("tokens", { action: "undo", operation: row.operation })
         if (row === remove)
-            expect(await Drawings.findById(fixed.item.id)).toMatchObject({ author: fixed.item.author, shape: { color: "#abcdef" } })
+            expect(await Drawings.findById(fixed.item.id)).toMatchObject({
+                author: fixed.item.author,
+                authorName: fixed.item.authorName,
+                shape: { color: "#abcdef" },
+            })
     }
     expect((await read()).items[0].position).toEqual(point)
     expect(await Drawings.countDocuments({ sceneId })).toBe(0)
@@ -721,6 +837,15 @@ it("não aceita publicar uma posição conflitante e permite manter a versão da
     expect(b.conflicts).toEqual([targets[0].id])
     expect((await call({ action: "discard", targets: references(b.items) }, { version: b.version, draft: true })).status).toBe(200)
     expect((await read(true)).items[0].position.x).toBe(200)
+})
+it("omite o aviso de prévia no canal de quem não vê a posição de destino", async () => {
+    await call(add())
+    const targets = references((await read()).items)
+    m.publish.mockClear()
+    await begin({ action: "move", targets, position: { x: 50000, y: 50000 }, free: true })
+    const calls = m.publish.mock.calls.filter(([, event]) => event === "campaigns.tokens.preview")
+    expect(calls.map(([channels]) => channels)).toEqual([["private-campaigns-u-gm"]])
+    expect(calls[0][2]).not.toHaveProperty("items")
 })
 it.each(["remoção", "ocultação"])("revalida a entrega após %s durante a publicação", async (reason) => {
     await call(add())

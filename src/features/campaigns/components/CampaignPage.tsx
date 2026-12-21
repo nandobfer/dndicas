@@ -24,9 +24,11 @@ import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
 import {CampaignCall} from './call/CampaignCall'
+import { History } from './recordings/History'
 import { CampaignBadges } from "./CampaignCard"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CampaignPreparation } from "./preparation/CampaignPreparation"
+import { PreparationSkeleton } from "./preparation/PreparationSkeletons"
 
 function InvitePanel({ id }: { id: string }) {
     const { link, rotate } = useInviteLink(id)
@@ -69,7 +71,33 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
             </Link>
         </Button>
     )
-    if (query.isLoading) return <Skeleton aria-label="Carregando campanha" className="h-72 w-full" />
+    if (query.isLoading)
+        return (
+            <div role="status" aria-busy="true" aria-label="Carregando campanha" className="min-w-0 space-y-6">
+                <Skeleton className="h-9 w-48" />
+                <div className="space-y-3 rounded-2xl border border-white/10 bg-black/20 p-5">
+                    <Skeleton className="h-8 w-2/3 max-w-md" />
+                    <div className="flex gap-2">
+                        <Skeleton className="h-6 w-20 rounded-full" />
+                        <Skeleton className="h-6 w-24 rounded-full" />
+                    </div>
+                    <Skeleton className="h-4 w-40" />
+                </div>
+                <div className="space-y-3 rounded-2xl border border-white/10 bg-black/20 p-5">
+                    <Skeleton className="h-5 w-36" />
+                    {[0, 1].map((i) => (
+                        <div key={i} className="flex items-center gap-3">
+                            <Skeleton className="size-11 rounded-full" />
+                            <div className="space-y-1.5">
+                                <Skeleton className="h-4 w-32" />
+                                <Skeleton className="h-3 w-24" />
+                            </div>
+                        </div>
+                    ))}
+                </div>
+                <PreparationSkeleton />
+            </div>
+        )
     if (!campaign || (isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0)))
         return (
             <>
@@ -173,9 +201,9 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                     </CampaignParticipantRow>
                 ))}
             </CampaignParticipants>
-            {active && <CampaignCall />}
+            {active ? <CampaignCall /> : <History campaign={campaign} />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
-            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} />
+            <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online}/>
             {editing && active && owner && (
                 <CampaignDialog campaign={campaign} close={() => setEditing(false)} saved={() => setEditing(false)} />
             )}

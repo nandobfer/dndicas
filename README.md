@@ -1,5 +1,17 @@
 # Dungeons & Dicas
 
+## Sessões gravadas
+
+Em **Voz e vídeo**, o mestre pode iniciar, pausar, marcar momentos e encerrar uma sessão. Em **Sessões gravadas**, pode ouvir as faixas, compartilhar com a campanha ou remover o áudio. A retenção padrão é de 30 dias. Consulte a [operação do LiveKit](docs/campaigns/livekit.md).
+
+## Biblioteca de campanha
+
+No lobby ou na mesa, abra **Biblioteca** para enviar imagens e consultar tentativas de geração. Em **Alterar retrato**, compare e enquadre a nova imagem antes de aplicá-la. O mestre também pode apresentar PDF, texto ou imagem, selecionar jogadores e administrar o acesso em **Compartilhados**. Quem estava ausente pode reabrir o material nessa seção. A revogação impede novos acessos pelo aplicativo; cópias já salvas continuam com quem as recebeu.
+
+## Névoa de guerra nas campanhas com mestre
+
+Em **Iluminação e visão**, o mestre pode ligar **Exploração persistente** para que os jogadores reconheçam o terreno visitado e **Névoa manual** para revelar ou ocultar áreas na mesa. A lembrança escurecida mostra apenas o mapa. Use **Ver como** para conferir a perspectiva de cada jogador. Desligar os controles preserva as lembranças; **Reiniciar exploração** apaga o histórico selecionado após confirmação.
+
 ## Instalar o aplicativo
 
 Abra [dndicas.com.br](https://dndicas.com.br/) no navegador. No Chrome para Android, abra o menu e escolha **Instalar aplicativo** ou **Adicionar à tela inicial**. No Safari do iPhone ou iPad, use **Compartilhar → Adicionar à Tela de Início** e mantenha **Abrir como App da Web** ativado quando disponível. No computador, use o ícone de instalação do Chrome ou Edge.
@@ -25,6 +37,8 @@ Em uma campanha com mestre humano, use **Entrar na mesa** mesmo sem personagem o
 Dungeons & Dicas é uma plataforma web para mestres e jogadores de Dungeons & Dragons 5e. O projeto reúne catálogo, fichas de personagem, NPCs, rolagem de dados, integração com Owlbear Rodeo e recursos de IA em uma experiência pensada para campanhas em português.
 
 No menu **Campanhas**, escolha **Campanhas** (`/campanhas`) para criar um lobby de D&D com mestre humano, convidar jogadores e escolher sua cor, ou **Campanhas Maddox** (`/campanhas-maddox`) para jogar com o narrador de IA. Cada modalidade tem sua própria permissão. Para uma campanha Maddox existente, copie o convite novamente no lobby: o endereço mudou, o token continua válido.
+
+Em **Preparação → Mapas**, o mestre pode **Gerar mapa com IA** ou escolher **Detectar paredes e portas** em um mapa calibrado. Confira as sugestões sobre a imagem e use **Testar passagem**. Depois de guardar os ajustes e aprovar a revisão, salve o mapa e aplique à cena. Só a ativação em **Cenas** muda a mesa dos jogadores. Consulte [configuração e recuperação](aicontext/modules/campaign-battlemaps.md) e [validação no navegador](docs/campaigns/validacao-dnd-99.md).
 
 No lobby com mestre humano, **Personagens** permite criar fichas exclusivas da campanha ou vincular cópias independentes de Minhas Fichas. O mestre pode editar as fichas do grupo e preparar criaturas em **NPCs**, inclusive várias instâncias do mesmo monstro com retratos e pontos de vida próprios. Em **Gerenciar controle**, escolha quem pode consultar, editar ou mover cada criatura.
 

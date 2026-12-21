@@ -1,4 +1,6 @@
+import { explorationCommand } from "../../exploration/schema"
 import { z } from "zod"
+import { visionCommand } from "../../vision/schema"
 import { point, command as tokens, trajectory } from "../../tokens/schema"
 import { barrierCommand } from "../../barriers/schema"
 import { command as drawings } from "../../drawings/schema"
@@ -19,6 +21,8 @@ export const group = z
     )
 export type Group = z.infer<typeof group>
 export const edit = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("vision"), cmd: visionCommand }),
+    z.strictObject({ kind: z.literal("exploration"), cmd: explorationCommand }),
     z.strictObject({ kind: z.literal("barriers"), cmd: barrierCommand }),
     z.strictObject({ kind: z.literal("tokens"), cmd: tokens }),
     z.strictObject({ kind: z.literal("drawings"), cmd: drawings }),

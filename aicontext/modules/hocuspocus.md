@@ -1,6 +1,12 @@
 # Hocuspocus · DND-110
 
-Para [barreiras](campaign-barriers.md), envie `command` com `kind: barriers`. A sala entrega lotes privados `boardData` antes do `board` e responde ao autor da prévia com `allowed` ou `obstructed`. Geometria e intenção de deslocamento ficam fora de Yjs e Awareness. As prévias remotas de tokens são discretas para evitar cortes de canto entre amostras.
+O estado das [gravações](campaign-recordings.md) pertence ao escopo da campanha. Reconectar o Y.Doc ou trocar de cena preserva o aviso e a chamada.
+
+Para [materiais](campaign-media.md), `media-present` é stateless, dirigido por conexão após verificar publicação, identidade e concessão. Nunca coloque título, URL, arquivo, referências ou instruções da geração no documento ou na presença.
+
+Desde a DND-96, a [perspectiva](campaign-vision.md) chega em lotes privados `perspective`. O Y.Doc comum só mantém metadados; o controlador envia o documento filtrado de desenhos e os cursores por conexão. Para [barreiras](campaign-barriers.md), envie `command` com `kind: barriers`. A sala responde ao autor da prévia com `allowed` ou `obstructed`.
+
+A [exploração](campaign-exploration.md) envia apenas o manifesto privado e suas diferenças em `perspective`. `cover` antecipa o bloqueio de apresentação de lotes sensíveis e `replace` identifica a troca de perspectiva. O cliente recupera os pixels lembrados por HTTP autenticado.
 
 O cliente assina [combate](campaign-combat.md) com `combat-watch` a cada admissão. A fila da sala recebe `combat` e `sheet-roll`, envia `combat-part`/`combat-state` por destinatário e confirma só ao autor. Escritas externas usam `server/combat-refresh.ts` para entrar na mesma fila.
 

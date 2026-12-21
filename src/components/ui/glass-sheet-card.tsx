@@ -60,6 +60,8 @@ interface GlassSheetCardProps {
     actionTone?: "danger" | "warning"
     onAction?: (sheet: CharacterSheet) => void
     isActionPending?: boolean
+    /** Rodapé opcional dentro do card (ações extras); o clique nele não abre a ficha. */
+    footer?: React.ReactNode
 }
 
 export function GlassSheetCard({
@@ -76,6 +78,7 @@ export function GlassSheetCard({
     actionTone = "danger",
     onAction,
     isActionPending,
+    footer,
 }: GlassSheetCardProps) {
     const handleOpen = () => {
         onOpen?.(sheet)
@@ -222,6 +225,15 @@ export function GlassSheetCard({
                 </div>
                 </div>
             </div>
+            {footer && (
+                <div
+                    data-sheet-card-footer=""
+                    className="flex flex-wrap items-center gap-2 border-t border-white/10 px-4 py-2"
+                    onClick={(event) => event.stopPropagation()}
+                >
+                    {footer}
+                </div>
+            )}
         </GlassCard>
     )
 }

@@ -1,5 +1,11 @@
 # Operação do LiveKit no D&Dicas
 
+## Gravações de campanha (DND-100)
+
+Configure **Integrações → LiveKit → Retenção do áudio das sessões**. A imagem de execução inclui FFmpeg e FFprobe. O destino S3 privado precisa permitir leitura da política de versionamento, escrita, HEAD, GET por intervalo e exclusão; em buckets versionados, também listar e remover versões. Confira a rota interna entre Egress e MinIO. Uma política de bloqueio de objetos pode manter a limpeza pendente.
+
+O provedor pode enviar eventos assinados a `POST /api/livekit/webhook` na implantação correspondente. Sem webhook há reconciliação periódica. Mantenha `livekit-recovery` ligado. Em falhas de pausa, confira os Egress da sessão e a disponibilidade do serviço antes de retomar. Nunca exclua a sala da campanha para limpar um Egress. Consulte [validação](validacao-dnd-100.md).
+
 ## Chamada da campanha (DND-94)
 
 Mantenha a reativação remota de microfone desabilitada no servidor LiveKit (`room.enable_remote_unmute: false`). Confira a configuração efetiva antes do aceite. Somente o jogador pode voltar a transmitir depois do silenciamento pelo mestre. Não conceda privilégios administrativos aos JWTs de participantes. Teste a troca de publicação e a saída do jogador antes de repetir uma moderação recusada. Para ouvir após bloqueio de autoplay, use **Ouvir chamada**. Se o navegador não oferecer seleção de saída, use a configuração do sistema. [Matriz e evidências](validacao-dnd-94.md).

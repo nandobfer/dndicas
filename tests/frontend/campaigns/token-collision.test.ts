@@ -42,7 +42,7 @@ function setup(editor?: import("@/features/campaigns/table/editor/interaction").
     const move = (x: number, y: number) => tool.tool.move({ x, y }, new PointerEvent("pointermove", { shiftKey: true }))
     return { ...tool, actions, move }
 }
-it.each([true, false])("mantém a última autorização entre soltura e resposta: sucesso=%s", async (success) => {
+it.each([true, false])("projeta a soltura livre além da prévia atrasada: sucesso=%s", async (success) => {
     const { actions, tool, move, movement } = setup()
     const request = Promise.withResolvers<{ revision: number }>()
     const queue = new PendingMoves(() => request.promise, vi.fn(), vi.fn())
@@ -51,7 +51,7 @@ it.each([true, false])("mantém a última autorização entre soltura e resposta
     move(110, 40)
     movement({ x: 70, y: 0 }, 1)
     tool.finish({ x: 130, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
-    expect(queue.project(board)?.items[0].position.x).toBe(105)
+    expect(queue.project(board)?.items[0].position.x).toBe(125)
     expect(queue.project({ ...board, barriers: { ...board.barriers, stamp: "nova" } })?.items[0].position.x).toBe(35)
     if (success) {
         board.items = [{ ...t, revision: 2, position: { x: 125, y: 35 } }]
@@ -59,6 +59,39 @@ it.each([true, false])("mantém a última autorização entre soltura e resposta
     } else request.reject()
     await vi.waitFor(() => expect(queue.entries).toHaveLength(0))
     expect(queue.project(board)?.items[0].position.x).toBe(success ? 125 : 35)
+})
+it("encaixa o último trecho autorizado ao soltar contra uma parede", async () => {
+    const { actions, tool, move, movement } = setup()
+    const request = Promise.withResolvers<{ revision: number }>()
+    const queue = new PendingMoves(() => request.promise, vi.fn(), vi.fn())
+    actions.commit.mockImplementation((cmd, position) => queue.push(cmd, position))
+    const board = { version: 1, revision: 1, items: [t], conflicts: [], barriers: { stamp: "inicial", enabled: true, doors: [] } }
+    move(140, 40)
+    move(210, 40)
+    movement({ x: 100, y: 0 }, 1, true)
+    tool.finish({ x: 210, y: 40 }, new PointerEvent("pointerup"))
+    expect(queue.entries[0].cmd).toMatchObject({ position: { x: 135, y: 35 }, free: false, path: [{ x: 100, y: 0 }] })
+    expect(queue.project(board)?.items[0].position.x).toBe(105)
+    board.items = [{ ...t, revision: 2, position: { x: 105, y: 35 } }]
+    request.resolve({ revision: 2 })
+    await request.promise
+    expect(queue.entries).toHaveLength(0)
+    expect(queue.project(board)?.items[0].position.x).toBe(105)
+})
+it("encaixa antes do primeiro allowed mantendo o caminho bruto", () => {
+    const { actions, tool } = setup()
+    tool.finish({ x: 100, y: 40 }, new PointerEvent("pointerup"))
+    expect(actions.commit).toHaveBeenCalledWith(expect.objectContaining({ position: { x: 95, y: 35 }, path: [{ x: 60, y: 0 }] }), {
+        x: 105,
+        y: 35,
+    })
+})
+it.each([40, 55])("cancela a prévia sem gravar na origem (%i)", (x) => {
+    const { actions, move, tool } = setup()
+    move(130, 40)
+    tool.finish({ x, y: 40 }, new PointerEvent("pointerup"))
+    expect(actions.commit).not.toHaveBeenCalled()
+    expect(actions.send).toHaveBeenLastCalledWith(expect.anything(), true)
 })
 it("descarta a segunda obstrução do caminho anterior sem perder o desvio autorizado", () => {
     const { actions, move, movement, state, tool } = setup()
@@ -127,7 +160,11 @@ it.each([0, 3])("mantém a seleção mista unida ao voltar à origem com autoriz
     move(40 + offset, 40)
     expect(actions.send.mock.calls.at(-1)?.[0]).toMatchObject({
         position: t.position,
-        path: [{ x: 70, y: 0 }, { x: 140, y: 0 }, { x: offset, y: 0 }],
+        path: [
+            { x: 70, y: 0 },
+            { x: 140, y: 0 },
+            { x: offset, y: 0 },
+        ],
     })
     const check = (delta: number) => {
         expect(state.local[0].position.x).toBe(t.position.x + delta)

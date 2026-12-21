@@ -1,5 +1,7 @@
 # Dados da mesa publicada · DND-91
 
+As rolagens de ficha usam rótulo da ação sem o nome espacial da criatura. `publicRoll` também suprime o sufixo de nomes em registros antigos. Veja [visão](campaign-vision.md).
+
 `sheet-roll` leva uma escolha mecânica e a revisão da instância. `resolveRoll` lê a origem oficial e exige ao menos uma representação pública. `commitRoll` salva a iniciativa pendente e o lançamento juntos. O histórico guarda o tipo e o nome do token público em `label`, sem chave da ficha. Veja [combate](campaign-combat.md).
 
 ## Preparação e apresentação
@@ -23,6 +25,18 @@ O seletor exibe as sete miniaturas do [motor](dice-roller.md) com a cor atual do
 `server/realtime/room.ts` revalida sessão, Perfix (`campaigns.play`), identidade efetiva e vínculo antes da operação e para cada destinatário. O pacote stateless `dice-roll` leva `operation` (UUID), `terms`, `mode` e `modifierParts`. Os schemas estritos em `dice/schema.ts` e `server/realtime/gestures.ts` impedem atribuir autor, forçar resultados ou selecionar destinatários.
 
 `server/dice-rolls.ts` verifica vínculo, campanha ativa, publicação e versão de acesso na transação. Reutiliza a revisão crescente da campanha como sequência, com possíveis intervalos entre lançamentos. Só sorteia após disputar a escrita. Guarda o sorteio entre tentativas do driver. `campaign_dice_rolls` tem unicidade por campanha + operação, por campanha + sequência e por `rollId`, sem expiração. Nome e cor são históricos. `sessionId` fica ausente até existir sessão de partida. A auditoria `RolagemCampanha` ocorre na criação. A entrega pública passa por `server/dice-dto.ts`.
+
+### Autoria pelo personagem (DND-114)
+
+O nome gravado em `author.name` sai de `resolveActing` (`server/acting.ts`), nunca do cliente. O pacote `dice-roll` aceita `as` (id do token ativo, congelado no início da rolagem e reenviado igual nas recuperações; entra na assinatura da operação). Regras:
+
+- mestre sem token, com vários tokens ou com token não público (oculto, camada do mestre, pseudo-token): `mestre`, em minúsculas;
+- mestre com token público: nome do token;
+- jogador com NPC público delegado com `permissions.move` (mesmo travado): nome do NPC;
+- demais casos do jogador: o token do próprio personagem na cena ativa, senão o personagem ativo mais antigo (`sheet.name`), senão o nome da conta;
+- rolagem de ficha (`sheet-roll`): o nome da criatura da própria rolagem.
+
+A visão dinâmica não filtra o nome: só o token público dá nome, e todos veem o mesmo. `memberId`, cor e auditoria continuam pelo vínculo; a auditoria registra `as` e o nome. Rolagens antigas mantêm o nome da conta.
 
 Uma nova operação produz `dice-result` para a sala e `dice-ack` para o autor. Repetição compatível devolve só `dice-ack`; conflito resulta em `dice-refused`. O editor, o Pusher e o documento colaborativo não recebem a operação.
 

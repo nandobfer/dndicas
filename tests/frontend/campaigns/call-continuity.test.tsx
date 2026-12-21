@@ -4,6 +4,17 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import Layout from "@/app/(dashboard)/campanhas/[id]/layout"
 import { renderWithQueryClient } from "../test-utils"
 import { CampaignPage } from "@/features/campaigns/components/CampaignPage"
+import { EventEmitter } from "node:events"
+import { RecordingPanel } from "@/features/campaigns/components/recordings/RecordingPanel"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import type { Campaign } from "@/features/campaigns/types"
+const bus = new EventEmitter()
+const current = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/pusher/client", () => ({
+    isPusherClientAvailable: () => true,
+    acquireChannel: () => ({ bind: bus.on.bind(bus), unbind: bus.off.bind(bus) }),
+    releaseChannel: vi.fn(),
+}))
 const mocks = vi.hoisted(() => ({ stop: vi.fn(), connect: vi.fn(), attach: vi.fn(), detach: vi.fn(), setVolume: vi.fn(), click: vi.fn() }))
 let pusher = true,
     published = false,
@@ -11,7 +22,10 @@ let pusher = true,
     media: (reconnecting: boolean) => void
 const page = (table = false) =>
     Layout({ params: Promise.resolve({ id: "c" }), children: <CampaignPage key={table ? "mesa" : "lobby"} campaignId="c" table={table} /> })
-vi.mock("next/navigation", () => ({ useRouter: () => ({}) }))
+vi.mock("next/navigation", () => {
+    const router = {}
+    return { useRouter: () => router }
+})
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
 vi.mock("@/features/campaigns/hooks/useCampaignRealtime", () => ({
     useCampaignPresence: () => (pusher ? { online: ["a"] } : null),
@@ -29,7 +43,13 @@ vi.mock("@/features/campaigns/components/tokens/TokenWorkspace", () => ({
 }))
 vi.mock("@/features/campaigns/hooks/useCampaigns", () => ({ useCampaign: () => ({ data: campaign }), useCampaignAction: () => ({}) }))
 vi.mock("@/lib/api", () => ({
-    api: { post: async () => ({ data: { participants: [{ identity: "r", memberId: "2" }] } }) },
+    api: {
+        get: current,
+        post: async (path: string) =>
+            path.endsWith("/realtime/access")
+                ? { data: { data: { url: "ws://test.invalid", name: "table", token: "mock" } } }
+                : { data: { participants: [{ identity: "r", memberId: "2" }] } },
+    },
     unwrapApi: (v: unknown) => v,
 }))
 vi.mock("@/features/livekit/client/session", () => ({
@@ -126,3 +146,86 @@ it("abre mesa por gesto, revalida versão e encerra ao arquivar", async () => {
     campaign.status = "active"
     campaign.accessVersion = 1
 })
+it("reabre o transporte da mesa, reconcilia a revisão e mantém a mesma faixa na chamada", async () => {
+    vi.clearAllMocks()
+    vi.stubGlobal("isSecureContext", true)
+    vi.stubGlobal("RTCPeerConnection", class {})
+    const sockets: EventTarget[] = []
+    vi.stubGlobal(
+        "WebSocket",
+        class extends EventTarget {
+            static OPEN = 1
+            readyState = 1
+            send() {}
+            close() {
+                this.readyState = 3
+            }
+            constructor() {
+                super()
+                sockets.push(this)
+                queueMicrotask(() => this.dispatchEvent(new Event("open")))
+            }
+        },
+    )
+    const { useCampaignRealtime } = await vi.importActual<typeof import("@/features/campaigns/hooks/useCampaignRealtime")>(
+        "@/features/campaigns/hooks/useCampaignRealtime",
+    )
+    const { useTableSession } = await vi.importActual<typeof import("@/features/campaigns/table/realtime/session")>(
+        "@/features/campaigns/table/realtime/session",
+    )
+    let room: ReturnType<typeof useTableSession>["room"] = null
+    function Probe() {
+        useCampaignRealtime("a", "c")
+        room = useTableSession(campaign as Campaign, "scene", 1).room
+        return <RecordingPanel compact />
+    }
+    let revision = 3
+    current.mockImplementation(async () => ({
+        data: { id: "rec", revision, status: "recording", elapsed: revision * 10000, now: Date.now() },
+    }))
+    const v = renderWithQueryClient(
+        await Layout({
+            params: Promise.resolve({ id: "c" }),
+            children: (
+                <>
+                    <CampaignPage campaignId="c" />
+                    <Probe />
+                </>
+            ),
+        }),
+    )
+    fireEvent.click(await screen.findByText("Entrar na chamada"))
+    await waitFor(() => expect(mocks.attach).toHaveBeenCalledOnce())
+    const audio = document.querySelector("audio")
+    const admit = () =>
+        act(() => {
+            room!.provider!.configuration.onStateless({ payload: JSON.stringify({ type: "roster", members: [] }) })
+        })
+    await waitFor(() => expect(sockets).toHaveLength(1))
+    admit()
+    expect(room!.ready).toBe(true)
+    expect(screen.getAllByText(/Gravando.*00:00:3/).length).toBeGreaterThan(0)
+    act(() => {
+        sockets[0].dispatchEvent(new CloseEvent("close", { code: 1006 }))
+    })
+    expect(room!.ready).toBe(false)
+    revision++
+    act(() => {
+        bus.emit(CAMPAIGN_EVENTS.recording, { campaignId: "c", revision })
+    })
+    await screen.findAllByText(/Gravando.*00:00:4/)
+    await waitFor(() => expect(sockets).toHaveLength(2), { timeout: 3500 })
+    admit()
+    expect(room!.ready).toBe(true)
+    const reads = current.mock.calls.length
+    act(() => {
+        bus.emit(CAMPAIGN_EVENTS.recording, { campaignId: "c", revision: 3 })
+    })
+    expect(current).toHaveBeenCalledTimes(reads)
+    expect(screen.getAllByText(/Gravando.*00:00:4/).length).toBeGreaterThan(0)
+    expect(document.querySelector("audio")).toBe(audio)
+    expect(mocks.connect).toHaveBeenCalledOnce()
+    expect(mocks.attach).toHaveBeenCalledOnce()
+    expect(mocks.stop).not.toHaveBeenCalled()
+    v.unmount()
+}, 10000)

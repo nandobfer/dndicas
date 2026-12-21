@@ -39,16 +39,28 @@ export function executeCommand(
     }
     if (!owner) throw forbidden()
     switch (cmd.action) {
+        case "replaceImage": {
+            if (t.kind !== "image" || !access({ ...t, assetId: cmd.assetId }).asset) throw invalid()
+            return [
+                { id: t.id, before: t, after: { ...t, assetId: cmd.assetId, framing: cmd.framing ? normalizeFraming(cmd.framing) : t.framing } },
+            ]
+        }
         case "create": {
             const tok = newToken(cmd.origin, uuid(), revision, cmd.position, order),
                 link = access(tok)
-            if (link.missing) throw invalid()
+            if (link.missing || (tok.sight?.member && tok.sight.member !== link.responsible)) throw invalid()
             if (link.asset) tok.size.height = Math.max(0.1, Math.min(100, link.asset.ratio))
+            if (tok.kind === "image") tok.framing = normalizeFraming(tok.framing)
             tok.position = snapTokenPosition(grid, cmd.position, tok.size, cmd.free)
             return [inserted(tok)]
         }
         case "edit":
             return selected.map((item, index) => {
+                if (cmd.patch.sight) {
+                    const { member } = cmd.patch.sight
+                    if (item.kind === "npc" ? member && member !== access(item).responsible : item.kind !== "character" || member)
+                        throw invalid()
+                }
                 const next = update(item, cmd.patch)
                 if (item.layer !== next.after.layer) next.after.order = order + index
                 if (

@@ -102,3 +102,16 @@ it("mantém a projeção e o histórico privados mesmo com curinga e UUID conhec
     expect(await secretResponse.json()).toEqual(await missingResponse.json())
     expect(JSON.stringify(user.publish.mock.calls)).not.toContain(secret)
 })
+it("sinaliza a preparação privada pendente só ao mestre na mesa (DND-117)", async () => {
+    const graph = corridor(true, true)
+    await Barriers.create({ campaignId: id, sceneId, stamp: "", live: { ...graph, walls: [], doors: [], vertices: [] }, base: graph, draft: graph, draftStamp: "d" })
+    const owner = (await (await get()).json()).data
+    expect(owner).toMatchObject({ pending: true, stamp: "" })
+    expect(owner.graph.walls).toHaveLength(0)
+    user.id = "admin"
+    const text = await (await get()).text()
+    expect(text).not.toContain("pending")
+    expect(text).not.toContain("battlemap")
+    expect(text).not.toContain(graph.doors[0].id)
+    expect(JSON.parse(text).data.graph).toBeUndefined()
+})

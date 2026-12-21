@@ -52,7 +52,7 @@ exports.access = async (req, res, app, id, user) => {
     const { sceneId, version, accessVersion, clientId, cursor } = JSON.parse(data)
     const grant = await app.admit(
         { id, sceneId, version, accessVersion },
-        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + 60000 },
+        { id: user, realUserId: user, viewAs: "none", expires: Date.now() + (process.argv.includes("--vision") ? 300000 : 60000) },
         clientId,
         cursor,
     )
@@ -76,6 +76,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         publicUrl: `ws://127.0.0.1:${port}/ws`,
         serverKey,
     })
+    if (process.argv.includes('--battlemaps')) return require('./table-battlemaps.cjs').run({pages,route,base,out,command,character,scene,map:{id:mapId,versionId:mapVersionId}})
     await command(`/scenes/${scene}/tokens/commands`, {
         action: "create",
         origin: { kind: "character", name: "Lia", characterId: character },
@@ -83,8 +84,10 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         free: false,
     })
     if(process.argv.includes('--combat'))return require('./table-combat.cjs').run({pages,route,base,out,command,scene})
+    if (process.argv.includes("--vision")) return (await import("./table-vision.cjs")).run({ pages, route, base, out, command, scene })
     if (process.argv.includes('--barriers')) return require('./table-barriers.cjs').run({pages,route,base,out,command,scene,mapId,mapVersionId})
     await command(`/scenes/${scene}/activate`, {}, 2, 1)
+    if(process.argv.includes('--media')) return require('./table-media.cjs').run({pages,route,base})
     if(process.argv.includes('--dice')) return require('./table-dice.cjs').run({pages,route,base,out,command,mapId,mapVersionId})
     const [m, p, q] = pages,
         stats = pages.map(() => ({ http: 0, background: 0, received: 0, sent: 0, bytes: 0, frames: [], ack: 0 }))

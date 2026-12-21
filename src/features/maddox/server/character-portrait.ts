@@ -73,9 +73,10 @@ export function buildCharacterPortraitPrompt(input: CharacterPortraitPromptInput
         return value && value.trim() && value.trim() !== "a definir durante a história" ? [`### ${section.label}\n${plainText(value)}`] : []
     })
     if (profile.length) parts.push(`Perfil do personagem:\n\n${profile.join("\n\n")}`)
-    parts.push("Sem texto, letras, legendas, balões ou molduras na imagem.")
+    parts.push(noLettering)
     return parts.join("\n\n")
 }
+import {noLettering} from '@/features/ai/image-prompts'
 
 async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
     const controller = new AbortController()

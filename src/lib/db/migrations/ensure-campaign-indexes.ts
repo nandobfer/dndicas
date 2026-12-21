@@ -1,3 +1,6 @@
+import {Assets,Shares,Jobs} from '@/features/campaigns/models/media'
+import {Versions} from '@/features/campaigns/models/battlemaps'
+import { Memories, Parts } from "@/features/campaigns/models/exploration"
 import { TableOps, Changes } from "@/features/campaigns/models/table-operations"
 import { Drawings, DrawingOps } from "@/features/campaigns/models/drawings"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
@@ -10,6 +13,10 @@ import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/prepar
 export async function ensureCampaignIndexes(): Promise<void> {
     await Promise.all([
         CampaignModel.createIndexes(),
+        Versions.createIndexes(),
+        Assets.createIndexes(), Shares.createIndexes(), Jobs.createIndexes(),
+        Memories.createIndexes(),
+        Parts.createIndexes(),
         Barriers.createIndexes(),
         Drawings.createIndexes(),
         DrawingOps.createIndexes(),

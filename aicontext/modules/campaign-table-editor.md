@@ -1,5 +1,9 @@
 # Editor da mesa publicada · DND-109
 
+Na seleção mista (DND-113), a soltura aplica `groupOffset` a tokens e desenhos juntos, inclusive quando a última prévia autorizada ainda está em trânsito. A projeção dura até a atualização das revisões de cada alvo ou a recusa do grupo. Voltar à casa da âncora encerra a prévia sem gravar. Continuam valendo o corte por obstrução e o limite de 900 amostras.
+
+O comando `vision` compartilha a revisão de barreiras e o histórico do editor. Operações mistas e reversões de jogadores validam a [perspectiva atual](campaign-vision.md).
+
 As edições de [barreiras](campaign-barriers.md) entram na pilha compartilhada. A reversão combina os campos alterados com a geometria vigente; a reversão de movimentos percorre a trajetória em sentido inverso. A preparação mantém pilha própria com `version: -1`.
 
 ## Uso

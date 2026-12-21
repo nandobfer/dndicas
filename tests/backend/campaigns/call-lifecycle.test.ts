@@ -35,6 +35,8 @@ vi.mock("@/features/users/models/user", () => ({
     User: { findById: () => ({ select: () => ({ lean: async () => ({ sessionVersion: 0 }) }) }) },
 }))
 import { config } from "@/features/livekit/server/config"
+import { createHash } from "node:crypto"
+import { invalidateStoredIntegrations } from "@nandobfer/integracoes/server"
 async function seed(env = deployment("livekit")) {
     const { configs } = mongoosePersistence()
     if (!(await configs.exists(env.storage))) await configs.create(env.storage, "admin")
@@ -120,6 +122,35 @@ async function fixture() {
         )
     return { id, memberId: String(player._id), enter, origin }
 }
+it("preserva admissão anterior à retenção até uma troca real do segredo", async () => {
+    const { id, enter } = await fixture()
+    expect((await enter()).status).toBe(200)
+    const { namespace, storage } = deployment("livekit")
+    const legacy = {
+        internalUrl: "http://livekit:7880",
+        publicUrl: "wss://livekit.nandoburgos.dev",
+        namespace,
+        apiKey: namespace,
+        apiSecret: "s".repeat(48),
+    }
+    const revision = createHash("sha1").update(JSON.stringify(legacy)).digest("hex").slice(0, 12)
+    await admissions().updateOne({ campaign: id }, { $set: { revision } })
+    await review(id)
+    expect(remove).not.toHaveBeenCalled()
+    await mongoosePersistence().configs.set(storage, { "publicValues.recordingRetentionDays": 45 }, "admin")
+    invalidateStoredIntegrations()
+    await review(id)
+    expect(remove).not.toHaveBeenCalled()
+    await mongoosePersistence().configs.set(storage, { "secretValues.apiSecret": encryptSecret("x".repeat(48)) }, "admin")
+    invalidateStoredIntegrations()
+    try {
+        await review(id)
+        expect(remove).toHaveBeenCalledOnce()
+    } finally {
+        await seed()
+        invalidateStoredIntegrations()
+    }
+})
 it("POST → DELETE do mestre expulsa sem cron e bloqueia reentrada", async () => {
     const { id, memberId, enter, origin } = await fixture()
     const response = await enter()
@@ -253,7 +284,7 @@ it.each(["closing", "excluída"])("após E11000, a aba atrasada não reabre nem 
         } else {
             await revoke(row!, c)
         }
-        const expected = state === "closing" ? [{ ...row, closing: true }] : []
+        const expected = state === "closing" ? [{ ...row, closing: true, revokedAt: expect.any(Number) }] : []
         expect(await admissions().find({ campaign: id }).toArray()).toEqual(expected)
         allowRetry.resolve()
         const response = await delayed

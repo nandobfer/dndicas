@@ -128,7 +128,7 @@ it.each([
     get.mockResolvedValue(ok([]))
     mount()
     fireEvent.click(screen.getByText("NPCs"))
-    await screen.findByText("Nenhum NPC encontrado.")
+    await screen.findByText("Nenhum NPC na campanha.")
     const operations = new Set<string>()
     const rows = []
     for (const instanceNumber of [1, 2]) {
@@ -166,7 +166,7 @@ it("oferece vincular sem retrato preservando a operação e os PV manuais", asyn
     get.mockResolvedValue(ok([]))
     mount()
     fireEvent.click(screen.getByText("NPCs"))
-    await screen.findByText("Nenhum NPC encontrado.")
+    await screen.findByText("Nenhum NPC na campanha.")
     fireEvent.pointerDown(screen.getByText("Adicionar NPC"), { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByText("Catálogo de Monstros"))
     fireEvent.click(await screen.findByText("Goblin"))

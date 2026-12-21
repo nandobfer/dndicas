@@ -1,10 +1,16 @@
 # Mapas de campanhas humanas · DND-86
 
+[Battlemaps](campaign-battlemaps.md) usa `snapshot` para detectar sobre a versão calibrada, preservando EXIF, grade e arquivo. Uma arte gerada passa por `stageAsset`; só **Salvar mapa** cria o mapa e sua versão calibrada. A geometria fica na preparação privada.
+
+A [exploração](campaign-exploration.md) acompanha a imagem orientada por cena e asset. A grade e a versão da publicação podem mudar sem deslocar a memória. Use a rota privada da mesa para os fragmentos lembrados.
+
 As [ferramentas da mesa](campaign-tools.md) usam `createProjector` com o retângulo atual, dimensões CSS e câmera. O DPR afeta só a resolução interna. `centerOn` espera o fim da captura e descarta pedidos expirados.
 
 Desde a DND-87, `MapViewport` é compartilhado pelo editor e pelas [cenas](campaign-table.md). Preserve versões e arquivos referenciados por preparações e pelo estado publicado, inclusive após arquivamento. A URL de imagem da mesa é independente das URLs privadas desta biblioteca.
 
 `src/features/campaigns/` reúne o domínio. A preparação monta `components/maps/CampaignMaps` somente para o mestre. `useCampaignMaps` consulta por usuário efetivo, campanha, status, página e busca. `campaigns.maps.changed` leva só `campaignId` ao canal privado do mestre, com invalidação na reconexão e consulta periódica de 15 s. Perda de acesso desmonta o editor; falha transitória pausa gravações. A campanha arquivada permite consulta pelo mestre.
+
+Desde a DND-116, o card de mapa tem a miniatura com a versão no canto esquerdo e o menu ⋯ (`CardMenuTrigger`, `aria-label="Ações de {nome}"`) no canto direito, com os mesmos itens de antes (ativos: Detectar paredes e portas, Revisar geometria, Visualizar, Substituir imagem, Duplicar, Arquivar; arquivados: Restaurar). O clique, o ponteiro e o teclado no menu não abrem o editor. O rodapé tem um único botão em largura total: **Editar** (ou **Visualizar** em mapa arquivado ou campanha encerrada). A barra traz "Enviar mapa" como ação principal e "Gerar mapa com IA" como secundária. `useCampaignMaps` usa `placeholderData: keepPreviousData` e expõe `refreshing`: a grade anterior fica na tela (esmaecida e com `aria-busy`) durante busca, filtro e paginação. Estados: vazio, arquivados vazios ("Ver ativos"), busca sem resultado ("Limpar busca") e erro (salvamento pausado, "Tentar novamente").
 
 ## API e storage
 

@@ -26,6 +26,7 @@ import type { AiProviderId } from "./providers"
 export type { AiStreamEvent, AiUsage, PreparedModel } from "@nandobfer/integracoes/modules/integrations/ia/ai/stream"
 
 export interface AiStreamRequest extends Omit<LibAiStreamRequest, "session" | "provider"> {
+    dispatch?: () => Promise<void>
     provider: AiProviderId
     /** Conversa (histórico + última mensagem do usuário), alternativa ao `prompt`. */
     messages?: ModelMessage[]
@@ -143,7 +144,9 @@ export async function* streamAi(request: AiStreamRequest): AsyncGenerator<AiStre
             : files.length
               ? { messages: [{ role: "user", content: [{ type: "text", text: request.prompt }, ...files.map((file) => ({ type: "file" as const, data: file.data, mediaType: file.mediaType, ...(file.filename ? { filename: file.filename } : {}) }))] }] }
               : { prompt: request.prompt }
+        await request.dispatch?.()
         const result = streamText({
+            ...(request.dispatch ? { maxRetries: 0 } : {}),
             model: prepared.model,
             instructions: request.instructions,
             ...conversation,
@@ -219,7 +222,7 @@ export async function* streamAi(request: AiStreamRequest): AsyncGenerator<AiStre
         }
     } catch (error) {
         if (!request.signal?.aborted) {
-            log.warn({ provider: request.provider, model: request.model, err: error instanceof Error ? error.message : error }, "[ai] falha na geração")
+            log.warn({ provider: request.provider, model: request.model, err: request.dispatch ? 'Falha de geração privada' : error instanceof Error ? error.message : error }, "[ai] falha na geração")
             yield { type: "error", message: describeAiError(error, request) }
         }
     } finally {

@@ -1,6 +1,7 @@
 import type { ClientSession } from "mongoose"
 import { randomUUID } from "node:crypto"
 import type { BarrierCommand } from "../barriers/schema"
+import type { Ambient } from "../vision/schema"
 import type { BarrierChange } from "../models/table-operations"
 import { Barriers, type BarrierRow } from "../models/barriers"
 import { Tokens, type Change } from "../models/tokens"
@@ -12,6 +13,7 @@ import { tokenAccess } from "./token-access"
 import { changed, checked, loadBarriers, mergeGraph, type Scope } from "./barrier-scenes"
 import { forbidden } from "./preparation"
 import { DomainError } from "@/lib/api/route"
+import { MOVE_BLOCKED } from "../barriers/blocked"
 
 export async function applyBarriers(
     scope: Scope,
@@ -20,7 +22,7 @@ export async function applyBarriers(
     member: string,
     size: number,
     sequence: number,
-    cmd: BarrierCommand | undefined,
+    cmd: BarrierCommand | { action: "ambient"; stamp: string; ambient: Ambient } | undefined,
     undo: boolean,
     delta?: BarrierChange,
     stamp?: string,
@@ -45,7 +47,10 @@ export async function applyBarriers(
     } else {
         if (!owner) throw forbidden()
         if (delta) next = undo ? mergeGraph(delta.after, delta.before, before) : mergeGraph(delta.before, delta.after, before)
-        else if (cmd) next = structuredClone(cmd.graph)
+        else if (cmd)
+            next = structuredClone(
+                cmd.action === "ambient" ? { ...before, ambient: cmd.ambient } : { ...cmd.graph, ambient: before.ambient },
+            )
         else throw changed()
     }
     const after = checked(next, before, sequence)
@@ -60,8 +65,10 @@ export function checkMovement(row: BarrierRow, changes: Change[], size: number, 
     const end = moves[0].end
     if (moves.some((m) => Math.hypot(m.end.x - end.x, m.end.y - end.y) > 1e-6)) throw changed()
     const steps = undo ? [...path].reverse().map((p) => ({ x: p.x + end.x, y: p.y + end.y })) : path
+    // Paredes ou portas alteradas durante o arraste são falha real e mantêm o aviso; só a colisão é silenciosa.
+    if ((stamp ?? "") !== row.stamp)
+        throw new DomainError(409, "As paredes ou portas mudaram. Confira o caminho e tente novamente.")
     if (
-        (stamp ?? "") !== row.stamp ||
         !validateGroupMovement(
             moves.map((m) => m.token),
             [...steps, end],
@@ -69,7 +76,7 @@ export function checkMovement(row: BarrierRow, changes: Change[], size: number, 
             resolveBlockingSegments(row.live),
         )
     )
-        throw new DomainError(409, "Movimento bloqueado. Confira o caminho e tente novamente.")
+        throw new DomainError(409, "Movimento bloqueado. Confira o caminho e tente novamente.", MOVE_BLOCKED)
 }
 export function intendedPath(changes: Change[], position: Point, path: Point[] = []) {
     const origin = changes[0]?.before?.position
