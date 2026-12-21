@@ -9,6 +9,7 @@ import { act, renderHook, waitFor } from "@testing-library/react"
 import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
 import type { Campaign } from "@/features/campaigns/types"
 import type { Board } from "@/features/campaigns/tokens/schema"
+import { isTransformEdit, projected } from "@/features/campaigns/tokens/reconciliation"
 import { api } from "@/lib/api"
 vi.mock("@/lib/api", () => ({ api: { post: vi.fn(), get: vi.fn() } }))
 const move = (...ids: string[]) => ({
@@ -55,6 +56,36 @@ it.each([false, true])("espera a revisão no cache real antes da segunda soltura
     await waitFor(() => expect(result.current.moving).toBe(false))
     expect(command).toHaveBeenCalledTimes(adjusted ? 1 : 2)
     expect(result.current.data?.items[0].position.x).toBe(adjusted ? 95 : 175)
+    unmount()
+    client.clear()
+})
+it("mantém o tamanho da alça após soltar até o quadro novo chegar", async () => {
+    const client = new QueryClient()
+    const campaign = { id: "c", me: { id: "m", userId: "u" } } as Campaign
+    const room = new TableSession(campaign, "s", 1, client, vi.fn())
+    room.ready = true
+    const board = (revision: number, width: number) => ({
+        version: 1,
+        revision,
+        conflicts: [],
+        items: [{ id: "a", canMove: true, revision, rotation: 0, position: { x: width * 35, y: width * 35 }, size: { width, height: width } }],
+    })
+    client.setQueryData(room.key, board(1, 1))
+    const command = vi.spyOn(room, "command").mockResolvedValue({ revision: 2, synced: true })
+    const { result, unmount } = renderHook(() => useCampaignTokens(campaign, "s", false, 1, false), {
+        wrapper: ({ children }) =>
+            createElement(QueryClientProvider, { client }, createElement(TableContext.Provider, { value: room }, children)),
+    })
+    act(() => result.current.commit({ action: "edit", targets: [{ id: "a", revision: 1 }], patch: { size: { width: 2, height: 2 }, position: { x: 70, y: 70 } } }))
+    expect(command).toHaveBeenCalledOnce()
+    expect(result.current.data?.items[0].size.width).toBe(2)
+    await act(async () => {})
+    expect(result.current.data?.items[0].size.width).toBe(2)
+    await act(async () => {
+        client.setQueryData(room.key, board(2, 2))
+    })
+    await waitFor(() => expect(result.current.moving).toBe(false))
+    expect(result.current.data?.items[0]).toMatchObject({ revision: 2, size: { width: 2 } })
     unmount()
     client.clear()
 })
@@ -145,6 +176,52 @@ it.each([false, true])("segura o destino após ACK e reconcilia ajuste=%s antes 
     expect(send).toHaveBeenCalledTimes(adjusted ? 1 : 2)
     expect(failed).toHaveBeenCalledTimes(adjusted ? 1 : 0)
     expect(queue.project(official)).toEqual(official)
+})
+const resize = (revision = 1) => ({
+    action: "edit" as const,
+    targets: [{ id: "a", revision }],
+    patch: { size: { width: 2, height: 2 }, position: { x: 35, y: 35 } },
+})
+it("projeta tamanho e ângulo da prévia de quem gira ou redimensiona", () => {
+    const token = { id: "a", revision: 1, position: { x: 0, y: 0 }, size: { width: 1, height: 1 }, rotation: 0 } as Board["items"][number]
+    const preview = { member: "gm", items: [{ id: "a", revision: 1, position: { x: 5, y: 5 }, size: { width: 2, height: 3 }, rotation: 45 }] }
+    expect(projected([token], [preview as never])[0]).toMatchObject({ position: { x: 5, y: 5 }, size: { width: 2, height: 3 }, rotation: 45 })
+    expect(projected([token], [{ member: "gm", items: [{ id: "a", revision: 1, position: { x: 5, y: 5 } }] } as never])[0]).toMatchObject({
+        size: { width: 1, height: 1 },
+        rotation: 0,
+    })
+})
+it("separa a edição das alças da edição do inspetor", () => {
+    expect(isTransformEdit(resize())).toBe(true)
+    expect(isTransformEdit({ action: "edit", targets: [{ id: "a", revision: 1 }], patch: { rotation: 45 } })).toBe(true)
+    expect(isTransformEdit({ action: "edit", targets: [{ id: "a", revision: 1 }], patch: { name: "Lobo", rotation: 45 } })).toBe(false)
+    expect(isTransformEdit({ ...resize(), targets: [{ id: "a", revision: 1 }, { id: "b", revision: 1 }] })).toBe(false)
+})
+it.each([false, true])("segura tamanho e posição da alça até a revisão confirmada (recusa=%s)", async (refused) => {
+    const token = { id: "a", revision: 1, position: { x: 0, y: 0 }, size: { width: 1, height: 1 }, rotation: 0, canMove: true } as Board["items"][number]
+    const board = { items: [token], version: 1, revision: 1, conflicts: [] }
+    const ready = Promise.withResolvers<Board>(),
+        ack = Promise.withResolvers<{ revision: number }>()
+    const send = vi.fn().mockReturnValueOnce(ack.promise).mockResolvedValue({ revision: 3 }),
+        failed = vi.fn()
+    const queue = new PendingMoves(send, vi.fn(), failed, () => ready.promise)
+    queue.push(resize(), undefined, board)
+    queue.push(move("a"))
+    expect(queue.project(board)?.items[0]).toMatchObject({ size: { width: 2, height: 2 } })
+    if (refused) {
+        ack.reject(Error("recusado"))
+        await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
+        expect(failed.mock.calls[0][1]).toMatchObject({ action: "edit" })
+        expect(queue.project(board)).toEqual(board)
+        expect(send).toHaveBeenCalledOnce()
+        return
+    }
+    ack.resolve({ revision: 2 })
+    const official = { ...board, items: [{ ...token, revision: 2, size: { width: 2, height: 2 }, position: { x: 35, y: 35 } }] }
+    ready.resolve(official)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send.mock.calls[1][0].targets).toEqual([{ id: "a", revision: 2 }])
+    expect(failed).not.toHaveBeenCalled()
 })
 it("confirma sem HTTP com sala pronta e recupera o mesmo UUID em queda", async () => {
     const room = new TableSession({ id: "a", me: { userId: "b" }, accessVersion: 4 } as Campaign, "scene", 5, new QueryClient(), vi.fn())

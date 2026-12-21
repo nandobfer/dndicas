@@ -945,6 +945,26 @@ it("serializa a disputa, deduplica o comando e conserva campos de terceiros ao d
     expect((await call({ action: "redo", operation: b.undo })).status).toBe(200)
     expect((await read()).items[0].position).toEqual(position)
 })
+it("grava tamanho e posição da alça numa entrada só do histórico e recusa reposicionar token bloqueado", async () => {
+    expect((await call(add())).status).toBe(200)
+    const b = await read(),
+        patch = { size: { width: 2, height: 2 }, position: { x: 70, y: 70 } }
+    expect((await call({ action: "edit", targets: references(b.items), patch })).status).toBe(200)
+    const resized = await read()
+    expect(resized.items[0]).toMatchObject(patch)
+    expect((await call({ action: "undo", operation: resized.undo })).status).toBe(200)
+    const undone = await read()
+    expect(undone.items[0]).toMatchObject({ size: b.items[0].size, position: point })
+    expect(undone.undo).toBe(b.undo)
+    expect((await call({ action: "redo", operation: undone.redo })).status).toBe(200)
+    const redone = await read()
+    expect(redone.items[0]).toMatchObject(patch)
+    expect((await call({ action: "edit", targets: references(redone.items), patch: { locked: true } })).status).toBe(200)
+    const locked = await read()
+    expect((await call({ action: "edit", targets: references(locked.items), patch: { position: { x: 140, y: 70 } } })).status).toBe(403)
+    expect((await call({ action: "edit", targets: references(locked.items), patch: { size: { width: 3, height: 3 } } })).status).toBe(200)
+    expect((await read()).items[0]).toMatchObject({ position: patch.position, size: { width: 3, height: 3 } })
+})
 it("mantém preparação isolada, copia com outro id e remove somente os tokens da cena excluída", async () => {
     expect((await call(add(), { draft: true })).status).toBe(200)
     expect((await read()).items).toEqual([])

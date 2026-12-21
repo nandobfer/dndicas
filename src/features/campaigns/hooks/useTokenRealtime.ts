@@ -4,7 +4,7 @@ import { acquireChannel, releaseChannel, isPusherClientAvailable } from "@/lib/p
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { CAMPAIGN_EVENTS as events } from "../constants"
 import type { Campaign } from "../types"
-import type { Command } from "../tokens/schema"
+import type { Command, Transform } from "../tokens/schema"
 import { GESTURE_TTL } from "../table/gestures"
 import type { Preview } from "../server/token-realtime"
 import { useRoom } from "../table/realtime/session"
@@ -115,11 +115,11 @@ export function useTokenRealtime(c: Campaign, sceneId: string, version: number, 
             releaseChannel(name)
         }
     }, [user, id, member, sceneId, version, draft, refresh, available])
-    function send(cmd: Command, cancel = false, retry?: "limited" | "expired") {
+    function send(cmd: Command | Transform, cancel = false, retry?: "limited" | "expired") {
         if (draft) return
         if (room) {
             if (cancel) room.end()
-            else if (cmd.action === "move") room.update(cmd)
+            else if (cmd.action === "move" || cmd.action === "transform") room.update(cmd)
             return
         }
         const now = performance.now()

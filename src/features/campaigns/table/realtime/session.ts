@@ -17,7 +17,7 @@ import { TerrainFrame } from "../../vision/terrain-frame"
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
-type Sample = Extract<Command, { action: "move" }> | Visual
+type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
 export class UnconfirmedOperation extends Error {}
 
 export async function postWithRecovery(kind: string, send: () => Promise<DrawingResult>, lookup: () => Promise<DrawingResult | undefined>) {
@@ -80,7 +80,7 @@ type Gesture = {
 }
 /** Quadro com o caminho incremental: só os pontos a partir do último confirmado pela sala. */
 export function framePayload(value: Sample, acked = 0, cut = 0) {
-    if (!("action" in value) || !value.path) return { value }
+    if (!("path" in value) || !value.path) return { value }
     if (!acked || acked > value.path.length) return { cut, value }
     return { from: acked, cut, value: { ...value, path: value.path.slice(acked) } }
 }

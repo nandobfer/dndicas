@@ -42,15 +42,36 @@ export function translateTokenGroup<T extends Shape>(items: T[], g: Grid, p: Poi
     const delta = add(snapTokenPosition(g, p, items[0].size, free), items[0].position, -1)
     return items.map((t) => ({ ...t, position: add(t.position, delta) }))
 }
-export const rotateToken = (t: Shape, p: Point) => (450 + (Math.atan2(p.y - t.position.y, p.x - t.position.x) * 180) / Math.PI) % 360
+/** Passo da alça de rotação sem Shift. */
+export const ROTATION_STEP = 15
+export function rotateToken(t: Shape, p: Point, free = true) {
+    const angle = (450 + (Math.atan2(p.y - t.position.y, p.x - t.position.x) * 180) / Math.PI) % 360
+    return free ? angle : (Math.round(angle / ROTATION_STEP) * ROTATION_STEP) % 360
+}
 export function resizeHandle(t: Shape, s: number) {
     return add(t.position, rotate({ x: (t.size.width * s) / 2, y: (t.size.height * s) / 2 }, t.rotation))
 }
-export function resizeToken(t: Shape, p: Point, s: number, start = resizeHandle(t, s)) {
-    const delta = rotate(add(p, start, -1), -t.rotation)
-    const side = (v: number, d: number) => Math.max(0.1, Math.min(100, v + Math.round((d * 20) / s) / 10))
-    const width = side(t.size.width, delta.x)
-    return { width, height: t.circle ? side(t.size.height, delta.x) : side(t.size.height, delta.y) }
+/** Escalas da grade: ½ célula abaixo de 1 e células inteiras a partir de 1. */
+export const snapTokenSide = (v: number) => (v < 0.75 ? 0.5 : Math.min(100, Math.max(1, Math.round(v))))
+const freeSide = (v: number) => Math.max(0.1, Math.min(100, Math.round(v * 10) / 10))
+/** Redimensiona pela alça com o canto oposto parado; com encaixe, o centro vai ao ponto de `snapTokenPosition`. */
+export function resizeToken(t: Shape, p: Point, grid: Grid, start = resizeHandle(t, grid.size), free = false) {
+    const s = grid.size,
+        d = rotate(add(p, start, -1), -t.rotation),
+        snap = !free && grid.enabled && grid.snap,
+        side = snap ? snapTokenSide : freeSide
+    // O redondo tem um único lado, mesmo que tenha sido gravado com medidas diferentes pelo inspetor.
+    const round = t.circle ? side(Math.max(t.size.width, t.size.height) + Math.max(d.x, d.y) / s) : 0
+    const size = t.circle ? { width: round, height: round } : { width: side(t.size.width + d.x / s), height: side(t.size.height + d.y / s) }
+    const corner = add(t.position, rotate({ x: (t.size.width * s) / 2, y: (t.size.height * s) / 2 }, t.rotation), -1)
+    const center = add(corner, rotate({ x: (size.width * s) / 2, y: (size.height * s) / 2 }, t.rotation))
+    return { size, position: snapTokenPosition(grid, center, size, !snap) }
+}
+const sideLabel = (v: number) => (v === 0.5 ? "½" : v.toLocaleString("pt-BR", { maximumFractionDigits: 1 }))
+/** Valor mostrado junto do cursor durante o gesto das alças. */
+export function transformLabel(patch: { size?: Shape["size"]; rotation?: number }) {
+    if (patch.size) return `${sideLabel(patch.size.width)} × ${sideLabel(patch.size.height)}`
+    return `${Math.round(patch.rotation ?? 0) % 360}°`
 }
 export function framedImage(w: number, h: number, image: Shape["size"], circle: boolean, frame: Shape["framing"]) {
     const k = (circle ? Math.max : Math.min)(w / image.width, h / image.height) * frame.scale
