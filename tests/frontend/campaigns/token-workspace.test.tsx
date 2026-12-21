@@ -174,6 +174,7 @@ it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reaber
         if (scenario === "confirmação") fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
         fireEvent.click(await screen.findByLabelText("Paredes e portas"))
         fireEvent.click(screen.getByText("Descartar rascunho"))
+        fireEvent.click(screen.getByText("Confirmar descarte"))
         if (scenario === "confirmação") {
             fireEvent.click(screen.getByText("Cancelar"))
             expect(await screen.findByText("Descartar")).toBeEnabled()
@@ -263,6 +264,7 @@ it.each([false, true])("permite sair durante a consulta pausada após o descarte
         if (dirty) fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
         fireEvent.click(await screen.findByLabelText("Paredes e portas"))
         fireEvent.click(screen.getByText("Descartar rascunho"))
+        fireEvent.click(screen.getByText("Confirmar descarte"))
         await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("paused"))
         expect(await screen.findByText(/Recarregar sem perder rascunho/)).toBeTruthy()
         expect(screen.getByText("Salvar preparação")).toBeDisabled()
@@ -301,6 +303,7 @@ it.each([false, true])("sincroniza mapa, grade e porta ao descartar a troca sem 
         fireEvent.change(screen.getByLabelText("Nome da cena"), { target: { value: "Local" } })
         fireEvent.click(await screen.findByLabelText("Paredes e portas"))
         fireEvent.click(screen.getByText("Descartar rascunho"))
+        fireEvent.click(screen.getByText("Confirmar descarte"))
         await waitFor(() => expect(reload).toHaveBeenCalledOnce())
         expect(screen.getByText("Descartar rascunho")).toBeDisabled()
         await act(async () => pending.resolve(failure ? undefined : restored))

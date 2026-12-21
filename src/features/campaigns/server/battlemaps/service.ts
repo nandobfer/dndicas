@@ -3,7 +3,7 @@ import { Types, type ClientSession } from "mongoose"
 import { isDeepStrictEqual as same } from "node:util"
 import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
-import { setup, source, edits, apply, type Draft, type Content } from "../../battlemaps/schema"
+import { setup, source, edits, apply, isApproved, analyzed, MANUAL_ISSUE, type Draft, type Content } from "../../battlemaps/schema"
 import { validate } from "../../battlemaps/validation"
 import { fingerprint } from "../../battlemaps/alignment"
 import { emptyGraph } from "../../barriers/schema"
@@ -84,7 +84,8 @@ export function edit(d: Draft, input: unknown) {
     const change = edits.safeParse(input).data
     if (!change) throw invalid()
     const old = d.current,
-        next = { ...old, ...change }
+        next: Content = { ...old, ...change }
+    delete next.approval
     const problem = validate(d, next)
     if (problem) throw invalid(problem)
     const rejected = new Set([...old.rejected, ...old.issues.filter((i) => change.resolved.includes(i.key)).map((i) => i.key)])
@@ -96,10 +97,11 @@ export function edit(d: Draft, input: unknown) {
     next.rejected = [...rejected]
     if (old.asset && !same(change.graph, old.graph)) {
         next.stale = true
+        // Sem análise visual, a edição manual do upload vira uma pendência a conferir. `checked` continua falso: nenhuma
+        // conferência por IA aconteceu (DND-115).
         if (d.upload && !old.checked) {
-            next.checked = true
             next.issues = [
-                { key: "manual", message: "Confira a geometria editada manualmente.", a: { x: 0, y: 0 }, b: { x: d.width, y: d.height } },
+                { key: MANUAL_ISSUE, message: "Confira a geometria editada manualmente.", a: { x: 0, y: 0 }, b: { x: d.width, y: d.height } },
             ]
             next.resolved = []
         }
@@ -111,14 +113,16 @@ export function approve(d: Draft) {
     const c = d.current,
         problem = validate(d, c)
     if (problem) throw invalid(problem)
-    if ((!c.asset && !c.plan) || (c.asset && !c.checked) || c.issues.some((i) => !c.resolved.includes(i.key)))
-        throw invalid("Conclua a conferência e revise as ocorrências.")
+    if (!c.asset && !c.plan) throw invalid("Gere a planta antes de aprovar.")
+    // A análise por IA é opcional (DND-115): só as pendências de uma análise já feita precisam de decisão.
+    if (c.issues.some((i) => !c.resolved.includes(i.key))) throw invalid("Decida as pendências antes de aprovar.")
     if (c.stale) delete c.stale
+    if (c.asset) c.approval = analyzed(c) ? "ai" : "manual"
     d.accepted = c
 }
 export async function save(d: Draft, { campaignId, userId }: Actor, operation: string, session: ClientSession) {
     const c = d.current
-    if (!c.asset || !c.checked || !d.accepted || JSON.stringify(c) !== JSON.stringify(d.accepted)) throw conflict()
+    if (!c.asset || !d.accepted || JSON.stringify(c) !== JSON.stringify(d.accepted) || !isApproved(c)) throw conflict()
     approve(d)
     const map = d.mapId
         ? await Maps.findOne({ _id: d.mapId, campaignId, status: "active" }).session(session)

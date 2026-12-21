@@ -1,7 +1,12 @@
-import { useState, useLayoutEffect, useRef } from "react"
+import { useCallback, useEffect, useState, useLayoutEffect, useRef } from "react"
+import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Checkbox } from "@/core/ui/checkbox"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
+import { Slider } from "@/components/ui/opex/slider"
+import { ChevronDown, Layers } from "lucide-react"
+import { confirmations } from "./battlemap-confirmations"
+import type { Ask } from "./BattlemapConfirm"
 import { withBasePath } from "@/lib/base-path"
 import { SceneViewport } from "../maps/SceneViewport"
 import type { Control } from "../maps/MapViewport"
@@ -16,18 +21,38 @@ import type { Draft, Content } from "../../battlemaps/schema"
 import type { Workspace } from "../../hooks/useCampaignBattlemaps"
 
 const layers = { art: "Arte", grid: "Grade", walls: "Paredes", suggestions: "Sugestões", issues: "Divergências", lights: "Luzes" }
+export type CandidateState = "visible" | "hidden" | "loading"
 export function BattlemapReview({
     campaignId,
     d,
     w,
     dirty,
     reference,
+    ask,
+    imageRevision = d.revision,
+    acceptedRevision = d.revision,
+    placeholder,
+    shown,
+    candidate,
 }: {
     campaignId: string
     d: Draft
     w: Workspace
     dirty: (value: boolean) => void
     reference: boolean
+    ask: Ask
+    /** Revisão em que o conteúdo mudou pela última vez: reservas que só mudam o job não recarregam a prévia. */
+    imageRevision?: number
+    /** Revisão em que a versão aceita mudou pela última vez, usada em "Ver aceita". */
+    acceptedRevision?: number
+    /**
+     * Informa se a candidata atual (arte, ou a planta quando ainda não há arte) está visível na prévia:
+     * `visible`, `hidden` (carregada, mas com a camada Arte oculta) ou `loading` (ainda não está na tela).
+     */
+    candidate?: (state: CandidateState) => void
+    /** Última prévia já exibida, mantida até a próxima decodificar (DND-115). */
+    placeholder?: string
+    shown?: (image: string) => void
 }) {
     const [ctrl, set] = useState<Control | null>(null),
         camera = useRef<Camera | null>(null)
@@ -52,8 +77,22 @@ export function BattlemapReview({
         selected = items[issue % items.length]
     const preview = test ? { ...g, doors: g.doors.map((o) => (open.includes(o.id) ? { ...o, locked: false, open: !o.open } : o)) } : g
     const image = withBasePath(
-        `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${d.revision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,
+        `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${accepted ? acceptedRevision : imageRevision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,
     )
+    // Falha de leitura guardada por imagem: trocar de imagem não herda a falha anterior.
+    const [broken, fail] = useState<string>(),
+        failed = broken === image,
+        loaded = useCallback((ok: boolean) => fail(ok ? undefined : image), [image])
+    useEffect(() => {
+        if (ctrl) shown?.(image)
+    }, [ctrl, image, shown])
+    // A candidata só conta como vista com a imagem pronta e a camada exibida ("Arte" ligada ou "Só imagem").
+    const ready = !!ctrl && !failed && !accepted && (!d.current.asset || d.upload || !reference),
+        showing: CandidateState = !ready ? "loading" : visible.art || original ? "visible" : "hidden"
+    useEffect(() => {
+        candidate?.(showing)
+        return () => candidate?.("loading")
+    }, [candidate, showing])
     function move(n: number) {
         go(n)
         dirty(n !== 0)
@@ -168,9 +207,11 @@ export function BattlemapReview({
     })
     return (
         <>
-            <div className="flex flex-wrap gap-1">
-                <Button size="sm" variant="ghost" onClick={() => show(!panel)}>
-                    Camadas
+            <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Ferramentas do mapa">
+                <div className="flex flex-wrap gap-1 rounded-xl border bg-muted/20 p-1" role="group" aria-label="Visão">
+                <Button size="sm" variant="ghost" aria-expanded={panel} onClick={() => show(!panel)}>
+                    <Layers className="h-3.5 w-3.5" aria-hidden /> Camadas
+                    <ChevronDown className={`h-3 w-3 transition-transform ${panel ? "rotate-180" : ""}`} aria-hidden />
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => solo(!original)}>
                     {original ? "Ver sobreposição" : "Só imagem"}
@@ -180,6 +221,8 @@ export function BattlemapReview({
                         {accepted ? "Ver candidata" : "Ver aceita"}
                     </Button>
                 )}
+                </div>
+                <div className="flex flex-wrap gap-1 rounded-xl border bg-muted/20 p-1" role="group" aria-label="Edição">
                 <Button size="sm" disabled={accepted || test || original || !visible.walls} onClick={() => tool(!edit)}>
                     {edit ? "Fechar ferramentas" : "Editar paredes"}
                 </Button>
@@ -207,6 +250,7 @@ export function BattlemapReview({
                         Guardar ajustes
                     </Button>
                 )}
+                </div>
             </div>
             <div className="flex min-h-80 flex-1 flex-col gap-2 md:flex-row">
                 <div className="relative flex min-h-64 min-w-0 flex-1">
@@ -214,7 +258,21 @@ export function BattlemapReview({
                         retained={camera}
                         map={{ width: d.width, height: d.height, image, grid: { ...d.grid, enabled: visible.grid && !original } }}
                         onControl={set}
+                        onReady={loaded}
                     />
+                    {/* Na falha de leitura, a camada sai para o aviso e o "Tentar novamente" da viewport ficarem visíveis. */}
+                    {!ctrl &&
+                        !failed &&
+                        (placeholder && placeholder !== image ? (
+                            <img
+                                src={placeholder}
+                                alt="Prévia anterior"
+                                data-testid="battlemap-previous-preview"
+                                className="pointer-events-none absolute inset-0 size-full rounded-xl bg-slate-950 object-contain"
+                            />
+                        ) : (
+                            <Skeleton className="pointer-events-none absolute inset-0 rounded-xl" data-testid="battlemap-preview-loading" />
+                        ))}
                     {ctrl && editing && (
                         <BarrierTools
                             geometryOnly
@@ -242,7 +300,7 @@ export function BattlemapReview({
                     )}
                 </div>
                 {panel && (
-                    <aside className="max-h-60 space-y-3 overflow-auto rounded-xl border p-3 text-sm md:max-h-none md:w-72">
+                    <aside aria-label="Camadas e pendências" className="max-h-72 space-y-3 overflow-auto rounded-xl border bg-muted/20 p-3 text-sm md:max-h-none md:w-72">
                         <p>
                             {d.grid.size} px · {d.grid.distance} {d.grid.unit}/célula · {g.walls.length} paredes · {g.doors.length} portas
                         </p>
@@ -254,10 +312,18 @@ export function BattlemapReview({
                                 </label>
                             ))}
                         </div>
-                        <label>
-                            Opacidade{" "}
-                            <input type="range" min={0} max={1} step={0.05} value={opacity} onChange={(e) => fade(+e.target.value)} />
-                        </label>
+                        <div className="space-y-1">
+                            <span id="battlemap-opacity">Opacidade da sobreposição · {Math.round(opacity * 100)}%</span>
+                            <Slider
+                                aria-labelledby="battlemap-opacity"
+                                min={0}
+                                max={1}
+                                step={0.05}
+                                value={opacity}
+                                onChange={fade}
+                                formatValue={(v) => `${Math.round(v * 100)}%`}
+                            />
+                        </div>
                         <p>Contínua: parede · Pontilhada: sugestão · Faixa amarela: vão sugerido · !: revisar.</p>
                         {test && (
                             <section className="space-y-2">
@@ -311,12 +377,12 @@ export function BattlemapReview({
                                             <Button
                                                 size="sm"
                                                 onClick={() => {
-                                                    const { removed } = matchDoors(c, selected)
-                                                    const warning = removed.length
-                                                        ? `\nRemoções: ${removed.join("; ")}. Vãos novos serão comuns, fechados e sem tranca.`
-                                                        : ""
-                                                    if (!selected.target || window.confirm(`Substituir esta parede e seus vãos?${warning}`))
-                                                        change(decide(c, selected, true))
+                                                    const next = decide(c, selected, true)
+                                                    if (!selected.target) return change(next)
+                                                    ask(confirmations.replaceWall(matchDoors(c, selected).removed), (o) => {
+                                                        change(next)
+                                                        o.onSuccess()
+                                                    })
                                                 }}
                                             >
                                                 Aceitar sugestão

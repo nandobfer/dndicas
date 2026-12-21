@@ -60,10 +60,16 @@ export type Content = z.infer<typeof edits> & {
     plan?: Layout
     asset?: string
     stale?: boolean
+    /** Existe resultado de análise visual (detecção ou conferência). Não é a aprovação do mestre. */
     checked: boolean
+    /** Aprovação da arte pelo mestre (DND-115): manual, ou depois de decidir as pendências de uma análise por IA. */
+    approval?: Approval
     issues: Issue[]
     rejected: string[]
 }
+export type Approval = "manual" | "ai"
+export type FailureCode = "provider-limit" | "unavailable" | "invalid" | "failed"
+export type Failure = { stage: Stage; code: FailureCode }
 export type Draft = Dimensions & {
     id: string
     revision: number
@@ -77,7 +83,10 @@ export type Draft = Dimensions & {
     saved?: number
     lastSaved?: Content
     job?: string
+    /** Etapa do trabalho em andamento, para mostrar o que está sendo gerado (DND-115). */
+    running?: Stage
     error?: string
+    failure?: Failure
     scene?: string
     stamp?: string
     sceneRevision?: number
@@ -91,5 +100,18 @@ export const apply = z.strictObject({
     replace: z.boolean(),
 })
 export type Stage = "plan" | "image" | "detect" | "review"
-export type Balance = { remaining: number; next?: number; available: boolean }
-export type Availability = { image: Balance; plan: Balance; vision: Balance }
+export type UnavailableReason = "disabled" | "model" | "provider" | "references"
+export type StageAvailability = { available: boolean; reason?: UnavailableReason }
+/** Disponibilidade por etapa, sem saldo nem cota interna (DND-115). `configurable`: a pessoa pode abrir a configuração do agente. */
+export type Availability = { image: StageAvailability; plan: StageAvailability; vision: StageAvailability; configurable: boolean }
+/** Versão aprovada pelo mestre: `approval` ou, em rascunhos anteriores ao DND-115, `checked` com a arte aceita. */
+export const isApproved = (c: Content) => !!c.asset && (!!c.approval || c.checked)
+/** Chave da pendência criada quando o upload é editado sem análise visual. */
+export const MANUAL_ISSUE = "manual"
+/**
+ * Existe resultado real de análise por IA. Antes do DND-115, editar um upload sem análise marcava `checked` e criava
+ * só a pendência manual: esse caso legado continua sendo conferência manual.
+ */
+export const analyzed = (c: Content) => c.checked && !(c.issues.length > 0 && c.issues.every((i) => i.key === MANUAL_ISSUE))
+/** Origem da aprovação exibida e auditada; rascunhos legados sem `approval` derivam da análise real. */
+export const approvalOf = (c: Content): Approval => c.approval ?? (analyzed(c) ? "ai" : "manual")

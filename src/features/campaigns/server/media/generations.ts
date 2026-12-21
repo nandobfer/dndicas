@@ -26,10 +26,12 @@ export async function settings() {
     }
 }
 const day = 86400000
-export async function quota(a: Actor, limits: { campaign: number; user: number }, session: ClientSession | null = null, analysis = false) {
+// Cota da mídia da campanha. Battlemaps não entram nela nem são bloqueados por ela (DND-115).
+export async function quota(a: Actor, limits: { campaign: number; user: number }, session: ClientSession | null = null) {
     const all = await Jobs.find({
         campaignId: a.campaignId,
-        analysis: analysis ? true : { $ne: true },
+        battlemap: { $exists: false },
+        analysis: { $ne: true },
         counts: true,
         createdAt: { $gt: new Date(Date.now() - day) },
     })

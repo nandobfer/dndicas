@@ -5,32 +5,60 @@ import { logger } from "@/lib/logger"
 import { Jobs } from "../../models/media"
 import { MapAssets } from "../../models/maps"
 import { Versions } from "../../models/battlemaps"
-import { analysis, layout, type Draft, type Content, type Stage } from "../../battlemaps/schema"
+import {
+    analysis,
+    layout,
+    type Availability,
+    type Draft,
+    type Content,
+    type FailureCode,
+    type Stage,
+    type StageAvailability,
+} from "../../battlemaps/schema"
 import { compilePlan } from "../../battlemaps/geometry"
 import { validate } from "../../battlemaps/validation"
 import { compare } from "../../battlemaps/alignment"
 import { gridToWorld } from "../../maps/geometry"
 import { actor, checkGeneratorAccess, denied, type Actor } from "../media/access"
-import { quota, settings, availability as images, schedule } from "../media/generations"
+import { settings, schedule } from "../media/generations"
 import { requireCampaignOwner, missing } from "../access"
 import { stageAsset, readAsset, discardAsset } from "../map-assets"
 import { bestRatio, inspectImage, normalize, reference } from "./artwork"
+import { providerLimited } from "../../battlemaps/provider-limit"
 
 type Row = InstanceType<typeof Jobs>
-const unavailable = () => new DomainError(409, "Confira o modelo e as referências em Integrações › Provedores de IA.")
-export async function capacity(a: Actor) {
+const unavailable = (stage: Stage) =>
+    new DomainError(
+        409,
+        stage === "image"
+            ? "Gerador de imagens indisponível. Confira o modelo com referências em Integrações → Agentes → Gerador de imagens."
+            : stage === "plan"
+              ? "Planta indisponível. Confira a etapa Planta em Integrações → Agentes → Battlemaps."
+              : "Análise visual indisponível. Confira Detecção e conferência em Integrações → Agentes → Battlemaps.",
+        "BATTLEMAP_STAGE_UNAVAILABLE",
+    )
+/** Disponibilidade por etapa, sem saldo nem cota interna (DND-115). O motivo é um código seguro, traduzido no cliente. */
+export async function capacity(configurable: boolean): Promise<Availability> {
     const { loadBattlemap } = await import("@/features/ai/server/battlemaps"),
         { availability } = await import("@/features/ai/server/settings")
-    const { settings: s } = await loadBattlemap(),
-        q = await quota(a, s, null, true),
-        image = await images(a)
-    const info = async (m: typeof s.plan) => ({ ...q, available: (await availability(m, "Battlemaps")).available })
-    return { plan: await info(s.plan), vision: await info(s.vision), image: { ...image, available: image.available && image.references } }
+    const { settings: s } = await loadBattlemap()
+    const info = async (m: typeof s.plan): Promise<StageAvailability> => {
+        if (!m.enabled) return { available: false, reason: "disabled" }
+        if (!m.provider || !m.model) return { available: false, reason: "model" }
+        return (await availability(m, "Battlemaps")).available ? { available: true } : { available: false, reason: "provider" }
+    }
+    let image: StageAvailability
+    try {
+        image = (await settings()).references ? { available: true } : { available: false, reason: "references" }
+    } catch {
+        image = { available: false, reason: "provider" }
+    }
+    return { plan: await info(s.plan), vision: await info(s.vision), image, configurable }
 }
 export async function configuration(stage: Stage) {
     if (stage === "image") {
         const s = await settings()
-        if (!s.references) throw unavailable()
+        if (!s.references) throw unavailable(stage)
         return { ...s, text: null }
     }
     const { settings: s } = await (await import("@/features/ai/server/battlemaps")).loadBattlemap(),
@@ -40,9 +68,10 @@ export async function configuration(stage: Stage) {
         !text.model ||
         !(await (await import("@/features/ai/server/settings")).availability(text, "Battlemaps")).available
     )
-        throw unavailable()
-    return { text, provider: text.provider, model: text.model, campaign: s.campaign, user: s.user }
+        throw unavailable(stage)
+    return { text, provider: text.provider, model: text.model }
 }
+// Sem cota interna (DND-115): a duplicidade é contida por `X-Operation`, `If-Match` e um trabalho por rascunho.
 export async function reserve(
     a: Actor,
     d: Draft,
@@ -57,8 +86,6 @@ export async function reserve(
         stage === "plan" ? d.upload : stage === "image" ? d.upload || !c.plan || JSON.stringify(c) !== JSON.stringify(d.accepted) : !c.asset
     )
         throw new DomainError(409, "Confirme a etapa anterior.")
-    if (!(await quota(a, config, session, stage !== "image")).remaining)
-        throw new DomainError(429, "Cota esgotada. Aguarde a próxima liberação.")
     const job = await new Jobs({
         campaignId: a.campaignId,
         createdBy: a.userId,
@@ -73,6 +100,7 @@ export async function reserve(
         status: "queued",
     }).save({ session })
     d.job = String(job._id)
+    d.running = stage
 }
 export async function asset(campaignId: string, id: string) {
     const item = await MapAssets.findOne({ campaignId, _id: id, state: "ready" })
@@ -95,7 +123,7 @@ async function produce(j: Row, d: Draft, signal: AbortSignal) {
         id = String(j._id),
         subject = `${j.campaignId}/${id}`,
         origin = `campaign-battlemap-${stage === "detect" ? "detection" : stage}`
-    if (config.provider !== j.provider || config.model !== j.model) throw unavailable()
+    if (config.provider !== j.provider || config.model !== j.model) throw unavailable(stage)
     const dispatch = async () => {
         await authorize(j)
         signal.throwIfAborted()
@@ -137,7 +165,9 @@ async function produce(j: Row, d: Draft, signal: AbortSignal) {
                 },
             },
         })
-        return { ...c, asset: result.key, checked: false, stale: false, issues: [], resolved: [], rejected: [] }
+        const next: Content = { ...c, asset: result.key, checked: false, stale: false, issues: [], resolved: [], rejected: [] }
+        delete next.approval
+        return next
     }
     const image =
         stage === "plan" ? null : await inspectImage(Buffer.from(await new Response(await asset(j.campaignId, c.asset!)).arrayBuffer()), d)
@@ -178,7 +208,9 @@ async function produce(j: Row, d: Draft, signal: AbortSignal) {
     if (image) {
         const walls = analysis.parse(json)
         if (walls.walls.reduce((sum, w) => sum + w.doors.length, 0) > 500) throw Error("Excesso de portas")
-        return { ...c, issues: compare(d, walls, image.contrast), resolved: [], checked: true, stale: false }
+        const next: Content = { ...c, issues: compare(d, walls, image.contrast), resolved: [], checked: true, stale: false }
+        delete next.approval
+        return next
     }
     const plan = layout.parse(json),
         graph = compilePlan(plan, d.grid, d.settings.columns, d.settings.rows)
@@ -192,7 +224,7 @@ async function produce(j: Row, d: Draft, signal: AbortSignal) {
         rejected: [],
     }
 }
-async function finish(j: Row, result?: Content, reason?: string) {
+async function finish(j: Row, result?: Content, reason?: string, code: FailureCode = "failed") {
     await mongoose.connection.transaction(async (session) => {
         const job = await Jobs.findOne({ _id: j._id, status: "running" }).session(session)
         if (!job) return
@@ -212,7 +244,10 @@ async function finish(j: Row, result?: Content, reason?: string) {
             delete d.saved
         }
         delete d.job
+        delete d.running
         d.error = reason
+        if (result) delete d.failure
+        else d.failure = { stage: job.request as Stage, code }
         d.revision++
         job.status = result ? "done" : "failed"
         job.counts = !!job.dispatched
@@ -232,7 +267,8 @@ async function finish(j: Row, result?: Content, reason?: string) {
 export async function execute(j: Row) {
     if (!(await Jobs.updateOne({ _id: j._id, status: "queued" }, { status: "running", startedAt: new Date() })).modifiedCount) return
     let result: Content | undefined,
-        reason = "Falha na etapa. Confira a configuração e tente novamente."
+        reason = "Falha na etapa. O rascunho foi preservado; tente novamente.",
+        code: FailureCode = "failed"
     try {
         await authorize(j)
         const prior = await Versions.findOne({ campaignId: j.campaignId, id: j.battlemap, owner: j.createdBy }).sort({ revision: -1 })
@@ -245,16 +281,25 @@ export async function execute(j: Row) {
         const problem = validate(prior.data, result)
         if (problem) {
             reason = problem
+            code = "invalid"
             throw Error()
         }
         await finish(j, result)
     } catch (e) {
         if (j.request === "image" && result?.asset) await discardAsset(result.asset)
+        if (providerLimited(e)) {
+            code = "provider-limit"
+            reason =
+                "O provedor de IA recusou por limite de uso ou plano. O rascunho foi preservado; tente mais tarde ou troque o modelo do agente."
+        } else if (e instanceof DomainError && e.code === "BATTLEMAP_STAGE_UNAVAILABLE") {
+            code = "unavailable"
+            reason = e.message
+        }
         logger.warn(
             { stage: j.request, job: String(j._id), code: e instanceof DomainError ? e.status : "generation" },
             "Falha no battlemap",
         )
-        await finish(j, undefined, reason)
+        await finish(j, undefined, reason, code)
     }
 }
 export async function recover(a: Actor, id?: string) {

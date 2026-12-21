@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { expect, it, vi, afterEach } from "vitest"
-import { cleanup, render, screen, fireEvent, act } from "@testing-library/react"
+import { cleanup, render, screen, fireEvent, act, waitFor } from "@testing-library/react"
 import { BarrierTools } from "@/features/campaigns/components/barriers/BarrierTools"
 import type { Control } from "@/features/campaigns/components/maps/MapViewport"
 import { initialGrid } from "@/features/campaigns/maps/schema"
@@ -71,15 +71,23 @@ it("preserva o aviso de tranca mesmo à distância", () => {
     expect(send).not.toHaveBeenCalled()
     expect(toast.info).toHaveBeenCalledOnce()
 })
-it("oferece descarte confirmado da troca de mapa mesmo sem conflito ao vivo", () => {
+it("oferece descarte confirmado da troca de mapa mesmo sem conflito ao vivo", async () => {
     const { send } = setup(true, 35, true, false, true)
-    vi.stubGlobal("confirm", vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true))
+    const confirm = vi.fn()
+    vi.stubGlobal("confirm", confirm)
     try {
         const button = screen.getByText("Descartar rascunho")
+        button.focus()
         fireEvent.click(button)
+        expect(screen.getByRole("alertdialog").textContent).toContain("serão perdidas")
+        fireEvent.click(screen.getByText("Voltar"))
+        expect(screen.queryByRole("alertdialog")).toBeNull()
         expect(send).not.toHaveBeenCalled()
+        await waitFor(() => expect(document.activeElement).toBe(button))
         fireEvent.click(button)
+        fireEvent.click(screen.getByText("Confirmar descarte"))
         expect(send).toHaveBeenCalledWith({ action: "discard", stamp: "s" })
+        expect(confirm).not.toHaveBeenCalled()
     } finally {
         vi.unstubAllGlobals()
     }
