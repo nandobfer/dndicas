@@ -104,6 +104,8 @@ export type TrackDoc = {
     chunks?: number
     /** Volume médio da faixa (dB), para a marca de eco. */
     volume?: number | null
+    /** Bordas forçadas (`<n>-<n+1>`) cujo recorte compartilhado já foi reservado no limite da sessão. */
+    bridges?: string[]
 }
 export type ChunkDoc = {
     _id: string

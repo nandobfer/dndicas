@@ -109,6 +109,11 @@ describe("segmentação das faixas", () => {
         expect(first.map((l) => l.text)).toEqual(["vamos", "voltar"])
         expect(trimHead(second, true, { rows: first, timed: true }, head).map((l) => l.text)).toEqual(["vamos voltar pela ponte"])
         expect(trimTail(first, true, { rows: second, timed: true }, sharedAudio(chunks[0]!, "tail")).map((l) => l.text)).toEqual(["vamos", "voltar"])
+        // A frase inteira num único segmento ("vamos voltar" 28,6–29,9 s) e a fala nova 29,8–30,7 s: os 100 ms comuns entre
+        // os segmentos não fazem das palavras a mesma ocorrência, e as duas falas ficam inteiras.
+        const whole = chunkLines(chunks[0]!, "", [rel(chunks[0]!, { text: "vamos voltar", start: border - 1400, end: border - 100 })])
+        expect(trimHead(second, true, { rows: whole, timed: true }, head).map((l) => l.text)).toEqual(["vamos voltar pela ponte"])
+        expect(trimTail(whole, true, { rows: second, timed: true }, sharedAudio(chunks[0]!, "tail")).map((l) => l.text)).toEqual(["vamos voltar"])
         // Os dois segmentos coincidem com o da outra janela: a repetição sai.
         const aligned = chunkLines(chunks[0]!, "", [rel(chunks[0]!, { text: "vamos", start: border - 400, end: border - 100 }), rel(chunks[0]!, { text: "voltar", start: border - 100, end: border + 300 })])
         expect(trimHead(second, true, { rows: aligned, timed: true }, head).map((l) => l.text)).toEqual(["pela ponte"])
@@ -133,6 +138,9 @@ describe("segmentação das faixas", () => {
         const previous = { rows: chunkLines(chunks[0]!, "Então, agora", null), timed: false }
         expect(trimHead(lone, false, previous, head, "o agora").map((l) => l.text)).toEqual(["vamos"])
         expect(trimHead(lone, false, previous, head, "gora").map((l) => l.text)).toEqual(["vamos"])
+        // Recorte que confirma duas ocorrências ("agora agora"): cada janela pode ter ouvido uma delas, e nada sai.
+        expect(trimHead(lone, false, previous, head, "agora agora").map((l) => l.text)).toEqual(["agora vamos"])
+        expect(trimHead(chunkLines(chunks[1]!, "olha para a mesa, furioso.", null), false, { rows: first, timed: false }, head, "olha para a mesa e olha para a mesa").map((l) => l.text)).toEqual(["olha para a mesa, furioso."])
         // Recorte que não contém a repetição: são duas falas, e a borda fica (marcada `corte`, incerta).
         expect(trimHead(lone, false, previous, head, "silêncio").map((l) => l.text)).toEqual(["agora vamos"])
         expect(lone[0]!.corte).toBe(true)

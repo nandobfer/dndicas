@@ -197,11 +197,31 @@ export function sharedAudio(chunk: PlannedChunk, side: "head" | "tail"): Range {
     return side === "head" ? { start: chunk.start, end: chunk.own.start + (chunk.own.start - chunk.start) } : { start: chunk.own.end - (chunk.end - chunk.own.end), end: chunk.end }
 }
 
-type Placed = Word & { row: ChunkLine }
-const placed = (rows: readonly ChunkLine[]): Placed[] => rows.flatMap((row) => wordsOf(row.text).filter((w) => w.key).map((w) => ({ ...w, row })))
+/** Palavra com o horário estimado dentro do segmento: o tempo do segmento dividido pelo tamanho de cada palavra. */
+type Placed = Word & Range
+const placed = (rows: readonly ChunkLine[]): Placed[] =>
+    rows.flatMap((row) => {
+        const words = wordsOf(row.text).filter((w) => w.key)
+        const total = words.reduce((sum, w) => sum + w.key.length + 1, 0)
+        let at = row.start
+        return words.map((w) => {
+            const start = at
+            at += ((row.end - row.start) * (w.key.length + 1)) / total
+            return { ...w, start, end: at }
+        })
+    })
 
-/** `run` aparece seguido em `bridge` (as pontas do recorte podem cortar a primeira ou a última palavra). */
+/** Fração mínima da palavra mais curta que as duas estimativas precisam dividir, dentro do áudio compartilhado. */
+const SAME_OCCURRENCE = 1 / 3
+/** As duas palavras são a mesma ocorrência: as estimativas se sobrepõem de verdade dentro do áudio compartilhado. */
+function sameOccurrence(a: Range, b: Range, shared: Range) {
+    const common = Math.min(a.end, b.end, shared.end) - Math.max(a.start, b.start, shared.start)
+    return common > 0 && common >= SAME_OCCURRENCE * Math.min(a.end - a.start, b.end - b.start)
+}
+
+/** Quantas vezes `run` aparece seguido em `bridge`, sem sobreposição (as pontas do recorte podem vir truncadas). */
 function inBridge(bridge: readonly Word[], run: readonly Word[]) {
+    let count = 0
     for (let i = 0; i + run.length <= bridge.length; i++) {
         let ok = true
         for (let j = 0; j < run.length && ok; j++) {
@@ -209,9 +229,12 @@ function inBridge(bridge: readonly Word[], run: readonly Word[]) {
                 w = run[j]!.key
             ok = b === w || (i + j === 0 && w.endsWith(b)) || (i + j === bridge.length - 1 && w.startsWith(b))
         }
-        if (ok) return true
+        if (ok) {
+            count++
+            i += run.length - 1
+        }
     }
-    return false
+    return count
 }
 
 /**
@@ -227,29 +250,25 @@ export function needsBridge(before: BorderSide, after: BorderSide) {
 /**
  * Quantas palavras repetidas na borda entre `before` (fim do trecho anterior) e `after` (começo do seguinte) podem ser
  * removidas com segurança. A remoção só vale para palavras alinhadas no áudio compartilhado:
- * - com marcação de tempo dos dois lados, cada palavra repetida precisa estar num segmento que se sobrepõe no tempo ao
- *   segmento da palavra correspondente, dentro do áudio compartilhado. Uma palavra basta; frases iguais em horários
- *   distintos ficam;
- * - sem marcação, a prova é o recorte compartilhado transcrito à parte (`bridge`): só sai a sequência que também está
- *   nele. Sem o recorte (falha ou ainda não pedido), nada sai e a linha segue marcada `corte` (incerta).
+ * - com marcação de tempo dos dois lados, cada palavra repetida precisa ser a mesma ocorrência da correspondente: o
+ *   horário estimado de cada uma dentro do seu segmento (`placed`) se sobrepõe, no áudio compartilhado, em ao menos um
+ *   terço da mais curta. Encostar um segmento no outro não basta; frases iguais em horários distintos ficam;
+ * - sem marcação, a prova é o recorte compartilhado transcrito à parte (`bridge`): só sai a sequência que aparece nele
+ *   exatamente uma vez. Repetida no recorte ("agora agora"), as duas janelas podem ter ouvido ocorrências distintas e
+ *   nada sai. Sem o recorte (falha, sem saldo ou não pedido), nada sai.
+ * Em todo caso ambíguo a borda fica inteira e a linha segue marcada `corte` (incerta).
  */
 function borderOverlap(before: BorderSide, after: BorderSide, shared: Range, bridge: string | null) {
     const x = placed(before.rows),
         y = placed(after.rows)
     if (before.timed && after.timed)
         return overlapCount(x, y, 24, 1, (k) => {
-            for (let j = 0; j < k; j++) {
-                const a = x[x.length - k + j]!.row,
-                    b = y[j]!.row
-                const start = Math.max(a.start, b.start, shared.start),
-                    end = Math.min(a.end, b.end, shared.end)
-                if (start >= end) return false
-            }
+            for (let j = 0; j < k; j++) if (!sameOccurrence(x[x.length - k + j]!, y[j]!, shared)) return false
             return true
         })
     if (!bridge) return 0
     const words = wordsOf(bridge).filter((w) => w.key)
-    return overlapCount(x, y, 24, 1, (k) => inBridge(words, y.slice(0, k)))
+    return overlapCount(x, y, 24, 1, (k) => inBridge(words, y.slice(0, k)) === 1)
 }
 
 /** Corta do começo do trecho a fala que o trecho anterior (`previous`, já gravado) transcreveu na sobreposição. */

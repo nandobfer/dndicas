@@ -371,6 +371,8 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
         // Recorte compartilhado de uma borda forçada transcrito à parte: a prova de quais palavras repetidas sem marcação
         // de tempo foram ditas uma vez só. Falha aqui não falha o trecho: a borda fica preservada e marcada `corte`.
         const bridge: Bridge = async (range, label) => {
+            // O recorte também vai ao provedor: entra no limite da sessão antes da chamada. Sem saldo, a borda fica.
+            if (!(await reserveBridge(track._id, chunk.session, claim, label, range.end - range.start, limit))) return null
             let clip: Uint8Array
             try {
                 clip = await extract(file, dir, { start: range.start - offset, end: range.end - offset })
@@ -406,6 +408,27 @@ async function reserve(chunk: ChunkDoc, claim: string, limit: number) {
             const marked = await chunks().updateOne({ _id: chunk._id, counted: { $ne: true } }, { $set: { counted: true } }, { session })
             if (!marked.modifiedCount) return
             const reserved = await transcripts().updateOne({ _id: chunk.session, spoken: { $lte: limit - length } }, { $inc: { spoken: length } }, { session })
+            if (!reserved.modifiedCount) throw new NoBudget()
+        })
+    } catch (error) {
+        if (error instanceof NoBudget) return false
+        throw error
+    }
+    return true
+}
+
+/**
+ * Reserva no limite da sessão a duração do recorte compartilhado de uma borda, idempotente pela borda (`label`): a marca
+ * na faixa e a soma na sessão saem na mesma transação, condicionada à lease. Uma repetição da mesma borda não soma de novo.
+ */
+async function reserveBridge(track: string, session: string, claim: string, label: string, length: number, limit: number) {
+    try {
+        await mongoose.connection.transaction(async (s) => {
+            const owned = await tracks().updateOne({ _id: track, claim }, { $set: { until: Date.now() + LEASE } }, { session: s })
+            if (!owned.matchedCount) throw new LostLease()
+            const marked = await tracks().updateOne({ _id: track, claim, bridges: { $ne: label } }, { $addToSet: { bridges: label } }, { session: s })
+            if (!marked.modifiedCount) return
+            const reserved = await transcripts().updateOne({ _id: session, spoken: { $lte: limit - length } }, { $inc: { spoken: length } }, { session: s })
             if (!reserved.modifiedCount) throw new NoBudget()
         })
     } catch (error) {

@@ -11,6 +11,7 @@ import { readTranscript } from "@/features/campaigns/server/recordings/transcrip
 import { attributeLines, editLine, retryTranscript, startTranscript } from "@/features/campaigns/server/recordings/transcription/commands"
 import { read } from "@/features/campaigns/server/recordings/queries"
 import { buildTimeline } from "@/features/campaigns/recordings/transcript-timeline"
+import { CHUNKING, planChunks } from "@/features/campaigns/recordings/transcript-chunking"
 import type { LinesPage, SearchHit, Transcript } from "@/features/campaigns/recordings/transcript-types"
 import type { Detail } from "@/features/campaigns/recordings/types"
 
@@ -80,6 +81,9 @@ const get = (rid: string, path = "", user = "a", campaign = campaignId) => (
     readTranscript(new Request(`http://localhost/api/campaigns/${campaign}/recordings/${rid}/transcript${path}`), campaign, user, [rid, "transcript", ...path.split("?")[0]!.split("/").filter(Boolean)])
 )
 const page = async (rid: string, user = "a") => (await json<LinesPage>(await get(rid, "/lines", user))).items
+/** Áudio compartilhado de uma borda forçada: a sobreposição para cada lado do corte. */
+const SHARED = 2 * CHUNKING.overlap
+
 async function drain(times = 3) {
     for (let i = 0; i < times; i++) await sweepTranscripts({ schedule: false })
 }
@@ -548,6 +552,63 @@ describe("revisão adversarial: retomada, concorrência e bordas", () => {
         const keys = mock.transcribe.mock.calls.map(([req]) => chunkOf(req.consumption.key))
         expect(keys.filter((k) => k === "A:0-1")).toHaveLength(1)
         expect(keys.filter((k) => k === "A:1-2")).toHaveLength(1)
+        // Cada recorte entra no limite da sessão, além dos trechos.
+        const all = await chunks().find({ session: "s1" }).toArray()
+        expect((await transcripts().findOne({ _id: "s1" }))!.spoken).toBe(all.reduce((sum, c) => sum + c.end - c.start, 0) + 2 * SHARED)
+    })
+
+    it("sem saldo no limite da sessão, o recorte da borda não vai ao provedor e a borda fica marcada", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 90000, [])
+        // Só a segunda borda tem repetição: o recorte dela seria pedido depois de os três trechos esgotarem o limite.
+        texts.set("A:0", "Então, chegamos")
+        texts.set("A:1", "aqui e agora vamos")
+        texts.set("A:2", "vamos embora.")
+        texts.set("A:1-2", "vamos")
+        mock.settings.attribution.enabled = false
+        await queueTranscript(r)
+        // O limite cabe só os três trechos, sem os recortes.
+        const windows = planChunks([{ start: 0, end: 90000 }], 90000).reduce((sum, c) => sum + c.end - c.start, 0)
+        mock.settings.transcription.maxMinutesPerSession = windows / 60000
+        await drain()
+        const all = await chunks().find({ session: "s1" }).toArray()
+        expect(all.map((c) => c.state)).toEqual(["done", "done", "done"])
+        const limit = mock.settings.transcription.maxMinutesPerSession * 60000
+        expect(all.reduce((sum, c) => sum + c.end - c.start, 0)).toBe(limit)
+        expect((await transcripts().findOne({ _id: "s1" }))!.spoken).toBe(limit)
+        const keys = mock.transcribe.mock.calls.map(([req]) => chunkOf(req.consumption.key))
+        expect(keys.filter((k) => k.includes("-"))).toEqual([])
+        const rows = await page("s1")
+        expect(rows.map((l) => l.text)).toEqual(["Então, chegamos", "aqui e agora vamos", "vamos embora."])
+        expect(rows.every((l) => l.uncertain.includes("corte"))).toBe(true)
+    })
+
+    it("repetir a borda depois de uma queda não soma o recorte duas vezes no limite", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 90000, [])
+        texts.set("A:0", "Então, agora")
+        texts.set("A:1", "agora vamos.")
+        texts.set("A:2", "E seguimos.")
+        texts.set("A:0-1", "o agora")
+        mock.settings.attribution.enabled = false
+        const real = mock.transcribe.getMockImplementation()!
+        let crashed = false
+        mock.transcribe.mockImplementation(async (req: { consumption: { key: string } }) => {
+            if (!crashed && chunkOf(req.consumption.key) === "A:0-1") {
+                crashed = true
+                throw new Error("queda")
+            }
+            return real(req)
+        })
+        await queueTranscript(r)
+        await drain(1)
+        expect(crashed).toBe(true)
+        await tracks().updateMany({}, { $set: { next: 0 } })
+        await drain()
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Então, agora", "vamos.", "E seguimos."])
+        const all = await chunks().find({ session: "s1" }).toArray()
+        expect((await transcripts().findOne({ _id: "s1" }))!.spoken).toBe(all.reduce((sum, c) => sum + c.end - c.start, 0) + SHARED)
+        expect((await tracks().findOne({ _id: "A" }))!.bridges).toEqual(["0-1"])
     })
 
     it("corte forçado sem marcação de tempo e recorte que falha preserva a borda inteira, sem falhar o trecho", async () => {
