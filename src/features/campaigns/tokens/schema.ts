@@ -69,10 +69,23 @@ const targets = z
     .refine((a) => new Set(a.map((t) => t.id)).size === a.length)
 export const trajectory = { stamp: z.string().max(50).optional(), path: z.array(point).max(900).optional() }
 export const move = z.strictObject({ action: z.literal("move"), targets, position: point, free: z.boolean(), ...trajectory })
+/** Prévia de tamanho e ângulo durante o gesto das alças: só tempo real, nunca comando. */
+export const transform = z.strictObject({
+    action: z.literal("transform"),
+    target: ref,
+    position: point,
+    size: props.shape.size,
+    rotation: props.shape.rotation,
+})
+export type Transform = z.infer<typeof transform>
+// A posição só entra na edição de um único alvo (alça de tamanho com o canto oposto parado).
+const edit = z
+    .strictObject({ action: z.literal("edit"), targets, patch: props.extend({ position: point }).partial() })
+    .refine((c) => !c.patch.position || c.targets.length === 1)
 export const command = z.discriminatedUnion("action", [
     move,
     z.strictObject({ action: z.literal("create"), origin, position: point, free: z.boolean() }),
-    z.strictObject({ action: z.literal("edit"), targets, patch: props.partial() }),
+    edit,
     z.strictObject({ action: z.literal("replaceImage"), target: ref, assetId: objectId, framing: framing.optional() }),
     z.strictObject({ action: z.literal("frame"), target: ref, framing }),
     z.strictObject({ action: z.enum(["delete", "duplicate", "discard"]), targets }),

@@ -7,7 +7,7 @@ import { api, unwrapApi, apiErrorMessage } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import { randomId } from "@/lib/random-id"
 import type { Board, Command } from "../tokens/schema"
-import { latestBoard, pendingBoard } from "../tokens/reconciliation"
+import { isTransformEdit, latestBoard, pendingBoard } from "../tokens/reconciliation"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
 import { MoveBlocked, isMoveBlockedResponse } from "../barriers/blocked"
@@ -15,7 +15,7 @@ import { useTokenRealtime } from "./useTokenRealtime"
 import type { TableSession } from "../table/realtime/session"
 
 // A revisão do ACK é a do participante alterado, não a revisão global da coleção.
-function confirmedBoard(room: TableSession, cmd: Extract<Command, { action: "move" }>, revision: number) {
+function confirmedBoard(room: TableSession, cmd: { targets: { id: string }[] }, revision: number) {
     return new Promise<Board>((resolve, reject) => {
         const check = () => {
             const board = room.client.getQueryData<Board>(room.key)
@@ -66,9 +66,10 @@ export function useCampaignTokens(
                 ? new PendingMoves(
                       (cmd, operation) => room.command("tokens", cmd, operation),
                       changed,
-                      (error) => {
+                      (error, cmd) => {
                           // A parede é o bloqueio normal da mesa: só volta à posição oficial, sem aviso.
-                          if (!(error instanceof MoveBlocked)) toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
+                          if (cmd.action === "edit") toast.error("Não foi possível aplicar a alteração. Confira a mesa.")
+                          else if (!(error instanceof MoveBlocked)) toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
                           refresh()
                       },
                       (cmd, revision) => confirmedBoard(room, cmd, revision),
@@ -127,7 +128,7 @@ export function useCampaignTokens(
         },
     })
     const blocked = paused || room?.ready === false || !data || query.isError || mutation.isPending
-    const projected = queue ? queue.project(data) : pendingBoard(data, mutation.isPending ? mutation.variables : undefined)
+    const projected = pendingBoard(queue ? queue.project(data) : data, mutation.isPending ? mutation.variables : undefined)
     return {
         data: projected,
         realtime,
@@ -138,7 +139,7 @@ export function useCampaignTokens(
         commit: (cmd: Command, destination?: Board["items"][number]["position"]) => {
             if (blocked) return
             if (!draft && (cmd.action === "undo" || cmd.action === "redo")) cmd = { ...cmd, stamp: data?.barriers?.stamp }
-            if (queue && cmd.action === "move") queue.push(cmd, destination, projected)
+            if (queue && (cmd.action === "move" || isTransformEdit(cmd))) queue.push(cmd, destination, projected)
             else if (!queue?.entries.length) mutation.mutate(cmd)
         },
     }

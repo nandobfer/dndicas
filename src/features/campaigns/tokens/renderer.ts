@@ -82,3 +82,17 @@ export function drawSelection(ctx: CanvasRenderingContext2D, t: View, f: Frame, 
         }
     }
 }
+/** Valor do gesto das alças junto do cursor, no estilo do rótulo dos cursores. */
+export function drawGestureHint(ctx: CanvasRenderingContext2D, hint: { point: { x: number; y: number }; text: string }, f: Frame) {
+    ctx.save()
+    ctx.translate(hint.point.x, hint.point.y)
+    ctx.scale(1 / f.camera.zoom, 1 / f.camera.zoom)
+    ctx.font = "bold 13px sans-serif"
+    ctx.textAlign = "left"
+    ctx.textBaseline = "middle"
+    ctx.fillStyle = "#121521"
+    ctx.fillRect(16, 16, ctx.measureText(hint.text).width + 12, 22)
+    ctx.fillStyle = "white"
+    ctx.fillText(hint.text, 22, 27)
+    ctx.restore()
+}

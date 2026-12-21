@@ -12,9 +12,10 @@ import {
     snapTokenPosition,
     tokenBounds,
     tokensInSelection,
+    transformLabel,
     translateTokenGroup,
 } from "./geometry"
-import { newToken, references, type Command, type Origin, type View } from "./schema"
+import { newToken, references, type Command, type Origin, type Transform, type View } from "./schema"
 export type Actions = {
     draft?: boolean
     stamp?: string
@@ -32,7 +33,7 @@ export type Actions = {
     preview?: string
     select: (ids: string[]) => void
     commit: (c: Command, destination?: Point) => void
-    send: (c: Command, cancel?: boolean) => void
+    send: (c: Command | Transform, cancel?: boolean) => void
     escape: () => void
     shortcut: (e: KeyboardEvent) => boolean
 }
@@ -50,9 +51,19 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     let start: Point | undefined,
         group: View[] = [],
         mode: "move" | "resize" | "rotate" | "box" | "place" | "click" = "click",
-        cmd: Command | undefined
-    const state: { local: View[]; destination: View[]; box?: [Point, Point] } = { local: [], destination: [] }
+        cmd: Command | undefined,
+        // Alças: Shift atual (ponteiro ou teclado), último ponto e prévia já enviada à sala.
+        shift = false,
+        last: Point | undefined,
+        streaming: Transform | undefined
+    const state: { local: View[]; destination: View[]; box?: [Point, Point]; hint?: { point: Point; text: string } } = {
+        local: [],
+        destination: [],
+    }
     const reset = () => {
+        last = undefined
+        streaming = undefined
+        state.hint = undefined
         blocked = false
         held = false
         approved = undefined
@@ -141,17 +152,47 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (e.type !== "pointerup") a.send({ ...cmd, free: true })
             }
             if (mode === "resize" || mode === "rotate") {
-                if (Math.hypot(p.x - start.x, p.y - start.y) * zoom() <= 3) {
-                    cmd = undefined
-                    state.local = []
-                    return paint()
-                }
-                const patch = mode === "resize" ? { size: resizeToken(t, p, a.grid.size, start) } : { rotation: rotateToken(t, p) }
-                cmd = { action: "edit", targets: references(group), patch }
-                state.local = [{ ...t, ...patch }]
+                shift = e.shiftKey
+                last = p
+                return transform(e.type === "pointerup")
             }
         }
         paint()
+    }
+    // Tamanho e ângulo pelas alças: encaixe na grade e passos de 15°, livres com Shift.
+    function transform(release = false) {
+        const a = read(),
+            t = group[0],
+            p = last
+        if (!start || !p || !t) return
+        if (Math.hypot(p.x - start.x, p.y - start.y) * zoom() <= 3) {
+            if (streaming) a.send(streaming, true)
+            streaming = undefined
+            cmd = undefined
+            state.local = []
+            state.hint = undefined
+            return paint()
+        }
+        const patch = mode === "resize" ? resizeToken(t, p, a.grid, start, shift) : { rotation: rotateToken(t, p, shift) }
+        const next = { ...t, ...patch }
+        cmd = { action: "edit", targets: references(group), patch }
+        state.local = [next]
+        state.hint = { point: p, text: transformLabel(patch) }
+        if (!release) {
+            streaming = { action: "transform", target: references(group)[0], position: next.position, size: next.size, rotation: next.rotation }
+            a.send(streaming)
+        }
+        paint()
+    }
+    function unchanged(t: View, patch: Extract<Command, { action: "edit" }>["patch"]) {
+        const position = patch.position ?? t.position,
+            size = patch.size ?? t.size
+        return (
+            Math.hypot(position.x - t.position.x, position.y - t.position.y) < 1e-7 &&
+            size.width === t.size.width &&
+            size.height === t.size.height &&
+            (patch.rotation ?? t.rotation) === t.rotation
+        )
     }
     const tool: TableTool = {
         tokenAt(p) {
@@ -182,6 +223,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (near(max, p) || near({ x: first.position.x, y: min.y - 18 / zoom() }, p)) {
                     group = [first]
                     mode = near(max, p) ? "resize" : "rotate"
+                    shift = e.shiftKey
                     return true
                 }
             }
@@ -243,22 +285,28 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 a.send(cmd, true)
                 return reset()
             }
+            if (cmd?.action === "edit" && unchanged(group[0], cmd.patch)) {
+                a.send(cmd, true)
+                return reset()
+            }
             if (cmd && !a.blocked) {
                 if (cmd.action === "move" && cmd.stamp) a.commit(cmd, state.destination[0].position)
                 else a.commit(cmd.action === "move" && !cmd.stamp ? { ...cmd, position: state.destination[0].position } : cmd)
                 a.send(cmd, true)
                 if (cmd.action === "create") a.escape()
-            }
+            } else if (streaming) a.send(streaming, true)
             reset()
         },
         cancel() {
             if (cmd) read().send(cmd, true)
+            else if (streaming) read().send(streaming, true)
             reset()
         },
         key(e) {
             if (read().inactive) return !read().privateTool && read().editor ? read().shortcut(e) : false
             if (e.key === "Escape") {
                 if (cmd) read().send(cmd, true)
+                else if (streaming) read().send(streaming, true)
                 reset()
                 read().escape()
                 return true
@@ -270,6 +318,13 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
+        /** Shift apertado ou solto no meio do gesto das alças recalcula o encaixe na hora. */
+        shift(down: boolean) {
+            if (mode !== "resize" && mode !== "rotate") return
+            if (shift === down || !last) return
+            shift = down
+            transform()
+        },
         movement(delta?: Point, reported?: number, obstructed = !delta) {
             if (!start || (mode !== "move" && !mixed) || !stamp) return
             const count = reported ?? 0

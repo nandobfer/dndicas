@@ -32,7 +32,7 @@ export type Preview = {
     sequence: number
     at: number
     kind: string
-    items: Pick<Shape, "id" | "revision" | "position">[]
+    items: (Pick<Shape, "id" | "revision" | "position"> & Partial<Pick<Shape, "size" | "rotation">>)[]
 }
 type Pending = { data: Preview; revision: number; accessVersion: number; timer: ReturnType<typeof setTimeout> }
 const pending = new Map<string, Pending>()

@@ -68,7 +68,7 @@ type Peer = {
     checked: number
     revision: number
 }
-type Position = Pick<View, "id" | "position" | "revision">
+type Position = Pick<View, "id" | "position" | "revision"> & Partial<Pick<View, "size" | "rotation">>
 function metrics(): VisionMetrics {
     return { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "process" }
 }
@@ -254,7 +254,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const finishing =
                 message?.type === "command" &&
                 message.kind === "tokens" &&
-                (message.cmd as { action?: string } | null)?.action === "move" &&
+                ["move", "edit"].includes((message.cmd as { action?: string } | null)?.action ?? "") &&
                 gesture?.connection === event.id
                     ? gesture.session
                     : undefined
@@ -913,7 +913,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!gestures.accept(p.member, id, m.session, m.sequence, m.type === "cancel" || pulse)) return
         const value = m.type === "frame" ? m.value : null
         let moved: Position[] | undefined
-        if (value && "action" in value) {
+        if (value && "action" in value && value.action === "transform") {
+            // Alças de tamanho e rotação: só o mestre, sobre a revisão atual; luz e colisão esperam a soltura.
+            if (!p.owner || p.as) return
+            const t = (p.spatial ?? p.board).items.find((i) => i.id === value.target.id && i.canMove && i.revision === value.target.revision)
+            if (!t) return
+            moved = [{ id: t.id, revision: t.revision, position: value.position, size: value.size, rotation: value.rotation }]
+        } else if (value && "action" in value) {
             const group = value.targets.map((ref) =>
                 (p.spatial ?? p.board).items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision),
             )
@@ -953,7 +959,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
         const authorized = (q: Peer) => q.shown ?? { board: q.board, perspective: q.perspective }
         for (const [peer, q] of peers) {
-            if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
+            if (valid(q) && q.perspective && ((moved && value && "action" in value && value.action === "move") || !value))
+                previewLight(peer, q, p.member, id, m.session, moved)
             if (!valid(q) || q.member === p.member) continue
             if (q.revalidating) {
                 // O encerramento de um gesto que este destinatário já vê espera a aprovação; o resto não sai.

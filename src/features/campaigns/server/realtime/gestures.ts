@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { move, point } from "../../tokens/schema"
+import { move, point, transform } from "../../tokens/schema"
 import { frame } from "../../tools/schema"
 import { intent } from "../../dice/schema"
 import { request, linked } from "../../combat/schema"
@@ -31,7 +31,7 @@ export const packet = z.discriminatedUnion("type", [
         from: z.int().min(0).max(900).optional(),
         /** Recusas que o cliente já aplicou: quadro de uma contagem menor é da trajetória cortada. */
         cut: z.int().min(0).max(1_000_000).optional(),
-        value: z.union([move, frame]),
+        value: z.union([move, transform, frame]),
     }),
     z.strictObject({ type: z.literal("cancel"), ...common }),
     z.strictObject({

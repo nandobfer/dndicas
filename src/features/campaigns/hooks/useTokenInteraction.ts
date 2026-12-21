@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import type { Control } from "../components/maps/MapViewport"
 import { tokenTool, type Actions } from "../tokens/interaction"
 import { imagePool } from "../tokens/animation"
-import { drawSelection, drawToken, inView } from "../tokens/renderer"
+import { drawGestureHint, drawSelection, drawToken, inView } from "../tokens/renderer"
 import { projected } from "../tokens/reconciliation"
 import type { Preview } from "../server/token-realtime"
 import { useRoom, interpolate } from "../table/realtime/session"
@@ -62,6 +62,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             for (const t of items())
                 if (selected.some((s) => s.id === t.id))
                     drawSelection(ctx, t, f, owner && (editor?.refs.length ?? selected.length) === 1 && !t.locked)
+            if (state.hint) drawGestureHint(ctx, state.hint, f)
             if (state.box) {
                 const [a, b] = state.box
                 ctx.fillStyle = "#0ea5e933"
@@ -70,6 +71,11 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
             }
         })
+        const modifier = (e: KeyboardEvent) => {
+            if (e.key === "Shift") tool.shift(e.type === "keydown")
+        }
+        window.addEventListener("keydown", modifier)
+        window.addEventListener("keyup", modifier)
         const pointer = (e: PointerEvent) => {
             if (!room) return
             const a = latest.current.actions
@@ -122,6 +128,8 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                 room.cursor(null)
                 cursors?.()
             }
+            window.removeEventListener("keydown", modifier)
+            window.removeEventListener("keyup", modifier)
             active.current = null
             positions.current = null
             remove()

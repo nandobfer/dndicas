@@ -149,6 +149,10 @@ vi.mock("@/features/campaigns/server/table-commands", () => ({
             return Response.json({ data: { revision: 2, refreshTokens: true } })
         }
         if (cmd.action === "replace") return Response.json({ data: { revision: 2, refreshBarriers: true } })
+        if (cmd.action === "edit") {
+            await editing?.promise
+            return Response.json({ data: { revision: 2, refreshTokens: true } })
+        }
         const item = { id: "d", author: actor.id, shape: cmd.shape }
         campaignRevision = 2
         return Response.json({
@@ -170,7 +174,9 @@ const send = vi.fn(),
     flush = vi.fn(async () => {}),
     grant = vi.fn(async (clientId: number) => ({ id: String(clientId), token: "", until: Date.now() + 30000, url: "", name: "" }))
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
+let editing: PromiseWithResolvers<void> | undefined
 beforeEach(() => {
+    editing = undefined
     moved = false
     observerMoves = false
     reveal = false
@@ -780,6 +786,72 @@ it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo 
         approved.resolve(1)
         vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
     }
+})
+async function reserved(id: string) {
+    const requestId = crypto.randomUUID()
+    message(id, { type: "reserve", order: 1, requestId })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(id, expect.objectContaining({ type: "reserved", requestId })))
+    return send.mock.calls.find(([, m]) => m.requestId === requestId)![1].session as string
+}
+const transformOf = (id: string, revision = 1) => ({
+    action: "transform",
+    target: { id: id.repeat(24), revision },
+    position: { x: 2, y: 2 },
+    size: { width: 2, height: 2 },
+    rotation: 45,
+})
+it("repassa a prévia de tamanho e ângulo do mestre só a quem vê o token, sem prévia de luz", async () => {
+    await joined()
+    const session = await reserved("1")
+    const frames = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame")
+    // Os quadros de um gesto têm intervalo mínimo de 40 ms na sala.
+    const pause = () => new Promise((r) => setTimeout(r, 50))
+    message("1", { type: "frame", session, sequence: 1, value: transformOf("b") })
+    await pause()
+    message("1", { type: "frame", session, sequence: 2, value: transformOf("a", 7) })
+    await pause()
+    expect(frames()).toHaveLength(0)
+    message("1", { type: "frame", session, sequence: 3, value: transformOf("a") })
+    await vi.waitFor(() => expect(frames()).toHaveLength(1))
+    expect(frames()[0][1]).toEqual(
+        expect.objectContaining({
+            member: "gm",
+            session,
+            sequence: 3,
+            items: [{ id: "a".repeat(24), revision: 1, position: { x: 2, y: 2 }, size: { width: 2, height: 2 }, rotation: 45 }],
+        }),
+    )
+    expect(send).not.toHaveBeenCalledWith("2", expect.objectContaining({ type: "terrain-preview" }))
+})
+it("não repassa a prévia de tamanho e ângulo enviada por jogador", async () => {
+    await joined()
+    const session = await reserved("2")
+    message("2", { type: "frame", session, sequence: 1, value: transformOf("a") })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
+})
+it("o encerramento da prévia de tamanho espera o commit do edit da soltura", async () => {
+    await joined()
+    const session = await reserved("1")
+    message("1", { type: "frame", session, sequence: 1, value: transformOf("a") })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", session, items: [expect.anything()] })))
+    editing = Promise.withResolvers<void>()
+    const operation = crypto.randomUUID()
+    const ends = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame" && m.session === session && !m.items)
+    message("1", {
+        type: "command",
+        kind: "tokens",
+        operation,
+        cmd: { action: "edit", targets: [{ id: "a".repeat(24), revision: 1 }], patch: { size: { width: 2, height: 2 }, position: { x: 2, y: 2 } } },
+    })
+    message("1", { type: "cancel", session, sequence: 2 })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(ends()).toHaveLength(0)
+    editing.resolve()
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+    const ack = send.mock.calls.findIndex(([id, m]) => id === "1" && m.type === "ack" && m.operation === operation)
+    await vi.waitFor(() => expect(ends()).toHaveLength(1))
+    expect(send.mock.calls.indexOf(ends()[0])).toBeGreaterThan(ack)
 })
 it("conta no log todos os blocos do lote completo na troca de perspectiva", async () => {
     rasterize.mockImplementation(async () => ({ "0:0": "x", "1:0": "y" }))
