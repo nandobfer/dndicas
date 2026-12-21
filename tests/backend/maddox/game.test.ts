@@ -36,8 +36,15 @@ const fakeMaster = {
     }),
 }
 vi.mock("@/features/maddox/server/game-master", () => ({ getMaddoxMaster: vi.fn(async () => fakeMaster) }))
-// Teto curto de duração das gerações do mestre para o teste do mestre que nunca responde.
-vi.mock("@/features/maddox/constants", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/maddox/constants")>()), MADDOX_MASTER_GENERATION_TIMEOUT_MS: 300 }))
+// Teto curto de duração das gerações só nos testes do mestre que nunca responde: no arquivo inteiro, um runner lento
+// estourava os 300 ms numa narração normal e o turno virava falha (teste instável).
+const generation = vi.hoisted(() => ({ timeoutMs: 60_000 }))
+vi.mock("@/features/maddox/constants", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/features/maddox/constants")>()),
+    get MADDOX_MASTER_GENERATION_TIMEOUT_MS() {
+        return generation.timeoutMs
+    },
+}))
 const validateDeclaration = vi.fn<(input: unknown) => Promise<{ valid: boolean; reason: string }>>(async () => ({ valid: true, reason: "" }))
 vi.mock("@/features/maddox/server/action-validation", () => ({ validateDeclaration }))
 
@@ -128,6 +135,7 @@ beforeEach(async () => {
     fakeMaster.narrate.mockClear()
     fakeMaster.answer.mockClear()
     validateDeclaration.mockClear()
+    generation.timeoutMs = 60_000
 })
 
 describe("Maddox 3 — iniciar a campanha", () => {
@@ -156,6 +164,17 @@ describe("Maddox 3 — iniciar a campanha", () => {
         await finishInterview(seats[0]!.characterId)
         await g.startCampaign(id, owner)
         await expect(g.startCampaign(id, owner)).rejects.toMatchObject({ status: 409, code: "CAMPAIGN_ALREADY_STARTED" })
+        expect(await narrations(id)).toBe(1)
+    })
+
+    it("narração lenta (runner sob carga) não é abortada pelo teto curto dos testes do mestre que nunca responde", async () => {
+        const { id, owner } = await table(1)
+        const narrate = fakeMaster.narrate.getMockImplementation()!
+        fakeMaster.narrate.mockImplementationOnce(async (context, sink) => {
+            await new Promise((resolve) => setTimeout(resolve, 400))
+            return narrate(context, sink)
+        })
+        await g.startCampaign(id, owner)
         expect(await narrations(id)).toBe(1)
     })
 
@@ -564,6 +583,7 @@ describe("Maddox 4 — mestre em segundo plano e streaming", () => {
 
     it("mestre que nunca responde: o teto de duração aborta a geração, libera a trava e a fila volta a andar", async () => {
         const { id, owner, seats } = await table(1)
+        generation.timeoutMs = 300
         let aborted: AbortSignal | undefined
         fakeMaster.narrate.mockImplementationOnce(async (context: MaddoxNarrationContext) => {
             aborted = context.signal
@@ -589,6 +609,7 @@ describe("Maddox 4 — mestre em segundo plano e streaming", () => {
     it("resposta que nunca chega também é abortada pelo teto e vira o aviso de falha", async () => {
         const { id, owner, seats } = await table(1)
         await g.startCampaign(id, owner)
+        generation.timeoutMs = 300
         fakeMaster.answer.mockImplementationOnce(async () => new Promise<string>(() => undefined))
         const state = await g.talk(id, "Alguém?", seats[0]!.userId)
         expect(state.messages.find((message) => message.kind === "answer")).toMatchObject({ error: "O Maddox não conseguiu responder agora. Pergunte de novo." })

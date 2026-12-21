@@ -20,6 +20,13 @@ async function observed(r: Recording, id: string, kind: string, at: number) {
 export const pathFor = (r: Recording, s: Segment, raw = false) =>
     `campaigns/recordings/${r.instance}/${r.campaignId}/${r._id}/${raw ? "staging/" + s._id + ".ogg" : "audio/" + s._id + ".m4a"}`
 type Mic = { member: string; room: string; identity: string; sid: string }
+/** Nanossegundos do Egress em ms com aritmética inteira: em Number, a ordem de 1e18 perde precisão e desloca o arredondamento em 1 ms. */
+const NS_PER_MS = BigInt(1_000_000)
+export function nanosToMs(ns: bigint | number | undefined, ceil: boolean) {
+    const value = BigInt(ns ?? 0),
+        ms = value / NS_PER_MS
+    return Number(ceil && value % NS_PER_MS > BigInt(0) ? ms + BigInt(1) : ms)
+}
 export async function interrupt(r: Recording) {
     const c = await config(),
         api = client(c)
@@ -235,9 +242,9 @@ export async function reconcile(r: Recording) {
             continue
         }
         const file = e.fileResults[0],
-            start = Math.ceil(Number(file?.startedAt || e.startedAt) / 1e6),
-            stoppedAt = Math.ceil(Number(file?.endedAt || e.endedAt) / 1e6) || Date.now(),
-            end = Math.min(s.cut ?? Infinity, Math.floor(Number(file?.endedAt || e.endedAt) / 1e6))
+            start = nanosToMs(file?.startedAt || e.startedAt, true),
+            stoppedAt = nanosToMs(file?.endedAt || e.endedAt, true) || Date.now(),
+            end = Math.min(s.cut ?? Infinity, nanosToMs(file?.endedAt || e.endedAt, false))
         const usable =
             file?.filename === pathFor(r, s, true) && start >= Math.max(s.requested, r.intervals[s.interval].start) && end > start
         await segments().updateOne(
