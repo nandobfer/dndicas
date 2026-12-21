@@ -175,7 +175,7 @@ function Session({
         },
         focus: (at) => void realtime.sendFocus(at),
         doors:
-            data?.barriers && !editingWalls
+            data?.barriers && !(draft && editingWalls)
                 ? {
                       at: (p, zoom) => doorAt(data.barriers!.doors, p, zoom),
                       options: (id) => {
@@ -190,7 +190,6 @@ function Session({
                                     size: map.grid.size,
                                     owner,
                                     observing: !!watch,
-                                    as: room?.acting,
                                     send: barriers.mutate,
                                 })
                               : undefined
@@ -453,6 +452,8 @@ function Session({
             onContextMenu={(e) => {
                 if (editingWalls) {
                     e.preventDefault()
+                    // Na mesa publicada, o botão direito sobre uma porta abre as ações dela também com o editor aberto.
+                    if (!draft) table.context(e, "doors")
                     return
                 }
                 if (!draft) {

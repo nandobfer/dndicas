@@ -29,7 +29,14 @@ export type Graph = z.infer<typeof graph>
 export type Door = z.infer<typeof door>
 export type Wall = z.infer<typeof wall>
 export type Segment = { a: Point; b: Point }
-export type Portal = Segment & Pick<Door, "id" | "revision" | "open" | "locked">
+export type Portal = Segment &
+    Pick<Door, "id" | "revision" | "open" | "locked"> & {
+        /**
+         * Só no quadro do jogador: tokens dele que alcançam a porta sem outra parede no caminho, calculados no
+         * servidor com `canReachDoor` (DND-119). Ausente quando a projeção não traz os tokens.
+         */
+        reach?: string[]
+    }
 export type Projection = {
     stamp: string
     enabled: boolean

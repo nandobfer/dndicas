@@ -3,7 +3,7 @@ import { useLayoutEffect, type RefObject } from "react"
 import { readFileSync } from 'node:fs'
 import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { it, expect, vi } from "vitest"
+import { afterEach, describe, it, expect, vi } from "vitest"
 import { SceneEditorWindow } from "@/features/campaigns/components/scenes/SceneEditorWindow"
 import { CampaignScenes } from "@/features/campaigns/components/scenes/CampaignScenes"
 import CampaignTable from "@/features/campaigns/components/table/CampaignTable"
@@ -50,12 +50,14 @@ vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () =>
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))
 vi.mock("@/features/campaigns/hooks/useTokenInteraction", () => ({ useTokenInteraction: vi.fn() }))
 const cameras: RefObject<unknown>[] = []
+const elements: HTMLCanvasElement[] = []
 const tools = toolScope()
 vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
             cameras.push(camera)
             const element = document.createElement("canvas")
+            elements.push(element)
             onControl({
                 element: () => element,
                 addTool: tools.add,
@@ -141,6 +143,99 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         room.disconnect()
         client.clear()
     }
+})
+describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
+    // Ícone da porta no ponto (0, 0), onde o MapViewport falso projeta o botão direito.
+    const door = { id: "porta", a: { x: 0, y: -35 }, b: { x: 0, y: 35 }, open: false, locked: false, revision: 0 }
+    const lia = () => ({
+        ...newToken({ kind: "character", characterId: "a", name: "Lia" }, "a".repeat(24), 1, { x: -35, y: 0 }, 1),
+        color: "#ffffff",
+        canFrame: true,
+        canMove: true,
+    })
+    function mount(role: "owner" | "player") {
+        const client = new QueryClient(),
+            who = { ...campaign, me: { ...campaign.me, role } }
+        const room = new TableSession(who, scene.id, 1, client, vi.fn())
+        room.ready = true
+        room.bindCanvas(vi.fn())
+        let revision = 0
+        const publish = (barriers: Board["barriers"]) => {
+            revision++
+            const board: Board = { version: 1, revision, conflicts: [], items: [lia()], vision: { shared: true, empty: false, tiles: {} }, barriers }
+            for (const m of fragments({ board, revision, removed: [], replace: true }, revision))
+                act(() => room.receive(m as unknown as Parameters<TableSession["receive"]>[0]))
+        }
+        const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+            drawImage: vi.fn(),
+            clearRect: vi.fn(),
+            fillRect: vi.fn(),
+        } as unknown as CanvasRenderingContext2D)
+        return { client, room, publish, context, who }
+    }
+    function show(env: ReturnType<typeof mount>) {
+        const view = render(
+            <QueryClientProvider client={env.client}>
+                <TableContext.Provider value={env.room}>
+                    <TokenWorkspace campaign={env.who} map={scene} publication={1} paused={false} />
+                </TableContext.Provider>
+            </QueryClientProvider>,
+        )
+        const canvas = elements.at(-1)!
+        view.container.firstElementChild!.append(canvas)
+        return { view, right: () => fireEvent.contextMenu(canvas, { clientX: 1, clientY: 1 }) }
+    }
+    afterEach(() => vi.restoreAllMocks())
+    it("fecha o menu e some com a porta quando o mestre desliga a operação, e volta ao religar, na mesma conexão", async () => {
+        const env = mount("player")
+        try {
+            env.publish({ stamp: "s1", enabled: true, doors: [{ ...door, reach: ["a".repeat(24)] }] })
+            const { view, right } = show(env)
+            right()
+            expect(await screen.findByRole("menuitem", { name: "Abrir" })).not.toHaveAttribute("aria-disabled", "true")
+            env.publish({ stamp: "s2", enabled: false, doors: [] })
+            await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Abrir/ })).toBeNull())
+            right()
+            expect(screen.queryByRole("menuitem", { name: /Abrir/ })).toBeNull()
+            env.publish({ stamp: "s3", enabled: true, doors: [{ ...door, reach: [] }] })
+            right()
+            const item = await screen.findByRole("menuitem", { name: /Abrir/ })
+            expect(item).toHaveAttribute("aria-disabled", "true")
+            expect(item.textContent).toContain("Nenhum personagem perto da porta")
+            view.unmount()
+        } finally {
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
+    it("abre as ações da porta com o editor de paredes aberto e não usa a autoria antiga da sala", async () => {
+        const env = mount("owner")
+        const graph = corridor()
+        try {
+            env.publish({ stamp: "s1", enabled: false, graph, doors: [{ ...door, id: graph.doors[0].id }] })
+            const { view, right } = show(env)
+            fireEvent.click(screen.getByLabelText("Paredes e portas"))
+            expect(screen.getByLabelText("Paredes e portas")).toHaveAttribute("aria-pressed", "true")
+            const command = vi.spyOn(env.room, "command").mockResolvedValue(undefined as never)
+            // Autoria ainda presa ao token de antes (ex.: seleção limpa por Medir): o menu segue a seleção vazia.
+            env.room.setActing("a".repeat(24))
+            right()
+            fireEvent.click(await screen.findByRole("menuitem", { name: "Trancar" }))
+            expect(screen.getByLabelText("Paredes e portas")).toHaveAttribute("aria-pressed", "true")
+            await waitFor(() => expect(command).toHaveBeenCalledOnce())
+            const [kind, cmd] = command.mock.calls[0] as unknown as [string, { action: string; graph: typeof graph; as?: string }]
+            expect(kind).toBe("barriers")
+            expect(cmd.action).toBe("replace")
+            expect(cmd.graph.doors[0]).toMatchObject({ locked: true, open: false })
+            expect(cmd).not.toHaveProperty("as")
+            view.unmount()
+        } finally {
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
 })
 it.each(["normal", "desconexão", "confirmação", "timeout"])("protege a reabertura durante a recarga iniciada online: %s", async (scenario) => {
     const client = new QueryClient()

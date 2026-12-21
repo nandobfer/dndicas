@@ -472,6 +472,45 @@ it("protege portas secretas e recusa gestos antigos mesmo com NPC delegado", asy
     expect((await call(move)).status).toBe(409)
     expect((await call({ ...move, stamp: (await read()).barriers!.stamp })).status).toBe(200)
 })
+it("projeta ao jogador quem alcança a porta e exclui o token com outra parede no caminho (DND-119)", async () => {
+    const { roomScene } = await import("@/features/campaigns/server/realtime/vision-scene")
+    // O token vê o centro da porta, mas o ponto mais próximo dela fica atrás de uma parede curta.
+    await call({ ...add(), position: { x: 35, y: -35 }, free: true })
+    const graph = corridor(),
+        a = crypto.randomUUID(),
+        b = crypto.randomUUID()
+    graph.vertices.push({ id: a, x: 70, y: -30, revision: 0 }, { id: b, x: 70, y: -10, revision: 0 })
+    graph.walls.push({ id: crypto.randomUUID(), a, b, revision: 0 })
+    expect((await publishEdit("barriers", { action: "replace", stamp: "", graph })).status).toBe(200)
+    m.actor = "p"
+    let board = await read()
+    const pet = references(board.items)[0],
+        door = board.barriers!.doors[0]
+    expect(door.id).toBe(graph.doors[0].id)
+    expect(door.reach).toEqual([])
+    // O servidor recusa o mesmo token: o menu e o operate concordam.
+    const operate = { action: "operate", token: pet, door: door.id, revision: door.revision, stamp: board.barriers!.stamp, open: true }
+    expect((await publishEdit("barriers", operate)).status).toBe(409)
+    const session = await mongoose.startSession()
+    try {
+        const scene = await roomScene({ campaignId: id, sceneId }, initialGrid, 1, 1, 0, session)
+        expect(scene(responsible, false).board.barriers!.doors[0].reach).toEqual([])
+        expect(scene("", true).board.barriers!.doors[0]).not.toHaveProperty("reach")
+    } finally {
+        await session.endSession()
+    }
+    expect(JSON.stringify(board.barriers)).not.toContain(graph.walls[1].id)
+    m.actor = "gm"
+    const current = await read()
+    const clear = { ...graph, walls: graph.walls.slice(0, 1), vertices: graph.vertices.slice(0, 2) }
+    expect((await publishEdit("barriers", { action: "replace", stamp: current.barriers!.stamp, graph: clear })).status).toBe(200)
+    m.actor = "p"
+    board = await read()
+    expect(board.barriers!.doors[0].reach).toEqual([pet.id])
+    expect(
+        (await publishEdit("barriers", { ...operate, revision: board.barriers!.doors[0].revision, stamp: board.barriers!.stamp })).status,
+    ).toBe(200)
+})
 it("esconde as portas do jogador com a interação desligada sem mudar o bloqueio e registra a autoria (DND-119)", async () => {
     const { roomScene } = await import("@/features/campaigns/server/realtime/vision-scene")
     const { doorChange } = await import("@/features/campaigns/barriers/door-menu")

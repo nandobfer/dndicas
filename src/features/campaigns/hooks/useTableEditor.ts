@@ -234,15 +234,20 @@ export function useTableEditor(
             el.removeEventListener("pointerleave", move)
         }
     }, [control])
-    function context(e: MouseEvent) {
+    /** Com `only: "doors"` (editor de paredes aberto na mesa publicada) só a porta abre o menu; o resto do editor segue igual. */
+    function context(e: MouseEvent, only?: "doors") {
         if (!control || e.target !== control.element()) return
         e.preventDefault()
         if (blocked) return
-        control.cancel()
-        tools.setMode("select")
         const at = control.toWorldClient(e.clientX, e.clientY),
             point = { x: e.clientX, y: e.clientY },
             door = actions.doors?.at(at, control.camera().zoom)
+        if (only === "doors") {
+            if (door) setMenu({ at, hits: [], door: door.id, point })
+            return
+        }
+        control.cancel()
+        tools.setMode("select")
         if (door) return setMenu({ at, hits: [], door: door.id, point })
         const hits = candidates(items, drawings.items, grid, at, control.camera().zoom)
         if (!hits.some((hit) => refs.some((r) => matches(r, hit)))) select(hits.slice(0, 1))

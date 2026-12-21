@@ -43,14 +43,23 @@ export type DoorMenu = {
     owner: boolean
     /** Mestre em "Ver como": a sala recusa comandos. */
     observing?: boolean
-    /** Token em nome do qual o mestre age; só vai para a auditoria. */
-    as?: string
     send: (cmd: DraftCommand) => void
 }
 
+/**
+ * Token em nome do qual o mestre age no menu da porta, só para a auditoria. Sai da seleção que o menu
+ * preserva (o botão direito volta à ferramenta Selecionar), com a regra de `nextActing`: um único token
+ * selecionado age; nenhum ou vários voltam a "mestre". Não lê `room.acting`, que só se alinha num efeito
+ * posterior à troca de ferramenta.
+ */
+export function doorActing(selection: View[]) {
+    return selection.length === 1 ? selection[0].id : undefined
+}
+
 /** Ações da porta no menu de contexto da mesa, por papel e estado (DND-119). */
-export function doorActions({ door, view, items, selection, size, owner, observing, as, send }: DoorMenu): Action[] {
+export function doorActions({ door, view, items, selection, size, owner, observing, send }: DoorMenu): Action[] {
     if (owner) {
+        const as = doorActing(selection)
         const g = view.graph,
             d = g?.doors.find((o) => o.id === door.id)
         if (!g || !d) return []
@@ -72,7 +81,8 @@ export function doorActions({ door, view, items, selection, size, owner, observi
     if (door.locked) return unavailable("Porta trancada")
     if (!items.some((t) => t.canMove && (t.kind === "character" || t.kind === "npc")))
         return unavailable("Nenhum personagem seu pode operar a porta")
-    const tokens = doorOperators(items, view.enabled, door, size, selection)
+    // O servidor manda em `reach` quem alcança a porta sem outra parede no caminho; sem ele, só a distância.
+    const tokens = doorOperators(items, view.enabled, door, size, selection).filter((t) => !door.reach || door.reach.includes(t.id))
     if (!tokens.length) return unavailable("Nenhum personagem perto da porta")
     const operate = (t: View) => () =>
         send({

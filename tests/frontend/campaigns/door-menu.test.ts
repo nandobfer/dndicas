@@ -67,15 +67,19 @@ describe("menu do mestre", () => {
     })
     it("vale com a opção dos jogadores desmarcada e envia replace com o token selecionado como autoria", () => {
         const g = setup({ secret: true }, false)
-        const { actions, send } = menu(g, { owner: true, as: hex(7) })
+        const chosen = token(7, 300)
+        const { actions, send } = menu(g, { owner: true, selection: [chosen] })
         actions.find((a) => a.label === "Trancar")!.run!()
         const cmd = send.mock.calls[0][0]
-        expect(cmd).toMatchObject({ action: "replace", stamp: "carimbo", as: hex(7) })
+        expect(cmd).toMatchObject({ action: "replace", stamp: "carimbo", as: chosen.id })
         expect(cmd.graph.doors[0]).toMatchObject({ locked: true, open: false, secret: true })
         expect(cmd.graph.enabled).toBe(false)
     })
-    it("sem token selecionado não envia autoria", () => {
-        const { actions, send } = menu(setup(), { owner: true })
+    it.each([
+        ["nenhum token", []],
+        ["vários tokens", [token(1, 0), token(2, 0)]],
+    ])("com %s selecionado não envia autoria (fica 'mestre')", (_, selection) => {
+        const { actions, send } = menu(setup(), { owner: true, selection })
         actions[0].run!()
         expect(send.mock.calls[0][0]).not.toHaveProperty("as")
         expect(send.mock.calls[0][0].graph.doors[0].open).toBe(true)
@@ -118,6 +122,19 @@ describe("menu do jogador", () => {
         expect(actions[0].children!.map((c) => c.label)).toEqual(["NPC 2", "Herói 1"])
         actions[0].children![1].run!()
         expect(send.mock.calls[0][0].token).toEqual({ id: a.id, revision: 1 })
+    })
+    it("segue o alcance calculado no servidor: token perto mas com parede no caminho não opera", () => {
+        const a = token(1, 35),
+            b = token(2, 40)
+        const g = setup()
+        const view = projectBarriers(g, "carimbo", false),
+            send = vi.fn()
+        const blocked = doorActions({ door: { ...view.doors[0], reach: [] }, view, items: [a, b], selection: [], size, send, owner: false })
+        expect(blocked).toEqual([{ label: "Abrir", reason: "Nenhum personagem perto da porta" }])
+        const one = doorActions({ door: { ...view.doors[0], reach: [b.id] }, view, items: [a, b], selection: [], size, send, owner: false })
+        expect(one).toHaveLength(1)
+        one[0].run!()
+        expect(send.mock.calls[0][0].token.id).toBe(b.id)
     })
     it("em Ver como os itens ficam desabilitados com o motivo", () => {
         const { actions } = menu(setup(), { owner: false, observing: true, items: [token(1, 35)] })

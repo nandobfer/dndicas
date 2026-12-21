@@ -3,7 +3,9 @@ import { daylight } from "../vision/schema"
 import { isDeepStrictEqual as same } from "node:util"
 import type { ClientSession } from "mongoose"
 import { Barriers, type BarrierRow } from "../models/barriers"
-import { emptyGraph, graph, type Graph, type Projection } from "../barriers/schema"
+import { emptyGraph, graph, type Graph, type Portal, type Projection } from "../barriers/schema"
+import { canReachDoor } from "../barriers/doors"
+import type { View } from "../tokens/schema"
 import { span, wallsOf, resolveBlockingSegments } from "../barriers/geometry"
 import { validateBarrierGraph } from "../barriers/graph"
 import { DomainError } from "@/lib/api/route"
@@ -31,6 +33,18 @@ export function projectBarriers(g: Graph, stamp: string, owner: boolean): Projec
             .filter((d) => owner || (g.enabled && !d.secret))
             .map((d) => ({ id: d.id, revision: d.revision, open: d.open, locked: d.locked, ...span(walls.get(d.wall)!, d) })),
     }
+}
+/**
+ * Acrescenta a cada porta já autorizada ao jogador os tokens dele que conseguem operá-la (`canReachDoor`, a
+ * mesma regra do `operate`). Só sai o resultado: o grafo privado e as paredes no caminho ficam no servidor.
+ */
+export function withReach(doors: Portal[], g: Graph, items: View[], size: number): Portal[] {
+    const byId = new Map(g.doors.map((d) => [d.id, d])),
+        movers = items.filter((t) => t.canMove && (t.kind === "character" || t.kind === "npc"))
+    return doors.map((p) => {
+        const d = byId.get(p.id)
+        return { ...p, reach: d ? movers.filter((t) => canReachDoor(t, g, d, size)).map((t) => t.id) : [] }
+    })
 }
 /** Contrato privado da cena publicada para visão e iluminação. */
 export async function readBarrierGeometry(scope: Scope, session?: ClientSession) {
