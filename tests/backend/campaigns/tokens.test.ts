@@ -677,6 +677,9 @@ it("percorre cinco operações intercaladas, restaura autoria e recusa o topo er
         { ...references((await read()).items)[0], type: "token" },
         { type: "drawing", id: fixed.item.id, revision: change.item.revision },
     ]
+    // O nome congelado na criação sobrevive à edição e volta junto no desfazer.
+    expect(fixed.item.authorName).toEqual(expect.any(String))
+    expect(change.item.authorName).toBe(fixed.item.authorName)
     const remove = await write("group", { action: "delete", targets })
     expect((await read()).items).toHaveLength(0)
     expect((await call({ action: "undo", operation: line.operation })).status).toBe(409)
@@ -685,7 +688,11 @@ it("percorre cinco operações intercaladas, restaura autoria e recusa o topo er
         expect((await read()).undo).toBe(row.operation)
         await write("tokens", { action: "undo", operation: row.operation })
         if (row === remove)
-            expect(await Drawings.findById(fixed.item.id)).toMatchObject({ author: fixed.item.author, shape: { color: "#abcdef" } })
+            expect(await Drawings.findById(fixed.item.id)).toMatchObject({
+                author: fixed.item.author,
+                authorName: fixed.item.authorName,
+                shape: { color: "#abcdef" },
+            })
     }
     expect((await read()).items[0].position).toEqual(point)
     expect(await Drawings.countDocuments({ sceneId })).toBe(0)

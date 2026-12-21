@@ -28,6 +28,8 @@ export async function resolveRoll(
     return {
         ...roll,
         label: roll.label,
+        // A rolagem de ficha sai pela criatura rolada, que já é um token público ligado ao combatente.
+        author: token.name.trim() || undefined,
         async apply(total: number, user: string) {
             if (input.encounter && input.roll === "initiative" && row.initiative === null) {
                 if (!step(fight, { action: "initiative", key: input.key, total }, dex, "")) throw invalid()

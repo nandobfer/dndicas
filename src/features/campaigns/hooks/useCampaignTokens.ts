@@ -10,6 +10,7 @@ import type { Board, Command } from "../tokens/schema"
 import { latestBoard, pendingBoard } from "../tokens/reconciliation"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
+import { MoveBlocked, isMoveBlockedResponse } from "../barriers/blocked"
 import { useTokenRealtime } from "./useTokenRealtime"
 import type { TableSession } from "../table/realtime/session"
 
@@ -65,8 +66,9 @@ export function useCampaignTokens(
                 ? new PendingMoves(
                       (cmd, operation) => room.command("tokens", cmd, operation),
                       changed,
-                      () => {
-                          toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
+                      (error) => {
+                          // A parede é o bloqueio normal da mesa: só volta à posição oficial, sem aviso.
+                          if (!(error instanceof MoveBlocked)) toast.error("Movimento bloqueado. Confira o caminho e tente novamente.")
                           refresh()
                       },
                       (cmd, revision) => confirmedBoard(room, cmd, revision),
@@ -114,6 +116,7 @@ export function useCampaignTokens(
             if (!result.synced) toast.warning("Salvo. A sincronização da mesa pode demorar.")
         },
         onError: (e) => {
+            if (e instanceof MoveBlocked || isMoveBlockedResponse(e)) return
             toast.error(apiErrorMessage(e, "Não foi possível aplicar a alteração. Confira a mesa."))
         },
         onSettled: async (_, error) => {

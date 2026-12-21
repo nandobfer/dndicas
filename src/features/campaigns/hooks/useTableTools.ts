@@ -227,6 +227,7 @@ export function useTableToolCanvas({
                             },
                             {
                                 ...metaOf(item.author),
+                                ...(item.authorName ? { name: item.authorName } : {}),
                                 color: shape.color,
                                 rotation: shape.rotation,
                                 stroke: shape.stroke,
@@ -239,18 +240,22 @@ export function useTableToolCanvas({
                     memberId: f.memberId,
                     visual: f.visual,
                     at: f.at,
+                    name: f.name,
                 }))
+                const localName = l.realtime.localName?.()
                 if (l.realtime.local)
                     entries.push({
                         memberId,
                         visual: l.realtime.local.visual,
                         at: l.realtime.local.at,
+                        name: localName,
                     })
                 if (l.realtime.localFocus)
                     entries.push({
                         memberId,
                         visual: l.realtime.localFocus.visual,
                         at: l.realtime.localFocus.at,
+                        name: localName,
                     })
                 drawVisuals(ctx, frame, entries, (id) =>
                     id === memberId && l.tools.pinned ? { ...metaOf(id), ...l.tools.style } : metaOf(id),

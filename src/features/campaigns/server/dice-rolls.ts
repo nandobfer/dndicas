@@ -10,7 +10,7 @@ import { intent } from "../dice/schema"
 import { linked } from "../combat/schema"
 import { DiceRolls, type RecordRoll } from "../models/dice-rolls"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
-import { userLabels } from "./dto"
+import { resolveActing } from "./acting"
 import { publicRoll } from "./dice-dto"
 import { privateHeaders } from "./table"
 
@@ -49,7 +49,7 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
                 // Disputar a escrita antes de sortear. O perdedor relê a operação no retry do Mongo.
                 const sequence = ++campaign.revision
                 await campaign.save({ session, timestamps: false })
-                const name = (await userLabels([actor.id])).get(actor.id)?.name ?? "Usuário"
+                const owner = campaign.ownerId === actor.id && member.role === "owner"
                 const origin =
                     "key" in parsed
                         ? await (
@@ -58,13 +58,22 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
                               campaignId,
                               sceneId,
                               who.memberId,
-                              campaign.ownerId === actor.id && member.role === "owner",
+                              owner,
                               parsed,
                               session,
                           )
                         : null
                 const { terms, mode, modifierParts } = "terms" in parsed ? parsed : origin!.formula
                 const modifier = modifierParts.reduce((n, p) => n + p.value, 0)
+                // O nome sai da seleção congelada no pedido, conferida com as permissões atuais.
+                const name =
+                    origin?.author ??
+                    (await resolveActing(
+                        { campaignId, sceneId },
+                        { memberId: who.memberId, userId: actor.id, owner },
+                        "as" in parsed ? parsed.as : undefined,
+                        session,
+                    ))
                 result ??= rollDice({ terms, mode, modifierParts, modifier })
                 await origin?.apply(result.total, actor.id)
                 const row: RecordRoll = {
@@ -93,7 +102,14 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
             entidade: "RolagemCampanha",
             entidadeId: saved.entry.result.rollId,
             acao: "CRIAR",
-            depois: { campaignId, sceneId, operation, realUserId: actor.realUserId },
+            depois: {
+                campaignId,
+                sceneId,
+                operation,
+                realUserId: actor.realUserId,
+                as: "as" in parsed ? parsed.as : undefined,
+                author: saved.entry.author.name,
+            },
         })
     return saved
 }

@@ -13,10 +13,11 @@ export function drawingChanges(
     owner: boolean,
     revision: number,
     size: number,
+    authorName?: string,
 ): DrawingChange[] {
     const create = (shape: Shape) => {
         const id = String(new Types.ObjectId())
-        return { id, before: null, after: { id, author, revision: revision + 1, shape } }
+        return { id, before: null, after: { id, author, ...(authorName ? { authorName } : {}), revision: revision + 1, shape } }
     }
     if (cmd.action === "create") return [create(cmd.shape)]
     const denied = () => new DomainError(403, "Você não pode alterar desenhos de outra pessoa.")

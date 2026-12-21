@@ -112,9 +112,10 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
                       ctx.textAlign = "left"
                       ctx.textBaseline = "middle"
                       ctx.fillStyle = "#121521"
-                      ctx.fillRect(12, 12, ctx.measureText(member.name).width + 12, 22)
+                      const label = c.name ?? member.name
+                      ctx.fillRect(12, 12, ctx.measureText(label).width + 12, 22)
                       ctx.fillStyle = "white"
-                      ctx.fillText(member.name, 18, 23)
+                      ctx.fillText(label, 18, 23)
                       ctx.restore()
                   }
               })

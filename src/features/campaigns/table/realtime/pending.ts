@@ -9,7 +9,7 @@ export class PendingMoves {
     constructor(
         private send: (cmd: Move, id: string) => Promise<{ revision: number }>,
         private changed: () => void,
-        private failed: () => void,
+        private failed: (error: unknown) => void,
         private confirmed?: (cmd: Move, revision: number) => Promise<Board>,
     ) {}
     project(board: Board | undefined) {
@@ -69,13 +69,13 @@ export class PendingMoves {
             }
             for (const e of this.entries)
                 if (!e.started) e.cmd = { ...e.cmd, targets: e.cmd.targets.map((t) => (ids.has(t.id) ? { ...t, revision } : t)) }
-        } catch {
+        } catch (error) {
             this.entries = this.entries.filter((e) => {
                 if (e.started || !e.cmd.targets.some((t) => ids.has(t.id))) return true
                 for (const t of e.cmd.targets) ids.add(t.id)
                 return false
             })
-            this.failed()
+            this.failed(error)
         } finally {
             this.entries = this.entries.filter((e) => e !== entry)
             this.changed()

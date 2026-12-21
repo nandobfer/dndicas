@@ -147,7 +147,7 @@ export function useTableEditor(
                         r.type === "token"
                             ? `Token · ${items.find((x) => x.id === r.id)?.name}`
                             : item
-                              ? `${shapes[item.shape.kind]} ${item.shape.text.slice(0, 24)} · ${c.members.find((m) => m.id === item.author)?.name ?? "Participante"}`
+                              ? `${shapes[item.shape.kind]} ${item.shape.text.slice(0, 24)} · ${item.authorName ?? c.members.find((m) => m.id === item.author)?.name ?? "Participante"}`
                               : "Desenho"
                     return { label, run: () => select([r]) }
                 }),

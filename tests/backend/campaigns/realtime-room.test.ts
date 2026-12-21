@@ -34,6 +34,8 @@ import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
 vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit }))
+const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
+vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
 
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: vi.fn(async () => 1) }))
@@ -319,6 +321,49 @@ it("não entrega o ping rápido enquanto a primeira perspectiva está suspensa",
     expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame" }))
     expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
 })
+it("entrega o nome de quem age no reservado, nos quadros e no cursor, igual para todos", async () => {
+    await joined()
+    message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID(), as: "c".repeat(24) })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved", name: "Lobo" })))
+    const session = send.mock.calls.at(-1)![1].session
+    message("1", { type: "frame", session, sequence: 1, value: { kind: "ping", at: { x: 10, y: 12 } } })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", name: "Lobo" })))
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved", name: "Lia" })))
+    // O cursor sai com o nome do token do próprio pacote, já na primeira posição.
+    message("2", { type: "cursor", point: { x: 1, y: 1 }, as: "d".repeat(24) })
+    await vi.waitFor(() =>
+        expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "cursor", point: { x: 1, y: 1 }, name: "Lobo" })),
+    )
+    // Ao trocar a seleção, o nome anterior não é reaproveitado: os pacotes pendentes se juntam no mais recente.
+    let finish!: (name: string) => void
+    acting.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)))
+    const cursors = () => send.mock.calls.filter(([peer, m]) => peer === "1" && m.type === "cursor").map(([, m]) => m)
+    const before = cursors().length
+    message("2", { type: "cursor", point: { x: 2, y: 2 }, as: "e".repeat(24) })
+    message("2", { type: "cursor", point: { x: 3, y: 3 }, as: "e".repeat(24) })
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(cursors()).toHaveLength(before)
+    finish("Aria")
+    await vi.waitFor(() => expect(cursors()).toHaveLength(before + 1))
+    expect(cursors().at(-1)).toMatchObject({ point: { x: 3, y: 3 }, name: "Aria" })
+})
+it("descarta o cursor à espera do nome quando o mestre entra em Ver como", async () => {
+    await Promise.all([admit(scope, actor("gm"), 1, true), admit(scope, actor("p"), 2, true)])
+    for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster" })))
+    let finish!: (name: string) => void
+    acting.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)))
+    const cursors = () => send.mock.calls.filter(([peer, m]) => peer === "2" && m.type === "cursor")
+    message("1", { type: "cursor", point: { x: 5, y: 5 }, as: "f".repeat(24) })
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"))
+    message("1", { type: "observe", member: "a".repeat(24) })
+    await new Promise((r) => setTimeout(r, 20))
+    finish("Lobo")
+    await new Promise((r) => setTimeout(r, 20))
+    expect(cursors()).toHaveLength(0)
+})
 it("recusa operações de combate e dados na perspectiva observada", async () => {
     await joined()
     const operation = crypto.randomUUID()
@@ -475,6 +520,7 @@ it("associa a medição à operação e projeta os pontos e opções no document
     expect(send).toHaveBeenCalledWith("1", {
         type: "finishing",
         member: "p",
+        name: "Lia",
         operation,
         session,
         sequence: 2,
