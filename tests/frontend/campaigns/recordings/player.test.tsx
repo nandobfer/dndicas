@@ -74,3 +74,27 @@ it("alinha entrada tardia com a primeira faixa, libera ao silenciar e revoga os 
     expect(tracks[0].removeAttribute).toHaveBeenCalledWith("src")
     expect(tracks[0].load).toHaveBeenCalled()
 })
+it("toca o trecho pedido pela transcrição só com o falante escolhido, pausa no fim e informa o tempo", () => {
+    vi.useFakeTimers()
+    const tracks: (Track & { src?: string })[] = []
+    vi.stubGlobal(
+        "Audio",
+        class extends Track {
+            constructor(src?: string) {
+                super()
+                Object.assign(this, { src })
+                tracks.push(this)
+            }
+        },
+    )
+    const onTime = vi.fn()
+    const v = render(<Player r={session} campaign="c" onTime={onTime} />)
+    v.rerender(<Player r={session} campaign="c" onTime={onTime} request={{ at: 12000, until: 13000, solo: "Bia", nonce: 1 }} />)
+    act(() => vi.advanceTimersByTime(300))
+    expect(tracks).toHaveLength(1)
+    expect(String(tracks[0]!.src)).toContain("two")
+    expect(onTime).toHaveBeenCalledWith(12000)
+    act(() => vi.advanceTimersByTime(1500))
+    expect(screen.getByText("Reproduzir")).toBeTruthy()
+    expect(tracks[0]!.paused).toBe(true)
+})

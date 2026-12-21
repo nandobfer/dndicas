@@ -48,6 +48,14 @@ const imageGenerator = featureHooks<ImageGeneratorSettings, ImageGeneratorSettin
 type BattlemapSettings = import('../battlemaps').BattlemapSettings
 type BattlemapSettingsDto = { settings: BattlemapSettings; isDefault: boolean; availability: { plan: import('../types').AiFeatureAvailability; vision: import('../types').AiFeatureAvailability } }
 export const battlemapHooks = featureHooks<BattlemapSettings, BattlemapSettingsDto>('battlemaps','Battlemaps')
+type SessionTranscriptionSettings = import("../session-transcription").SessionTranscriptionSettings
+type SessionTranscriptionDto = {
+    settings: SessionTranscriptionSettings
+    isDefault: boolean
+    availability: { transcription: import("../types").AiFeatureAvailability; attribution: import("../types").AiFeatureAvailability }
+}
+/** Agente "Transcrição de sessões" (DND-101). */
+export const sessionTranscriptionHooks = featureHooks<SessionTranscriptionSettings, SessionTranscriptionDto>("session-transcription", "Transcrição de sessões")
 export const useImageGeneratorSettings = imageGenerator.useSettings
 export const useSaveImageGeneratorSettings = imageGenerator.useSave
 

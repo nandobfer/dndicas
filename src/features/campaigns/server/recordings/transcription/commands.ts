@@ -1,0 +1,228 @@
+import mongoose from "mongoose"
+import { z } from "zod"
+import { DomainError } from "@/lib/api/route"
+import { recordAudit } from "@/lib/db"
+import { logger } from "@/lib/logger"
+import { deployment } from "@/lib/integrations/deployment"
+import { sessions, transcripts, tracks, chunks, lines, edits, people, events, type EditDoc, type LineDoc, type Recording } from "../../../models/recordings"
+import { NARRATION_LABEL, UNKNOWN_CHARACTER_LABEL, normalizeSearch, type CharacterRef } from "../../../recordings/transcript-types"
+import { requireCampaignOwner, missing } from "../../access"
+import { notify } from "../realtime"
+import { loadCast, type Cast } from "./attribution"
+import { agentAvailability, queueTranscript, wakeTranscripts } from "./worker"
+import { effectiveText } from "./queries"
+
+/**
+ * Comandos da transcrição (DND-101), só do dono com a campanha ativa: iniciar, tentar de novo os trechos com falha,
+ * corrigir uma linha e atribuir/confirmar o personagem numa seleção explícita. O texto da máquina nunca é reescrito;
+ * a revisão da linha detecta conflito e o UUID da operação torna o comando idempotente.
+ */
+
+const character = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("narration") }),
+    z.strictObject({ kind: z.enum(["character", "npc"]), id: z.string().min(1).max(100) }),
+])
+export const transcriptCommand = z.strictObject({ operation: z.uuid(), revision: z.int().nonnegative() })
+export const lineCommand = z.strictObject({
+    operation: z.uuid(),
+    revision: z.int().nonnegative(),
+    text: z.string().trim().max(4000, "Texto longo demais.").optional(),
+    speaker: z.string().min(1).max(100).optional(),
+    character: character.nullable().optional(),
+})
+export const attributionCommand = z
+    .strictObject({
+        operation: z.uuid(),
+        lines: z
+            .array(z.strictObject({ id: z.string().min(1).max(200), revision: z.int().nonnegative() }))
+            .min(1)
+            .max(200, "Selecione até 200 linhas."),
+        character: character.nullable().optional(),
+        confirm: z.literal(true).optional(),
+    })
+    .refine((v) => (v.confirm === true) !== (v.character !== undefined), { message: "Escolha atribuir ou confirmar as sugestões." })
+
+const conflict = () => new DomainError(409, "A transcrição mudou. Atualize a sessão e tente novamente.")
+const scopeOf = (campaignId: string) => ({ instance: deployment("livekit").instance, campaignId })
+const keyOf = (campaignId: string, operation: string) => `${deployment("livekit").instance}:${campaignId}:${operation}`
+const labelOf = (c: CharacterRef | null | undefined) => (c === undefined ? null : c === null ? UNKNOWN_CHARACTER_LABEL : c.label)
+
+function resolve(cast: Cast, input: z.infer<typeof character> | null): CharacterRef | null {
+    if (!input) return null
+    if (input.kind === "narration") return { kind: "narration", label: NARRATION_LABEL }
+    const found = (input.kind === "character" ? cast.characters : cast.npcs).find((c) => c.id === input.id)
+    if (!found) throw new DomainError(400, "Personagem ou NPC não encontrado nesta campanha.")
+    return { kind: found.kind, id: found.id, label: found.label }
+}
+
+async function audit(user: string, campaignId: string, depois: Record<string, unknown>) {
+    await recordAudit({ userId: user, entidade: "Campanha", entidadeId: campaignId, acao: "ATUALIZAR", depois }).catch(() => logger.warn("Falha na auditoria da transcrição."))
+}
+
+async function closedSession(campaignId: string, rid: string) {
+    const r = await sessions().findOne({ ...scopeOf(campaignId), _id: rid, open: false })
+    if (!r) throw missing()
+    return r
+}
+
+/** Comando de sessão (iniciar ou tentar de novo), idempotente pelo registro em `events`. */
+async function sessionCommand(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>, kind: "transcript-start" | "transcript-retry", run: (r: Recording) => Promise<void>) {
+    const campaignId = String((await requireCampaignOwner(id, user))._id)
+    const key = keyOf(campaignId, input.operation)
+    const previous = await events().findOne({ _id: key })
+    if (previous) {
+        if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
+        return { revision: previous.revision ?? 0 }
+    }
+    const r = await closedSession(campaignId, rid)
+    const t = await transcripts().findOne({ _id: rid })
+    if ((t?.revision ?? 0) !== input.revision) throw conflict()
+    if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
+    await run(r)
+    const revision = (await transcripts().findOne({ _id: rid }))?.revision ?? 0
+    await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision, at: Date.now() })
+    await audit(user, campaignId, { recording: rid, kind, revision })
+    return { revision }
+}
+
+export function startTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
+    return sessionCommand(id, user, rid, input, "transcript-start", async (r) => {
+        const availability = await agentAvailability()
+        if (!availability.available) throw new DomainError(409, "A transcrição de sessões está indisponível. Confira Integrações › Agentes.")
+        const t = await transcripts().findOne({ _id: r._id })
+        if (t && !["disabled", "limit", "failed"].includes(t.status)) throw conflict()
+        if (!(await queueTranscript(r, { start: true }))) throw conflict()
+    })
+}
+
+/** "Tentar de novo": só os trechos com falha ou pulados voltam à fila; concluídos e expirados nunca mudam (D3). */
+export function retryTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
+    return sessionCommand(id, user, rid, input, "transcript-retry", async (r) => {
+        const availability = await agentAvailability()
+        if (!availability.available) throw new DomainError(409, "A transcrição de sessões está indisponível. Confira Integrações › Agentes.")
+        const failed = await chunks().distinct("segment", { session: rid, state: { $in: ["failed", "skipped"] } })
+        await chunks().updateMany({ session: rid, state: { $in: ["failed", "skipped"] } }, { $set: { state: "pending", attempts: 0, next: 0 }, $unset: { code: 1 } })
+        const broken = await tracks().updateMany({ session: rid, state: "partial", chunks: { $exists: false } }, { $set: { state: "pending", attempts: 0, next: 0 } })
+        await tracks().updateMany({ _id: { $in: failed }, state: { $in: ["partial", "planned"] } }, { $set: { state: "planned", next: 0 } })
+        if (!failed.length && !broken.modifiedCount) throw new DomainError(409, "Não há trechos com falha para tentar de novo.")
+        await transcripts().updateOne({ _id: rid }, { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $inc: { revision: 1 } })
+        await notify(r, "transcript", false, false)
+        wakeTranscripts()
+    })
+}
+
+type Change = EditDoc["changes"][number]
+
+/** Correção de uma linha: texto, falante e personagem, com histórico. */
+export async function editLine(id: string, user: string, rid: string, lineId: string, input: z.infer<typeof lineCommand>) {
+    const campaignId = String((await requireCampaignOwner(id, user))._id)
+    const r = await closedSession(campaignId, rid)
+    const cast = await loadCast(campaignId, rid)
+    const key = keyOf(campaignId, input.operation)
+    const result = await mongoose.connection.transaction(async (session) => {
+        await requireCampaignOwner(campaignId, user, session)
+        const previous = await edits().findOne({ operation: key }, { session })
+        if (previous) {
+            if (previous.actor !== user || previous.session !== rid || previous.line !== lineId || previous.kind !== "edit") throw conflict()
+            return { revision: previous.revision, changes: [] as Change[] }
+        }
+        const line = await lines().findOne({ _id: lineId, session: rid }, { session })
+        if (!line) throw missing()
+        if (line.revision !== input.revision) throw conflict()
+        const edit: NonNullable<LineDoc["edit"]> = { ...line.edit }
+        const changes: Change[] = []
+        if (input.text !== undefined && input.text !== effectiveText(line)) {
+            changes.push({ field: "text", before: effectiveText(line), after: input.text })
+            edit.text = input.text
+        }
+        if (input.speaker !== undefined && input.speaker !== (line.edit?.speaker ?? line.member)) {
+            const valid = await people().findOne({ session: rid, member: input.speaker }, { session })
+            if (!valid) throw new DomainError(400, "Participante não encontrado nesta sessão.")
+            changes.push({ field: "speaker", before: line.edit?.speaker ?? line.member, after: input.speaker })
+            edit.speaker = input.speaker
+        }
+        if (input.character !== undefined) {
+            const next = resolve(cast, input.character)
+            const current = line.edit && "character" in line.edit ? line.edit.character : (line.auto?.character ?? undefined)
+            if (labelOf(current) !== labelOf(next) || current?.id !== next?.id || !(line.edit && "character" in line.edit)) {
+                changes.push({ field: "character", before: labelOf(current), after: labelOf(next) })
+                edit.character = next
+            }
+        }
+        if (!changes.length) return { revision: line.revision, changes }
+        const revision = line.revision + 1
+        const saved = await lines().updateOne(
+            { _id: lineId, revision: line.revision },
+            { $set: { edit, search: normalizeSearch(edit.text ?? line.machine.text), attributed: "character" in edit || !!line.auto }, $inc: { revision: 1 } },
+            { session },
+        )
+        if (!saved.modifiedCount) throw conflict()
+        await edits().insertOne({ _id: `${key}:${lineId}`, operation: key, session: rid, line: lineId, actor: user, at: Date.now(), revision, kind: "edit", changes }, { session })
+        await transcripts().updateOne({ _id: rid }, { $inc: { revision: 1 } }, { session })
+        return { revision, changes }
+    })
+    if (result.changes.length) {
+        await audit(user, campaignId, { recording: rid, line: lineId, fields: result.changes.map((c) => c.field) })
+        await notify(r, "transcript-edit", false, false)
+    }
+    return { revision: result.revision }
+}
+
+/** Atribui um personagem ou confirma as sugestões, só nas linhas escolhidas (nunca localizar e substituir). */
+export async function attributeLines(id: string, user: string, rid: string, input: z.infer<typeof attributionCommand>) {
+    const campaignId = String((await requireCampaignOwner(id, user))._id)
+    const r = await closedSession(campaignId, rid)
+    const cast = await loadCast(campaignId, rid)
+    const key = keyOf(campaignId, input.operation)
+    const kind = input.confirm ? "confirm" : "attribution"
+    const target = input.confirm ? undefined : resolve(cast, input.character ?? null)
+    const result = await mongoose.connection.transaction(async (session) => {
+        await requireCampaignOwner(campaignId, user, session)
+        const previous = await edits().find({ operation: key }, { session }).toArray()
+        if (previous.length) {
+            if (previous.some((p) => p.actor !== user || p.session !== rid || p.kind !== kind)) throw conflict()
+            return previous.map((p) => ({ id: p.line, revision: p.revision }))
+        }
+        const ids = [...new Set(input.lines.map((l) => l.id))]
+        const docs = await lines().find({ _id: { $in: ids }, session: rid }, { session }).toArray()
+        if (docs.length !== ids.length) throw missing()
+        const out: { id: string; revision: number }[] = []
+        for (const line of docs) {
+            if (input.lines.find((l) => l.id === line._id)!.revision !== line.revision) throw conflict()
+            let next: CharacterRef | null
+            if (input.confirm) {
+                const s = line.suggestion
+                if (!s || s.kind === "unknown") continue
+                const exists = s.kind === "narration" || [...cast.characters, ...cast.npcs].some((c) => c.id === s.id && c.kind === s.kind)
+                if (!exists) continue
+                next = { kind: s.kind, ...(s.id ? { id: s.id } : {}), label: s.label }
+            } else next = target ?? null
+            const current = line.edit && "character" in line.edit ? line.edit.character : (line.auto?.character ?? undefined)
+            const revision = line.revision + 1
+            const saved = await lines().updateOne({ _id: line._id, revision: line.revision }, { $set: { "edit.character": next, attributed: true }, $inc: { revision: 1 } }, { session })
+            if (!saved.modifiedCount) throw conflict()
+            await edits().insertOne(
+                {
+                    _id: `${key}:${line._id}`,
+                    operation: key,
+                    session: rid,
+                    line: line._id,
+                    actor: user,
+                    at: Date.now(),
+                    revision,
+                    kind,
+                    changes: [{ field: "character", before: labelOf(current), after: labelOf(next) }],
+                },
+                { session },
+            )
+            out.push({ id: line._id, revision })
+        }
+        if (out.length) await transcripts().updateOne({ _id: rid }, { $inc: { revision: 1 } }, { session })
+        return out
+    })
+    if (result.length) {
+        await audit(user, campaignId, { recording: rid, lines: result.map((l) => l.id), fields: ["character"], kind })
+        await notify(r, "transcript-edit", false, false)
+    }
+    return { lines: result }
+}

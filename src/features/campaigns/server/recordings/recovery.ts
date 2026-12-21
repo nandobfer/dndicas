@@ -173,6 +173,11 @@ export async function step(r: Recording) {
         })
         await notify(updated, kind, !r.open && r.visibility === "campaign" && ["deleted", "expired"].includes(updated.audioStatus))
     }
+    // Fim da sessão ou faixas atrasadas: a transcrição (DND-101) entra na fila com as faixas prontas.
+    if (updated && !updated.open && updated.audioStatus === "available" && (changed || (updated.valid ?? 0) > (r.valid ?? 0)))
+        await import("./transcription/worker")
+            .then((m) => m.queueTranscript(updated))
+            .catch(() => logger.warn("Fila da transcrição pendente."))
 }
 async function work(id: string) {
     const claim = randomUUID(),
@@ -261,6 +266,9 @@ async function sweep() {
 export async function recoverRecordings() {
     await indexes()
     await sweep()
+    await import("./transcription/worker")
+        .then((m) => m.recoverTranscripts())
+        .catch(() => logger.warn("Retomada da transcrição pendente."))
 }
 export async function refreshCampaign(campaignId: string) {
     if (mongoose.connection.readyState !== 1) return

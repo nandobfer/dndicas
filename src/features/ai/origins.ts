@@ -8,6 +8,8 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     'campaign-battlemap-review':'Battlemaps — Conferência',
     "image-generator": "Gerador de imagens",
     'campaign-image':'Campanhas — Geração de imagens',
+    "campaign-recording-transcription": "Transcrição de sessões",
+    "campaign-recording-attribution": "Transcrição de sessões — Sugestão de personagem",
     "entity-understanding": "Entender com IA",
     "entity-import": "Importador 5etools",
     "memory-curator": "Curador de memórias (migração para o Engramind)",

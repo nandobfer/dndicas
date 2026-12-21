@@ -6,7 +6,8 @@ import { CAMPAIGN_EVENTS } from "../../constants"
 import { authorizedUsers } from "../table-realtime"
 import type { Recording } from "../../models/recordings"
 import { events } from "../../models/recordings"
-export async function notify(r: Recording, kind: string, revoke = false) {
+/** `audit = false`: progresso da transcrição (DND-101), sem registro na auditoria; os comandos auditam. */
+export async function notify(r: Recording, kind: string, revoke = false, audit = true) {
     const { campaignId, revision } = r
     try {
         const live = r.open || kind === "finalized"
@@ -42,6 +43,7 @@ export async function notify(r: Recording, kind: string, revoke = false) {
     } catch {
         logger.warn("Aviso de gravação pendente.")
     }
+    if (!audit) return
     await recordAudit({
         userId: r.createdBy,
         entidade: "Campanha",

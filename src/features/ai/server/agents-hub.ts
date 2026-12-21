@@ -6,13 +6,20 @@ import type { TesterContext } from "@nandobfer/integracoes/server"
  * modelo escolhidos, provedor configurado e conectado), mais o Redator de termos do módulo Termos.
  */
 async function agentChecks(): Promise<readonly AiAgentCheck[]> {
-    const [settings, maddox, opex, termos] = await Promise.all([import("./settings"), import("@/features/maddox/server/settings"), import("@/features/opex-agent/server/settings"), import("@nandobfer/integracoes/termos/server")])
-    const [image, understanding, entityImport, maddoxSettings, opexSettings] = await Promise.all([
+    const [settings, maddox, opex, termos, sessions] = await Promise.all([
+        import("./settings"),
+        import("@/features/maddox/server/settings"),
+        import("@/features/opex-agent/server/settings"),
+        import("@nandobfer/integracoes/termos/server"),
+        import("./session-transcription"),
+    ])
+    const [image, understanding, entityImport, maddoxSettings, opexSettings, transcription] = await Promise.all([
         settings.loadImageGeneratorSettings(),
         settings.loadEntityUnderstandingSettings(),
         settings.loadEntityImportSettings(),
         maddox.loadMaddoxSettings(),
         opex.loadOpexSettings(),
+        sessions.loadSessionTranscription(),
     ])
     const own: AiAgentCheck[] = [
         { label: "Gerador de imagens", enabled: image.settings.enabled, availability: await settings.availabilityOfImageGenerator(image.settings) },
@@ -20,6 +27,11 @@ async function agentChecks(): Promise<readonly AiAgentCheck[]> {
         { label: "Importador 5etools", enabled: entityImport.settings.enabled, availability: await settings.availabilityOfEntityImport(entityImport.settings) },
         { label: "Agente Opex", enabled: opexSettings.settings.enabled, availability: await opex.opexAvailability(opexSettings.settings) },
         { label: "Agente Maddox", enabled: maddoxSettings.settings.enabled, availability: await maddox.maddoxAvailability(maddoxSettings.settings) },
+        {
+            label: "Transcrição de sessões",
+            enabled: transcription.settings.transcription.enabled,
+            availability: await sessions.transcriptionAvailability(transcription.settings.transcription),
+        },
     ]
     return [...own, ...(await termos.termosAiAgentChecks()())]
 }
