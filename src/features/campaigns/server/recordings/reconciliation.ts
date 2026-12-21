@@ -20,6 +20,16 @@ async function observed(r: Recording, id: string, kind: string, at: number) {
 export const pathFor = (r: Recording, s: Segment, raw = false) =>
     `campaigns/recordings/${r.instance}/${r.campaignId}/${r._id}/${raw ? "staging/" + s._id + ".ogg" : "audio/" + s._id + ".m4a"}`
 type Mic = { member: string; room: string; identity: string; sid: string }
+export async function interrupt(r: Recording) {
+    const c = await config(),
+        api = client(c)
+    const live = await segments().find({ session: r._id, state: "live" }).toArray()
+    await Promise.allSettled(
+        live
+            .filter((s) => s.egress && s.room.startsWith(c.prefix + "campaign:") && r.intervals[s.interval]?.end)
+            .map(async (s) => api.stopEgress(s.egress!)),
+    )
+}
 async function microphones(c: Config, r: Recording) {
     const result = new Map<string, Mic>(),
         present = new Set<string>(),
@@ -79,6 +89,53 @@ async function microphones(c: Config, r: Recording) {
     }
     return result
 }
+// O SFU pode perder uma publicação inteira entre duas consultas. Nunca iniciar
+// Egress por webhook: só a presença atual autoriza a captura.
+async function missedTracks(r: Recording, wanted: Map<string, Mic>) {
+    const session = r._id
+    const rows = await events()
+        .find({ session, track: { $exists: true } })
+        .sort({ at: 1 })
+        .toArray()
+    let gap = false
+    for (const row of rows) {
+        if (row.kind !== "track_published" || !row.track) continue
+        const { sid, room, identity, interval, member } = row.track
+        const window = r.intervals[interval]
+        if (!window || wanted.get(sid)?.room === room) continue
+        const stop = rows.find(
+            (e) =>
+                e.kind === "track_unpublished" &&
+                e.track?.sid === sid &&
+                e.track.room === room &&
+                e.track.identity === identity &&
+                e.at >= row.at,
+        )
+        if (!stop && !window.end) continue
+        const key = { session, sid, identity, interval, room }
+        const existing = await segments().findOne(key)
+        if (existing && existing.state !== "gap") continue
+        gap = true
+        const requested = Math.max(window.start, row.at)
+        const end = Math.min(window.end ?? Date.now(), (stop?.at ?? window.end!) + 1000)
+        if (!existing) await segments().insertOne({ ...key, member, requested, end, state: "gap", _id: randomUUID() })
+        if (!(await people().findOne({ session, member }))) {
+            const m = await MemberModel.findById(member).lean()
+            if (m)
+                await people().insertOne({
+                    _id: randomUUID(),
+                    session,
+                    member,
+                    user: m.userId,
+                    role: m.role,
+                    color: m.primaryColor,
+                    name: (await userLabels([m.userId])).get(m.userId)?.name ?? "Participante",
+                    periods: [{ start: requested, end, identity, room }],
+                })
+        }
+    }
+    return gap
+}
 export async function reconcile(r: Recording) {
     const c = await config(),
         api = client(c),
@@ -89,7 +146,7 @@ export async function reconcile(r: Recording) {
     const live = await segments().find({ session: r._id, state: "live" }).toArray()
     const rooms = new Map<string, Awaited<ReturnType<typeof api.listEgress>>>()
     let active = 0,
-        warning = false,
+        warning = await missedTracks(r, wanted),
         pending = false
     for (const s of live) {
         if (!s.room.startsWith(c.prefix + "campaign:")) throw Error("Sala inválida")
@@ -148,7 +205,13 @@ export async function reconcile(r: Recording) {
         }
         if ([st.EGRESS_STARTING, st.EGRESS_ACTIVE, st.EGRESS_ENDING].includes(e.status)) {
             pending = true
-            if (!keep && e.status !== st.EGRESS_ENDING) await api.stopEgress(e.egressId)
+            if (!keep && e.status !== st.EGRESS_ENDING) {
+                try {
+                    await api.stopEgress(e.egressId)
+                } catch {
+                    warning = true
+                }
+            }
             if (e.status === st.EGRESS_ACTIVE) active++
             continue
         }

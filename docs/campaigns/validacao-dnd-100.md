@@ -4,6 +4,14 @@
 
 ## Ensaios locais
 
+### Revisão 1 · interrupção e reconexão
+
+Em 21/12/2026, passaram 117 testes de gravação, chamada, mesa e LiveKit (23 arquivos), mais 67 da central de integrações (12 arquivos). O teste de corte com FFmpeg passou nas duas rodadas e foi contado uma vez. TypeScript sem erros.
+
+O teste `call-continuity.test.tsx` exercita `TableSession`, o provider Hocuspocus e o cache de consultas. O transporte WebSocket em memória recebe um fechamento 1006. Durante a queda o Pusher simulado invalida a revisão 3 e o HTTP simulado devolve a 4. Após a readmissão, um evento antigo não gera outra leitura. A chamada conserva o mesmo elemento de áudio. O teste complementar em `recordings/lifecycle.test.ts` usa MongoDB efêmero e verifica os segmentos durante a desconexão e readmissão da mesa.
+
+**Roteiro V12–V13 na prévia (pendente, `previa: null`):** em campanha de teste, publicar três tons distintos e contínuos (440, 660 e 880 Hz). Anotar revisão, contador, SIDs e identificadores de segmento. Interromper apenas o WebSocket `/ws` da mesa por 15 s, criar um marcador, conferir aviso e avanço do contador nos três clientes. Restaurar o transporte e aguardar o roster. Conferir uma sessão, os mesmos três segmentos, uma captura por SID e o marcador na posição esperada. Encerrar, comparar as frequências antes, durante e depois da queda e medir o desvio entre faixas. Repetir com pausa e atraso de parada: enquanto houver escritor ou bruto, o estado deve continuar pendente. Ao confirmar a pausa, verificar ausência dos brutos no bucket e ausência do tom de pausa na reprodução. Registrar horários, contagens e desvio sem anexar credenciais ou áudio pessoal.
+
 | Ensaio | Evidência | Alcance |
 | --- | --- | --- |
 | Persistência | `tests/backend/campaigns/recordings/lifecycle.test.ts` com `MongoMemoryReplSet` | Transações reais em banco efêmero. SFU, Egress, Pusher, credenciais e S3 simulados. |

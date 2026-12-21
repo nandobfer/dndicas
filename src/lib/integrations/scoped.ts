@@ -19,17 +19,30 @@ export function scopedService(
     withChange?: (save: () => Promise<void>) => Promise<void>,
 ) {
     const key = (id: string) => (id === name ? deployment(name).storage : id)
-    async function protectDestination(id: string, values?: Record<string, unknown>) {
-        if (name !== "livekit" || id !== "storage_s3") return
-        const current = (await (await base()).configs.list()).find((row) => row.integrationId === id)?.publicValues
-        if (
-            values &&
-            !["endpoint", "bucket", "region"].some((k) => "publicValues." + k in values && values["publicValues." + k] !== current?.[k])
+    async function protectDestination(id: string, save: () => Promise<void>, values?: Record<string, unknown>) {
+        if (name !== "livekit" || id !== "storage_s3") return save()
+        const { withGate } = await import("@/features/livekit/server/rotation")
+        return withGate(
+            true,
+            async (held) => {
+                const current = (await (await base()).configs.list()).find((row) => row.integrationId === id)?.publicValues
+                if (
+                    values &&
+                    !["endpoint", "bucket", "region"].some(
+                        (k) => "publicValues." + k in values && values["publicValues." + k] !== current?.[k],
+                    )
+                )
+                    return save()
+                const { sessions } = await import("@/features/campaigns/models/recordings")
+                if (await sessions().findOne({ $or: [{ open: true }, { audioStatus: { $in: ["available", "deleting"] } }] }))
+                    throw new IntegrationUpdateError(
+                        "Há gravações neste destino. Conclua as sessões e remova os áudios antes de alterá-lo.",
+                    )
+                await held()
+                await save()
+            },
+            true,
         )
-            return
-        const { sessions } = await import("@/features/campaigns/models/recordings")
-        if (await sessions().findOne({ $or: [{ open: true }, { audioStatus: { $in: ["available", "deleting"] } }] }))
-            throw new IntegrationUpdateError("Há gravações neste destino. Conclua as sessões e remova os áudios antes de alterá-lo.")
     }
     function logical<T extends { integrationId: string }>(row: T): T {
         return row.integrationId.startsWith(name) && row.integrationId === key(name) ? { ...row, integrationId: name } : row
@@ -48,10 +61,9 @@ export function scopedService(
                     return (await base()).configs.exists(key(id))
                 },
                 async create(id, a) {
-                    await (await base()).configs.create(key(id), a)
+                    await protectDestination(id, async () => (await base()).configs.create(key(id), a))
                 },
                 async set(id, v, a) {
-                    await protectDestination(id, v)
                     const store = (await base()).configs
                     let policyOnly = false
                     if (id === name && Object.keys(v).some((k) => k.startsWith("publicValues."))) {
@@ -82,14 +94,13 @@ export function scopedService(
                     if (policyOnly)
                         return store.set(key(id), { "publicValues.recordingRetentionDays": v["publicValues.recordingRetentionDays"] }, a)
                     if (id === name && withChange) await withChange(save)
-                    else await save()
+                    else await protectDestination(id, save, v)
                     if (id === name) invalidateRooms()
                 },
                 async remove(id) {
-                    await protectDestination(id)
                     const remove = async () => (await base()).configs.remove(key(id))
                     if (id === name && withChange) await withChange(remove)
-                    else await remove()
+                    else await protectDestination(id, remove)
                     if (id === name) invalidateRooms()
                 },
             },

@@ -1,19 +1,24 @@
 import { randomUUID } from "node:crypto"
 import mongoose from "mongoose"
 import { deployment } from "@/lib/integrations/deployment"
-import { recordingStorage, storageErrorInfo } from "@/lib/storage/s3"
+import { recordingStorage } from "@/lib/storage/s3"
 import { processAudio, InvalidRecordingAudio } from "@/features/livekit/server/audio-processing"
 import { logger } from "@/lib/logger"
 import { sessions, events, people, segments, indexes, type Recording } from "../../models/recordings"
 import { notify } from "./realtime"
 import { pathFor, reconcile } from "./reconciliation"
 
-async function finish(r: Recording): Promise<Partial<Recording> | null> {
+async function finish(r: Recording, pending = false): Promise<Partial<Recording> | null> {
     const store = await recordingStorage(r.storage),
         session = r._id
-    const deleting = r.audioStatus === "deleting" || r.expiresAt <= Date.now()
+    const deleting = r.audioStatus === "deleting" || (r.expiresAt > 0 && r.expiresAt <= Date.now())
+    let retry = false
     const rows = await segments().find({ session }).toArray()
     for (const s of rows) {
+        if (s.state === "live") {
+            pending = true
+            continue
+        }
         if (!deleting && s.clean) continue
         if (
             !(await sessions().findOne({
@@ -37,11 +42,14 @@ async function finish(r: Recording): Promise<Partial<Recording> | null> {
                 const { bytes, length } = await processAudio(r.storage, raw, out, limit - s.start)
                 s.state = "ready"
                 s.bytes = bytes
-                s.end = s.start! + length
+                s.end = Math.min(limit, s.start + length)
             } catch (error) {
-                await segments().updateOne({ _id: s._id }, { $inc: { attempts: 1 } })
-                if ((s.attempts ?? 0) < 3 || (!(error instanceof InvalidRecordingAudio) && storageErrorInfo(error).kind !== "not_found"))
-                    throw error
+                s.attempts = (s.attempts ?? 0) + 1
+                if (!(error instanceof InvalidRecordingAudio) && s.attempts < 4) {
+                    await segments().updateOne({ _id: s._id }, { $set: { attempts: s.attempts } })
+                    retry = true
+                    continue
+                }
                 s.state = "gap"
             }
             await segments().replaceOne({ _id: s._id }, s)
@@ -52,10 +60,17 @@ async function finish(r: Recording): Promise<Partial<Recording> | null> {
                 { $setOnInsert: { session, campaignId: r.campaignId, kind: "gap", at: s.requested } },
                 { upsert: true },
             )
-        await store.remove(raw)
-        if (deleting || s.state === "gap") await store.remove(out)
-        await segments().updateOne({ _id: s._id }, { $set: { clean: true } })
+        try {
+            await store.remove(raw)
+            if (deleting || s.state === "gap") await store.remove(out)
+            await segments().updateOne({ _id: s._id }, { $set: { clean: true } })
+        } catch {
+            retry = true
+        }
     }
+    if (retry) throw Error("Processamento de áudio pendente.")
+    if (pending) return { warning: true }
+    if (r.status === "pausing") return { status: "paused", warning: rows.some((s) => s.state === "gap") }
     const participants = await people().find({ session }).toArray()
     for (const p of participants) {
         const last = p.periods.at(-1)
@@ -83,8 +98,7 @@ export async function step(r: Recording) {
         const { pending, waiting, warning } = await reconcile(r)
         patch = { waiting, warning }
         if (["starting", "resuming"].includes(r.status)) patch.status = "recording"
-        if (!pending && r.status === "pausing") patch.status = "paused"
-        if (!pending && r.status === "finalizing") patch = await finish(r)
+        if (r.status === "pausing" || r.status === "finalizing") patch = await finish(r, pending)
     } else patch = await finish(r)
     if (!patch) return
     const changed = Object.entries(patch).some(([k, v]) => r[k as keyof Recording] !== v)

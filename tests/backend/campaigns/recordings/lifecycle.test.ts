@@ -27,6 +27,9 @@ const mock = vi.hoisted(() => ({
     auth: vi.fn(),
     jwt: vi.fn(),
     files: vi.fn(),
+    head: vi.fn(),
+    convert: vi.fn(),
+    allowed: vi.fn(),
     notify: vi.fn(),
 }))
 vi.mock("@/features/campaigns/server/recordings/recovery", async (original) => ({
@@ -52,9 +55,7 @@ vi.mock("@/features/livekit/server/recovery", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/features/livekit/server/recovery")>()),
     authorized: async () => true,
 }))
-vi.mock("@/features/livekit/server/rotation", () => ({
-    withGate: (_: boolean, f: (g: () => void) => unknown) => f(() => {}),
-}))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: mock.allowed }))
 vi.mock("@/features/livekit/server/egress", () => ({
     client: () => ({
         startTrackEgress: mock.start,
@@ -83,10 +84,11 @@ vi.mock("@/lib/storage/s3", () => ({
     storageTarget: () => "s",
     recordingStorage: async () => ({ remove: mock.remove }),
     getFileObject: mock.files,
-    headFile: async () => ({ contentLength: 100 }),
+    headFile: mock.head,
 }))
 vi.mock("@/features/livekit/server/audio-processing", () => ({
-    processAudio: async () => ({ length: 50, bytes: 100 }),
+    processAudio: mock.convert,
+    InvalidRecordingAudio: class extends Error {},
 }))
 let repl: MongoMemoryReplSet, id: string, room: string
 const req = new NextRequest("http://localhost:4005/"),
@@ -102,7 +104,11 @@ afterAll(async () => {
 })
 beforeEach(async () => {
     vi.clearAllMocks()
+    mock.head.mockResolvedValue({ contentLength: 100 })
+    mock.allowed.mockResolvedValue(["a", "b"])
+    mock.convert.mockImplementation(async (_target, _raw, _out, length) => ({ length, bytes: 100 }))
     await sessions().deleteMany({})
+    await segments().deleteMany({})
     mock.auth.mockResolvedValue({ userId: "a", realUserId: "a" })
     mock.jwt.mockResolvedValue({
         id: "a",
@@ -152,16 +158,94 @@ it("recupera finalização órfã e preserva faixas válidas ao perder outra", a
     ])
     await execute(id, "a", "end", op(1), session)
     await sessions().updateOne({ _id: session }, { $set: { claim: "dead", until: 1 } })
-    await recoverRecordings()
+    // A varredura agenda outra passagem em dois segundos. Descarte o timer
+    // para não assumir as sessões dos próximos testes em máquinas lentas.
+    async function recoverOnce() {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        try {
+            await recoverRecordings()
+        } finally {
+            vi.useRealTimers()
+        }
+    }
+    await recoverOnce()
     const r = await sessions().findOne({ _id: session })
     expect(r).toMatchObject({ status: "partial", audioStatus: "available", open: false, days: 30 })
     expect(r!.expiresAt - r!.endedAt).toBe(30 * 86400000)
     const input = op(r!.revision)
     await execute(id, "a", "delete", input, session)
     await execute(id, "a", "delete", input, session)
-    await recoverRecordings()
+    await recoverOnce()
     expect((await sessions().findOne({ _id: session }))?.audioStatus).toBe("deleted")
     expect(await segments().countDocuments({ session })).toBe(2)
+})
+it("isola timeout persistente e publica a outra faixa", async () => {
+    const { id: session } = await execute(id, "a", "start", op())
+    const now = Date.now()
+    await sessions().updateOne({ _id: session }, { $set: { intervals: [{ start: now - 2000 }] } })
+    for (const sid of ["slow", "fast"])
+        await segments().insertOne({
+            _id: sid,
+            session,
+            member: "m",
+            identity: "i",
+            room,
+            sid,
+            interval: 0,
+            requested: now - 2000,
+            start: now - 1000,
+            end: now,
+            state: "process",
+        })
+    mock.convert.mockImplementation(async (_, raw: string) => {
+        if (raw.endsWith("slow.ogg")) throw Error("timeout")
+        return { length: 1000, bytes: 100 }
+    })
+    await execute(id, "a", "end", op(1), session)
+    for (let i = 0; i < 3; i++) await expect(advance()).rejects.toThrow()
+    expect(await segments().findOne({ _id: "fast" })).toMatchObject({ state: "ready", clean: true })
+    expect(await advance()).toMatchObject({ open: false, status: "partial", audioStatus: "available" })
+    mock.files.mockResolvedValue({ body: null })
+    expect((await read(req, id, "a", [session, "segments", "fast", "audio"])).status).toBe(200)
+})
+it("serializa troca de bucket e reserva nas duas ordens", async () => {
+    const inside = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>()
+    const set = vi.fn(async () => {
+        inside.resolve()
+        await release.promise
+    })
+    const service = scopedService(
+        async () => ({ configs: { list: async () => [], set } }) as unknown as IntegrationsPersistence,
+        "livekit",
+        () => {},
+        () => {},
+    )
+    const change = () => service.configs.set("storage_s3", { "publicValues.bucket": "new" }, "admin")
+    const changing = change()
+    await inside.promise
+    try {
+        await expect(execute(id, "a", "start", op())).rejects.toThrow()
+        expect(await sessions().countDocuments()).toBe(0)
+    } finally {
+        release.resolve()
+        await changing
+    }
+    await execute(id, "a", "start", op())
+    await expect(change()).rejects.toThrow(/gravações/)
+    expect(set).toHaveBeenCalledOnce()
+})
+it("filtra assinantes e mestre privado após perderem campaigns.play", async () => {
+    const { notify } = await import("@/features/campaigns/server/recordings/realtime")
+    const { id: session } = await execute(id, "a", "start", op())
+    const r = (await sessions().findOne({ _id: session }))!
+    mock.notify.mockClear()
+    mock.allowed.mockResolvedValue(["a"])
+    await notify(r, "recording")
+    expect(mock.notify.mock.calls[0][0]).toEqual(["private-campaigns-u-a"])
+    mock.allowed.mockResolvedValue(["b"])
+    await notify({ ...r, open: false }, "deleted")
+    expect(mock.notify).toHaveBeenCalledOnce()
 })
 it("a retenção isolada dispensa rotação e aceita somente inteiros de 1 a 365", async () => {
     const rotate = vi.fn(),
@@ -242,9 +326,8 @@ it.each(["simulação", "expirada", "ausente", "sem perfil", "arquivada", "remov
     expect(res.ok).toBe(mode === "válida")
     expect(await sessions().countDocuments({ campaignId: id })).toBe(Number(mode === "válida"))
 })
-it("grava somente microfone admitido, preserva SID e corta na pausa", async () => {
-    const { id: rid } = await execute(id, "a", "start", op()),
-        member = String((await MemberModel.findOne({ campaignId: id, userId: "b" }))!._id)
+async function admitPeer() {
+    const member = String((await MemberModel.findOne({ campaignId: id, userId: "b" }))!._id)
     await admissions().insertOne({
         _id: admissionKey(room, "test:", id, member),
         instance: deployment("livekit").instance,
@@ -259,6 +342,64 @@ it("grava somente microfone admitido, preserva SID e corta na pausa", async () =
         viewAs: "",
         nonce: "n",
     })
+}
+it("registra lacuna única de microfone entre consultas mesmo com webhooks invertidos", async () => {
+    const { id: session } = await execute(id, "a", "start", op())
+    await admitPeer()
+    await advance()
+    const receive = vi.spyOn(sdk.WebhookReceiver.prototype, "receive")
+    try {
+        for (const event of ["track_unpublished", "track_published", "track_published"]) {
+            receive.mockResolvedValue({
+                id: event,
+                event,
+                createdAt: BigInt(Math.floor(Date.now() / 1000)),
+                room: { name: room },
+                participant: { identity: "peer" },
+                track: { type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "short" },
+            } as sdk.WebhookEvent)
+            await webhook(new Request(req.url, { method: "POST", headers: { authorization: "ok" } }))
+        }
+        await advance()
+        const active = await advance()
+        await execute(id, "a", "end", op(active.revision), session)
+        expect(await advance()).toMatchObject({ status: "failed", gaps: 1 })
+        expect(await segments().countDocuments({ session, state: "gap", sid: "short" })).toBe(1)
+        expect(mock.start).not.toHaveBeenCalled()
+    } finally {
+        receive.mockRestore()
+    }
+})
+it("reconsultas de estado durante queda e retorno da mesa conservam o segmento ativo", async () => {
+    const { id: session } = await execute(id, "a", "start", op())
+    await admitPeer()
+    mock.peers.mockResolvedValue([{ identity: "peer", tracks: [{ type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "mic" }] }])
+    mock.start.mockResolvedValue({ egressId: "eg" })
+    await advance()
+    mock.list.mockResolvedValue([{ roomName: room, egressId: "eg", status: sdk.EgressStatus.EGRESS_ACTIVE }])
+    const active = await advance()
+    const original = await segments().find({ session }).toArray()
+    expect(original).toHaveLength(1)
+    const { TableSession } = await import("@/features/campaigns/table/realtime/session")
+    const { QueryClient } = await import("@tanstack/react-query")
+    const table = new TableSession({ id, me: { userId: "b" } } as import("@/features/campaigns/types").Campaign, "scene", 1, new QueryClient(), vi.fn())
+    const admit = () => table.receive({ type: "roster", members: [], diceSince: 0 })
+    admit()
+    for (const ready of [false, true]) {
+        if (ready) admit()
+        else table.disconnect()
+        expect(table.ready).toBe(ready)
+        const state = await (await read(req, id, "b", ["current"])).json()
+        expect(state.data).toMatchObject({ revision: active.revision, status: "recording" })
+        await advance()
+        expect(await segments().find({ session }).toArray()).toEqual(original)
+    }
+    expect(mock.start).toHaveBeenCalledOnce()
+    expect(mock.stop).not.toHaveBeenCalled()
+})
+it.each(["pause", "end"] as const)("interrompe e limpa o bruto antes de confirmar %s", async (action) => {
+    const { id: rid } = await execute(id, "a", "start", op())
+    await admitPeer()
     const tracks = [
         {
             type: sdk.TrackType.AUDIO,
@@ -283,9 +424,12 @@ it("grava somente microfone admitido, preserva SID e corta na pausa", async () =
     mock.list.mockResolvedValue([e])
     const active = await advance()
     expect(mock.start).toHaveBeenCalledOnce()
-    await execute(id, "a", "pause", op(active.revision), rid)
-    expect((await advance()).status).toBe("pausing")
+    mock.stop.mockRejectedValueOnce(Error("timeout"))
+    await execute(id, "a", action, op(active.revision), rid)
     expect(mock.stop).toHaveBeenCalledWith("e")
+    const pending = action === "pause" ? "pausing" : "finalizing"
+    expect((await advance()).status).toBe(pending)
+    expect(mock.convert).not.toHaveBeenCalled()
     const s = await segments().findOne({ session: rid })
     mock.list.mockResolvedValue([
         {
@@ -300,8 +444,14 @@ it("grava somente microfone admitido, preserva SID e corta na pausa", async () =
             ],
         },
     ])
+    mock.remove.mockRejectedValueOnce(Error("offline"))
+    await expect(advance()).rejects.toThrow()
+    expect((await sessions().findOne({ _id: rid }))?.status).toBe(pending)
     const paused = await advance()
-    expect(paused.status).toBe("paused")
+    expect(paused.status).toBe(action === "pause" ? "paused" : "completed")
+    expect(mock.remove).toHaveBeenCalledWith(mock.start.mock.calls[0][1])
+    expect(mock.convert).toHaveBeenCalledOnce()
+    expect(mock.convert.mock.calls[0][3]).toBe(paused.intervals[0].end! - s!.requested)
     expect((await segments().findOne({ session: rid }))?.end).toBe(paused.intervals[0].end)
     expect(await people().countDocuments({ session: rid })).toBe(1)
 })
@@ -335,6 +485,23 @@ it("revalida visibilidade e Range, expira e remove mantendo histórico", async (
     await expect(read(req, id, "b", path)).rejects.toThrow()
     expect(mock.files).not.toHaveBeenCalled()
     await execute(id, "a", "visibility", { ...op(1), visibility: "campaign" }, rid)
+    mock.auth.mockResolvedValue({ userId: "b", realUserId: "b" })
+    const leave = () => MemberModel.updateOne({ campaignId: id, userId: "b" }, { $set: { status: "left" } })
+    const join = () => MemberModel.updateOne({ campaignId: id, userId: "b" }, { $set: { status: "joined" } })
+    mock.head.mockImplementationOnce(async () => {
+        await leave()
+        return { contentLength: 100 }
+    })
+    await expect(read(new Request(req.url, { method: "HEAD" }), id, "b", path)).rejects.toThrow()
+    await join()
+    const cancel = vi.fn()
+    mock.files.mockImplementationOnce(async () => {
+        await leave()
+        return { body: new ReadableStream({ cancel }) }
+    })
+    await expect(read(req, id, "b", path)).rejects.toThrow()
+    expect(cancel).toHaveBeenCalledOnce()
+    await join()
     for (const [range, status] of [
         ["bytes=10-20", 206],
         ["bytes=100-", 416],

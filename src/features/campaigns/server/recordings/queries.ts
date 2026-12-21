@@ -7,6 +7,7 @@ import { wake } from "./recovery"
 import { retention } from "./commands"
 import { pathFor } from "./reconciliation"
 import { ok } from "@/lib/api/responses"
+import { requireAccess } from "@/features/perfix/server/access"
 const headers = { "Cache-Control": "private, no-store" }
 function summary(r: Recording): Summary {
     const { _id: id, startedAt, endedAt, status, revision, visibility, expiresAt, count, duration } = r
@@ -82,18 +83,22 @@ export async function read(req: Request, id: string, user: string, parts: string
         if (!s) throw missing()
         const key = pathFor(r, s),
             size = (await headFile(key, r.storage)).contentLength
-        if (
-            !size ||
-            size !== s.bytes ||
-            !(await sessions().findOne({
+        if (!size || size !== s.bytes) throw missing()
+        async function revalidate() {
+            const actor = await requireAccess("campaigns.play")
+            if (actor.userId !== user || actor.realUserId !== user) throw missing()
+            const current = await requireCampaignMember(id, user)
+            if (owner && (current.campaign.ownerId !== user || current.member.role !== "owner")) throw missing()
+            const fresh = await sessions().findOne({
                 ...allowed,
                 _id: rid,
-                revision: r.revision,
+                revision: dto.revision,
                 audioStatus: "available",
                 expiresAt: { $gt: Date.now() },
-            }))
-        )
-            throw missing()
+            })
+            if (!fresh || fresh.expiresAt <= Date.now()) throw missing()
+        }
+        await revalidate()
         const range = req.headers.get("range"),
             h = new Headers({
                 ...headers,
@@ -128,6 +133,14 @@ export async function read(req: Request, id: string, user: string, parts: string
                           signal: req.signal,
                       })
                   ).body
+        if (req.method !== "HEAD") {
+            try {
+                await revalidate()
+            } catch (error) {
+                await body?.cancel().catch(() => {})
+                throw error
+            }
+        }
         return new Response(body, { status: range ? 206 : 200, headers: h })
     }
     if (parts.length !== 1) throw missing()

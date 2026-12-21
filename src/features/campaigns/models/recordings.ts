@@ -54,6 +54,7 @@ type Event = {
     campaignId: string
     kind: string
     at: number
+    track?: { room: string; identity: string; sid: string; member: string; interval: number }
     title?: string
     actor?: string
     revision?: number

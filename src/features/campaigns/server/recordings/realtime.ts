@@ -3,7 +3,7 @@ import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { recordAudit } from "@/lib/db"
 import { logger } from "@/lib/logger"
 import { CAMPAIGN_EVENTS } from "../../constants"
-import { MemberModel } from "../../models"
+import { authorizedUsers } from "../table-realtime"
 import type { Recording } from "../../models/recordings"
 import { events } from "../../models/recordings"
 export async function notify(r: Recording, kind: string, revoke = false) {
@@ -11,7 +11,7 @@ export async function notify(r: Recording, kind: string, revoke = false) {
     try {
         const live = r.open || kind === "finalized"
         const everyone = live || revoke || r.visibility === "campaign"
-        const users = everyone ? await MemberModel.distinct("userId", { campaignId, status: "joined" }) : [r.createdBy]
+        const users = (await authorizedUsers(campaignId)).filter(user => everyone || user === r.createdBy)
         const event = live ? CAMPAIGN_EVENTS.recording : revoke ? CAMPAIGN_EVENTS.recordingRevoked : CAMPAIGN_EVENTS.recordingHistory
         // As revisões da sessão reiniciam a cada encontro. Os avisos são sequenciados
         // por campanha e público, sem saltos causados pelo histórico privado.

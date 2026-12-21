@@ -12,6 +12,7 @@ import { duration } from "../../recordings/types"
 import { requireCampaignOwner, requireReadingOwner, missing } from "../access"
 import { notify } from "./realtime"
 import { wake } from "./recovery"
+import { interrupt } from "./reconciliation"
 export const base = z.strictObject({
     operation: z.uuid(),
     revision: z.int().nonnegative(),
@@ -122,20 +123,28 @@ export async function execute(id: string, user: string, action: Action, input: z
     }
     const data =
         action === "start"
-            ? await withGate(false, async (held) => {
-                  await indexes()
-                  const cfg = await config(),
-                      s = await getIntegration("storage_s3"),
-                      target = storageTarget(s.values)
-                  if (!s.values.endpoint || !s.values.bucket || !s.values.accessKey || !s.values.secretKey)
-                      throw new DomainError(503, "O armazenamento das gravações está indisponível.")
-                  await Promise.all([cfg.rooms.listRooms([cfg.prefix + "health"]), recordingStorage(target)])
-                  await held()
-                  return save(target)
-              })
+            ? await withGate(false, async (held) =>
+                  withGate(
+                      false,
+                      async (storageHeld) => {
+                          await indexes()
+                          const cfg = await config(),
+                              s = await getIntegration("storage_s3"),
+                              target = storageTarget(s.values)
+                          if (!s.values.endpoint || !s.values.bucket || !s.values.accessKey || !s.values.secretKey)
+                              throw new DomainError(503, "O armazenamento das gravações está indisponível.")
+                          await Promise.all([cfg.rooms.listRooms([cfg.prefix + "health"]), recordingStorage(target)])
+                          await held()
+                          await storageHeld()
+                          return save(target)
+                      },
+                      true,
+                  ),
+              )
             : await save()
     if (data.r) {
         wake()
+        if (action === "pause" || action === "end") await interrupt(data.r).catch(() => wake())
         await notify(
             data.r,
             action,
