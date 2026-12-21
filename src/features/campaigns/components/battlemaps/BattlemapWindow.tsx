@@ -52,6 +52,7 @@ export default function BattlemapWindow({
         [settings, update] = useState(initial),
         [view, setView] = useState<{ step: StepId; at: StepId }>(),
         [last, shown] = useState<string>(),
+        [candidateVisible, see] = useState(false),
         [dirty, mark] = useState(false),
         [base, pin] = useState<Draft>(),
         [remote, compareRemote] = useState(false)
@@ -66,6 +67,10 @@ export default function BattlemapWindow({
     const signature = c ? JSON.stringify(c) : ""
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const contentRevision = useMemo(() => d?.revision ?? 0, [d?.id, signature])
+    // A versão aceita tem revisão própria: aprovar a planta muda `accepted` sem mudar a candidata.
+    const acceptedSignature = d?.accepted ? JSON.stringify(d.accepted) : ""
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const acceptedRevision = useMemo(() => d?.revision ?? 0, [d?.id, acceptedSignature])
     if (w.forbidden)
         return (
             <PreparationWindow title="Acesso encerrado" close={close}>
@@ -196,6 +201,8 @@ export default function BattlemapWindow({
                                         w={w}
                                         ask={ask}
                                         imageRevision={contentRevision}
+                                        acceptedRevision={acceptedRevision}
+                                        candidate={see}
                                         placeholder={last}
                                         shown={shown}
                                         reference={step === "plan" || step === "request"}
@@ -215,7 +222,21 @@ export default function BattlemapWindow({
                                     consulting
                                         ? // Consultando outra etapa, só é possível voltar: nada avança com a prévia errada na tela.
                                           { ...flow, primary: { id: "resume", label: `Voltar para ${STEP_LABELS[flow.current]}` }, secondary: [], destructive: [] }
-                                        : flow
+                                        : // Aprovar só depois de a candidata atual aparecer na prévia (DND-115).
+                                          (flow.primary?.id === "approve" || flow.primary?.id === "approve-plan") &&
+                                            !flow.primary.disabled &&
+                                            !candidateVisible
+                                          ? {
+                                                ...flow,
+                                                primary: {
+                                                    ...flow.primary,
+                                                    disabled:
+                                                        flow.primary.id === "approve"
+                                                            ? "Aguarde a arte atual aparecer na prévia para aprovar."
+                                                            : "Aguarde a planta aparecer na prévia para aprovar.",
+                                                },
+                                            }
+                                          : flow
                                 }
                                 busy={w.busy} loading={w.loading.capacity} configurable={configurable} act={act} />
                         </>

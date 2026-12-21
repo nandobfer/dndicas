@@ -12,7 +12,7 @@ const plan = {
 }
 exports.fixtures = {
     "@/features/ai/server/settings": `export const availability=async()=>({available:true}), getImageGeneratorSettings=async()=>({settings:{provider:'openai',model:'gpt-image-1'},availability:{available:true}})`,
-    "@/features/ai/server/battlemaps": `const model={provider:'openai',model:'simulado',instructions:'teste'};export const loadBattlemap=async()=>({settings:{plan:model,vision:model}})`,
+    "@/features/ai/server/battlemaps": `const model={enabled:true,provider:'openai',model:'simulado',instructions:'teste'};export const loadBattlemap=async()=>({settings:{plan:model,vision:model}})`,
     "@/lib/ai/stream": `export async function generateAiText({dispatch,messages}){
         await dispatch();if(!messages)return {text:JSON.stringify(${JSON.stringify(plan)})}
         const {width,height}=await global.labSharp(messages[0].content[1].image).metadata()
@@ -34,12 +34,20 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
         await d.dismiss()
     })
     const click = (name) => master.getByText(name, { exact: true }).first().click(),
-        // Clica no controle e, se ele abrir a confirmação Glass (alertdialog), confirma pelo próprio DOM.
+        // Clica no controle e trata a confirmação Glass (alertdialog) pelo próprio DOM:
+        // `confirm` texto = diálogo obrigatório; `null` = nenhum diálogo; `{ optional }` = só quando a ação o exige.
         step = async (name, confirm = name) => {
             await master.getByRole("button", { name, exact: true }).last().click()
-            const box = master.getByRole("alertdialog")
-            if (await box.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
-                await box.getByRole("button", { name: confirm, exact: true }).click()
+            const box = master.getByRole("alertdialog"),
+                label = typeof confirm === "string" ? confirm : confirm?.optional
+            const opened = await box.waitFor({ timeout: confirm === null ? 800 : typeof confirm === "string" ? 5000 : 1500 }).then(
+                () => true,
+                () => false,
+            )
+            if (typeof confirm === "string") assert.ok(opened, `confirmação Glass esperada em "${name}"`)
+            if (confirm === null) assert.ok(!opened, `"${name}" não deveria abrir confirmação`)
+            if (opened) {
+                await box.getByRole("button", { name: label, exact: true }).click()
                 await box.waitFor({ state: "hidden" })
             }
             assert.deepEqual(native, [], "caixa nativa aberta pelo fluxo de battlemaps")
@@ -82,13 +90,13 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await master.getByText(/Passagem bloqueada/).waitFor({ state: "hidden" })
     await shot("passagem")
     await click("Encerrar teste")
-    await step("Aceitar sugestão", "Substituir parede")
+    await step("Aceitar sugestão", { optional: "Substituir parede" })
     await shot("correcao")
     while (await master.getByText("Manter e marcar revisada").count()) await click("Manter e marcar revisada")
-    await step("Guardar ajustes")
+    await step("Guardar ajustes", null)
     await step("Aprovar revisão")
     await step("Salvar mapa")
-    await step("Aplicar à cena")
+    await step("Aplicar à cena", null)
     await step("Aplicar como preparação privada", "Aplicar à cena")
     await master.getByText(/Preparação vinculada/).waitFor()
     await master
@@ -175,22 +183,20 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await master.reload()
     await click("Mapas")
     await click("Gerar mapa com IA")
-    await master
-        .getByText(/Fortaleza ·/)
-        .first()
-        .click()
+    // O card de retomada mostra o nome separado do estado e da data.
+    await master.getByRole("button", { name: /^Fortaleza/ }).first().click()
     await master.getByText("Localizar").waitFor()
     await master
         .getByText(/Roda: zoom/)
         .last()
         .waitFor()
     await shot("upload")
-    await step("Aceitar sugestão", "Substituir parede")
+    await step("Aceitar sugestão", { optional: "Substituir parede" })
     while (await master.getByText("Manter e marcar revisada").count()) await click("Manter e marcar revisada")
-    await step("Guardar ajustes")
+    await step("Guardar ajustes", null)
     await step("Aprovar revisão")
     await step("Salvar mapa")
-    await step("Aplicar à cena")
+    await step("Aplicar à cena", null)
     await click("Entrada")
     await step("Aplicar como preparação privada", "Aplicar à cena")
     await master.getByText(/Preparação vinculada à revisão 3/).waitFor()

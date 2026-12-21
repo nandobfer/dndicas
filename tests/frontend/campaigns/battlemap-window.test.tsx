@@ -28,8 +28,9 @@ const m = vi.hoisted(() => ({
     pick: vi.fn(),
     error: undefined as string | undefined,
     capacity: undefined as Availability | undefined,
-    /** Imagens que a viewport simulada já decodificou (as demais ficam "carregando"). */
-    decoded: [] as string[],
+    /** Imagens cuja leitura a viewport simulada segura ("carregando") ou rejeita; as demais decodificam na hora. */
+    slow: [] as string[],
+    broken: [] as string[],
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignBattlemaps", () => ({ useCampaignBattlemaps: () => m }))
 vi.mock("@/components/ui/glass-window", () => ({
@@ -42,16 +43,44 @@ vi.mock("@/components/ui/glass-window", () => ({
     ),
 }))
 vi.mock("@/features/campaigns/components/maps/SceneViewport", async () => {
-    const { useEffect } = await vi.importActual<typeof import("react")>("react")
-    const control = { register: () => () => {}, centerOn: () => {} }
+    const { useEffect, useState } = await vi.importActual<typeof import("react")>("react")
+    // Controle simulado: qualquer método existe e devolve uma função de desfazer.
+    const control = new Proxy({}, { get: () => () => () => {} })
     return {
-        SceneViewport: ({ map, onControl }: { map: { image: string }; onControl?: (c: unknown) => void }) => {
+        SceneViewport: ({
+            map,
+            onControl,
+            onReady,
+        }: {
+            map: { image: string }
+            onControl?: (c: unknown) => void
+            onReady?: (ok: boolean) => void
+        }) => {
+            const [retry, again] = useState(0)
+            const held = m.slow.includes(map.image),
+                failed = m.broken.includes(map.image)
             useEffect(() => {
-                if (!m.decoded.includes(map.image)) return
+                if (held) return
+                if (failed) return onReady?.(false)
                 onControl?.(control)
+                onReady?.(true)
                 return () => onControl?.(null)
-            }, [map.image, onControl])
-            return <span data-testid="viewport">{map.image}</span>
+            }, [map.image, onControl, onReady, held, failed, retry])
+            return (
+                <>
+                    <span data-testid="viewport">{map.image}</span>
+                    {failed && (
+                        <button
+                            onClick={() => {
+                                m.broken = m.broken.filter((i) => i !== map.image)
+                                again(retry + 1)
+                            }}
+                        >
+                            Falha ao abrir. Tentar novamente
+                        </button>
+                    )}
+                </>
+            )
         },
     }
 })
@@ -92,7 +121,8 @@ beforeEach(() => {
         loading: { list: false, draft: false, capacity: false },
         capacity: on(),
         draft: capture(),
-        decoded: [],
+        slow: [],
+        broken: [],
     })
 })
 afterEach(() => {
@@ -359,10 +389,11 @@ describe("consulta de etapa e prévia (rodada 1)", () => {
         click("Voltar para Revisão")
         expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
     })
-    it("reserva sem mudança de conteúdo mantém a prévia; conteúdo novo mantém a anterior até decodificar", () => {
+    it("reserva sem mudança de conteúdo mantém a prévia; conteúdo novo mantém a anterior até decodificar e só então libera aprovar", () => {
         m.draft = planApproved()
-        const first = "/api/campaigns/c/battlemaps/a/versions/9/reference"
-        m.decoded = [first]
+        const first = "/api/campaigns/c/battlemaps/a/versions/9/reference",
+            art = "/api/campaigns/c/battlemaps/a/versions/11/image"
+        m.slow = [art]
         const ui = render(view())
         expect(screen.getByTestId("viewport").textContent).toBe(first)
         m.draft = { ...planApproved(), revision: 10, job: "j", running: "image" }
@@ -373,13 +404,51 @@ describe("consulta de etapa e prévia (rodada 1)", () => {
         ui.rerender(view())
         expect(screen.getByTestId("viewport").textContent).toMatch(/versions\/11\/image$/)
         expect(screen.getByTestId("battlemap-previous-preview").getAttribute("src")).toBe(first)
-        m.decoded = [first, "/api/campaigns/c/battlemaps/a/versions/11/image"]
+        // A planta anterior ainda está na tela: aprovar a revisão fica bloqueado.
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeDisabled()
+        expect(screen.getByText("Aguarde a arte atual aparecer na prévia para aprovar.")).toBeTruthy()
+        m.slow = []
         m.draft = { ...capture(), revision: 11 }
         ui.rerender(view())
+        expect(screen.queryByTestId("battlemap-previous-preview")).toBeNull()
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
     })
     it("sem prévia anterior, mostra skeleton estruturado enquanto decodifica", () => {
+        m.slow = ["/api/campaigns/c/battlemaps/a/versions/9/image"]
         render(view())
         expect(screen.getByTestId("battlemap-preview-loading")).toBeTruthy()
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeDisabled()
+    })
+    it("Ver aceita logo após aprovar a primeira planta busca a revisão que tem a planta aceita", () => {
+        const fresh = capture()
+        fresh.current = { ...fresh.current, asset: undefined }
+        delete fresh.accepted
+        m.draft = fresh
+        const ui = render(view())
+        expect(screen.queryByRole("button", { name: "Ver aceita" })).toBeNull()
+        m.draft = { ...fresh, revision: 10, accepted: fresh.current }
+        ui.rerender(view())
+        expect(screen.getByTestId("viewport").textContent).toMatch(/versions\/9\/reference$/)
+        click("Ver aceita")
+        expect(screen.getByTestId("viewport").textContent).toMatch(/versions\/10\/accepted$/)
+        // Uma reserva que só muda o job não move nenhuma das duas URLs.
+        m.draft = { ...fresh, revision: 11, accepted: fresh.current, job: "j", running: "image" }
+        ui.rerender(view())
+        expect(screen.getByTestId("viewport").textContent).toMatch(/versions\/10\/accepted$/)
+    })
+    it("falha na leitura da arte mostra o aviso e o repetir sobre a prévia retida, e recupera ao repetir", () => {
+        m.draft = { ...capture(), current: { ...capture().current, asset: undefined }, accepted: { ...capture().current, asset: undefined } }
+        const ui = render(view())
+        const art = "/api/campaigns/c/battlemaps/a/versions/11/image"
+        m.broken = [art]
+        m.draft = { ...capture(), revision: 11 }
+        ui.rerender(view())
+        expect(screen.queryByTestId("battlemap-previous-preview")).toBeNull()
+        expect(screen.queryByTestId("battlemap-preview-loading")).toBeNull()
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeDisabled()
+        click("Falha ao abrir. Tentar novamente")
+        expect(screen.getByTestId("viewport").textContent).toBe(art)
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
     })
 })
 it("aplicar numa cena de outra versão avisa da troca de mapa e escala e das contagens", () => {

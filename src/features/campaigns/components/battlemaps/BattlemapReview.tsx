@@ -1,4 +1,4 @@
-import { useEffect, useState, useLayoutEffect, useRef } from "react"
+import { useCallback, useEffect, useState, useLayoutEffect, useRef } from "react"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Checkbox } from "@/core/ui/checkbox"
 import { Button } from "@/components/ui/opex/button"
@@ -29,8 +29,10 @@ export function BattlemapReview({
     reference,
     ask,
     imageRevision = d.revision,
+    acceptedRevision = d.revision,
     placeholder,
     shown,
+    candidate,
 }: {
     campaignId: string
     d: Draft
@@ -40,6 +42,10 @@ export function BattlemapReview({
     ask: Ask
     /** Revisão em que o conteúdo mudou pela última vez: reservas que só mudam o job não recarregam a prévia. */
     imageRevision?: number
+    /** Revisão em que a versão aceita mudou pela última vez, usada em "Ver aceita". */
+    acceptedRevision?: number
+    /** Informa se a candidata atual (arte, ou a planta quando ainda não há arte) está visível na prévia. */
+    candidate?: (visible: boolean) => void
     /** Última prévia já exibida, mantida até a próxima decodificar (DND-115). */
     placeholder?: string
     shown?: (image: string) => void
@@ -67,11 +73,20 @@ export function BattlemapReview({
         selected = items[issue % items.length]
     const preview = test ? { ...g, doors: g.doors.map((o) => (open.includes(o.id) ? { ...o, locked: false, open: !o.open } : o)) } : g
     const image = withBasePath(
-        `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${imageRevision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,
+        `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${accepted ? acceptedRevision : imageRevision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,
     )
+    // Falha de leitura guardada por imagem: trocar de imagem não herda a falha anterior.
+    const [broken, fail] = useState<string>(),
+        failed = broken === image,
+        loaded = useCallback((ok: boolean) => fail(ok ? undefined : image), [image])
     useEffect(() => {
         if (ctrl) shown?.(image)
     }, [ctrl, image, shown])
+    const showing = !!ctrl && !failed && !accepted && (!d.current.asset || d.upload || !reference)
+    useEffect(() => {
+        candidate?.(showing)
+        return () => candidate?.(false)
+    }, [candidate, showing])
     function move(n: number) {
         go(n)
         dirty(n !== 0)
@@ -237,8 +252,11 @@ export function BattlemapReview({
                         retained={camera}
                         map={{ width: d.width, height: d.height, image, grid: { ...d.grid, enabled: visible.grid && !original } }}
                         onControl={set}
+                        onReady={loaded}
                     />
+                    {/* Na falha de leitura, a camada sai para o aviso e o "Tentar novamente" da viewport ficarem visíveis. */}
                     {!ctrl &&
+                        !failed &&
                         (placeholder && placeholder !== image ? (
                             <img
                                 src={placeholder}

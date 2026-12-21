@@ -11,11 +11,14 @@ export function SceneViewport({
     onControl,
     retained,
     dice,
+    onReady,
 }: {
     map: Preview
     onControl?: (control: Control | null) => void
     retained?: RefObject<Camera | null>
     dice?: React.ReactNode
+    /** Resultado da leitura da imagem (falso quando a decodificação falha). Passe uma função estável. */
+    onReady?: (loaded: boolean) => void
 }) {
     const camera = useRef<Camera | null>(null),
         control = useRef<Control | null>(null),
@@ -33,7 +36,7 @@ export function SceneViewport({
                 control={control}
                 zoom={zoom}
                 coords={coords}
-                ready={noop}
+                ready={onReady ?? noop}
                 change={noop}
                 onControl={onControl}
             />
