@@ -430,6 +430,9 @@ describe("consulta de etapa e prévia (rodada 1)", () => {
         ui.rerender(view())
         expect(screen.queryByTestId("battlemap-preview-loading")).toBeNull()
         expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeDisabled()
+        // A arte já carregou: o rodapé pede para reexibir a camada, não para aguardar.
+        expect(screen.getByText("Ative Arte em Camadas ou selecione Só imagem para aprovar.")).toBeTruthy()
+        expect(screen.queryByText("Aguarde a arte atual aparecer na prévia para aprovar.")).toBeNull()
         fireEvent.click(layer())
         expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
         fireEvent.click(layer())

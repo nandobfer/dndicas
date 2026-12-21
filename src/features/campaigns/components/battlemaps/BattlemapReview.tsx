@@ -21,6 +21,7 @@ import type { Draft, Content } from "../../battlemaps/schema"
 import type { Workspace } from "../../hooks/useCampaignBattlemaps"
 
 const layers = { art: "Arte", grid: "Grade", walls: "Paredes", suggestions: "Sugestões", issues: "Divergências", lights: "Luzes" }
+export type CandidateState = "visible" | "hidden" | "loading"
 export function BattlemapReview({
     campaignId,
     d,
@@ -44,8 +45,11 @@ export function BattlemapReview({
     imageRevision?: number
     /** Revisão em que a versão aceita mudou pela última vez, usada em "Ver aceita". */
     acceptedRevision?: number
-    /** Informa se a candidata atual (arte, ou a planta quando ainda não há arte) está visível na prévia. */
-    candidate?: (visible: boolean) => void
+    /**
+     * Informa se a candidata atual (arte, ou a planta quando ainda não há arte) está visível na prévia:
+     * `visible`, `hidden` (carregada, mas com a camada Arte oculta) ou `loading` (ainda não está na tela).
+     */
+    candidate?: (state: CandidateState) => void
     /** Última prévia já exibida, mantida até a próxima decodificar (DND-115). */
     placeholder?: string
     shown?: (image: string) => void
@@ -83,10 +87,11 @@ export function BattlemapReview({
         if (ctrl) shown?.(image)
     }, [ctrl, image, shown])
     // A candidata só conta como vista com a imagem pronta e a camada exibida ("Arte" ligada ou "Só imagem").
-    const showing = !!ctrl && !failed && !accepted && (visible.art || original) && (!d.current.asset || d.upload || !reference)
+    const ready = !!ctrl && !failed && !accepted && (!d.current.asset || d.upload || !reference),
+        showing: CandidateState = !ready ? "loading" : visible.art || original ? "visible" : "hidden"
     useEffect(() => {
         candidate?.(showing)
-        return () => candidate?.(false)
+        return () => candidate?.("loading")
     }, [candidate, showing])
     function move(n: number) {
         go(n)

@@ -9,7 +9,7 @@ import type { Draft, Setup } from "../../battlemaps/schema"
 import { battlemapFlow, RUNNING_LABELS, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
 import { useCampaignBattlemaps } from "../../hooks/useCampaignBattlemaps"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
-import { BattlemapReview } from "./BattlemapReview"
+import { BattlemapReview, type CandidateState } from "./BattlemapReview"
 import { BattlemapHeader } from "./BattlemapHeader"
 import { BattlemapRequest } from "./BattlemapRequest"
 import { BattlemapActions, BattlemapNotices } from "./BattlemapActions"
@@ -52,7 +52,7 @@ export default function BattlemapWindow({
         [settings, update] = useState(initial),
         [view, setView] = useState<{ step: StepId; at: StepId }>(),
         [last, shown] = useState<string>(),
-        [candidateVisible, see] = useState(false),
+        [candidateState, see] = useState<CandidateState>("loading"),
         [dirty, mark] = useState(false),
         [base, pin] = useState<Draft>(),
         [remote, compareRemote] = useState(false)
@@ -225,15 +225,18 @@ export default function BattlemapWindow({
                                         : // Aprovar só depois de a candidata atual aparecer na prévia (DND-115).
                                           (flow.primary?.id === "approve" || flow.primary?.id === "approve-plan") &&
                                             !flow.primary.disabled &&
-                                            !candidateVisible
+                                            candidateState !== "visible"
                                           ? {
                                                 ...flow,
                                                 primary: {
                                                     ...flow.primary,
                                                     disabled:
-                                                        flow.primary.id === "approve"
-                                                            ? "Aguarde a arte atual aparecer na prévia para aprovar."
-                                                            : "Aguarde a planta aparecer na prévia para aprovar.",
+                                                        // Imagem já carregada com a camada oculta: esperar não libera, é preciso reexibir.
+                                                        candidateState === "hidden"
+                                                            ? "Ative Arte em Camadas ou selecione Só imagem para aprovar."
+                                                            : flow.primary.id === "approve"
+                                                              ? "Aguarde a arte atual aparecer na prévia para aprovar."
+                                                              : "Aguarde a planta aparecer na prévia para aprovar.",
                                                 },
                                             }
                                           : flow
