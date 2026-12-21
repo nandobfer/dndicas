@@ -9,7 +9,7 @@ import { people, segments, sessions, indexes, type Recording } from "@/features/
 import { campaignRoom } from "@/features/livekit/server/tokens"
 import { admissions } from "@/features/livekit/server/recovery"
 import { admissionKey } from "@/features/campaigns/server/call/access"
-import { reconcile } from "@/features/campaigns/server/recordings/reconciliation"
+import { nanosToMs, reconcile } from "@/features/campaigns/server/recordings/reconciliation"
 
 const m = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), peers: vi.fn(), list: vi.fn(), authorized: vi.fn() }))
 vi.mock("@/features/livekit/server/config", () => ({
@@ -170,4 +170,18 @@ it("encerra a sala anterior quando a versão muda e acompanha a nova admissão",
     await reconcile(r)
     expect(m.stop).toHaveBeenCalledWith(old!.egress)
     expect(m.start.mock.calls[1][0]).toBe(room)
+})
+
+it("converte nanossegundos do Egress em ms sem perder precisão perto de 1e18", () => {
+    // Em Number, cerca de 1 em 8 instantes exatos saía 1 ms deslocado (teste instável do ciclo de vida).
+    const base = 1797807334363
+    for (let ms = base; ms < base + 2000; ms++) {
+        const exact = BigInt(ms) * BigInt(1000000)
+        expect(nanosToMs(exact, true)).toBe(ms)
+        expect(nanosToMs(exact, false)).toBe(ms)
+        expect(nanosToMs(exact + BigInt(1), true)).toBe(ms + 1)
+        expect(nanosToMs(exact + BigInt(999999), false)).toBe(ms)
+    }
+    expect(nanosToMs(BigInt(0), true)).toBe(0)
+    expect(nanosToMs(undefined, false)).toBe(0)
 })

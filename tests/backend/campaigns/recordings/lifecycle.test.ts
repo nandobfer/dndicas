@@ -635,7 +635,8 @@ it.each(["pause", "end"] as const)("interrompe e limpa o bruto antes de confirma
             fileResults: [
                 {
                     filename: mock.start.mock.calls[0][1],
-                    startedAt: s!.requested * 1e6,
+                    // O Egress entrega int64 em nanossegundos: em Number, ms * 1e6 perde precisão.
+                    startedAt: BigInt(s!.requested) * BigInt(1000000),
                     endedAt: BigInt(stoppedAt) * BigInt(1000000),
                 },
             ],
@@ -706,7 +707,7 @@ it.skipIf(!process.env.TEST_RECORDING_AUDIO)(
                 {
                     ...e,
                     status: sdk.EgressStatus.EGRESS_COMPLETE,
-                    fileResults: [{ filename: mock.start.mock.calls[0][1], startedAt: start * 1e6, endedAt: (start + 3000) * 1e6 }],
+                    fileResults: [{ filename: mock.start.mock.calls[0][1], startedAt: BigInt(start) * BigInt(1000000), endedAt: BigInt(start + 3000) * BigInt(1000000) }],
                 },
             ])
             mock.convert.mockImplementation(async (_target, _raw, _out, ms) => ({
