@@ -18,6 +18,8 @@ let moved = false
 let observerMoves = false
 // Com a soltura, o token "b" entra na visão de todos os jogadores.
 let reveal = false
+// O movimento gravado afeta só um token fora da visão: o quadro projetado aos jogadores não muda.
+let unseenMove = false
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -143,7 +145,7 @@ vi.mock("@/features/campaigns/server/drawings", () => ({
 vi.mock("@/features/campaigns/server/table-commands", () => ({
     commitTable: async (_: string, headers: Headers, actor: { id: string }, { cmd }: { cmd: { shape: unknown; action: string } }) => {
         if (cmd.action === "move") {
-            moved = true
+            if (!unseenMove) moved = true
             return Response.json({ data: { revision: 2, refreshTokens: true } })
         }
         const item = { id: "d", author: actor.id, shape: cmd.shape }
@@ -171,6 +173,7 @@ beforeEach(() => {
     moved = false
     observerMoves = false
     reveal = false
+    unseenMove = false
     enemy = false
     campaignRevision = 1
     torches = false
@@ -745,14 +748,18 @@ it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo 
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", session, items: [expect.anything()] })))
     const ends = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame" && m.session === session && !m.items)
     // Um comando espacial independente abre a revalidação do jogador; a checagem dele fica pendente.
+    // Ele grava só um token fora da visão do jogador: o quadro projetado a ele fica idêntico.
+    unseenMove = true
     const approved = Promise.withResolvers<number>()
     vi.mocked(currentSessionVersion).mockClear().mockImplementation(async (userId) => (userId === "p" ? approved.promise : 1))
     rasterize.mockClear()
+    const operation = crypto.randomUUID()
+    const sentToPlayer = send.mock.calls.filter(([id]) => id === "2").length
     try {
         message("3", {
             type: "command",
             kind: "tokens",
-            operation: crypto.randomUUID(),
+            operation,
             cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
         })
         await vi.waitFor(() => expect(currentSessionVersion).toHaveBeenCalledWith("p"))
@@ -761,9 +768,13 @@ it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo 
         await new Promise((r) => setTimeout(r, 50))
         expect(ends()).toHaveLength(0)
         approved.resolve(1)
-        await vi.waitFor(() => expect(ends()).toHaveLength(1))
-        // A perspectiva não mudou: a reconstrução não recortou um lote novo.
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "ack", operation })))
+        // A reconstrução não enviou lote nem perspectiva: só o encerramento da sessão cancelada chegou.
         expect(rasterize).not.toHaveBeenCalled()
+        expect(send.mock.calls.filter(([id]) => id === "2").slice(sentToPlayer)).toEqual([
+            ["2", { type: "frame", member: "gm", session, sequence: 2 }],
+        ])
+        expect(ends()).toHaveLength(1)
     } finally {
         approved.resolve(1)
         vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
