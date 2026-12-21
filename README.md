@@ -1,5 +1,9 @@
 # Dungeons & Dicas
 
+## Sessões gravadas
+
+Em **Voz e vídeo**, o mestre pode iniciar, pausar, marcar momentos e encerrar uma sessão. Em **Sessões gravadas**, pode ouvir as faixas, compartilhar com a campanha ou remover o áudio. A retenção padrão é de 30 dias. Consulte a [operação do LiveKit](docs/campaigns/livekit.md).
+
 ## Biblioteca de campanha
 
 No lobby ou na mesa, abra **Biblioteca** para enviar imagens e consultar tentativas de geração. Em **Alterar retrato**, compare e enquadre a nova imagem antes de aplicá-la. O mestre também pode apresentar PDF, texto ou imagem, selecionar jogadores e administrar o acesso em **Compartilhados**. Quem estava ausente pode reabrir o material nessa seção. A revogação impede novos acessos pelo aplicativo; cópias já salvas continuam com quem as recebeu.

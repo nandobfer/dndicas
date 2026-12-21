@@ -1,5 +1,7 @@
 # Documentação de Contexto para IA
 
+- [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução e retenção.
+
 - [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.
 
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.

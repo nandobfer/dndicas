@@ -1,5 +1,7 @@
 # Módulo: Perfix
 
+As [sessões gravadas](campaign-recordings.md) usam `campaigns.play` com vínculo ativo, sem simulação. Só o proprietário controla a gravação, inclusive diante de perfil com `*`. O prazo usa as permissões administrativas do LiveKit.
+
 DND-110: `integrations.hocuspocus.{view,edit,test,logs,explore}` protegem a integração. A mesa usa `campaigns.play` e vínculo ativo. Alterar atribuições ou perfis encerra as salas para forçar nova admissão. Veja [Hocuspocus](hocuspocus.md).
 
 DND-93/94: o catálogo gera `integrations.livekit.{view,edit,test,logs,explore}` sem concessão retroativa. O ensaio exige `view` e `test`. O ingresso pelo lobby ou mesa exige `campaigns.play` e vínculo ativo, inclusive para `*`. A identidade real deve coincidir com a efetiva. Silenciar outro jogador também exige propriedade validada por `requireCampaignOwner`; o curinga não confere esse poder. Alterações de perfis e de usuários disparam revalidação após o commit. Veja [LiveKit](livekit.md).

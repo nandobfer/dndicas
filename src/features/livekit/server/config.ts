@@ -1,5 +1,6 @@
 import { deployment } from "@/lib/integrations/deployment"
 import { getIntegration } from "@/lib/integrations/config"
+import { createHash } from "node:crypto"
 
 export function validateEndpoints(v: Record<string, unknown>, env = deployment("livekit")) {
     const internal = String(v.internalUrl).replace(/\/$/, "")
@@ -13,7 +14,10 @@ export function validateEndpoints(v: Record<string, unknown>, env = deployment("
     return { ...env, internal, serverUrl, prefix: `${env.namespace}:${env.instance}:` }
 }
 export async function config() {
-    const { values: v, version } = await getIntegration("livekit")
+    const { values: v } = await getIntegration("livekit")
+    // Mesmo cálculo e ordem de campos de getIntegration antes da política de retenção.
+    const { recordingRetentionDays: _days, ...connection } = v
+    const version = createHash("sha1").update(JSON.stringify(connection)).digest("hex").slice(0, 12)
     const env = validateEndpoints(v)
     if (v.apiKey !== env.namespace || !v.apiSecret) throw Error("Configure as credenciais do LiveKit deste ambiente.")
     const sdk = await import("livekit-server-sdk")

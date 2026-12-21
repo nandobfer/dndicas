@@ -46,6 +46,12 @@ export async function archiveCampaign(id: string, userId: string) {
     await dbConnect()
     await mongoose.connection.transaction(async (session) => {
         const c = await requireCampaignOwner(id, userId, session)
+        const {sessions}=await import('../models/recordings')
+        const {deployment}=await import('@/lib/integrations/deployment')
+        if(await sessions().findOne({campaignId:String(c._id),instance:deployment('livekit').instance,open:true},{session})){
+            const {DomainError}=await import('@/lib/api/route')
+            throw new DomainError(409,'Encerre a gravação e aguarde a finalização antes de arquivar.')
+        }
         c.status = "archived"
         c.archivedAt = new Date()
         await c.save({ session })

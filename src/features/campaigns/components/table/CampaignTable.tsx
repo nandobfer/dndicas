@@ -16,6 +16,7 @@ import { PreparationWindow } from "./PreparationWindow"
 import { MediaWindow } from "../media/MediaWindow"
 import { TableCallControls } from "../call/CallControls"
 import { TableCallOverlay } from "../call/TableCallOverlay"
+import { RecordingPanel } from '../recordings/RecordingPanel'
 import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
 
 export default function CampaignTable({
@@ -62,6 +63,7 @@ export default function CampaignTable({
                 </div>
                 <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
                     <TableCallControls />
+                    <RecordingPanel compact />
                     {room && (
                         <>
                             {!room.ready && (

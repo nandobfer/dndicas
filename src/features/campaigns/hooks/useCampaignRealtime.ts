@@ -61,6 +61,21 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         const unbindTable = bindTable(channel, client, userId)
+        const recordings = () => {
+            let latest=0
+            return ({campaignId,revision}:{campaignId:string,revision:number})=>{
+                if(campaignId!==id||revision<=latest)return
+                latest=revision
+                invalidate('recordings')({campaignId})
+            }
+        }
+        const currentRecording=recordings(),historyRecording=recordings()
+        const revokeRecording = ({campaignId}:{campaignId:string})=>{
+            void client.resetQueries({queryKey:['campaigns',userId,campaignId,'recordings','history']})
+        }
+        channel.bind(CAMPAIGN_EVENTS.recording, currentRecording)
+        channel.bind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
+        channel.bind(CAMPAIGN_EVENTS.recordingRevoked, revokeRecording)
         const mediaEvents=[CAMPAIGN_EVENTS.media,CAMPAIGN_EVENTS.generation,CAMPAIGN_EVENTS.shared,CAMPAIGN_EVENTS.mediaRevoked,'pusher:subscription_succeeded']
         const handlers=mediaEvents.map(event=>(data?:{campaignId?:string;shareId?:string})=>{
             window.dispatchEvent(new CustomEvent('campaign-media',{detail:{...data,revoked:event===CAMPAIGN_EVENTS.mediaRevoked,shared:event===CAMPAIGN_EVENTS.shared}}))
@@ -69,6 +84,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         return () => {
             mediaEvents.forEach((event,i)=>channel.unbind(event,handlers[i]))
             unbindTable()
+            channel.unbind(CAMPAIGN_EVENTS.recording, currentRecording)
+            channel.unbind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
+            channel.unbind(CAMPAIGN_EVENTS.recordingRevoked, revokeRecording)
             events.forEach((event) => channel.unbind(event, refresh))
             channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
             channel.unbind(CAMPAIGN_EVENTS.characters, characters)
