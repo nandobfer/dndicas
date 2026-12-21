@@ -700,6 +700,22 @@ it("não repassa gestos pela perspectiva nova a quem perdeu o acesso enquanto os
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", member: "gm" })))
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
         expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "3"))).not.toContain("b".repeat(24))
+        // O token "a", que "novo" já via, volta a ser arrastado com a revisão nova perto da posição anterior:
+        // a posição e a revisão novas também não chegam enquanto a revalidação está pendente.
+        const toPlayer = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame").length
+        const before = toPlayer()
+        await new Promise((r) => setTimeout(r, 60))
+        message("1", {
+            type: "frame",
+            session,
+            sequence: 2,
+            value: { action: "move", free: true, targets: [{ id: "a".repeat(24), revision: 2 }], position: { x: 2, y: 2 } },
+        })
+        await vi.waitFor(() => expect(toPlayer()).toBeGreaterThan(before))
+        expect(send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame").at(-1)![1].items).toEqual([
+            expect.objectContaining({ id: "a".repeat(24), revision: 2 }),
+        ])
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
         // A revalidação recusa: nada da perspectiva nova chega a "novo", nem depois dos recortes.
         revoked.resolve(2)
         pending.resolve({})

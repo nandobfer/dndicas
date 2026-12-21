@@ -61,6 +61,8 @@ type Peer = {
      * os anteriores até o acesso atual do destinatário ser revalidado, os novos depois disso.
      */
     shown?: { board: Board; perspective?: Perspective }
+    /** Revalidação do acesso em curso numa reconstrução: nenhum gesto é repassado a este destinatário até ela terminar. */
+    revalidating?: boolean
     checked: number
     revision: number
 }
@@ -509,11 +511,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     },
                 })
         await syncGeometry(board)
-        // A colisão dos quadros já pode usar o quadro novo; a entrega de gestos a este destinatário, não.
+        // A colisão dos quadros já pode usar o quadro novo; a entrega de gestos a este destinatário fica suspensa
+        // até o acesso atual dele ser revalidado (fora da transação): os quadros já trazem posições e revisões novas.
         p.spatial = board
+        p.revalidating = true
         ready?.()
-        // Revalida o acesso atual (fora da transação) antes de repassar gestos pela perspectiva nova.
-        // Se falhar, o destinatário deixa de receber gestos já, mesmo com a checagem anterior ainda em cache.
+        // Se falhar, o destinatário deixa de receber gestos de vez, mesmo com a checagem anterior ainda em cache.
         const current = await verify(p).catch((error) => {
             p.active = false
             throw error
@@ -530,6 +533,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             throw missing()
         }
         p.shown = { board, perspective: p.perspective }
+        p.revalidating = false
         const ambient = p.perspective?.ambient
         if (board.vision && p.map && (ambient?.persistent || ambient?.manualFog) && drawingSequence === undefined) {
             const { memoryFor } = await import("../exploration")
@@ -936,7 +940,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const authorized = (q: Peer) => q.shown ?? { board: q.board, perspective: q.perspective }
         for (const [peer, q] of peers) {
             if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
-            if (!valid(q) || q.member === p.member) continue
+            if (!valid(q) || q.member === p.member || q.revalidating) continue
             const view = authorized(q).perspective
             const items = moved && allowedPositions(authorized(q).board, moved).filter((t) => !view || view.sees(t.position))
             let session = m.session
