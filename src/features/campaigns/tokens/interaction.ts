@@ -226,16 +226,20 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (start && Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)
                     a.editor.select(marquee(a.items, a.editor.items, a.grid, ...state.box))
             } else if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
-            if (cmd?.action === "move" && !full && sameDrop(group[0], a.grid, state.destination[0].position, cmd.free)) {
+            if (cmd?.action === "move" && (blocked || full)) {
+                if (blocked && !full && accepted && !a.blocked) {
+                    const origin = group[0].position,
+                        position = add(origin, path[accepted - 1])
+                    const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
+                    const truncated = { ...cmd, position, path: path.slice(0, accepted) }
+                    // O encaixe pode cair de volta na célula de origem: aí grava o ponto aceito como está, sem reencaixar.
+                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit(truncated, end)
+                    else if (position.x !== origin.x || position.y !== origin.y) a.commit({ ...truncated, free: true }, position)
+                }
                 a.send(cmd, true)
                 return reset()
             }
-            if (cmd?.action === "move" && (blocked || full)) {
-                if (blocked && !full && accepted && !a.blocked) {
-                    const position = add(group[0].position, path[accepted - 1])
-                    const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
-                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit({ ...cmd, position, path: path.slice(0, accepted) }, end)
-                }
+            if (cmd?.action === "move" && !full && sameDrop(group[0], a.grid, state.destination[0].position, cmd.free)) {
                 a.send(cmd, true)
                 return reset()
             }
@@ -266,8 +270,9 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
-        movement(delta?: Point, count = 0, obstructed = !delta) {
+        movement(delta?: Point, reported?: number, obstructed = !delta) {
             if (!start || (mode !== "move" && !mixed) || !stamp) return
+            const count = reported ?? 0
             if (mixed && !mixed.click && !mixed.accepts(count, obstructed)) return
             if (delta) {
                 if (count > path.length || !count) return
@@ -282,6 +287,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 }
             }
             if (obstructed) {
+                // Contagem zero: a sala descartou a ponta (contexto mudou). O token volta à origem do gesto.
+                if (!delta && reported === 0) accepted = 0
                 path.length = accepted
                 blocked = true
                 held = true

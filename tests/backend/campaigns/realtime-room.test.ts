@@ -14,6 +14,8 @@ import { validPrefix } from "@/features/campaigns/barriers/collision"
 let geometry: ReturnType<typeof corridor> | undefined
 let campaignRevision = 1
 let moved = false
+// Com a soltura, o observador projetado também anda: a perspectiva muda e a reconstrução recorta blocos novos.
+let observerMoves = false
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -81,7 +83,13 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
     ) => {
         if (observe) {
             await reading()
-            const t = newToken({ kind: "character", characterId: "a", name: "Lia" }, "a".repeat(24), 1, { x: 1, y: 2 }, 1)
+            const t = newToken(
+                { kind: "character", characterId: "a", name: "Lia" },
+                "a".repeat(24),
+                1,
+                observerMoves && moved ? { x: 21, y: 5 } : { x: 1, y: 2 },
+                1,
+            )
             const light = { enabled: true, bright: 2, dim: 1, intensity: 1, angle: 360, direction: 0, color: "#ffffff" }
             const view = projectScene(
                 torches
@@ -159,6 +167,7 @@ const send = vi.fn(),
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 beforeEach(() => {
     moved = false
+    observerMoves = false
     enemy = false
     campaignRevision = 1
     torches = false
@@ -597,6 +606,49 @@ it("responde aos quadros de movimento enquanto a reconstrução de quem entra es
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" }))
         pending.resolve({})
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    } finally {
+        clock.mockRestore()
+        rasterize.mockReset().mockImplementation(async () => ({}))
+    }
+})
+it("responde a um segundo arraste enquanto a reconstrução de uma soltura espera os recortes", async () => {
+    const { clock } = await corridorGesture()
+    const pending = Promise.withResolvers<Record<string, string>>()
+    observerMoves = true
+    try {
+        message("2", { type: "reserve", order: 2, requestId: crypto.randomUUID() })
+        await vi.waitFor(() => expect(send.mock.calls.filter(([id, m]) => id === "2" && m.type === "reserved")).toHaveLength(2))
+        const session = send.mock.calls.filter(([id, m]) => id === "2" && m.type === "reserved").at(-1)![1].session
+        rasterize.mockClear().mockImplementation(() => pending.promise)
+        const operation = crypto.randomUUID()
+        // O mestre solta um token: a soltura reconstrói a visão do jogador e os recortes ficam pendurados.
+        message("1", {
+            type: "command",
+            kind: "tokens",
+            operation,
+            cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
+        })
+        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        message("2", {
+            type: "frame",
+            session,
+            sequence: 1,
+            value: {
+                action: "move",
+                free: true,
+                stamp: "opaque",
+                targets: [{ id: "a".repeat(24), revision: 2 }],
+                path: [{ x: 10, y: 0 }],
+                position: { x: 31, y: 5 },
+            },
+        })
+        // O quadro valida pela revisão nova já aplicada, sem esperar os recortes nem o fim do comando.
+        await vi.waitFor(() =>
+            expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "allowed", session, sequence: 1, count: 1 })),
+        )
+        expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation }))
+        pending.resolve({})
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
     } finally {
         clock.mockRestore()
         rasterize.mockReset().mockImplementation(async () => ({}))

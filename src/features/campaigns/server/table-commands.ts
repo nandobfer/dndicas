@@ -210,6 +210,8 @@ export async function commitTable(
                                 : undefined
                         if (!cut || (!cut.delta.x && !cut.delta.y)) throw error
                         for (const c of tc) if (c.before && c.after) c.after = { ...c.after, position: add(c.before.position, cut.delta) }
+                        // Uma amostra intermediária somada à origem pode sair dos limites do schema: sem ponto gravável, a recusa continua.
+                        if (tc.some((c) => c.after && !point.safeParse(c.after.position).success)) throw error
                         path = cut.path
                         shortened = cut.delta
                         checkMovement(row, tc, grid.size, stamp, path)

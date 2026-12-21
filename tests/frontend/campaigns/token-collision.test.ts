@@ -321,6 +321,36 @@ it("move o token na hora, segura no último ponto aceito após a recusa e libera
         ],
     })
 })
+it("solta sem Shift após a recusa e grava o ponto aceito que o encaixe devolveria à célula de origem", () => {
+    const { actions, tool, move, movement } = setup()
+    move(60, 40)
+    movement({ x: 20, y: 0 }, 1)
+    move(180, 40)
+    movement({ x: 20, y: 0 }, 1, true)
+    tool.finish({ x: 180, y: 40 }, new PointerEvent("pointerup"))
+    expect(actions.commit).toHaveBeenCalledOnce()
+    expect(actions.commit).toHaveBeenCalledWith(
+        expect.objectContaining({ position: { x: 55, y: 35 }, free: true, path: [{ x: 20, y: 0 }] }),
+        { x: 55, y: 35 },
+    )
+})
+it("aplica a recusa com contagem zero: descarta a ponta aprovada e volta o token à origem do gesto", () => {
+    const { state, move, movement, actions, tool } = setup()
+    move(60, 40)
+    movement({ x: 20, y: 0 }, 1)
+    move(180, 40)
+    expect(state.local[0].position).toEqual({ x: 175, y: 35 })
+    // O mestre muda o tamanho sem mover: a sala descarta a ponta e responde sem delta.
+    movement(undefined, 0, true)
+    expect(state.local[0].position).toEqual({ x: 35, y: 35 })
+    move(100, 40)
+    expect(state.local[0].position).toEqual({ x: 35, y: 35 })
+    // O caminho recomeça da origem: o primeiro trecho confirmado libera o token.
+    movement({ x: 60, y: 0 }, 1)
+    expect(state.local[0].position).toEqual({ x: 95, y: 35 })
+    tool.finish({ x: 100, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(actions.commit.mock.calls[0][0].path[0]).toEqual({ x: 60, y: 0 })
+})
 it("invalida a captura se o mestre muda a geometria e recusa percurso truncado", () => {
     const { actions, tool, move, stale } = setup()
     move(41, 50)

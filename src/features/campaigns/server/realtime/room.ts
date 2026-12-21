@@ -54,6 +54,8 @@ type Peer = {
     active: boolean
     until: number
     board: Board
+    /** Quadro já calculado da reconstrução em curso, antes dos recortes: os quadros de movimento validam e filtram por ele. */
+    spatial?: Board
     checked: number
     revision: number
 }
@@ -186,9 +188,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         idle = Date.now(),
         pending = 0,
         spatialWrites = 0,
+        // Comandos e trocas de perspectiva cujo estado espacial ainda não foi aplicado. Diferente de `spatialWrites`,
+        // não espera os recortes: os quadros de movimento só aguardam o estado de colisão confirmado.
+        settling = 0,
         chain = Promise.resolve(),
         bytes = 0
     const tiles = tileCache(s.id)
+    const waiting: [{ type: string; id: string }, ReturnType<typeof packet.parse>][] = []
+    function releaseFrames() {
+        for (const [event, message] of waiting.splice(0)) {
+            pending--
+            if (!closed) void handle(event, message).catch(() => link.close())
+        }
+    }
     const link = await controller(
         s.id,
         (event) => {
@@ -211,11 +223,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 // A soltura envia comando e logo em seguida encerra o mesmo gesto.
                 // Só esse encerramento aguarda a publicação (ou recusa) do comando.
-                // Sem gravação espacial na fila, o estado de colisão confirmado vale: quadros (inclusive de
-                // movimento) não esperam a reconstrução de quem entra nem os recortes. Com comando ou troca de
-                // perspectiva na fila, o contexto pode mudar e o quadro segue a ordem da fila.
-                if ((message.type === "cancel" && !committing.has(message.session)) || (!spatialWrites && message.type === "frame")) {
+                // Os quadros validam pelo estado de colisão confirmado: não esperam a reconstrução de quem entra
+                // nem os recortes. Com comando ou troca de perspectiva ainda sem estado espacial aplicado, o
+                // contexto pode mudar e o quadro espera só essa aplicação (`settling`), não a fila inteira.
+                if (message.type === "cancel" && !committing.has(message.session)) {
                     void handle(event, message).catch(() => link.close())
+                    return
+                }
+                if (message.type === "frame") {
+                    if (!settling) void handle(event, message).catch(() => link.close())
+                    else {
+                        pending++
+                        waiting.push([event, message])
+                    }
                     return
                 }
             }
@@ -232,7 +252,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (finishing) committing.add(finishing)
             const discard = !deferred && message?.type === "command" && message.finish ? prepareFinish(event.id, message) : undefined
             const spatial = message?.type === "command" || message?.type === "observe"
-            if (spatial) spatialWrites++
+            let settled = !spatial
+            const settle = () => {
+                if (settled) return
+                settled = true
+                if (--settling === 0) releaseFrames()
+            }
+            if (spatial) {
+                spatialWrites++
+                settling++
+            }
             pending++
             chain = chain
                 .then(() =>
@@ -240,11 +269,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                         event,
                         message,
                         deferred && message?.type === "command" && message.finish ? prepareFinish(event.id, message) : discard,
+                        settle,
                     ),
                 )
                 .catch(() => link.close())
                 .finally(() => {
                     if (finishing) committing.delete(finishing)
+                    settle()
                     pending--
                     if (spatial && --spatialWrites === 0 && !closed) {
                         for (const [peer, q] of peers) if (q.pendingLight && valid(q)) drainLights(peer, q)
@@ -447,7 +478,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         return entry
     }
-    async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number) {
+    /** `ready`: chamado quando o quadro autoritativo do destinatário está calculado, antes de esperar os recortes. */
+    async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number, ready?: () => void) {
         p.names?.clear()
         const hadPreview = clearLight(p)
         const previous = p.generation ? p.board : undefined
@@ -467,6 +499,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     },
                 })
         await syncGeometry(board)
+        p.spatial = board
+        ready?.()
         const ambient = p.perspective?.ambient
         if (board.vision && p.map && (ambient?.persistent || ambient?.manualFog) && drawingSequence === undefined) {
             const { memoryFor } = await import("../exploration")
@@ -485,9 +519,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             !fresh(p) ||
             ((!p.owner || p.as) && !p.perspective) ||
             (board.sequence !== undefined && sequence !== board.sequence)
-        )
+        ) {
+            if (p.spatial === board) p.spatial = undefined
             throw missing()
+        }
         p.board = board
+        if (p.spatial === board) p.spatial = undefined
         if (!board.vision) {
             if (hadPreview) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
             return deliver(id, p)
@@ -599,7 +636,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         link.send(id, { type: "board", board: { ...header, items: batch } })
     }
-    async function handle({ type, id }: { type: string; id: string }, m?: ReturnType<typeof packet.parse>, discard?: () => void) {
+    async function handle(
+        { type, id }: { type: string; id: string },
+        m?: ReturnType<typeof packet.parse>,
+        discard?: () => void,
+        settle?: () => void,
+    ) {
         const p = peers.get(id)
         if (!p) return discard?.()
         if (type === "leave") return drop(id)
@@ -749,7 +791,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     // Preencha o cache antes de o mestre consultar as fontes ausentes e o combate consumir as mesmas vistas.
                     if (scene)
                         for (const q of peers.values()) if (valid(q) && q.perspective) scene.previous.set(q.as ?? q.member, q.perspective)
-                    await Promise.all([
+                    // Os quadros de movimento seguem assim que todo destinatário tem o quadro novo, sem esperar os recortes.
+                    const readies: Promise<void>[] = []
+                    const staged = (run: (ready: () => void) => Promise<void>) => {
+                        const ready = Promise.withResolvers<void>()
+                        readies.push(ready.promise)
+                        return run(ready.resolve).finally(ready.resolve)
+                    }
+                    const rebuilds = [
                         spatial ? distribute(undefined, scene) : undefined,
                         ...[...peers].map(([peer, q]) => {
                             if (!valid(q)) return
@@ -763,15 +812,20 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                                 )
                             )
                                 return
-                            return rebuild(
-                                peer,
-                                q,
-                                result.updates?.length ? operation : undefined,
-                                scene,
-                                spatial ? undefined : result.cursor?.sequence,
+                            return staged((ready) =>
+                                rebuild(
+                                    peer,
+                                    q,
+                                    result.updates?.length ? operation : undefined,
+                                    scene,
+                                    spatial ? undefined : result.cursor?.sequence,
+                                    ready,
+                                ),
                             )
                         }),
-                    ])
+                    ]
+                    void Promise.all(readies).then(() => settle?.())
+                    await Promise.all(rebuilds)
                 }
                 link.send(id, {
                     type: "ack",
@@ -812,7 +866,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const value = m.type === "frame" ? m.value : null
         let moved: Position[] | undefined
         if (value && "action" in value) {
-            const group = value.targets.map((ref) => p.board.items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision))
+            const group = value.targets.map((ref) =>
+                (p.spatial ?? p.board).items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision),
+            )
             if (group.some((i) => !i)) return
             const delta = add(value.position, group[0]!.position, -1)
             const gesture = gestures.current.get(p.member)!,
@@ -850,7 +906,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         for (const [peer, q] of peers) {
             if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
             if (!valid(q) || q.member === p.member) continue
-            const items = moved && allowedPositions(q.board, moved).filter((t) => !q.perspective || q.perspective.sees(t.position))
+            const items = moved && allowedPositions(q.spatial ?? q.board, moved).filter((t) => !q.perspective || q.perspective.sees(t.position))
             let session = m.session
             if (!value || (items && !items.length)) {
                 // Outra aba pode ter substituído o gesto sem ficar visível para este destinatário.
