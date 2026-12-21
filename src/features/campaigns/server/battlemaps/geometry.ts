@@ -50,8 +50,10 @@ export async function savedGeometry(
  * (`approve`). Por isso o comando executado é provado positivamente, do mais recente para o mais antigo:
  * 1. pela auditoria que a rota grava para cada operação (`Battlemap`, `depois.operation`, `depois.action`), qualquer
  *    que tenha sido o corpo do pedido;
- * 2. sem auditoria, pela assinatura da operação (`route.ts`: `[id, cmd, If-Match, X-Access-Version, corpo]`) com os
- *    corpos que os clientes do app enviam (`{}`, ou `null` sem corpo).
+ * 2. sem auditoria, pela criação ou alteração de `lastSaved` em relação à revisão anterior: só `save` escreve o campo
+ *    (`discard` volta `current` ao `lastSaved` sem tocá-lo), qualquer que tenha sido o corpo;
+ * 3. sem auditoria e com `lastSaved` inalterado (caso ambíguo), pela assinatura da operação (`route.ts`:
+ *    `[id, cmd, If-Match, X-Access-Version, corpo]`) com os corpos que os clientes do app enviam (`{}`, ou `null`).
  * Sem nenhuma prova, a revisão não conta: nunca se presume um salvamento.
  */
 async function legacySave(campaignId: string, filter: Record<string, unknown>, session: ClientSession | null) {
@@ -79,9 +81,21 @@ async function legacySave(campaignId: string, filter: Record<string, unknown>, s
         .select("documentId details.depois.operation details.depois.action")
         .lean<{ documentId: string; details?: { depois?: { operation?: string; action?: string } } }[]>()
     const action = new Map(audits.map((a) => [`${a.documentId}:${a.details?.depois?.operation}`, a.details?.depois?.action]))
+    const unaudited = rows.filter((r) => !action.has(`${r.id}:${r.operation}`))
+    const prior = unaudited.length
+        ? await Versions.find({ campaignId, $or: unaudited.map((r) => ({ id: r.id, revision: r.revision - 1 })) })
+              .select("id revision data.lastSaved")
+              .session(session)
+              .lean<{ id: string; revision: number; data: { lastSaved?: unknown } }[]>()
+        : []
+    const before = new Map(prior.map((p) => [`${p.id}:${p.revision}`, JSON.stringify(p.data.lastSaved ?? null)]))
+    const wrote = (row: Row) => {
+        const prev = before.get(`${row.id}:${row.revision - 1}`)
+        return prev !== undefined && prev !== JSON.stringify(row.data.lastSaved ?? null)
+    }
     for (const row of rows) {
         const audited = action.get(`${row.id}:${row.operation}`)
-        if (audited !== undefined ? audited === "save" : signed(row, "save")) return row.data.lastSaved?.graph
+        if (audited !== undefined ? audited === "save" : wrote(row) || signed(row, "save")) return row.data.lastSaved?.graph
     }
     return undefined
 }

@@ -3,6 +3,7 @@ import { NextRequest } from "next/server"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import mongoose from "mongoose"
 import AuditLog from "@/features/perfix/server/audit"
+import { createHash } from "node:crypto"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Versions } from "@/features/campaigns/models/battlemaps"
 import { Jobs } from "@/features/campaigns/models/media"
@@ -593,7 +594,7 @@ it("recusa as paredes do battlemap quando cruzam uma parede da cena, sem gravar"
 }, 30000)
 
 // Revisão nova de um rascunho que herda `lastSaved` sem Salvar mapa não pode trocar a geometria vinculada à versão.
-async function forkSaved(d: Draft, secret: boolean, savedAt?: string) {
+async function forkSaved(d: Draft, secret: boolean, savedAt?: string, audited = true) {
     const latest = await Versions.findOne({ campaignId: id, id: d.id }).sort({ revision: -1 }).lean().orFail()
     const fork = String(new mongoose.Types.ObjectId()),
         graph = structuredClone(latest.data.lastSaved!.graph)
@@ -606,10 +607,14 @@ async function forkSaved(d: Draft, secret: boolean, savedAt?: string) {
     delete approved.savedAt
     const data = { ...approved, revision: 1, saved: 1, lastSaved: content }
     if (savedAt) data.savedAt = savedAt
-    const base = { campaignId: id, owner: latest.owner, id: fork, signature: "x" },
+    // Assinatura real da rota para um Salvar mapa com corpo não vazio, enviado por um cliente da API.
+    const signature = createHash("sha256").update(JSON.stringify([fork, "save", 0, 1, { origem: "biblioteca" }])).digest("hex")
+    const base = { campaignId: id, owner: latest.owner, id: fork, signature },
         operation = crypto.randomUUID()
     await Versions.create({ ...base, revision: 0, operation: crypto.randomUUID(), data: approved })
     await Versions.create({ ...base, revision: 1, operation, data })
+    // Sem auditoria: a revisão foi persistida e a gravação do registro falhou (`recordAudit` não propaga o erro).
+    if (!audited) return
     await AuditLog.create({
         action: "ATUALIZAR",
         collectionName: "Battlemap",
@@ -696,6 +701,15 @@ it("rascunhos legados: salvar A de novo após B normalizando uma aprovação ant
     const saved = await update(legacy, "save")
     expect(saved.lastSaved?.approval).toBeDefined()
     expect(saved.versionId).toBe(a.versionId)
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    expect(await sceneDoorSecret(a)).toBe(true)
+}, 30000)
+it("rascunhos legados sem auditoria: o primeiro Salvar mapa com corpo não vazio prova-se por criar lastSaved", async () => {
+    const a = await correctedMap()
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, false)
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, true, undefined, false)
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(true)
 }, 30000)
