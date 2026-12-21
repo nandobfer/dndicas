@@ -30,9 +30,14 @@ export function projectBarriers(g: Graph, stamp: string, owner: boolean): Projec
 }
 /** Contrato privado da cena publicada para visão e iluminação. */
 export async function readBarrierGeometry(scope: Scope, session?: ClientSession) {
-    const { live, stamp } = await loadBarriers(scope, session)
+    const { live, stamp, draft } = await loadBarriers(scope, session)
     if (!validateBarrierGraph(live)) throw changed()
-    return { graph: live, stamp, segments: resolveBlockingSegments(live) }
+    return { graph: live, stamp, segments: resolveBlockingSegments(live), ...(draft ? { pending: true } : {}) } as {
+        graph: Graph
+        stamp: string
+        segments: ReturnType<typeof resolveBlockingSegments>
+        pending?: boolean
+    }
 }
 export function checked(g: Graph, before: Graph, sequence: number) {
     if (g.ambient == null) delete g.ambient

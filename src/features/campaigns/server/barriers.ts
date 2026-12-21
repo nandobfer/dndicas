@@ -5,7 +5,13 @@ import { requirePermissionActor } from "@/features/auth/server/actor"
 import { withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { recordAudit } from "@/lib/db"
-import { draftCommand } from "../barriers/schema"
+import { draftCommand, type DiscardSummary, type Graph } from "../barriers/schema"
+import { fingerprint } from "../battlemaps/alignment"
+import { portals } from "../battlemaps/reconciliation"
+import { wallsOf } from "../barriers/geometry"
+import { Maps, MapVersions } from "../models/maps"
+import type { BarrierRow } from "../models/barriers"
+import { CampaignModel } from "../models"
 import { Barriers } from "../models/barriers"
 import { Scenes } from "../models/scenes"
 import { TableOps, Changes, type Scope, type BarrierChange } from "../models/table-operations"
@@ -17,10 +23,14 @@ import { notifyScenes } from "./table-realtime"
 import { tableStack, retire } from "./table-history"
 import { objectId } from "../scenes/schema"
 import { readVision, knownDoor } from "./vision-projection"
+import { DomainError } from "@/lib/api/route"
+import { mergeSaved, missingFrom, savedGeometry } from "./battlemaps/geometry"
+import { revertedSettings } from "../barriers/discard"
 
 export async function readProjection(who: Scope, owner: boolean, session: ClientSession) {
     const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
-    if (who.version !== -1) return projectBarriers(row.live, row.stamp, owner)
+    if (who.version !== -1)
+        return { ...projectBarriers(row.live, row.stamp, owner), ...(owner && row.draft ? { pending: true } : {}) }
     const top = await tableStack(who, session)
     let conflict = false
     if (row.draft)
@@ -34,8 +44,53 @@ export async function readProjection(who: Scope, owner: boolean, session: Client
         undo: top.undo?.operation,
         redo: top.redo?.operation,
         ...(row.baseMap ? { pendingMap: true } : {}),
+        ...((await battlemapAvailable(who, row.draft ?? row.live, session)) ? { battlemap: true } : {}),
+        ...(row.draft ? { discard: await discardSummary(who, row, session) } : {}),
         conflict,
     }
+}
+/** Consequências do descarte, calculadas no servidor só para a preparação do mestre (DND-117). */
+async function discardSummary(who: Scope, row: BarrierRow, session: ClientSession): Promise<DiscardSummary> {
+    const draft = row.draft!,
+        live = row.live
+    const walls = (g: Graph) => new Set([...wallsOf(g).values()].map(fingerprint)),
+        doors = (g: Graph) => new Set(portals(g).map((o) => `${fingerprint(o)}|${o.open}|${o.locked}|${o.secret}`))
+    const differ = (a: Set<string>, b: Set<string>) => [...a].filter((k) => !b.has(k)).length + [...b].filter((k) => !a.has(k)).length
+    const history = await TableOps.countDocuments({
+        campaignId: who.campaignId,
+        sceneId: who.sceneId,
+        version: -1,
+        state: { $in: ["undo", "redo"] },
+    }).session(session)
+    let map: DiscardSummary["map"]
+    if (row.baseMap) {
+        const scene = await Scenes.findOne({ _id: who.sceneId, campaignId: who.campaignId }).select("mapId mapVersionId").session(session).lean()
+        const label = async (mapId?: string, versionId?: string) => {
+            const [m, v] = await Promise.all([
+                Maps.findOne({ _id: mapId, campaignId: who.campaignId }).select("name").session(session).lean(),
+                MapVersions.findOne({ _id: versionId, campaignId: who.campaignId }).select("version").session(session).lean(),
+            ])
+            return `${m?.name ?? "Mapa removido"}${v ? ` · v${v.version}` : ""}`
+        }
+        map = { from: await label(scene?.mapId, scene?.mapVersionId), to: await label(row.baseMap.mapId, row.baseMap.mapVersionId) }
+    }
+    const settings = revertedSettings(draft, live)
+    return {
+        walls: differ(walls(draft), walls(live)),
+        doors: differ(doors(draft), doors(live)),
+        published: { walls: live.walls.length, doors: live.doors.length },
+        history,
+        ...(map ? { map } : {}),
+        ...(settings.length ? { settings } : {}),
+    }
+}
+/** A preparação do mestre pode trazer as paredes salvas pelo battlemap para a versão do mapa da cena (DND-117). */
+async function battlemapAvailable(who: Scope, current: Graph, session: ClientSession) {
+    const scene = await Scenes.findOne({ _id: who.sceneId, campaignId: who.campaignId }).select("mapVersionId").session(session).lean(),
+        campaign = await CampaignModel.findById(who.campaignId).select("ownerId").session(session).lean()
+    if (!scene?.mapVersionId || !campaign?.ownerId) return false
+    const saved = await savedGeometry(who.campaignId, campaign.ownerId, scene.mapVersionId, session)
+    return !!saved && missingFrom(current, saved)
 }
 export const route = withRoute<{ id: string; sceneId?: string }>(async ({ params, req }) => {
     const { id: actor, realUserId } = await requirePermissionActor("campaigns.play")
@@ -116,7 +171,8 @@ export async function writePrivateBarrier({
     const { campaignId, sceneId, actor } = who,
         scope = { campaignId, sceneId }
     const row = await loadBarriers(scope, session),
-        before = row.draft ?? row.live
+        before = row.draft ?? row.live,
+        recorded = cmd.action === "replace" || cmd.action === "ambient" || cmd.action === "battlemap"
     if (cmd.stamp !== (row.draftStamp ?? row.stamp)) throw changed()
     const sequence = ++campaign.revision
     if (cmd.action === "discard") {
@@ -130,6 +186,18 @@ export async function writePrivateBarrier({
             next = structuredClone(
                 cmd.action === "ambient" ? { ...before, ambient: cmd.ambient } : { ...cmd.graph, ambient: before.ambient },
             )
+            const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
+            if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
+        } else if (cmd.action === "battlemap") {
+            const saved = await savedGeometry(campaignId, campaign.ownerId, scene.mapVersionId, session)
+            if (!saved) throw new DomainError(409, "Este mapa não tem paredes salvas pelo battlemap. Atualize a cena e tente novamente.")
+            const merged = mergeSaved(before, saved)
+            if (merged.conflicts)
+                throw new DomainError(
+                    409,
+                    "Há conflitos entre as paredes da cena e as do battlemap. Abra o battlemap da cena para revisar antes de aplicar.",
+                )
+            next = structuredClone({ ...merged.graph, ambient: before.ambient })
             const stale = [...top.rows.filter((r) => r.state === "redo"), ...top.rows.filter((r) => r.state === "undo").slice(49)]
             if (stale.length) await retire({ ...scope, operation: { $in: stale.map((r) => r.operation) } }, session)
         } else if (cmd.action === "undo" || cmd.action === "redo") {
@@ -146,7 +214,7 @@ export async function writePrivateBarrier({
             await TableOps.updateOne({ _id: entry._id }, { $set: { state: cmd.action === "undo" ? "redo" : "undo" } }, { session })
         } else throw invalid()
         const after = checked(next, before, sequence)
-        if (cmd.action === "replace" || cmd.action === "ambient")
+        if (recorded)
             await new Changes({ ...scope, version: -1, operation, barrier: { before, after, ...(maps ? { maps } : {}) } }).save({ session })
         await Barriers.updateOne(
             scope,
@@ -169,7 +237,7 @@ export async function writePrivateBarrier({
         signature,
         accessVersion: campaign.accessVersion,
         kind: "barriers",
-        state: cmd.action === "replace" || cmd.action === "ambient" ? "undo" : "done",
+        state: recorded ? "undo" : "done",
         revision: scene.revision,
     }).save({ session })
     return { sceneRevision: scene.revision, repeat: false }

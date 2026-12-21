@@ -7,7 +7,7 @@ import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
-import { useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
+import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
@@ -133,6 +133,7 @@ function Session({
         selected = items.filter((t) => tools.selection.some((r) => r.type === "token" && r.id === t.id)),
         targets = references(selected),
         t = selected[0]
+    const preparation = usePendingPreparation(campaign, map.id, owner && !draft && editingWalls)
     // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
     useActingToken(room, tools.selection, tools.mode)
     const sessionPaused = paused || !visible || !!watch,
@@ -495,10 +496,12 @@ function Session({
                     key={`${map.id}:${editingWalls}`}
                     control={control}
                     grid={map.grid}
-                    view={data.barriers}
+                    view={preparation ? { ...data.barriers, pending: preparation.pending } : data.barriers}
                     active={editingWalls}
                     exit={() => setWalls(false)}
                     disabled={blocked || moving}
+                    draft={draft}
+                    working={barriers.isPending}
                     available={!sessionPaused && !pan && (draft || tools.mode === "select") && !placing}
                     send={barriers.mutate}
                     history={history}

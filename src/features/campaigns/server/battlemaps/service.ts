@@ -152,6 +152,7 @@ export async function save(d: Draft, { campaignId, userId }: Actor, operation: s
     }
     d.saved = d.revision + 1
     d.lastSaved = c
+    d.savedAt = new Date().toISOString()
 }
 export async function refreshSceneBase(d: Draft, input: unknown, session: ClientSession, campaignId: string) {
     const choice = apply.safeParse(input).data
