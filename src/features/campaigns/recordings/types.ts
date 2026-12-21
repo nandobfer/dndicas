@@ -10,7 +10,7 @@ export const labels = {
     failed: "Falha na gravação",
 }
 export const media = {
-    pending: "Preparando áudio",
+    pending: "Áudio em recuperação",
     available: "Áudio disponível",
     deleting: "Excluindo áudio…",
     deleted: "Áudio excluído",

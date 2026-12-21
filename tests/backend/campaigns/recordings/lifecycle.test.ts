@@ -234,7 +234,9 @@ it.each(["ENOSPC", "ENOENT", "upload indisponível"])("preserva o bruto após ci
     })
     mock.convert.mockRejectedValue(Object.assign(Error(code), { code }))
     await execute(id, "a", "end", op(1), session)
-    for (let i = 0; i < 5; i++) await expect(advance()).rejects.toThrow()
+    for (let i = 0; i < 3; i++) await expect(advance()).rejects.toThrow()
+    expect(await advance()).toMatchObject({ open: false, retryAudio: true, audioStatus: "pending" })
+    await expect(advance()).rejects.toThrow()
     expect(mock.remove).not.toHaveBeenCalled()
     expect(await segments().findOne({ _id: "recoverable" })).toMatchObject({ state: "process", attempts: 5 })
     mock.convert.mockResolvedValue({ length: 1000, bytes: 100 })
@@ -298,15 +300,46 @@ it("a retenção isolada dispensa rotação e aceita somente inteiros de 1 a 365
     expect(invalidate).not.toHaveBeenCalled()
     for (const n of [0, 1.5, 366]) await expect(save(n)).rejects.toThrow()
 })
-async function advance() {
+async function advance(rid?: string) {
+    const filter = { campaignId: id, ...(rid ? { _id: rid } : {}) }
     const r = await sessions().findOneAndUpdate(
-        { campaignId: id },
+        filter,
         { $set: { claim: randomUUID(), until: Date.now() + 60000 } },
         { returnDocument: "after" },
     )
     await step(r!)
-    return (await sessions().findOne({ campaignId: id }))!
+    return (await sessions().findOne(filter))!
 }
+it("libera a reserva mesmo sem o único bruto e permite excluir a recuperação sem afetar o encontro seguinte", async () => {
+    const { id: session } = await execute(id, "a", "start", op())
+    const now = Date.now()
+    await sessions().updateOne({ _id: session }, { $set: { intervals: [{ start: now - 3000 }] } })
+    await segments().insertOne({
+        _id: "missing",
+        session,
+        member: "m",
+        identity: "i",
+        room,
+        sid: "mic",
+        interval: 0,
+        requested: now - 2000,
+        start: now - 1000,
+        end: now,
+        state: "process",
+    })
+    mock.convert.mockRejectedValue(Error("NoSuchKey"))
+    await execute(id, "a", "end", op(1), session)
+    await expect(advance(session)).rejects.toThrow()
+    expect(await sessions().findOne({ _id: session })).toMatchObject({ open: false, retryAudio: true, audioStatus: "pending" })
+    const next = await execute(id, "a", "start", op())
+    for (let i = 0; i < 2; i++) await expect(advance(session)).rejects.toThrow()
+    const pending = await advance(session)
+    expect((await (await read(req, id, "a", [session])).json()).data.audioStatus).toBe("pending")
+    await execute(id, "a", "delete", op(pending.revision), session)
+    expect(await advance(session)).toMatchObject({ retryAudio: false, audioStatus: "deleted" })
+    expect(mock.convert).toHaveBeenCalledTimes(4)
+    expect(await sessions().findOne({ _id: next.id })).toMatchObject({ open: true })
+})
 it("reserva uma vez, preserva marcador e bloqueia comandos fora de ordem", async () => {
     const input = op(),
         a = await execute(id, "a", "start", input)
@@ -378,6 +411,64 @@ async function admitPeer() {
         nonce: "n",
     })
 }
+it("preserva ambiguidade no mesmo segundo até obter evidência do SID na segunda sessão", async () => {
+    const base = Math.floor(Date.now() / 1000) * 1000
+    const clock = vi.spyOn(Date, "now").mockReturnValue(base + 10)
+    const receive = vi.spyOn(sdk.WebhookReceiver.prototype, "receive")
+    try {
+        await admitPeer()
+        const ids: string[] = []
+        for (const ms of [100, 500]) {
+            clock.mockReturnValue(base + ms)
+            const { id: session } = await execute(id, "a", "start", op())
+            ids.push(session)
+            clock.mockReturnValue(base + ms + 200)
+            await execute(id, "a", "end", op(1), session)
+            await advance(session)
+        }
+        const deliver = async () => {
+            for (const event of ["track_published", "track_unpublished"]) {
+                receive.mockResolvedValue({
+                    id: id + event,
+                    event,
+                    createdAt: BigInt(base / 1000),
+                    room: { name: room },
+                    participant: { identity: "peer" },
+                    track: { type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "brief" },
+                } as sdk.WebhookEvent)
+                await webhook(new Request(req.url, { method: "POST", headers: { authorization: "ok" } }))
+            }
+            for (const session of ids) await advance(session)
+        }
+        await deliver()
+        const ambiguous = await events()
+            .find({ campaignId: id, session: "", track: { $exists: true } })
+            .toArray()
+        expect(ambiguous).toHaveLength(2)
+        expect(ambiguous[0].candidates?.map((c) => c.session).sort()).toEqual([...ids].sort())
+        expect(await segments().countDocuments({ sid: "brief" })).toBe(0)
+        const member = ambiguous[0].candidates![0].member
+        await segments().insertOne({
+            _id: "proof",
+            session: ids[1],
+            interval: 0,
+            member,
+            room,
+            identity: "peer",
+            sid: "brief",
+            requested: base + 550,
+            state: "ready",
+            clean: true,
+        })
+        await deliver()
+        expect(await events().countDocuments({ session: ids[1], "track.sid": "brief" })).toBe(2)
+        expect(await events().countDocuments({ session: ids[0], "track.sid": "brief" })).toBe(0)
+        expect(await segments().countDocuments({ state: "gap" })).toBe(0)
+    } finally {
+        clock.mockRestore()
+        receive.mockRestore()
+    }
+})
 it.each([false, true])("registra lacuna única com webhooks invertidos; entrega após finalização: %s", async (late) => {
     const { id: session } = await execute(id, "a", "start", op())
     await admitPeer()

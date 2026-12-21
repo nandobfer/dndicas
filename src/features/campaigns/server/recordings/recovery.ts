@@ -78,7 +78,7 @@ async function finish(r: Recording): Promise<Partial<Recording> | null> {
     const gaps = rows.filter((s) => s.state === "gap" || s.state === "process").length,
         valid = rows.filter((s) => s.state === "ready").length
     const retryAudio = !deleting && rows.some((s) => s.state === "process")
-    if (retryAudio && (!valid || (!r.open && r.valid === valid && !r.lateTracks))) throw Error("Áudio aguardando recuperação.")
+    if (retryAudio && r.finalizedAt && r.valid === valid && !r.lateTracks) throw Error("Áudio aguardando recuperação.")
     return {
         open: false,
         retryAudio,
@@ -86,8 +86,16 @@ async function finish(r: Recording): Promise<Partial<Recording> | null> {
         gaps,
         valid,
         finalizedAt: r.finalizedAt ?? Date.now(),
-        status: gaps ? (valid ? "partial" : "failed") : "completed",
-        audioStatus: deleting ? (r.audioStatus === "deleting" ? "deleted" : "expired") : valid ? "available" : "unavailable",
+        status: retryAudio && !valid ? "finalizing" : gaps ? (valid ? "partial" : "failed") : "completed",
+        audioStatus: deleting
+            ? r.audioStatus === "deleting"
+                ? "deleted"
+                : "expired"
+            : valid
+              ? "available"
+              : retryAudio
+                ? "pending"
+                : "unavailable",
         ...(deleting ? { audioDeletedAt: Date.now() } : {}),
     }
 }
@@ -101,18 +109,34 @@ export async function step(r: Recording) {
             if (pending || (await segments().findOne({ session: r._id, state: "live" }))) return
             // cutoff limita o conteúdo autorizado. O fim físico só existe após a parada de todos os escritores.
             const last = r.intervals.at(-1)!
-            if (!last.end || (r.status === "finalizing" && !r.endedAt)) {
+            if (!last.end || r.status === "finalizing") {
                 const latest = await segments().findOne({ session: r._id }, { sort: { stoppedAt: -1 } })
                 last.end ??= Math.max(Date.now(), latest?.stoppedAt ?? 0)
                 if (r.status === "finalizing") {
-                    r.endedAt = Math.max(r.endRequestedAt ?? 0, last.end)
+                    r.endedAt ||= Math.max(r.endRequestedAt ?? 0, last.end)
                     r.expiresAt = r.endedAt + r.days * 86400000
                 }
-                const saved = await sessions().updateOne(
+                // A reserva protege os escritores. A recuperação da mídia tem vida própria,
+                // inclusive se o processo cair antes da primeira leitura do storage.
+                const release = r.status === "finalizing"
+                const saved = await sessions().findOneAndUpdate(
                     { _id: r._id, claim: r.claim, revision: r.revision },
-                    { $set: { intervals: r.intervals, endedAt: r.endedAt, expiresAt: r.expiresAt } },
+                    {
+                        $set: {
+                            intervals: r.intervals,
+                            endedAt: r.endedAt,
+                            expiresAt: r.expiresAt,
+                            ...(release ? { open: false, retryAudio: true } : {}),
+                        },
+                        $inc: { revision: release ? 1 : 0 },
+                    },
+                    { returnDocument: "after" },
                 )
-                if (!saved.matchedCount) return
+                if (!saved) return
+                if (release) {
+                    Object.assign(r, saved)
+                    await notify(saved, "finalized")
+                }
             }
             patch = await finish(r)
         }

@@ -93,6 +93,22 @@ async function microphones(c: Config, r: Recording) {
 // Egress por webhook: só a presença atual autoriza a captura.
 export async function missedTracks(r: Recording, wanted: Map<string, Mic>) {
     const session = r._id
+    // createdAt tem resolução de um segundo. Só vincule um evento ambíguo
+    // quando a publicação observada puder ser atribuída a um único intervalo.
+    for (const event of await events().find({ "candidates.session": session }).toArray()) {
+        if (!event.track || !event.candidates) continue
+        const { room, identity, sid } = event.track
+        const evidence = await segments()
+            .find({ room, identity, sid, $or: event.candidates, state: { $ne: "gap" } })
+            .toArray()
+        const supported = event.candidates.filter((c) => evidence.some((s) => s.session === c.session && s.interval === c.interval))
+        if (supported.length !== 1 || supported[0].session !== session) continue
+        const { member, interval } = supported[0]
+        await events().updateOne(
+            { _id: event._id, session: "" },
+            { $set: { session, track: { room, identity, sid, member, interval } }, $unset: { candidates: 1 } },
+        )
+    }
     const rows = await events()
         .find({ session, track: { $exists: true } })
         .sort({ at: 1 })

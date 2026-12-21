@@ -59,6 +59,7 @@ type Event = {
     kind: string
     at: number
     track?: { room: string; identity: string; sid: string; member: string; interval: number }
+    candidates?: { session: string; interval: number; member: string }[]
     admission?: { room: string; identity: string; member: string; expires: number }
     title?: string
     actor?: string
@@ -79,5 +80,6 @@ export async function indexes() {
         segments().createIndex({ egress: 1 }, { unique: true, sparse: true }),
         people().createIndex({ session: 1, member: 1 }, { unique: true }),
         events().createIndex({ session: 1, kind: 1 }),
+        events().createIndex({ "candidates.session": 1 }, { sparse: true }),
     ])
 }

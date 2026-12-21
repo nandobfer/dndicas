@@ -58,9 +58,10 @@ it("abre o histórico e preserva a navegação mesmo com áudio excluído", () =
     expect(screen.getByText("Áudio excluído")).toBeTruthy()
     expect(screen.getByRole("link")).toHaveAttribute("href", "/campanhas/c/sessoes/s")
 })
-it("exige confirmação para excluir e remove os controles ao perder o acesso", () => {
-    state.get.mockReturnValue({ data: { value: detail } })
+it.each(["available", "pending"])("exige confirmação para excluir e remove os controles ao perder o acesso: %s", (audioStatus) => {
+    state.get.mockReturnValue({ data: { value: { ...detail, audioStatus } } })
     const v = render(<SessionPage rid="s" />)
+    if (audioStatus === "pending") expect(screen.getByText("Áudio em recuperação")).toBeTruthy()
     fireEvent.click(screen.getByText("Excluir áudio"))
     expect(state.send).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText("Confirmar exclusão"))

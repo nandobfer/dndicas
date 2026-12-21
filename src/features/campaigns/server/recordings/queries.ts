@@ -21,7 +21,7 @@ function summary(r: Recording): Summary {
         expiresAt,
         count,
         duration,
-        audioStatus: r.audioStatus === "available" && expiresAt <= Date.now() ? "expired" : r.audioStatus,
+        audioStatus: ["available", "pending"].includes(r.audioStatus) && expiresAt <= Date.now() ? "expired" : r.audioStatus,
     }
 }
 export async function read(req: Request, id: string, user: string, parts: string[]) {

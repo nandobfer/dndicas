@@ -4,6 +4,15 @@
 
 ## Ensaios locais
 
+### Revisão 3 · sessões consecutivas
+
+Passaram 125 testes em 23 arquivos, com `TEST_RECORDING_AUDIO=1`, FFmpeg e FFprobe locais, dois workers e limite de 30 s por caso. Os serviços externos foram simulados.
+
+- **F1 — limite do contrato:** a seção 5.6 da versão 1 prevê a recepção privada do bruto com excedente, corte físico e descarte. Em `livekit-server-sdk@2.21.0`, `EgressClient.d.ts:152,185`, `startTrackEgress` recebe o destino e `stopEgress` recebe apenas o ID. O destino em `reconciliation.ts` é um arquivo direto no storage. A aplicação não controla cada amostra gravada pelo processo remoto. O ensaio de tons da revisão 2 demonstra o excedente temporário e sua remoção da saída. Impedir que o excedente chegue ao bruto exigiria mudar o caminho de captura previsto no plano. O risco de registro temporário permanece até a parada e a limpeza.
+- **F4:** dois encontros na mesma sala e no mesmo segundo. Enquanto a publicação e a remoção forem ambíguas, conservam-se as duas candidatas sem criar lacuna em nenhuma. Uma evidência posterior do SID no segundo encontro permite resolver a associação na reentrega.
+- **F10:** simulação de `NoSuchKey` na única faixa, abertura do segundo encontro, novas tentativas e exclusão explícita da mídia pendente do primeiro. O segundo encontro deve permanecer aberto.
+- **F8:** `opex_mesa_get_workbench` continua retornando `previa: null` na rodada 3. Sem endpoint HTTPS, V12–V13 seguem bloqueados. Não há medição real dos SIDs, continuidade ou desvio entre faixas nesta rodada.
+
 ### Revisão 2 · limites da captura e recuperação
 
 Em 21/12/2026, passaram os 122 testes selecionados em 23 arquivos, com `TEST_RECORDING_AUDIO=1`, FFmpeg e FFprobe locais, dois workers e limite de 20 s por caso. LiveKit, S3 e transporte de eventos foram simulados.

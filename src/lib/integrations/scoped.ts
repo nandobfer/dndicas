@@ -34,7 +34,7 @@ export function scopedService(
                 )
                     return save()
                 const { sessions } = await import("@/features/campaigns/models/recordings")
-                if (await sessions().findOne({ $or: [{ open: true }, { audioStatus: { $in: ["available", "deleting"] } }] }))
+                if (await sessions().findOne({ $or: [{ open: true }, { retryAudio: true }, { audioStatus: { $in: ["available", "deleting"] } }] }))
                     throw new IntegrationUpdateError(
                         "Há gravações neste destino. Conclua as sessões e remova os áudios antes de alterá-lo.",
                     )

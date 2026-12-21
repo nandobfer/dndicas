@@ -65,9 +65,10 @@ function Session({ c, rid }: { c: Campaign; rid: string }) {
             </GlassCard>
             <GlassCard className="space-y-4 p-5">
                 <h2 className="font-semibold">{media[r.audioStatus]}</h2>
+                {r.audioStatus === "pending" && <p>A recuperação é automática. Você já pode iniciar outra gravação.</p>}
                 <Player r={r} campaign={c.id} />
                 {available && <p>Disponível até {new Date(r.expiresAt).toLocaleString("pt-BR")}</p>}
-                {r.owner && available && (
+                {r.owner && (available || r.audioStatus === "pending") && (
                     <Button variant="outline" onClick={() => set(true)}>
                         Excluir áudio
                     </Button>
