@@ -5,7 +5,12 @@ import { requirePermissionActor } from "@/features/auth/server/actor"
 import { withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { recordAudit } from "@/lib/db"
-import { draftCommand, type Graph } from "../barriers/schema"
+import { draftCommand, type DiscardSummary, type Graph } from "../barriers/schema"
+import { fingerprint } from "../battlemaps/alignment"
+import { portals } from "../battlemaps/reconciliation"
+import { wallsOf } from "../barriers/geometry"
+import { Maps, MapVersions } from "../models/maps"
+import type { BarrierRow } from "../models/barriers"
 import { CampaignModel } from "../models"
 import { Barriers } from "../models/barriers"
 import { Scenes } from "../models/scenes"
@@ -19,8 +24,7 @@ import { tableStack, retire } from "./table-history"
 import { objectId } from "../scenes/schema"
 import { readVision, knownDoor } from "./vision-projection"
 import { DomainError } from "@/lib/api/route"
-import { reconcile } from "../battlemaps/reconciliation"
-import { missingFrom, savedGeometry } from "./battlemaps/geometry"
+import { mergeSaved, missingFrom, savedGeometry } from "./battlemaps/geometry"
 
 export async function readProjection(who: Scope, owner: boolean, session: ClientSession) {
     const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
@@ -40,7 +44,41 @@ export async function readProjection(who: Scope, owner: boolean, session: Client
         redo: top.redo?.operation,
         ...(row.baseMap ? { pendingMap: true } : {}),
         ...((await battlemapAvailable(who, row.draft ?? row.live, session)) ? { battlemap: true } : {}),
+        ...(row.draft ? { discard: await discardSummary(who, row, session) } : {}),
         conflict,
+    }
+}
+/** Consequências do descarte, calculadas no servidor só para a preparação do mestre (DND-117). */
+async function discardSummary(who: Scope, row: BarrierRow, session: ClientSession): Promise<DiscardSummary> {
+    const draft = row.draft!,
+        live = row.live
+    const walls = (g: Graph) => new Set([...wallsOf(g).values()].map(fingerprint)),
+        doors = (g: Graph) => new Set(portals(g).map((o) => `${fingerprint(o)}|${o.open}|${o.locked}|${o.secret}`))
+    const differ = (a: Set<string>, b: Set<string>) => [...a].filter((k) => !b.has(k)).length + [...b].filter((k) => !a.has(k)).length
+    const history = await TableOps.countDocuments({
+        campaignId: who.campaignId,
+        sceneId: who.sceneId,
+        version: -1,
+        state: { $in: ["undo", "redo"] },
+    }).session(session)
+    let map: DiscardSummary["map"]
+    if (row.baseMap) {
+        const scene = await Scenes.findOne({ _id: who.sceneId, campaignId: who.campaignId }).select("mapId mapVersionId").session(session).lean()
+        const label = async (mapId?: string, versionId?: string) => {
+            const [m, v] = await Promise.all([
+                Maps.findOne({ _id: mapId, campaignId: who.campaignId }).select("name").session(session).lean(),
+                MapVersions.findOne({ _id: versionId, campaignId: who.campaignId }).select("version").session(session).lean(),
+            ])
+            return `${m?.name ?? "Mapa removido"}${v ? ` · v${v.version}` : ""}`
+        }
+        map = { from: await label(scene?.mapId, scene?.mapVersionId), to: await label(row.baseMap.mapId, row.baseMap.mapVersionId) }
+    }
+    return {
+        walls: differ(walls(draft), walls(live)),
+        doors: differ(doors(draft), doors(live)),
+        published: { walls: live.walls.length, doors: live.doors.length },
+        history,
+        ...(map ? { map } : {}),
     }
 }
 /** A preparação do mestre pode trazer as paredes salvas pelo battlemap para a versão do mapa da cena (DND-117). */
@@ -150,7 +188,7 @@ export async function writePrivateBarrier({
         } else if (cmd.action === "battlemap") {
             const saved = await savedGeometry(campaignId, campaign.ownerId, scene.mapVersionId, session)
             if (!saved) throw new DomainError(409, "Este mapa não tem paredes salvas pelo battlemap. Atualize a cena e tente novamente.")
-            const merged = reconcile(before, saved, false)
+            const merged = mergeSaved(before, saved)
             if (merged.conflicts)
                 throw new DomainError(
                     409,

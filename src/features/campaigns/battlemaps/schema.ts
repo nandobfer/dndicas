@@ -82,6 +82,8 @@ export type Draft = Dimensions & {
     accepted?: Content
     saved?: number
     lastSaved?: Content
+    /** Momento (ISO) do último Salvar mapa efetivo; segue nas revisões seguintes junto com `lastSaved` (DND-117). */
+    savedAt?: string
     job?: string
     /** Etapa do trabalho em andamento, para mostrar o que está sendo gerado (DND-115). */
     running?: Stage

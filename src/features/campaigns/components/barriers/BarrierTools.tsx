@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { discardLines } from "../../barriers/discard"
 import { Checkbox } from "@/core/ui/checkbox"
 import type { Control } from "../maps/MapViewport"
 import { barrierInteraction, type Mode, type Inputs } from "../../barriers/interaction"
@@ -323,7 +324,15 @@ export function BarrierTools({
                 <ConfirmDialog
                     open
                     title="Descartar o rascunho?"
-                    description="As alterações privadas das barreiras serão perdidas e eventuais trocas de mapa e grade feitas pelo battlemap serão revertidas."
+                    description={
+                        <span className="block space-y-1" data-testid="discard-summary">
+                            {discardLines(view.discard).map((line) => (
+                                <span key={line} className="block">
+                                    {line}
+                                </span>
+                            ))}
+                        </span>
+                    }
                     variant="destructive"
                     confirmLabel="Confirmar descarte"
                     onOpenChange={() => {

@@ -162,3 +162,19 @@ it("oferece as paredes do battlemap s\u00f3 na prepara\u00e7\u00e3o", () => {
     setup(true, 35, true, false, false, { draft: false, view: { battlemap: true } })
     expect(screen.queryByText("Usar paredes do battlemap")).toBeNull()
 })
+it("a confirma\u00e7\u00e3o de descarte mostra mapa restaurado, perdas, hist\u00f3rico e o que continua publicado", () => {
+    const discard = { walls: 3, doors: 1, published: { walls: 2, doors: 0 }, history: 4, map: { from: "Caverna \u00b7 v2", to: "Pra\u00e7a \u00b7 v1" } }
+    setup(true, 35, true, false, true, { view: { discard } })
+    fireEvent.click(screen.getByText("Descartar rascunho"))
+    const text = screen.getByTestId("discard-summary").textContent
+    expect(text).toContain("O mapa da cena volta de Caverna \u00b7 v2 para Pra\u00e7a \u00b7 v1, com a grade anterior.")
+    expect(text).toContain("3 paredes e 1 porta")
+    expect(text).toContain("hist\u00f3rico privado de desfazer/refazer (4 entradas)")
+    expect(text).toContain("Continua publicado: 2 paredes e 0 portas.")
+    cleanup()
+    setup(true, 35, true, false, false, { draft: true, view: { conflict: true, discard: { ...discard, map: undefined, history: 0 } } })
+    fireEvent.click(screen.getByText("Descartar rascunho"))
+    const plain = screen.getByTestId("discard-summary").textContent
+    expect(plain).not.toContain("O mapa da cena volta")
+    expect(plain).toContain("N\u00e3o h\u00e1 hist\u00f3rico privado")
+})

@@ -43,6 +43,19 @@ export type Projection = {
     battlemap?: boolean
     /** Só na mesa do mestre: a cena ativa tem preparação privada não publicada. */
     pending?: boolean
+    /** Só na preparação do mestre com rascunho: o que o descarte perde, restaura e mantém (DND-117). */
+    discard?: DiscardSummary
+}
+export type DiscardSummary = {
+    /** Paredes e portas do rascunho que diferem da versão publicada e serão perdidas. */
+    walls: number
+    doors: number
+    /** O que continua publicado na mesa depois do descarte. */
+    published: { walls: number; doors: number }
+    /** Entradas do histórico privado de desfazer/refazer que deixam de existir. */
+    history: number
+    /** Troca de mapa pendente: o mapa atual da cena e o que volta. */
+    map?: { from: string; to: string }
 }
 export const emptyGraph = (): Graph => ({ vertices: [], walls: [], doors: [], enabled: false })
 export const barrierCommand = z.discriminatedUnion("action", [

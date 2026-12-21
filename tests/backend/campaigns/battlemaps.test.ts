@@ -580,3 +580,117 @@ it("recusa as paredes do battlemap quando cruzam uma parede da cena, sem gravar"
     expect(row.draft).toBeUndefined()
     expect((await Scenes.findById(sceneId).orFail()).revision).toBe(1)
 }, 30000)
+
+// Revisão nova de um rascunho que herda `lastSaved` sem Salvar mapa não pode trocar a geometria vinculada à versão.
+async function forkSaved(d: Draft, secret: boolean, savedAt?: string) {
+    const latest = await Versions.findOne({ campaignId: id, id: d.id }).sort({ revision: -1 }).lean().orFail()
+    const fork = String(new mongoose.Types.ObjectId()),
+        graph = structuredClone(latest.data.lastSaved!.graph)
+    graph.doors[0].secret = secret
+    const data = { ...latest.data, id: fork, revision: 1, lastSaved: { ...latest.data.lastSaved!, graph } }
+    if (savedAt) data.savedAt = savedAt
+    else delete data.savedAt
+    await Versions.create({ campaignId: id, owner: latest.owner, id: fork, revision: 1, operation: crypto.randomUUID(), signature: "x", data })
+}
+async function sceneDoorSecret(d: Draft) {
+    const created = await sceneCall("POST", [], 0, { name: `Cena ${crypto.randomUUID()}`, mapId: d.mapId, mapVersionId: d.versionId })
+    expect(created.status).toBe(201)
+    const { id: sceneId } = (await created.json()).data
+    return (await Barriers.findOne({ campaignId: id, sceneId }).orFail()).draft!.doors[0].secret
+}
+it("vale o último Salvar mapa da versão mesmo depois de editar sem salvar um rascunho mais antigo", async () => {
+    const a = await correctedMap()
+    expect(a.current.graph.doors[0].secret).toBe(true)
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, false, new Date().toISOString())
+    expect(await sceneDoorSecret(a)).toBe(false)
+    await new Promise((r) => setTimeout(r, 5))
+    // Volta ao rascunho A e guarda um ajuste sem Salvar mapa: o documento dele fica mais recente.
+    const edited = await update(a, "edit", { graph: a.current.graph, lights: [], resolved: a.current.issues.map((i) => i.key) })
+    expect(edited.savedAt).toBe(a.savedAt)
+    expect(await sceneDoorSecret(a)).toBe(false)
+}, 30000)
+it("rascunhos legados sem savedAt usam a revisão que de fato salvou, não a última herdeira", async () => {
+    const a = await correctedMap()
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, false)
+    await new Promise((r) => setTimeout(r, 5))
+    const latest = await Versions.findOne({ campaignId: id, id: a.id }).sort({ revision: -1 }).lean().orFail()
+    await update(latest.data, "edit", { graph: a.current.graph, lights: [], resolved: a.current.issues.map((i) => i.key) })
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    expect(await sceneDoorSecret(a)).toBe(false)
+}, 30000)
+it("porta aprovada ausente na cena liga a recuperação e entra na parede existente sem mexer nas outras portas", async () => {
+    const d = await correctedMap()
+    const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Sem porta", revision: 1 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId }
+    const live = structuredClone(d.current.graph)
+    live.doors = []
+    await Barriers.create({ ...scope, stamp: "sem-porta", live })
+    expect((await (await prep(sceneId, 1)).json()).data.battlemap).toBe(true)
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "sem-porta" })).status).toBe(200)
+    const row = await Barriers.findOne(scope).orFail()
+    expect(row.draft!.walls.map((w) => w.id)).toEqual(live.walls.map((w) => w.id))
+    expect(row.draft!.doors).toHaveLength(1)
+    expect(row.draft!.doors[0]).toMatchObject({ wall: d.current.graph.doors[0].wall, secret: true, start: 0.25, end: 0.75 })
+    expect((await (await prep(sceneId, 2)).json()).data.battlemap).toBeUndefined()
+}, 30000)
+it("porta já editada na cena conserva o estado e um vão sobreposto diferente é conflito", async () => {
+    const d = await correctedMap()
+    const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Editada", revision: 1 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId }
+    const live = structuredClone(d.current.graph)
+    Object.assign(live.doors[0], { secret: false, open: true })
+    await Barriers.create({ ...scope, stamp: "editada", live })
+    expect((await (await prep(sceneId, 1)).json()).data.battlemap).toBeUndefined()
+    Object.assign(live.doors[0], { start: 0.5, end: 0.9 })
+    await Barriers.updateOne(scope, { $set: { live } })
+    expect((await (await prep(sceneId, 1)).json()).data.battlemap).toBe(true)
+    const r = await prep(sceneId, 1, { action: "battlemap", stamp: "editada" })
+    expect(r.status).toBe(409)
+    expect((await Barriers.findOne(scope).orFail()).draft).toBeUndefined()
+}, 30000)
+it("o resumo do descarte informa mapa restaurado, perdas, histórico e o que continua publicado", async () => {
+    const d = await correctedMap()
+    const other = await Maps.create({ campaignId: id, operation: crypto.randomUUID(), createdBy: "owner", status: "active", name: "Praça", revision: 1 })
+    const version = await MapVersions.create({
+        campaignId: id,
+        operation: crypto.randomUUID(),
+        createdBy: "owner",
+        mapId: String(other._id),
+        assetId: d.current.asset,
+        version: 1,
+        grid: d.grid,
+        calibrated: true,
+    })
+    other.currentVersionId = String(version._id)
+    await other.save()
+    const scene = await Scenes.create({
+        campaignId: id,
+        mapId: String(other._id),
+        mapVersionId: String(version._id),
+        grid: d.grid,
+        name: "Troca",
+        revision: 1,
+    })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId }
+    const manual = emptyGraph()
+    append(manual, { a: { x: 700, y: 700 }, b: { x: 800, y: 700 } })
+    await Barriers.create({ ...scope, stamp: "manual", live: manual })
+    await update(d, "apply", { name: "Troca", sceneId, revision: 1, stamp: "manual", replace: true })
+    const view = (await (await prep(sceneId, 2)).json()).data
+    expect(view.pendingMap).toBe(true)
+    expect(view.discard).toEqual({
+        walls: d.current.graph.walls.length + 1,
+        doors: d.current.graph.doors.length,
+        published: { walls: 1, doors: 0 },
+        history: 1,
+        map: { from: "Cripta · v1", to: "Praça · v1" },
+    })
+    m.actor = "player"
+    expect(JSON.stringify(await (await prep(sceneId, 2)).json())).not.toContain("Cripta")
+}, 30000)

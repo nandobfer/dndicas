@@ -18,15 +18,20 @@ Use a prévia com dois clientes ao mesmo tempo: o mestre (dono da campanha) e um
 
 ## Casos complementares
 
-- Cena criada antes da correção (mapa do battlemap sem paredes): em **Preparar → Paredes e portas**, use **Usar paredes do battlemap**. As paredes entram mescladas com os ajustes existentes; Ctrl/Cmd+Z desfaz. Se cruzarem uma parede da cena, a ação é recusada com orientação para revisar no battlemap.
+- Cena criada antes da correção (mapa do battlemap sem paredes): em **Preparar → Paredes e portas**, use **Usar paredes do battlemap**. As paredes entram mescladas com os ajustes existentes; Ctrl/Cmd+Z desfaz. Se cruzarem uma parede da cena, a ação é recusada com orientação para revisar no battlemap. Uma cena que já tem as paredes mas não a porta aprovada também mostra o botão, e a porta entra na parede existente.
+- Salve duas revisões do mesmo mapa (a segunda com uma porta corrigida), volte à primeira e guarde um ajuste sem **Salvar mapa**: uma cena nova pela biblioteca recebe a porta da segunda revisão.
 - Com a cena ativa e preparação privada não publicada, o editor de paredes da mesa mostra ao mestre o aviso "Há preparação privada nesta cena…". O jogador não vê o aviso.
-- Na preparação com troca de mapa pendente, **Descartar rascunho** abre a confirmação; **Voltar** fecha sem enviar e devolve o foco; **Confirmar descarte** envia uma vez.
+- Na preparação com troca de mapa pendente, **Descartar rascunho** abre a confirmação; **Voltar** fecha sem enviar e devolve o foco; **Confirmar descarte** envia uma vez. A confirmação diz qual mapa e versão voltam, quantas paredes e portas do rascunho se perdem, quantas entradas do histórico privado são apagadas e o que continua publicado.
+- Com a mesa aberta e **Paredes e portas** ligado, salve ou descarte a preparação da cena ativa em outra aba: o aviso aparece ou some sem recarregar a mesa.
 
 ## Ensaios automatizados
 
 - `tests/frontend/campaigns/barrier-workspace.test.tsx`: carimbo vazio não abre o descarte, mesa publicada sem descarte e com aviso, confirmação única, botão do battlemap.
 - `tests/backend/campaigns/battlemaps.test.ts`: cena nova recebe a geometria e a ativação publica; versão sem geometria; comando `battlemap` com mesclagem, carimbo, permissão, conflito e desfazer.
 - `tests/backend/campaigns/barrier-access.test.ts`: `pending` só para o mestre; o jogador não recebe grafo, flags nem portas secretas.
+- `tests/backend/campaigns/battlemaps.test.ts` (rodada 1 da revisão): último Salvar mapa da versão vence a edição posterior de um rascunho antigo, inclusive em rascunhos legados; porta ausente liga e recupera; porta editada conserva o estado; vão sobreposto é conflito; resumo do descarte.
+- `tests/backend/campaigns/battlemap-table.test.ts`: biblioteca e **Aplicar à cena** até a ativação; jogador comum recebe projeção sem grafo, não vê a segunda sala nem passa com a porta fechada e passa e vê depois de abri-la.
+- `tests/frontend/campaigns/pending-preparation.test.tsx`: o aviso da mesa conectada aparece e some pelo evento privado de cenas.
 - `tests/backend/campaigns/battlemap-parity.test.ts`: grafo de `compilePlan` e o mesmo grafo traçado à mão têm os mesmos segmentos sólidos e a mesma colisão (arraste rápido, ponto bruto além da parede) e visão (porta aberta, fechada, trancada e secreta).
 
 ## Pendências
