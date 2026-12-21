@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, afterEach, vi, it, expect } from "vitest"
-import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, cleanup, act, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { CampaignPreparation } from "@/features/campaigns/components/preparation/CampaignPreparation"
 import { initialGrid, type MapItem } from "@/features/campaigns/maps/schema"
@@ -72,7 +72,7 @@ afterEach(() => {
 async function open() {
     mount()
     fireEvent.click(screen.getByText("Mapas"))
-    fireEvent.click(await screen.findByText("Abrir editor"))
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }))
     return screen.findByLabelText("Colunas")
 }
 it("mantém as outras abas e não consulta mapas para jogador", () => {
@@ -94,6 +94,71 @@ it("busca mapas e limita campanha arquivada à leitura", async () => {
     fireEvent.click(await screen.findByText("Visualizar"))
     await screen.findByLabelText("Colunas")
     expect(screen.queryByText("Salvar")).toBeNull()
+})
+it("põe o menu ⋯ sobre a miniatura e deixa só Editar no rodapé", async () => {
+    mount()
+    fireEvent.click(screen.getByText("Mapas"))
+    const card = await screen.findByRole("article", { name: "Praia" })
+    const trigger = within(card).getByRole("button", { name: "Ações de Praia" })
+    const thumbnail = within(card).getByRole("img", { name: "Praia" }).parentElement!
+    expect(thumbnail.contains(trigger)).toBe(true)
+    expect(trigger.className).toContain("absolute")
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["", "Editar"])
+    expect(within(card).queryByText("Abrir editor")).toBeNull()
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    expect(await screen.findByRole("menuitem", { name: "Duplicar" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: "Arquivar" })).toBeInTheDocument()
+    expect(screen.queryByLabelText("Colunas")).toBeNull()
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+    fireEvent.keyDown(trigger, { key: "Enter" })
+    expect(await screen.findByRole("menuitem", { name: "Substituir imagem" })).toBeInTheDocument()
+    expect(screen.queryByLabelText("Colunas")).toBeNull()
+})
+it("mostra Visualizar e Restaurar no card arquivado", async () => {
+    m.get.mockResolvedValue(ok({ items: [{ ...map, status: "archived" }], total: 1, page: 1 }))
+    mount()
+    fireEvent.click(screen.getByText("Mapas"))
+    const card = await screen.findByRole("article", { name: "Praia" })
+    expect(within(card).getByRole("button", { name: "Visualizar" })).toBeInTheDocument()
+    fireEvent.pointerDown(within(card).getByRole("button", { name: "Ações de Praia" }), { button: 0, ctrlKey: false })
+    expect(await screen.findByRole("menuitem", { name: "Restaurar" })).toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: "Arquivar" })).toBeNull()
+})
+it("distingue vazio, arquivados vazios, busca sem resultado e erro", async () => {
+    m.get.mockResolvedValue(ok({ items: [], total: 0, page: 1 }))
+    mount()
+    fireEvent.click(screen.getByText("Mapas"))
+    expect(await screen.findByText("Nenhum mapa ainda.")).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: "Enviar mapa" }).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByText("Arquivados"))
+    fireEvent.click(await screen.findByRole("button", { name: "Ver ativos" }))
+    await screen.findByText("Nenhum mapa ainda.")
+    fireEvent.change(screen.getByLabelText("Buscar mapa"), { target: { value: "Mar" } })
+    fireEvent.click(await screen.findByRole("button", { name: "Limpar busca" }))
+    await waitFor(() => expect(screen.queryByText("Nenhum mapa encontrado.")).toBeNull())
+    await waitFor(() => expect(screen.getByText("Nenhum mapa ainda.")).toBeInTheDocument())
+    expect(screen.getByLabelText("Buscar mapa")).toHaveValue("")
+    cleanup()
+    client.clear()
+    m.get.mockReset()
+    m.get.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(ok({ items: [map], total: 1, page: 1 }))
+    mount()
+    fireEvent.click(screen.getByText("Mapas"))
+    fireEvent.click(await screen.findByRole("button", { name: /Tentar novamente/ }, { timeout: 5000 }))
+    expect(await screen.findByRole("article", { name: "Praia" })).toBeInTheDocument()
+})
+it("mantém os cards anteriores enquanto a nova busca carrega", async () => {
+    mount()
+    fireEvent.click(screen.getByText("Mapas"))
+    await screen.findByRole("article", { name: "Praia" })
+    const next = Promise.withResolvers<ReturnType<typeof ok>>()
+    m.get.mockReturnValueOnce(next.promise)
+    fireEvent.change(screen.getByLabelText("Buscar mapa"), { target: { value: "Rio" } })
+    await waitFor(() => expect(m.get).toHaveBeenCalledWith("/campaigns/c/maps", expect.objectContaining({ params: expect.objectContaining({ q: "Rio" }) })))
+    expect(screen.getByRole("article", { name: "Praia" })).toBeInTheDocument()
+    expect(screen.queryByRole("status", { name: /Carregando mapas/ })).toBeNull()
+    await act(async () => next.resolve(ok({ items: [{ ...map, id: "b", name: "Rio" }], total: 1, page: 1 })))
+    expect(await screen.findByRole("article", { name: "Rio" })).toBeInTheDocument()
 })
 it("sincroniza campos e histórico, preserva o rascunho ao minimizar e confirma descarte", async () => {
     const cols = await open()

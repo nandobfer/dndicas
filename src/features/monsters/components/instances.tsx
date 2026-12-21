@@ -150,7 +150,13 @@ export function RoomNpcRow<T extends NpcRow>({
     campaign = false,
     onAddToInitiative,
     onRequestRemove,
+    details,
+    footer,
 }: {
+    /** Conteúdo extra no topo do painel expandido (ajustes do consumidor). */
+    details?: React.ReactNode
+    /** Rodapé opcional dentro da borda da linha (ações do consumidor). */
+    footer?: React.ReactNode
     npc: T
     duplicateIndex?: number
     isExpanded: boolean
@@ -265,7 +271,8 @@ export function RoomNpcRow<T extends NpcRow>({
                         transition={{ duration: 0.2, ease: "easeOut" }}
                         className="overflow-hidden border-t border-white/10"
                     >
-                        <div className="p-4">
+                        <div className="space-y-4 p-4">
+                            {details}
                             {source ? (
                                 <NpcPreview
                                     monster={source}
@@ -280,6 +287,11 @@ export function RoomNpcRow<T extends NpcRow>({
                     </motion.div>
                 )}
             </AnimatePresence>
+            {footer && (
+                <div data-npc-row-footer="" className="flex flex-wrap items-center gap-2 border-t border-white/10 px-3 py-2">
+                    {footer}
+                </div>
+            )}
         </div>
     )
 }

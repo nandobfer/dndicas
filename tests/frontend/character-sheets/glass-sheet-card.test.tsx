@@ -80,6 +80,28 @@ describe("GlassSheetCard", () => {
         expect(onOpen).not.toHaveBeenCalled()
     })
 
+    it("renders the optional footer inside the card without opening the sheet", () => {
+        const onOpen = vi.fn(),
+            onFooter = vi.fn()
+
+        const { container } = render(
+            <GlassSheetCard sheet={sheet} showDelete={false} onOpen={onOpen} footer={<button onClick={onFooter}>Alterar retrato</button>} />
+        )
+
+        const footer = screen.getByText("Alterar retrato").closest("[data-sheet-card-footer]")
+        expect(footer).not.toBeNull()
+        expect(container.firstElementChild!.contains(footer)).toBe(true)
+        fireEvent.click(screen.getByText("Alterar retrato"))
+        expect(onFooter).toHaveBeenCalledOnce()
+        expect(onOpen).not.toHaveBeenCalled()
+    })
+
+    it("keeps the card without footer area when none is given", () => {
+        const { container } = render(<GlassSheetCard sheet={sheet} showDelete={false} />)
+
+        expect(container.querySelector("[data-sheet-card-footer]")).toBeNull()
+    })
+
     it("uses an initial fallback when the sheet has no photo", () => {
         render(<GlassSheetCard sheet={{ ...sheet, photo: null, name: "Lia" }} showDelete={false} />)
 

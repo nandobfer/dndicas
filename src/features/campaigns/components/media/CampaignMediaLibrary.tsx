@@ -1,8 +1,31 @@
 import { Activity, useId, useState } from "react"
-import { Button } from "@/components/ui/opex/button"
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
+import {
+    ArrowDownUp,
+    ChevronLeft,
+    ChevronRight,
+    FileText,
+    History,
+    Images,
+    Library as LibraryIcon,
+    Loader2,
+    Maximize2,
+    Pencil,
+    SearchX,
+    Share2,
+    Sparkles,
+    Trash2,
+    Upload,
+    X,
+} from "lucide-react"
+import { Button, buttonVariants } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
+import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalTitle } from "@/components/ui/glass-modal"
 import { GlassSelector } from "@/components/ui/glass-selector"
+import { SearchInput } from "@/components/ui/search-input"
 import { Checkbox } from "@/core/ui/checkbox"
+import { cn } from "@/core/utils"
 import { MemberPortraitAvatar } from "@/features/campaign-shared/components/portrait"
 import type { Campaign } from "../../types"
 import type { Availability, Job, Material, Selection } from "../../media/schema"
@@ -17,35 +40,43 @@ import { MediaViewer } from "./MediaViewer"
 import { usePreparation } from "../../hooks/usePreparation"
 import { pendingImageRequest } from "../../hooks/useCampaignImageGeneration"
 import type { Card } from "../preparation/CampaignCharacters"
+import { PreparationState, preparationStatus, type PreparationMessage } from "../preparation/PreparationState"
+import { PreparationThumbnail } from "../preparation/PreparationThumbnail"
+import { JobsSkeleton, LIBRARY_GRID, LibraryGridSkeleton, PreparationLoading } from "../preparation/PreparationSkeletons"
 type Props = {
     campaign: Campaign
     destination?: Destination
     close?: () => void
     place?: Destination["token"]
     presence?: ReturnType<typeof useCampaignPresence>
+    /** `false` quando a aba da Preparação está oculta: pausa as leituras periódicas. */
+    visible?: boolean
 }
-function Options({ value, options, set }: { value: string; options: Record<string, string>; set: (v: string) => void }) {
+function Options({ value, options, set, label }: { value: string; options: Record<string, string>; set: (v: string) => void; label?: string }) {
     return (
-        <GlassSelector
-            layoutId={useId()}
-            className="max-w-full flex-wrap gap-1 [&>button]:px-2 [&>button]:text-xs"
-            allowDeselect={false}
-            value={value}
-            options={Object.entries(options).map(([value, label]) => ({ value, label, activeColor: "bg-primary" }))}
-            onChange={(v) => {
-                if (v && !Array.isArray(v)) set(v)
-            }}
-        />
+        <div role="group" aria-label={label} className="max-w-full">
+            <GlassSelector
+                layoutId={useId()}
+                className="max-w-full flex-wrap gap-1 [&>button]:px-2 [&>button]:text-xs"
+                allowDeselect={false}
+                value={value}
+                options={Object.entries(options).map(([value, label]) => ({ value, label, activeColor: "bg-primary" }))}
+                onChange={(v) => {
+                    if (v && !Array.isArray(v)) set(v)
+                }}
+            />
+        </div>
     )
 }
 function Characters({ campaign, choose }: { campaign: Campaign; choose: (to: Destination) => void }) {
     const { rows, save } = usePreparation<Card>(campaign, "characters")
     return (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
             {rows.map((c) => (
                 <Button
                     key={c._id}
                     variant="secondary"
+                    size="sm"
                     onClick={() =>
                         choose({
                             kind: "characters",
@@ -56,20 +87,83 @@ function Characters({ campaign, choose }: { campaign: Campaign; choose: (to: Des
                         })
                     }
                 >
+                    <Sparkles />
                     Retrato · {c.name}
                 </Button>
             ))}
-            {!rows.length && <p>Vincule um personagem para criar seu retrato.</p>}
+            {!rows.length && <p className="text-xs text-white/60">Vincule um personagem para criar seu retrato.</p>}
         </div>
     )
 }
-export default function CampaignMediaLibrary({ campaign, destination, close, place, presence }: Props) {
+function DialogError({ message }: { message: string }) {
+    return message ? (
+        <p role="alert" className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+            {message}
+        </p>
+    ) : null
+}
+function Rename({
+    item,
+    save,
+    close,
+    busy,
+    error,
+}: {
+    item: Material
+    save: (name: string) => void
+    close: () => void
+    busy: boolean
+    error: string
+}) {
+    const [name, setName] = useState(item.name)
+    const value = name.trim()
+    return (
+        <GlassModal
+            open
+            onOpenChange={(open) => {
+                if (!open && !busy) close()
+            }}
+        >
+            <GlassModalContent size="sm" className="space-y-4">
+                <GlassModalTitle>Renomear material</GlassModalTitle>
+                <GlassModalDescription>O novo nome aparece na biblioteca e nas apresentações.</GlassModalDescription>
+                <form
+                    className="space-y-4"
+                    onSubmit={(e) => {
+                        e.preventDefault()
+                        if (value && value !== item.name) save(value)
+                    }}
+                >
+                    <label className="block space-y-1.5 text-sm">
+                        <span>Nome do material</span>
+                        <Input autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+                    </label>
+                    <DialogError message={error} />
+                    <div className="flex justify-end gap-2">
+                        <Button type="button" variant="ghost" disabled={busy} onClick={close}>
+                            Voltar
+                        </Button>
+                        <Button type="submit" disabled={busy || !value || value === item.name}>
+                            {busy && <Loader2 className="animate-spin" />}
+                            Salvar nome
+                        </Button>
+                    </div>
+                </form>
+            </GlassModalContent>
+        </GlassModal>
+    )
+}
+export default function CampaignMediaLibrary({ campaign, destination, close, place, presence, visible = true }: Props) {
     const owner = campaign.me.role === "owner",
         active = campaign.status === "active",
         root = base(campaign)
+    // A Biblioteca também é montada fora da Preparação (MediaWindow da mesa), sem o MotionConfig dela: com movimento
+    // reduzido, os cards só esmaecem, sem deslocamento, escala ou animação de posição.
+    const reduceMotion = useReducedMotion() ?? false
     const [to, dest] = useState(destination),
         [section, tab] = useState(destination ? "all" : owner ? "preparation" : "portraits"),
         [q, search] = useState(""),
+        [searchKey, resetSearch] = useState(0),
         [kind, filter] = useState("all"),
         [origin, source] = useState("all"),
         [sort, order] = useState("desc"),
@@ -81,14 +175,20 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
         [error, fail] = useState(""),
         [busy, wait] = useState(false),
         [generating, generate] = useState(!!initialRequest),
-        [refs, change] = useState<string[]>(initialRequest?.references ?? [])
+        [refs, change] = useState<string[]>(initialRequest?.references ?? []),
+        [renaming, rename] = useState<Material>(),
+        [removing, remove] = useState<Material>()
     const shared = section === "shared",
         jobs = section === "jobs",
         portrait = to && to.kind !== "token"
     const portraitUpload = !!portrait || section === "portraits" || !owner
     const params = new URLSearchParams({ section: shared ? "all" : section, q, kind: to ? "image" : kind, origin, sort, page: String(page) })
-    const list = useMedia<{ items: Material[]; more: boolean }>(campaign, jobs ? null : (shared ? "/shares" : "") + "?" + params)
-    const attempts = useMedia<Job[]>(campaign, jobs ? "/generations" : null, 4000)
+    const list = useMedia<{ items: Material[]; more: boolean }>(campaign, jobs ? null : (shared ? "/shares" : "") + "?" + params, 30000, {
+        active: visible,
+        // Dados anteriores só servem para busca, filtro e página da mesma seção e do mesmo modo de seleção.
+        keep: `${section}:${to ? to.kind : ""}`,
+    })
+    const attempts = useMedia<Job[]>(campaign, jobs ? "/generations" : null, 4000, { active: visible })
     const canReference = useMedia<Availability>(campaign, generating ? "/generator" : null).data?.references
     useMediaEvent(campaign, (e) => {
         if (e.revoked) {
@@ -152,10 +252,41 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
         generate(true)
         if (selected && !selected.mime.startsWith("image/")) select(undefined)
     }
+    function clearFilters() {
+        search("")
+        resetSearch((k) => k + 1)
+        filter("all")
+        source("all")
+        go(1)
+    }
+    const items = list.data?.items ?? []
+    const filtered = !!q || (!to && kind !== "all") || origin !== "all" || page > 1
+    const status = preparationStatus({ loading: !list.data && !list.error, error: !!list.error, count: items.length, filtered })
+    const canUpload = active && !shared && !jobs
+    const empty: PreparationMessage = shared
+        ? {
+              icon: Share2,
+              title: owner ? "Nenhum material apresentado." : "Nada compartilhado com você ainda.",
+              description: owner
+                  ? "Os materiais que você apresentar aos jogadores aparecem aqui."
+                  : "Quando o mestre apresentar um material, ele aparece aqui.",
+          }
+        : section === "portraits" || portraitUpload
+          ? {
+                icon: Images,
+                title: "Nenhum retrato ainda.",
+                description: canUpload ? "Envie uma imagem ou gere um retrato com IA." : undefined,
+            }
+          : {
+                icon: LibraryIcon,
+                title: "Biblioteca vazia.",
+                description: canUpload ? "Envie imagens e documentos para preparar a aventura, ou gere imagens com IA." : undefined,
+            }
     return (
         <div className="h-full space-y-3 overflow-auto p-3 text-sm">
             {!to && (
                 <Options
+                    label="Seção da biblioteca"
                     value={section}
                     options={{
                         ...(owner ? { preparation: "Preparação" } : {}),
@@ -169,11 +300,12 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                     }}
                 />
             )}
-            <fieldset disabled={busy} className="space-y-3">
-                {active && !shared && !jobs && (
+            <fieldset disabled={busy} className="min-w-0 space-y-3">
+                {canUpload && (
                     <>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <label className="cursor-pointer rounded-lg border border-primary/40 px-3 py-2 hover:bg-primary/10 focus-within:ring">
+                        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+                            <label className={cn(buttonVariants(), "cursor-pointer focus-within:ring-2 focus-within:ring-primary")}>
+                                <Upload />
                                 {to || portraitUpload ? "Enviar imagem" : "Enviar arquivo"}
                                 <input
                                     className="sr-only"
@@ -205,12 +337,16 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                 />
                             </label>
                             {(to || (owner && section !== "portraits")) && (
-                                <Button onClick={() => (to ? generate(!generating) : start({ kind: "token", description: "", token: place }))}>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => (to ? generate(!generating) : start({ kind: "token", description: "", token: place }))}
+                                >
+                                    <Sparkles />
                                     {generating ? "Ocultar gerador" : "Gerar com IA"}
                                 </Button>
                             )}
                             {to && (
-                                <>
+                                <div className="ml-auto flex flex-wrap gap-2">
                                     <Button
                                         variant="secondary"
                                         onClick={() => {
@@ -218,12 +354,13 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                             select(undefined)
                                         }}
                                     >
+                                        <Images />
                                         Escolher da biblioteca
                                     </Button>
                                     <Button variant="ghost" onClick={cancel}>
                                         Cancelar
                                     </Button>
-                                </>
+                                </div>
                             )}
                         </div>
                         {!to && section === "portraits" && <Characters campaign={campaign} choose={start} />}
@@ -234,126 +371,138 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                         )}
                     </>
                 )}
-                {selected && (
-                    <div className="grid gap-3 rounded-xl border border-primary/30 p-3 sm:grid-cols-2">
-                        <div className="min-w-0 space-y-2">
-                            <strong className="block truncate">{selected.name}</strong>
-                            {selected.mime.startsWith("image/") ? (
-                                <div className="flex flex-wrap gap-3">
-                                    {to?.current && (
-                                        <div className="grid justify-items-center gap-1">
-                                            Atual
-                                            <MemberPortraitAvatar name="Atual" imageUrl={to.current} className="size-24" />
-                                        </div>
-                                    )}
-                                    <div className="grid justify-items-center gap-1">
-                                        {to ? "Nova imagem" : "Prévia"}
-                                        <MemberPortraitAvatar name={selected.name} imageUrl={file(selected)} className="size-24" />
-                                    </div>
-                                </div>
-                            ) : null}
-                            {!destination && (
-                                <Button variant="ghost" onClick={() => view(selected)}>
-                                    Ampliar
-                                </Button>
-                            )}
-                            <Button
-                                variant="ghost"
-                                onClick={() => {
-                                    select(undefined)
-                                    share(undefined)
-                                }}
-                            >
-                                Fechar prévia
-                            </Button>
-                        </div>
-                        {active && (
-                            <div className="flex flex-wrap items-center gap-2">
-                                {portrait && selected.size <= 5242880 && selected.mime !== "image/gif" ? (
-                                    <TokenFramingEditor
-                                        key={selected.id}
-                                        item={{
-                                            image: file(selected),
-                                            name: selected.name,
-                                            rotation: 0,
-                                            color: campaign.me.primaryColor,
-                                            flipX: false,
-                                            circle: true,
-                                            size: { width: 1, height: 1 },
-                                            framing: initialFrame,
-                                        }}
-                                        save={apply}
-                                        label="Usar esta imagem"
-                                    />
-                                ) : portrait ? (
-                                    <p>Use PNG, JPEG ou WebP de até 5 MiB.</p>
-                                ) : null}
-                                {!shared && !portrait && (to?.token || place) && selected.mime.startsWith("image/") && (
-                                    <TokenFramingEditor
-                                        key={selected.id}
-                                        item={{
-                                            rotation: 0,
-                                            color: campaign.me.primaryColor,
-                                            flipX: false,
-                                            circle: false,
-                                            size: { width: 1, height: selected.ratio ?? 1 },
-                                            framing: initialFrame,
-                                            ...to?.replacement,
-                                            image: file(selected),
-                                            name: selected.name,
-                                        }}
-                                        save={(frame) => act(() => token(selected, frame))}
-                                        label={to?.replacement ? "Usar esta imagem" : "Posicionar na mesa"}
-                                    />
-                                )}
-                                {!to && owner && (
+                <AnimatePresence initial={false}>
+                    {selected && (
+                        <motion.section
+                            key={selected.id}
+                            aria-label={`Prévia de ${selected.name}`}
+                            initial={{ opacity: 0, y: -6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -6 }}
+                            transition={{ duration: 0.18, ease: "easeOut" }}
+                            className="grid gap-4 rounded-2xl border border-primary/30 bg-white/[0.04] p-4 backdrop-blur-md sm:grid-cols-2"
+                        >
+                            <div className="min-w-0 space-y-3">
+                                <div className="flex items-start gap-2">
+                                    <strong className="mr-auto line-clamp-2 break-words text-base" title={selected.name}>
+                                        {selected.name}
+                                    </strong>
                                     <Button
-                                        onClick={() =>
-                                            act(async () =>
-                                                share(
-                                                    selected.shareId
-                                                        ? await readMedia<Material>(root + "/shares/" + selected.shareId)
-                                                        : selected,
-                                                ),
-                                            )
-                                        }
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => {
+                                            select(undefined)
+                                            share(undefined)
+                                        }}
                                     >
-                                        {selected.shareId ? "Gerenciar acesso" : "Apresentar"}
+                                        <X />
+                                        Fechar prévia
+                                    </Button>
+                                </div>
+                                {selected.mime.startsWith("image/") ? (
+                                    <div className="flex flex-wrap gap-4 text-xs text-white/70">
+                                        {to?.current && (
+                                            <div className="grid justify-items-center gap-1">
+                                                Atual
+                                                <MemberPortraitAvatar name="Atual" imageUrl={to.current} className="size-24" />
+                                            </div>
+                                        )}
+                                        <div className="grid justify-items-center gap-1">
+                                            {to ? "Nova imagem" : "Prévia"}
+                                            <MemberPortraitAvatar name={selected.name} imageUrl={file(selected)} className="size-24" />
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <span className="inline-flex items-center gap-2 rounded-lg bg-primary/10 px-3 py-2 text-xs">
+                                        <FileText className="size-4" aria-hidden />
+                                        {selected.mime === "application/pdf" ? "Documento PDF" : "Documento de texto"}
+                                    </span>
+                                )}
+                                {!destination && (
+                                    <Button variant="ghost" size="sm" onClick={() => view(selected)}>
+                                        <Maximize2 />
+                                        Ampliar
                                     </Button>
                                 )}
-                                {!shared && !to && (
-                                    <>
-                                        <Button
-                                            variant="secondary"
-                                            onClick={() => {
-                                                const name = window.prompt("Nome do material", selected.name)
-                                                if (name)
-                                                    void act(async () => {
-                                                        await writeMedia(root + "/" + selected.id, { name }, selected.revision, "PATCH")
-                                                        reset()
-                                                    })
-                                            }}
-                                        >
-                                            Renomear
-                                        </Button>
-                                        <Button
-                                            variant="destructive"
-                                            onClick={() => {
-                                                if (window.confirm("Excluir este material definitivamente?"))
-                                                    void act(async () => {
-                                                        await writeMedia(root + "/" + selected.id, undefined, selected.revision, "DELETE")
-                                                        reset()
-                                                    })
-                                            }}
-                                        >
-                                            Excluir
-                                        </Button>
-                                    </>
-                                )}
                             </div>
-                        )}
-                    </div>
-                )}
+                            {active && (
+                                <div className="flex flex-wrap content-start items-center gap-2">
+                                    {portrait && selected.size <= 5242880 && selected.mime !== "image/gif" ? (
+                                        <TokenFramingEditor
+                                            key={selected.id}
+                                            item={{
+                                                image: file(selected),
+                                                name: selected.name,
+                                                rotation: 0,
+                                                color: campaign.me.primaryColor,
+                                                flipX: false,
+                                                circle: true,
+                                                size: { width: 1, height: 1 },
+                                                framing: initialFrame,
+                                            }}
+                                            save={apply}
+                                            label="Usar esta imagem"
+                                        />
+                                    ) : portrait ? (
+                                        <p className="text-xs text-amber-200">Use PNG, JPEG ou WebP de até 5 MiB.</p>
+                                    ) : null}
+                                    {!shared && !portrait && (to?.token || place) && selected.mime.startsWith("image/") && (
+                                        <TokenFramingEditor
+                                            key={selected.id}
+                                            item={{
+                                                rotation: 0,
+                                                color: campaign.me.primaryColor,
+                                                flipX: false,
+                                                circle: false,
+                                                size: { width: 1, height: selected.ratio ?? 1 },
+                                                framing: initialFrame,
+                                                ...to?.replacement,
+                                                image: file(selected),
+                                                name: selected.name,
+                                            }}
+                                            save={(frame) => act(() => token(selected, frame))}
+                                            label={to?.replacement ? "Usar esta imagem" : "Posicionar na mesa"}
+                                        />
+                                    )}
+                                    {!to && owner && (
+                                        <Button
+                                            onClick={() =>
+                                                act(async () =>
+                                                    share(
+                                                        selected.shareId
+                                                            ? await readMedia<Material>(root + "/shares/" + selected.shareId)
+                                                            : selected,
+                                                    ),
+                                                )
+                                            }
+                                        >
+                                            <Share2 />
+                                            {selected.shareId ? "Gerenciar acesso" : "Apresentar"}
+                                        </Button>
+                                    )}
+                                    {!shared && !to && (
+                                        <>
+                                            <Button variant="secondary" onClick={() => {
+                                                fail("")
+                                                rename(selected)
+                                            }}>
+                                                <Pencil />
+                                                Renomear
+                                            </Button>
+                                            <Button variant="destructive" onClick={() => {
+                                                fail("")
+                                                remove(selected)
+                                            }}>
+                                                <Trash2 />
+                                                Excluir
+                                            </Button>
+                                        </>
+                                    )}
+                                </div>
+                            )}
+                        </motion.section>
+                    )}
+                </AnimatePresence>
                 {grant && (
                     <MediaShareDialog
                         key={grant.id}
@@ -367,36 +516,51 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                         }}
                     />
                 )}
-                {busy && <p role="status">Processando…</p>}
-                {error && <p role="alert">{error}</p>}
+                {busy && (
+                    <p role="status" className="inline-flex items-center gap-2 text-xs text-white/70">
+                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                        Processando…
+                    </p>
+                )}
+                {!renaming && !removing && <DialogError message={error} />}
                 {jobs ? (
-                    <div className="space-y-2">
-                        {attempts.error
-                            ? "Falha ao recuperar tentativas."
-                            : !attempts.data
-                              ? "Carregando…"
-                              : !attempts.data.length
-                                ? "Nenhuma geração."
-                                : attempts.data.map((j) => (
-                                      <div key={j.id}>
-                                          {new Date(j.createdAt).toLocaleString("pt-BR")} · {stages[j.status]}{" "}
-                                          {j.assetId && <Button onClick={() => pick(j.assetId!)}>Ver resultado</Button>}
-                                      </div>
-                                  ))}
-                    </div>
+                    <PreparationState
+                        status={preparationStatus({
+                            loading: !attempts.data && !attempts.error,
+                            error: !!attempts.error,
+                            count: attempts.data?.length ?? 0,
+                            filtered: false,
+                        })}
+                        loading={<JobsSkeleton />}
+                        error={{ title: "Falha ao recuperar tentativas.", onRetry: () => attempts.reload() }}
+                        empty={{ icon: History, title: "Nenhuma geração.", description: "As imagens geradas com IA aparecem aqui." }}
+                    >
+                        <ul className="space-y-2">
+                            {attempts.data?.map((j) => (
+                                <li key={j.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
+                                    <span className="tabular-nums text-white/70">{new Date(j.createdAt).toLocaleString("pt-BR")}</span>
+                                    <span className="font-medium">{stages[j.status]}</span>
+                                    {j.assetId && (
+                                        <Button size="sm" variant="secondary" className="ml-auto" onClick={() => pick(j.assetId!)}>
+                                            Ver resultado
+                                        </Button>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </PreparationState>
                 ) : (
                     <>
-                        <Input
-                            placeholder="Buscar por nome"
-                            value={q}
-                            onChange={(e) => {
-                                search(e.target.value)
-                                go(1)
-                            }}
-                        />
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="w-full min-w-44 sm:w-64">
+                                <SearchInput key={searchKey} placeholder="Buscar por nome" aria-label="Buscar material" value={q} debounceMs={300} onChange={(v) => {
+                                    search(v)
+                                    go(1)
+                                }} />
+                            </div>
                             {!to && (
                                 <Options
+                                    label="Tipo de material"
                                     value={kind}
                                     options={{ all: "Tudo", image: "Imagens", documents: "Documentos" }}
                                     set={(v) => {
@@ -406,6 +570,7 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                 />
                             )}
                             <Options
+                                label="Origem"
                                 value={origin}
                                 options={{ all: "Todas as origens", ai: "IA", upload: "Envio" }}
                                 set={(v) => {
@@ -415,80 +580,159 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                             />
                             <Button
                                 variant="ghost"
+                                size="sm"
                                 onClick={() => {
                                     order(sort === "asc" ? "desc" : "asc")
                                     go(1)
                                 }}
                             >
+                                <ArrowDownUp />
                                 {sort === "asc" ? "Mais antigos" : "Mais recentes"}
                             </Button>
                         </div>
-                        {list.error ? (
-                            <p role="alert">
-                                Falha ao carregar. <Button onClick={() => list.reload()}>Tentar novamente</Button>
-                            </p>
-                        ) : !list.data ? (
-                            "Carregando materiais…"
-                        ) : !list.data.items.length ? (
-                            "Nenhum material encontrado."
-                        ) : (
-                            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-                                {list.data.items.map((m) => (
-                                    <article key={m.id} className="min-w-0 rounded-xl border border-white/10 bg-white/5 p-2 backdrop-blur">
-                                        <button
-                                            className="block w-full text-left hover:text-primary"
-                                            onClick={() => {
-                                                share(undefined)
-                                                if (shared && !owner) view(m)
-                                                else select(m)
-                                            }}
-                                        >
-                                            {m.mime.startsWith("image/") ? (
-                                                <img
-                                                    loading="lazy"
-                                                    className="aspect-square w-full rounded-lg object-cover"
-                                                    src={`${root}/${m.id}/thumbnail`}
-                                                    alt=""
-                                                />
-                                            ) : (
-                                                <span className="grid aspect-square place-items-center rounded-lg bg-primary/10 text-xl font-bold">
-                                                    {m.mime === "application/pdf" ? "PDF" : "TXT"}
-                                                </span>
+                        <PreparationState
+                            status={status}
+                            loading={
+                                <PreparationLoading label="Carregando materiais">
+                                    <LibraryGridSkeleton />
+                                </PreparationLoading>
+                            }
+                            error={{
+                                title: "Falha ao carregar.",
+                                description: "Não foi possível consultar a biblioteca. Tente de novo.",
+                                onRetry: () => list.reload(),
+                            }}
+                            empty={empty}
+                            noResults={{
+                                icon: SearchX,
+                                title: "Nenhum material encontrado.",
+                                description: "Nenhum material corresponde à busca e aos filtros.",
+                                action: { label: "Limpar filtros", onClick: clearFilters, variant: "outline" },
+                            }}
+                        >
+                            <div
+                                aria-busy={list.stale || undefined}
+                                className={cn("space-y-3 transition-opacity duration-200", list.stale && "opacity-60")}
+                            >
+                                <div className={LIBRARY_GRID}>
+                                    <AnimatePresence initial={false} mode="popLayout">
+                                    {items.map((m) => (
+                                        <motion.article
+                                            key={m.id}
+                                            layout={!reduceMotion}
+                                            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                                            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+                                            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
+                                            transition={{ duration: 0.18, ease: "easeOut" }}
+                                            className={cn(
+                                                "min-w-0 rounded-xl border bg-white/5 p-2 backdrop-blur transition-colors hover:border-primary/50",
+                                                selected?.id === m.id ? "border-primary/70" : "border-white/10",
                                             )}
-                                            <strong className="block truncate">{m.name}</strong>
-                                            <span className="text-xs text-muted-foreground">
-                                                {shared ? "Compartilhado pelo mestre" : m.origin === "ai" ? "Gerada com IA" : "Envio"}
-                                                {m.inUse ? " · Em uso" : ""}
-                                            </span>
-                                        </button>
-                                        {canReference && generating && m.size <= 5242880 && m.mime !== "image/gif" && (
-                                            <label>
-                                                <Checkbox
-                                                    checked={refs.includes(m.id)}
-                                                    disabled={refs.length >= 6 && !refs.includes(m.id)}
-                                                    onCheckedChange={(v) => change(v ? [...refs, m.id] : refs.filter((id) => id !== m.id))}
-                                                />{" "}
-                                                Referência
-                                            </label>
-                                        )}
-                                    </article>
-                                ))}
+                                        >
+                                            <button
+                                                className="block w-full space-y-1.5 rounded-lg text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                                onClick={() => {
+                                                    share(undefined)
+                                                    if (shared && !owner) view(m)
+                                                    else select(m)
+                                                }}
+                                            >
+                                                {m.mime.startsWith("image/") ? (
+                                                    <PreparationThumbnail
+                                                        aspect="square"
+                                                        fit="cover"
+                                                        className="rounded-lg"
+                                                        src={`${root}/${m.id}/thumbnail`}
+                                                        alt=""
+                                                    />
+                                                ) : (
+                                                    <span className="grid aspect-square place-items-center rounded-lg bg-primary/10 text-xl font-bold">
+                                                        {m.mime === "application/pdf" ? "PDF" : "TXT"}
+                                                    </span>
+                                                )}
+                                                <strong className="block truncate">{m.name}</strong>
+                                                <span className="block truncate text-xs text-muted-foreground">
+                                                    {shared ? "Compartilhado pelo mestre" : m.origin === "ai" ? "Gerada com IA" : "Envio"}
+                                                    {m.inUse ? " · Em uso" : ""}
+                                                </span>
+                                            </button>
+                                            {canReference && generating && m.size <= 5242880 && m.mime !== "image/gif" && (
+                                                <label className="mt-2 flex items-center gap-2 text-xs">
+                                                    <Checkbox
+                                                        checked={refs.includes(m.id)}
+                                                        disabled={refs.length >= 6 && !refs.includes(m.id)}
+                                                        onCheckedChange={(v) => change(v ? [...refs, m.id] : refs.filter((id) => id !== m.id))}
+                                                    />
+                                                    Referência
+                                                </label>
+                                            )}
+                                        </motion.article>
+                                    ))}
+                                    </AnimatePresence>
+                                </div>
                             </div>
-                        )}
+                        </PreparationState>
                         {(page > 1 || list.data?.more) && (
-                            <div>
-                                <Button disabled={page === 1} onClick={() => go(page - 1)}>
+                            <nav aria-label="Páginas da biblioteca" className="flex items-center justify-center gap-3">
+                                <Button variant="outline" size="sm" disabled={page === 1} onClick={() => go(page - 1)}>
+                                    <ChevronLeft />
                                     Anterior
-                                </Button>{" "}
-                                {page}{" "}
-                                <Button disabled={!list.data?.more} onClick={() => go(page + 1)}>
-                                    Próxima
                                 </Button>
-                            </div>
+                                <span className="text-sm tabular-nums text-white/70" aria-live="polite">
+                                    Página {page}
+                                </span>
+                                <Button variant="outline" size="sm" disabled={!list.data?.more} onClick={() => go(page + 1)}>
+                                    Próxima
+                                    <ChevronRight />
+                                </Button>
+                            </nav>
                         )}
                     </>
                 )}
             </fieldset>
+            {renaming && (
+                <Rename
+                    key={renaming.id}
+                    item={renaming}
+                    busy={busy}
+                    error={error}
+                    close={() => {
+                        rename(undefined)
+                        fail("")
+                    }}
+                    save={(name) =>
+                        void act(async () => {
+                            await writeMedia(root + "/" + renaming.id, { name }, renaming.revision, "PATCH")
+                            rename(undefined)
+                            reset()
+                        })
+                    }
+                />
+            )}
+            {removing && (
+                <ConfirmDialog
+                    open
+                    variant="destructive"
+                    pending={busy}
+                    title={`Excluir ${removing.name}?`}
+                    description="O material será excluído definitivamente da biblioteca."
+                    confirmLabel="Excluir"
+                    onOpenChange={(open) => {
+                        if (open) return
+                        remove(undefined)
+                        fail("")
+                    }}
+                    onConfirm={() =>
+                        void act(async () => {
+                            await writeMedia(root + "/" + removing.id, undefined, removing.revision, "DELETE")
+                            remove(undefined)
+                            reset()
+                        })
+                    }
+                >
+                    <DialogError message={error} />
+                </ConfirmDialog>
+            )}
             {viewer && <MediaViewer campaign={campaign} item={viewer} close={() => view(undefined)} />}
         </div>
     )

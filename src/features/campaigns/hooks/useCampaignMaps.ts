@@ -1,10 +1,11 @@
 "use client"
 import { useEffect, useRef, useState } from "react"
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query"
+import { keepPreviousData, useQuery, useQueryClient, useMutation } from "@tanstack/react-query"
 import { isAxiosError } from "axios"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign } from "../types"
+import { useRefreshOnShow } from "./useRefreshOnShow"
 import type { Grid, MapItem } from "../maps/schema"
 type Page = { items: MapItem[]; total: number; page: number }
 export type Change = {
@@ -20,7 +21,8 @@ export type Change = {
 export type SaveMap = (change: Change) => Promise<MapItem>
 export class MapConflict extends Error {}
 const denied = (e: unknown) => isAxiosError(e) && [401, 403, 404].includes(e.response?.status ?? 0)
-export function useCampaignMaps(campaign: Campaign, paused: boolean) {
+/** `active: false` (aba oculta) desliga o polling; busca, filtro e página mantêm a grade anterior até a resposta nova. */
+export function useCampaignMaps(campaign: Campaign, paused: boolean, { active = true }: { active?: boolean } = {}) {
     const [q, search] = useState(""),
         [status, filter] = useState<MapItem["status"]>("active"),
         [page, go] = useState(1),
@@ -33,7 +35,9 @@ export function useCampaignMaps(campaign: Campaign, paused: boolean) {
         queryKey: [...key, status, page, q],
         gcTime: 0,
         retry: false,
-        refetchInterval: 15000,
+        refetchInterval: active ? 15000 : false,
+        refetchOnMount: active,
+        placeholderData: keepPreviousData,
         enabled: !lost,
         queryFn: async ({ signal }) => {
             try {
@@ -44,6 +48,7 @@ export function useCampaignMaps(campaign: Campaign, paused: boolean) {
             }
         },
     })
+    useRefreshOnShow(active && !lost, () => list.refetch())
     const forbidden = lost || denied(list.error)
     useEffect(() => () => controller.current?.abort(), [])
     useEffect(() => {
@@ -90,6 +95,8 @@ export function useCampaignMaps(campaign: Campaign, paused: boolean) {
     return {
         list,
         forbidden,
+        /** A grade mostrada é a da consulta anterior enquanto a nova carrega. */
+        refreshing: list.isPlaceholderData,
         q,
         status,
         page,
