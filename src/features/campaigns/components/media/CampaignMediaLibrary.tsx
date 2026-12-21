@@ -95,7 +95,26 @@ function Characters({ campaign, choose }: { campaign: Campaign; choose: (to: Des
         </div>
     )
 }
-function Rename({ item, save, close, busy }: { item: Material; save: (name: string) => void; close: () => void; busy: boolean }) {
+function DialogError({ message }: { message: string }) {
+    return message ? (
+        <p role="alert" className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+            {message}
+        </p>
+    ) : null
+}
+function Rename({
+    item,
+    save,
+    close,
+    busy,
+    error,
+}: {
+    item: Material
+    save: (name: string) => void
+    close: () => void
+    busy: boolean
+    error: string
+}) {
     const [name, setName] = useState(item.name)
     const value = name.trim()
     return (
@@ -119,6 +138,7 @@ function Rename({ item, save, close, busy }: { item: Material; save: (name: stri
                         <span>Nome do material</span>
                         <Input autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
                     </label>
+                    <DialogError message={error} />
                     <div className="flex justify-end gap-2">
                         <Button type="button" variant="ghost" disabled={busy} onClick={close}>
                             Voltar
@@ -162,6 +182,8 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
     const params = new URLSearchParams({ section: shared ? "all" : section, q, kind: to ? "image" : kind, origin, sort, page: String(page) })
     const list = useMedia<{ items: Material[]; more: boolean }>(campaign, jobs ? null : (shared ? "/shares" : "") + "?" + params, 30000, {
         active: visible,
+        // Dados anteriores só servem para busca, filtro e página da mesma seção e do mesmo modo de seleção.
+        keep: `${section}:${to ? to.kind : ""}`,
     })
     const attempts = useMedia<Job[]>(campaign, jobs ? "/generations" : null, 4000, { active: visible })
     const canReference = useMedia<Availability>(campaign, generating ? "/generator" : null).data?.references
@@ -457,11 +479,17 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                     )}
                                     {!shared && !to && (
                                         <>
-                                            <Button variant="secondary" onClick={() => rename(selected)}>
+                                            <Button variant="secondary" onClick={() => {
+                                                fail("")
+                                                rename(selected)
+                                            }}>
                                                 <Pencil />
                                                 Renomear
                                             </Button>
-                                            <Button variant="destructive" onClick={() => remove(selected)}>
+                                            <Button variant="destructive" onClick={() => {
+                                                fail("")
+                                                remove(selected)
+                                            }}>
                                                 <Trash2 />
                                                 Excluir
                                             </Button>
@@ -491,11 +519,7 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                         Processando…
                     </p>
                 )}
-                {error && (
-                    <p role="alert" className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
-                        {error}
-                    </p>
-                )}
+                {!renaming && !removing && <DialogError message={error} />}
                 {jobs ? (
                     <PreparationState
                         status={preparationStatus({
@@ -588,9 +612,15 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                 className={cn("space-y-3 transition-opacity duration-200", list.stale && "opacity-60")}
                             >
                                 <div className={LIBRARY_GRID}>
+                                    <AnimatePresence initial={false} mode="popLayout">
                                     {items.map((m) => (
-                                        <article
+                                        <motion.article
                                             key={m.id}
+                                            layout
+                                            initial={{ opacity: 0, y: 8 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            exit={{ opacity: 0, scale: 0.97 }}
+                                            transition={{ duration: 0.18, ease: "easeOut" }}
                                             className={cn(
                                                 "min-w-0 rounded-xl border bg-white/5 p-2 backdrop-blur transition-colors hover:border-primary/50",
                                                 selected?.id === m.id ? "border-primary/70" : "border-white/10",
@@ -633,8 +663,9 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                                     Referência
                                                 </label>
                                             )}
-                                        </article>
+                                        </motion.article>
                                     ))}
+                                    </AnimatePresence>
                                 </div>
                             </div>
                         </PreparationState>
@@ -661,7 +692,11 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                     key={renaming.id}
                     item={renaming}
                     busy={busy}
-                    close={() => rename(undefined)}
+                    error={error}
+                    close={() => {
+                        rename(undefined)
+                        fail("")
+                    }}
                     save={(name) =>
                         void act(async () => {
                             await writeMedia(root + "/" + renaming.id, { name }, renaming.revision, "PATCH")
@@ -680,7 +715,9 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                     description="O material será excluído definitivamente da biblioteca."
                     confirmLabel="Excluir"
                     onOpenChange={(open) => {
-                        if (!open) remove(undefined)
+                        if (open) return
+                        remove(undefined)
+                        fail("")
                     }}
                     onConfirm={() =>
                         void act(async () => {
@@ -689,7 +726,9 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                             reset()
                         })
                     }
-                />
+                >
+                    <DialogError message={error} />
+                </ConfirmDialog>
             )}
             {viewer && <MediaViewer campaign={campaign} item={viewer} close={() => view(undefined)} />}
         </div>

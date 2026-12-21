@@ -1,5 +1,5 @@
 "use client"
-import { useState, lazy, Suspense } from "react"
+import { useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
 import { Layers, Users, Shield, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
@@ -39,10 +39,20 @@ export function CampaignPreparation({
         setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)))
     }
     const mounted = (id: PreparationTab) => visited.has(id)
+    const bar = useRef<HTMLDivElement>(null)
+    // O IntegrationTabs aponta `aria-controls` para o painel interno dele (vazio e oculto). Cada aba passa a apontar para o
+    // painel real; abas ainda não visitadas não têm painel montado e ficam sem o atributo.
+    useLayoutEffect(() => {
+        bar.current?.querySelectorAll<HTMLElement>('[role="tab"][id^="integration-tab-"]').forEach((el) => {
+            const panel = `preparation-panel-${el.id.slice("integration-tab-".length)}`
+            if (document.getElementById(panel)) el.setAttribute("aria-controls", panel)
+            else el.removeAttribute("aria-controls")
+        })
+    })
     return (
         <MotionConfig reducedMotion="user">
             <section className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4">
-                <div className="[&>div>[role=tabpanel]]:hidden">
+                <div ref={bar} className="[&>div>[role=tabpanel]]:hidden">
                     <IntegrationTabs
                         tabs={[
                             { id: "characters", label: "Personagens", icon: Users },

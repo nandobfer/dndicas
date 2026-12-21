@@ -335,6 +335,26 @@ it.each([true, false])("só confirma a segunda rolagem sobreposta (primeira term
     expect(mock.save).toHaveBeenCalledTimes(3)
     expect(mock.save.mock.calls[2][0].body).toMatchObject({ method: "roll", rollId: "previa-b", value: 11 })
 })
+it("mantém a linha expandida e o rascunho de PV máximos quando a atualização falha com NPCs em cache", async () => {
+    mock.rows = [{ ...npc, hpMax: 7 }]
+    const view = renderWithQueryClient(<CampaignNpcs campaign={campaign} />)
+    fireEvent.click(screen.getByText("Goblin"))
+    const plus = within(screen.getByRole("group", { name: "PV máximos" })).getAllByRole("button")[1]
+    fireEvent.click(plus)
+    fireEvent.click(plus)
+    const draft = screen.getByRole("group", { name: "PV máximos" }).textContent
+    mock.error = true
+    view.rerender(<CampaignNpcs campaign={{ ...campaign }} />)
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Falha ao consultar NPCs")
+    expect(screen.getByRole("group", { name: "PV máximos" }).textContent).toBe(draft)
+    fireEvent.click(within(alert).getByRole("button", { name: /Tentar novamente/ }))
+    expect(mock.refetch).toHaveBeenCalled()
+    mock.error = false
+    view.rerender(<CampaignNpcs campaign={campaign} />)
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+    expect(screen.getByRole("group", { name: "PV máximos" }).textContent).toBe(draft)
+})
 it("acumula dois cliques antes de salvar os PV máximos e confirma remoção da campanha", async () => {
     mock.rows = [{ ...npc, hpMax: 7 }]
     mock.save.mockResolvedValue(npc)

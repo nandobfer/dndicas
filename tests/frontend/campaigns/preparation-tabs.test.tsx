@@ -99,6 +99,23 @@ it("liga cada painel à sua aba e oculta os inativos sem desmontar", () => {
     expect(panel("npcs")).not.toHaveAttribute("hidden")
 })
 
+it("aponta aria-controls da aba ativa para o painel visível", () => {
+    render(<CampaignPreparation campaign={campaign} />)
+    for (const [name, id] of [
+        ["Personagens", "characters"],
+        ["NPCs", "npcs"],
+        ["Mapas", "maps"],
+        ["Biblioteca", "media"],
+    ]) {
+        fireEvent.click(tab(name))
+        const target = document.getElementById(tab(name).getAttribute("aria-controls")!)
+        expect(target).toBe(panel(id))
+        expect(target).not.toHaveAttribute("hidden")
+        expect(target).toHaveAttribute("role", "tabpanel")
+    }
+    expect(tab("Personagens").getAttribute("aria-controls")).toBe("preparation-panel-characters")
+})
+
 it("preserva a busca de NPCs ao trocar de aba e voltar", async () => {
     render(<CampaignPreparation campaign={campaign} />)
     fireEvent.click(tab("NPCs"))

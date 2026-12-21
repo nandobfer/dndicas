@@ -22,7 +22,7 @@ import type { DiceRollResponse } from "@/features/dice-roller/types"
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
 import { useNpcDraftImageCleanup } from "../../hooks/useCampaignImageGeneration"
 import { AnimatePresence, motion } from "framer-motion"
-import { Gamepad2, ImageIcon, MoreHorizontal, Pencil, SearchX, Shield, UserCog } from "lucide-react"
+import { Gamepad2, ImageIcon, MoreHorizontal, Pencil, RefreshCw, SearchX, Shield, TriangleAlert, UserCog } from "lucide-react"
 import { Textarea } from "@/core/ui/textarea"
 import {
     GlassDropdownMenu,
@@ -192,7 +192,15 @@ export function CampaignNpcs({
     }
     const term = search.trim().toLocaleLowerCase()
     const filtered = rows.filter((n) => (only ? n.id === only : n.source.name.toLocaleLowerCase().includes(term)))
-    const status = preparationStatus({ loading: query.isLoading, error: query.isError, count: filtered.length, filtered: !only && !!term && !!rows.length })
+    // Falha transitória com NPCs em cache mantém a lista (e os rascunhos da linha expandida) montada; a perda de acesso zera
+    // as linhas no hook e cai no estado de erro.
+    const stale = query.isError && rows.length > 0
+    const status = preparationStatus({
+        loading: query.isLoading,
+        error: query.isError && !rows.length,
+        count: filtered.length,
+        filtered: !only && !!term && !!rows.length,
+    })
     const create = () => edit({ draftId: randomId() })
     return (
         <div className="space-y-4 pt-4">
@@ -209,6 +217,19 @@ export function CampaignNpcs({
                     }
                     actions={manage && <AddNpcMenu onCreate={create} onPick={pick} />}
                 />
+            )}
+            {stale && (
+                <div
+                    role="alert"
+                    className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
+                >
+                    <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                    <span className="mr-auto">Falha ao consultar NPCs. Salvamento pausado; seus rascunhos foram mantidos.</span>
+                    <GlassButton size="sm" variant="ghost" disabled={query.isFetching} onClick={() => void query.refetch()}>
+                        <RefreshCw className="size-4" aria-hidden />
+                        Tentar novamente
+                    </GlassButton>
+                </div>
             )}
             <PreparationState
                 status={status}
