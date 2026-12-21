@@ -1,5 +1,5 @@
 "use client"
-import { useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
+import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
 import { Layers, Users, Shield, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
@@ -39,20 +39,26 @@ export function CampaignPreparation({
         setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)))
     }
     const mounted = (id: PreparationTab) => visited.has(id)
-    const bar = useRef<HTMLDivElement>(null)
-    // O IntegrationTabs aponta `aria-controls` para o painel interno dele (vazio e oculto). Cada aba passa a apontar para o
-    // painel real; abas ainda não visitadas não têm painel montado e ficam sem o atributo.
+    const root = useRef<HTMLElement>(null)
+    // IDs únicos por instância: a mesa pode montar duas Preparações ao mesmo tempo (Cenas e combate, uma delas minimizada).
+    const scope = "preparation-" + useId().replace(/[^a-zA-Z0-9]/g, "")
+    // O IntegrationTabs gera IDs fixos (`integration-tab-{id}`) e aponta `aria-controls` para o painel interno dele (vazio e
+    // oculto). Cada aba recebe o ID da instância e passa a apontar para o painel real desta instância; abas ainda não
+    // visitadas não têm painel montado e ficam sem o atributo.
     useLayoutEffect(() => {
-        bar.current?.querySelectorAll<HTMLElement>('[role="tab"][id^="integration-tab-"]').forEach((el) => {
-            const panel = `preparation-panel-${el.id.slice("integration-tab-".length)}`
-            if (document.getElementById(panel)) el.setAttribute("aria-controls", panel)
+        root.current?.querySelectorAll<HTMLElement>('[role="tablist"] > [role="tab"]').forEach((el) => {
+            const id = el.dataset.preparationTab ?? el.id.replace(/^integration-tab-/, "")
+            el.dataset.preparationTab = id
+            el.id = `${scope}-tab-${id}`
+            const panel = `${scope}-panel-${id}`
+            if (root.current?.querySelector(`[id="${panel}"]`)) el.setAttribute("aria-controls", panel)
             else el.removeAttribute("aria-controls")
         })
     })
     return (
         <MotionConfig reducedMotion="user">
-            <section className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4">
-                <div ref={bar} className="[&>div>[role=tabpanel]]:hidden">
+            <section ref={root} className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4">
+                <div className="[&>div>[role=tabpanel]]:hidden">
                     <IntegrationTabs
                         tabs={[
                             { id: "characters", label: "Personagens", icon: Users },
@@ -72,22 +78,22 @@ export function CampaignPreparation({
                     </IntegrationTabs>
                 </div>
                 {mounted("characters") && (
-                    <PreparationPanel id="characters" active={tab === "characters"}>
+                    <PreparationPanel scope={scope} id="characters" active={tab === "characters"}>
                         <CampaignCharacters campaign={campaign} paused={paused} active={tab === "characters"} />
                     </PreparationPanel>
                 )}
                 {mounted("npcs") && (
-                    <PreparationPanel id="npcs" active={tab === "npcs"}>
+                    <PreparationPanel scope={scope} id="npcs" active={tab === "npcs"}>
                         <CampaignNpcs campaign={campaign} paused={paused} active={tab === "npcs"} />
                     </PreparationPanel>
                 )}
                 {owner && mounted("maps") && (
-                    <PreparationPanel id="maps" active={tab === "maps"}>
+                    <PreparationPanel scope={scope} id="maps" active={tab === "maps"}>
                         <CampaignMaps campaign={campaign} paused={!!paused} visible={tab === "maps"} />
                     </PreparationPanel>
                 )}
                 {owner && mounted("scenes") && (
-                    <PreparationPanel id="scenes" active={tab === "scenes"}>
+                    <PreparationPanel scope={scope} id="scenes" active={tab === "scenes"}>
                         <Suspense fallback={<ScenesSkeleton withToolbar />}>
                             <Scenes
                                 campaign={campaign}
@@ -100,7 +106,7 @@ export function CampaignPreparation({
                     </PreparationPanel>
                 )}
                 {mounted("media") && (
-                    <PreparationPanel id="media" active={tab === "media"}>
+                    <PreparationPanel scope={scope} id="media" active={tab === "media"}>
                         <div className="pt-4">
                             <Suspense fallback={<LibrarySkeleton withToolbar />}>
                                 <Library campaign={campaign} presence={presence} visible={tab === "media"} />

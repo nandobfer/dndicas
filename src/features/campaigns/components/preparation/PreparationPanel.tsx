@@ -9,12 +9,24 @@ const variants: Variants = {
 
 export type PreparationTab = "characters" | "npcs" | "maps" | "scenes" | "media"
 
-export function PreparationPanel({ id, active, children }: { id: PreparationTab; active: boolean; children: React.ReactNode }) {
+/** `scope` é o prefixo de IDs da instância de `CampaignPreparation`; a aba correspondente é `{scope}-tab-{id}`. */
+export function PreparationPanel({
+    scope,
+    id,
+    active,
+    children,
+}: {
+    scope: string
+    id: PreparationTab
+    active: boolean
+    children: React.ReactNode
+}) {
     return (
         <motion.div
             role="tabpanel"
-            id={`preparation-panel-${id}`}
-            aria-labelledby={`integration-tab-${id}`}
+            id={`${scope}-panel-${id}`}
+            data-preparation-panel={id}
+            aria-labelledby={`${scope}-tab-${id}`}
             hidden={!active}
             initial="hidden"
             animate={active ? "shown" : "hidden"}

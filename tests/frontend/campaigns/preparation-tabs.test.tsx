@@ -68,7 +68,7 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 const tab = (name: string) => screen.getByRole("tab", { name })
-const panel = (id: string) => document.getElementById(`preparation-panel-${id}`)!
+const panel = (id: string, root: ParentNode = document) => root.querySelector<HTMLElement>(`[data-preparation-panel="${id}"]`)!
 
 it("mostra cinco abas ao mestre e três ao jogador, sem montar Mapas e Cenas para o jogador", () => {
     render(<CampaignPreparation campaign={campaign} />)
@@ -113,7 +113,43 @@ it("aponta aria-controls da aba ativa para o painel visível", () => {
         expect(target).not.toHaveAttribute("hidden")
         expect(target).toHaveAttribute("role", "tabpanel")
     }
-    expect(tab("Personagens").getAttribute("aria-controls")).toBe("preparation-panel-characters")
+    expect(document.getElementById(tab("Personagens").getAttribute("aria-controls")!)).toBe(panel("characters"))
+})
+
+it("isola abas e painéis de duas Preparações montadas ao mesmo tempo, com uma minimizada", () => {
+    render(
+        <>
+            <div data-testid="cenas" hidden>
+                <CampaignPreparation campaign={campaign} />
+            </div>
+            <div data-testid="combate">
+                <CampaignPreparation campaign={campaign} />
+            </div>
+        </>,
+    )
+    const minimized = screen.getByTestId("cenas"),
+        visible = screen.getByTestId("combate")
+    fireEvent.click(within(minimized).getByRole("tab", { name: "NPCs", hidden: true }))
+    fireEvent.click(within(visible).getByRole("tab", { name: "Mapas" }))
+    fireEvent.click(within(visible).getByRole("tab", { name: "Personagens" }))
+    const ids = [...document.querySelectorAll("[id]")].map((el) => el.id).filter((id) => id.startsWith("preparation-"))
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const [root, other] of [
+        [visible, minimized],
+        [minimized, visible],
+    ]) {
+        for (const t of within(root).getAllByRole("tab", { hidden: true })) {
+            const controls = t.getAttribute("aria-controls")
+            if (!controls) continue
+            const target = document.getElementById(controls)!
+            expect(root.contains(target)).toBe(true)
+            expect(other.contains(target)).toBe(false)
+            expect(document.getElementById(target.getAttribute("aria-labelledby")!)).toBe(t)
+        }
+    }
+    const characters = within(visible).getByRole("tab", { name: "Personagens" })
+    expect(document.getElementById(characters.getAttribute("aria-controls")!)).toBe(panel("characters", visible))
+    expect(panel("characters", visible)).not.toHaveAttribute("hidden")
 })
 
 it("preserva a busca de NPCs ao trocar de aba e voltar", async () => {

@@ -1,5 +1,5 @@
 import { Activity, useId, useState } from "react"
-import { AnimatePresence, motion } from "framer-motion"
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import {
     ArrowDownUp,
     ChevronLeft,
@@ -157,6 +157,9 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
     const owner = campaign.me.role === "owner",
         active = campaign.status === "active",
         root = base(campaign)
+    // A Biblioteca também é montada fora da Preparação (MediaWindow da mesa), sem o MotionConfig dela: com movimento
+    // reduzido, os cards só esmaecem, sem deslocamento, escala ou animação de posição.
+    const reduceMotion = useReducedMotion() ?? false
     const [to, dest] = useState(destination),
         [section, tab] = useState(destination ? "all" : owner ? "preparation" : "portraits"),
         [q, search] = useState(""),
@@ -616,10 +619,10 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                                     {items.map((m) => (
                                         <motion.article
                                             key={m.id}
-                                            layout
-                                            initial={{ opacity: 0, y: 8 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            exit={{ opacity: 0, scale: 0.97 }}
+                                            layout={!reduceMotion}
+                                            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                                            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+                                            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
                                             transition={{ duration: 0.18, ease: "easeOut" }}
                                             className={cn(
                                                 "min-w-0 rounded-xl border bg-white/5 p-2 backdrop-blur transition-colors hover:border-primary/50",
