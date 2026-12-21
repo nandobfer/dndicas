@@ -2,7 +2,7 @@ import mongoose, { type ClientSession } from "mongoose"
 import { readProjection } from "./barriers"
 import { projectScene, knownDoor, type Perspective } from "./vision-projection"
 import { MemberModel } from "../models"
-import { loadBarriers } from "./barrier-scenes"
+import { loadBarriers, withReach } from "./barrier-scenes"
 import { checkMovement, intendedPath } from "./barrier-commands"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
@@ -206,7 +206,13 @@ export async function tokenService(
                 undo: top.undo?.operation,
                 redo: top.redo?.operation,
             }
-            if (!owner && board.barriers) board.barriers.doors = board.barriers.doors.filter((d) => knownDoor(vision, d))
+            if (!owner && board.barriers)
+                board.barriers.doors = withReach(
+                    board.barriers.doors.filter((d) => knownDoor(vision, d)),
+                    graph,
+                    board.items,
+                    grid.size,
+                )
             if (active) observe?.receive(vision, active)
             return { type: "read" as const, board }
         }

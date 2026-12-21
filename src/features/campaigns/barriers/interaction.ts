@@ -4,6 +4,7 @@ import type { Grid } from "../maps/schema"
 import type { Graph, Portal, Projection } from "./schema"
 import { at, diff, length, projectPointToSegment, snapBarrierPoint, wallsOf } from "./geometry"
 import { connect, drawWalls } from "./graph"
+import { DOOR_ICON_RADIUS, doorAt } from "./door-menu"
 export type Mode = "Selecionar" | "Parede" | "Porta" | "Dividir" | "Excluir"
 export type Inputs = {
     view: Projection
@@ -122,7 +123,7 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
             const { view, mode, disabled, grid, select, remove } = read(),
                 g = view.graph
             if (disabled) return !!mode
-            control = view.doors.find((d) => length(diff(at(d, 0.5), p)) * zoom() <= 13)
+            control = doorAt(view.doors, p, zoom())
             dragged = false
             if (control) start = p
             if (!mode || !g) return !!control
@@ -172,7 +173,7 @@ export function barrierInteraction(read: () => Inputs, zoom: () => number, paint
             const { mode, operate, remove, save } = read()
             if (control) {
                 const d = control
-                const click = !dragged && start && length(diff(p, start)) * zoom() <= 3 && length(diff(at(d, 0.5), p)) * zoom() <= 13
+                const click = !dragged && start && length(diff(p, start)) * zoom() <= 3 && length(diff(at(d, 0.5), p)) * zoom() <= DOOR_ICON_RADIUS
                 control = undefined
                 start = undefined
                 if (!click) return

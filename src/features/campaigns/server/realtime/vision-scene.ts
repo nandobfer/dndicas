@@ -6,7 +6,7 @@ import type { Grid } from "../../maps/schema"
 import type { Board } from "../../tokens/schema"
 import { resolveTokenOrder } from "../../tokens/geometry"
 import { missing } from "../access"
-import { readBarrierGeometry, projectBarriers, type Scope } from "../barrier-scenes"
+import { readBarrierGeometry, projectBarriers, withReach, type Scope } from "../barrier-scenes"
 import { tokenAccess } from "../token-access"
 import { knownDoor, projectScene, type Perspective } from "../vision-projection"
 
@@ -36,7 +36,8 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
         const perspective = view(memberId, owner)
         // A preparação privada pendente é sinalizada só ao mestre (DND-117).
         const barriers = { ...projectBarriers(live, stamp, owner), ...(owner && pending ? { pending: true } : {}) }
-        if (!owner) barriers.doors = barriers.doors.filter((d) => knownDoor(perspective, d))
+        const items = list.filter((t) => perspective.ids.has(t.id)).map((t) => access(t, { memberId, owner }).view)
+        if (!owner) barriers.doors = withReach(barriers.doors.filter((d) => knownDoor(perspective, d)), live, items, grid.size)
         const board: Board = {
             version,
             revision,
@@ -49,7 +50,7 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
                 shared: perspective.ambient.shared,
                 ...(owner ? { ambient: perspective.ambient, missing: members.filter((id) => view(id).empty) } : {}),
             },
-            items: list.filter((t) => perspective.ids.has(t.id)).map((t) => access(t, { memberId, owner }).view),
+            items,
         }
         return { board, perspective }
     }

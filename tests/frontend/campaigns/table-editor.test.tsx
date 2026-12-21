@@ -31,7 +31,7 @@ it.each(["draw", "text", "note"] as const)("oferece um único encaixe em %s", (m
     expect(screen.getAllByText("Arestas")).toHaveLength(1)
 })
 
-function setupEditor(stamp?: string) {
+function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTableEditor>[8]["doors"]>) {
     const client = new QueryClient(),
         canvas = document.createElement("canvas")
     const c = { id: "c", me: { id: "m", userId: "u" }, accessVersion: 1 } as Campaign
@@ -43,11 +43,11 @@ function setupEditor(stamp?: string) {
     const drawing = { id: "d", revision: 1, author: "m", shape: newShape("line", [origin, { x: 20, y: 20 }])! }
     const toWorldClient = vi.fn((x: number, y: number) => ({ x, y }))
     type Args = Parameters<typeof useTableEditor>
-    const control = { element: () => canvas, toWorldClient, cancel: vi.fn() } as unknown as Args[3]
+    const control = { element: () => canvas, toWorldClient, cancel: vi.fn(), camera: () => ({ zoom: 1 }) } as unknown as Args[3]
     const h = renderHook(
         () => {
             const tools = useTableTools(!stamp, "#fff")
-            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, {stamp} as Args[8])
+            return useTableEditor(c, 1, initialGrid, control, tools, [token], { items: [drawing] } as Args[6], false, { stamp, doors } as Args[8])
         },
         {
             wrapper: ({ children }) => (
@@ -208,6 +208,51 @@ it("ações do menu e do teclado têm as mesmas permissões", async () => {
     expect((await screen.findByRole("menuitem", { name: /Excluir/ })).getAttribute("aria-disabled")).toBe("true")
     fireEvent.click(screen.getByRole("menuitem", { name: /Copiar/ }))
     expect(copy).toHaveBeenCalledTimes(2)
+})
+it("abre as ações da porta no botão direito sem selecionar o token embaixo e fecha quando ela some (DND-119)", () => {
+    const state = { present: true },
+        open = vi.fn()
+    const door = { id: "porta", a: { x: 0, y: -35 }, b: { x: 0, y: 35 }, open: false, locked: false, revision: 1 }
+    const doors = {
+        at: vi.fn((p: { x: number; y: number }) => (state.present && Math.hypot(p.x, p.y) <= 13 ? door : undefined)),
+        options: vi.fn((id: string) => (state.present && id === door.id ? [{ label: "Abrir", run: open }] : undefined)),
+    }
+    const { result, canvas, rerender } = setupEditor(undefined, doors)
+    const click = (x: number, y: number) =>
+        act(() => result.current.context({ target: canvas, clientX: x, clientY: y, preventDefault: vi.fn() } as never))
+    click(5, 5)
+    expect(result.current.menu?.door).toBe("porta")
+    expect(result.current.options.map((o) => o.label)).toEqual(["Abrir"])
+    expect(result.current.editor.refs).toEqual([])
+    result.current.options[0].run!()
+    expect(open).toHaveBeenCalledOnce()
+    act(() => result.current.close())
+    click(20, 0)
+    expect(result.current.menu?.door).toBeUndefined()
+    expect(result.current.editor.refs.map((r) => r.id)).toEqual(["t"])
+    act(() => result.current.close())
+    click(5, 5)
+    expect(result.current.menu?.door).toBe("porta")
+    state.present = false
+    rerender()
+    expect(result.current.menu).toBeUndefined()
+})
+it("mostra o motivo do item desabilitado e não executa a ação", async () => {
+    const close = vi.fn()
+    render(
+        <TableContextMenu
+            point={{ x: 5, y: 5 }}
+            actions={[{ label: "Abrir", reason: "Porta trancada" }]}
+            common={[]}
+            close={close}
+            focus={vi.fn()}
+        />,
+    )
+    const item = await screen.findByRole("menuitem", { name: /Abrir/ })
+    expect(item.getAttribute("aria-disabled")).toBe("true")
+    expect(item.textContent).toContain("Porta trancada")
+    fireEvent.click(item)
+    expect(close).not.toHaveBeenCalled()
 })
 it("mantém a régua temporária por padrão e oferece os três encaixes", () => {
     const change = vi.fn(),

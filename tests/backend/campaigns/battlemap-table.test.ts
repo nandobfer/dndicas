@@ -225,17 +225,22 @@ async function playerCrosses(sceneId: string, d: Draft) {
     expect(view).not.toHaveProperty("pending")
     expect(view).not.toHaveProperty("battlemap")
     expect(view.stamp).not.toBe("")
-    expect(view.doors).toHaveLength(1)
+    // Com "Permitir que jogadores abram…" desligada, o jogador não recebe a porta (DND-119).
+    expect(view.enabled).toBe(false)
+    expect(view.doors).toHaveLength(0)
     const targets = references(board.items)
     const move = { action: "move", targets, position: { x: x + 70, y }, free: true, stamp: view.stamp }
     const blocked = await tokens(sceneId, move)
     expect(blocked.status).toBe(409)
     expect((await blocked.json()).code).toBe(MOVE_BLOCKED)
-    const open = { action: "operate", token: targets[0], door: view.doors[0].id, revision: view.doors[0].revision, stamp: view.stamp, open: true }
+    m.actor = "gm"
+    const master = ((await (await tokens(sceneId)).json()).data as Board).barriers!
+    expect(master.doors).toHaveLength(1)
+    m.actor = "p"
+    const open = { action: "operate", token: targets[0], door: master.doors[0].id, revision: master.doors[0].revision, stamp: view.stamp, open: true }
     // A porta aprovada chega fechada e só o mestre libera a operação pelos jogadores ("Permitir que jogadores abram…").
     expect((await operate(open)).status).toBe(409)
     m.actor = "gm"
-    const master = ((await (await tokens(sceneId)).json()).data as Board).barriers!
     // Projeção que a sala recebe do commit do mestre: porta ainda fechada, segunda sala oculta ao jogador.
     const closed = await commit({ action: "replace", stamp: master.stamp, graph: { ...master.graph!, enabled: true } })
     expect(closed.board.barriers).not.toHaveProperty("graph")

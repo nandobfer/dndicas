@@ -91,9 +91,11 @@ describe.each(["gerado", "manual"] as const)("grafo %s", (origin) => {
         const g = build(kind)
         expect(move(g, { x: 315, y: 140 })).toBe(MOVE_BLOCKED)
         expect(sees(g)).toBe(false)
-        const player = projectBarriers(g, "s", false)
+        const player = projectBarriers({ ...g, enabled: true }, "s", false)
         expect(player.graph).toBeUndefined()
         expect(player.doors).toHaveLength(kind === "secret" ? 0 : 1)
+        // Com a interação de portas desligada o jogador não recebe porta nenhuma (DND-119).
+        expect(projectBarriers({ ...g, enabled: false }, "s", false).doors).toHaveLength(0)
     })
 })
 it("produz os mesmos segmentos s\u00f3lidos no grafo gerado e no manual", () => {

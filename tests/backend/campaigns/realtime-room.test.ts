@@ -119,6 +119,7 @@ vi.mock("@/features/campaigns/server/table-commands", () => ({
             moved = true
             return Response.json({ data: { revision: 2, refreshTokens: true } })
         }
+        if (cmd.action === "replace") return Response.json({ data: { revision: 2, refreshBarriers: true } })
         const item = { id: "d", author: actor.id, shape: cmd.shape }
         campaignRevision = 2
         return Response.json({
@@ -460,6 +461,30 @@ it("protege o segredo nos lotes do quadro, bloqueia prévia atravessando parede 
     expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
     expect(encodeStateAsUpdate(doc)).toEqual(before)
     expect(readBarrierGeometry).toHaveBeenCalledOnce()
+})
+it("esconde e devolve as portas ao jogador conectado quando o mestre alterna a operação pelos jogadores (DND-119)", async () => {
+    geometry = corridor()
+    vi.mocked(readBarrierGeometry).mockImplementation(async () => ({
+        graph: geometry!,
+        stamp: "opaque",
+        segments: resolveBlockingSegments(geometry!),
+    }))
+    const door = geometry.doors[0].id,
+        toPlayer = () => JSON.stringify(send.mock.calls.filter(([id]) => id === "2"))
+    await joined()
+    expect(toPlayer()).toContain(door)
+    for (const enabled of [false, true]) {
+        geometry = { ...geometry, enabled }
+        send.mockClear()
+        const operation = crypto.randomUUID()
+        message("1", { type: "command", kind: "barriers", operation, cmd: { action: "replace", stamp: "opaque", graph: geometry } })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+        // O jogador recebe um quadro novo na mesma conexão, sem recarregar.
+        expect(toPlayer()).toContain("opaque")
+        if (enabled) expect(toPlayer()).toContain(door)
+        else expect(toPlayer()).not.toContain(door)
+        expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "1"))).toContain(door)
+    }
 })
 it("retira o adversário sem enviar cobertura se o terreno continua autorizado", async () => {
     enemy = true
