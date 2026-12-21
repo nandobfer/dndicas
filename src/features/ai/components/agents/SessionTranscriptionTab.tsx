@@ -6,16 +6,21 @@ import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ToggleCard } from "@/components/ui/opex/toggle-card"
 import { Input } from "@/core/ui/input"
 import { Textarea } from "@/core/ui/textarea"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/opex/select"
+import { Field } from "@/components/ui/opex/field"
+import { FORM_GRID_WIDE } from "@/components/ui/opex/form-grid"
 import { GlassCard as Card, GlassCardContent as CardContent } from "@/components/ui/glass-card"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { getAiProvider, type AiProviderId, type AiProviderStatusDto } from "@/lib/ai/providers"
-import { AI_TRANSCRIPTION_PROVIDER_IDS, transcriptionModelOptions, type AiTranscriptionMode } from "@/lib/ai/transcription-providers"
+import { AI_TRANSCRIPTION_PROVIDER_IDS, transcriptionModelOptions, type AiTranscriptionMode, type TranscriptionModelOption } from "@/lib/ai/transcription-providers"
 import { sessionTranscriptionHooks, useAiModels, useAiProviderStatuses } from "../../hooks/useAi"
 import { defaults, sessionTranscriptionSettings, type SessionTranscriptionSettings, type TranscriptionSettings } from "../../session-transcription"
+import { AiModelPicker } from "./AiModelPicker"
 import { ProviderModelCard } from "./ProviderModelCard"
 
 type Choice = { provider: TranscriptionSettings["provider"]; model: string | null; modo: AiTranscriptionMode }
+const modeBadge = (o: TranscriptionModelOption) => (
+    <span className="shrink-0 rounded bg-muted px-1.5 text-[10px] font-medium text-muted-foreground">{o.modo === "dedicado" ? "transcrição" : "ouve o áudio"}</span>
+)
 const stages = { transcription: "Transcrição", attribution: "Sugestão de personagem" } as const
 const limits = [
     { name: "timeoutSeconds", label: "Tempo-limite por trecho (s)", min: 10, max: 300 },
@@ -30,37 +35,41 @@ function ChoiceFields({ value, onChange, providers, label }: { value: Choice; on
     const models = useAiModels(value.provider)
     const options = value.provider ? transcriptionModelOptions(value.provider, models.data ?? []) : []
     const current = options.find((o) => o.id === value.model && o.modo === value.modo)
+    const id = `session-transcription-${label.replace(/\s+/g, "-")}`
     return (
-        <div className="grid gap-3 sm:grid-cols-2">
-            {connected.length ? (
-                <OptionTabs<AiProviderId>
-                    aria-label={`Provedor · ${label}`}
-                    value={value.provider ?? connected[0]!}
-                    options={connected.map((id) => ({ value: id, label: getAiProvider(id).name }))}
-                    onChange={(provider) => onChange({ provider: provider as Choice["provider"], model: null, modo: "dedicado" })}
-                />
-            ) : (
-                <p className="text-sm text-muted-foreground">Nenhum provedor com transcrição conectado: configure Gemini ou OpenAI na aba Provedores.</p>
-            )}
-            <Select
-                value={current ? `${current.modo}|${current.id}` : undefined}
-                disabled={!value.provider}
-                onValueChange={(v) => {
-                    const [modo, ...rest] = v.split("|")
-                    onChange({ ...value, modo: modo as AiTranscriptionMode, model: rest.join("|") })
-                }}
-            >
-                <SelectTrigger aria-label={`Modelo · ${label}`} className="w-full">
-                    <SelectValue placeholder={value.provider ? "Escolha o modelo" : "Escolha o provedor primeiro"} />
-                </SelectTrigger>
-                <SelectContent>
-                    {options.map((o) => (
-                        <SelectItem key={`${o.modo}|${o.id}`} value={`${o.modo}|${o.id}`}>
-                            {o.name} · {o.modo === "dedicado" ? "transcrição" : "ouve o áudio"}
-                        </SelectItem>
-                    ))}
-                </SelectContent>
-            </Select>
+        <div className="space-y-3">
+            <Field id={`${id}-provider`} label="Provedor">
+                {connected.length ? (
+                    <OptionTabs<AiProviderId>
+                        id={`${id}-provider`}
+                        aria-label={`Provedor · ${label}`}
+                        value={value.provider ?? connected[0]!}
+                        options={connected.map((p) => ({ value: p, label: getAiProvider(p).name }))}
+                        onChange={(provider) => onChange({ provider: provider as Choice["provider"], model: null, modo: "dedicado" })}
+                        className="w-full flex-wrap"
+                    />
+                ) : (
+                    <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nenhum provedor com transcrição conectado: configure Gemini ou OpenAI na aba Provedores.</p>
+                )}
+            </Field>
+            <div className={FORM_GRID_WIDE}>
+                <Field id={`${id}-model`} label="Modelo">
+                    <AiModelPicker<TranscriptionModelOption>
+                        id={`${id}-model`}
+                        aria-label={`Modelo · ${label}`}
+                        models={options}
+                        selected={current}
+                        savedId={value.model}
+                        getKey={(o) => `${o.modo}|${o.id}`}
+                        badge={modeBadge}
+                        onPick={(o) => onChange({ ...value, modo: o.modo, model: o.id })}
+                        loading={models.isLoading}
+                        loadError={models.isError}
+                        disabled={!value.provider}
+                        placeholder={value.provider ? "Escolha o modelo" : "Escolha o provedor primeiro"}
+                    />
+                </Field>
+            </div>
         </div>
     )
 }

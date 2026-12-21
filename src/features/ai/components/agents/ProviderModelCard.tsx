@@ -3,13 +3,12 @@
 import { Controller, useWatch, type UseFormReturn } from "react-hook-form"
 import { GlassCard as Card, GlassCardContent as CardContent, GlassCardDescription as CardDescription, GlassCardHeader as CardHeader, GlassCardTitle as CardTitle } from "@/components/ui/glass-card"
 import { Field } from "@/components/ui/opex/field"
-import { FieldTrigger } from "@/components/ui/opex/field-trigger"
-import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/opex/select"
 import { apiErrorMessage } from "@/lib/api"
 import { FORM_GRID_WIDE } from "@/components/ui/opex/form-grid"
-import { getAiProvider, type AiModelDto, type AiProviderId, type AiProviderStatusDto } from "@/lib/ai/providers"
+import { getAiProvider, type AiProviderId, type AiProviderStatusDto } from "@/lib/ai/providers"
 import { useAiAgents, useAiModels } from "../../hooks/useAi"
+import { AiModelPicker } from "./AiModelPicker"
 import { TextProviderTabs } from "./TextProviderTabs"
 
 const DEFAULT_OPTION = "__default__"
@@ -64,24 +63,20 @@ export function ProviderModelCard<T extends ProviderModelFields>({ form, provide
 
                 <div className={FORM_GRID_WIDE}>
                     <Field id="ai-model" label="Modelo" error={errors.model?.message ?? (models.isError ? apiErrorMessage(models.error, "Não foi possível listar os modelos") : undefined)}>
-                        <SearchPicker<AiModelDto>
-                            trigger={<FieldTrigger id="ai-model" placeholder={provider ? "Escolha o modelo" : "Escolha o provedor primeiro"} invalid={Boolean(errors.model)} value={model ? model.name : modelId || undefined} disabled={!provider} />}
-                            items={models.data ?? []}
-                            getKey={(item) => item.id}
-                            searchKeys={["name", "id", "group"]}
-                            renderItem={(item) => <ModelOption model={item} />}
+                        <AiModelPicker
+                            id="ai-model"
+                            models={models.data ?? []}
+                            selected={model}
+                            savedId={modelId}
                             onPick={(item) => {
                                 cardForm.setValue("model", item.id, { shouldDirty: true, shouldValidate: true })
                                 cardForm.setValue("variant", null, { shouldDirty: true })
                             }}
                             loading={models.isLoading}
+                            loadError={models.isError}
                             disabled={!provider}
-                            matchTriggerWidth
-                            placeholder="Buscar modelo"
-                            searchLabel="Buscar modelo"
-                            listLabel="Modelos"
-                            emptyText={models.isError ? "Não foi possível listar os modelos" : "Nenhum modelo disponível"}
-                            emptySearchText="Nenhum modelo encontrado"
+                            invalid={Boolean(errors.model)}
+                            placeholder={provider ? "Escolha o modelo" : "Escolha o provedor primeiro"}
                         />
                     </Field>
 
@@ -135,17 +130,5 @@ export function ProviderModelCard<T extends ProviderModelFields>({ form, provide
                 </div>
             </CardContent>
         </Card>
-    )
-}
-
-function ModelOption({ model }: { model: AiModelDto }) {
-    return (
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{model.name}</span>
-                <span className="block truncate font-mono text-[11px] text-muted-foreground">{model.id}</span>
-            </span>
-            {model.free && <span className="shrink-0 rounded bg-primary/15 px-1.5 text-[10px] font-medium text-primary">grátis</span>}
-        </span>
     )
 }

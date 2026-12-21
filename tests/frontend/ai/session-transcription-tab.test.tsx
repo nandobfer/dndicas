@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, fireEvent, cleanup } from "@testing-library/react"
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react"
 import { defaults, type SessionTranscriptionSettings } from "@/features/ai/session-transcription"
 
 const m = vi.hoisted(() => ({
@@ -54,6 +54,19 @@ it("não salva configuração inválida e explica o motivo", () => {
     fireEvent.click(screen.getByRole("button", { name: /Salvar/ }))
     expect(m.mutate).not.toHaveBeenCalled()
     expect(screen.getByRole("alert").textContent).toBe("Confira a configuração: Selecione o modelo.")
+})
+
+it("escolhe o modelo pelo seletor com busca (padrão das features de IA)", async () => {
+    render(<SessionTranscriptionTab onDirtyChange={vi.fn()} />)
+    fireEvent.click(screen.getAllByRole("switch")[0]!)
+    fireEvent.click(screen.getByLabelText("Modelo · principal"))
+    fireEvent.change(await screen.findByLabelText("Buscar modelo"), { target: { value: "mini" } })
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1))
+    const options = screen.getAllByRole("option")
+    expect(options[0]!.textContent).toContain("GPT-4o mini Transcribe")
+    fireEvent.click(options[0]!)
+    fireEvent.click(screen.getByRole("button", { name: /Salvar/ }))
+    expect(m.mutate.mock.calls[0]![0]).toMatchObject({ transcription: { provider: "openai", model: "gpt-4o-mini-transcribe", modo: "dedicado" } })
 })
 
 it("adiciona e remove reservas e mostra a etapa de sugestão com modelo e instruções", () => {

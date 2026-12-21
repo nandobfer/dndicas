@@ -27,8 +27,13 @@ const transcriptionModel = (id: string, name: string): AiModelDto => ({ id, name
 
 /** Modelos de transcrição conhecidos (a REST dos provedores não marca quais transcrevem). */
 export const AI_TRANSCRIPTION_MODELS: Record<AiDedicatedTranscriptionProviderId, readonly AiModelDto[]> = {
-    openai: [transcriptionModel("gpt-4o-mini-transcribe", "GPT-4o mini Transcribe"), transcriptionModel("gpt-4o-transcribe", "GPT-4o Transcribe"), transcriptionModel("whisper-1", "Whisper")],
-    gemini: [transcriptionModel("gemini-3.5-transcribe", "Gemini 3.5 Transcribe")],
+    openai: [
+        transcriptionModel("gpt-transcribe", "GPT Transcribe"),
+        transcriptionModel("gpt-4o-mini-transcribe", "GPT-4o mini Transcribe"),
+        transcriptionModel("gpt-4o-transcribe", "GPT-4o Transcribe"),
+        transcriptionModel("whisper-1", "Whisper"),
+    ],
+    gemini: [transcriptionModel("gemini-transcribe-1", "Gemini Transcribe 1"), transcriptionModel("gemini-3.5-transcribe", "Gemini 3.5 Transcribe (geração anterior)")],
 }
 
 export function isAiTranscriptionProviderId(value: string): value is AiTranscriptionProviderId {
