@@ -15,7 +15,7 @@ vi.mock("@/lib/ai/openai", () => ({ createOpenaiProvider: async () => ({ provide
 vi.mock("@/lib/ai/gemini", () => ({ createGeminiProvider: async () => ({ provider: { transcription: mock.transcription }, currentKeyId: () => "key-gemini" }) }))
 vi.mock("@/lib/logger", () => ({ loggerFor: () => ({ warn: mock.warn, info: mock.info }) }))
 
-import { cleanTranscript, transcribeAudio, type TranscribeRequest } from "@/lib/ai/transcribe"
+import { cleanTranscript, fileInstructions, transcribeAudio, vocabularyPrompt, type TranscribeRequest } from "@/lib/ai/transcribe"
 
 const request = (over: Partial<TranscribeRequest> = {}): TranscribeRequest => ({
     audio: new Uint8Array([1, 2, 3]),
@@ -80,6 +80,32 @@ describe("transcribeAudio", () => {
         const result = await transcribeAudio(request({ primary: { provider: "openai", model: "gpt-4o", mode: "arquivo" }, fallbacks: [] }))
         expect(result).toMatchObject({ ok: false, code: "unavailable" })
         expect(mock.generate).not.toHaveBeenCalled()
+    })
+
+    it("vocabulário vai no `prompt` do Whisper e no `customVocabulary` do Gemini, sem repetidos", async () => {
+        mock.transcribe.mockResolvedValue({ text: "ok", segments: [] })
+        const vocabulary = ["Thorin", "thorin ", "Xal'atath", "iniciativa"]
+        await transcribeAudio(request({ vocabulary }))
+        expect(mock.transcribe.mock.calls[0]![0].providerOptions.openai).toEqual({
+            language: "pt",
+            timestampGranularities: ["segment"],
+            prompt: "Nomes e termos da mesa de RPG: Thorin, Xal'atath, iniciativa.",
+        })
+        await transcribeAudio(request({ vocabulary, primary: { provider: "gemini", model: "gemini-transcribe-1", mode: "dedicado" } }))
+        expect(mock.transcribe.mock.calls[1]![0].providerOptions.google).toEqual({ languageCodes: ["pt-BR"], customVocabulary: ["Thorin", "Xal'atath", "iniciativa"] })
+    })
+
+    it("sem vocabulário não envia `prompt`; o contexto respeita o limite e prioriza os primeiros termos", async () => {
+        mock.transcribe.mockResolvedValue({ text: "ok", segments: [] })
+        await transcribeAudio(request({ vocabulary: [] }))
+        expect(mock.transcribe.mock.calls[0]![0].providerOptions.openai).not.toHaveProperty("prompt")
+        const many = Array.from({ length: 200 }, (_, i) => `Nome${i}`)
+        const prompt = vocabularyPrompt(many)!
+        expect(prompt.length).toBeLessThanOrEqual(600)
+        expect(prompt).toContain("Nome0,")
+        expect(prompt).not.toContain("Nome199")
+        expect(fileInstructions(["Thorin"])).toContain("Thorin")
+        expect(fileInstructions([])).not.toContain("Nomes e termos")
     })
 
     it("limpa o que o modelo comum acrescenta", () => {
