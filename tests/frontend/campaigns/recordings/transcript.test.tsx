@@ -13,10 +13,15 @@ const state = vi.hoisted(() => ({
     hits: [] as { id: string; at: number; excerpt: string }[],
     history: [] as unknown[],
     send: vi.fn(),
+    anchors: [] as unknown[],
+    more: false,
 }))
 vi.mock("@/features/campaigns/hooks/useTranscript", () => ({
     useTranscript: () => ({ data: state.status, isError: false }),
-    useTranscriptLines: () => ({ data: { pages: [{ items: state.lines, next: null, previous: null }] }, isLoading: false, isError: false, isFetching: false }),
+    useTranscriptLines: (_c: unknown, _r: unknown, anchor: unknown) => {
+        state.anchors.push(anchor)
+        return { data: { pages: [{ items: state.lines, next: null, previous: null }] }, isLoading: false, isError: false, isFetching: false, hasNextPage: state.more, hasPreviousPage: false }
+    },
     useTranscriptSearch: (_c: unknown, _r: unknown, term: string) => ({ data: term.trim().length >= 2 ? state.hits : undefined, isFetching: false }),
     useLineHistory: (_c: unknown, _r: unknown, line: string | null) => ({ data: line ? state.history : undefined, isLoading: false }),
     useTranscriptCommand: () => ({ pending: false, send: state.send }),
@@ -47,7 +52,7 @@ const r: Detail = {
     ],
     segments: [{ id: "g", member: "b", start: 160000, end: 165000, gap: true }],
 }
-const line = (over: Partial<TranscriptLine> & Pick<TranscriptLine, "id" | "member" | "at" | "end" | "text">): TranscriptLine => ({ character: null, uncertain: [], edited: false, ...over })
+const line = (over: Partial<TranscriptLine> & Pick<TranscriptLine, "id" | "member" | "at" | "end" | "text">): TranscriptLine => ({ track: `seg-${over.member}`, character: null, uncertain: [], edited: false, ...over })
 const status = (over: Partial<Status> = {}): Status => ({ status: "done", owner: true, revision: 4, total: 3, done: 3, pending: 0, failed: 0, expired: 0, skipped: 0, tracks: 0, candidates: [{ kind: "narration", label: "Narração" }, { kind: "npc", id: "n1", label: "Taverneiro" }], agent: { available: true, reason: null }, ...over })
 
 beforeEach(() => {
@@ -60,6 +65,8 @@ beforeEach(() => {
     ]
     state.hits = []
     state.history = []
+    state.anchors = []
+    state.more = false
 })
 
 it("mostra horário, falante, personagem, selos, falas simultâneas e divisores", () => {
@@ -95,11 +102,13 @@ it("busca sem acento, destaca e navega entre as ocorrências", () => {
     expect(scroll).toHaveBeenCalled()
 })
 
-it("▶ pede o trecho ao player (só o falante nas falas simultâneas) e fica desabilitado sem áudio", () => {
+it("▶ pede o trecho ao player (só a faixa de origem nas falas simultâneas) e fica desabilitado sem áudio", () => {
+    // O mestre corrigiu o falante da linha 2 para Ana, mas o áudio saiu do microfone de Bia.
+    state.lines[1] = { ...state.lines[1]!, member: "a", machineMember: "b", track: "seg-b" }
     const onPlay = vi.fn()
     const v = render(<Transcript c={c} r={r} time={0} onPlay={onPlay} />)
     fireEvent.click(within(document.getElementById("line-2")!).getByLabelText("Ouvir trecho"))
-    expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ at: 2000, until: 5300, solo: "b" }))
+    expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ at: 2000, until: 5300, solo: "seg-b" }))
     fireEvent.click(within(document.getElementById("line-3")!).getByLabelText("Ouvir trecho"))
     expect(onPlay.mock.calls[1]![0]).toMatchObject({ at: 60000, solo: undefined })
     v.rerender(<Transcript c={c} r={{ ...r, audioStatus: "expired" }} time={0} onPlay={onPlay} />)
@@ -112,6 +121,38 @@ it("destaca a linha ativa pelo tempo do player", () => {
     expect(document.querySelector("[aria-current]")).toBeNull()
     v.rerender(<Transcript c={c} r={r} time={61000} onPlay={vi.fn()} />)
     expect(document.querySelector("[aria-current]")!.getAttribute("data-line")).toBe("3")
+})
+
+it("acompanha a reprodução além das falas carregadas pedindo a janela do horário", () => {
+    state.more = true
+    const v = render(<Transcript c={c} r={r} time={0} onPlay={vi.fn()} />)
+    expect(state.anchors.at(-1)).toBeNull()
+    // Salto no player para depois da última fala carregada.
+    v.rerender(<Transcript c={c} r={r} time={150000} onPlay={vi.fn()} />)
+    expect(state.anchors.at(-1)).toEqual({ at: 150000 })
+})
+
+it("sem acompanhar a reprodução, o salto no player não troca a janela", () => {
+    state.more = true
+    const v = render(<Transcript c={c} r={r} time={0} onPlay={vi.fn()} />)
+    fireEvent.click(screen.getByText("Acompanhar reprodução"))
+    v.rerender(<Transcript c={c} r={r} time={150000} onPlay={vi.fn()} />)
+    expect(state.anchors.every((a) => a === null)).toBe(true)
+})
+
+it("uma atualização com o editor aberto não reenvia campos antigos nem troca a revisão", () => {
+    const v = render(<Transcript c={c} r={r} time={0} onPlay={vi.fn()} />)
+    fireEvent.click(within(document.getElementById("line-2")!).getByText("Corrigir"))
+    // Outra aba corrigiu o personagem: a query traz a linha nova enquanto o editor está aberto.
+    state.lines[1] = { ...state.lines[1]!, character: { kind: "narration", label: "Narração" }, revision: 4, edited: true }
+    state.lines = [...state.lines]
+    v.rerender(<Transcript c={c} r={r} time={1} onPlay={vi.fn()} />)
+    expect(within(document.getElementById("line-2")!).getByText("Narração", { selector: "span" })).toBeTruthy()
+    const article = document.getElementById("line-2")!
+    fireEvent.change(within(article).getByLabelText("Texto da fala"), { target: { value: "Ação lenta!" } })
+    fireEvent.click(within(article).getByText("Salvar correção"))
+    // Só o texto e a revisão da abertura: o servidor recusa por conflito em vez de desfazer a outra correção.
+    expect(state.send).toHaveBeenCalledWith("/lines/2", "PATCH", { revision: 3, text: "Ação lenta!" }, expect.any(Function))
 })
 
 it("o dono corrige o texto com a revisão da linha e vê o histórico", () => {

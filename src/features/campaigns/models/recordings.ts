@@ -11,6 +11,8 @@ export type Recording = Omit<Summary, "id"> & {
     endRequestedAt?: number
     retryAudio?: boolean
     lateTracks?: boolean
+    /** Enfileiramento da transcrição pendente (DND-101), gravado junto com o áudio pronto e limpo ao enfileirar. */
+    transcribe?: string
     storage: string
     days: number
     warning: boolean
@@ -83,6 +85,8 @@ export type TranscriptDoc = {
     spoken: number
     /** Passada de sugestão de personagem pendente. */
     attribution?: boolean
+    /** Geração da fila: muda quando entram faixas novas, invalidando uma conclusão em andamento. */
+    generation?: number
     notifiedAt?: number
     createdAt: number
     updatedAt: number
@@ -165,6 +169,7 @@ export async function indexes() {
         sessions().createIndex({ instance: 1, campaignId: 1, startedAt: -1 }),
         sessions().createIndex({ instance: 1, next: 1 }),
         sessions().createIndex({ instance: 1, audioStatus: 1, expiresAt: 1 }),
+        sessions().createIndex({ instance: 1, transcribe: 1 }, { partialFilterExpression: { transcribe: { $exists: true } } }),
         segments().createIndex({ session: 1, interval: 1, room: 1, sid: 1 }, { unique: true, partialFilterExpression: { state: "live" } }),
         segments().createIndex({ egress: 1 }, { unique: true, sparse: true }),
         people().createIndex({ session: 1, member: 1 }, { unique: true }),

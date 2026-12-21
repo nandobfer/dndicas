@@ -4,6 +4,7 @@ import { loadSessionTranscription, transcriptionAvailability } from "@/features/
 import { sessions, transcripts, lines, edits, type LineDoc } from "../../../models/recordings"
 import { normalizeSearch, PLAYER_FAILURE_MESSAGE, type LineHistory, type LinesPage, type SearchHit, type Transcript, type TranscriptLine } from "../../../recordings/transcript-types"
 import { requireCampaignMember, missing } from "../../access"
+import { requireAccess } from "@/features/perfix/server/access"
 import { candidatesOf, loadCast } from "./attribution"
 import { counters } from "./worker"
 
@@ -30,6 +31,7 @@ export function lineDto(l: LineDoc, owner: boolean): TranscriptLine {
         at: l.at,
         end: l.end,
         member: l.edit?.speaker ?? l.member,
+        track: l.chunk.slice(0, l.chunk.lastIndexOf(":")),
         text: effectiveText(l),
         character: character ? { kind: character.kind, label: character.label, ...(owner && character.id ? { id: character.id } : {}) } : null,
         uncertain: [...l.uncertain],
@@ -61,7 +63,12 @@ export async function readTranscript(req: Request, id: string, user: string, par
     const r = await sessions().findOne({ ...allowed, _id: rid })
     if (!r) throw missing()
     async function respond<T>(value: T) {
-        // A visibilidade pode ter mudado durante a leitura ("Tornar privada").
+        // Como na entrega do áudio, revalida antes de devolver conteúdo: identidade efetiva, `campaigns.play`, vínculo,
+        // papel do dono e a visibilidade, que pode ter mudado durante a leitura ("Tornar privada", membro removido).
+        const actor = await requireAccess("campaigns.play")
+        if (actor.userId !== user || actor.realUserId !== user) throw missing()
+        const current = await requireCampaignMember(id, user)
+        if (owner && (current.campaign.ownerId !== user || current.member.role !== "owner")) throw missing()
         if (!(await sessions().findOne({ ...allowed, _id: rid, revision: r!.revision }))) throw missing()
         return ok(value, { headers })
     }
@@ -111,11 +118,18 @@ export async function readTranscript(req: Request, id: string, user: string, par
     const limit = Math.min(500, Math.max(1, Number(params.get("limit")) || PAGE))
     const after = (c: { at: number; id: string }, inclusive = false) => ({ $or: [{ at: { $gt: c.at } }, { at: c.at, _id: inclusive ? { $gte: c.id } : { $gt: c.id } }] })
     const before = (c: { at: number; id: string }) => ({ $or: [{ at: { $lt: c.at } }, { at: c.at, _id: { $lt: c.id } }] })
-    const around = params.get("around")
+    const around = params.get("around"),
+        time = params.has("at") ? Number(params.get("at")) : null
     let page: LinesPage
-    if (around) {
-        const anchor = await lines().findOne({ _id: around, session: rid })
-        if (!anchor) throw missing()
+    if (around || (time !== null && Number.isFinite(time))) {
+        // Janela em volta de uma linha (ocorrência da busca) ou de um horário (player): a última fala iniciada até ali.
+        const anchor = around
+            ? await lines().findOne({ _id: around, session: rid })
+            : ((await lines().findOne({ session: rid, at: { $lte: time! } }, { sort: { at: -1, _id: -1 } })) ?? (await lines().findOne({ session: rid }, { sort: { at: 1, _id: 1 } })))
+        if (!anchor) {
+            if (around) throw missing()
+            return respond<LinesPage>({ items: [], next: null, previous: null })
+        }
         const half = Math.ceil(limit / 2),
             c = { at: anchor.at, id: anchor._id }
         const [older, newer] = await Promise.all([

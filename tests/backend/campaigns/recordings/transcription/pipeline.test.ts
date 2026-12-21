@@ -6,7 +6,7 @@ import { DomainError } from "@/lib/api/route"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { sessions, people, segments, transcripts, tracks, chunks, lines, edits, indexes, type Recording } from "@/features/campaigns/models/recordings"
 import { deployment } from "@/lib/integrations/deployment"
-import { holdTranscriptWorker, queueTranscript, sweepTranscripts } from "@/features/campaigns/server/recordings/transcription/worker"
+import { holdTranscriptWorker, queueTranscript, recoverTranscripts, sweepTranscripts } from "@/features/campaigns/server/recordings/transcription/worker"
 import { readTranscript } from "@/features/campaigns/server/recordings/transcription/queries"
 import { attributeLines, editLine, retryTranscript, startTranscript } from "@/features/campaigns/server/recordings/transcription/commands"
 import { read } from "@/features/campaigns/server/recordings/queries"
@@ -22,6 +22,9 @@ const mock = vi.hoisted(() => ({
     generate: vi.fn(),
     analyze: vi.fn(),
     download: vi.fn(),
+    extract: vi.fn(),
+    workspace: vi.fn(),
+    auth: vi.fn(),
     settings: {
         transcription: {
             enabled: true,
@@ -50,13 +53,14 @@ vi.mock("@/features/ai/server/session-transcription", () => ({
     attributionAvailability: async (s: { enabled: boolean }) => ({ available: s.enabled, reason: null }),
 }))
 vi.mock("@/lib/ai/transcribe", () => ({ transcribeAudio: mock.transcribe }))
+vi.mock("@/features/perfix/server/access", () => ({ requireAccess: mock.auth }))
 vi.mock("@/lib/ai/stream", () => ({ generateAiText: mock.generate }))
 vi.mock("@/features/campaigns/server/recordings/transcription/audio", () => ({
     TrackUnavailable: class extends Error {},
-    workspace: async () => ({ dir: "/tmp/opencode/fake", dispose: async () => {} }),
+    workspace: mock.workspace,
     downloadTrack: mock.download,
     analyze: mock.analyze,
-    extract: async (_file: string, _dir: string, range: { start: number; end: number }) => new TextEncoder().encode(`${range.start}-${range.end}`),
+    extract: mock.extract,
 }))
 
 const T0 = 1_700_000_000_000
@@ -71,8 +75,10 @@ const silences = new Map<string, { start: number; end: number }[]>()
 const chunkOf = (key: string) => key.split(":").slice(1, 3).join(":")
 const op = () => randomUUID()
 const json = async <T>(response: Response) => ((await response.json()) as { data: T }).data
-const get = (rid: string, path = "", user = "a", campaign = campaignId) =>
+const get = (rid: string, path = "", user = "a", campaign = campaignId) => (
+    mock.auth.mockResolvedValue({ userId: user, realUserId: user }),
     readTranscript(new Request(`http://localhost/api/campaigns/${campaign}/recordings/${rid}/transcript${path}`), campaign, user, [rid, "transcript", ...path.split("?")[0]!.split("/").filter(Boolean)])
+)
 const page = async (rid: string, user = "a") => (await json<LinesPage>(await get(rid, "/lines", user))).items
 async function drain(times = 3) {
     for (let i = 0; i < times; i++) await sweepTranscripts({ schedule: false })
@@ -130,6 +136,8 @@ beforeEach(async () => {
     mock.settings.transcription.maxMinutesPerSession = 600
     mock.allowed.mockResolvedValue(["a", "b", "c"])
     mock.download.mockImplementation(async (key: string) => key)
+    mock.workspace.mockResolvedValue({ dir: "/tmp/opencode/fake", dispose: async () => {} })
+    mock.extract.mockImplementation(async (_file: string, _dir: string, range: { start: number; end: number }) => new TextEncoder().encode(`${range.start}-${range.end}`))
     mock.analyze.mockImplementation(async (file: string) => ({ silences: silences.get(file.split("/").at(-1)!.replace(".m4a", "")) ?? [], volume: -20 }))
     mock.transcribe.mockImplementation(async (req: { consumption: { key: string } }) => {
         const text = texts.get(chunkOf(req.consumption.key)) ?? ""
@@ -480,5 +488,220 @@ describe("correções, permissões e avisos", () => {
         await startTranscript(campaignId, "a", "s1", { operation: op(), revision: 1 })
         await drain()
         expect((await page("s1")).map((l) => l.text)).toEqual(["Agora sim."])
+    })
+})
+
+describe("revisão adversarial: retomada, concorrência e bordas", () => {
+    it("reconcilia na recuperação a sessão publicada cuja fila não chegou a ser gravada", async () => {
+        const r = await seed("s1", { transcribe: "pendente" })
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Depois da queda.")
+        mock.settings.attribution.enabled = false
+        expect(await transcripts().findOne({ _id: r._id })).toBeNull()
+        await recoverTranscripts()
+        expect((await sessions().findOne({ _id: "s1" }))!.transcribe).toBeUndefined()
+        await drain()
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Depois da queda."])
+    })
+
+    it("faixa que entra enquanto a conclusão sugere personagens não fica fora da fila", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Abram os portões.")
+        texts.set("L:0", "Cheguei no meio da conclusão.")
+        let late = false
+        mock.generate.mockImplementation(async () => {
+            if (!late) {
+                late = true
+                // A T17 recupera outra faixa durante a passada de atribuição.
+                await track("s1", "L", m.b, T0 + 40000, 20000, [{ start: 5000, end: 20000 }])
+                await queueTranscript(r)
+            }
+            return { text: JSON.stringify({ lines: [] }) }
+        })
+        await queueTranscript(r)
+        await drain(4)
+        expect(late).toBe(true)
+        expect((await tracks().findOne({ _id: "L" }))!.state).toBe("done")
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Abram os portões.", "Cheguei no meio da conclusão."])
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).toBe("done")
+    })
+
+    it("corte forçado sem marcação de tempo grava a fala da sobreposição uma vez só", async () => {
+        const r = await seed()
+        // 90 s de fala contínua: três trechos com corte forçado.
+        await track("s1", "A", m.a, T0, 90000, [])
+        texts.set("A:0", "Era uma vez um dragão que dormia sobre o ouro")
+        texts.set("A:1", "dormia sobre o ouro até que três heróis chegaram à caverna")
+        texts.set("A:2", "chegaram à caverna em silêncio.")
+        mock.settings.attribution.enabled = false
+        await queueTranscript(r)
+        await drain()
+        const rows = await page("s1")
+        expect(rows.map((l) => l.text).join(" ")).toBe("Era uma vez um dragão que dormia sobre o ouro até que três heróis chegaram à caverna em silêncio.")
+        // O original da máquina de cada linha é o texto já reconciliado; nada inventado.
+        expect(rows.every((l) => l.uncertain.includes("corte"))).toBe(true)
+    })
+
+    it("queda no meio de 'Tentar de novo' não prende a sessão e a mesma operação pode ser repetida", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 60000, [
+            { start: 10000, end: 30000 },
+            { start: 40000, end: 60000 },
+        ])
+        texts.set("A:0", "Primeira.")
+        texts.set("A:1", "fail")
+        mock.settings.attribution.enabled = false
+        await queueTranscript(r)
+        await drain()
+        await chunks().updateMany({}, { $set: { next: 0 } })
+        await tracks().updateMany({}, { $set: { next: 0 } })
+        await drain()
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).toBe("partial")
+        texts.set("A:1", "Segunda.")
+        const col = tracks()
+        const crash = vi.spyOn(col, "updateMany").mockRejectedValueOnce(new Error("queda"))
+        const input = { operation: op(), revision: (await transcripts().findOne({ _id: "s1" }))!.revision }
+        await expect(retryTranscript(campaignId, "a", "s1", input)).rejects.toThrow("queda")
+        crash.mockRestore()
+        // Nada mudou pela metade: o trecho segue com falha e a sessão continua oferecendo "Tentar de novo".
+        expect((await chunks().findOne({ _id: "A:1" }))!.state).toBe("failed")
+        expect((await json<Transcript>(await get("s1"))).failed).toBe(1)
+        await retryTranscript(campaignId, "a", "s1", input)
+        // Repetir a operação já aplicada devolve o mesmo resultado, sem nova transição.
+        expect(await retryTranscript(campaignId, "a", "s1", input)).toEqual({ revision: (await transcripts().findOne({ _id: "s1" }))!.revision })
+        await drain()
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Primeira.", "Segunda."])
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).toBe("done")
+    })
+
+    it("retomada depois de queda na reserva não conta duas vezes os minutos do trecho", async () => {
+        // Três falas de 15 s cabem em 1 minuto; reservar uma delas duas vezes passaria do limite.
+        mock.settings.transcription.maxMinutesPerSession = 1
+        mock.settings.attribution.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 90000, [
+            { start: 15000, end: 30000 },
+            { start: 45000, end: 60000 },
+            { start: 75000, end: 90000 },
+        ])
+        for (const n of [0, 1, 2]) texts.set(`A:${n}`, `Fala ${n}.`)
+        const col = transcripts()
+        const real = col.updateOne.bind(col)
+        let crashed = false
+        const spy = vi.spyOn(col, "updateOne").mockImplementation(((filter: Record<string, unknown>, ...rest: unknown[]) => {
+            if (!crashed && "spoken" in filter) {
+                crashed = true
+                return Promise.reject(new Error("queda"))
+            }
+            return (real as (...a: unknown[]) => unknown)(filter, ...rest)
+        }) as unknown as typeof col.updateOne)
+        try {
+            await queueTranscript(r)
+            await drain(1)
+        } finally {
+            spy.mockRestore()
+        }
+        expect(crashed).toBe(true)
+        expect((await chunks().findOne({ _id: "A:0" }))!.counted).toBeUndefined()
+        await tracks().updateMany({}, { $set: { next: 0 } })
+        await drain()
+        const all = await chunks().find({ session: "s1" }).toArray()
+        expect(all.map((c) => c.state)).toEqual(["done", "done", "done"])
+        expect((await transcripts().findOne({ _id: "s1" }))!.spoken).toBe(all.reduce((sum, c) => sum + c.end - c.start, 0))
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).toBe("done")
+    })
+
+    it("FFmpeg falhando num trecho já planejado expõe a falha em vez de repetir para sempre", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Fala.")
+        mock.settings.attribution.enabled = false
+        mock.extract.mockRejectedValue(new Error("ffmpeg"))
+        await queueTranscript(r)
+        for (let i = 0; i < 4; i++) {
+            await chunks().updateMany({}, { $set: { next: 0 } })
+            await tracks().updateMany({}, { $set: { next: 0 } })
+            await drain(1)
+        }
+        expect(await chunks().findOne({ _id: "A:0" })).toMatchObject({ state: "failed", code: "audio", attempts: 2 })
+        const status = await json<Transcript>(await get("s1"))
+        expect(status).toMatchObject({ status: "failed", failed: 1, failures: [{ code: "audio", count: 1 }] })
+        expect(mock.transcribe).not.toHaveBeenCalled()
+        mock.extract.mockResolvedValue(new Uint8Array([1]))
+        await retryTranscript(campaignId, "a", "s1", { operation: op(), revision: status.revision })
+        await drain()
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Fala."])
+    })
+
+    it("sem diretório temporário, a faixa libera a posse e conta a tentativa", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Fala.")
+        mock.settings.attribution.enabled = false
+        mock.workspace.mockRejectedValueOnce(new Error("disco cheio"))
+        await queueTranscript(r)
+        await drain(1)
+        const t = await tracks().findOne({ _id: "A" })
+        expect(t).toMatchObject({ state: "pending", attempts: 1 })
+        expect(t!.claim).toBeUndefined()
+        expect(t!.until).toBeUndefined()
+        await tracks().updateMany({}, { $set: { next: 0 } })
+        await drain()
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Fala."])
+    })
+
+    it("o ▶ segue a faixa de origem depois que o mestre corrige o falante", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Na verdade fui eu.")
+        mock.settings.attribution.enabled = false
+        await queueTranscript(r)
+        await drain()
+        const [line] = await page("s1")
+        await editLine(campaignId, "a", "s1", line!.id, { operation: op(), revision: line!.revision!, speaker: m.b })
+        const [seen] = await page("s1", "b")
+        expect(seen).toMatchObject({ member: m.b, track: "A" })
+    })
+
+    it("revalida vínculo e permissão antes de devolver as falas", async () => {
+        await seed()
+        await lines().insertOne({ _id: "A:0:0", session: "s1", chunk: "A:0", member: m.a, at: T0, end: T0 + 1000, machine: { text: "Segredo da mesa." }, uncertain: [], search: "segredo da mesa.", attributed: false, revision: 1 })
+        expect(await page("s1", "b")).toHaveLength(1)
+        // O mestre remove o jogador entre a consulta das linhas e a resposta.
+        const request = get("s1", "/lines", "b")
+        mock.auth.mockImplementationOnce(async () => {
+            await MemberModel.deleteOne({ campaignId, userId: "b" })
+            return { userId: "b", realUserId: "b" }
+        })
+        await expect(request).rejects.toBeInstanceOf(DomainError)
+        // Sem `campaigns.play` ou com identidade simulada, nada sai.
+        mock.auth.mockResolvedValue({ userId: "a", realUserId: "c" })
+        await expect(readTranscript(new Request("http://localhost/"), campaignId, "a", ["s1", "transcript", "lines"])).rejects.toBeInstanceOf(DomainError)
+        mock.auth.mockRejectedValue(new DomainError(403, "Sem permissão."))
+        await expect(readTranscript(new Request("http://localhost/"), campaignId, "a", ["s1", "transcript", "lines"])).rejects.toBeInstanceOf(DomainError)
+    })
+
+    it("abre a janela de falas em volta de um horário do player", async () => {
+        await seed()
+        await lines().insertMany(
+            Array.from({ length: 10 }, (_, k) => ({
+                _id: `A:${k}:0`,
+                session: "s1",
+                chunk: `A:${k}`,
+                member: m.a,
+                at: T0 + k * 10000,
+                end: T0 + k * 10000 + 5000,
+                machine: { text: `Fala ${k}.` },
+                uncertain: [],
+                search: `fala ${k}.`,
+                attributed: false,
+                revision: 1,
+            })),
+        )
+        const window = await json<LinesPage>(await get("s1", `/lines?at=${T0 + 72000}&limit=4`))
+        expect(window.items.map((l) => l.text)).toEqual(["Fala 5.", "Fala 6.", "Fala 7.", "Fala 8."])
+        expect(window.previous).not.toBeNull()
+        expect(window.next).not.toBeNull()
     })
 })

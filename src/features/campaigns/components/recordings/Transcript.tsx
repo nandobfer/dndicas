@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { GlassCard } from "@/components/ui/glass-card"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Button } from "@/components/ui/opex/button"
@@ -9,7 +9,7 @@ import type { Campaign } from "../../types"
 import type { Detail } from "../../recordings/types"
 import { failureLabels, transcriptLabels, type Transcript as Status, type TranscriptLine as Line } from "../../recordings/transcript-types"
 import { buildTimeline } from "../../recordings/transcript-timeline"
-import { useLineHistory, useTranscript, useTranscriptCommand, useTranscriptLines, useTranscriptSearch } from "../../hooks/useTranscript"
+import { useLineHistory, useTranscript, useTranscriptCommand, useTranscriptLines, useTranscriptSearch, type LinesAnchor } from "../../hooks/useTranscript"
 import { WindowBox } from "./History"
 import type { PlayRequest } from "./Player"
 import { TranscriptLine, parseRef, type LineSave } from "./TranscriptLine"
@@ -30,7 +30,7 @@ export function Transcript({ c, r, time, onPlay }: { c: Campaign; r: Detail; tim
     const t = status.data
     const [term, setTerm] = useState(""),
         [hit, setHit] = useState(0),
-        [anchor, setAnchor] = useState<string | null>(null),
+        [anchor, setAnchor] = useState<LinesAnchor>(null),
         [focus, setFocus] = useState<string | null>(null),
         [members, setMembers] = useState<string[]>([]),
         [uncertainOnly, setUncertainOnly] = useState(false),
@@ -52,7 +52,14 @@ export function Transcript({ c, r, time, onPlay }: { c: Campaign; r: Detail; tim
         () => all.filter((l) => (!members.length || members.includes(l.member)) && (!uncertainOnly || l.uncertain.length || (l.suggestion && !l.character))),
         [all, members, uncertainOnly],
     )
-    const timeline = useMemo(() => buildTimeline(shown, r), [shown, r])
+    // Cobertura conhecida das linhas carregadas: com páginas antes ou depois, a borda é a primeira ou a última fala.
+    const coverage = useMemo(() => {
+        if (!all.length) return null
+        const first = Math.min(...all.map((l) => l.at)),
+            last = Math.max(...all.map((l) => l.end))
+        return { first, last, start: pages.hasPreviousPage ? first : (r.intervals[0]?.start ?? r.startedAt), end: pages.hasNextPage ? last : Number.POSITIVE_INFINITY }
+    }, [all, pages.hasPreviousPage, pages.hasNextPage, r])
+    const timeline = useMemo(() => buildTimeline(shown, r, { evidence: all, coverage: coverage ?? undefined }), [shown, all, coverage, r])
     const active = useMemo(() => {
         let found: Line | undefined
         for (const l of shown) if (l.at <= time && time <= l.end) found = l
@@ -66,11 +73,20 @@ export function Transcript({ c, r, time, onPlay }: { c: Campaign; r: Detail; tim
         if (!follow || !active) return
         document.getElementById("line-" + active)?.scrollIntoView?.({ block: "nearest" })
     }, [active, follow])
+    // Acompanhar reprodução: o player saiu da janela carregada (salto ou reprodução contínua), então carrega a janela do
+    // horário. Só reage ao tempo que mudou: com o player parado, a janela aberta por uma ocorrência da busca fica.
+    const moved = useRef(time)
+    useEffect(() => {
+        if (moved.current === time) return
+        if (!follow || !coverage || pages.isFetching) return
+        moved.current = time
+        if ((pages.hasPreviousPage && time < coverage.first) || (pages.hasNextPage && time > coverage.last)) setAnchor({ at: time })
+    }, [follow, coverage, time, pages.isFetching, pages.hasPreviousPage, pages.hasNextPage])
     useEffect(() => {
         if (!focus) return
         const el = document.getElementById("line-" + focus)
         if (el) el.scrollIntoView?.({ block: "center" })
-        else if (!pages.isFetching && anchor !== focus) setAnchor(focus)
+        else if (!pages.isFetching && !(anchor && "line" in anchor && anchor.line === focus)) setAnchor({ line: focus })
     }, [focus, all, pages.isFetching, anchor])
     function goTo(index: number) {
         if (!hits.length) return
@@ -79,7 +95,7 @@ export function Transcript({ c, r, time, onPlay }: { c: Campaign; r: Detail; tim
         setFocus(hits[next]!.id)
     }
     const play = useCallback(
-        (line: Line, solo: boolean) => onPlay({ at: line.at, until: line.end + 300, solo: solo ? line.member : undefined, nonce: Date.now() }),
+        (line: Line, solo: boolean) => onPlay({ at: line.at, until: line.end + 300, solo: solo ? line.track : undefined, nonce: Date.now() }),
         [onPlay],
     )
     const select = useCallback(
@@ -93,7 +109,7 @@ export function Transcript({ c, r, time, onPlay }: { c: Campaign; r: Detail; tim
         [],
     )
     const save = useCallback(
-        (line: Line, patch: LineSave, done: () => void) => send(`/lines/${encodeURIComponent(line.id)}`, "PATCH", { revision: line.revision ?? 0, ...patch }, done),
+        (line: Line, patch: LineSave, revision: number, done: () => void) => send(`/lines/${encodeURIComponent(line.id)}`, "PATCH", { revision, ...patch }, done),
         [send],
     )
     const openHistory = useCallback((line: Line) => setHistory(line.id), [])

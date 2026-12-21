@@ -42,6 +42,7 @@ export const attributionCommand = z
     })
     .refine((v) => (v.confirm === true) !== (v.character !== undefined), { message: "Escolha atribuir ou confirmar as sugestões." })
 
+const ACTIVE = ["queued", "running"]
 const conflict = () => new DomainError(409, "A transcrição mudou. Atualize a sessão e tente novamente.")
 const scopeOf = (campaignId: string) => ({ instance: deployment("livekit").instance, campaignId })
 const keyOf = (campaignId: string, operation: string) => `${deployment("livekit").instance}:${campaignId}:${operation}`
@@ -95,20 +96,45 @@ export function startTranscript(id: string, user: string, rid: string, input: z.
     })
 }
 
-/** "Tentar de novo": só os trechos com falha ou pulados voltam à fila; concluídos e expirados nunca mudam (D3). */
-export function retryTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
-    return sessionCommand(id, user, rid, input, "transcript-retry", async (r) => {
-        const availability = await agentAvailability()
-        if (!availability.available) throw new DomainError(409, "A transcrição de sessões está indisponível. Confira Integrações › Agentes.")
-        const failed = await chunks().distinct("segment", { session: rid, state: { $in: ["failed", "skipped"] } })
-        await chunks().updateMany({ session: rid, state: { $in: ["failed", "skipped"] } }, { $set: { state: "pending", attempts: 0, next: 0 }, $unset: { code: 1 } })
-        const broken = await tracks().updateMany({ session: rid, state: "partial", chunks: { $exists: false } }, { $set: { state: "pending", attempts: 0, next: 0 } })
-        await tracks().updateMany({ _id: { $in: failed }, state: { $in: ["partial", "planned"] } }, { $set: { state: "planned", next: 0 } })
+/**
+ * "Tentar de novo": só os trechos com falha ou pulados voltam à fila; concluídos e expirados nunca mudam (D3). A
+ * revisão, as transições de trechos, faixas e sessão e o registro da operação vão numa só transação: uma queda no
+ * meio não deixa trechos pendentes numa sessão parada, e a mesma operação pode ser repetida. O aviso sai depois.
+ */
+export async function retryTranscript(id: string, user: string, rid: string, input: z.infer<typeof transcriptCommand>) {
+    const campaignId = String((await requireCampaignOwner(id, user))._id)
+    const key = keyOf(campaignId, input.operation),
+        kind = "transcript-retry"
+    const r = await closedSession(campaignId, rid)
+    if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
+    const availability = await agentAvailability()
+    if (!availability.available) throw new DomainError(409, "A transcrição de sessões está indisponível. Confira Integrações › Agentes.")
+    const result = await mongoose.connection.transaction(async (session) => {
+        await requireCampaignOwner(campaignId, user, session)
+        const previous = await events().findOne({ _id: key }, { session })
+        if (previous) {
+            if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
+            return { revision: previous.revision ?? 0, replay: true }
+        }
+        const t = await transcripts().findOne({ _id: rid }, { session })
+        if (!t || t.revision !== input.revision || ACTIVE.includes(t.status)) throw conflict()
+        const reopen = { session: rid, state: { $in: ["failed" as const, "skipped" as const] } }
+        const failed = await chunks().distinct("segment", reopen, { session })
+        await chunks().updateMany(reopen, { $set: { state: "pending", attempts: 0, next: 0 }, $unset: { code: 1 } }, { session })
+        const broken = await tracks().updateMany({ session: rid, state: "partial", chunks: { $exists: false } }, { $set: { state: "pending", attempts: 0, next: 0 } }, { session })
+        await tracks().updateMany({ _id: { $in: failed }, state: { $in: ["partial", "planned"] } }, { $set: { state: "planned", attempts: 0, next: 0 } }, { session })
         if (!failed.length && !broken.modifiedCount) throw new DomainError(409, "Não há trechos com falha para tentar de novo.")
-        await transcripts().updateOne({ _id: rid }, { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $inc: { revision: 1 } })
+        const revision = t.revision + 1
+        await transcripts().updateOne({ _id: rid, revision: t.revision }, { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+        await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision, at: Date.now() }, { session })
+        return { revision, replay: false }
+    })
+    if (!result.replay) {
+        await audit(user, campaignId, { recording: rid, kind, revision: result.revision })
         await notify(r, "transcript", false, false)
         wakeTranscripts()
-    })
+    }
+    return { revision: result.revision }
 }
 
 type Change = EditDoc["changes"][number]

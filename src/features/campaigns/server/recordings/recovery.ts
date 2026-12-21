@@ -154,10 +154,14 @@ export async function step(r: Recording) {
     if (!patch) return
     if (r.lateTracks) patch.lateTracks = false
     const changed = Object.entries(patch).some(([k, v]) => r[k as keyof Recording] !== v)
+    // Fim da sessão ou faixas atrasadas: a pendência da transcrição (DND-101) é gravada junto com o áudio pronto,
+    // para que uma queda antes do enfileiramento seja reconciliada por `recoverTranscripts`.
+    const queue =
+        !(patch.open ?? r.open) && (patch.audioStatus ?? r.audioStatus) === "available" && (changed || (patch.valid ?? r.valid ?? 0) > (r.valid ?? 0)) ? randomUUID() : undefined
     const updated = await sessions().findOneAndUpdate(
         { _id: r._id, claim: r.claim, revision: r.revision },
         {
-            $set: { ...patch, attempts: 0, next: Date.now() + 1800 },
+            $set: { ...patch, attempts: 0, next: Date.now() + 1800, ...(queue ? { transcribe: queue } : {}) },
             $inc: { revision: changed ? 1 : 0 },
         },
         { returnDocument: "after" },
@@ -173,8 +177,7 @@ export async function step(r: Recording) {
         })
         await notify(updated, kind, !r.open && r.visibility === "campaign" && ["deleted", "expired"].includes(updated.audioStatus))
     }
-    // Fim da sessão ou faixas atrasadas: a transcrição (DND-101) entra na fila com as faixas prontas.
-    if (updated && !updated.open && updated.audioStatus === "available" && (changed || (updated.valid ?? 0) > (r.valid ?? 0)))
+    if (updated && queue)
         await import("./transcription/worker")
             .then((m) => m.queueTranscript(updated))
             .catch(() => logger.warn("Fila da transcrição pendente."))

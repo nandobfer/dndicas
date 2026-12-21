@@ -74,7 +74,7 @@ it("alinha entrada tardia com a primeira faixa, libera ao silenciar e revoga os 
     expect(tracks[0].removeAttribute).toHaveBeenCalledWith("src")
     expect(tracks[0].load).toHaveBeenCalled()
 })
-it("toca o trecho pedido pela transcrição só com o falante escolhido, pausa no fim e informa o tempo", () => {
+it("toca o trecho pedido pela transcrição só com a faixa de origem, pausa no fim e informa o tempo", () => {
     vi.useFakeTimers()
     const tracks: (Track & { src?: string })[] = []
     vi.stubGlobal(
@@ -89,7 +89,7 @@ it("toca o trecho pedido pela transcrição só com o falante escolhido, pausa n
     )
     const onTime = vi.fn()
     const v = render(<Player r={session} campaign="c" onTime={onTime} />)
-    v.rerender(<Player r={session} campaign="c" onTime={onTime} request={{ at: 12000, until: 13000, solo: "Bia", nonce: 1 }} />)
+    v.rerender(<Player r={session} campaign="c" onTime={onTime} request={{ at: 12000, until: 13000, solo: "two", nonce: 1 }} />)
     act(() => vi.advanceTimersByTime(300))
     expect(tracks).toHaveLength(1)
     expect(String(tracks[0]!.src)).toContain("two")

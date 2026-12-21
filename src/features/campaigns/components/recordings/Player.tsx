@@ -8,7 +8,10 @@ export function position(r: Detail, at: number, skip: boolean) {
     const interval = r.intervals.find((x) => x.end! > at)
     return interval ? Math.max(interval.start, at) : r.endedAt
 }
-/** Pedido de reprodução vindo da transcrição (DND-101): posiciona, toca e pausa em `until`; `solo` ouve só um membro. */
+/**
+ * Pedido de reprodução vindo da transcrição (DND-101): posiciona, toca e pausa em `until`; `solo` ouve só a faixa
+ * (segmento) de onde a fala foi transcrita, que não muda quando o mestre corrige o falante.
+ */
 export type PlayRequest = { at: number; until?: number; solo?: string; nonce: number }
 export function Player({ r, campaign, request, onTime }: { r: Detail; campaign: string; request?: PlayRequest; onTime?: (at: number) => void }) {
     const [time, set] = useState(r.startedAt),
@@ -56,7 +59,7 @@ export function Player({ r, campaign, request, onTime }: { r: Detail; campaign: 
                 return
             }
             const selected = r.segments.filter(
-                (s) => !s.gap && s.start <= at && at < s.end && !muted.includes(s.member) && (!part?.solo || s.member === part.solo),
+                (s) => !s.gap && s.start <= at && at < s.end && !muted.includes(s.member) && (!part?.solo || s.id === part.solo),
             )
             for (const [id, a] of audio)
                 if (!selected.some((s) => s.id === id)) {

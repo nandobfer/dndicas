@@ -7,8 +7,8 @@ import { transcribeAudio } from "@/lib/ai/transcribe"
 import { loadSessionTranscription, attributionAvailability, transcriptionAvailability } from "@/features/ai/server/session-transcription"
 import type { SessionTranscriptionSettings } from "@/features/ai/session-transcription"
 import { sessions, segments, transcripts, tracks, chunks, lines, type ChunkDoc, type LineDoc, type Recording, type Segment, type TrackDoc } from "../../../models/recordings"
-import { CHUNKING, chunkLines, planChunks, speechRegions, splitRegion, type Range } from "../../../recordings/transcript-chunking"
-import { normalizeSearch, type TranscriptStatus, type Uncertain } from "../../../recordings/transcript-types"
+import { CHUNKING, chunkLines, planChunks, speechRegions, splitRegion, trimHead, trimTail, type Range } from "../../../recordings/transcript-chunking"
+import { normalizeSearch, type FailureCode, type TranscriptStatus, type Uncertain } from "../../../recordings/transcript-types"
 import { pathFor } from "../reconciliation"
 import { notify } from "../realtime"
 import { analyze, downloadTrack, extract, workspace, TrackUnavailable } from "./audio"
@@ -60,6 +60,13 @@ export function similarity(a: string, b: string) {
  * cria a transcrição e as faixas que faltam; com o agente desligado, grava `disabled` (o dono inicia depois).
  */
 export async function queueTranscript(r: Recording, options: { start?: boolean } = {}) {
+    const queued = await enqueue(r, options)
+    // A pendência gravada com o áudio pronto só sai depois que a fila foi persistida (ou não há o que enfileirar).
+    if (r.transcribe) await sessions().updateOne({ _id: r._id, transcribe: r.transcribe }, { $unset: { transcribe: 1 } })
+    return queued
+}
+
+async function enqueue(r: Recording, options: { start?: boolean }) {
     if (!mediaAvailable(r)) return null
     const { settings } = await loadSessionTranscription()
     const enabled = settings.transcription.enabled,
@@ -92,6 +99,8 @@ export async function queueTranscript(r: Recording, options: { start?: boolean }
                 createdAt: now,
                 updatedAt: now,
             },
+            // Faixas novas invalidam uma conclusão em andamento (`settle`).
+            $inc: { generation: created ? 1 : 0 },
         },
         { upsert: true, returnDocument: "before" },
     )
@@ -161,8 +170,17 @@ export async function sweepTranscripts(options: { schedule?: boolean } = {}) {
     )
 }
 
-/** Retomada na subida e no cron (lease vencida volta à fila sozinha). */
+/**
+ * Retomada na subida e no cron (lease vencida volta à fila sozinha). Antes, reconcilia as sessões cujo áudio ficou
+ * pronto mas cujo enfileiramento não chegou a ser persistido (queda entre as duas gravações).
+ */
 export async function recoverTranscripts() {
+    if (mongoose.connection.readyState !== 1) return
+    const pending = await sessions()
+        .find({ instance: instance(), open: false, transcribe: { $exists: true } })
+        .limit(50)
+        .toArray()
+    for (const r of pending) await queueTranscript(r).catch(() => logger.warn({ session: r._id }, "Fila da transcrição pendente."))
     await sweepTranscripts()
 }
 
@@ -187,23 +205,37 @@ async function workTrack(id: string, settings: SessionTranscriptionSettings) {
         RENEW,
     )
     renew.unref?.()
-    const space = await workspace()
+    let space: Awaited<ReturnType<typeof workspace>> | undefined
     try {
+        space = await workspace()
         await processTrack(track, claim, settings, space.dir, lease.signal)
     } catch (error) {
-        if (!(error instanceof LostLease)) {
-            const attempts = track.attempts + 1
-            logger.warn({ session: track.session, attempts }, "Transcrição da faixa pendente.")
-            // A faixa que não pôde ser planejada várias vezes fica como falha (o dono pode tentar de novo).
-            const state = track.state === "pending" && attempts >= settings.transcription.attempts ? "partial" : track.state
-            await tracks().updateOne({ _id: id, claim }, { $set: { state, next: Date.now() + backoff(attempts) }, $inc: { attempts: 1 } })
-        }
+        if (!(error instanceof LostLease)) await trackFailed(track, claim, settings.transcription.attempts)
     } finally {
         clearInterval(renew)
-        await space.dispose().catch(() => {})
+        await space?.dispose().catch(() => {})
         await tracks().updateOne({ _id: id, claim }, { $unset: { claim: 1, until: 1 } })
     }
     await settle(track.session, settings).catch(() => logger.warn({ session: track.session }, "Conclusão da transcrição pendente."))
+}
+
+/**
+ * Falha de infraestrutura na faixa (diretório temporário, download, análise): tentativas limitadas com backoff. Esgotadas,
+ * a faixa fica `partial` e os trechos ainda abertos viram falha `audio`, que o dono pode tentar de novo.
+ */
+async function trackFailed(track: TrackDoc, claim: string, max: number) {
+    // O estado atual (a faixa pode ter sido planejada nesta mesma posse), não o retrato da reivindicação.
+    const current = await tracks().findOne({ _id: track._id, claim })
+    if (!current) return
+    const attempts = current.attempts + 1
+    logger.warn({ session: track.session, attempts }, "Transcrição da faixa pendente.")
+    const exhausted = attempts >= max
+    const owned = await tracks().updateOne(
+        { _id: track._id, claim, state: current.state },
+        { $set: { ...(exhausted ? { state: "partial" as const } : {}), next: Date.now() + backoff(attempts) }, $inc: { attempts: 1 } },
+    )
+    if (exhausted && owned.modifiedCount && current.state === "planned")
+        await chunks().updateMany({ segment: track._id, ...retryable(max) }, { $set: { state: "failed", attempts: max, code: "audio" } })
 }
 
 async function expireTrack(track: TrackDoc, claim: string) {
@@ -237,6 +269,8 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
         throw error
     }
     const offset = s.start
+    // Com a faixa já planejada, as falhas seguintes são contadas por trecho; o download voltou a funcionar.
+    if (track.state === "planned" && track.attempts) await tracks().updateOne({ _id: track._id, claim }, { $set: { attempts: 0 } })
     if (track.state === "pending") {
         const planned = await plan(file, s.end - s.start)
         const docs: ChunkDoc[] = planned.chunks.map((c, n) => ({
@@ -282,16 +316,28 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
             await chunks().updateMany({ segment: track._id, ...retryable(max) }, { $set: { state: "expired" } })
             break
         }
-        if (!chunk.counted) {
-            const length = chunk.end - chunk.start
-            const reserved = await transcripts().updateOne({ _id: r._id, spoken: { $lte: limit - length } }, { $inc: { spoken: length } })
-            if (!reserved.modifiedCount) {
-                await chunks().updateOne({ _id: chunk._id, state: chunk.state }, { $set: { state: "skipped" } })
-                continue
-            }
-            await chunks().updateOne({ _id: chunk._id }, { $set: { counted: true } })
+        if (!chunk.counted && !(await reserve(chunk, claim, limit))) {
+            await chunks().updateOne({ _id: chunk._id, state: chunk.state, counted: { $ne: true } }, { $set: { state: "skipped" } })
+            continue
         }
-        const audio = await extract(file, dir, { start: chunk.start - offset, end: chunk.end - offset })
+        const fail = async (code: FailureCode, choice?: { provider: string; model: string; mode: string }) => {
+            const attempts = chunk.attempts + 1
+            const next = Date.now() + backoff(attempts)
+            await chunks().updateOne({ _id: chunk._id, state: { $nin: ["done", "empty"] } }, { $set: { state: "failed", attempts, next, code, ...(choice ?? {}) } })
+            if (attempts >= max) return false
+            await tracks().updateOne({ _id: track._id, claim }, { $set: { next } })
+            return true
+        }
+        let audio: Awaited<ReturnType<typeof extract>>
+        try {
+            audio = await extract(file, dir, { start: chunk.start - offset, end: chunk.end - offset })
+        } catch {
+            // Falha persistente do FFmpeg no trecho: tentativas limitadas, e a falha fica visível para "Tentar de novo".
+            if (signal.aborted) throw new LostLease()
+            logger.warn({ session: r._id, attempts: chunk.attempts + 1 }, "Extração do trecho falhou.")
+            if (await fail("audio")) return
+            continue
+        }
         const result = await transcribeAudio({
             audio,
             mediaType: "audio/mpeg",
@@ -304,16 +350,7 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
         })
         if (!result.ok) {
             if (result.code === "aborted") throw new LostLease()
-            const attempts = chunk.attempts + 1
-            const next = Date.now() + backoff(attempts)
-            await chunks().updateOne(
-                { _id: chunk._id, state: { $nin: ["done", "empty"] } },
-                { $set: { state: "failed", attempts, next, code: result.code, provider: result.choice.provider, model: result.choice.model, mode: result.choice.mode } },
-            )
-            if (attempts < max) {
-                await tracks().updateOne({ _id: track._id, claim }, { $set: { next } })
-                return
-            }
+            if (await fail(result.code, { provider: result.choice.provider, model: result.choice.model, mode: result.choice.mode })) return
             continue
         }
         await saveChunk(chunk, claim, result, auto)
@@ -325,10 +362,51 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
     await tracks().updateOne({ _id: track._id, claim }, { $set: { state } })
 }
 
+class NoBudget extends Error {}
+/**
+ * Reserva a duração do trecho no limite da sessão e marca o trecho como reservado na mesma transação, condicionada à
+ * lease vigente e à ausência de reserva: uma retomada nunca reserva duas vezes o mesmo trecho.
+ */
+async function reserve(chunk: ChunkDoc, claim: string, limit: number) {
+    const length = chunk.end - chunk.start
+    try {
+        await mongoose.connection.transaction(async (session) => {
+            const owned = await tracks().updateOne({ _id: chunk.segment, claim }, { $set: { until: Date.now() + LEASE } }, { session })
+            if (!owned.matchedCount) throw new LostLease()
+            const marked = await chunks().updateOne({ _id: chunk._id, counted: { $ne: true } }, { $set: { counted: true } }, { session })
+            if (!marked.modifiedCount) return
+            const reserved = await transcripts().updateOne({ _id: chunk.session, spoken: { $lte: limit - length } }, { $inc: { spoken: length } }, { session })
+            if (!reserved.modifiedCount) throw new NoBudget()
+        })
+    } catch (error) {
+        if (error instanceof NoBudget) return false
+        throw error
+    }
+    return true
+}
+
 type Success = Extract<Awaited<ReturnType<typeof transcribeAudio>>, { ok: true }>
+/** Texto já gravado do trecho vizinho na mesma faixa (os trechos de uma faixa são gravados em série, pela lease). */
+async function neighborText(chunk: ChunkDoc, step: -1 | 1) {
+    const id = `${chunk.segment}:${chunk.n + step}`
+    if (!(await chunks().findOne({ _id: id, state: "done" }))) return null
+    const rows = await lines().find({ chunk: id }).sort({ at: 1, _id: 1 }).project<Pick<LineDoc, "machine">>({ machine: 1 }).toArray()
+    return rows.map((l) => l.machine.text).join(" ")
+}
+
 async function saveChunk(chunk: ChunkDoc, claim: string, result: Success, auto: ReturnType<typeof autoCharacter>) {
-    const rows = chunkLines(chunk, result.text, result.segments)
-    const empty = !rows.length
+    let rows = chunkLines(chunk, result.text, result.segments)
+    const spoke = rows.length > 0
+    // Reconcilia a borda forçada com o vizinho já gravado: a fala da sobreposição fica só uma vez.
+    if (spoke && chunk.forced.start) {
+        const previous = await neighborText(chunk, -1)
+        if (previous) rows = trimHead(rows, previous)
+    }
+    if (rows.length && chunk.forced.end) {
+        const next = await neighborText(chunk, 1)
+        if (next) rows = trimTail(rows, next)
+    }
+    const empty = !spoke
     const docs: LineDoc[] = (empty ? [{ start: chunk.own.start, end: chunk.own.end, text: "", corte: false }] : rows).map((row, k) => ({
         _id: `${chunk._id}:${k}`,
         session: chunk.session,
@@ -352,7 +430,7 @@ async function saveChunk(chunk: ChunkDoc, claim: string, result: Success, auto: 
             { session },
         )
         if (!done.modifiedCount) throw new LostLease()
-        await lines().bulkWrite(docs.map((d) => ({ updateOne: { filter: { _id: d._id }, update: { $setOnInsert: d }, upsert: true } })), { session })
+        if (docs.length) await lines().bulkWrite(docs.map((d) => ({ updateOne: { filter: { _id: d._id }, update: { $setOnInsert: d }, upsert: true } })), { session })
     })
 }
 
@@ -418,8 +496,7 @@ export async function counters(id: string, max: number) {
 export async function settle(id: string, settings: SessionTranscriptionSettings) {
     const t = await transcripts().findOne({ _id: id })
     if (!t || !ACTIVE.includes(t.status)) return
-    const c = await counters(id, settings.transcription.attempts)
-    if (c.open) return progress(id)
+    if ((await counters(id, settings.transcription.attempts)).open) return progress(id)
     const claim = randomUUID(),
         now = Date.now()
     const owned = await transcripts().findOneAndUpdate(
@@ -443,14 +520,24 @@ export async function settle(id: string, settings: SessionTranscriptionSettings)
     try {
         await markEcho(id)
         if ((await attributionAvailability(settings.attribution)).available) await suggestCharacters(owned, settings.attribution, lease.signal)
+        // Os contadores são lidos de novo depois da reivindicação e das sugestões, e a escrita final só vale para a mesma
+        // geração da fila: uma faixa que entrou durante a conclusão mantém a transcrição ativa.
+        const c = await counters(id, settings.transcription.attempts)
+        if (c.open) {
+            wakeTranscripts()
+            return
+        }
         const status: TranscriptStatus = c.skipped ? "limit" : c.failed || c.expired ? (c.done ? "partial" : "failed") : "done"
         const done = Date.now()
         const updated = await transcripts().findOneAndUpdate(
-            { _id: id, claim, status: { $in: ACTIVE } },
+            { _id: id, claim, status: { $in: ACTIVE }, generation: owned.generation ?? { $exists: false } },
             { $set: { status, notifiedAt: done, updatedAt: done }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } },
             { returnDocument: "after" },
         )
-        if (!updated) return
+        if (!updated) {
+            wakeTranscripts()
+            return
+        }
         const r = await sessions().findOne({ _id: id })
         if (r) await notify(r, "transcript", false, false)
     } finally {

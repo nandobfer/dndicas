@@ -1,9 +1,11 @@
 /**
  * Segmentação das faixas para a transcrição (DND-101). Função pura: o worker detecta os silêncios com o ffmpeg e esta
  * função decide os trechos. Os cortes caem no silêncio; uma fala contínua longa demais é cortada à força com
- * sobreposição, e cada linha pertence a um só trecho pelo ponto médio (sem fala duplicada nas bordas).
+ * sobreposição: o que fica inteiro na sobreposição pertence ao vizinho, e o texto repetido na borda é reconciliado
+ * com a resposta do vizinho (`trimHead`/`trimTail`) antes de gravar, com ou sem marcação de tempo do provedor.
  * Todos os tempos em ms, relativos ao início da faixa.
  */
+import { normalizeSearch } from "./transcript-types"
 
 export type Range = { start: number; end: number }
 export type PlannedChunk = {
@@ -100,7 +102,10 @@ export type ChunkLine = { start: number; end: number; text: string; corte: boole
 
 /**
  * Converte o resultado de um trecho em linhas. Com segmentos, cada um vira uma linha deslocada do início do trecho;
- * sem eles, o trecho inteiro vira uma linha. Nas bordas forçadas, só fica a linha com o ponto médio na faixa própria.
+ * sem eles, o trecho inteiro vira uma linha. Nas bordas forçadas, a linha inteira dentro da sobreposição (fora da
+ * faixa própria) é do vizinho, que a cobre na faixa dele; a que cruza a borda fica e o texto repetido é cortado
+ * depois, contra a resposta do vizinho. Decidir só pelo ponto médio duplicaria a fala sem marcação de tempo e
+ * perderia ou duplicaria a frase quando cada janela a divide de um jeito.
  */
 export function chunkLines(chunk: PlannedChunk, text: string, segments: readonly { text: string; start: number; end: number }[] | null): ChunkLine[] {
     const rows = segments?.length
@@ -109,15 +114,75 @@ export function chunkLines(chunk: PlannedChunk, text: string, segments: readonly
     const out: ChunkLine[] = []
     for (const row of rows) {
         if (!row.text) continue
-        const middle = (row.start + Math.min(row.end, chunk.end)) / 2
-        if (chunk.forced.start && middle < chunk.own.start) continue
-        if (chunk.forced.end && middle >= chunk.own.end) continue
+        if (chunk.forced.start && Math.min(row.end, chunk.end) <= chunk.own.start) continue
+        if (chunk.forced.end && row.start >= chunk.own.end) continue
         const start = Math.max(chunk.start, Math.min(row.start, chunk.end)),
             end = Math.max(start, Math.min(row.end, chunk.end))
         const corte = (chunk.forced.start && start < chunk.own.start + CHUNKING.overlap) || (chunk.forced.end && end > chunk.own.end - CHUNKING.overlap)
         out.push({ start, end, text: row.text, corte })
     }
     return out
+}
+
+type Word = { raw: string; key: string }
+const wordsOf = (text: string): Word[] =>
+    text
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((raw) => ({ raw, key: normalizeSearch(raw).replace(/[^\p{L}\p{N}]+/gu, "") }))
+
+/**
+ * Quantas palavras do fim de `before` se repetem no começo de `after` (a fala da sobreposição transcrita pelos dois
+ * trechos). Sem acento, caixa e pontuação; a primeira palavra de `after` e a última de `before` podem vir truncadas
+ * pelo corte. Exige ao menos duas palavras idênticas, para não cortar fala por coincidência.
+ */
+export function overlapWords(before: string, after: string, max = 24) {
+    const x = wordsOf(before).filter((w) => w.key),
+        y = wordsOf(after).filter((w) => w.key)
+    for (let k = Math.min(max, x.length, y.length); k >= 2; k--) {
+        let exact = 0,
+            ok = true
+        for (let j = 0; j < k && ok; j++) {
+            const a = x[x.length - k + j]!.key,
+                b = y[j]!.key
+            if (a === b) exact++
+            else if (!((j === 0 && a.endsWith(b)) || (j === k - 1 && b.startsWith(a)))) ok = false
+        }
+        if (ok && exact >= 2) return k
+    }
+    return 0
+}
+
+/** Remove `count` palavras (com a pontuação solta entre elas) do começo ou do fim das linhas. */
+function dropWords(rows: readonly ChunkLine[], count: number, from: "head" | "tail"): ChunkLine[] {
+    const out = rows.map((r) => ({ ...r }))
+    const order = from === "head" ? out : [...out].reverse()
+    let left = count
+    for (const row of order) {
+        if (!left) break
+        const words = wordsOf(row.text)
+        const list = from === "head" ? words : [...words].reverse()
+        let cut = 0
+        while (cut < list.length && (left > 0 || !list[cut]!.key)) {
+            if (list[cut]!.key) left--
+            cut++
+        }
+        const kept = from === "head" ? words.slice(cut) : words.slice(0, words.length - cut)
+        row.text = kept.map((w) => w.raw).join(" ")
+    }
+    return out.filter((r) => r.text.trim())
+}
+
+/** Corta do começo do trecho a fala que o trecho anterior (`previous`, já gravado) transcreveu na sobreposição. */
+export function trimHead(rows: readonly ChunkLine[], previous: string): ChunkLine[] {
+    const k = overlapWords(previous, rows.map((r) => r.text).join(" "))
+    return k ? dropWords(rows, k, "head") : [...rows]
+}
+
+/** Corta do fim do trecho a fala que o trecho seguinte (`next`, já gravado) transcreveu na sobreposição. */
+export function trimTail(rows: readonly ChunkLine[], next: string): ChunkLine[] {
+    const k = overlapWords(rows.map((r) => r.text).join(" "), next)
+    return k ? dropWords(rows, k, "tail") : [...rows]
 }
 
 /** Interpreta a saída do `silencedetect` do ffmpeg (stderr) em silêncios, em ms. */

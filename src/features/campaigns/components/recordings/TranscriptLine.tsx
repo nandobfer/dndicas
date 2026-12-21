@@ -52,20 +52,37 @@ export function parseRef(value: string): LineSave["character"] {
     return kind === "narration" ? { kind: "narration" } : { kind: kind as "character" | "npc", id: id! }
 }
 
-function Editor({ line, people, candidates, pending, onSave, onCancel }: { line: Line; people: Person[]; candidates: CharacterRef[]; pending: boolean; onSave: (patch: LineSave) => void; onCancel: () => void }) {
-    const [text, setText] = useState(line.text),
-        [speaker, setSpeaker] = useState(line.member),
-        [character, setCharacter] = useState(refKey(line.character))
+function Editor({
+    line,
+    people,
+    candidates,
+    pending,
+    onSave,
+    onCancel,
+}: {
+    line: Line
+    people: Person[]
+    candidates: CharacterRef[]
+    pending: boolean
+    onSave: (patch: LineSave, revision: number) => void
+    onCancel: () => void
+}) {
+    // Retrato da fala na abertura do editor: uma atualização em tempo real (outra aba) não muda a base da comparação
+    // nem a revisão enviada, então só vai o que foi alterado aqui, e a revisão antiga recebe o conflito do servidor.
+    const [initial] = useState(() => ({ text: line.text, speaker: line.member, character: refKey(line.character), revision: line.revision ?? 0 }))
+    const [text, setText] = useState(initial.text),
+        [speaker, setSpeaker] = useState(initial.speaker),
+        [character, setCharacter] = useState(initial.character)
     return (
         <form
             className="mt-2 space-y-2"
             onSubmit={(e) => {
                 e.preventDefault()
                 const patch: LineSave = {}
-                if (text.trim() !== line.text) patch.text = text.trim()
-                if (speaker !== line.member) patch.speaker = speaker
-                if (character !== refKey(line.character)) patch.character = parseRef(character)
-                onSave(patch)
+                if (text.trim() !== initial.text) patch.text = text.trim()
+                if (speaker !== initial.speaker) patch.speaker = speaker
+                if (character !== initial.character) patch.character = parseRef(character)
+                onSave(patch, initial.revision)
             }}
         >
             <Textarea aria-label="Texto da fala" value={text} onChange={(e) => setText(e.target.value)} />
@@ -125,7 +142,7 @@ export type LineProps = {
     pending: boolean
     onPlay: (line: Line, solo: boolean) => void
     onSelect: (line: Line, on: boolean) => void
-    onSave: (line: Line, patch: LineSave, done: () => void) => void
+    onSave: (line: Line, patch: LineSave, revision: number, done: () => void) => void
     onHistory: (line: Line) => void
 }
 
@@ -187,7 +204,7 @@ export const TranscriptLine = memo(function TranscriptLine(p: LineProps) {
                     candidates={p.candidates}
                     pending={p.pending}
                     onCancel={() => edit(false)}
-                    onSave={(patch) => (Object.keys(patch).length ? p.onSave(line, patch, () => edit(false)) : edit(false))}
+                    onSave={(patch, revision) => (Object.keys(patch).length ? p.onSave(line, patch, revision, () => edit(false)) : edit(false))}
                 />
             ) : (
                 <p className="mt-1 whitespace-pre-wrap">{line.text ? highlight(line.text, p.term) : <em className="text-muted-foreground">[inaudível]</em>}</p>

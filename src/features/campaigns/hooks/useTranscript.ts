@@ -24,15 +24,17 @@ export function useTranscript(c: Campaign, rid: string) {
     })
 }
 
-type Param = { around?: string; after?: string; before?: string }
-/** Linhas em páginas pelo cursor `(at, id)`; com `anchor`, a janela começa em volta da linha (ocorrência da busca). */
-export function useTranscriptLines(c: Campaign, rid: string, anchor: string | null, enabled: boolean) {
+type Param = { around?: string; at?: string; after?: string; before?: string }
+/** Ponto de partida da janela de linhas: uma ocorrência da busca ou o tempo do player ("Acompanhar reprodução"). */
+export type LinesAnchor = { line: string } | { at: number } | null
+/** Linhas em páginas pelo cursor `(at, id)`; com `anchor`, a janela começa em volta da linha ou do horário. */
+export function useTranscriptLines(c: Campaign, rid: string, anchor: LinesAnchor, enabled: boolean) {
     return useInfiniteQuery({
-        queryKey: key(c, rid, "lines", anchor ?? ""),
+        queryKey: key(c, rid, "lines", anchor ? ("line" in anchor ? `line:${anchor.line}` : `at:${anchor.at}`) : ""),
         gcTime: 0,
         retry: false,
         enabled,
-        initialPageParam: (anchor ? { around: anchor } : {}) as Param,
+        initialPageParam: (anchor ? ("line" in anchor ? { around: anchor.line } : { at: String(Math.round(anchor.at)) }) : {}) as Param,
         queryFn: ({ pageParam, signal }) => get<LinesPage>(`${root(c, rid)}/lines?${new URLSearchParams({ ...pageParam, limit: "200" })}`, signal),
         getNextPageParam: (last): Param | undefined => (last.next ? { after: last.next } : undefined),
         getPreviousPageParam: (first): Param | undefined => (first.previous ? { before: first.previous } : undefined),

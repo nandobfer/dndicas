@@ -18,12 +18,15 @@ export function sortLines(lines: readonly TranscriptLine[]) {
     return [...lines].sort((a, b) => a.at - b.at || a.member.localeCompare(b.member) || a.id.localeCompare(b.id))
 }
 
-/** Agrupa linhas que se sobrepõem no tempo; um grupo só tem mais de uma linha se houver falantes diferentes. */
+/**
+ * Agrupa linhas que se sobrepõem no tempo; um grupo só tem mais de uma linha se vierem de microfones diferentes
+ * (a faixa de origem, que não muda quando o mestre corrige o falante).
+ */
 export function simultaneous(lines: readonly TranscriptLine[]): TranscriptLine[][] {
     const groups: { end: number; lines: TranscriptLine[] }[] = []
     for (const line of sortLines(lines)) {
         const last = groups.at(-1)
-        if (last && line.at < last.end && last.lines.some((x) => x.member !== line.member)) {
+        if (last && line.at < last.end && last.lines.some((x) => x.track !== line.track)) {
             last.lines.push(line)
             last.end = Math.max(last.end, line.end)
         } else groups.push({ end: line.end, lines: [line] })
@@ -31,19 +34,28 @@ export function simultaneous(lines: readonly TranscriptLine[]): TranscriptLine[]
     return groups.map((g) => g.lines)
 }
 
-export function buildTimeline(lines: readonly TranscriptLine[], r: Pick<Detail, "startedAt" | "intervals" | "segments" | "people">): TimelineItem[] {
+/**
+ * `evidence`: as linhas carregadas antes dos filtros (o silêncio é ausência de qualquer fala, não das falas visíveis).
+ * `coverage`: o intervalo de tempo que as linhas carregadas cobrem de fato; fora dele, nada é afirmado (janela
+ * paginada ou aberta por uma ocorrência da busca no meio da sessão).
+ */
+export type TimelineOptions = { evidence?: readonly TranscriptLine[]; coverage?: { start: number; end: number } }
+
+export function buildTimeline(lines: readonly TranscriptLine[], r: Pick<Detail, "startedAt" | "intervals" | "segments" | "people">, options: TimelineOptions = {}): TimelineItem[] {
     const items: TimelineItem[] = []
     const groups = simultaneous(lines)
     const intervals = r.intervals.filter((i) => i.end !== undefined) as { start: number; end: number }[]
+    const coverage = options.coverage ?? { start: intervals[0]?.start ?? r.startedAt, end: Number.POSITIVE_INFINITY }
+    const inside = (at: number) => coverage.start <= at && at <= coverage.end
     const name = (member: string) => r.people.find((p) => p.id === member)?.name ?? "Participante"
     const dividers: TimelineItem[] = []
     for (let k = 1; k < intervals.length; k++) {
         const at = intervals[k - 1]!.end,
             length = intervals[k]!.start - at
-        if (length > 0) dividers.push({ type: "pause", key: `pause:${k}`, at, length, label: `Gravação pausada · ${duration(length)}` })
+        if (length > 0 && inside(at)) dividers.push({ type: "pause", key: `pause:${k}`, at, length, label: `Gravação pausada · ${duration(length)}` })
     }
     for (const s of r.segments)
-        if (s.gap && s.end > s.start)
+        if (s.gap && s.end > s.start && inside(s.start))
             dividers.push({
                 type: "gap",
                 key: `gap:${s.id}`,
@@ -53,8 +65,8 @@ export function buildTimeline(lines: readonly TranscriptLine[], r: Pick<Detail, 
                 label: `Lacuna · áudio de ${name(s.member)} indisponível ${clock(s.start - r.startedAt)}–${clock(s.end - r.startedAt)}`,
             })
     // Silêncio: nenhuma linha por mais do que o limiar, dentro de um intervalo gravado.
-    let cursor = intervals[0]?.start ?? r.startedAt
-    for (const g of groups) {
+    let cursor = coverage.start
+    for (const g of simultaneous(options.evidence ?? lines)) {
         const at = g[0]!.at
         const interval = intervals.find((i) => i.start <= at && at <= i.end)
         const from = interval ? Math.max(cursor, interval.start) : cursor

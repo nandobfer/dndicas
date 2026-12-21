@@ -47,6 +47,8 @@ export type TranscriptLine = {
     end: number
     /** Dono do microfone (ou o falante corrigido pelo mestre). */
     member: string
+    /** Faixa (segmento) de onde a fala foi transcrita: o que o ▶ reproduz, mesmo com o falante corrigido. */
+    track: string
     text: string
     character: { kind: CharacterKind; label: string; id?: string } | null
     uncertain: Uncertain[]
