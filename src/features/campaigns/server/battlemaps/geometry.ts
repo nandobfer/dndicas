@@ -44,25 +44,42 @@ export async function savedGeometry(
 
 /**
  * Rascunhos anteriores ao DND-117 (sem `savedAt`): o salvamento efetivo é a revisão gravada pela operação Salvar mapa,
- * mesmo quando salva de novo um conteúdo idêntico. `save` marca `data.saved` com a própria revisão, e a assinatura da
- * operação (`route.ts`: `[id, cmd, If-Match, X-Access-Version, corpo]`) confirma que o comando foi `save`, e não um
- * descarte que voltou ao conteúdo salvo. Vale o mais recente desses salvamentos entre todos os rascunhos.
+ * mesmo quando salva de novo um conteúdo idêntico e qualquer que seja o corpo do pedido (o comando o ignora). Só `save`
+ * e `discard` deixam `data.saved` igual à própria revisão; o salvamento se reconhece pelo estado que ele exige e produz:
+ * a revisão anterior do mesmo rascunho tinha `current` igual a `accepted`, e o `lastSaved` gravado é esse `current`. Um
+ * descarte parte de uma edição pendente (`current` diferente de `accepted`) ou grava o `lastSaved` anterior, e por isso
+ * não passa. Resta o descarte sem efeito num rascunho já salvo, idêntico ao salvamento: a assinatura da operação
+ * (`route.ts`: `[id, cmd, If-Match, X-Access-Version, corpo]`) o exclui para os corpos que a rota grava (`{}` do
+ * cliente ou `null` sem corpo). Vale o mais recente desses salvamentos entre todos os rascunhos.
  */
 async function legacySave(campaignId: string, filter: Record<string, unknown>, session: ClientSession | null) {
+    type Row = { id: string; revision: number; createdAt: Date; signature: string; data: { lastSaved?: { graph?: unknown } } }
     const rows = await Versions.find({ ...filter, $expr: { $eq: ["$data.saved", "$revision"] } })
         .select("id revision createdAt signature data.lastSaved")
         .session(session)
-        .lean<{ id: string; revision: number; createdAt: Date; signature: string; data: { lastSaved?: { graph?: unknown } } }[]>()
+        .lean<Row[]>()
     if (!rows.length) return undefined
+    const prior = await Versions.find({ campaignId, $or: rows.map((r) => ({ id: r.id, revision: r.revision - 1 })) })
+        .select("id revision data.current data.accepted")
+        .session(session)
+        .lean<{ id: string; revision: number; data: { current?: unknown; accepted?: unknown } }[]>()
+    const before = new Map(prior.map((p) => [`${p.id}:${p.revision}`, p.data]))
     const campaign = await CampaignModel.findById(campaignId).select("accessVersion").session(session).lean()
     const versions = Array.from({ length: Math.max(1, campaign?.accessVersion ?? 1) + 1 }, (_, n) => n)
-    const saved = (row: (typeof rows)[number]) =>
-        versions.some(
-            (v) =>
-                createHash("sha256")
-                    .update(JSON.stringify([row.id, "save", row.revision - 1, v, {}]))
-                    .digest("hex") === row.signature,
+    const discarded = (row: Row) =>
+        versions.some((v) =>
+            [{}, null].some(
+                (body) =>
+                    createHash("sha256")
+                        .update(JSON.stringify([row.id, "discard", row.revision - 1, v, body]))
+                        .digest("hex") === row.signature,
+            ),
         )
+    const saved = (row: Row) => {
+        const prev = before.get(`${row.id}:${row.revision - 1}`)
+        if (!prev?.current || JSON.stringify(prev.current) !== JSON.stringify(prev.accepted)) return false
+        return JSON.stringify(row.data.lastSaved) === JSON.stringify(prev.current) && !discarded(row)
+    }
     let best: { at: number; graph?: unknown } | undefined
     for (const row of rows) {
         const at = new Date(row.createdAt).getTime()

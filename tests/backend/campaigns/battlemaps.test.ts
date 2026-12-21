@@ -588,12 +588,17 @@ async function forkSaved(d: Draft, secret: boolean, savedAt?: string) {
     const fork = String(new mongoose.Types.ObjectId()),
         graph = structuredClone(latest.data.lastSaved!.graph)
     graph.doors[0].secret = secret
-    const data = { ...latest.data, id: fork, revision: 1, saved: 1, lastSaved: { ...latest.data.lastSaved!, graph } }
+    const content = { ...latest.data.lastSaved!, graph }
+    // Revisão 0 aprovada e ainda não salva; a revisão 1 é o Salvar mapa (pré-condição e resultado de `save`).
+    const approved = { ...latest.data, id: fork, revision: 0, current: content, accepted: content }
+    delete approved.saved
+    delete approved.lastSaved
+    delete approved.savedAt
+    const data = { ...approved, revision: 1, saved: 1, lastSaved: content }
     if (savedAt) data.savedAt = savedAt
-    else delete data.savedAt
-    // Mesma assinatura que a rota grava para o comando Salvar mapa (If-Match 0, X-Access-Version 1, corpo {}).
-    const signature = createHash("sha256").update(JSON.stringify([fork, "save", 0, 1, {}])).digest("hex")
-    await Versions.create({ campaignId: id, owner: latest.owner, id: fork, revision: 1, operation: crypto.randomUUID(), signature, data })
+    const base = { campaignId: id, owner: latest.owner, id: fork, signature: "x" }
+    await Versions.create({ ...base, revision: 0, operation: crypto.randomUUID(), data: approved })
+    await Versions.create({ ...base, revision: 1, operation: crypto.randomUUID(), data })
 }
 async function sceneDoorSecret(d: Draft) {
     const created = await sceneCall("POST", [], 0, { name: `Cena ${crypto.randomUUID()}`, mapId: d.mapId, mapVersionId: d.versionId })
@@ -633,17 +638,50 @@ it("rascunhos legados sem savedAt usam a revisão que de fato salvou, não a úl
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(false)
 }, 30000)
-it("rascunhos legados: salvar A de novo com o mesmo conteúdo, depois de B, volta a valer A", async () => {
+// POST sem corpo: a rota assina com `null` e o comando Salvar mapa ignora o corpo.
+function bare(d: Draft, cmd: string) {
+    return data(
+        GET(
+            new NextRequest("http://localhost/", {
+                method: "POST",
+                headers: { "X-Operation": crypto.randomUUID(), "X-Access-Version": "1", "If-Match": String(d.revision) },
+            }),
+            { params: Promise.resolve({ id, path: [d.id, cmd] }) },
+        ),
+    )
+}
+it.each([
+    ["corpo {}", (d: Draft) => update(d, "save")],
+    ["sem corpo", (d: Draft) => bare(d, "save")],
+    ["corpo qualquer", (d: Draft) => update(d, "save", { qualquer: 1 })],
+])("rascunhos legados: salvar A de novo com o mesmo conteúdo (%s), depois de B, volta a valer A", async (_, resave) => {
     const a = await correctedMap()
     await new Promise((r) => setTimeout(r, 5))
     await forkSaved(a, false)
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(false)
     await new Promise((r) => setTimeout(r, 5))
-    const resaved = await update(a, "save")
+    const resaved = await resave(a)
     expect(JSON.stringify(resaved.lastSaved)).toBe(JSON.stringify(a.lastSaved))
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(true)
+}, 30000)
+it("rascunhos legados: descartes em A, com ou sem corpo, não contam como salvamento", async () => {
+    const a = await correctedMap()
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, false)
+    await new Promise((r) => setTimeout(r, 5))
+    // Descarte sem efeito num rascunho já salvo: mesmo estado de um novo salvamento, separado pela assinatura.
+    let d = await bare(a, "discard")
+    expect(d.saved).toBe(d.revision)
+    d = await update(d, "discard")
+    // Descarte de uma edição pendente, com corpo qualquer: separado pelo estado anterior.
+    const changed = structuredClone(a.current.graph)
+    changed.doors[0].locked = !changed.doors[0].locked
+    const dirty = await update(d, "edit", { graph: changed, lights: [], resolved: a.current.issues.map((i) => i.key) })
+    expect((await update(dirty, "discard", { qualquer: 1 })).saved).toBe(dirty.revision + 1)
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    expect(await sceneDoorSecret(a)).toBe(false)
 }, 30000)
 it("porta aprovada ausente na cena liga a recuperação e entra na parede existente sem mexer nas outras portas", async () => {
     const d = await correctedMap()
