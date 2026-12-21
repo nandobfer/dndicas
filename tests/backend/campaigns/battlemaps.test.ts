@@ -385,7 +385,7 @@ async function artReady() {
     return d
 }
 const analyses = () => Jobs.countDocuments({ campaignId: id, request: { $in: ["review", "detect"] } })
-it("aprova manualmente a arte com a confer\u00eancia desativada, salva e aplica sem an\u00e1lise nem cobran\u00e7a", async () => {
+it("aprova manualmente a arte com a conferência desativada, salva e aplica sem análise nem cobrança", async () => {
     const d = await artReady()
     m.vision = false
     const calls = m.generate.mock.calls.length
@@ -402,7 +402,7 @@ it("aprova manualmente a arte com a confer\u00eancia desativada, salva e aplica 
     const audit = JSON.stringify(m.audit.mock.calls)
     expect(audit).toContain('"approval":"manual"')
 }, 30000)
-it("exige decidir as pend\u00eancias de uma an\u00e1lise feita e registra a aprova\u00e7\u00e3o com IA", async () => {
+it("exige decidir as pendências de uma análise feita e registra a aprovação com IA", async () => {
     let d = await generate(await artReady(), "review")
     expect(d.current.issues.length).toBeGreaterThan(0)
     expect((await call(d.id + "/approve", {}, d.revision)).status).toBe(400)
@@ -410,7 +410,7 @@ it("exige decidir as pend\u00eancias de uma an\u00e1lise feita e registra a apro
     d = await update(d, "approve")
     expect(d.current.approval).toBe("ai")
 }, 30000)
-it("mant\u00e9m salv\u00e1vel o rascunho aprovado antes do DND-115 (checked sem approval)", async () => {
+it("mantém salvável o rascunho aprovado antes do DND-115 (checked sem approval)", async () => {
     let d = await generate(await artReady(), "review")
     d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: d.current.issues.map((i) => i.key) })
     d = await update(d, "approve")
@@ -419,7 +419,22 @@ it("mant\u00e9m salv\u00e1vel o rascunho aprovado antes do DND-115 (checked sem 
     expect(legacy.current.approval).toBeUndefined()
     expect((await update(legacy, "save")).mapId).toBeTruthy()
 }, 30000)
-it("limpa a aprova\u00e7\u00e3o ao editar e recusa salvar sem nova aprova\u00e7\u00e3o", async () => {
+it("upload legado editado manualmente (checked só pela pendência manual) é aprovado e auditado como manual", async () => {
+    const d = await artReady()
+    const manual = { key: "manual", message: "Confira a geometria editada manualmente.", a: { x: 0, y: 0 }, b: { x: d.width, y: d.height } }
+    await Versions.updateOne(
+        { id: d.id, revision: d.revision },
+        { $set: { "data.current.checked": true, "data.current.issues": [manual], "data.current.resolved": ["manual"] } },
+    )
+    const legacy = await data(call(d.id))
+    expect(legacy.current.checked).toBe(true)
+    m.audit.mockClear()
+    const approved = await update(legacy, "approve")
+    expect(approved.current.approval).toBe("manual")
+    expect(JSON.stringify(m.audit.mock.calls)).toContain('"approval":"manual"')
+    expect(JSON.stringify(m.audit.mock.calls)).not.toContain('"approval":"ai"')
+}, 30000)
+it("limpa a aprovação ao editar e recusa salvar sem nova aprovação", async () => {
     let d = await update(await artReady(), "approve")
     expect(d.current.approval).toBe("manual")
     append(d.current.graph, { a: { x: 70, y: 70 }, b: { x: 70, y: 350 } })
@@ -428,7 +443,7 @@ it("limpa a aprova\u00e7\u00e3o ao editar e recusa salvar sem nova aprova\u00e7\
     expect((await call(d.id + "/save", {}, d.revision)).status).toBe(409)
     expect(await Maps.countDocuments({ campaignId: id })).toBe(0)
 }, 30000)
-it("falha da confer\u00eancia preserva a arte e a aprova\u00e7\u00e3o manual continua poss\u00edvel", async () => {
+it("falha da conferência preserva a arte e a aprovação manual continua possível", async () => {
     const d = await artReady()
     m.generate.mockImplementationOnce(async ({ dispatch }) => {
         await dispatch()
@@ -463,7 +478,7 @@ it("informa disponibilidade por etapa sem saldo e se a pessoa pode configurar", 
     expect(a.configurable).toBe(false)
     expect(JSON.stringify(a)).not.toMatch(/remaining|next/)
 })
-it("imagens de battlemap n\u00e3o consomem nem s\u00e3o bloqueadas pela cota de m\u00eddia", async () => {
+it("imagens de battlemap não consomem nem são bloqueadas pela cota de mídia", async () => {
     const { quota } = await import("@/features/campaigns/server/media/generations")
     const who = { campaignId: id, userId: "owner", memberId: "", owner: true } as Parameters<typeof quota>[0]
     await artReady()

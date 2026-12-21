@@ -12,7 +12,7 @@ const plan = {
 }
 exports.fixtures = {
     "@/features/ai/server/settings": `export const availability=async()=>({available:true}), getImageGeneratorSettings=async()=>({settings:{provider:'openai',model:'gpt-image-1'},availability:{available:true}})`,
-    "@/features/ai/server/battlemaps": `const model={provider:'openai',model:'simulado',instructions:'teste'};export const loadBattlemap=async()=>({settings:{plan:model,vision:model,campaign:10,user:10}})`,
+    "@/features/ai/server/battlemaps": `const model={provider:'openai',model:'simulado',instructions:'teste'};export const loadBattlemap=async()=>({settings:{plan:model,vision:model}})`,
     "@/lib/ai/stream": `export async function generateAiText({dispatch,messages}){
         await dispatch();if(!messages)return {text:JSON.stringify(${JSON.stringify(plan)})}
         const {width,height}=await global.labSharp(messages[0].content[1].image).metadata()
@@ -27,19 +27,33 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     master.on("response", async (r) => {
         if (r.status() >= 400) console.warn(r.status(), r.url(), await r.text())
     })
-    master.on("dialog", (d) => d.accept())
+    // DND-115: o fluxo não usa caixas nativas. Qualquer alert/confirm/prompt reprova a validação.
+    const native = []
+    master.on("dialog", async (d) => {
+        native.push(`${d.type()}: ${d.message()}`)
+        await d.dismiss()
+    })
     const click = (name) => master.getByText(name, { exact: true }).first().click(),
+        // Clica no controle e, se ele abrir a confirmação Glass (alertdialog), confirma pelo próprio DOM.
+        step = async (name, confirm = name) => {
+            await master.getByRole("button", { name, exact: true }).last().click()
+            const box = master.getByRole("alertdialog")
+            if (await box.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
+                await box.getByRole("button", { name: confirm, exact: true }).click()
+                await box.waitFor({ state: "hidden" })
+            }
+            assert.deepEqual(native, [], "caixa nativa aberta pelo fluxo de battlemaps")
+        },
         shot = (name) => master.screenshot({ path: `${out}/${name}.jpg`, quality: 83, animations: "disabled" })
     await master.goto(route.split("?")[0])
     await click("Mapas")
     await click("Gerar mapa com IA")
     await master.getByLabel("Nome", { exact: true }).last().fill("Cripta")
     await master.getByPlaceholder(/Descreva as salas/).fill("Três câmaras, salão, duas entradas e passagem secreta")
-    await click("Criar preparação")
-    await click("Gerar planta")
-    await click("Aprovar planta")
-    await click("Gerar imagem")
-    await click("Conferir arte")
+    await step("Solicitar planta")
+    await step("Aprovar planta")
+    await step("Gerar arte")
+    await step("Conferir com IA")
     await master.getByText("Localizar").waitFor()
     const fit = () => master.getByRole("button", { name: "Ajustar à tela" }).last().click()
     await master
@@ -68,14 +82,14 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await master.getByText(/Passagem bloqueada/).waitFor({ state: "hidden" })
     await shot("passagem")
     await click("Encerrar teste")
-    await click("Aceitar sugestão")
+    await step("Aceitar sugestão", "Substituir parede")
     await shot("correcao")
     while (await master.getByText("Manter e marcar revisada").count()) await click("Manter e marcar revisada")
-    await click("Guardar ajustes")
-    await click("Aprovar revisão")
-    await click("Salvar mapa")
-    await click("Aplicar à cena")
-    await click("Confirmar aplicação privada")
+    await step("Guardar ajustes")
+    await step("Aprovar revisão")
+    await step("Salvar mapa")
+    await step("Aplicar à cena")
+    await step("Aplicar como preparação privada", "Aplicar à cena")
     await master.getByText(/Preparação vinculada/).waitFor()
     await master
         .getByText(/Roda: zoom/)
@@ -171,14 +185,14 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
         .last()
         .waitFor()
     await shot("upload")
-    await click("Aceitar sugestão")
+    await step("Aceitar sugestão", "Substituir parede")
     while (await master.getByText("Manter e marcar revisada").count()) await click("Manter e marcar revisada")
-    await click("Guardar ajustes")
-    await click("Aprovar revisão")
-    await click("Salvar mapa")
-    await click("Aplicar à cena")
+    await step("Guardar ajustes")
+    await step("Aprovar revisão")
+    await step("Salvar mapa")
+    await step("Aplicar à cena")
     await click("Entrada")
-    await click("Confirmar aplicação privada")
+    await step("Aplicar como preparação privada", "Aplicar à cena")
     await master.getByText(/Preparação vinculada à revisão 3/).waitFor()
     const applied = await read(`/scenes/${scene}/barriers`)
     assert.equal(applied.graph.walls.length, 2)
@@ -187,4 +201,5 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     assert.deepEqual((await read(`/battlemaps/${upload.id}`)).grid, upload.grid)
     await fit()
     await shot("upload-aplicado")
+    assert.deepEqual(native, [], "caixa nativa aberta pelo fluxo de battlemaps")
 }

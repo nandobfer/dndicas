@@ -28,6 +28,8 @@ const m = vi.hoisted(() => ({
     pick: vi.fn(),
     error: undefined as string | undefined,
     capacity: undefined as Availability | undefined,
+    /** Imagens que a viewport simulada já decodificou (as demais ficam "carregando"). */
+    decoded: [] as string[],
 }))
 vi.mock("@/features/campaigns/hooks/useCampaignBattlemaps", () => ({ useCampaignBattlemaps: () => m }))
 vi.mock("@/components/ui/glass-window", () => ({
@@ -39,9 +41,20 @@ vi.mock("@/components/ui/glass-window", () => ({
         </>
     ),
 }))
-vi.mock("@/features/campaigns/components/maps/SceneViewport", () => ({
-    SceneViewport: ({ map }: { map: { image: string } }) => <span>{map.image}</span>,
-}))
+vi.mock("@/features/campaigns/components/maps/SceneViewport", async () => {
+    const { useEffect } = await vi.importActual<typeof import("react")>("react")
+    const control = { register: () => () => {}, centerOn: () => {} }
+    return {
+        SceneViewport: ({ map, onControl }: { map: { image: string }; onControl?: (c: unknown) => void }) => {
+            useEffect(() => {
+                if (!m.decoded.includes(map.image)) return
+                onControl?.(control)
+                return () => onControl?.(null)
+            }, [map.image, onControl])
+            return <span data-testid="viewport">{map.image}</span>
+        },
+    }
+})
 const settings = { name: "Castelo de strahd", description: "Três câmaras", style: "", rows: 30, columns: 40, unit: "m" as const, distance: 1.5 }
 const plan = { rooms: [{ x: 0, y: 0, w: 8, h: 8, name: "Salão" }], openings: [], lights: [] }
 const on = (): Availability => ({ plan: { available: true }, vision: { available: true }, image: { available: true }, configurable: true })
@@ -79,6 +92,7 @@ beforeEach(() => {
         loading: { list: false, draft: false, capacity: false },
         capacity: on(),
         draft: capture(),
+        decoded: [],
     })
 })
 afterEach(() => {
@@ -310,4 +324,78 @@ describe("aplicar à cena", () => {
             expect.anything(),
         )
     })
+})
+describe("consulta de etapa e prévia (rodada 1)", () => {
+    const planApproved = () => {
+        const d = capture()
+        d.current = { ...d.current, asset: undefined }
+        d.accepted = d.current
+        return d
+    }
+    const stepper = () => within(screen.getByRole("list", { name: "Etapas do battlemap" }))
+    it("consultar a Planta e avançar pelo rodapé abre a Revisão com a arte quando ela fica pronta", () => {
+        m.draft = planApproved()
+        const ui = render(view())
+        fireEvent.click(stepper().getByText("Planta"))
+        expect(screen.getByTestId("viewport").textContent).toMatch(/versions\/9\/reference$/)
+        expect(screen.queryByRole("button", { name: "Gerar arte" })).toBeNull()
+        click("Voltar para Arte")
+        click("Gerar arte")
+        m.run.mockImplementationOnce((_cmd: string, _input: unknown, o: RunOptions) => o.onSuccess?.(planApproved()))
+        confirmIn("Gerar arte")
+        expect(m.run).toHaveBeenCalledWith("image", undefined, expect.anything())
+        fireEvent.click(stepper().getByText("Planta"))
+        m.draft = { ...capture(), revision: 11 }
+        ui.rerender(view())
+        expect(screen.getByTestId("viewport").textContent).toMatch(/versions\/11\/image$/)
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
+    })
+    it("consultando a Planta com a arte pronta não oferece aprovar nem ações secundárias", () => {
+        render(view())
+        fireEvent.click(stepper().getByText("Planta"))
+        expect(screen.getByTestId("viewport").textContent).toMatch(/reference$/)
+        expect(screen.queryByRole("button", { name: "Aprovar revisão" })).toBeNull()
+        expect(screen.queryByRole("button", { name: "Conferir com IA" })).toBeNull()
+        click("Voltar para Revisão")
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
+    })
+    it("reserva sem mudança de conteúdo mantém a prévia; conteúdo novo mantém a anterior até decodificar", () => {
+        m.draft = planApproved()
+        const first = "/api/campaigns/c/battlemaps/a/versions/9/reference"
+        m.decoded = [first]
+        const ui = render(view())
+        expect(screen.getByTestId("viewport").textContent).toBe(first)
+        m.draft = { ...planApproved(), revision: 10, job: "j", running: "image" }
+        ui.rerender(view())
+        expect(screen.getByTestId("viewport").textContent).toBe(first)
+        expect(screen.queryByTestId("battlemap-previous-preview")).toBeNull()
+        m.draft = { ...capture(), revision: 11 }
+        ui.rerender(view())
+        expect(screen.getByTestId("viewport").textContent).toMatch(/versions\/11\/image$/)
+        expect(screen.getByTestId("battlemap-previous-preview").getAttribute("src")).toBe(first)
+        m.decoded = [first, "/api/campaigns/c/battlemaps/a/versions/11/image"]
+        m.draft = { ...capture(), revision: 11 }
+        ui.rerender(view())
+    })
+    it("sem prévia anterior, mostra skeleton estruturado enquanto decodifica", () => {
+        render(view())
+        expect(screen.getByTestId("battlemap-preview-loading")).toBeTruthy()
+    })
+})
+it("aplicar numa cena de outra versão avisa da troca de mapa e escala e das contagens", () => {
+    const d = capture()
+    d.current.approval = "manual"
+    Object.assign(d, { accepted: d.current, saved: 2, versionId: "v" })
+    m.draft = d
+    const graph = emptyGraph()
+    append(graph, { a: { x: 70, y: 70 }, b: { x: 70, y: 350 } })
+    m.scenes = [{ id: "s", name: "Salão", revision: 1, mapVersionId: "outra" }]
+    m.target = "s"
+    m.view = { stamp: "st", graph }
+    render(view())
+    click("Substituir preparação")
+    const box = dialog()
+    expect(box.textContent).toContain("O mapa e a escala privados da cena também serão trocados")
+    expect(box.textContent).toContain("Serão substituídas 1 paredes e 0 portas")
+    expect(box.textContent).toMatch(/Paredes: \d+ adicionadas, \d+ mantidas e \d+ removidas/)
 })

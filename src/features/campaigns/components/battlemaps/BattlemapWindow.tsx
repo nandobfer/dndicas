@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react"
+import { useContext, useEffect, useMemo, useState } from "react"
 import { AnimatePresence, MotionConfig, motion } from "framer-motion"
 import { CheckCircle2, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/opex/skeleton"
 import { fadeUp, tabSwap } from "@/components/motion/presets"
 import type { Campaign } from "../../types"
 import type { Draft, Setup } from "../../battlemaps/schema"
-import { battlemapFlow, RUNNING_LABELS, type Action, type StepId } from "../../battlemaps/flow"
+import { battlemapFlow, RUNNING_LABELS, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
 import { useCampaignBattlemaps } from "../../hooks/useCampaignBattlemaps"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 import { BattlemapReview } from "./BattlemapReview"
@@ -50,14 +50,22 @@ export default function BattlemapWindow({
     const w = useCampaignBattlemaps(campaign),
         { ask, dialog } = useBattlemapConfirm(),
         [settings, update] = useState(initial),
-        [view, inspect] = useState<StepId | "">(""),
+        [view, setView] = useState<{ step: StepId; at: StepId }>(),
+        [last, shown] = useState<string>(),
         [dirty, mark] = useState(false),
         [base, pin] = useState<Draft>(),
         [remote, compareRemote] = useState(false)
     const d = base ?? w.draft,
         c = d?.current,
         flow = d && battlemapFlow(d, w.capacity, dirty),
-        step = view || flow?.current || "request"
+        // A consulta de uma etapa vale só enquanto o fluxo não avança: ao mudar a etapa atual, a janela abre a nova.
+        step = (view && view.at === flow?.current ? view.step : flow?.current) || "request",
+        consulting = !!flow && step !== flow.current
+    const inspect = (s: StepId) => flow && setView({ step: s, at: flow.current })
+    // Revisão em que o conteúdo mudou: reservas e mudanças só de job não recarregam nem remontam a prévia.
+    const signature = c ? JSON.stringify(c) : ""
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const contentRevision = useMemo(() => d?.revision ?? 0, [d?.id, signature])
     if (w.forbidden)
         return (
             <PreparationWindow title="Acesso encerrado" close={close}>
@@ -68,7 +76,8 @@ export default function BattlemapWindow({
     const act = (a: Action) => {
         if (!d || !c) return
         const run = (cmd: string) => (o: Parameters<Parameters<Ask>[1]>[0]) => w.run(cmd, undefined, o)
-        if (a.id === "plan") ask(confirmations.plan(!!c.plan), run("plan"))
+        if (a.id === "resume") setView(undefined)
+        else if (a.id === "plan") ask(confirmations.plan(!!c.plan, !!c.asset), run("plan"))
         else if (a.id === "image") ask(confirmations.image(!!c.asset), run("image"))
         else if (a.id === "detect") ask(confirmations.detect(), run("detect"))
         else if (a.id === "review") ask(confirmations.review(), run("review"))
@@ -181,11 +190,14 @@ export default function BattlemapWindow({
                                     className={saved && remote ? "hidden" : "flex min-h-96 flex-1 flex-col gap-2"}
                                 >
                                     <BattlemapReview
-                                        key={d.revision}
+                                        key={contentRevision}
                                         campaignId={campaign.id}
                                         d={d}
                                         w={w}
                                         ask={ask}
+                                        imageRevision={contentRevision}
+                                        placeholder={last}
+                                        shown={shown}
                                         reference={step === "plan" || step === "request"}
                                         dirty={(v) => {
                                             mark(v)
@@ -198,7 +210,14 @@ export default function BattlemapWindow({
                             ) : (
                                 <p className="text-muted-foreground">Solicite a planta para revisar as paredes e gerar a arte.</p>
                             )}
-                            <BattlemapActions flow={flow} busy={w.busy} loading={w.loading.capacity} configurable={configurable} act={act} />
+                            <BattlemapActions
+                                flow={
+                                    consulting
+                                        ? // Consultando outra etapa, só é possível voltar: nada avança com a prévia errada na tela.
+                                          { ...flow, primary: { id: "resume", label: `Voltar para ${STEP_LABELS[flow.current]}` }, secondary: [], destructive: [] }
+                                        : flow
+                                }
+                                busy={w.busy} loading={w.loading.capacity} configurable={configurable} act={act} />
                         </>
                     )}
                 </div>

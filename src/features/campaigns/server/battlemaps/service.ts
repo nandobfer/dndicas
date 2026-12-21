@@ -3,7 +3,7 @@ import { Types, type ClientSession } from "mongoose"
 import { isDeepStrictEqual as same } from "node:util"
 import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
-import { setup, source, edits, apply, isApproved, type Draft, type Content } from "../../battlemaps/schema"
+import { setup, source, edits, apply, isApproved, analyzed, MANUAL_ISSUE, type Draft, type Content } from "../../battlemaps/schema"
 import { validate } from "../../battlemaps/validation"
 import { fingerprint } from "../../battlemaps/alignment"
 import { emptyGraph } from "../../barriers/schema"
@@ -101,7 +101,7 @@ export function edit(d: Draft, input: unknown) {
         // conferência por IA aconteceu (DND-115).
         if (d.upload && !old.checked) {
             next.issues = [
-                { key: "manual", message: "Confira a geometria editada manualmente.", a: { x: 0, y: 0 }, b: { x: d.width, y: d.height } },
+                { key: MANUAL_ISSUE, message: "Confira a geometria editada manualmente.", a: { x: 0, y: 0 }, b: { x: d.width, y: d.height } },
             ]
             next.resolved = []
         }
@@ -117,7 +117,7 @@ export function approve(d: Draft) {
     // A análise por IA é opcional (DND-115): só as pendências de uma análise já feita precisam de decisão.
     if (c.issues.some((i) => !c.resolved.includes(i.key))) throw invalid("Decida as pendências antes de aprovar.")
     if (c.stale) delete c.stale
-    if (c.asset) c.approval = c.checked ? "ai" : "manual"
+    if (c.asset) c.approval = analyzed(c) ? "ai" : "manual"
     d.accepted = c
 }
 export async function save(d: Draft, { campaignId, userId }: Actor, operation: string, session: ClientSession) {

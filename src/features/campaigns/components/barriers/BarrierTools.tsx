@@ -50,7 +50,8 @@ export function BarrierTools({
         [id, select] = useState(""),
         [pending, ask] = useState<{ graph: Graph; description: string; stamp: string }>(),
         [candidate, choose] = useState<Portal>(),
-        [discarding, discard] = useState("")
+        [discarding, discard] = useState(""),
+        discardButton = useRef<HTMLButtonElement>(null)
     const g = view.graph,
         d = g?.doors.find((o) => o.id === id),
         stamp = view.stamp
@@ -286,10 +287,7 @@ export function BarrierTools({
             {(view.conflict || view.pendingMap) && (
                 <p>
                     {view.conflict ? "Conflito com a mesa." : "Troca de mapa pendente."}{" "}
-                    <Button
-                        disabled={disabled}
-                        onClick={() => discard(stamp)}
-                    >
+                    <Button ref={discardButton} disabled={disabled} onClick={() => discard(stamp)}>
                         Descartar rascunho
                     </Button>
                 </p>
@@ -301,7 +299,11 @@ export function BarrierTools({
                     description="As alterações privadas das barreiras serão perdidas e eventuais trocas de mapa e grade feitas pelo battlemap serão revertidas."
                     variant="destructive"
                     confirmLabel="Confirmar descarte"
-                    onOpenChange={() => discard("")}
+                    onOpenChange={() => {
+                        discard("")
+                        // Diálogo controlado, sem Trigger do Radix: o foco volta ao botão que o abriu.
+                        setTimeout(() => discardButton.current?.focus(), 0)
+                    }}
                     onConfirm={() => {
                         discard("")
                         send({ action: "discard", stamp })

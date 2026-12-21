@@ -22,7 +22,10 @@ export function useCampaignBattlemaps(c: Campaign, start?: string) {
     const [id, open] = useState(start),
         [lost, revoke] = useState(false),
         [target, pick] = useState("")
-    const pending = useRef({ signature: "", operation: "" })
+    const pending = useRef({ signature: "", operation: "" }),
+        // Rascunho já criado por "Solicitar planta": repetir a confirmação retoma a planta dele (mesmo X-Operation), sem
+        // criar outro rascunho nem outro job (DND-115).
+        requested = useRef<{ setup: string; draft: Draft }>(undefined)
     async function get<T>(url: string, signal: AbortSignal) {
         try {
             return unwrapApi((await api.get<ApiResponse<T>>(url, { signal })).data)
@@ -111,8 +114,25 @@ export function useCampaignBattlemaps(c: Campaign, start?: string) {
         pendingCmd: action.isPending ? action.variables?.cmd : undefined,
         run: (cmd: string, input?: unknown, o?: RunOptions) => call({ cmd, input, draft: cmd === "create" ? undefined : draft.data }, o),
         /** Cria o rascunho e já solicita a planta (uma ação só). Se a planta falhar, o rascunho criado fica aberto. */
-        request: (setup: unknown, o?: RunOptions) =>
-            call({ cmd: "create", input: setup }, { onSuccess: (created) => call({ cmd: "plan", draft: created }, o), onError: o?.onError }),
+        request: (setup: unknown, o?: RunOptions) => {
+            const key = JSON.stringify(setup)
+            const plan = (created: Draft) => {
+                requested.current = { setup: key, draft: created }
+                call(
+                    { cmd: "plan", draft: created },
+                    {
+                        onSuccess: (d) => {
+                            requested.current = undefined
+                            o?.onSuccess?.(d)
+                        },
+                        onError: o?.onError,
+                    },
+                )
+            }
+            if (requested.current?.setup === key) return plan(requested.current.draft)
+            requested.current = undefined
+            call({ cmd: "create", input: setup }, { onSuccess: plan, onError: o?.onError })
+        },
         edit: (draft: Draft, input: unknown, done: () => void) => action.mutate({ cmd: "edit", input, draft }, { onSuccess: done }),
         error: action.error
             ? failure(action.error)

@@ -1,4 +1,5 @@
-import { useState, useLayoutEffect, useRef } from "react"
+import { useEffect, useState, useLayoutEffect, useRef } from "react"
+import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Checkbox } from "@/core/ui/checkbox"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
@@ -27,6 +28,9 @@ export function BattlemapReview({
     dirty,
     reference,
     ask,
+    imageRevision = d.revision,
+    placeholder,
+    shown,
 }: {
     campaignId: string
     d: Draft
@@ -34,6 +38,11 @@ export function BattlemapReview({
     dirty: (value: boolean) => void
     reference: boolean
     ask: Ask
+    /** Revisão em que o conteúdo mudou pela última vez: reservas que só mudam o job não recarregam a prévia. */
+    imageRevision?: number
+    /** Última prévia já exibida, mantida até a próxima decodificar (DND-115). */
+    placeholder?: string
+    shown?: (image: string) => void
 }) {
     const [ctrl, set] = useState<Control | null>(null),
         camera = useRef<Camera | null>(null)
@@ -58,8 +67,11 @@ export function BattlemapReview({
         selected = items[issue % items.length]
     const preview = test ? { ...g, doors: g.doors.map((o) => (open.includes(o.id) ? { ...o, locked: false, open: !o.open } : o)) } : g
     const image = withBasePath(
-        `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${d.revision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,
+        `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${imageRevision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,
     )
+    useEffect(() => {
+        if (ctrl) shown?.(image)
+    }, [ctrl, image, shown])
     function move(n: number) {
         go(n)
         dirty(n !== 0)
@@ -226,6 +238,17 @@ export function BattlemapReview({
                         map={{ width: d.width, height: d.height, image, grid: { ...d.grid, enabled: visible.grid && !original } }}
                         onControl={set}
                     />
+                    {!ctrl &&
+                        (placeholder && placeholder !== image ? (
+                            <img
+                                src={placeholder}
+                                alt="Prévia anterior"
+                                data-testid="battlemap-previous-preview"
+                                className="pointer-events-none absolute inset-0 size-full rounded-xl bg-slate-950 object-contain"
+                            />
+                        ) : (
+                            <Skeleton className="pointer-events-none absolute inset-0 rounded-xl" data-testid="battlemap-preview-loading" />
+                        ))}
                     {ctrl && editing && (
                         <BarrierTools
                             geometryOnly

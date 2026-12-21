@@ -90,7 +90,14 @@ export function BattlemapApply({ w, d, ask }: { w: Workspace; d: Draft; ask: Ask
                 <Button
                     disabled={w.busy || !!changed || !!summary?.conflicts || (!!w.target && (!scene || !w.view))}
                     onClick={() =>
-                        ask(confirmations.apply(scene?.name, replace), (o) =>
+                        ask(
+                            confirmations.apply(scene?.name, replace, {
+                                mapSwap: !!scene && scene.mapVersionId !== d.versionId,
+                                walls: old?.walls.length,
+                                doors: old?.doors.length,
+                                summary: scene && summary ? summary : undefined,
+                            }),
+                            (o) =>
                             w.run(
                                 "apply",
                                 { name: d.settings.name, sceneId: scene?.id, revision: scene?.revision, stamp: scene ? w.view?.stamp : undefined, replace },

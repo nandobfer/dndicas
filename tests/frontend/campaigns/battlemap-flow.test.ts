@@ -93,3 +93,22 @@ describe("separação das ações", () => {
         expect(f.notices.some((n) => n.id === "dirty")).toBe(true)
     })
 })
+describe("revisões após salvar e legado (rodada 1)", () => {
+    const saved = draft(content({ plan, asset: "art", approval: "manual" }), { accepted: content({ plan, asset: "art", approval: "manual" }), saved: 9 })
+    it("mapa salvo mantém repetir planta, repetir arte e conferir com IA como secundárias", () => {
+        const f = battlemapFlow(saved, on, false)
+        expect(f.primary?.id).toBe("apply")
+        expect(f.secondary.map((a) => a.label)).toEqual(["Repetir planta", "Repetir arte", "Conferir com IA"])
+    })
+    it("com arte pronta, repetir planta continua disponível", () => {
+        const f = battlemapFlow(draft(content({ plan, asset: "art" }), { accepted: content({ plan }) }), on, false)
+        expect(f.secondary.map((a) => a.label)).toContain("Repetir planta")
+    })
+    it("upload legado com só a pendência manual aparece como aprovação manual; análise real como IA", () => {
+        const manual = { ...issue, key: "manual" }
+        const legacy = content({ asset: "img", checked: true, issues: [manual], resolved: ["manual"] })
+        expect(battlemapFlow(draft(legacy, { upload: true, accepted: legacy }), on, false).approval).toBe("manual")
+        const real = content({ asset: "img", checked: true, issues: [issue], resolved: ["x"] })
+        expect(battlemapFlow(draft(real, { upload: true, accepted: real }), on, false).approval).toBe("ai")
+    })
+})

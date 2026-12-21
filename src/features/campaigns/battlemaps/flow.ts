@@ -1,4 +1,4 @@
-import { isApproved, type Approval, type Availability, type Draft, type Stage, type UnavailableReason } from "./schema"
+import { analyzed, approvalOf, isApproved, type Approval, type Availability, type Draft, type Stage, type UnavailableReason } from "./schema"
 
 /**
  * Estado derivado do fluxo de Battlemaps (DND-115): etapas, uma ação principal por estado, ações secundárias e
@@ -7,7 +7,7 @@ import { isApproved, type Approval, type Availability, type Draft, type Stage, t
 export type StepId = "request" | "plan" | "art" | "detect" | "review" | "finish"
 export type StepState = "done" | "current" | "running" | "upcoming"
 export type Step = { id: StepId; label: string; state: StepState }
-export type ActionId = "plan" | "approve-plan" | "image" | "approve" | "review" | "detect" | "save" | "apply" | "discard" | "restore"
+export type ActionId = "plan" | "approve-plan" | "image" | "approve" | "review" | "detect" | "save" | "apply" | "discard" | "restore" | "resume"
 /** `stage`: etapa de IA usada; quando a ação está indisponível por ela, a tela oferece o caminho da configuração. */
 export type Action = { id: ActionId; label: string; disabled?: string; charge?: boolean; stage?: "plan" | "image" | "vision" }
 export type Notice = { id: string; tone: "info" | "warning" | "error"; text: string; link?: boolean }
@@ -44,6 +44,7 @@ const LABELS: Record<ActionId, string> = {
     apply: "Aplicar à cena",
     discard: "Descartar candidata",
     restore: "Restaurar mapa salvo",
+    resume: "Voltar à etapa atual",
 }
 export const RUNNING_LABELS: Record<Stage, string> = {
     plan: "Gerando a planta…",
@@ -85,7 +86,7 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
     const finished = !!d.saved && !!d.scene
     const steps: Step[] = d.upload
         ? [
-              { id: "detect", label: STEP_LABELS.detect, state: state(c.checked, !c.checked && !approved, "detect") },
+              { id: "detect", label: STEP_LABELS.detect, state: state(analyzed(c), !analyzed(c) && !approved, "detect") },
               { id: "review", label: STEP_LABELS.review, state: state(approved, !approved, "review") },
               { id: "finish", label: STEP_LABELS.finish, state: state(finished, approved) },
           ]
@@ -110,12 +111,11 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         else if (!d.saved) primary = action("save")
         else primary = action("apply")
 
-        if (!d.upload && c.plan && !c.asset) secondary.push(action("plan", { label: "Repetir planta", charge: true, stage: "plan", disabled: charge("plan") }))
-        if (!d.upload && c.plan && c.asset && same && !d.saved)
+        // Repetições continuam válidas depois de salvar (o servidor as aceita); a confirmação avisa de cobrança e substituição.
+        if (!d.upload && c.plan) secondary.push(action("plan", { label: "Repetir planta", charge: true, stage: "plan", disabled: charge("plan") }))
+        if (!d.upload && c.plan && c.asset && same)
             secondary.push(action("image", { label: "Repetir arte", charge: true, stage: "image", disabled: charge("image") }))
-        if (c.asset && !d.saved) {
-            secondary.push(action(d.upload ? "detect" : "review", { charge: true, stage: "vision", disabled: charge("vision") }))
-        }
+        if (c.asset) secondary.push(action(d.upload ? "detect" : "review", { charge: true, stage: "vision", disabled: charge("vision") }))
         if (!same && d.accepted) destructive.push(action("discard"))
         if (same && !d.saved && d.lastSaved) destructive.push(action("restore"))
     }
@@ -132,7 +132,7 @@ export function battlemapFlow(d: Draft, availability: Availability | undefined, 
         secondary,
         destructive,
         notices,
-        approval: approved ? (c.approval ?? (c.checked ? "ai" : "manual")) : undefined,
+        approval: approved ? approvalOf(c) : undefined,
         status: running ? "processing" : d.saved && same ? "saved" : approved ? "approved" : "draft",
         running,
         current,

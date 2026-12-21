@@ -13,9 +13,9 @@ export type Confirmation = {
 const CHARGE = "A chamada pode gerar cobrança no provedor de IA."
 
 export const confirmations = {
-    plan: (repeat = false): Confirmation => ({
+    plan: (repeat = false, art = false): Confirmation => ({
         title: repeat ? "Gerar outra planta?" : "Solicitar a planta?",
-        description: `A IA desenha salas, paredes e portas a partir da descrição. ${CHARGE}${repeat ? " A planta atual será substituída pela nova candidata." : ""}`,
+        description: `A IA desenha salas, paredes e portas a partir da descrição. ${CHARGE}${repeat ? " A planta atual será substituída pela nova candidata." : ""}${art ? " A arte atual deixa a candidata e será preciso gerar outra; a versão aprovada continua válida até você aprovar a nova." : ""}`,
         confirmLabel: repeat ? "Gerar outra planta" : "Solicitar planta",
     }),
     image: (repeat = false): Confirmation => ({
@@ -90,12 +90,31 @@ export const confirmations = {
         variant: removed.length ? "destructive" : "default",
         items: removed,
     }),
-    apply: (scene: string | undefined, replace: boolean): Confirmation => ({
-        title: replace ? `Substituir a preparação de ${scene}?` : scene ? `Aplicar em ${scene}?` : "Aplicar numa cena nova?",
-        description: replace
-            ? "Paredes e portas da preparação privada serão substituídas. A publicação atual é mantida; publique pela biblioteca de cenas."
-            : "O mapa entra como preparação privada da cena. A publicação atual é mantida; publique pela biblioteca de cenas.",
-        confirmLabel: replace ? "Substituir preparação" : "Aplicar à cena",
-        variant: replace ? "destructive" : "default",
-    }),
+    /**
+     * `mapSwap`: a cena usa outra versão de mapa, então mapa e escala privados também são trocados. `summary`: contagens
+     * da reconciliação exibidas atrás do diálogo, repetidas aqui para a decisão.
+     */
+    apply: (
+        scene: string | undefined,
+        replace: boolean,
+        detail: { mapSwap?: boolean; walls?: number; doors?: number; summary?: { added: number; preserved: number; removed: number } } = {},
+    ): Confirmation => {
+        const items: string[] = []
+        if (replace && detail.mapSwap) items.push("O mapa e a escala privados da cena também serão trocados pelos deste battlemap.")
+        if (replace && (detail.walls || detail.doors))
+            items.push(`Serão substituídas ${detail.walls ?? 0} paredes e ${detail.doors ?? 0} portas da preparação atual.`)
+        if (detail.summary)
+            items.push(
+                `Paredes: ${detail.summary.added} adicionadas, ${detail.summary.preserved} mantidas e ${detail.summary.removed} removidas.`,
+            )
+        return {
+            title: replace ? `Substituir a preparação de ${scene}?` : scene ? `Aplicar em ${scene}?` : "Aplicar numa cena nova?",
+            description: replace
+                ? "A preparação privada da cena será substituída. A publicação atual é mantida; publique pela biblioteca de cenas."
+                : "O mapa entra como preparação privada da cena. A publicação atual é mantida; publique pela biblioteca de cenas.",
+            confirmLabel: replace ? "Substituir preparação" : "Aplicar à cena",
+            variant: replace ? "destructive" : "default",
+            items: items.length ? items : undefined,
+        }
+    },
 } as const
