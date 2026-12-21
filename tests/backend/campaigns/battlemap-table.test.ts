@@ -19,7 +19,7 @@ import { execute } from "@/features/campaigns/server/battlemaps/jobs"
 import { portals } from "@/features/campaigns/battlemaps/reconciliation"
 import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
 import { normal } from "@/features/campaigns/vision/schema"
-import { readVision } from "@/features/campaigns/server/vision-projection"
+import { roomScene } from "@/features/campaigns/server/realtime/vision-scene"
 import { references, type Board } from "@/features/campaigns/tokens/schema"
 import type { Draft } from "@/features/campaigns/battlemaps/schema"
 
@@ -216,22 +216,29 @@ async function playerCrosses(sceneId: string, d: Draft) {
     expect(view.doors).toHaveLength(1)
     const targets = references(board.items)
     const move = { action: "move", targets, position: { x: x + 70, y }, free: true, stamp: view.stamp }
-    const perspective = async () => {
-        const campaign = await CampaignModel.findById(id).orFail()
+    // Quadro da sala conectada: a cena vem da mesa ativa (como em `table-commands`), não do id passado ao teste.
+    const room = async () => {
+        const active = (await CampaignModel.findById(id).orFail()).table!.activeScene!
+        expect(active.sceneId).toBe(sceneId)
         const session = await mongoose.startSession()
         try {
-            const scope = { campaignId: id, sceneId } as Parameters<typeof readVision>[0]
-            return (await readVision(scope, campaign.table!.activeScene!.grid, session))(responsible)!
+            const scene = await roomScene({ campaignId: id, sceneId: active.sceneId }, active.grid!, 0, 0, 0, session)
+            return scene(responsible, false)
         } finally {
             await session.endSession()
         }
     }
-    const closed = await perspective()
-    expect(closed.sees({ x: x - 140, y })).toBe(true)
-    expect(closed.sees({ x: x + 140, y })).toBe(false)
+    const closed = await room()
+    expect(closed.board.barriers).not.toHaveProperty("graph")
+    expect(closed.board.barriers).not.toHaveProperty("pending")
+    expect(closed.board.barriers!.stamp).toBe(view.stamp)
+    expect(closed.board.barriers!.doors).toHaveLength(1)
+    expect(closed.board.barriers!.doors[0].open).toBe(false)
+    expect(closed.perspective.sees({ x: x - 140, y })).toBe(true)
+    expect(closed.perspective.sees({ x: x + 140, y })).toBe(false)
     const blocked = await tokens(sceneId, move)
     expect(blocked.status).toBe(409)
-    expect((await blocked.json()).error?.code ?? MOVE_BLOCKED).toBe(MOVE_BLOCKED)
+    expect((await blocked.json()).code).toBe(MOVE_BLOCKED)
     const open = { action: "operate", token: targets[0], door: view.doors[0].id, revision: view.doors[0].revision, stamp: view.stamp, open: true }
     // A porta aprovada chega fechada e só o mestre libera a operação pelos jogadores ("Permitir que jogadores abram…").
     expect((await operate(open)).status).toBe(409)
@@ -243,7 +250,9 @@ async function playerCrosses(sceneId: string, d: Draft) {
     const allowed = ((await (await tokens(sceneId)).json()).data as Board).barriers!
     const opened = await operate({ ...open, stamp: allowed.stamp, revision: allowed.doors[0].revision })
     expect(opened.status, await opened.clone().text()).toBe(200)
-    expect((await perspective()).sees({ x: x + 140, y })).toBe(true)
+    const opened2 = await room()
+    expect(opened2.board.barriers!.doors[0].open).toBe(true)
+    expect(opened2.perspective.sees({ x: x + 140, y })).toBe(true)
     const after: Board = (await (await tokens(sceneId)).json()).data
     const moved = await tokens(sceneId, { ...move, targets: references(after.items), stamp: after.barriers!.stamp })
     expect(moved.status).toBe(200)

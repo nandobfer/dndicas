@@ -56,6 +56,8 @@ export type DiscardSummary = {
     history: number
     /** Troca de mapa pendente: o mapa atual da cena e o que volta. */
     map?: { from: string; to: string }
+    /** Configurações de iluminação e de interação que diferem da publicação e voltam ao valor publicado. */
+    settings?: { label: string; from: string; to: string }[]
 }
 export const emptyGraph = (): Graph => ({ vertices: [], walls: [], doors: [], enabled: false })
 export const barrierCommand = z.discriminatedUnion("action", [

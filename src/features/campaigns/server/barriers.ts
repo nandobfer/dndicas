@@ -25,6 +25,7 @@ import { objectId } from "../scenes/schema"
 import { readVision, knownDoor } from "./vision-projection"
 import { DomainError } from "@/lib/api/route"
 import { mergeSaved, missingFrom, savedGeometry } from "./battlemaps/geometry"
+import { revertedSettings } from "../barriers/discard"
 
 export async function readProjection(who: Scope, owner: boolean, session: ClientSession) {
     const row = await loadBarriers({ campaignId: who.campaignId, sceneId: who.sceneId }, session)
@@ -73,12 +74,14 @@ async function discardSummary(who: Scope, row: BarrierRow, session: ClientSessio
         }
         map = { from: await label(scene?.mapId, scene?.mapVersionId), to: await label(row.baseMap.mapId, row.baseMap.mapVersionId) }
     }
+    const settings = revertedSettings(draft, live)
     return {
         walls: differ(walls(draft), walls(live)),
         doors: differ(doors(draft), doors(live)),
         published: { walls: live.walls.length, doors: live.doors.length },
         history,
         ...(map ? { map } : {}),
+        ...(settings.length ? { settings } : {}),
     }
 }
 /** A preparação do mestre pode trazer as paredes salvas pelo battlemap para a versão do mapa da cena (DND-117). */

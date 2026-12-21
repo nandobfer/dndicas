@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto"
 import type { ClientSession } from "mongoose"
+import { CampaignModel } from "../../models"
 import { fingerprint } from "../../battlemaps/alignment"
 import { span, wallsOf } from "../../barriers/geometry"
 import { append } from "../../battlemaps/geometry"
@@ -31,7 +33,7 @@ export async function savedGeometry(
         .select("data.lastSaved.graph")
         .session(session)
         .lean()
-    const saved = stamped?.data?.lastSaved?.graph ?? (await legacySave(filter, session))
+    const saved = stamped?.data?.lastSaved?.graph ?? (await legacySave(campaignId, filter, session))
     if (!saved) return undefined
     const parsed = graphSchema.safeParse(structuredClone(saved))
     if (!parsed.success || !validateBarrierGraph(parsed.data) || !parsed.data.walls.length) return undefined
@@ -41,23 +43,31 @@ export async function savedGeometry(
 }
 
 /**
- * Rascunhos anteriores ao DND-117: o salvamento efetivo é a revisão em que `lastSaved` muda em relação à anterior do
- * mesmo rascunho (só Salvar mapa altera o campo). Vale o mais recente desses salvamentos entre todos os rascunhos.
+ * Rascunhos anteriores ao DND-117 (sem `savedAt`): o salvamento efetivo é a revisão gravada pela operação Salvar mapa,
+ * mesmo quando salva de novo um conteúdo idêntico. `save` marca `data.saved` com a própria revisão, e a assinatura da
+ * operação (`route.ts`: `[id, cmd, If-Match, X-Access-Version, corpo]`) confirma que o comando foi `save`, e não um
+ * descarte que voltou ao conteúdo salvo. Vale o mais recente desses salvamentos entre todos os rascunhos.
  */
-async function legacySave(filter: Record<string, unknown>, session: ClientSession | null) {
-    const rows = await Versions.find(filter)
-        .sort({ id: 1, revision: 1 })
-        .select("id revision createdAt data.lastSaved")
+async function legacySave(campaignId: string, filter: Record<string, unknown>, session: ClientSession | null) {
+    const rows = await Versions.find({ ...filter, $expr: { $eq: ["$data.saved", "$revision"] } })
+        .select("id revision createdAt signature data.lastSaved")
         .session(session)
-        .lean<{ id: string; revision: number; createdAt: Date; data: { lastSaved?: { graph?: unknown } } }[]>()
+        .lean<{ id: string; revision: number; createdAt: Date; signature: string; data: { lastSaved?: { graph?: unknown } } }[]>()
+    if (!rows.length) return undefined
+    const campaign = await CampaignModel.findById(campaignId).select("accessVersion").session(session).lean()
+    const versions = Array.from({ length: Math.max(1, campaign?.accessVersion ?? 1) + 1 }, (_, n) => n)
+    const saved = (row: (typeof rows)[number]) =>
+        versions.some(
+            (v) =>
+                createHash("sha256")
+                    .update(JSON.stringify([row.id, "save", row.revision - 1, v, {}]))
+                    .digest("hex") === row.signature,
+        )
     let best: { at: number; graph?: unknown } | undefined
-    rows.forEach((row, i) => {
-        const prev = rows[i - 1],
-            key = JSON.stringify(row.data.lastSaved)
-        const event = !prev || prev.id !== row.id || prev.revision !== row.revision - 1 || JSON.stringify(prev.data.lastSaved) !== key
+    for (const row of rows) {
         const at = new Date(row.createdAt).getTime()
-        if (event && (!best || at >= best.at)) best = { at, graph: row.data.lastSaved?.graph }
-    })
+        if ((!best || at >= best.at) && saved(row)) best = { at, graph: row.data.lastSaved?.graph }
+    }
     return best?.graph
 }
 
