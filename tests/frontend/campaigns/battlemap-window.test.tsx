@@ -419,6 +419,24 @@ describe("consulta de etapa e prévia (rodada 1)", () => {
         expect(screen.getByTestId("battlemap-preview-loading")).toBeTruthy()
         expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeDisabled()
     })
+    it("Arte desmarcada antes de a imagem decodificar mantém a aprovação bloqueada até reexibir a camada", () => {
+        const art = "/api/campaigns/c/battlemaps/a/versions/9/image"
+        m.slow = [art]
+        const ui = render(view())
+        const layer = () => screen.getByRole("checkbox", { name: "Arte" })
+        fireEvent.click(layer())
+        expect(layer()).not.toBeChecked()
+        m.slow = []
+        ui.rerender(view())
+        expect(screen.queryByTestId("battlemap-preview-loading")).toBeNull()
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeDisabled()
+        fireEvent.click(layer())
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
+        fireEvent.click(layer())
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeDisabled()
+        click("Só imagem")
+        expect(screen.getByRole("button", { name: "Aprovar revisão" })).toBeEnabled()
+    })
     it("Ver aceita logo após aprovar a primeira planta busca a revisão que tem a planta aceita", () => {
         const fresh = capture()
         fresh.current = { ...fresh.current, asset: undefined }

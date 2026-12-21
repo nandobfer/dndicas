@@ -82,7 +82,8 @@ export function BattlemapReview({
     useEffect(() => {
         if (ctrl) shown?.(image)
     }, [ctrl, image, shown])
-    const showing = !!ctrl && !failed && !accepted && (!d.current.asset || d.upload || !reference)
+    // A candidata só conta como vista com a imagem pronta e a camada exibida ("Arte" ligada ou "Só imagem").
+    const showing = !!ctrl && !failed && !accepted && (visible.art || original) && (!d.current.asset || d.upload || !reference)
     useEffect(() => {
         candidate?.(showing)
         return () => candidate?.(false)
