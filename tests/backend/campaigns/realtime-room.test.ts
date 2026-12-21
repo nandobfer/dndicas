@@ -34,7 +34,7 @@ import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
 vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit }))
-const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string) => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
+const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
 vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
 
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
@@ -330,15 +330,24 @@ it("entrega o nome de quem age no reservado, nos quadros e no cursor, igual para
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", name: "Lobo" })))
     message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved", name: "Lia" })))
-    // O cursor não espera a resolução: o nome entra assim que estiver em cache.
+    // O cursor sai com o nome do token do próprio pacote, já na primeira posição.
     message("2", { type: "cursor", point: { x: 1, y: 1 }, as: "d".repeat(24) })
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "cursor", point: { x: 1, y: 1 } })))
-    await vi.waitFor(() => expect(acting).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ owner: false }), "d".repeat(24)))
-    await new Promise((r) => setTimeout(r))
-    message("2", { type: "cursor", point: { x: 2, y: 2 }, as: "d".repeat(24) })
     await vi.waitFor(() =>
-        expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "cursor", point: { x: 2, y: 2 }, name: "Lobo" })),
+        expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "cursor", point: { x: 1, y: 1 }, name: "Lobo" })),
     )
+    // Ao trocar a seleção, o nome anterior não é reaproveitado: os pacotes pendentes se juntam no mais recente.
+    let finish!: (name: string) => void
+    acting.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)))
+    const cursors = () => send.mock.calls.filter(([peer, m]) => peer === "1" && m.type === "cursor").map(([, m]) => m)
+    const before = cursors().length
+    message("2", { type: "cursor", point: { x: 2, y: 2 }, as: "e".repeat(24) })
+    message("2", { type: "cursor", point: { x: 3, y: 3 }, as: "e".repeat(24) })
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(cursors()).toHaveLength(before)
+    finish("Aria")
+    await vi.waitFor(() => expect(cursors()).toHaveLength(before + 1))
+    expect(cursors().at(-1)).toMatchObject({ point: { x: 3, y: 3 }, name: "Aria" })
 })
 it("recusa operações de combate e dados na perspectiva observada", async () => {
     await joined()

@@ -9,7 +9,7 @@ import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
 import { useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
-import { nextActing } from "../../table/acting"
+import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
 import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
 import { PreparationVisible } from "../table/PreparationWindow"
@@ -134,14 +134,7 @@ function Session({
         targets = references(selected),
         t = selected[0]
     // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
-    const selectedTokens = tools.selection.flatMap((r) => (r.type === "token" ? [r.id] : [])),
-        actingKey = selectedTokens.join(),
-        actingSeen = useRef<{ room: typeof room; key: string }>(undefined)
-    useEffect(() => {
-        if (!room || (actingSeen.current?.room === room && actingSeen.current.key === actingKey)) return
-        actingSeen.current = { room, key: actingKey }
-        room.setActing(nextActing(room.acting, selectedTokens, tools.mode))
-    }, [room, actingKey, selectedTokens, tools.mode])
+    useActingToken(room, tools.selection, tools.mode)
     const sessionPaused = paused || !visible || !!watch,
         drawings = useCampaignDrawings(campaign, publication ?? 0, draft, sessionPaused, (id) => {
             tools.setMode("select")

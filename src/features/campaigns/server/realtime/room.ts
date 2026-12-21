@@ -42,8 +42,8 @@ type Peer = {
     perspective?: Perspective
     as?: string
     /** Nomes de autoria por token selecionado (`""` sem token), refeitos a cada reconstrução. */
-    names?: Map<string, { value?: string; promise: Promise<string | undefined> }>
-    cursorName?: string
+    names?: Map<string, { value?: string; settled?: boolean; promise: Promise<string | undefined> }>
+    cursorSequence?: number
     generation: number
     cursor: boolean
     tiles?: Record<string, string>
@@ -394,14 +394,18 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             names = (p.names ??= new Map())
         let entry = names.get(key)
         if (!entry) {
-            const created: { value?: string; promise: Promise<string | undefined> } = {
+            const created: { value?: string; settled?: boolean; promise: Promise<string | undefined> } = {
                 promise: resolveActing(
                     { campaignId: s.id, sceneId: s.sceneId },
                     { memberId: p.member, userId: p.actor.id, owner: p.owner },
                     token,
                 ).then(
-                    (value) => (created.value = value),
+                    (value) => {
+                        created.settled = true
+                        return (created.value = value)
+                    },
                     () => {
+                        created.settled = true
                         if (p.names?.get(key) === created) p.names.delete(key)
                         return undefined
                     },
@@ -593,17 +597,24 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         if (m.type === "cursor") {
             if (!p.cursor) return
-            // Não segura o cursor: sem o nome em cache, usa o último e resolve em segundo plano.
-            const known = acting(p, m.as)
-            const name = (p.cursorName = known.value ?? p.cursorName)
-            for (const [peer, q] of peers)
-                if (valid(q) && q.member !== p.member)
-                    link.send(peer, {
-                        type: "cursor",
-                        id,
-                        point: m.point && q.perspective && !q.perspective.sees(m.point) ? null : m.point,
-                        ...(name ? { name } : {}),
-                    })
+            // O nome acompanha a seleção do próprio pacote: sem ele em cache, o pacote espera a resolução e só
+            // o mais recente é entregue, sem reaproveitar o nome do token anterior.
+            const known = acting(p, m.as),
+                sequence = (p.cursorSequence = (p.cursorSequence ?? 0) + 1),
+                point = m.point
+            const relay = (name?: string) => {
+                if (closed || peers.get(id) !== p || p.cursorSequence !== sequence) return
+                for (const [peer, q] of peers)
+                    if (valid(q) && q.member !== p.member)
+                        link.send(peer, {
+                            type: "cursor",
+                            id,
+                            point: point && q.perspective && !q.perspective.sees(point) ? null : point,
+                            ...(name ? { name } : {}),
+                        })
+            }
+            if (known.settled) relay(known.value)
+            else void known.promise.then(relay)
             return
         }
         if (m.type === "combat-watch") {

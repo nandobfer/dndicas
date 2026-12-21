@@ -143,8 +143,11 @@ export class TableSession {
     setActing(id?: string | null) {
         this.acting = id ?? undefined
     }
+    /** Autoria do último marcador local, ligada ao pedido que o criou e não à seleção atual. */
+    private localAuthor?: { requestId: string; name?: string }
+    /** Nome do marcador local; `…` enquanto a sala não confirma, nunca o nome da conta. */
     actingName() {
-        return this.actingNames.get(this.acting ?? "")
+        return this.localAuthor ? (this.localAuthor.name ?? "…") : undefined
     }
     moves = new Map<string, { frame: MovePreview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
@@ -206,6 +209,7 @@ export class TableSession {
             order = ++this.order
         const as = this.acting
         this.gesture = { requestId, order, value, seq: 0, answered: 0, last: 0, dirty: true, requested: Date.now(), attempts: 1, as }
+        this.localAuthor = { requestId, name: this.actingNames.get(as ?? "") }
         this.send({ type: "reserve", requestId, order, ...(as ? { as } : {}) })
     }
     update(value: Sample) {
@@ -482,7 +486,9 @@ export class TableSession {
         if (m.type === "reserved" && this.gesture?.requestId === m.requestId && this.gesture && !this.gesture.session) {
             this.gesture.session = m.session
             if (m.name) this.actingNames.set(this.gesture.as ?? "", m.name)
+            if (m.name && this.localAuthor?.requestId === m.requestId) this.localAuthor.name = m.name
             this.tick()
+            this.paint?.()
         }
         if (m.type === "frame") {
             const at = Date.now(),

@@ -29,7 +29,7 @@ Base `/api/campaigns/[id]/table`. Exige `campaigns.play`, identidade efetiva, v�
 [Validação e evidências](../../docs/campaigns/validacao-dnd-89.md)
 ### Autoria de marcadores e cursores (DND-114)
 
-O token ativo do cliente (`TableSession.acting`, regra pura em `table/acting.ts`) é o único token selecionado; vários tokens ou a seleção limpa na ferramenta de seleção voltam ao padrão, e a limpeza causada pela troca para Apontar, desenho, medida, texto ou nota mantém o token. `reserve` e `cursor` levam `as`; a sala resolve o nome uma vez por token (cache por participante, limpo a cada reconstrução) e o envia em `reserved`, `frame`, `finishing` e `cursor`. O cursor não espera a resolução: usa o último nome conhecido até o novo entrar no cache.
+O token ativo do cliente (`TableSession.acting`, regra pura em `table/acting.ts`) é o único token selecionado; vários tokens ou a seleção limpa na ferramenta de seleção voltam ao padrão, e a limpeza causada pela troca para Apontar, desenho, medida, texto ou nota mantém o token. A ferramenta entra na chave de `useActingToken`: voltar à seleção com nada selecionado devolve o padrão. `reserve` e `cursor` levam `as`; a sala resolve o nome uma vez por token (cache por participante, limpo a cada reconstrução) e o envia em `reserved`, `frame`, `finishing` e `cursor`. Sem o nome do token em cache, o cursor espera a resolução e entrega só o pacote mais recente, nunca com o nome do token anterior. O marcador local guarda o nome da própria reserva (`…` até a confirmação, nunca o nome da conta) e não muda com a seleção seguinte.
 
 ### Recuperação e entrega dos gestos
 

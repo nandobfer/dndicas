@@ -65,8 +65,10 @@ export function checkMovement(row: BarrierRow, changes: Change[], size: number, 
     const end = moves[0].end
     if (moves.some((m) => Math.hypot(m.end.x - end.x, m.end.y - end.y) > 1e-6)) throw changed()
     const steps = undo ? [...path].reverse().map((p) => ({ x: p.x + end.x, y: p.y + end.y })) : path
+    // Paredes ou portas alteradas durante o arraste são falha real e mantêm o aviso; só a colisão é silenciosa.
+    if ((stamp ?? "") !== row.stamp)
+        throw new DomainError(409, "As paredes ou portas mudaram. Confira o caminho e tente novamente.")
     if (
-        (stamp ?? "") !== row.stamp ||
         !validateGroupMovement(
             moves.map((m) => m.token),
             [...steps, end],
