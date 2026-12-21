@@ -472,6 +472,64 @@ it("protege portas secretas e recusa gestos antigos mesmo com NPC delegado", asy
     expect((await call(move)).status).toBe(409)
     expect((await call({ ...move, stamp: (await read()).barriers!.stamp })).status).toBe(200)
 })
+it("esconde as portas do jogador com a interação desligada sem mudar o bloqueio e registra a autoria (DND-119)", async () => {
+    const { roomScene } = await import("@/features/campaigns/server/realtime/vision-scene")
+    const { doorChange } = await import("@/features/campaigns/barriers/door-menu")
+    await call(add())
+    const graph = { ...corridor(), enabled: false },
+        door = graph.doors[0].id
+    expect((await publishEdit("barriers", { action: "replace", stamp: "", graph })).status).toBe(200)
+    const acting = () => m.audit.mock.calls.filter(([a]) => a.entidade === "BarreiraCena").at(-1)![0].depois.acting
+    expect(acting()).toBe("mestre")
+    const gm = await read()
+    expect(gm.barriers!.doors.map((d) => d.id)).toEqual([door])
+    m.actor = "p"
+    let board = await read()
+    expect(board.barriers!.doors).toEqual([])
+    expect(JSON.stringify(board)).not.toContain(door)
+    const targets = references(board.items),
+        token = { id: targets[0].id, revision: targets[0].revision }
+    const operate = (stamp: string, revision = gm.barriers!.doors[0].revision) =>
+        publishEdit("barriers", { action: "operate", token, door, revision, stamp, open: true })
+    expect((await operate(board.barriers!.stamp)).status).toBe(409)
+    expect((await Barriers.findOne({ campaignId: id }))!.live.doors[0].open).toBe(false)
+    const move = () => ({ action: "move", targets, position: { x: 175, y: 35 }, free: true })
+    expect((await call({ ...move(), stamp: board.barriers!.stamp })).status).toBe(409)
+    const session = await mongoose.startSession()
+    try {
+        const scene = await roomScene({ campaignId: id, sceneId }, initialGrid, 1, 1, 0, session)
+        expect(scene(responsible, false).board.barriers!.doors).toEqual([])
+        expect(scene("", true).board.barriers!.doors.map((d) => d.id)).toEqual([door])
+    } finally {
+        await session.endSession()
+    }
+    m.actor = "gm"
+    const locked = doorChange(gm.barriers!.graph!, door, "lock")
+    expect((await publishEdit("barriers", { action: "replace", stamp: gm.barriers!.stamp, graph: locked, as: token.id })).status).toBe(200)
+    expect(acting()).toBe("Pet")
+    let current = await read()
+    expect(current.barriers!.doors[0]).toMatchObject({ locked: true, open: false })
+    expect((await call({ action: "undo", operation: current.undo, stamp: current.barriers!.stamp })).status).toBe(200)
+    current = await read()
+    expect(current.barriers!.doors[0].locked).toBe(false)
+    const opened = doorChange(current.barriers!.graph!, door, "open")
+    expect((await publishEdit("barriers", { action: "replace", stamp: current.barriers!.stamp, graph: opened })).status).toBe(200)
+    m.actor = "p"
+    board = await read()
+    expect(board.barriers!.doors).toEqual([])
+    expect((await call({ ...move(), stamp: board.barriers!.stamp })).status).toBe(200)
+    m.actor = "gm"
+    current = await read()
+    const enabled = { ...doorChange(current.barriers!.graph!, door, "close"), enabled: true }
+    expect((await publishEdit("barriers", { action: "replace", stamp: current.barriers!.stamp, graph: enabled })).status).toBe(200)
+    m.actor = "p"
+    board = await read()
+    expect(board.barriers!.doors.map((d) => d.id)).toEqual([door])
+    const moved = references(board.items)[0]
+    const back = { action: "operate", token: moved, door, revision: board.barriers!.doors[0].revision, stamp: board.barriers!.stamp, open: true }
+    expect((await publishEdit("barriers", back)).status).toBe(200)
+    expect(acting()).toBe("Pet")
+})
 it("recupera por UUID o mesmo comando WebSocket atrasado depois do fechamento da porta", async () => {
     const { TableSession } = await import("@/features/campaigns/table/realtime/session")
     const { QueryClient } = await import("@tanstack/react-query")

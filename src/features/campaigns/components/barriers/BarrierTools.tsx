@@ -11,6 +11,7 @@ import { drawBarriers } from "../../barriers/renderer"
 import { graph, type DraftCommand, type Graph, type Portal, type Projection } from "../../barriers/schema"
 import { removeElement, validateBarrierGraph } from "../../barriers/graph"
 import { doorCandidates } from "../../barriers/doors"
+import { doorOperators } from "../../barriers/door-menu"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 
@@ -83,8 +84,7 @@ export function BarrierTools({
             description: `Serão removidos: ${g.walls.length - copy.walls.length} segmento(s) e ${g.doors.length - copy.doors.length} porta(s).`,
         })
     }
-    const candidates = (door: Portal) => doorCandidates(items, view.enabled, door, grid.size).tokens
-        .sort((a, b) => Number(selection.includes(b)) - Number(selection.includes(a)))
+    const candidates = (door: Portal) => doorOperators(items, view.enabled, door, grid.size, selection)
     const operateAs = (door: Portal, t: View) => {
         choose(undefined)
         send({

@@ -8,7 +8,7 @@ As edições de [barreiras](campaign-barriers.md) entram na pilha compartilhada.
 
 ## Uso
 
-Em `/campanhas`, clique no mapa para focar o Canvas. V seleciona qualquer objeto visível; Ctrl/Cmd + clique alterna um integrante e arrastar no vazio seleciona por retângulo. O botão direito preserva o grupo ao apontar para um integrante e oferece **Selecionar sob o ponteiro** quando há sobreposição. E abre a lista de desenhos. Esc cancela o gesto antes de sair da ferramenta.
+Em `/campanhas`, clique no mapa para focar o Canvas. V seleciona qualquer objeto visível; Ctrl/Cmd + clique alterna um integrante e arrastar no vazio seleciona por retângulo. O botão direito preserva o grupo ao apontar para um integrante e oferece **Selecionar sob o ponteiro** quando há sobreposição. Sobre o ícone de uma porta, o menu mostra só as ações da porta (`actions.doors` de `useTableEditor`, regras em [paredes e portas](campaign-barriers.md)), sem alterar a seleção, e fecha se a porta sair da projeção. Item desabilitado com `reason` mostra o motivo numa segunda linha do `TableContextMenu`. E abre a lista de desenhos. Esc cancela o gesto antes de sair da ferramenta.
 
 H move a câmera, P aponta, R mede, D desenha (1 a 8 escolhem o traço ou forma), T insere texto e N cria nota. C chama atenção para o mestre. F e Backspace controlam os vértices. **Manter como desenho** começa desligado; ao criar, a seleção volta a V. Abra o inspetor para ajustar estilo, tamanho, rotação e parâmetros da área. Centro, Arestas e Livre são locais. Shift suspende o encaixe. A atração para cruzamentos usa 8 px de tela e no máximo ¼ de célula. O traço livre preserva suas amostras.
 

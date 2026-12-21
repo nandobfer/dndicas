@@ -12,6 +12,7 @@ import { GET as draft } from "@/app/api/campaigns/[id]/scenes/[sceneId]/barriers
 import { POST as command } from "@/app/api/campaigns/[id]/table/commands/route"
 import { GET as lookup } from "@/app/api/campaigns/[id]/table/operations/[operationId]/route"
 import { corridor } from "./barrier-fixture"
+import { recordAudit } from "@/lib/db"
 
 const user = vi.hoisted(() => ({ id: "gm", allowed: true, publish: vi.fn() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
@@ -101,6 +102,29 @@ it("mantém a projeção e o histórico privados mesmo com curinga e UUID conhec
     expect(secretResponse.status).toBe(409)
     expect(await secretResponse.json()).toEqual(await missingResponse.json())
     expect(JSON.stringify(user.publish.mock.calls)).not.toContain(secret)
+})
+it("esconde as portas com a interação desligada e recusa o operate como porta inexistente (DND-119)", async () => {
+    const graph = { ...corridor(), enabled: false },
+        door = graph.doors[0].id
+    expect((await write({ action: "replace", stamp: "", graph })).status).toBe(200)
+    expect(vi.mocked(recordAudit).mock.calls.at(-1)![0].depois).toMatchObject({ action: "replace", acting: "mestre" })
+    // Token que não existe na cena (ou não é público) não dá nome à ação.
+    const locked = { ...graph, doors: [{ ...graph.doors[0], locked: true }] }
+    expect((await write({ action: "replace", stamp: (await (await get()).json()).data.stamp, graph: locked, as: oid() })).status).toBe(200)
+    expect(vi.mocked(recordAudit).mock.calls.at(-1)![0].depois).toMatchObject({ acting: "mestre" })
+    const unlocked = { ...graph, doors: [{ ...graph.doors[0], locked: false }] }
+    expect((await write({ action: "replace", stamp: (await (await get()).json()).data.stamp, graph: unlocked })).status).toBe(200)
+    user.id = "admin"
+    const data = (await (await get()).json()).data
+    expect(data).toEqual({ stamp: expect.any(String), enabled: false, doors: [] })
+    const attempt = (id: string) =>
+        write({ action: "operate", door: id, revision: 0, open: true, token: { id: oid(), revision: 1 }, stamp: data.stamp })
+    const hidden = await attempt(door),
+        missing = await attempt(crypto.randomUUID())
+    expect(hidden.status).toBe(409)
+    expect(await hidden.json()).toEqual(await missing.json())
+    expect((await Barriers.findOne({ campaignId: id }))!.live.doors[0].open).toBe(false)
+    expect(JSON.stringify(user.publish.mock.calls)).not.toContain(door)
 })
 it("sinaliza a preparação privada pendente só ao mestre na mesa (DND-117)", async () => {
     const graph = corridor(true, true)

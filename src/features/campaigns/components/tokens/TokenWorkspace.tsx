@@ -7,6 +7,7 @@ import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
+import { doorActions, doorAt } from "../../barriers/door-menu"
 import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
@@ -173,6 +174,29 @@ function Session({
             realtime.end({ kind: "ping", at })
         },
         focus: (at) => void realtime.sendFocus(at),
+        doors:
+            data?.barriers && !editingWalls
+                ? {
+                      at: (p, zoom) => doorAt(data.barriers!.doors, p, zoom),
+                      options: (id) => {
+                          const view = data.barriers!,
+                              door = view.doors.find((d) => d.id === id)
+                          return door
+                              ? doorActions({
+                                    door,
+                                    view,
+                                    items,
+                                    selection: selected,
+                                    size: map.grid.size,
+                                    owner,
+                                    observing: !!watch,
+                                    as: room?.acting,
+                                    send: barriers.mutate,
+                                })
+                              : undefined
+                      },
+                  }
+                : undefined,
     })
     const blocked = saving || table.working || !!watch,
         snap = { value: tools.snap, change: tools.setSnap, enabled: map.grid.enabled }
@@ -452,7 +476,9 @@ function Session({
                 <TableContextMenu
                     point={table.menu.point}
                     actions={table.options}
-                    common={table.common.filter((a) => table.editor.refs.length || ["Colar aqui", "Desfazer", "Refazer"].includes(a.label))}
+                    common={table.common.filter(
+                        (a) => (table.editor.refs.length && !table.menu?.door) || ["Colar aqui", "Desfazer", "Refazer"].includes(a.label),
+                    )}
                     close={table.close}
                     focus={table.focus}
                 />

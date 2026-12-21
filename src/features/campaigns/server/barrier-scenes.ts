@@ -17,6 +17,10 @@ export async function loadBarriers(scope: Scope, session?: ClientSession): Promi
             .lean()) ?? { ...scope, live: emptyGraph(), stamp: "" }
     )
 }
+/**
+ * Projeção por destinatário. O mestre recebe todas as portas; o jogador só as não secretas e só com a interação
+ * de portas ligada (DND-119). A visão e o movimento continuam usando o grafo privado completo.
+ */
 export function projectBarriers(g: Graph, stamp: string, owner: boolean): Projection {
     const walls = wallsOf(g)
     return {
@@ -24,7 +28,7 @@ export function projectBarriers(g: Graph, stamp: string, owner: boolean): Projec
         enabled: g.enabled,
         ...(owner ? { graph: g } : {}),
         doors: g.doors
-            .filter((d) => owner || !d.secret)
+            .filter((d) => owner || (g.enabled && !d.secret))
             .map((d) => ({ id: d.id, revision: d.revision, open: d.open, locked: d.locked, ...span(walls.get(d.wall)!, d) })),
     }
 }

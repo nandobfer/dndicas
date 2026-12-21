@@ -61,7 +61,13 @@ export type DiscardSummary = {
 }
 export const emptyGraph = (): Graph => ({ vertices: [], walls: [], doors: [], enabled: false })
 export const barrierCommand = z.discriminatedUnion("action", [
-    z.strictObject({ action: z.literal("replace"), stamp: z.string().max(50), graph }),
+    z.strictObject({
+        action: z.literal("replace"),
+        stamp: z.string().max(50),
+        graph,
+        /** Token selecionado por quem age. Só indica a autoria registrada na auditoria; o nome sai do servidor. */
+        as: objectId.optional(),
+    }),
     z.strictObject({
         action: z.literal("operate"),
         stamp: z.string().max(50),

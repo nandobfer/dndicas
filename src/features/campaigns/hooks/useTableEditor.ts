@@ -18,6 +18,7 @@ import type { Ref, Group } from "../table/editor/schema"
 import type { Editor } from "../table/editor/interaction"
 import type { TableTools } from "./useTableTools"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
+import type { Portal } from "../barriers/schema"
 import { useTableCommands } from "./useTableCommands"
 
 export function useTableEditor(
@@ -39,9 +40,15 @@ export function useTableEditor(
         token: (cmd: Command) => void
         ping: (p: Point) => void
         focus: (p: Point) => void
+        /** Portas da projeção atual: alvo do menu de contexto, com prioridade sobre tokens e desenhos (DND-119). */
+        doors?: {
+            at: (p: Point, zoom: number) => Portal | undefined
+            /** Ações da porta no estado atual; `undefined` quando ela saiu da projeção. */
+            options: (id: string) => Action[] | undefined
+        }
     },
 ) {
-    const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[] }>(),
+    const [menu, setMenu] = useState<{ point: Point; at: Point; hits: Ref[]; door?: string }>(),
         [confirm, ask] = useState<Group>(),
         [preview, show] = useState<Drawing[]>([])
     const [held, hold] = useState<Group>()
@@ -134,7 +141,13 @@ export function useTableEditor(
     )
     const options: Action[] = []
     const combatMenu = useCombatMenu()
-    if (menu) {
+    const doorOptions = menu?.door ? actions.doors?.options(menu.door) : undefined,
+        doorGone = !!menu?.door && !doorOptions
+    useEffect(() => {
+        if (doorGone) setMenu(undefined)
+    }, [doorGone])
+    if (menu?.door) options.push(...(doorOptions ?? []))
+    else if (menu) {
         const { at, hits } = menu,
             t = tokens[0],
             d = ds[0]
@@ -228,9 +241,12 @@ export function useTableEditor(
         control.cancel()
         tools.setMode("select")
         const at = control.toWorldClient(e.clientX, e.clientY),
-            hits = candidates(items, drawings.items, grid, at, control.camera().zoom)
+            point = { x: e.clientX, y: e.clientY },
+            door = actions.doors?.at(at, control.camera().zoom)
+        if (door) return setMenu({ at, hits: [], door: door.id, point })
+        const hits = candidates(items, drawings.items, grid, at, control.camera().zoom)
         if (!hits.some((hit) => refs.some((r) => matches(r, hit)))) select(hits.slice(0, 1))
-        setMenu({ at, hits, point: { x: e.clientX, y: e.clientY } })
+        setMenu({ at, hits, point })
     }
     return {
         editor,
