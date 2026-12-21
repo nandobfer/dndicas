@@ -116,7 +116,8 @@ jobs:
     name: Deploy production
     needs: [vitest, typecheck, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    # Runner self-hosted no próprio servidor (ambiente "GitHub Runner" do Opex): sem SSH de entrada.
+    runs-on: [self-hosted, deploy-srv]
     timeout-minutes: 30
     concurrency:
       group: deploy-production
@@ -136,43 +137,22 @@ jobs:
             exit 1
           }
 
-      - name: Validate SSH secrets
+      - name: Deploy no servidor
         env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-        run: |
-          test -n "$SSH_PRIVATE_KEY" || { echo "Missing required secret: SSH_PRIVATE_KEY"; exit 1; }
-          test -n "$SSH_KNOWN_HOSTS" || { echo "Missing required secret: SSH_KNOWN_HOSTS"; exit 1; }
-
-      - name: Start SSH agent
-        uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
-
-      - name: Configure SSH host verification
-        env:
-          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
-
-      - name: Deploy to Server via SSH
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
-          DEPLOY_USERNAME: ${{ secrets.DEPLOY_USERNAME }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_PATH: /home/dndicas
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
-          dir=${DEPLOY_PATH:-/home/dndicas}
-          [[ $dir =~ ^/[a-zA-Z0-9_./-]+$ && $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-          [[ $DEPLOY_HOST =~ ^[[:alnum:]][[:alnum:].-]*$ && $DEPLOY_USERNAME =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ]] || exit 1
-          ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 -o ConnectionAttempts=3 \
-            -p "${DEPLOY_PORT:-22}" "$DEPLOY_USERNAME@$DEPLOY_HOST" \
-            "cd '$dir' && bash -s -- '$DIGEST'" < scripts/deploy-production.sh
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          cd "$DEPLOY_PATH"
+          bash -s -- "$DIGEST" < "$GITHUB_WORKSPACE/scripts/deploy-production.sh"
 
+  promote:
+    name: Promote latest
+    needs: [build, deploy]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 

@@ -63,19 +63,22 @@ describe('publicação do Dndicas', () => {
         expect(result.stderr.match(/curl /g)).toHaveLength(30);
     });
 
-    it('separa a publicação do build e restringe as tentativas à abertura da conexão', () => {
+    it('faz o deploy no runner do servidor, sem SSH, e só promove latest depois dele', () => {
         const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
-        const [build, release] = workflow.split('\n  deploy:\n');
+        const [build, rest] = workflow.split('\n  deploy:\n');
+        const [release, promote] = rest.split('\n  promote:\n');
         // O build corre em paralelo com os testes; só o deploy espera tudo verde.
         expect(build).not.toMatch(/\n  build:[\s\S]*needs:/);
         expect(build).toContain('tags: nandoburgos/dndicas:${{ github.sha }}');
-        expect(build).not.toContain('SSH_PRIVATE_KEY');
         expect(release).toContain('needs: [vitest, typecheck, build]');
+        expect(release).toContain('runs-on: [self-hosted, deploy-srv]');
         expect(release).toContain('needs.build.outputs.digest');
-        expect(release).toContain('StrictHostKeyChecking=yes');
-        expect(release).toContain('ConnectTimeout=15');
-        expect(release).toContain('ConnectionAttempts=3');
-        expect(release).not.toContain('docker/build-push-action');
-        expect(release).toMatch(/scripts\/deploy-production\.sh[\s\S]+imagetools create/);
+        expect(release).toContain('scripts/deploy-production.sh');
+        expect(workflow).not.toMatch(/SSH_PRIVATE_KEY|DEPLOY_HOST|ssh-agent/);
+        // Credenciais do Docker Hub ficam fora do servidor: a promoção roda num runner do GitHub.
+        expect(release).not.toContain('DOCKERHUB_TOKEN');
+        expect(promote).toContain('needs: [build, deploy]');
+        expect(promote).toContain('runs-on: ubuntu-latest');
+        expect(promote).toContain('imagetools create');
     });
 });
