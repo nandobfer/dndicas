@@ -65,6 +65,7 @@ function Session({ c, rid }: { c: Campaign; rid: string }) {
             </GlassCard>
             <GlassCard className="space-y-4 p-5">
                 <h2 className="font-semibold">{media[r.audioStatus]}</h2>
+                {r.uncertainGap && <p>Lacuna indeterminada: não foi possível confirmar se um trecho de áudio pertence a esta sessão.</p>}
                 {r.audioStatus === "pending" && <p>A recuperação é automática. Você já pode iniciar outra gravação.</p>}
                 <Player r={r} campaign={c.id} />
                 {available && <p>Disponível até {new Date(r.expiresAt).toLocaleString("pt-BR")}</p>}

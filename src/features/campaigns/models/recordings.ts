@@ -59,6 +59,7 @@ type Event = {
     kind: string
     at: number
     track?: { room: string; identity: string; sid: string; member: string; interval: number }
+    joinedAt?: number
     candidates?: { session: string; interval: number; member: string }[]
     admission?: { room: string; identity: string; member: string; expires: number }
     title?: string

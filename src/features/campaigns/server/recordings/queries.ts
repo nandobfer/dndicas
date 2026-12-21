@@ -9,6 +9,18 @@ import { pathFor } from "./reconciliation"
 import { ok } from "@/lib/api/responses"
 import { requireAccess } from "@/features/perfix/server/access"
 const headers = { "Cache-Control": "private, no-store" }
+// Só sinalize incerteza nas sessões já autorizadas. Não exponha as demais
+// candidatas, a identidade da publicação ou a quantidade de eventos recebidos.
+async function uncertainGaps(ids: string[]) {
+    if (!ids.length) return new Set<string>()
+    return new Set(
+        await events().distinct("candidates.session", {
+            session: "",
+            kind: "track_published",
+            "candidates.session": { $in: ids },
+        }),
+    )
+}
 function summary(r: Recording): Summary {
     const { _id: id, startedAt, endedAt, status, revision, visibility, expiresAt, count, duration } = r
     return {
@@ -63,9 +75,12 @@ export async function read(req: Request, id: string, user: string, parts: string
             .sort({ startedAt: -1 })
             .limit(21)
             .toArray()
+        const items = rows.slice(0, 20).map(summary)
+        const uncertain = await uncertainGaps(items.map((item) => item.id))
+        for (const item of items) if (uncertain.has(item.id)) item.uncertainGap = true
         return ok(
             {
-                items: rows.slice(0, 20).map(summary),
+                items,
                 next: rows.length > 20 ? rows[19].startedAt : null,
             },
             { headers },
@@ -144,13 +159,15 @@ export async function read(req: Request, id: string, user: string, parts: string
         return new Response(body, { status: range ? 206 : 200, headers: h })
     }
     if (parts.length !== 1) throw missing()
-    const [members, tracks, marks] = await Promise.all([
+    const [members, tracks, marks, uncertain] = await Promise.all([
         people().find({ session: rid }).toArray(),
         segments().find({ session: rid }).sort({ requested: 1 }).toArray(),
         events().find({ session: rid, kind: "markers" }).sort({ at: 1 }).toArray(),
+        uncertainGaps([rid]),
     ])
     const detail: Detail = {
         ...dto,
+        ...(uncertain.has(rid) ? { uncertainGap: true } : {}),
         owner,
         intervals: r.intervals.map(({ start, cutoff, end }) => ({ start, end: cutoff ?? end })),
         people: members.map(({ member: id, name, color, role, periods }) => ({

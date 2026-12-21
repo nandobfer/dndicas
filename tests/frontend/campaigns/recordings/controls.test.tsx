@@ -51,6 +51,17 @@ it.each(["Iniciar gravação", "Encerrar gravação", "Marcar momento"])("confir
         expect.any(Function),
     )
 })
+it("sinaliza lacuna indeterminada na lista e no detalhe mesmo sem segmento", () => {
+    const item = { ...detail, uncertainGap: true, audioStatus: "unavailable" }
+    state.get.mockReturnValue({ data: { value: { items: [item] } } })
+    const view = render(<History campaign={c} />)
+    fireEvent.click(screen.getByText("Sessões gravadas"))
+    expect(screen.getByText("Lacuna indeterminada")).toBeTruthy()
+    view.unmount()
+    state.get.mockReturnValue({ data: { value: item } })
+    render(<SessionPage rid="s" />)
+    expect(screen.getByText(/Lacuna indeterminada: não foi possível confirmar/)).toBeTruthy()
+})
 it("abre o histórico e preserva a navegação mesmo com áudio excluído", () => {
     state.get.mockReturnValue({ data: { value: { items: [{ ...detail, audioStatus: "deleted" }] } } })
     render(<History campaign={c} />)

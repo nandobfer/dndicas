@@ -4,6 +4,14 @@
 
 ## Ensaios locais
 
+### Revisão 4 · publicação breve e participantes durante a recuperação
+
+Passaram os 129 testes selecionados em 23 arquivos, incluindo os ensaios de áudio com FFmpeg e FFprobe locais. `pnpm exec tsc --noEmit` e os diagnósticos dos arquivos afetados passaram sem erros.
+
+- **F4:** dois intervalos na mesma sala, de 100 a 300 ms e de 500 a 700 ms no mesmo segundo. Publicação e remoção chegam duas vezes, sem observação pelo SFU. Com entrada em 520 ms, só o segundo encontro deve ter uma lacuna, iniciada em 520 ms. Sem horário preciso, ambos devem exibir “Lacuna indeterminada” na lista e no detalhe, sem criar segmentos ou participantes. Um terceiro caso verifica a retirada do aviso após resolução por SID.
+- **F11:** três participantes persistidos e falha na abertura do storage. A primeira leitura da lista e do detalhe deve mostrar os três durante a recuperação do áudio.
+- **F8:** a mesa retornou `previa: null` na quarta rodada. V12–V13 seguem bloqueados por falta da prévia HTTPS. Os testes locais usam serviços simulados; permanecem pendentes a observação do aviso, a comparação dos SIDs e segmentos e a medição das formas de onda durante a desconexão e a readmissão.
+
 ### Revisão 3 · sessões consecutivas
 
 Passaram 125 testes em 23 arquivos, com `TEST_RECORDING_AUDIO=1`, FFmpeg e FFprobe locais, dois workers e limite de 30 s por caso. Os serviços externos foram simulados.

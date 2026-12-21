@@ -70,6 +70,7 @@ function List({ campaign: c }: { campaign: Campaign }) {
                         {media[r.audioStatus]} {r.audioStatus === "available" && "até " + new Date(r.expiresAt).toLocaleDateString("pt-BR")}
                     </p>
                     {c.me.role === "owner" && <p>{r.visibility === "owner" ? "Privada" : "Compartilhada"}</p>}
+                    {r.uncertainGap && <p>Lacuna indeterminada</p>}
                     <Button asChild size="sm">
                         <Link href={campaignRoutes.recording(c.id, r.id)}>Abrir sessão</Link>
                     </Button>

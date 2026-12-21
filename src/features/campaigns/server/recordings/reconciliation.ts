@@ -133,7 +133,7 @@ export async function missedTracks(r: Recording, wanted: Map<string, Mic>) {
         const existing = await segments().findOne(key)
         if (existing && existing.state !== "gap") continue
         gap = true
-        const requested = Math.max(window.start, row.at)
+        const requested = Math.max(window.start, row.at, row.joinedAt ?? 0)
         const end = Math.min(boundary ?? Date.now(), (stop?.at ?? boundary!) + 1000)
         if (!existing) await segments().insertOne({ ...key, member, requested, end, state: "gap", _id: randomUUID(), clean: true })
         else if (stop && existing.requested === requested && existing.end! > end)

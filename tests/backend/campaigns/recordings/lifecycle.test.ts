@@ -21,6 +21,7 @@ import { scopedService } from "@/lib/integrations/scoped"
 import type { IntegrationsPersistence } from "@nandobfer/integracoes/server"
 const mock = vi.hoisted(() => ({
     remove: vi.fn(),
+    storage: vi.fn(),
     start: vi.fn(),
     stop: vi.fn(),
     list: vi.fn(),
@@ -84,7 +85,10 @@ vi.mock("@/lib/integrations/config", () => ({
 }))
 vi.mock("@/lib/storage/s3", () => ({
     storageTarget: () => "s",
-    recordingStorage: async () => ({ remove: mock.remove }),
+    recordingStorage: async () => {
+        await mock.storage()
+        return { remove: mock.remove }
+    },
     getFileObject: mock.files,
     headFile: mock.head,
 }))
@@ -411,64 +415,110 @@ async function admitPeer() {
         nonce: "n",
     })
 }
-it("preserva ambiguidade no mesmo segundo até obter evidência do SID na segunda sessão", async () => {
-    const base = Math.floor(Date.now() / 1000) * 1000
-    const clock = vi.spyOn(Date, "now").mockReturnValue(base + 10)
-    const receive = vi.spyOn(sdk.WebhookReceiver.prototype, "receive")
-    try {
-        await admitPeer()
-        const ids: string[] = []
-        for (const ms of [100, 500]) {
-            clock.mockReturnValue(base + ms)
-            const { id: session } = await execute(id, "a", "start", op())
-            ids.push(session)
-            clock.mockReturnValue(base + ms + 200)
-            await execute(id, "a", "end", op(1), session)
-            await advance(session)
-        }
-        const deliver = async () => {
-            for (const event of ["track_published", "track_unpublished"]) {
-                receive.mockResolvedValue({
-                    id: id + event,
-                    event,
-                    createdAt: BigInt(base / 1000),
-                    room: { name: room },
-                    participant: { identity: "peer" },
-                    track: { type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "brief" },
-                } as sdk.WebhookEvent)
-                await webhook(new Request(req.url, { method: "POST", headers: { authorization: "ok" } }))
-            }
-            for (const session of ids) await advance(session)
-        }
-        await deliver()
-        const ambiguous = await events()
-            .find({ campaignId: id, session: "", track: { $exists: true } })
-            .toArray()
-        expect(ambiguous).toHaveLength(2)
-        expect(ambiguous[0].candidates?.map((c) => c.session).sort()).toEqual([...ids].sort())
-        expect(await segments().countDocuments({ sid: "brief" })).toBe(0)
-        const member = ambiguous[0].candidates![0].member
-        await segments().insertOne({
-            _id: "proof",
-            session: ids[1],
-            interval: 0,
-            member,
-            room,
-            identity: "peer",
-            sid: "brief",
-            requested: base + 550,
-            state: "ready",
-            clean: true,
-        })
-        await deliver()
-        expect(await events().countDocuments({ session: ids[1], "track.sid": "brief" })).toBe(2)
-        expect(await events().countDocuments({ session: ids[0], "track.sid": "brief" })).toBe(0)
-        expect(await segments().countDocuments({ state: "gap" })).toBe(0)
-    } finally {
-        clock.mockRestore()
-        receive.mockRestore()
-    }
+it("publica os três participantes na lista e no detalhe antes do acesso ao storage indisponível", async () => {
+    const { id: session } = await execute(id, "a", "start", op())
+    await people().insertMany(
+        ["a", "b", "c"].map((user) => ({
+            _id: randomUUID(),
+            session,
+            member: randomUUID(),
+            user,
+            name: user,
+            color: "#ffffff",
+            role: "player",
+            periods: [],
+        })),
+    )
+    await execute(id, "a", "end", op(1), session)
+    mock.storage.mockRejectedValueOnce(Error("Storage indisponível"))
+    await expect(advance(session)).rejects.toThrow("Storage indisponível")
+    expect(await sessions().findOne({ _id: session })).toMatchObject({ open: false, count: 3, retryAudio: true })
+    const list = (await (await read(req, id, "a", [])).json()).data
+    const detail = (await (await read(req, id, "a", [session])).json()).data
+    expect(list.items).toMatchObject([{ id: session, count: 3, audioStatus: "pending" }])
+    expect(detail).toMatchObject({ id: session, count: 3, audioStatus: "pending" })
+    expect(detail.people).toHaveLength(3)
 })
+it.each(["indeterminada", "entrada tardia", "segmento confirmado"])(
+    "microfone breve entre sessões no mesmo segundo: %s",
+    async (scenario) => {
+        const base = Math.floor(Date.now() / 1000) * 1000
+        const clock = vi.spyOn(Date, "now").mockReturnValue(base + 10)
+        const receive = vi.spyOn(sdk.WebhookReceiver.prototype, "receive")
+        try {
+            await admitPeer()
+            const ids: string[] = []
+            for (const ms of [100, 500]) {
+                clock.mockReturnValue(base + ms)
+                const { id: session } = await execute(id, "a", "start", op())
+                ids.push(session)
+                clock.mockReturnValue(base + ms + 200)
+                await execute(id, "a", "end", op(1), session)
+                await advance(session)
+            }
+            const deliver = async () => {
+                for (const event of ["track_published", "track_unpublished"]) {
+                    receive.mockResolvedValue({
+                        id: id + event,
+                        event,
+                        createdAt: BigInt(base / 1000),
+                        room: { name: room },
+                        participant: { identity: "peer", joinedAtMs: BigInt(scenario === "entrada tardia" ? base + 520 : 0) },
+                        track: { type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "brief" },
+                    } as sdk.WebhookEvent)
+                    await webhook(new Request(req.url, { method: "POST", headers: { authorization: "ok" } }))
+                }
+                for (const session of ids) await advance(session)
+            }
+            await deliver()
+            await deliver()
+            const list = (await (await read(req, id, "a", [])).json()).data.items
+            expect(list).toHaveLength(2)
+            if (scenario === "entrada tardia") {
+                expect(await segments().countDocuments({ session: ids[0] })).toBe(0)
+            expect(await segments().countDocuments({ session: ids[1], sid: "brief", state: "gap" })).toBe(1)
+            expect(await segments().findOne({ session: ids[1], sid: "brief" })).toMatchObject({ requested: base + 520 })
+                expect(list[0]).not.toHaveProperty("uncertainGap")
+                expect(list[1]).not.toHaveProperty("uncertainGap")
+                return
+            }
+            const ambiguous = await events()
+                .find({ campaignId: id, session: "", track: { $exists: true } })
+                .toArray()
+            expect(ambiguous).toHaveLength(2)
+            expect(ambiguous[0].candidates?.map((c) => c.session).sort()).toEqual([...ids].sort())
+            expect(await segments().countDocuments({ sid: "brief" })).toBe(0)
+            for (const item of list) {
+                expect(item).toMatchObject({ uncertainGap: true, count: 0 })
+                const detail = (await (await read(req, id, "a", [item.id])).json()).data
+                expect(detail).toMatchObject({ uncertainGap: true, people: [], segments: [] })
+                expect(detail).not.toHaveProperty("candidates")
+            }
+            if (scenario === "indeterminada") return
+            const member = ambiguous[0].candidates![0].member
+            await segments().insertOne({
+                _id: "proof",
+                session: ids[1],
+                interval: 0,
+                member,
+                room,
+                identity: "peer",
+                sid: "brief",
+                requested: base + 550,
+                state: "ready",
+                clean: true,
+            })
+            await deliver()
+            expect(await events().countDocuments({ session: ids[1], "track.sid": "brief" })).toBe(2)
+            for (const session of ids) expect((await (await read(req, id, "a", [session])).json()).data).not.toHaveProperty("uncertainGap")
+            expect(await events().countDocuments({ session: ids[0], "track.sid": "brief" })).toBe(0)
+            expect(await segments().countDocuments({ state: "gap" })).toBe(0)
+        } finally {
+            clock.mockRestore()
+            receive.mockRestore()
+        }
+    },
+)
 it.each([false, true])("registra lacuna única com webhooks invertidos; entrega após finalização: %s", async (late) => {
     const { id: session } = await execute(id, "a", "start", op())
     await admitPeer()

@@ -119,6 +119,7 @@ export async function step(r: Recording) {
                 // A reserva protege os escritores. A recuperação da mídia tem vida própria,
                 // inclusive se o processo cair antes da primeira leitura do storage.
                 const release = r.status === "finalizing"
+                const count = release ? await people().countDocuments({ session: r._id }) : r.count
                 const saved = await sessions().findOneAndUpdate(
                     { _id: r._id, claim: r.claim, revision: r.revision },
                     {
@@ -126,7 +127,7 @@ export async function step(r: Recording) {
                             intervals: r.intervals,
                             endedAt: r.endedAt,
                             expiresAt: r.expiresAt,
-                            ...(release ? { open: false, retryAudio: true } : {}),
+                            ...(release ? { open: false, retryAudio: true, count } : {}),
                         },
                         $inc: { revision: release ? 1 : 0 },
                     },

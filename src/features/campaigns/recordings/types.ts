@@ -41,6 +41,7 @@ export type Summary = {
     audioStatus: keyof typeof media
     expiresAt: number
     count: number
+    uncertainGap?: boolean
     duration: number
 }
 export type Detail = Summary & {

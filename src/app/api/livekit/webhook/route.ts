@@ -18,6 +18,7 @@ export async function POST(req: Request) {
     if (room?.startsWith(c.prefix + "campaign:")) {
         const version = Number(room.split(":").at(-1))
         const at = Number(event.createdAt) * 1000 || Date.now()
+        const joinedAt = Number(event.participant?.joinedAtMs ?? 0)
         const timed = !!event.createdAt && !!event.track?.sid && ["track_published", "track_unpublished"].includes(event.event)
         const candidates = await sessions()
             .find({
@@ -44,7 +45,7 @@ export async function POST(req: Request) {
                 ["track_published", "track_unpublished"].includes(event.event)
             ) {
                 for (const [interval, window] of r.intervals.entries()) {
-                    const from = Math.max(window.start, at),
+                    const from = Math.max(window.start, at, joinedAt),
                         until = Math.min(window.cutoff ?? window.end ?? Infinity, at + 1000)
                     if (from >= until) continue
                     const a = await admissions().findOne({ instance: r.instance, campaign: r.campaignId, version, identity })
@@ -95,7 +96,7 @@ export async function POST(req: Request) {
                             campaignId: r.campaignId,
                             kind: event.event,
                             at,
-                            ...(track ? { track } : {}),
+                            ...(track ? { track, joinedAt } : {}),
                         },
                     },
                     { upsert: true, session },
