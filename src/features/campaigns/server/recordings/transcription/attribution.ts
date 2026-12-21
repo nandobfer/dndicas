@@ -57,6 +57,16 @@ export function candidatesOf(cast: Cast): CharacterRef[] {
     ]
 }
 
+/** Termos de D&D que a transcrição costuma errar; vêm depois dos nomes da campanha, que têm prioridade. */
+export const DND_VOCABULARY = ["d20", "iniciativa", "classe de armadura", "pontos de vida", "teste de resistência", "vantagem", "desvantagem", "truque", "magia", "mestre"]
+
+/** Vocabulário da sessão para o modelo de transcrição: só os NOMES de personagens e NPCs (sem o número da instância). */
+export function vocabularyOf(cast: Cast): string[] {
+    const placeholders = new Set(["Personagem", "NPC"])
+    const names = [...cast.characters, ...cast.npcs].map((c) => c.label.replace(/\s+#\d+$/, "").trim()).filter((n) => n && !placeholders.has(n))
+    return [...names, ...DND_VOCABULARY]
+}
+
 const answer = z.object({
     lines: z.array(z.object({ id: z.string(), candidate: z.string(), confidence: z.number().min(0).max(1) })).max(WINDOW * 2),
 })

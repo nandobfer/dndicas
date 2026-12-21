@@ -12,7 +12,7 @@ import { normalizeSearch, type FailureCode, type TranscriptStatus, type Uncertai
 import { pathFor } from "../reconciliation"
 import { notify } from "../realtime"
 import { analyze, downloadTrack, extract, workspace, TrackUnavailable } from "./audio"
-import { autoCharacter, loadCast, suggestCharacters } from "./attribution"
+import { autoCharacter, loadCast, suggestCharacters, vocabularyOf } from "./attribution"
 
 /**
  * Worker da transcrição (DND-101), no molde da recuperação das gravações: fila no Mongo, claim por `findOneAndUpdate`,
@@ -316,6 +316,7 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
         limit = cfg.maxMinutesPerSession * 60000
     const cast = await loadCast(r.campaignId, r._id)
     const auto = autoCharacter(cast, track.member)
+    const vocabulary = vocabularyOf(cast)
     for (;;) {
         if (signal.aborted) throw new LostLease()
         const chunk = await chunks().findOne({ segment: track._id, ...retryable(max) }, { sort: { n: 1 } })
@@ -361,6 +362,7 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
                 signal,
                 endUser: aiEndUserOf(r.createdBy),
                 consumption: { origin: "campaign-recording-transcription", key, subject: r._id },
+                vocabulary,
             })
         const result = await call(audio, `transcription:${chunk._id}:${claim}:${chunk.attempts}`)
         if (!result.ok) {
