@@ -63,6 +63,8 @@ type Peer = {
     shown?: { board: Board; perspective?: Perspective }
     /** Revalidação do acesso em curso numa reconstrução: nenhum gesto é repassado a este destinatário até ela terminar. */
     revalidating?: boolean
+    /** Encerramentos de gestos já exibidos que chegaram durante a revalidação, entregues ao aprová-la. */
+    heldEnds?: Map<string, { session: string; sequence: number }>
     checked: number
     revision: number
 }
@@ -425,6 +427,15 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         link.revoke(id)
         roster()
     }
+    function releaseEnds(id: string, p: Peer) {
+        const ends = p.heldEnds
+        p.heldEnds = undefined
+        for (const [member, end] of ends ?? []) {
+            if (p.gesturesSeen?.get(member) !== end.session) continue
+            p.gesturesSeen.delete(member)
+            link.send(id, { type: "frame", member, session: end.session, sequence: end.sequence })
+        }
+    }
     async function verify(p: Peer) {
         const current = await check(s, p.actor)
         if (current.member !== p.member || current.owner !== p.owner) throw missing()
@@ -519,6 +530,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         // Se falhar, o destinatário deixa de receber gestos de vez, mesmo com a checagem anterior ainda em cache.
         const current = await verify(p).catch((error) => {
             p.active = false
+            p.heldEnds = undefined
             throw error
         })
         if (
@@ -529,11 +541,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             (board.sequence !== undefined && current !== board.sequence)
         ) {
             p.active = false
+            p.heldEnds = undefined
             if (p.spatial === board) p.spatial = undefined
             throw missing()
         }
         p.shown = { board, perspective: p.perspective }
         p.revalidating = false
+        releaseEnds(id, p)
         const ambient = p.perspective?.ambient
         if (board.vision && p.map && (ambient?.persistent || ambient?.manualFog) && drawingSequence === undefined) {
             const { memoryFor } = await import("../exploration")
@@ -940,7 +954,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const authorized = (q: Peer) => q.shown ?? { board: q.board, perspective: q.perspective }
         for (const [peer, q] of peers) {
             if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
-            if (!valid(q) || q.member === p.member || q.revalidating) continue
+            if (!valid(q) || q.member === p.member) continue
+            if (q.revalidating) {
+                // O encerramento de um gesto que este destinatário já vê espera a aprovação; o resto não sai.
+                const shown = !value && q.gesturesSeen?.get(p.member)
+                if (shown) (q.heldEnds ??= new Map()).set(p.member, { session: shown, sequence: m.sequence })
+                continue
+            }
             const view = authorized(q).perspective
             const items = moved && allowedPositions(authorized(q).board, moved).filter((t) => !view || view.sees(t.position))
             let session = m.session

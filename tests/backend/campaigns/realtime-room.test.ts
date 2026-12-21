@@ -728,6 +728,47 @@ it("não repassa gestos pela perspectiva nova a quem perdeu o acesso enquanto os
         rasterize.mockReset().mockImplementation(async () => ({}))
     }
 })
+it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo sem lote novo", async () => {
+    await joined()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "reserved").at(-1)![1].session
+    message("1", {
+        type: "frame",
+        session,
+        sequence: 1,
+        value: { action: "move", free: true, targets: [{ id: "a".repeat(24), revision: 1 }], position: { x: 2, y: 2 } },
+    })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", session, items: [expect.anything()] })))
+    const ends = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame" && m.session === session && !m.items)
+    // Um comando espacial independente abre a revalidação do jogador; a checagem dele fica pendente.
+    const approved = Promise.withResolvers<number>()
+    vi.mocked(currentSessionVersion).mockClear().mockImplementation(async (userId) => (userId === "p" ? approved.promise : 1))
+    rasterize.mockClear()
+    try {
+        message("3", {
+            type: "command",
+            kind: "tokens",
+            operation: crypto.randomUUID(),
+            cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
+        })
+        await vi.waitFor(() => expect(currentSessionVersion).toHaveBeenCalledWith("p"))
+        // O mestre cancela o arraste durante a revalidação: o encerramento espera a aprovação.
+        message("1", { type: "cancel", session, sequence: 2 })
+        await new Promise((r) => setTimeout(r, 50))
+        expect(ends()).toHaveLength(0)
+        approved.resolve(1)
+        await vi.waitFor(() => expect(ends()).toHaveLength(1))
+        // A perspectiva não mudou: a reconstrução não recortou um lote novo.
+        expect(rasterize).not.toHaveBeenCalled()
+    } finally {
+        approved.resolve(1)
+        vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
+    }
+})
 it("conta no log todos os blocos do lote completo na troca de perspectiva", async () => {
     rasterize.mockImplementation(async () => ({ "0:0": "x", "1:0": "y" }))
     try {
