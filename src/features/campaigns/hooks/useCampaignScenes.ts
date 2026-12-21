@@ -12,8 +12,8 @@ export type Command = {
     version?: number
     action: "create" | "edit" | "duplicate" | "activate" | "delete"
 }
-export function useCampaignScenes(campaign: Campaign, paused: boolean) {
-    const list = useCampaignResource<Library>(campaign, "scenes"),
+export function useCampaignScenes(campaign: Campaign, paused: boolean, { active = true }: { active?: boolean } = {}) {
+    const list = useCampaignResource<Library>(campaign, "scenes", { active }),
         client = useQueryClient()
     // Uma leitura atrasada da biblioteca não pode substituir a revisão confirmada pelo descarte.
     type Revisions = Record<string, number>

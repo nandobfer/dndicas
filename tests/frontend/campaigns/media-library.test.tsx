@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { act, fireEvent, screen, waitFor, render, cleanup } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, render, cleanup, within } from "@testing-library/react"
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import Library from "@/features/campaigns/components/media/CampaignMediaLibrary"
 import { ImageSourcePicker } from "@/features/campaigns/components/media/ImageSourcePicker"
@@ -58,7 +58,72 @@ it("separa preparação e materiais recebidos, filtra e mantém upload sem gerad
     fireEvent.click(screen.getByText("Gerar com IA"))
     await screen.findByText(/Gerador indisponível/)
     expect(screen.getByText("Enviar imagem")).toBeVisible()
-    expect(screen.getByText("Castelo")).toBeVisible()
+    await waitFor(() => expect(screen.getByText("Castelo")).toBeVisible())
+})
+it("abre com skeleton, distingue vazio de sem resultado e oferece nova tentativa no erro", async () => {
+    const first = Promise.withResolvers<Response>()
+    let mode: "slow" | "empty" | "fail" = "slow"
+    fetcher.mockImplementation(async () => {
+        if (mode === "slow") return first.promise
+        if (mode === "fail") throw Error("offline")
+        return reply({ items: [], more: false })
+    })
+    render(<Library campaign={campaign} />)
+    expect(screen.getByRole("status", { name: "Carregando materiais" })).toBeInTheDocument()
+    expect(screen.queryByText("Carregando materiais…")).toBeNull()
+    mode = "empty"
+    await act(async () => first.resolve(reply({ items: [], more: false })))
+    expect(await screen.findByText("Biblioteca vazia.")).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText("Buscar por nome"), { target: { value: "dragão" } })
+    fireEvent.click(await screen.findByRole("button", { name: "Limpar filtros" }, { timeout: 2000 }))
+    await waitFor(() => expect(screen.getByText("Biblioteca vazia.")).toBeInTheDocument())
+    expect(screen.getByPlaceholderText("Buscar por nome")).toHaveValue("")
+    mode = "fail"
+    fireEvent.click(screen.getByText("Imagens"))
+    const retry = await screen.findByRole("button", { name: /Tentar novamente/ })
+    mode = "empty"
+    fireEvent.click(retry)
+    expect(await screen.findByText("Nenhum material encontrado.")).toBeInTheDocument()
+})
+it("mantém os materiais anteriores ao trocar o filtro e limpa ao revogar", async () => {
+    const next = Promise.withResolvers<Response>()
+    render(<Library campaign={campaign} />)
+    await screen.findByText("Castelo")
+    fetcher.mockImplementation(async (url: string) => (url.includes("kind=image") ? next.promise : reply({ items: [item], more: false })))
+    fireEvent.click(screen.getByText("Imagens"))
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.includes("kind=image"))).toBe(true))
+    expect(screen.getByText("Castelo")).toBeInTheDocument()
+    expect(screen.queryByRole("status", { name: "Carregando materiais" })).toBeNull()
+    const pending = Promise.withResolvers<Response>()
+    fetcher.mockImplementation(async () => pending.promise)
+    act(() => {
+        window.dispatchEvent(new CustomEvent("campaign-media", { detail: { campaignId: "c", revoked: true } }))
+    })
+    await waitFor(() => expect(screen.queryByText("Castelo")).toBeNull())
+    expect(screen.getByRole("status", { name: "Carregando materiais" })).toBeInTheDocument()
+})
+it("renomeia e exclui por diálogos do sistema, sem window.prompt nem window.confirm", async () => {
+    const prompt = vi.fn(),
+        confirm = vi.fn()
+    vi.stubGlobal("prompt", prompt)
+    vi.stubGlobal("confirm", confirm)
+    render(<Library campaign={campaign} />)
+    fireEvent.click(await screen.findByText("Castelo"))
+    fireEvent.click(screen.getByRole("button", { name: "Renomear" }))
+    const rename = await screen.findByRole("dialog", { name: "Renomear material" })
+    fireEvent.change(within(rename).getByLabelText("Nome do material"), { target: { value: "Forte" } })
+    fireEvent.click(within(rename).getByRole("button", { name: "Salvar nome" }))
+    await waitFor(() =>
+        expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/media\/file$/), expect.objectContaining({ method: "PATCH", body: JSON.stringify({ name: "Forte" }) })),
+    )
+    fireEvent.click(await screen.findByText("Castelo"))
+    fireEvent.click(screen.getByRole("button", { name: "Excluir" }))
+    const remove = await screen.findByRole("alertdialog")
+    expect(within(remove).getByText("Excluir Castelo?")).toBeInTheDocument()
+    fireEvent.click(within(remove).getByRole("button", { name: "Excluir" }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/media\/file$/), expect.objectContaining({ method: "DELETE" })))
+    expect(prompt).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
 })
 it("retoma o mesmo trabalho ao ocultar e reabrir após falha na consulta", async () => {
     let reads = 0

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { randomId } from "@/lib/random-id"
 import type { Campaign } from "../types"
+import { useRefreshOnShow } from "./useRefreshOnShow"
 export const base = (campaign: Campaign) => `/api/campaigns/${campaign.id}/media`
 export async function readMedia<T>(url: string, signal?: AbortSignal): Promise<T> {
     const response = await fetch(url, { signal, cache: "no-store" })
@@ -43,8 +44,13 @@ export function useMediaEvent(c: Campaign, onChange: (data: EventData) => void) 
         }
     }, [c.id])
 }
-export function useMedia<T>(campaign: Campaign, path: string | null, interval = 30000) {
-    const [state, set] = useState<{ url: string; data?: T; error?: boolean }>(),
+/**
+ * Leitura de materiais com atualização periódica. Ao trocar busca, filtro ou página, devolve a última resposta válida
+ * (`stale: true`) até a nova chegar, sem piscar a grade. A revogação (`reload(true)`) descarta tudo, inclusive essa cópia.
+ * `active: false` (aba oculta) para o polling; ao voltar, a leitura é refeita em segundo plano.
+ */
+export function useMedia<T>(campaign: Campaign, path: string | null, interval = 30000, { active = true }: { active?: boolean } = {}) {
+    const [state, set] = useState<{ url: string; data?: T; error?: boolean; last?: T }>(),
         [tick, refresh] = useState(0),
         controller = useRef<AbortController | null>(null)
     const url = path === null ? "" : base(campaign) + path
@@ -53,24 +59,31 @@ export function useMedia<T>(campaign: Campaign, path: string | null, interval = 
         if (clear) set(undefined)
         refresh((t) => t + 1)
     }
-    useMediaEvent(campaign, (e) => reload(e.revoked))
+    useMediaEvent(campaign, (e) => {
+        if (active || e.revoked) reload(e.revoked)
+    })
+    useRefreshOnShow(active, () => refresh((t) => t + 1))
     useEffect(() => {
         if (!url) return
         const abort = new AbortController()
         controller.current = abort
         readMedia<T>(url, abort.signal).then(
             (data) => {
-                if (!abort.signal.aborted) set({ url, data })
+                if (!abort.signal.aborted) set({ url, data, last: data })
             },
             () => {
-                if (!abort.signal.aborted) set({ url, error: true })
+                if (!abort.signal.aborted) set((prev) => ({ url, error: true, last: prev?.last }))
             },
         )
-        const timer = setTimeout(() => refresh((t) => t + 1), interval)
+        const timer = active ? setTimeout(() => refresh((t) => t + 1), interval) : undefined
         return () => {
             clearTimeout(timer)
             abort.abort()
         }
+        // `active` só liga ou desliga o próximo ciclo; a volta da aba é tratada por useRefreshOnShow.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [url, tick, interval])
-    return { ...(state?.url === url ? state : {}), reload }
+    if (!url) return { data: undefined, error: undefined, stale: false, reload }
+    if (state?.url === url) return { data: state.data, error: state.error, stale: false, reload }
+    return { data: state?.last, error: undefined, stale: state?.last !== undefined, reload }
 }

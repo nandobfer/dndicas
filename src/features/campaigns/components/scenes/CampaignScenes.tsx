@@ -1,14 +1,21 @@
 import { useState } from "react"
-import { MoreHorizontal, Layers, Plus } from "lucide-react"
+import { AnimatePresence, motion } from "framer-motion"
+import { Layers, Map as MapIcon, Plus, RefreshCw, TriangleAlert, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuItem } from "@/components/ui/opex/dropdown-menu"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { cn } from "@/core/utils"
 import { randomId } from "@/lib/random-id"
 import { apiErrorMessage } from "@/lib/api"
 import type { Campaign } from "../../types"
 import type { Scene } from "../../scenes/schema"
 import { useCampaignScenes, type Command } from "../../hooks/useCampaignScenes"
 import { SceneEditorWindow } from "./SceneEditorWindow"
+import { CardMenuTrigger } from "../preparation/CardMenuTrigger"
+import { PreparationThumbnail } from "../preparation/PreparationThumbnail"
+import { PreparationToolbar } from "../preparation/PreparationToolbar"
+import { PreparationState, preparationStatus } from "../preparation/PreparationState"
+import { SCENES_GRID, ScenesSkeleton } from "../preparation/PreparationSkeletons"
 
 export function CampaignScenes({
     campaign,
@@ -23,7 +30,7 @@ export function CampaignScenes({
     maps: () => void
     create?: boolean
 }) {
-    const { list, save, locked, busy, requiredRevision, requireRevision, isCurrent } = useCampaignScenes(campaign, paused)
+    const { list, save, locked, busy, requiredRevision, requireRevision, isCurrent } = useCampaignScenes(campaign, paused, { active: visible })
     const [editor, edit] = useState<{ scene?: Scene } | undefined>(create ? {} : undefined)
     const [confirm, ask] = useState<{ cmd: Command; title: string; description: string; label: string }>(),
         [error, fail] = useState("")
@@ -50,103 +57,162 @@ export function CampaignScenes({
             description,
         })
     }
-    if (list.lost) return <p role="alert">Acesso às cenas indisponível.</p>
+    if (list.lost)
+        return (
+            <div hidden={!visible} className="pt-4">
+                <p role="alert" className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">
+                    Acesso às cenas indisponível.
+                </p>
+            </div>
+        )
+    const items = list.data?.items ?? []
+    const status = preparationStatus({ loading: !!list.isLoading, error: !!list.paused && !list.data, count: items.length, filtered: false })
     return (
         <>
             <div hidden={!visible} className="space-y-4 pt-4">
-                <div className="flex flex-wrap items-center gap-2">
-                    <Layers className="text-primary" />
-                    <h2 className="mr-auto font-semibold">Cenas · {list.data?.items.length ?? 0}</h2>
-                    {writable && (
-                        <Button disabled={locked || !!editor} onClick={() => edit({})}>
-                            <Plus />
-                            Nova cena
-                        </Button>
-                    )}
-                </div>
-                {list.paused ? (
-                    <p role="alert">
-                        Atualização pausada. <Button onClick={() => void list.refetch()}>Tentar novamente</Button>
-                    </p>
-                ) : list.isLoading ? (
-                    "Carregando cenas…"
-                ) : !list.data?.items.length ? (
-                    <p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
-                        Crie uma cena com um mapa calibrado para começar.
-                    </p>
-                ) : null}
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4">
-                    {list.data?.items.map((scene) => {
-                        const current = scene.id === active?.id,
-                            stale = scene.revision < (requiredRevision[scene.id] ?? 0),
-                            changed = current && active.revision !== scene.revision
-                        return (
-                            <article
-                                key={scene.id}
-                                className={`overflow-hidden rounded-2xl border bg-black/20 ${current ? "border-primary ring-1 ring-primary" : "border-white/15"}`}
-                            >
-                                {changed && (
-                                    <div className="flex items-center gap-3 border-b border-primary/40 bg-primary/10 p-3">
-                                        {/* eslint-disable-next-line @next/next/no-img-element -- publicação privada */}
-                                        <img src={active.thumbnail} alt={active.name} className="h-14 w-20 rounded object-contain" />
-                                        <div className="min-w-0 text-sm">
-                                            <span className="font-semibold text-primary">Ativa</span>
-                                            <p className="truncate">Na mesa: {active.name}</p>
-                                            <p className="truncate text-xs">{active.mapName} · v{active.mapVersion}</p>
-                                        </div>
-                                    </div>
-                                )}
-                                <div className="relative bg-black/30">
-                                    {/* eslint-disable-next-line @next/next/no-img-element -- miniatura privada */}
-                                    <img src={scene.thumbnail} alt={scene.name} className="aspect-video w-full object-contain" loading="lazy" />
-                                    <span
-                                        className={`absolute left-2 top-2 rounded-full px-3 py-1 text-xs ${current && !changed ? "bg-primary text-primary-foreground" : "bg-black/75 text-white"}`}
-                                    >
-                                        {current && !changed ? "Ativa" : "Em preparação"}
-                                    </span>
-                                </div>
-                                <div className="space-y-2 p-3">
-                                    <h3 className="truncate font-semibold">{scene.name}</h3>
-                                    <p className="truncate text-sm text-muted-foreground">
-                                        {scene.mapName} · v{scene.mapVersion}
-                                    </p>
-                                    {changed && <p className="text-xs text-amber-400">Alterações não publicadas</p>}
-                                    {writable && (
-                                        <div className="flex flex-wrap gap-1">
-                                            <Button size="sm" variant="secondary" disabled={!!editor || locked || stale} onClick={() => {
-                                                if (isCurrent(scene)) edit({ scene })
-                                            }}>
-                                                Preparar
-                                            </Button>
-                                            {stale && !editor && (
-                                                <Button size="sm" variant="secondary" onClick={() => void list.refetch()}>
-                                                    Atualizar cena
-                                                </Button>
-                                            )}
-                                            {(!current || changed) && (
-                                                <Button size="sm" disabled={locked} onClick={() => request(scene, "activate")}>
-                                                    {changed ? "Publicar alterações" : "Ativar cena"}
-                                                </Button>
-                                            )}
-                                            <DropdownMenu>
-                                                <DropdownMenuTrigger asChild>
-                                                    <Button variant="ghost" size="sm" disabled={locked} aria-label={`Ações de ${scene.name}`}>
-                                                        <MoreHorizontal />
-                                                    </Button>
-                                                </DropdownMenuTrigger>
-                                                <DropdownMenuContent>
-                                                    <DropdownMenuItem onSelect={() => request(scene, "duplicate")}>Duplicar</DropdownMenuItem>
-                                                    <DropdownMenuItem onSelect={() => request(scene, "delete")}>Excluir</DropdownMenuItem>
-                                                </DropdownMenuContent>
-                                            </DropdownMenu>
-                                        </div>
-                                    )}
-                                </div>
-                            </article>
+                <PreparationToolbar
+                    icon={Layers}
+                    title="Cenas"
+                    count={list.data ? items.length : undefined}
+                    refreshing={!!list.isFetching && !list.isLoading}
+                    actions={
+                        writable && (
+                            <Button disabled={locked || !!editor} onClick={() => edit({})}>
+                                <Plus />
+                                Nova cena
+                            </Button>
                         )
-                    })}
-                </div>
-                {error && !confirm && <p role="alert">{error}</p>}
+                    }
+                />
+                {list.paused && list.data && (
+                    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                        <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                        <span className="mr-auto">Atualização pausada. As alterações ficam bloqueadas até a lista voltar a responder.</span>
+                        <Button size="sm" variant="outline" onClick={() => void list.refetch()}>
+                            <RefreshCw />
+                            Tentar novamente
+                        </Button>
+                    </div>
+                )}
+                <PreparationState
+                    status={status}
+                    loading={<ScenesSkeleton />}
+                    error={{
+                        title: "Atualização pausada.",
+                        description: "Não foi possível consultar as cenas. Verifique a conexão e tente de novo.",
+                        onRetry: () => void list.refetch(),
+                        retrying: !!list.isFetching,
+                    }}
+                    empty={{
+                        icon: Layers,
+                        title: "Nenhuma cena preparada.",
+                        description: "Crie uma cena com um mapa calibrado para começar.",
+                        action: writable && !locked ? { label: "Nova cena", onClick: () => edit({}) } : undefined,
+                        secondaryAction: { label: "Ir para Mapas", onClick: maps, variant: "outline" },
+                    }}
+                >
+                    <div className={SCENES_GRID}>
+                        <AnimatePresence initial={false} mode="popLayout">
+                            {items.map((scene) => {
+                                const current = scene.id === active?.id,
+                                    stale = scene.revision < (requiredRevision[scene.id] ?? 0),
+                                    changed = current && active.revision !== scene.revision
+                                return (
+                                    <motion.article
+                                        key={scene.id}
+                                        layout
+                                        initial={{ opacity: 0, y: 8 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        exit={{ opacity: 0, scale: 0.97 }}
+                                        transition={{ duration: 0.18, ease: "easeOut" }}
+                                        aria-label={scene.name}
+                                        className={cn(
+                                            "flex flex-col overflow-hidden rounded-2xl border bg-black/20",
+                                            current ? "border-primary ring-1 ring-primary" : "border-white/15",
+                                        )}
+                                    >
+                                        {changed && (
+                                            <div className="flex items-center gap-3 border-b border-primary/40 bg-primary/10 p-3">
+                                                {/* eslint-disable-next-line @next/next/no-img-element -- publicação privada */}
+                                                <img src={active.thumbnail} alt={active.name} className="h-14 w-20 shrink-0 rounded object-contain" />
+                                                <div className="min-w-0 text-sm">
+                                                    <span className="font-semibold text-primary">Ativa</span>
+                                                    <p className="truncate">Na mesa: {active.name}</p>
+                                                    <p className="truncate text-xs">{active.mapName} · v{active.mapVersion}</p>
+                                                </div>
+                                            </div>
+                                        )}
+                                        <PreparationThumbnail src={scene.thumbnail} alt={scene.name}>
+                                            <span
+                                                className={cn(
+                                                    "absolute left-2 top-2 rounded-full px-3 py-1 text-xs font-medium backdrop-blur-md",
+                                                    current && !changed ? "bg-primary text-primary-foreground" : "border border-white/20 bg-black/70 text-white",
+                                                )}
+                                            >
+                                                {current && !changed ? "Ativa" : "Em preparação"}
+                                            </span>
+                                            {writable && (
+                                                <DropdownMenu>
+                                                    <DropdownMenuTrigger asChild>
+                                                        <CardMenuTrigger label={`Ações de ${scene.name}`} disabled={locked} />
+                                                    </DropdownMenuTrigger>
+                                                    <DropdownMenuContent align="end">
+                                                        <DropdownMenuItem onSelect={() => request(scene, "duplicate")}>Duplicar</DropdownMenuItem>
+                                                        <DropdownMenuItem onSelect={() => request(scene, "delete")}>Excluir</DropdownMenuItem>
+                                                    </DropdownMenuContent>
+                                                </DropdownMenu>
+                                            )}
+                                        </PreparationThumbnail>
+                                        <div className="flex flex-1 flex-col gap-2 p-3">
+                                            <h3 className="line-clamp-2 break-words font-semibold leading-snug" title={scene.name}>
+                                                {scene.name}
+                                            </h3>
+                                            <p className="flex items-center gap-1.5 truncate text-sm text-muted-foreground">
+                                                <MapIcon className="size-3.5 shrink-0" aria-hidden />
+                                                <span className="truncate">
+                                                    {scene.mapName} · v{scene.mapVersion}
+                                                </span>
+                                            </p>
+                                            {changed && <p className="text-xs text-amber-400">Alterações não publicadas</p>}
+                                            {writable && (
+                                                <div className="mt-auto flex flex-wrap gap-2 pt-1">
+                                                    {(!current || changed) && (
+                                                        <Button size="sm" className="flex-1" disabled={locked} onClick={() => request(scene, "activate")}>
+                                                            {changed ? "Publicar alterações" : "Ativar cena"}
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        size="sm"
+                                                        variant="secondary"
+                                                        className={cn(current && !changed && "flex-1")}
+                                                        disabled={!!editor || locked || stale}
+                                                        onClick={() => {
+                                                            if (isCurrent(scene)) edit({ scene })
+                                                        }}
+                                                    >
+                                                        <Wrench />
+                                                        Preparar
+                                                    </Button>
+                                                    {stale && !editor && (
+                                                        <Button size="sm" variant="outline" onClick={() => void list.refetch()}>
+                                                            <RefreshCw />
+                                                            Atualizar cena
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </motion.article>
+                                )
+                            })}
+                        </AnimatePresence>
+                    </div>
+                </PreparationState>
+                {error && !confirm && (
+                    <p role="alert" className="text-sm text-rose-300">
+                        {error}
+                    </p>
+                )}
             </div>
             {editor && writable && (
                 <SceneEditorWindow
