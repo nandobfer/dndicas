@@ -72,8 +72,12 @@ it("o marcador local guarda o nome da própria reserva: pendente até a confirma
     expect(room.actingName()).toBe("…")
     room.receive({ type: "reserved", requestId: second.requestId, session: crypto.randomUUID(), name: "mestre" } as Reserved)
     expect(room.actingName()).toBe("mestre")
-    // Com o nome já conhecido para o token, o marcador seguinte nasce com ele.
+    // Duas reservas do mesmo token com nomes diferentes (token renomeado): a nova não herda o nome antigo.
     room.setActing(b)
     room.begin({ kind: "ping", at: { x: 2, y: 2 } } as Parameters<TableSession["begin"]>[0])
-    expect(room.actingName()).toBe("Lobo")
+    const third = sent.at(-1) as { requestId: string }
+    expect(third).toMatchObject({ type: "reserve", as: b })
+    expect(room.actingName()).toBe("…")
+    room.receive({ type: "reserved", requestId: third.requestId, session: crypto.randomUUID(), name: "Lobo Cinzento" } as Reserved)
+    expect(room.actingName()).toBe("Lobo Cinzento")
 })

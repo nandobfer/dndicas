@@ -583,6 +583,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (!p.owner) return drop(id)
             p.active = false
             p.perspective = undefined
+            // Cursores à espera do nome não podem sair depois da troca de perspectiva.
+            p.cursorSequence = (p.cursorSequence ?? 0) + 1
             p.as = m.member
             await rebuild(id, p)
             p.active = true
@@ -603,7 +605,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 sequence = (p.cursorSequence = (p.cursorSequence ?? 0) + 1),
                 point = m.point
             const relay = (name?: string) => {
-                if (closed || peers.get(id) !== p || p.cursorSequence !== sequence) return
+                if (closed || peers.get(id) !== p || p.cursorSequence !== sequence || !valid(p) || p.as || !p.cursor) return
                 for (const [peer, q] of peers)
                     if (valid(q) && q.member !== p.member)
                         link.send(peer, {

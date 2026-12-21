@@ -138,8 +138,6 @@ export class TableSession {
     cursors = new Map<string, { point: Point; at: number; from: Point; name?: string }>()
     /** Token em nome do qual este participante age: um único token selecionado, congelado em cada pedido. */
     acting?: string
-    /** Nomes de autoria devolvidos pela sala, por token (`""` sem token), para a prévia local. */
-    private actingNames = new Map<string, string>()
     setActing(id?: string | null) {
         this.acting = id ?? undefined
     }
@@ -209,7 +207,8 @@ export class TableSession {
             order = ++this.order
         const as = this.acting
         this.gesture = { requestId, order, value, seq: 0, answered: 0, last: 0, dirty: true, requested: Date.now(), attempts: 1, as }
-        this.localAuthor = { requestId, name: this.actingNames.get(as ?? "") }
+        // Toda reserva nova começa pendente: o nome vem só do `reserved` deste mesmo pedido.
+        this.localAuthor = { requestId }
         this.send({ type: "reserve", requestId, order, ...(as ? { as } : {}) })
     }
     update(value: Sample) {
@@ -485,7 +484,6 @@ export class TableSession {
         }
         if (m.type === "reserved" && this.gesture?.requestId === m.requestId && this.gesture && !this.gesture.session) {
             this.gesture.session = m.session
-            if (m.name) this.actingNames.set(this.gesture.as ?? "", m.name)
             if (m.name && this.localAuthor?.requestId === m.requestId) this.localAuthor.name = m.name
             this.tick()
             this.paint?.()
@@ -645,7 +643,6 @@ export class TableSession {
         this.cursors.clear()
         this.moves.clear()
         this.confirmedDrawings.clear()
-        this.actingNames.clear()
         this.gesture = undefined
         this.cancelCapture?.()
         this.visual?.()

@@ -349,6 +349,21 @@ it("entrega o nome de quem age no reservado, nos quadros e no cursor, igual para
     await vi.waitFor(() => expect(cursors()).toHaveLength(before + 1))
     expect(cursors().at(-1)).toMatchObject({ point: { x: 3, y: 3 }, name: "Aria" })
 })
+it("descarta o cursor à espera do nome quando o mestre entra em Ver como", async () => {
+    await Promise.all([admit(scope, actor("gm"), 1, true), admit(scope, actor("p"), 2, true)])
+    for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster" })))
+    let finish!: (name: string) => void
+    acting.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)))
+    const cursors = () => send.mock.calls.filter(([peer, m]) => peer === "2" && m.type === "cursor")
+    message("1", { type: "cursor", point: { x: 5, y: 5 }, as: "f".repeat(24) })
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"))
+    message("1", { type: "observe", member: "a".repeat(24) })
+    await new Promise((r) => setTimeout(r, 20))
+    finish("Lobo")
+    await new Promise((r) => setTimeout(r, 20))
+    expect(cursors()).toHaveLength(0)
+})
 it("recusa operações de combate e dados na perspectiva observada", async () => {
     await joined()
     const operation = crypto.randomUUID()
