@@ -40,6 +40,8 @@ export interface AiStreamRequest extends Omit<LibAiStreamRequest, "session" | "p
      * (roteamento e cache de prompt no Go). Ausente = um id novo por geração.
      */
     sessionKey?: string | null
+    /** Identidade do consumo (`dedupKey`) quando o chamador já tem uma estável; ausente = uma por geração. */
+    consumptionKey?: string | null
 }
 
 const log = loggerFor({ module: "ai" })
@@ -118,7 +120,7 @@ function numberOrNull(value: unknown): number | null {
 export async function* streamAi(request: AiStreamRequest): AsyncGenerator<AiStreamEvent> {
     const startedAt = Date.now()
     // Identidade única por geração: o caminho de streaming gera no máximo um `done` por chamada.
-    const consumptionKey = request.consumption ? `stream:${randomUUID()}` : null
+    const consumptionKey = request.consumption ? (request.consumptionKey ?? `stream:${randomUUID()}`) : null
     let prepared: PreparedModel
     try {
         prepared = await prepareModel(request)

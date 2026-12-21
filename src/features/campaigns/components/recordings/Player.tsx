@@ -8,7 +8,12 @@ export function position(r: Detail, at: number, skip: boolean) {
     const interval = r.intervals.find((x) => x.end! > at)
     return interval ? Math.max(interval.start, at) : r.endedAt
 }
-export function Player({ r, campaign }: { r: Detail; campaign: string }) {
+/**
+ * Pedido de reprodução vindo da transcrição (DND-101): posiciona, toca e pausa em `until`; `solo` ouve só a faixa
+ * (segmento) de onde a fala foi transcrita, que não muda quando o mestre corrige o falante.
+ */
+export type PlayRequest = { at: number; until?: number; solo?: string; nonce: number }
+export function Player({ r, campaign, request, onTime }: { r: Detail; campaign: string; request?: PlayRequest; onTime?: (at: number) => void }) {
     const [time, set] = useState(r.startedAt),
         [playing, play] = useState(false),
         [skip, toggle] = useState(true),
@@ -17,6 +22,7 @@ export function Player({ r, campaign }: { r: Detail; campaign: string }) {
         [message, warn] = useState("")
     const tracks = useRef(new Map<string, HTMLAudioElement>()),
         cursor = useRef(time),
+        excerpt = useRef<{ until?: number; solo?: string } | null>(null),
         available = r.audioStatus === "available"
     const seek = (value: number) => {
         cursor.current = Math.max(r.startedAt, Math.min(value, r.endedAt))
@@ -24,6 +30,17 @@ export function Player({ r, campaign }: { r: Detail; campaign: string }) {
     }
     const percent = (v: number) => (100 * (v - r.startedAt)) / Math.max(1, r.endedAt - r.startedAt) + "%"
     const settings = useEffectEvent(() => ({ muted, volume, skip }))
+    const report = useEffectEvent((at: number) => onTime?.(at))
+    const tick = Math.floor(time / 250)
+    useEffect(() => report(tick * 250), [tick])
+    const start = useEffectEvent(() => {
+        if (!request || !available) return
+        excerpt.current = { until: request.until, solo: request.solo }
+        seek(request.at)
+        play(true)
+    })
+    // O nonce repete o mesmo trecho a cada clique.
+    useEffect(() => start(), [request?.nonce, available])
     useEffect(() => {
         if (!playing || !available) return
         const audio = tracks.current
@@ -35,11 +52,15 @@ export function Player({ r, campaign }: { r: Detail; campaign: string }) {
                 at = position(r, cursor.current + (loading ? 0 : now - previous), skip)
             previous = now
             seek(at)
-            if (at >= r.endedAt || Date.now() >= r.expiresAt) {
+            const part = excerpt.current
+            if (at >= r.endedAt || Date.now() >= r.expiresAt || (part?.until !== undefined && at >= part.until)) {
+                excerpt.current = null
                 play(false)
                 return
             }
-            const selected = r.segments.filter((s) => !s.gap && s.start <= at && at < s.end && !muted.includes(s.member))
+            const selected = r.segments.filter(
+                (s) => !s.gap && s.start <= at && at < s.end && !muted.includes(s.member) && (!part?.solo || s.id === part.solo),
+            )
             for (const [id, a] of audio)
                 if (!selected.some((s) => s.id === id)) {
                     a.pause()
@@ -95,6 +116,7 @@ export function Player({ r, campaign }: { r: Detail; campaign: string }) {
                     <div className="flex flex-wrap items-center gap-3">
                         <Button
                             onClick={() => {
+                                excerpt.current = null
                                 if (time >= r.endedAt) seek(r.startedAt)
                                 play(!playing)
                             }}

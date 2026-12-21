@@ -10,7 +10,8 @@ import { clock, labels, media, type Detail } from "../../recordings/types"
 import { useRecordings, useCommand } from "../../hooks/useRecordings"
 import { WindowBox } from "./History"
 import { RecordingPanel } from "./RecordingPanel"
-import { Player } from "./Player"
+import { Player, type PlayRequest } from "./Player"
+import { Transcript } from "./Transcript"
 export function SessionPage({ rid }: { rid: string }) {
     const q = useContext(CampaignQuery)
     if (!q?.data || q.isError) return <p>{q?.isLoading ? "Carregando…" : "Campanha indisponível."}</p>
@@ -20,7 +21,9 @@ function Session({ c, rid }: { c: Campaign; rid: string }) {
     const q = useRecordings<Detail>(c, "/" + encodeURIComponent(rid)),
         r = q.data?.value,
         { pending, send } = useCommand(c),
-        [confirm, set] = useState(false)
+        [confirm, set] = useState(false),
+        [request, ask] = useState<PlayRequest>(),
+        [time, tick] = useState(0)
     const back = (
         <Link className="text-primary" href={campaignRoutes.detail(c.id)}>
             ← Voltar à campanha
@@ -67,7 +70,7 @@ function Session({ c, rid }: { c: Campaign; rid: string }) {
                 <h2 className="font-semibold">{media[r.audioStatus]}</h2>
                 {r.uncertainGap && <p>Lacuna indeterminada: não foi possível confirmar se um trecho de áudio pertence a esta sessão.</p>}
                 {r.audioStatus === "pending" && <p>A recuperação é automática. Você já pode iniciar outra gravação.</p>}
-                <Player r={r} campaign={c.id} />
+                <Player r={r} campaign={c.id} request={request} onTime={tick} />
                 {available && <p>Disponível até {new Date(r.expiresAt).toLocaleString("pt-BR")}</p>}
                 {r.owner && (available || r.audioStatus === "pending") && (
                     <Button variant="outline" onClick={() => set(true)}>
@@ -86,6 +89,7 @@ function Session({ c, rid }: { c: Campaign; rid: string }) {
                     </WindowBox>
                 )}
             </GlassCard>
+            <Transcript c={c} r={r} time={time} onPlay={ask} />
         </main>
     )
 }
