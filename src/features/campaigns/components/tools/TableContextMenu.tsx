@@ -24,7 +24,14 @@ function rows(actions: Action[]) {
             </Sub>
         ) : (
             <Item key={i} onSelect={run} disabled={!run} title={reason}>
-                <span className="max-w-56 truncate">{label}</span>
+                {reason ? (
+                    <span className="flex max-w-56 flex-col">
+                        <span className="truncate">{label}</span>
+                        <span className="text-xs text-slate-400">{reason}</span>
+                    </span>
+                ) : (
+                    <span className="max-w-56 truncate">{label}</span>
+                )}
                 {key && <Key>{key}</Key>}
             </Item>
         ),

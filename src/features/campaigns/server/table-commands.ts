@@ -234,6 +234,16 @@ export async function commitTable(
                           )
                         : undefined
                 const operational = cmd.action === "operate" || kind === "exploration"
+                // Autoria das ações de porta e paredes: só na auditoria, resolvida aqui a partir do token (DND-119).
+                const acting =
+                    kind === "barriers" && bc && (cmd.action === "replace" || cmd.action === "operate")
+                        ? await resolveActing(
+                              scope,
+                              { memberId, userId: actor, owner },
+                              cmd.action === "operate" ? cmd.token.id : cmd.as,
+                              session,
+                          )
+                        : undefined
                 if (entry)
                     dc = deltas.flatMap(({ drawing: d }) =>
                         d ? [reverseDrawing(d, cmd.action === "undo", drawings.get(d.id) ?? null)] : [],
@@ -394,6 +404,7 @@ export async function commitTable(
                     projection,
                     ownerId: campaign.ownerId,
                     barriers: !!bc || kind === "exploration",
+                    acting,
                     tc,
                     dc,
                     sceneId,
@@ -430,6 +441,7 @@ export async function commitTable(
             operation,
             action: cmd.action,
             ...(kind === "exploration" ? { target: cmd.target } : {}),
+            ...(result.acting ? { acting: result.acting } : {}),
             revision,
             draft: false,
             ids: tc.map((t) => t.id),
