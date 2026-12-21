@@ -2,6 +2,7 @@ import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route
 import { route as editDraft } from "@/features/campaigns/server/barriers"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import { corridor } from "./barrier-fixture"
+import { MOVE_BLOCKED } from "@/features/campaigns/barriers/blocked"
 import { Doc } from "yjs"
 import { controller } from "@/features/hocuspocus/server/controller"
 import { admit } from "@/features/campaigns/server/realtime/room"
@@ -42,7 +43,7 @@ const permission = vi.hoisted(() => vi.fn())
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: permission }))
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async () => 1 }))
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => async () => ({}) }))
+vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { dispose() {} }) }))
 const snapshotAccess = vi.hoisted(() => vi.fn())
 vi.mock("@/features/perfix/server/access", () => ({
     requireAccess: async (key: string) => ({ userId: (await permission(key)).id }),
@@ -740,6 +741,27 @@ it("revalida percurso, grupos, desfazer e refazer contra a geometria publicada",
     expect((await call({ action: "redo", operation: (await read()).redo, stamp })).status).toBe(200)
     m.actor = "gm"
     expect((await call({ ...move, targets: references((await read()).items), position: point })).status).toBe(200)
+})
+it("recusa encurtar a soltura bloqueada para uma amostra fora dos limites do schema", async () => {
+    await call(add())
+    await publishEdit("barriers", { action: "replace", stamp: "", graph: corridor() })
+    m.actor = "p"
+    const b = await read()
+    // A primeira amostra é válida contra as paredes, mas somada à origem passa de 1e8; a seguinte cruza a porta fechada.
+    const response = await call({
+        action: "move",
+        targets: references(b.items),
+        position: { x: 175, y: 35 },
+        free: true,
+        stamp: b.barriers!.stamp,
+        path: [
+            { x: 0, y: 1e8 },
+            { x: 140, y: -1e8 },
+        ],
+    })
+    expect(response.status).toBe(409)
+    expect((await response.json()).code).toBe(MOVE_BLOCKED)
+    expect((await read()).items[0].position).toEqual(point)
 })
 function publishEdit(kind: string, cmd: object, operation = crypto.randomUUID()) {
     return editTable(

@@ -86,7 +86,7 @@ it.each(["confirmar", "cancelar", "revogar", "trocar"])("observador durante a de
         sequence: 1,
         items: [{ id: "a", revision: 1, position: { x: 99, y: 35 } }],
     })
-    session.terrainPreview = { at: Date.now(), parts: [{ x: 0, y: 0 }] }
+    session.terrainPreview = { at: Date.now(), parts: [{ x: 0, y: 0, w: 256, h: 256 }] }
     expect(x()).toBe(99)
     session.bindCanvas(vi.fn())
     const decoding = Promise.withResolvers<void>()

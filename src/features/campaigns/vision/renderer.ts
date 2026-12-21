@@ -112,9 +112,9 @@ export function mountVision(
         const frame = room?.terrainPreview
         if (!frame) return
         ctx.fillStyle = "#060811"
-        for (const { x, y, img } of frame.parts) {
-            ctx.fillRect(x, y, Math.min(256, width - x), Math.min(256, height - y))
-            if (img) ctx.drawImage(img, x, y)
+        for (const { x, y, w, h, img } of frame.parts) {
+            ctx.fillRect(x, y, w, h)
+            if (img) ctx.drawImage(img, x, y, w, h)
         }
     })
     // A cobertura deve continuar ocultando entidades inclusive sobre lembranças.

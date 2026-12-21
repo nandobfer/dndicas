@@ -109,14 +109,14 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
             </QueryClientProvider>,
         )
         frame(1, 99)
-        const light = { at: Date.now(), parts: [{ x: 0, y: 0 }] }
+        const light = { at: Date.now(), parts: [{ x: 0, y: 0, w: 256, h: 256 }] }
         room.terrainPreview = light
         publish(2, 105, { "0:0": "webp" })
         expect(decode).toHaveBeenCalledOnce()
         if (again) frame(2, 161)
         if (nextLight) {
             await act(async () => {
-                receive({ type: "terrain-preview", first: true, last: true, chunk: JSON.stringify({ "256:0": "nova" }) })
+                receive({ type: "terrain-preview", first: true, last: true, chunk: JSON.stringify({ "256:0": { r: [256, 0, 40, 30], d: "nova" } }) })
             })
             expect(decode).toHaveBeenCalledTimes(2)
         }
@@ -132,7 +132,7 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         expect(room.terrainPreview).toBe(light)
         await act(async () => decoding.resolve())
         await waitFor(() => expect(drawImage).toHaveBeenCalledWith(room.terrain.image("0:0", "webp"), 0, 0))
-        if (nextLight && !cancel) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0 }])
+        if (nextLight && !cancel) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0, w: 40, h: 30 }])
         else expect(room.terrainPreview).toBeUndefined()
         expect(x()).toBe(again && !cancel ? 161 : 105)
         expect(room.frames()).toHaveLength(again && !cancel ? 1 : 0)

@@ -2,6 +2,10 @@ import { afterEach, beforeEach, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
+// A rasterização da visão roda no processo nos testes: o worker real carrega o `.ts` fora do Vite.
+// `tests/backend/campaigns/vision-pool.test.ts` cobre os workers com `node:worker_threads` falso.
+process.env.VISION_POOL_SIZE ??= '0';
+
 beforeEach(() => {
     vi.stubEnv('NODE_ENV', 'test');
     vi.spyOn(console, 'error').mockImplementation(() => {});

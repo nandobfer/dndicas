@@ -66,7 +66,8 @@ export function beginSelection(
         approve(delta: Point) {
             preview(delta)
         },
-        move(p: Point, free: boolean, finish: boolean) {
+        /** `hold`: a sala recusou o trecho e a prévia fica no último deslocamento aceito. */
+        move(p: Point, free: boolean, finish: boolean, hold = false) {
             if (full) return []
             const raw = add(p, start, -1)
             const atOrigin = Math.hypot(raw.x, raw.y) * zoom <= 3
@@ -101,7 +102,7 @@ export function beginSelection(
                     const cmd = { action: "move" as const, targets, delta, ...(path.length ? { stamp, path } : {}) }
                     editor.commit(cmd)
                 }
-            } else if (owner || !stamp || !group.length) preview(delta)
+            } else if (!hold) preview(delta)
             return group.map((t) => ({ ...t, position: add(t.position, delta) }))
         },
     } as const

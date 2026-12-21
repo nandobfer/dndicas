@@ -1,6 +1,50 @@
 /** @vitest-environment happy-dom */
 import { afterEach, expect, it, vi } from "vitest"
 import { TerrainFrame } from "@/features/campaigns/vision/terrain-frame"
+import { mountVision } from "@/features/campaigns/vision/renderer"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import type { Control } from "@/features/campaigns/components/maps/MapViewport"
+import type { TableSession } from "@/features/campaigns/table/realtime/session"
+
+const context = () => ({
+    fillRect: vi.fn(),
+    clearRect: vi.fn(),
+    drawImage: vi.fn(),
+    fillStyle: "",
+    globalCompositeOperation: "",
+})
+it("desenha a prévia de luz esticando a imagem reduzida no retângulo enviado", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => context() as never)
+    const layers = new Map<string, (ctx: CanvasRenderingContext2D) => void>()
+    const control = {
+        register: (name: string, draw: (ctx: CanvasRenderingContext2D) => void) => {
+            layers.set(name, draw)
+            return () => layers.delete(name)
+        },
+        invalidate: vi.fn(),
+    } as unknown as Control
+    const img = {} as HTMLImageElement
+    const room = {
+        terrainPreview: {
+            at: Date.now(),
+            parts: [
+                { x: 10, y: 20, w: 41, h: 30, img },
+                { x: 300, y: 0, w: 8, h: 6 },
+            ],
+        },
+    } as unknown as TableSession
+    const vision = mountVision(control, undefined, initialGrid, 512, 256, () => [], room)
+    const ctx = context()
+    layers.get("terrain")!(ctx as unknown as CanvasRenderingContext2D)
+    expect(ctx.fillRect.mock.calls).toEqual([
+        [10, 20, 41, 30],
+        [300, 0, 8, 6],
+    ])
+    expect(ctx.drawImage).toHaveBeenLastCalledWith(img, 10, 20, 41, 30)
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2)
+    vision.destroy()
+    vi.restoreAllMocks()
+})
 
 afterEach(() => vi.unstubAllGlobals())
 function setup() {

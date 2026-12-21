@@ -20,12 +20,7 @@ export function ray(o: Point, dx: number, dy: number, { a, b }: Segment) {
     return t >= -eps && s >= -eps && s <= 1 + eps ? Math.max(0, t) : Infinity
 }
 export function field(origin: Point, radius: number, direction: number, angle: number, tree: ReturnType<typeof spatialIndex>) {
-    const { x, y } = origin,
-        start = direction * rad,
-        half = (angle * rad) / 2,
-        cos = Math.cos(start),
-        sin = Math.sin(start),
-        limit = Math.cos(half)
+    const { x, y } = origin
     const walls: Segment[] = []
     overlaps(tree, { left: x - radius, right: x + radius, top: y - radius, bottom: y + radius }, (s) => {
         if (
@@ -37,6 +32,16 @@ export function field(origin: Point, radius: number, direction: number, angle: n
             walls.push(s)
         return false
     })
+    return fieldOf(origin, radius, direction, angle, walls)
+}
+/** Mesmo campo a partir das paredes já filtradas pelo raio (por exemplo, recebidas de outra thread). */
+export function fieldOf(origin: Point, radius: number, direction: number, angle: number, walls: Segment[]) {
+    const { x, y } = origin,
+        start = direction * rad,
+        half = (angle * rad) / 2,
+        cos = Math.cos(start),
+        sin = Math.sin(start),
+        limit = Math.cos(half)
     function distance(p: Point) {
         const dx = p.x - x,
             dy = p.y - y,
@@ -70,7 +75,16 @@ export function field(origin: Point, radius: number, direction: number, angle: n
     }
     // O cone de sombra é a interseção dos semiplanos dos dois raios e do lado oposto da parede.
     // Cada linha horizontal corta essa região convexa em no máximo um intervalo.
-    function raster(left: number, top: number, width: number, height: number, visit: (i: number, r2: number) => void) {
+    // Com `step` > 1, só os pixels inteiros da grade (`sample`) são visitados, com o índice reduzido:
+    // o resultado em cada ponto é idêntico ao da resolução total.
+    function raster(
+        left: number,
+        top: number,
+        width: number,
+        height: number,
+        visit: (i: number, r2: number) => void,
+        step = 1,
+    ) {
         const planes = walls.map(({ a, b }) => {
             const u = a.x - x,
                 v = a.y - y,
@@ -88,8 +102,14 @@ export function field(origin: Point, radius: number, direction: number, angle: n
         const collinear = walls.filter((_, i) => !planes[i]),
             mask = new Uint8Array(width),
             ox = x - left - 0.5,
-            oy = y - top - 0.5
-        for (let j = Math.max(0, Math.ceil(oy - radius)); j <= Math.min(height - 1, oy + radius); j++) {
+            oy = y - top - 0.5,
+            columns = Math.ceil(width / step),
+            offset = step >> 1,
+            first = Math.max(0, Math.ceil(oy - radius)),
+            last = Math.min(height - 1, oy + radius)
+        for (let row = 0; row < Math.ceil(height / step); row++) {
+            const j = sample(row, step, height)
+            if (j < first || j > last) continue
             const dy = j - oy,
                 span = Math.sqrt(Math.max(0, radius * radius - dy * dy)),
                 lo = Math.max(0, Math.ceil(ox - span)),
@@ -112,7 +132,9 @@ export function field(origin: Point, radius: number, direction: number, angle: n
                 }
                 if (min <= max) mask.fill(0, min, max + 1)
             }
-            for (let i = lo; i <= hi; i++)
+            for (let column = Math.max(0, Math.ceil((lo - offset) / step)); column < columns; column++) {
+                const i = sample(column, step, width)
+                if (i > hi) break
                 if (mask[i]) {
                     const dx = i - ox,
                         r2 = dx * dx + dy * dy
@@ -121,8 +143,9 @@ export function field(origin: Point, radius: number, direction: number, angle: n
                         const r = Math.sqrt(r2)
                         if (collinear.some((w) => ray(origin, dx / r, dy / r, w) < r - eps)) continue
                     }
-                    visit(j * width + i, r2)
+                    visit(row * columns + column, r2)
                 }
+            }
         }
     }
     // Só segmentos entre a origem e o retângulo podem afetar os raios deste recorte.
@@ -135,5 +158,11 @@ export function field(origin: Point, radius: number, direction: number, angle: n
                 Math.min(a.y, b.y) <= Math.max(y, top + size),
         )
     }
-    return { origin, radius, distance, polygon, raster, direction, angle, blockers }
+    // Função, e não campo: fica fora do JSON das chaves de escopo e de bloco.
+    const segments = () => walls
+    return { origin, radius, distance, polygon, raster, direction, angle, blockers, segments }
+}
+/** Pixel inteiro amostrado pela posição reduzida `index` (o último fica dentro do recorte). */
+export function sample(index: number, step: number, size: number) {
+    return Math.min(index * step + (step >> 1), size - 1)
 }

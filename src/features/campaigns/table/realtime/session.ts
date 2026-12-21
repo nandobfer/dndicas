@@ -73,6 +73,16 @@ type Gesture = {
     requested: number
     attempts: number
     as?: string
+    /** Pontos do caminho já confirmados pela sala: os quadros seguintes levam só o restante. */
+    acked?: number
+    /** Recusas aplicadas: a sala descarta os quadros enviados antes de cada corte. */
+    cuts?: number
+}
+/** Quadro com o caminho incremental: só os pontos a partir do último confirmado pela sala. */
+export function framePayload(value: Sample, acked = 0, cut = 0) {
+    if (!("action" in value) || !value.path) return { value }
+    if (!acked || acked > value.path.length) return { cut, value }
+    return { from: acked, cut, value: { ...value, path: value.path.slice(acked) } }
 }
 export function interpolate(a: Point, b: Point, elapsed: number) {
     const t = Math.max(0, Math.min(1, elapsed / 65))
@@ -86,7 +96,8 @@ export class TableSession {
     private tiles: Record<string, string> = {}
     private memory?: import("../../exploration/schema").Manifest
     private visibleDrawings: Drawing[] = []
-    terrainPreview?: { at: number; parts: { x: number; y: number; img?: HTMLImageElement }[] }
+    /** Prévia de luz: retângulos do mapa com a imagem reduzida, esticada no desenho (sem imagem = escuro). */
+    terrainPreview?: { at: number; parts: { x: number; y: number; w: number; h: number; img?: HTMLImageElement }[] }
     private nextTerrain?: TableSession["terrainPreview"]
     private terrainEpoch = 0
     private terrainData = ""
@@ -229,7 +240,7 @@ export class TableSession {
             g.requested = now
         }
         if (g?.session && !g.truncated && now - g.last >= (g.dirty ? 50 : 500)) {
-            this.send({ type: "frame", session: g.session, sequence: ++g.seq, value: g.value })
+            this.send({ type: "frame", session: g.session, sequence: ++g.seq, ...framePayload(g.value, g.acked, g.cuts) })
             g.last = now
             g.dirty = false
             if ("kind" in g.value && ["ping", "focus"].includes(g.value.kind)) this.gesture = undefined
@@ -284,19 +295,18 @@ export class TableSession {
             const { first, last } = m as Message & { first: boolean; last: boolean }
             this.terrainData = (first ? "" : this.terrainData) + m.chunk
             if (!last) return
-            const tiles = Object.entries(JSON.parse(this.terrainData) as Record<string, string>)
+            const tiles = Object.values(JSON.parse(this.terrainData) as Record<string, { r: [number, number, number, number]; d: string }>)
             this.terrainData = ""
             // A sala pode limpar a luz do novo gesto antes de enviar seu cancelamento.
             if (!tiles.length) return this.confirming.size ? this.clearNextTerrain() : this.clearTerrain()
             const epoch = ++this.terrainEpoch
             void Promise.all(
-                tiles.map(async ([key, data]) => {
-                    const [x, y] = key.split(":").map(Number)
-                    if (!data) return { x, y }
+                tiles.map(async ({ r: [x, y, w, h], d }) => {
+                    if (!d) return { x, y, w, h }
                     const img = new Image()
-                    img.src = "data:image/webp;base64," + data
+                    img.src = "data:image/webp;base64," + d
                     await img.decode()
-                    return { x, y, img }
+                    return { x, y, w, h, img }
                 }),
             )
                 .then((parts) => {
@@ -454,6 +464,8 @@ export class TableSession {
             // mesmo os de sequência maior que ainda estão em trânsito.
             g.answered = blocked ? g.seq : m.sequence
             g.truncated = blocked
+            if (blocked) g.cuts = (g.cuts ?? 0) + 1
+            if (Number.isSafeInteger(m.count) && m.count >= 0) g.acked = m.count
             this.movement?.(m.delta, m.count, blocked)
         }
         if (m.type === "board") {

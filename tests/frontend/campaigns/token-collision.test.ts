@@ -152,11 +152,17 @@ function mixedSetup() {
 }
 it.each([0, 3])("mantém a seleção mista unida ao voltar à origem com autorização anterior em trânsito (%i px)", (offset) => {
     const { actions, move, tool, movement, state, preview, commit } = mixedSetup()
+    const check = (delta: number) => {
+        expect(state.local[0].position.x).toBe(t.position.x + delta)
+        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0].x).toBe(delta)
+    }
     move(43, 40)
     expect(actions.send).not.toHaveBeenCalled()
     move(110, 40)
+    check(70)
     movement({ x: 70, y: 0 }, 1)
     move(180, 40)
+    check(140)
     move(40 + offset, 40)
     expect(actions.send.mock.calls.at(-1)?.[0]).toMatchObject({
         position: t.position,
@@ -166,13 +172,9 @@ it.each([0, 3])("mantém a seleção mista unida ao voltar à origem com autoriz
             { x: offset, y: 0 },
         ],
     })
-    const check = (delta: number) => {
-        expect(state.local[0].position.x).toBe(t.position.x + delta)
-        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0].x).toBe(delta)
-    }
-    check(70)
+    check(0)
     movement({ x: 140, y: 0 }, 2)
-    check(70)
+    check(0)
     movement({ x: 0, y: 0 }, 3)
     check(0)
     tool.finish({ x: 40 + offset, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
@@ -185,9 +187,10 @@ it.each(["soltar", "cancelar"])("preserva a seleção mista ao voltar à origem 
     for (let i = 1; i < 900; i++) move(110 + i, 40)
     expect(actions.send.mock.calls.at(-1)?.[0].path).toHaveLength(900)
     move(40, 40)
+    // O trecho além do limite não anda: token e desenho ficam juntos na última amostra.
     const check = () => {
-        expect(state.local[0]?.position).toEqual({ x: 105, y: 35 })
-        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0]).toMatchObject({ x: 70, y: 0 })
+        expect(state.local[0]?.position).toEqual({ x: 1004, y: 35 })
+        expect(preview.mock.calls.at(-1)?.[0][0].shape.points[0]).toMatchObject({ x: 969, y: 0 })
     }
     check()
     movement({ x: 969, y: 0 }, 900)
@@ -200,29 +203,112 @@ it.each(["soltar", "cancelar"])("preserva a seleção mista ao voltar à origem 
     expect(state.local).toEqual([])
     expect(preview).toHaveBeenLastCalledWith([])
 })
+it("volta token e desenho juntos ao deslocamento aceito quando a sala recusa a seleção mista", () => {
+    const { move, movement, state, preview } = mixedSetup()
+    const at = () => [state.local[0].position.x, preview.mock.calls.at(-1)?.[0][0].shape.points[0].x]
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    move(250, 40)
+    expect(at()).toEqual([245, 210])
+    movement()
+    expect(at()).toEqual([105, 70])
+    move(260, 40)
+    expect(at()).toEqual([105, 70])
+    movement({ x: 220, y: 0 }, 2)
+    expect(at()).toEqual([255, 220])
+})
+it.each(["depois", "antes"])("solta a seleção mista contra a parede com a recusa %s da soltura e grava para a sala parar no ponto aceito", (when) => {
+    const { move, movement, tool, commit } = mixedSetup()
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    move(250, 40)
+    if (when === "depois") movement()
+    tool.finish({ x: 250, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    // O grupo inteiro vai no comando; a sala encurta até o último ponto válido sem separar token e desenho.
+    expect(commit).toHaveBeenCalledOnce()
+    expect(commit.mock.calls[0][0]).toMatchObject({ action: "move", stamp: "inicial", path: expect.arrayContaining([{ x: 70, y: 0 }]) })
+})
+it("solta um token antes de a recusa chegar e grava o caminho inteiro para a sala parar no ponto aceito", () => {
+    const { actions, move, movement, tool } = setup()
+    move(60, 40)
+    movement({ x: 20, y: 0 }, 1)
+    move(180, 40)
+    tool.finish({ x: 180, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(actions.commit).toHaveBeenCalledOnce()
+    expect(actions.commit.mock.calls[0][0].path.slice(0, 2)).toEqual([
+        { x: 20, y: 0 },
+        { x: 140, y: 0 },
+    ])
+})
+it("envia só o trecho ainda não confirmado e retoma do ponto aceito pela sala", () => {
+    const room = new TableSession({ id: "c", me: { userId: "p" } } as Campaign, "s", 1, new QueryClient(), vi.fn())
+    const sent: { type: string; from?: number; value?: { path: { x: number }[] } }[] = []
+    room.provider = { sendStateless: (s: string) => sent.push(JSON.parse(s)) } as never
+    room.ready = true
+    const receive = (data: object) => room.receive({ session: "g", ...data } as Parameters<TableSession["receive"]>[0])
+    const cmd = (n: number) => ({
+        action: "move" as const,
+        free: true,
+        stamp: "s",
+        position: { x: n, y: 0 },
+        targets: [{ id: "a", revision: 1 }],
+        path: Array.from({ length: n }, (_, i) => ({ x: i + 1, y: 0 })),
+    })
+    const frame = (n: number) => {
+        room.update(cmd(n))
+        room.gesture!.last = 0
+        room.tick()
+        const last = sent.at(-1)!
+        return [last.from, last.value?.path.map((p) => p.x)]
+    }
+    room.update(cmd(3))
+    receive({ type: "reserved", requestId: room.gesture!.requestId })
+    expect(sent.at(-1)).toMatchObject({ type: "frame", value: { path: [{ x: 1 }, { x: 2 }, { x: 3 }] } })
+    expect(sent.at(-1)?.from).toBeUndefined()
+    receive({ type: "allowed", sequence: 1, count: 3, delta: { x: 3, y: 0 } })
+    expect(frame(5)).toEqual([3, [4, 5]])
+    receive({ type: "obstructed", sequence: 2, count: 4, delta: { x: 4, y: 0 } })
+    expect(frame(6)).toEqual([4, [5, 6]])
+    // Resposta antiga não recua a confirmação.
+    receive({ type: "allowed", sequence: 2, count: 1, delta: { x: 1, y: 0 } })
+    expect(frame(7)).toEqual([4, [5, 6, 7]])
+    // Caminho menor que o confirmado (corte local) volta a enviar tudo desde a origem.
+    expect(frame(2)).toEqual([undefined, [1, 2]])
+})
 it("mantém o caminho bruto e projeta desenho e token juntos no encaixe autorizado", () => {
     const { actions, tool, movement, state, preview, commit } = mixedSetup()
     tool.move({ x: 100, y: 40 }, new PointerEvent("pointermove"))
     expect(actions.send.mock.calls[0][0]).toMatchObject({ position: { x: 105, y: 35 }, path: [{ x: 60, y: 0 }] })
-    expect(preview).not.toHaveBeenCalled()
+    // Otimista: token e desenho andam juntos antes da resposta da sala.
+    expect(state.local[0].position.x).toBe(105)
+    expect(preview.mock.calls[0][0][0].shape.points[0].x).toBe(70)
     movement({ x: 70, y: 0 }, 1)
     expect(state.local[0].position.x).toBe(105)
     expect(preview.mock.calls[0][0][0].shape.points[0].x).toBe(70)
     tool.finish({ x: 100, y: 40 }, new PointerEvent("pointerup"))
     expect(commit.mock.calls[0][0].delta.x).toBe(70)
 })
-it("desenha a intenção, conserva a posição autorizada e permite contornar no mesmo arraste", () => {
+it("move o token na hora, segura no último ponto aceito após a recusa e libera ao contornar", () => {
     const { actions, state, tool, move, movement, obstructed } = setup()
     move(60, 40)
-    expect(state.local).toEqual([])
+    expect(state.local[0].position).toEqual({ x: 55, y: 35 })
     movement({ x: 20, y: 0 }, 1)
     move(180, 40)
+    expect(state.local[0].position).toEqual({ x: 175, y: 35 })
     movement()
     expect(obstructed()).toBe(true)
     expect(state.local[0].position).toEqual({ x: 55, y: 35 })
     expect(state.destination[0].position).toEqual({ x: 175, y: 35 })
     move(60, 210)
+    // Segurado: não pisca do outro lado da parede enquanto a sala não libera o trecho novo.
+    expect(state.local[0].position).toEqual({ x: 55, y: 35 })
+    expect(state.destination[0].position).toEqual({ x: 55, y: 205 })
+    movement({ x: 20, y: 0 }, 1)
+    expect(state.local[0].position).toEqual({ x: 55, y: 35 })
+    movement({ x: 20, y: 170 }, 2)
+    expect(state.local[0].position).toEqual({ x: 55, y: 205 })
     move(180, 210)
+    expect(state.local[0].position).toEqual({ x: 175, y: 205 })
     tool.finish({ x: 180, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
     expect(actions.commit.mock.calls[0][0]).toMatchObject({
         stamp: "inicial",
@@ -234,6 +320,36 @@ it("desenha a intenção, conserva a posição autorizada e permite contornar no
             { x: 140, y: 0 },
         ],
     })
+})
+it("solta sem Shift após a recusa e grava o ponto aceito que o encaixe devolveria à célula de origem", () => {
+    const { actions, tool, move, movement } = setup()
+    move(60, 40)
+    movement({ x: 20, y: 0 }, 1)
+    move(180, 40)
+    movement({ x: 20, y: 0 }, 1, true)
+    tool.finish({ x: 180, y: 40 }, new PointerEvent("pointerup"))
+    expect(actions.commit).toHaveBeenCalledOnce()
+    expect(actions.commit).toHaveBeenCalledWith(
+        expect.objectContaining({ position: { x: 55, y: 35 }, free: true, path: [{ x: 20, y: 0 }] }),
+        { x: 55, y: 35 },
+    )
+})
+it("aplica a recusa com contagem zero: descarta a ponta aprovada e volta o token à origem do gesto", () => {
+    const { state, move, movement, actions, tool } = setup()
+    move(60, 40)
+    movement({ x: 20, y: 0 }, 1)
+    move(180, 40)
+    expect(state.local[0].position).toEqual({ x: 175, y: 35 })
+    // O mestre muda o tamanho sem mover: a sala descarta a ponta e responde sem delta.
+    movement(undefined, 0, true)
+    expect(state.local[0].position).toEqual({ x: 35, y: 35 })
+    move(100, 40)
+    expect(state.local[0].position).toEqual({ x: 35, y: 35 })
+    // O caminho recomeça da origem: o primeiro trecho confirmado libera o token.
+    movement({ x: 60, y: 0 }, 1)
+    expect(state.local[0].position).toEqual({ x: 95, y: 35 })
+    tool.finish({ x: 100, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(actions.commit.mock.calls[0][0].path[0]).toEqual({ x: 60, y: 0 })
 })
 it("invalida a captura se o mestre muda a geometria e recusa percurso truncado", () => {
     const { actions, tool, move, stale } = setup()

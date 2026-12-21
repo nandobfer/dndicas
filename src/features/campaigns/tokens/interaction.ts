@@ -41,7 +41,11 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         path: Point[] = [],
         accepted = 0,
         blocked = false,
-        full = false
+        full = false,
+        // Depois de uma recusa, o token fica no último ponto aceito até a sala liberar um trecho novo.
+        held = false,
+        approved: Point | undefined,
+        following: View[] = []
     let mixed: ReturnType<typeof beginSelection>
     let start: Point | undefined,
         group: View[] = [],
@@ -50,6 +54,9 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
     const state: { local: View[]; destination: View[]; box?: [Point, Point] } = { local: [], destination: [] }
     const reset = () => {
         blocked = false
+        held = false
+        approved = undefined
+        following = []
         accepted = 0
         path = []
         full = false
@@ -64,14 +71,25 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         paint()
     }
     const near = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y) * zoom() < 10
+    // O jogador vê o token no cursor na hora; a sala só confirma ou corta o caminho.
+    function place(delta: Point = { x: 0, y: 0 }) {
+        state.local = group.map((t) => ({ ...t, position: add(t.position, delta) }))
+        if (mixed && !mixed.click) mixed.approve(delta)
+    }
+    function follow() {
+        state.local = following
+        if (mixed && !mixed.click && following.length) mixed.approve(add(following[0].position, group[0].position, -1))
+    }
     function move(p: Point, e: PointerEvent) {
         if (mixed) {
             if (!mixed.click) {
-                const intended = mixed.move(p, e.shiftKey, false)
+                const intended = mixed.move(p, e.shiftKey, false, held)
                 if (mixed.full) return
                 if (stamp && !read().owner && intended.length) {
                     group = mixed.group
                     path = mixed.path
+                    following = intended
+                    if (!held) state.local = intended
                     state.destination = intended
                     cmd = {
                         action: "move",
@@ -115,6 +133,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                     }
                     if (e.type !== "pointerup" || !blocked) path.push(add(position, t.position, -1))
                     if (e.type !== "pointerup") blocked = false
+                    following = translateTokenGroup(group, a.grid, position, true)
+                    if (!held) state.local = following
                 } else state.local = translateTokenGroup(group, a.grid, position, true)
                 state.destination = translateTokenGroup(group, a.grid, position, free)
                 cmd = { action: "move", position, free, targets: references(group), ...(stamp ? { stamp, path: [...path] } : {}) }
@@ -196,7 +216,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         finish(p, e) {
             const a = read()
             if (mixed) {
-                if (!a.blocked && !mixed.click && !blocked) mixed.move(p, e.shiftKey, true)
+                // Mesmo com recusa conhecida ou em trânsito, a soltura grava: a sala para o grupo no último ponto válido.
+                if (!a.blocked && !mixed.click) mixed.move(p, e.shiftKey, true)
                 if (cmd) a.send(cmd, true)
                 return reset()
             }
@@ -205,16 +226,20 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (start && Math.hypot(p.x - start.x, p.y - start.y) * zoom() > 3)
                     a.editor.select(marquee(a.items, a.editor.items, a.grid, ...state.box))
             } else if (state.box) a.select(tokensInSelection(a.items, ...state.box, a.grid.size).map((t) => t.id))
-            if (cmd?.action === "move" && !full && sameDrop(group[0], a.grid, state.destination[0].position, cmd.free)) {
+            if (cmd?.action === "move" && (blocked || full)) {
+                if (blocked && !full && accepted && !a.blocked) {
+                    const origin = group[0].position,
+                        position = add(origin, path[accepted - 1])
+                    const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
+                    const truncated = { ...cmd, position, path: path.slice(0, accepted) }
+                    // O encaixe pode cair de volta na célula de origem: aí grava o ponto aceito como está, sem reencaixar.
+                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit(truncated, end)
+                    else if (position.x !== origin.x || position.y !== origin.y) a.commit({ ...truncated, free: true }, position)
+                }
                 a.send(cmd, true)
                 return reset()
             }
-            if (cmd?.action === "move" && (blocked || full)) {
-                if (blocked && !full && accepted && group.length === 1 && !a.blocked) {
-                    const position = add(group[0].position, path[accepted - 1])
-                    const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
-                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit({ ...cmd, position, path: path.slice(0, accepted) }, end)
-                }
+            if (cmd?.action === "move" && !full && sameDrop(group[0], a.grid, state.destination[0].position, cmd.free)) {
                 a.send(cmd, true)
                 return reset()
             }
@@ -245,21 +270,31 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         tool,
         state,
         reset,
-        movement(delta?: Point, count = 0, obstructed = !delta) {
+        movement(delta?: Point, reported?: number, obstructed = !delta) {
             if (!start || (mode !== "move" && !mixed) || !stamp) return
+            const count = reported ?? 0
             if (mixed && !mixed.click && !mixed.accepts(count, obstructed)) return
             if (delta) {
                 if (count > path.length || !count) return
                 if (!mixed && (path[count - 1].x !== delta.x || path[count - 1].y !== delta.y)) return
+                const advanced = count > accepted
                 accepted = count
-                if (mixed && !mixed.click) mixed.approve(delta)
-                state.local = group.map((t) => ({ ...t, position: add(t.position, delta) }))
+                approved = delta
                 blocked = false
+                if (held && advanced && !obstructed) {
+                    held = false
+                    follow()
+                }
             }
             if (obstructed) {
+                // Contagem zero: a sala descartou a ponta (contexto mudou). O token volta à origem do gesto.
+                if (!delta && reported === 0) accepted = 0
                 path.length = accepted
                 blocked = true
+                held = true
+                if (!accepted) approved = undefined
             }
+            if (held) place(approved)
             paint()
         },
         obstructed: () => blocked,

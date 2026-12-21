@@ -6,9 +6,20 @@ vi.mock("@/features/campaigns/server/barrier-scenes", async (importOriginal) => 
     const original: object = await importOriginal()
     return { ...original, readBarrierGeometry: vi.fn() }
 })
+vi.mock("@/features/campaigns/barriers/collision", async (importOriginal) => {
+    const original: typeof import("@/features/campaigns/barriers/collision") = await importOriginal()
+    return { ...original, validPrefix: vi.fn(original.validPrefix) }
+})
+import { validPrefix } from "@/features/campaigns/barriers/collision"
 let geometry: ReturnType<typeof corridor> | undefined
 let campaignRevision = 1
 let moved = false
+// Com a soltura, o observador projetado também anda: a perspectiva muda e a reconstrução recorta blocos novos.
+let observerMoves = false
+// Com a soltura, o token "b" entra na visão de todos os jogadores.
+let reveal = false
+// O movimento gravado afeta só um token fora da visão: o quadro projetado aos jogadores não muda.
+let unseenMove = false
 import { Doc, applyUpdate, encodeStateAsUpdate } from "yjs"
 import { newShape } from "@/features/campaigns/drawings/geometry"
 import { initialOptions } from "@/features/campaigns/tools/measurements"
@@ -28,7 +39,10 @@ const reading = vi.fn(async () => {})
 let torches: false | "pair" | "dark" = false
 let enemy = false
 const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { preview }) }))
+const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
+vi.mock("@/features/campaigns/server/vision-assets", () => ({
+    tileCache: () => Object.assign((...args: unknown[]) => rasterize(...args), { preview, dispose() {} }),
+}))
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
@@ -38,6 +52,15 @@ const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, 
 vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
 
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
+const logged = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/logger", async (importOriginal) => {
+    const original: typeof import("@/lib/logger") = await importOriginal()
+    return {
+        ...original,
+        loggerFor: (bindings: Record<string, unknown>) =>
+            bindings.module === "campaign-vision" ? { info: (data: object, msg: string) => logged({ ...bindings, ...data }, msg), warn: (data: object, msg: string) => logged({ ...bindings, ...data }, msg) } : original.loggerFor(bindings),
+    }
+})
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: vi.fn(async () => 1) }))
 vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: async (userId: string) => ({ userId }), requirePermissions: vi.fn() }))
 vi.mock("@/features/campaigns/server/access", () => ({
@@ -64,7 +87,13 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
     ) => {
         if (observe) {
             await reading()
-            const t = newToken({ kind: "character", characterId: "a", name: "Lia" }, "a".repeat(24), 1, { x: 1, y: 2 }, 1)
+            const t = newToken(
+                { kind: "character", characterId: "a", name: "Lia" },
+                "a".repeat(24),
+                1,
+                observerMoves && moved ? { x: 21, y: 5 } : { x: 1, y: 2 },
+                1,
+            )
             const light = { enabled: true, bright: 2, dim: 1, intensity: 1, angle: 360, direction: 0, color: "#ffffff" }
             const view = projectScene(
                 torches
@@ -90,7 +119,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
         }
         return Response.json({
             data: {
-                vision: { empty: false, shared: false },
+                vision: { empty: false, shared: false, ...(observe?.member ? { as: observe.member } : {}) },
                 items: [
                     {
                         id: "a".repeat(24),
@@ -101,7 +130,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                         size: { width: 1, height: 1 },
                         circle: true,
                     },
-                    ...(actor.id === "gm" || torches || (enemy && !moved)
+                    ...(actor.id === "gm" || torches || (enemy && !moved) || (reveal && moved)
                         ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1 }]
                         : []),
                 ],
@@ -116,7 +145,7 @@ vi.mock("@/features/campaigns/server/drawings", () => ({
 vi.mock("@/features/campaigns/server/table-commands", () => ({
     commitTable: async (_: string, headers: Headers, actor: { id: string }, { cmd }: { cmd: { shape: unknown; action: string } }) => {
         if (cmd.action === "move") {
-            moved = true
+            if (!unseenMove) moved = true
             return Response.json({ data: { revision: 2, refreshTokens: true } })
         }
         if (cmd.action === "replace") return Response.json({ data: { revision: 2, refreshBarriers: true } })
@@ -143,6 +172,9 @@ const send = vi.fn(),
 const message = (id: string, m: unknown) => receive({ id, type: "message", payload: JSON.stringify(m) })
 beforeEach(() => {
     moved = false
+    observerMoves = false
+    reveal = false
+    unseenMove = false
     enemy = false
     campaignRevision = 1
     torches = false
@@ -225,6 +257,36 @@ it.each([false, true])("encerra a prévia de luz junto com o quadro do movimento
         expect(latest("3")).toBeUndefined()
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
     }
+})
+it("registra cada atualização de luz e reconstrução com tempos e contagens, sem conteúdo do mapa", async () => {
+    const { reserve, move, latest } = await torchRoom("dark")
+    const rebuild = logged.mock.calls.find(([, msg]) => msg === "campaign.vision.rebuild")
+    expect(rebuild?.[0]).toMatchObject({
+        module: "campaign-vision",
+        campaignId: "table",
+        totalMs: expect.any(Number),
+        rasterMs: expect.any(Number),
+        encodeMs: expect.any(Number),
+        sendMs: expect.any(Number),
+        tiles: expect.any(Number),
+        bytes: expect.any(Number),
+    })
+    const session = await reserve("2")
+    move("2", session, 21, 1)
+    await vi.waitFor(() => expect(latest()).toBe('{"origins":[21]}'))
+    const light = logged.mock.calls.filter(([, msg]) => msg === "campaign.vision.light")
+    expect(light.length).toBeGreaterThan(0)
+    expect(light[0][0]).toMatchObject({
+        queueMs: expect.any(Number),
+        sendMs: expect.any(Number),
+        tiles: 1,
+        bytes: Buffer.byteLength('{"origins":[21]}'),
+        step: expect.any(Number),
+        mode: expect.stringMatching(/^(worker|process)$/),
+    })
+    const line = JSON.stringify(logged.mock.calls)
+    expect(line).not.toContain("origins")
+    expect(line).not.toMatch(/\d+:\d+/)
 })
 it("retira a prévia da primeira aba quando o gesto da segunda está fora da visão do observador", async () => {
     const { reserve, move } = await torchRoom("dark")
@@ -461,6 +523,308 @@ it("protege o segredo nos lotes do quadro, bloqueia prévia atravessando parede 
     expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "frame" }))
     expect(encodeStateAsUpdate(doc)).toEqual(before)
     expect(readBarrierGeometry).toHaveBeenCalledOnce()
+})
+async function corridorGesture() {
+    geometry = corridor(false, true)
+    vi.mocked(readBarrierGeometry).mockResolvedValue({ graph: geometry, stamp: "opaque", segments: resolveBlockingSegments(geometry) })
+    await joined()
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.at(-1)![1].session
+    let now = Date.now(),
+        sequence = 0
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    const step = async (path: number[], from?: number, wait = 50) => {
+        now += wait
+        const seq = ++sequence
+        const x = path.at(-1) ?? 0
+        message("2", {
+            type: "frame",
+            session,
+            sequence: seq,
+            ...(from === undefined ? {} : { from }),
+            value: {
+                action: "move",
+                free: true,
+                stamp: "opaque",
+                targets: [{ id: "a".repeat(24), revision: 1 }],
+                path: path.map((x) => ({ x, y: 0 })),
+                position: { x: x + 1, y: 2 },
+            },
+        })
+        const answer = () => send.mock.calls.find(([id, m]) => id === "2" && m.sequence === seq && m.session === session)?.[1]
+        for (let i = 0; i < 20 && !answer(); i++) await new Promise((r) => setTimeout(r, 10))
+        return answer()
+    }
+    return { step, clock }
+}
+it("valida só o trecho novo a partir do último ponto aceito e responde com contagem absoluta", async () => {
+    const { step, clock } = await corridorGesture()
+    try {
+        const call = () => vi.mocked(validPrefix).mock.calls.at(-1)!
+        expect(await step([10, 20, 30])).toMatchObject({ type: "allowed", count: 3, delta: { x: 30, y: 0 } })
+        expect(call()[1]).toHaveLength(4)
+        expect(call()[4]).toEqual({ x: 0, y: 0 })
+        // Segundo quadro: só o ponto novo e o destino, partindo da ponta validada.
+        expect(await step([40], 3)).toMatchObject({ type: "allowed", count: 4 })
+        expect(call()[1]).toEqual([
+            { x: 40, y: 0 },
+            { x: 40, y: 0 },
+        ])
+        expect(call()[4]).toEqual({ x: 30, y: 0 })
+        // Resposta em trânsito: o trecho repetido é descartado depois de conferir a emenda.
+        expect(await step([30, 40, 50], 2)).toMatchObject({ type: "allowed", count: 5 })
+        expect(call()[1]).toEqual([
+            { x: 50, y: 0 },
+            { x: 50, y: 0 },
+        ])
+        expect(call()[4]).toEqual({ x: 40, y: 0 })
+        // Quadro barrado pela taxa não responde nem abre buraco: o seguinte reenvia desde o aceito.
+        const calls = vi.mocked(validPrefix).mock.calls.length
+        expect(await step([55], 5, 0)).toBeUndefined()
+        expect(vi.mocked(validPrefix).mock.calls).toHaveLength(calls)
+        // Emenda divergente: recusa sem andar.
+        expect(await step([99, 60], 3)).toMatchObject({ type: "obstructed", count: 5, delta: { x: 50, y: 0 } })
+        // Quadro além do teto de 900 pontos.
+        expect(await step(Array.from({ length: 896 }, (_, i) => 50 + i / 100), 5)).toMatchObject({ type: "obstructed", count: 5 })
+        // Colisão no trecho novo: avança até o último ponto livre, em contagem absoluta.
+        expect(await step([55, 60, 80], 5)).toMatchObject({ type: "obstructed", count: 7, delta: { x: 60, y: 0 } })
+        expect(call()[4]).toEqual({ x: 50, y: 0 })
+        expect(await step([60, 50, 30], 6)).toMatchObject({ type: "allowed", count: 9, delta: { x: 30, y: 0 } })
+        // Quadro de um caminho à frente do que a sala conhece é ignorado.
+        expect(await step([10], 12)).toBeUndefined()
+        // Cliente antigo (caminho inteiro, sem `from`) continua funcionando.
+        expect(await step([10, 20, 30, 40, 50, 55, 60, 50, 30, 20])).toMatchObject({ type: "allowed", count: 10 })
+        expect(call()[4]).toEqual({ x: 30, y: 0 })
+    } finally {
+        clock.mockRestore()
+    }
+})
+it("responde aos quadros de movimento enquanto a reconstrução de quem entra espera os recortes", async () => {
+    const { step, clock } = await corridorGesture()
+    const pending = Promise.withResolvers<Record<string, string>>()
+    rasterize.mockImplementation(() => pending.promise)
+    try {
+        await admit(scope, actor("novo"), 3, true)
+        receive({ id: "3", type: "join", payload: "" })
+        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        expect(await step([10, 20])).toMatchObject({ type: "allowed", count: 2 })
+        expect(await step([30], 2)).toMatchObject({ type: "allowed", count: 3 })
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" }))
+        pending.resolve({})
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    } finally {
+        clock.mockRestore()
+        rasterize.mockReset().mockImplementation(async () => ({}))
+    }
+})
+it("responde a um segundo arraste enquanto a reconstrução de uma soltura espera os recortes", async () => {
+    const { clock } = await corridorGesture()
+    const pending = Promise.withResolvers<Record<string, string>>()
+    observerMoves = true
+    try {
+        message("2", { type: "reserve", order: 2, requestId: crypto.randomUUID() })
+        await vi.waitFor(() => expect(send.mock.calls.filter(([id, m]) => id === "2" && m.type === "reserved")).toHaveLength(2))
+        const session = send.mock.calls.filter(([id, m]) => id === "2" && m.type === "reserved").at(-1)![1].session
+        rasterize.mockClear().mockImplementation(() => pending.promise)
+        const operation = crypto.randomUUID()
+        // O mestre solta um token: a soltura reconstrói a visão do jogador e os recortes ficam pendurados.
+        message("1", {
+            type: "command",
+            kind: "tokens",
+            operation,
+            cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
+        })
+        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        // Outro comando chega e espera na fila atrás da reconstrução: ele ainda não mudou nada e não segura os quadros.
+        const queued = crypto.randomUUID()
+        message("1", {
+            type: "command",
+            kind: "tokens",
+            operation: queued,
+            cmd: { action: "move", free: true, position: { x: 25, y: 5 }, targets: [{ id: "a".repeat(24), revision: 2 }] },
+        })
+        message("2", {
+            type: "frame",
+            session,
+            sequence: 1,
+            value: {
+                action: "move",
+                free: true,
+                stamp: "opaque",
+                targets: [{ id: "a".repeat(24), revision: 2 }],
+                path: [{ x: 10, y: 0 }],
+                position: { x: 31, y: 5 },
+            },
+        })
+        // O quadro valida pela revisão nova já aplicada, sem esperar os recortes nem o fim do comando.
+        await vi.waitFor(() =>
+            expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "allowed", session, sequence: 1, count: 1 })),
+        )
+        expect(send).not.toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation }))
+        pending.resolve({})
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation: queued })))
+    } finally {
+        clock.mockRestore()
+        rasterize.mockReset().mockImplementation(async () => ({}))
+    }
+})
+it("não repassa gestos pela perspectiva nova a quem perdeu o acesso enquanto os recortes estão pendentes", async () => {
+    reveal = true
+    observerMoves = true
+    await joined()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "reserved").at(-1)![1].session
+    const pending = Promise.withResolvers<Record<string, string>>()
+    rasterize.mockClear().mockImplementation(() => pending.promise)
+    // A sessão de "novo" é revogada depois da entrada: a checagem em cache ainda o aceitaria e a nova ainda não respondeu.
+    const revoked = Promise.withResolvers<number>()
+    vi.mocked(currentSessionVersion).mockImplementation(async (userId) => (userId === "novo" ? revoked.promise : 1))
+    try {
+        // A soltura torna o token "b" visível na perspectiva nova; os recortes ficam pendurados.
+        message("1", {
+            type: "command",
+            kind: "tokens",
+            operation: crypto.randomUUID(),
+            cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
+        })
+        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        message("1", {
+            type: "frame",
+            session,
+            sequence: 1,
+            value: { action: "move", free: true, targets: [{ id: "b".repeat(24), revision: 1 }], position: { x: 10, y: 10 } },
+        })
+        // Quem ainda tem acesso recebe o gesto pela perspectiva nova; quem perdeu, nada.
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", member: "gm" })))
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
+        expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "3"))).not.toContain("b".repeat(24))
+        // O token "a", que "novo" já via, volta a ser arrastado com a revisão nova perto da posição anterior:
+        // a posição e a revisão novas também não chegam enquanto a revalidação está pendente.
+        const toPlayer = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame").length
+        const before = toPlayer()
+        await new Promise((r) => setTimeout(r, 60))
+        message("1", {
+            type: "frame",
+            session,
+            sequence: 2,
+            value: { action: "move", free: true, targets: [{ id: "a".repeat(24), revision: 2 }], position: { x: 2, y: 2 } },
+        })
+        await vi.waitFor(() => expect(toPlayer()).toBeGreaterThan(before))
+        expect(send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame").at(-1)![1].items).toEqual([
+            expect.objectContaining({ id: "a".repeat(24), revision: 2 }),
+        ])
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
+        // A revalidação recusa: nada da perspectiva nova chega a "novo", nem depois dos recortes.
+        revoked.resolve(2)
+        pending.resolve({})
+        await new Promise((r) => setTimeout(r, 50))
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
+        expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "3"))).not.toContain("b".repeat(24))
+    } finally {
+        pending.resolve({})
+        vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
+        rasterize.mockReset().mockImplementation(async () => ({}))
+    }
+})
+it("entrega após a revalidação o cancelamento de um gesto já exibido, mesmo sem lote novo", async () => {
+    await joined()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved" })))
+    const session = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "reserved").at(-1)![1].session
+    message("1", {
+        type: "frame",
+        session,
+        sequence: 1,
+        value: { action: "move", free: true, targets: [{ id: "a".repeat(24), revision: 1 }], position: { x: 2, y: 2 } },
+    })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", session, items: [expect.anything()] })))
+    const ends = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "frame" && m.session === session && !m.items)
+    // Um comando espacial independente abre a revalidação do jogador; a checagem dele fica pendente.
+    // Ele grava só um token fora da visão do jogador: o quadro projetado a ele fica idêntico.
+    unseenMove = true
+    const approved = Promise.withResolvers<number>()
+    vi.mocked(currentSessionVersion).mockClear().mockImplementation(async (userId) => (userId === "p" ? approved.promise : 1))
+    rasterize.mockClear()
+    const operation = crypto.randomUUID()
+    const sentToPlayer = send.mock.calls.filter(([id]) => id === "2").length
+    try {
+        message("3", {
+            type: "command",
+            kind: "tokens",
+            operation,
+            cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
+        })
+        await vi.waitFor(() => expect(currentSessionVersion).toHaveBeenCalledWith("p"))
+        // O mestre cancela o arraste durante a revalidação: o encerramento espera a aprovação.
+        message("1", { type: "cancel", session, sequence: 2 })
+        await new Promise((r) => setTimeout(r, 50))
+        expect(ends()).toHaveLength(0)
+        approved.resolve(1)
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "ack", operation })))
+        // A reconstrução não enviou lote nem perspectiva: só o encerramento da sessão cancelada chegou.
+        expect(rasterize).not.toHaveBeenCalled()
+        expect(send.mock.calls.filter(([id]) => id === "2").slice(sentToPlayer)).toEqual([
+            ["2", { type: "frame", member: "gm", session, sequence: 2 }],
+        ])
+        expect(ends()).toHaveLength(1)
+    } finally {
+        approved.resolve(1)
+        vi.mocked(currentSessionVersion).mockImplementation(async () => 1)
+    }
+})
+it("conta no log todos os blocos do lote completo na troca de perspectiva", async () => {
+    rasterize.mockImplementation(async () => ({ "0:0": "x", "1:0": "y" }))
+    try {
+        await joined()
+        const rebuilt = async (member: string) => {
+            logged.mockClear()
+            message("1", { type: "observe", member: member.padStart(24, "0") })
+            await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(expect.anything(), "campaign.vision.rebuild"))
+            return logged.mock.calls.find(([, msg]) => msg === "campaign.vision.rebuild")![0]
+        }
+        expect((await rebuilt("a")).tiles).toBe(2)
+        // Outro jogador com os mesmos fragmentos: o lote reenvia todos os blocos e o log conta todos.
+        const line = await rebuilt("b")
+        expect(send.mock.calls.filter(([id, m]) => id === "1" && m.type === "perspective").length).toBeGreaterThan(0)
+        expect(line.tiles).toBe(2)
+    } finally {
+        rasterize.mockReset().mockImplementation(async () => ({}))
+    }
+})
+it.each(["em cálculo", "com falha"])("repassa o movimento validado mesmo com a luz da prévia %s", async (mode) => {
+    torches = "dark"
+    const { step, clock } = await corridorGesture()
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    preview.mockImplementation(() => (mode === "com falha" ? Promise.reject(Error("worker")) : new Promise(() => {})))
+    try {
+        expect(await step([10])).toMatchObject({ type: "allowed", count: 1 })
+        await vi.waitFor(() => expect(preview).toHaveBeenCalled())
+        expect(await step([20], 1)).toMatchObject({ type: "allowed", count: 2 })
+        expect(await step([30], 2)).toMatchObject({ type: "allowed", count: 3 })
+        const frames = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "frame")
+        expect(frames.at(-1)?.[1].items[0].position).toEqual({ x: 31, y: 2 })
+        // A prévia que falha só é descartada: a sala continua aberta.
+        expect(close).toBeTypeOf("function")
+        expect(revoke).not.toHaveBeenCalled()
+        if (mode === "com falha")
+            await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(expect.anything(), "campaign.vision.light-failed"))
+    } finally {
+        clock.mockRestore()
+        preview.mockReset().mockImplementation(async (_view: Perspective, lights: Perspective["lights"]) => ({
+            origins: lights.map((l) => l.origin.x),
+        }))
+    }
 })
 it("esconde e devolve as portas ao jogador conectado quando o mestre alterna a operação pelos jogadores (DND-119)", async () => {
     geometry = corridor()

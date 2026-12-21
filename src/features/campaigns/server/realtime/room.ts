@@ -1,5 +1,6 @@
 import { edit } from "../../table/editor/schema"
-import { tileCache } from "../vision-assets"
+import { tileCache, type VisionMetrics } from "../vision-assets"
+import { loggerFor } from "@/lib/logger"
 import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
 import { fragments, memoryDelta } from "../../vision/reconciliation"
 import { encodeDrawings } from "./vision-drawings"
@@ -13,7 +14,7 @@ import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
-import { Gestures, packet } from "./gestures"
+import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
 import { command } from "../../drawings/schema"
@@ -53,10 +54,29 @@ type Peer = {
     active: boolean
     until: number
     board: Board
+    /** Quadro já calculado da reconstrução em curso, antes dos recortes: os quadros de movimento validam e filtram por ele. */
+    spatial?: Board
+    /**
+     * Quadro e perspectiva autorizados para repassar gestos enquanto uma reconstrução está em curso:
+     * os anteriores até o acesso atual do destinatário ser revalidado, os novos depois disso.
+     */
+    shown?: { board: Board; perspective?: Perspective }
+    /** Revalidação do acesso em curso numa reconstrução: nenhum gesto é repassado a este destinatário até ela terminar. */
+    revalidating?: boolean
+    /** Encerramentos de gestos já exibidos que chegaram durante a revalidação, entregues ao aprová-la. */
+    heldEnds?: Map<string, { session: string; sequence: number }>
     checked: number
     revision: number
 }
 type Position = Pick<View, "id" | "position" | "revision">
+function metrics(): VisionMetrics {
+    return { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "process" }
+}
+const round = (ms: number) => Math.round(ms * 100) / 100
+/** Medição de uma atualização de luz ou reconstrução: só tempos e contagens, nunca o conteúdo do mapa. */
+function measurement(m: VisionMetrics & Record<string, number | string | undefined>) {
+    return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === "number" && k.endsWith("Ms") ? round(v) : v]))
+}
 async function check(s: Scope, a: Identity) {
     if (a.expires <= Date.now() || (await currentSessionVersion(a.realUserId)) !== (a.sessionVersion ?? 0)) throw missing()
     const access = await resolveAccess(a.realUserId, a.viewAs)
@@ -177,8 +197,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         idle = Date.now(),
         pending = 0,
         spatialWrites = 0,
+        // Comandos e trocas de perspectiva cujo estado espacial ainda não foi aplicado. Diferente de `spatialWrites`,
+        // não espera os recortes: os quadros de movimento só aguardam o estado de colisão confirmado.
+        settling = 0,
         chain = Promise.resolve(),
         bytes = 0
+    const tiles = tileCache(s.id)
+    const waiting: [{ type: string; id: string }, ReturnType<typeof packet.parse>][] = []
+    function releaseFrames() {
+        for (const [event, message] of waiting.splice(0)) {
+            pending--
+            if (!closed) void handle(event, message).catch(() => link.close())
+        }
+    }
     const link = await controller(
         s.id,
         (event) => {
@@ -201,11 +232,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 // A soltura envia comando e logo em seguida encerra o mesmo gesto.
                 // Só esse encerramento aguarda a publicação (ou recusa) do comando.
-                if (
-                    (message.type === "cancel" && !committing.has(message.session)) ||
-                    (!spatialWrites && message.type === "frame" && "kind" in message.value)
-                ) {
+                // Os quadros validam pelo estado de colisão confirmado: não esperam a reconstrução de quem entra
+                // nem os recortes. Com comando ou troca de perspectiva ainda sem estado espacial aplicado, o
+                // contexto pode mudar e o quadro espera só essa aplicação (`settling`), não a fila inteira.
+                if (message.type === "cancel" && !committing.has(message.session)) {
                     void handle(event, message).catch(() => link.close())
+                    return
+                }
+                if (message.type === "frame") {
+                    if (!settling) void handle(event, message).catch(() => link.close())
+                    else {
+                        pending++
+                        waiting.push([event, message])
+                    }
                     return
                 }
             }
@@ -222,19 +261,33 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (finishing) committing.add(finishing)
             const discard = !deferred && message?.type === "command" && message.finish ? prepareFinish(event.id, message) : undefined
             const spatial = message?.type === "command" || message?.type === "observe"
+            let settled = true
+            const settle = () => {
+                if (settled) return
+                settled = true
+                if (--settling === 0) releaseFrames()
+            }
             if (spatial) spatialWrites++
             pending++
             chain = chain
-                .then(() =>
-                    handle(
+                .then(() => {
+                    // Só o comando em execução segura os quadros, e só até aplicar o estado espacial:
+                    // os que ainda esperam na fila não mudaram nada.
+                    if (spatial) {
+                        settled = false
+                        settling++
+                    }
+                    return handle(
                         event,
                         message,
                         deferred && message?.type === "command" && message.finish ? prepareFinish(event.id, message) : discard,
-                    ),
-                )
+                        settle,
+                    )
+                })
                 .catch(() => link.close())
                 .finally(() => {
                     if (finishing) committing.delete(finishing)
+                    settle()
                     pending--
                     if (spatial && --spatialWrites === 0 && !closed) {
                         for (const [peer, q] of peers) if (q.pendingLight && valid(q)) drainLights(peer, q)
@@ -246,10 +299,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             listeners.delete(refresh)
             presentations.delete(present)
             clearInterval(lifetime.timer)
+            tiles.dispose()
             remove()
         },
     )
-    const tiles = tileCache(s.id)
+    const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
     function clearLight(p: Peer) {
         p.lightEpoch = (p.lightEpoch ?? 0) + 1
         p.pendingLight = undefined
@@ -300,19 +354,39 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
             return
         }
-        const epoch = p.lightEpoch
+        const epoch = p.lightEpoch,
+            queued = performance.now()
         p.pendingLight = async () => {
             if (pruneLights(id, p)) return
             const lights = view.preview([...active].flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
             if (!lights) return
-            const changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}))
+            const measured = metrics()
+            measured.queueMs = performance.now() - queued
+            let changes: Awaited<ReturnType<typeof tiles.preview>>
+            try {
+                changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured)
+            } catch (error) {
+                // A prévia é descartável: sem ela, o gesto segue e a reconstrução ao soltar entrega a luz.
+                log.warn({ err: error }, "campaign.vision.light-failed")
+                return
+            }
             if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return
             // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
             if (spatialWrites) return renderLights(id, p, false)
             if (pruneLights(id, p)) return
+            const sending = performance.now()
             const text = JSON.stringify(changes)
             for (let i = 0; i < text.length; i += 32000)
                 link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+            log.info(
+                measurement({
+                    ...measured,
+                    tiles: Object.keys(changes).length,
+                    sendMs: performance.now() - sending,
+                    bytes: Buffer.byteLength(text),
+                }),
+                "campaign.vision.light",
+            )
         }
         drainLights(id, p)
     }
@@ -352,6 +426,15 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         gestures.orders.delete(id)
         link.revoke(id)
         roster()
+    }
+    function releaseEnds(id: string, p: Peer) {
+        const ends = p.heldEnds
+        p.heldEnds = undefined
+        for (const [member, end] of ends ?? []) {
+            if (p.gesturesSeen?.get(member) !== end.session) continue
+            p.gesturesSeen.delete(member)
+            link.send(id, { type: "frame", member, session: end.session, sequence: end.sequence })
+        }
     }
     async function verify(p: Peer) {
         const current = await check(s, p.actor)
@@ -416,12 +499,15 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         return entry
     }
-    async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number) {
+    /** `ready`: chamado quando o quadro autoritativo do destinatário está calculado, antes de esperar os recortes. */
+    async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number, ready?: () => void) {
         p.names?.clear()
         const hadPreview = clearLight(p)
         const previous = p.generation ? p.board : undefined
         const started = performance.now()
         const oldView = p.perspective
+        // Até a revalidação abaixo, gestos são repassados pela última perspectiva autorizada.
+        p.shown ??= { board: p.board, perspective: oldView }
         const shared = scene?.(p.as ?? p.member, p.owner && !p.as, p.as)
         if (shared) p.perspective = p.owner && !p.as ? undefined : shared.perspective
         const board: Board = shared
@@ -436,6 +522,32 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     },
                 })
         await syncGeometry(board)
+        // A colisão dos quadros já pode usar o quadro novo; a entrega de gestos a este destinatário fica suspensa
+        // até o acesso atual dele ser revalidado (fora da transação): os quadros já trazem posições e revisões novas.
+        p.spatial = board
+        p.revalidating = true
+        ready?.()
+        // Se falhar, o destinatário deixa de receber gestos de vez, mesmo com a checagem anterior ainda em cache.
+        const current = await verify(p).catch((error) => {
+            p.active = false
+            p.heldEnds = undefined
+            throw error
+        })
+        if (
+            closed ||
+            peers.get(id) !== p ||
+            !fresh(p) ||
+            ((!p.owner || p.as) && !p.perspective) ||
+            (board.sequence !== undefined && current !== board.sequence)
+        ) {
+            p.active = false
+            p.heldEnds = undefined
+            if (p.spatial === board) p.spatial = undefined
+            throw missing()
+        }
+        p.shown = { board, perspective: p.perspective }
+        p.revalidating = false
+        releaseEnds(id, p)
         const ambient = p.perspective?.ambient
         if (board.vision && p.map && (ambient?.persistent || ambient?.manualFog) && drawingSequence === undefined) {
             const { memoryFor } = await import("../exploration")
@@ -445,7 +557,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (board.vision?.ambient && (board.vision.ambient.manualFog || board.vision.ambient.persistent))
             board.vision = { ...board.vision, fogRevision: board.sequence }
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
-        const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map) : {}
+        const measured = metrics()
+        const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map, measured) : {}
         const sequence = await verify(p)
         if (
             closed ||
@@ -453,9 +566,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             !fresh(p) ||
             ((!p.owner || p.as) && !p.perspective) ||
             (board.sequence !== undefined && sequence !== board.sequence)
-        )
+        ) {
+            if (p.spatial === board) p.spatial = undefined
             throw missing()
+        }
         p.board = board
+        if (p.spatial === board) p.spatial = undefined
+        p.shown = undefined
         if (!board.vision) {
             if (hadPreview) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
             return deliver(id, p)
@@ -515,6 +632,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             operation,
             revision: Number(meta.get("revision")),
         }
+        const sentTiles = batch.board.vision.tiles
         const chunks = fragments(batch, generation)
         if (
             previous &&
@@ -528,17 +646,21 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 previous.vision?.empty !== board.vision.empty)
         )
             link.send(id, { type: "cover" })
+        const sending = performance.now()
         for (const part of chunks) link.send(id, part)
-        performance.mark("campaign.vision", {
-            detail: {
-                ms: performance.now() - started,
-                calculationMs: p.perspective?.calculationMs,
+        const sendMs = performance.now() - sending
+        log.info(
+            measurement({
+                ...measured,
+                tiles: Object.keys(sentTiles).length,
+                totalMs: performance.now() - started,
+                perspectiveMs: p.perspective?.calculationMs,
                 objects: p.perspective?.objects,
-                tiles: Object.keys(diff).length,
+                sendMs,
                 bytes: chunks.reduce((n, c) => n + Buffer.byteLength(JSON.stringify(c)), 0),
-            },
-        })
-        performance.clearMarks("campaign.vision")
+            }),
+            "campaign.vision.rebuild",
+        )
     }
     function deliver(id: string, p: Peer) {
         // O quadro completo pode ultrapassar o limite stateless. A fila da sala
@@ -562,7 +684,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         link.send(id, { type: "board", board: { ...header, items: batch } })
     }
-    async function handle({ type, id }: { type: string; id: string }, m?: ReturnType<typeof packet.parse>, discard?: () => void) {
+    async function handle(
+        { type, id }: { type: string; id: string },
+        m?: ReturnType<typeof packet.parse>,
+        discard?: () => void,
+        settle?: () => void,
+    ) {
         const p = peers.get(id)
         if (!p) return discard?.()
         if (type === "leave") return drop(id)
@@ -712,7 +839,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     // Preencha o cache antes de o mestre consultar as fontes ausentes e o combate consumir as mesmas vistas.
                     if (scene)
                         for (const q of peers.values()) if (valid(q) && q.perspective) scene.previous.set(q.as ?? q.member, q.perspective)
-                    await Promise.all([
+                    // Os quadros de movimento seguem assim que todo destinatário tem o quadro novo, sem esperar os recortes.
+                    const readies: Promise<void>[] = []
+                    const staged = (run: (ready: () => void) => Promise<void>) => {
+                        const ready = Promise.withResolvers<void>()
+                        readies.push(ready.promise)
+                        return run(ready.resolve).finally(ready.resolve)
+                    }
+                    const rebuilds = [
                         spatial ? distribute(undefined, scene) : undefined,
                         ...[...peers].map(([peer, q]) => {
                             if (!valid(q)) return
@@ -726,15 +860,20 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                                 )
                             )
                                 return
-                            return rebuild(
-                                peer,
-                                q,
-                                result.updates?.length ? operation : undefined,
-                                scene,
-                                spatial ? undefined : result.cursor?.sequence,
+                            return staged((ready) =>
+                                rebuild(
+                                    peer,
+                                    q,
+                                    result.updates?.length ? operation : undefined,
+                                    scene,
+                                    spatial ? undefined : result.cursor?.sequence,
+                                    ready,
+                                ),
                             )
                         }),
-                    ])
+                    ]
+                    void Promise.all(readies).then(() => settle?.())
+                    await Promise.all(rebuilds)
                 }
                 link.send(id, {
                     type: "ack",
@@ -775,33 +914,55 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const value = m.type === "frame" ? m.value : null
         let moved: Position[] | undefined
         if (value && "action" in value) {
-            const group = value.targets.map((ref) => p.board.items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision))
+            const group = value.targets.map((ref) =>
+                (p.spatial ?? p.board).items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision),
+            )
             if (group.some((i) => !i)) return
             const delta = add(value.position, group[0]!.position, -1)
+            const gesture = gestures.current.get(p.member)!,
+                frame = m.type === "frame" ? m : undefined
+            if (!p.owner && staleCut(gesture, frame?.cut)) return
             if (!p.owner && ((value.stamp ?? "") !== stamp || (stamp && !scale))) {
+                cutTrail(gesture)
                 link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence })
                 return
             }
             if (!p.owner && stamp) {
-                const path = [...(value.path ?? []), delta]
-                const count = validPrefix(
-                    group.map((t) => t!),
-                    path,
-                    scale,
-                    solid,
+                const context = JSON.stringify([stamp, scale, value.targets.map((r) => [r.id, r.revision])])
+                const verdict = advance(
+                    gesture,
+                    { from: frame?.from ?? 0, sent: value.path ?? [], delta, context, cut: frame?.cut },
+                    (path, start) =>
+                        validPrefix(
+                            group.map((t) => t!),
+                            path,
+                            scale,
+                            solid,
+                            start,
+                        ),
                 )
-                if (count !== path.length) {
-                    link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence, count, delta: path[count - 1] })
+                if (!verdict) return
+                if (verdict.blocked) {
+                    const { count, tip } = gesture.trail!
+                    link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence, count, delta: count ? tip : undefined })
                     return
                 }
-                link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: value.path?.length ?? 0 })
+                link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: gesture.trail!.count })
             }
             moved = group.map((i) => ({ id: i!.id, revision: i!.revision, position: add(i!.position, delta) }))
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
+        const authorized = (q: Peer) => q.shown ?? { board: q.board, perspective: q.perspective }
         for (const [peer, q] of peers) {
             if (valid(q) && q.perspective && (moved || !value)) previewLight(peer, q, p.member, id, m.session, moved)
             if (!valid(q) || q.member === p.member) continue
-            const items = moved && allowedPositions(q.board, moved).filter((t) => !q.perspective || q.perspective.sees(t.position))
+            if (q.revalidating) {
+                // O encerramento de um gesto que este destinatário já vê espera a aprovação; o resto não sai.
+                const shown = !value && q.gesturesSeen?.get(p.member)
+                if (shown) (q.heldEnds ??= new Map()).set(p.member, { session: shown, sequence: m.sequence })
+                continue
+            }
+            const view = authorized(q).perspective
+            const items = moved && allowedPositions(authorized(q).board, moved).filter((t) => !view || view.sees(t.position))
             let session = m.session
             if (!value || (items && !items.length)) {
                 // Outra aba pode ter substituído o gesto sem ficar visível para este destinatário.
@@ -813,7 +974,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (
                 value &&
                 "kind" in value &&
-                ((q.perspective && !visibleVisual(q.perspective, value)) || (p.perspective && !visibleVisual(p.perspective, value)))
+                ((view && !visibleVisual(view, value)) || (authorized(p).perspective && !visibleVisual(authorized(p).perspective!, value)))
             )
                 continue
             if (!pulse && value && (!items || items.length)) (q.gesturesSeen ??= new Map()).set(p.member, session)

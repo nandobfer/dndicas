@@ -34,7 +34,7 @@ vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async ()
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => async () => ({}) }))
+vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { dispose() {} }) }))
 vi.mock("@/features/perfix/server/access", () => ({
     requireAccess: async () => ({ userId: m.actor }),
     resolveAccess: async (userId: string) => ({ userId, allowed: true }),
@@ -233,11 +233,16 @@ async function playerCrosses(sceneId: string, d: Draft) {
     const blocked = await tokens(sceneId, move)
     expect(blocked.status).toBe(409)
     expect((await blocked.json()).code).toBe(MOVE_BLOCKED)
+    // Soltura contra a porta com trecho já percorrido: grava no último ponto válido em vez de voltar à origem.
+    const stopped = await tokens(sceneId, { ...move, path: [{ x: 20, y: 0 }] })
+    expect(stopped.status).toBe(200)
+    const halted: Board = (await (await tokens(sceneId)).json()).data
+    expect(halted.items[0].position.x).toBeCloseTo(x - 50)
     m.actor = "gm"
     const master = ((await (await tokens(sceneId)).json()).data as Board).barriers!
     expect(master.doors).toHaveLength(1)
     m.actor = "p"
-    const open = { action: "operate", token: targets[0], door: master.doors[0].id, revision: master.doors[0].revision, stamp: view.stamp, open: true }
+    const open = { action: "operate", token: references(halted.items)[0], door: master.doors[0].id, revision: master.doors[0].revision, stamp: view.stamp, open: true }
     // A porta aprovada chega fechada e só o mestre libera a operação pelos jogadores ("Permitir que jogadores abram…").
     expect((await operate(open)).status).toBe(409)
     m.actor = "gm"
@@ -259,7 +264,7 @@ async function playerCrosses(sceneId: string, d: Draft) {
     expect(opened.board.barriers!.stamp).not.toBe(allowed.stamp)
     expect(opened.perspective.sees({ x: x + 140, y })).toBe(true)
     const after: Board = (await (await tokens(sceneId)).json()).data
-    const moved = await tokens(sceneId, { ...move, targets: references(after.items), stamp: after.barriers!.stamp })
+    const moved = await tokens(sceneId, { ...move, position: { x: x + 70, y }, targets: references(after.items), stamp: after.barriers!.stamp })
     expect(moved.status).toBe(200)
     const final: Board = (await (await tokens(sceneId)).json()).data
     expect(final.items[0].position.x).toBeCloseTo(x + 70)
