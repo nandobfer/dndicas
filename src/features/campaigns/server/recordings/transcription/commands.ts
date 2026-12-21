@@ -105,6 +105,13 @@ export async function retryTranscript(id: string, user: string, rid: string, inp
     const campaignId = String((await requireCampaignOwner(id, user))._id)
     const key = keyOf(campaignId, input.operation),
         kind = "transcript-retry"
+    // Operação já registrada (resposta perdida): devolve o resultado gravado antes das condições de uma tentativa nova,
+    // que podem ter mudado depois (agente desligado, áudio expirado).
+    const previous = await events().findOne({ _id: key })
+    if (previous) {
+        if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw conflict()
+        return { revision: previous.revision ?? 0 }
+    }
     const r = await closedSession(campaignId, rid)
     if (r.audioStatus !== "available" || r.expiresAt <= Date.now()) throw new DomainError(409, "O áudio desta sessão não está mais disponível para transcrever.")
     const availability = await agentAvailability()

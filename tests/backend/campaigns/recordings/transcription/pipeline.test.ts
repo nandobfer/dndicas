@@ -705,3 +705,113 @@ describe("revisão adversarial: retomada, concorrência e bordas", () => {
         expect(window.next).not.toBeNull()
     })
 })
+
+describe("revisão adversarial 2: fila, falha da faixa e repetição", () => {
+    it("queda depois de gravar a faixa tardia e antes de reabrir a transcrição não abandona a faixa", async () => {
+        mock.settings.attribution.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Primeira faixa.")
+        await queueTranscript(r)
+        await drain()
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).toBe("done")
+        // A T17 recupera uma faixa tardia e grava a pendência junto com o áudio pronto.
+        await track("s1", "L", m.b, T0 + 40000, 20000, [{ start: 5000, end: 20000 }])
+        texts.set("L:0", "Faixa tardia.")
+        await sessions().updateOne({ _id: "s1" }, { $set: { transcribe: "p1" } })
+        const late = (await sessions().findOne({ _id: "s1" }))!
+        const col = transcripts()
+        const crash = vi.spyOn(col, "findOneAndUpdate").mockRejectedValueOnce(new Error("queda"))
+        await expect(queueTranscript(late)).rejects.toThrow("queda")
+        crash.mockRestore()
+        // Nada pela metade: a faixa não ficou criada numa transcrição concluída, e a pendência continua gravada.
+        expect(await tracks().findOne({ _id: "L" })).toBeNull()
+        expect((await sessions().findOne({ _id: "s1" }))!.transcribe).toBe("p1")
+        await recoverTranscripts()
+        await drain()
+        expect((await tracks().findOne({ _id: "L" }))!.state).toBe("done")
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Primeira faixa.", "Faixa tardia."])
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).toBe("done")
+    })
+
+    it("faixa aberta já existente numa transcrição concluída reabre a fila na repetição", async () => {
+        mock.settings.attribution.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 30000, [{ start: 10000, end: 30000 }])
+        texts.set("A:0", "Primeira faixa.")
+        await queueTranscript(r)
+        await drain()
+        await track("s1", "L", m.b, T0 + 40000, 20000, [{ start: 5000, end: 20000 }])
+        texts.set("L:0", "Faixa tardia.")
+        // Estado deixado por uma versão anterior: a faixa entrou, a transcrição seguiu concluída.
+        await tracks().insertOne({ _id: "L", instance, session: "s1", member: m.b, state: "pending", attempts: 0, next: 0 })
+        expect(await queueTranscript(r)).toBe(true)
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).toBe("queued")
+        await drain()
+        expect((await tracks().findOne({ _id: "L" }))!.state).toBe("done")
+    })
+
+    it("queda ao encerrar a falha da faixa não deixa trecho pendente numa faixa terminal", async () => {
+        mock.settings.attribution.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 60000, [
+            { start: 10000, end: 30000 },
+            { start: 40000, end: 60000 },
+        ])
+        texts.set("A:0", "Primeira.")
+        texts.set("A:1", "fail")
+        await queueTranscript(r)
+        await drain(1)
+        expect((await tracks().findOne({ _id: "A" }))!.state).toBe("planned")
+        // O download da faixa já planejada passa a falhar.
+        mock.download.mockRejectedValue(new Error("s3"))
+        const again = async () => {
+            await chunks().updateMany({}, { $set: { next: 0 } })
+            await tracks().updateMany({}, { $set: { next: 0 } })
+            await drain(1)
+        }
+        await again()
+        expect((await tracks().findOne({ _id: "A" }))!.attempts).toBe(1)
+        await chunks().updateMany({}, { $set: { next: 0 } })
+        await tracks().updateMany({}, { $set: { next: 0 } })
+        const col = chunks()
+        const crash = vi.spyOn(col, "updateMany").mockRejectedValueOnce(new Error("queda"))
+        await drain(1)
+        expect(crash).toHaveBeenCalled()
+        crash.mockRestore()
+        // A transação inteira desfez: a faixa segue aberta e será reivindicada de novo.
+        expect(await tracks().findOne({ _id: "A" })).toMatchObject({ state: "planned", attempts: 1 })
+        expect((await transcripts().findOne({ _id: "s1" }))!.status).not.toBe("done")
+        await again()
+        expect(await tracks().findOne({ _id: "A" })).toMatchObject({ state: "partial", attempts: 2 })
+        expect(await chunks().findOne({ _id: "A:1" })).toMatchObject({ state: "failed", attempts: 2, code: "audio" })
+        const partial = await tracks().find({ session: "s1", state: { $in: ["partial", "done", "expired", "skipped"] } }).toArray()
+        for (const t of partial) expect(await chunks().countDocuments({ segment: t._id, $or: [{ state: "pending" }, { state: "failed", attempts: { $lt: 2 } }] })).toBe(0)
+        const status = await json<Transcript>(await get("s1"))
+        expect(status).toMatchObject({ status: "partial", failed: 1 })
+    })
+
+    it("repetir um 'Tentar de novo' já registrado devolve o resultado mesmo com o agente desligado ou o áudio expirado", async () => {
+        mock.settings.attribution.enabled = false
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 60000, [
+            { start: 10000, end: 30000 },
+            { start: 40000, end: 60000 },
+        ])
+        texts.set("A:0", "Primeira.")
+        texts.set("A:1", "fail")
+        await queueTranscript(r)
+        await drain()
+        await chunks().updateMany({}, { $set: { next: 0 } })
+        await tracks().updateMany({}, { $set: { next: 0 } })
+        await drain()
+        const input = { operation: op(), revision: (await transcripts().findOne({ _id: "s1" }))!.revision }
+        const first = await retryTranscript(campaignId, "a", "s1", input)
+        mock.settings.transcription.enabled = false
+        expect(await retryTranscript(campaignId, "a", "s1", input)).toEqual(first)
+        await sessions().updateOne({ _id: "s1" }, { $set: { audioStatus: "expired", expiresAt: Date.now() - 1000 } })
+        expect(await retryTranscript(campaignId, "a", "s1", input)).toEqual(first)
+        // Uma operação nova continua sujeita às condições atuais.
+        await expect(retryTranscript(campaignId, "a", "s1", { operation: op(), revision: first.revision })).rejects.toBeInstanceOf(DomainError)
+    })
+})

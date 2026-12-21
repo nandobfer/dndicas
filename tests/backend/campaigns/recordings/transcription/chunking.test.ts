@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { CHUNKING, chunkLines, overlapWords, parseMeanVolume, parseSilences, planChunks, speechRegions, splitRegion, trimHead, trimTail } from "@/features/campaigns/recordings/transcript-chunking"
+import { CHUNKING, MAX_LINE, chunkLines, overlapWords, parseMeanVolume, parseSilences, planChunks, sharedAudio, speechRegions, splitRegion, trimHead, trimTail } from "@/features/campaigns/recordings/transcript-chunking"
 import { buildTimeline, simultaneous } from "@/features/campaigns/recordings/transcript-timeline"
 import type { TranscriptLine } from "@/features/campaigns/recordings/transcript-types"
 
@@ -55,7 +55,7 @@ describe("segmentação das faixas", () => {
         const rel = (chunk: (typeof chunks)[number], s: { text: string; start: number; end: number }) => ({ ...s, start: s.start - chunk.start, end: s.end - chunk.start })
         const phrase = { text: "frase na borda", start: border - 600, end: border + 400 }
         const first = chunkLines(chunks[0]!, "", [rel(chunks[0]!, phrase)])
-        const second = trimHead(chunkLines(chunks[1]!, "", [rel(chunks[1]!, phrase)]), first.map((l) => l.text).join(" "))
+        const second = trimHead(chunkLines(chunks[1]!, "", [rel(chunks[1]!, phrase)]), true, { rows: first, timed: true }, sharedAudio(chunks[1]!, "head"))
         expect([...first, ...second].map((l) => l.text)).toEqual(["frase na borda"])
         expect(first[0]!.corte).toBe(true)
         // Inteira dentro da sobreposição: só o trecho dono daquele tempo fica com ela, sem perda.
@@ -74,10 +74,27 @@ describe("segmentação das faixas", () => {
             rel(chunks[1]!, { text: "porta agora.", start: border - 1400, end: border + 1000 }),
             rel(chunks[1]!, { text: "E entrar devagar.", start: border + 1100, end: border + 3000 }),
         ])
-        const merged = [...first, ...trimHead(second, first.map((l) => l.text).join(" "))].map((l) => l.text).join(" ")
+        const merged = [...first, ...trimHead(second, true, { rows: first, timed: true }, sharedAudio(chunks[1]!, "head"))].map((l) => l.text).join(" ")
         expect(merged).toBe("Vamos abrir a porta agora E entrar devagar.")
         // Pelo outro lado (o trecho anterior repetido depois do seguinte): corta o fim.
-        expect(trimTail(first, "porta agora. E entrar").map((l) => l.text)).toEqual(["Vamos abrir a"])
+        expect(trimTail(first, true, { rows: second, timed: true }, sharedAudio(chunks[0]!, "tail")).map((l) => l.text)).toEqual(["Vamos abrir a"])
+    })
+
+    it("com marcação de tempo, uma só palavra repetida no áudio compartilhado sai e a repetição em outro horário fica", () => {
+        const chunks = planChunks([{ start: 0, end: 90000 }], 90000)
+        const border = chunks[0]!.own.end
+        const rel = (chunk: (typeof chunks)[number], s: { text: string; start: number; end: number }) => ({ ...s, start: s.start - chunk.start, end: s.end - chunk.start })
+        const head = sharedAudio(chunks[1]!, "head")
+        expect(head).toEqual({ start: border - CHUNKING.overlap, end: border + CHUNKING.overlap })
+        // "agora" foi dito uma vez, na sobreposição, e as duas janelas o transcreveram.
+        const first = chunkLines(chunks[0]!, "", [rel(chunks[0]!, { text: "Vamos agora", start: border - 1000, end: border + 300 })])
+        const second = chunkLines(chunks[1]!, "", [rel(chunks[1]!, { text: "agora e depois", start: border - 200, end: border + 2000 })])
+        expect([...first, ...trimHead(second, true, { rows: first, timed: true }, head)].map((l) => l.text)).toEqual(["Vamos agora", "e depois"])
+        // "vamos voltar" dito duas vezes: antes e depois da sobreposição. Os horários mostram duas falas: nada sai.
+        const before = chunkLines(chunks[0]!, "", [rel(chunks[0]!, { text: "Precisamos sair, vamos voltar", start: border - 6000, end: border - 2000 })])
+        const after = chunkLines(chunks[1]!, "", [rel(chunks[1]!, { text: "vamos voltar pela ponte", start: border + 2000, end: border + 5000 })])
+        expect(trimHead(after, true, { rows: before, timed: true }, head).map((l) => l.text)).toEqual(["vamos voltar pela ponte"])
+        expect(trimTail(before, true, { rows: after, timed: true }, sharedAudio(chunks[0]!, "tail")).map((l) => l.text)).toEqual(["Precisamos sair, vamos voltar"])
     })
 
     it("sem marcação de tempo, não duplica a fala da sobreposição nem corta por coincidência", () => {
@@ -86,11 +103,17 @@ describe("segmentação das faixas", () => {
         const second = chunkLines(chunks[1]!, "olha para a mesa, furioso.", null)
         expect(first).toHaveLength(1)
         expect(second).toHaveLength(1)
-        expect(trimHead(second, first[0]!.text).map((l) => l.text)).toEqual(["furioso."])
+        const head = sharedAudio(chunks[1]!, "head")
+        expect(trimHead(second, false, { rows: first, timed: false }, head).map((l) => l.text)).toEqual(["furioso."])
         // Primeira palavra truncada pelo corte ("esperta" de "desperta") ainda casa.
         expect(overlapWords("O dragão desperta agora e ruge", "esperta agora e ruge alto")).toBe(4)
-        // Uma só palavra em comum não é sobreposição.
-        expect(trimHead(chunkLines(chunks[1]!, "mesa nova", null), "olha a mesa").map((l) => l.text)).toEqual(["mesa nova"])
+        // Borda ambígua sem horários: uma só palavra em comum, ou uma repetição longa demais para o áudio compartilhado,
+        // é preservada, e a linha da borda fica marcada como incerta (`corte`).
+        const lone = chunkLines(chunks[1]!, "mesa nova", null)
+        expect(trimHead(lone, false, { rows: chunkLines(chunks[0]!, "olha a mesa", null), timed: false }, head).map((l) => l.text)).toEqual(["mesa nova"])
+        expect(lone[0]!.corte).toBe(true)
+        const long = "um dois três quatro cinco seis sete oito nove dez onze doze treze catorze"
+        expect(trimHead(chunkLines(chunks[1]!, long, null), false, { rows: chunkLines(chunks[0]!, long, null), timed: false }, head).map((l) => l.text)).toEqual([long])
     })
 
     it("sem segmentos, o trecho inteiro vira uma linha; texto vazio não gera linha", () => {
@@ -149,6 +172,14 @@ describe("linha do tempo da transcrição", () => {
         )
         expect(filtered.some((i) => i.type === "silence")).toBe(false)
         expect(buildTimeline(all.filter((l) => l.member === "a"), r).some((i) => i.type === "silence")).toBe(true)
+    })
+    it("só afirma silêncio depois do alcance de uma fala que pode ter começado na página anterior", () => {
+        const wide = { ...r, intervals: [{ start: 0, end: 400000 }], segments: [] }
+        const window = [line("b1", "b", 100000, 101000), line("a2", "a", 136000, 138000), line("a3", "a", 260000, 261000)]
+        const items = buildTimeline(window, wide, { coverage: { start: 100000, end: 261000 }, silenceFrom: 100000 + MAX_LINE })
+        const silences = items.filter((i) => i.type === "silence")
+        expect(silences).toHaveLength(1)
+        expect(silences[0]).toMatchObject({ at: 160500 })
     })
     it("não agrupa falas sobrepostas do mesmo falante", () => {
         expect(simultaneous([line("1", "a", 0, 5000), line("2", "a", 1000, 2000)])).toHaveLength(2)

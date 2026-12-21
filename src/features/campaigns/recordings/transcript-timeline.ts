@@ -38,8 +38,10 @@ export function simultaneous(lines: readonly TranscriptLine[]): TranscriptLine[]
  * `evidence`: as linhas carregadas antes dos filtros (o silêncio é ausência de qualquer fala, não das falas visíveis).
  * `coverage`: o intervalo de tempo que as linhas carregadas cobrem de fato; fora dele, nada é afirmado (janela
  * paginada ou aberta por uma ocorrência da busca no meio da sessão).
+ * `silenceFrom`: a partir de quando a ausência de linhas carregadas prova silêncio. Com páginas anteriores, uma fala
+ * que começou antes da janela pode continuar em andamento por até `MAX_LINE`, então nada é afirmado antes disso.
  */
-export type TimelineOptions = { evidence?: readonly TranscriptLine[]; coverage?: { start: number; end: number } }
+export type TimelineOptions = { evidence?: readonly TranscriptLine[]; coverage?: { start: number; end: number }; silenceFrom?: number }
 
 export function buildTimeline(lines: readonly TranscriptLine[], r: Pick<Detail, "startedAt" | "intervals" | "segments" | "people">, options: TimelineOptions = {}): TimelineItem[] {
     const items: TimelineItem[] = []
@@ -65,7 +67,7 @@ export function buildTimeline(lines: readonly TranscriptLine[], r: Pick<Detail, 
                 label: `Lacuna · áudio de ${name(s.member)} indisponível ${clock(s.start - r.startedAt)}–${clock(s.end - r.startedAt)}`,
             })
     // Silêncio: nenhuma linha por mais do que o limiar, dentro de um intervalo gravado.
-    let cursor = coverage.start
+    let cursor = Math.max(coverage.start, options.silenceFrom ?? Number.NEGATIVE_INFINITY)
     for (const g of simultaneous(options.evidence ?? lines)) {
         const at = g[0]!.at
         const interval = intervals.find((i) => i.start <= at && at <= i.end)

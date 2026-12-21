@@ -15,12 +15,15 @@ const state = vi.hoisted(() => ({
     send: vi.fn(),
     anchors: [] as unknown[],
     more: false,
+    // Páginas devolvidas por âncora (janela real trocada); sem ele, sempre `lines`.
+    pager: null as null | ((anchor: unknown) => { items: TranscriptLine[]; next: boolean; previous: boolean }),
 }))
 vi.mock("@/features/campaigns/hooks/useTranscript", () => ({
     useTranscript: () => ({ data: state.status, isError: false }),
     useTranscriptLines: (_c: unknown, _r: unknown, anchor: unknown) => {
         state.anchors.push(anchor)
-        return { data: { pages: [{ items: state.lines, next: null, previous: null }] }, isLoading: false, isError: false, isFetching: false, hasNextPage: state.more, hasPreviousPage: false }
+        const page = state.pager ? state.pager(anchor) : { items: state.lines, next: state.more, previous: false }
+        return { data: { pages: [{ items: page.items, next: null, previous: null }] }, isLoading: false, isError: false, isFetching: false, hasNextPage: page.next, hasPreviousPage: page.previous }
     },
     useTranscriptSearch: (_c: unknown, _r: unknown, term: string) => ({ data: term.trim().length >= 2 ? state.hits : undefined, isFetching: false }),
     useLineHistory: (_c: unknown, _r: unknown, line: string | null) => ({ data: line ? state.history : undefined, isLoading: false }),
@@ -67,6 +70,7 @@ beforeEach(() => {
     state.history = []
     state.anchors = []
     state.more = false
+    state.pager = null
 })
 
 it("mostra horário, falante, personagem, selos, falas simultâneas e divisores", () => {
@@ -130,6 +134,45 @@ it("acompanha a reprodução além das falas carregadas pedindo a janela do hor�
     // Salto no player para depois da última fala carregada.
     v.rerender(<Transcript c={c} r={r} time={150000} onPlay={vi.fn()} />)
     expect(state.anchors.at(-1)).toEqual({ at: 150000 })
+})
+
+it("depois de ir a uma ocorrência, o salto no player abre a janela do horário sem voltar à ocorrência", () => {
+    const HOUR = 3600000
+    const long: Detail = { ...r, endedAt: 4 * HOUR, intervals: [{ start: 0, end: 4 * HOUR }], segments: [] }
+    const start = [line({ id: "s1", member: "a", at: 1000, end: 3000, text: "Início." })],
+        found = [line({ id: "x", member: "a", at: HOUR, end: HOUR + 2000, text: "O dragão." })],
+        later = [line({ id: "y", member: "b", at: 3 * HOUR, end: 3 * HOUR + 2000, text: "Terceira hora." })]
+    state.pager = (anchor) => {
+        const a = anchor as { line?: string; at?: number } | null
+        if (a?.line === "x") return { items: found, next: true, previous: true }
+        if (a?.at !== undefined) return { items: later, next: true, previous: true }
+        return { items: start, next: true, previous: false }
+    }
+    state.hits = [{ id: "x", at: HOUR, excerpt: "O dragão." }]
+    Element.prototype.scrollIntoView = vi.fn()
+    const v = render(<Transcript c={c} r={long} time={0} onPlay={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText("Buscar na transcrição"), { target: { value: "dragao" } })
+    fireEvent.click(screen.getByLabelText("Próxima ocorrência"))
+    expect(state.anchors.at(-1)).toEqual({ line: "x" })
+    expect(document.getElementById("line-x")).toBeTruthy()
+    // O jogador arrasta o player até a terceira hora e para.
+    v.rerender(<Transcript c={c} r={long} time={3 * HOUR + 500} onPlay={vi.fn()} />)
+    v.rerender(<Transcript c={c} r={long} time={3 * HOUR + 500} onPlay={vi.fn()} />)
+    expect(state.anchors.at(-1)).toEqual({ at: 3 * HOUR + 500 })
+    expect(document.getElementById("line-y")).toBeTruthy()
+    expect(document.getElementById("line-x")).toBeNull()
+})
+
+it("fala longa que começou na página anterior não vira silêncio", () => {
+    const wide: Detail = { ...r, endedAt: 400000, intervals: [{ start: 0, end: 400000 }], segments: [] }
+    // A janela começa numa fala curta de Bia; a fala longa de Ana (iniciada um segundo antes) ficou na página anterior.
+    state.pager = () => ({
+        items: [line({ id: "b1", member: "b", at: 100000, end: 101000, text: "Sim." }), line({ id: "a2", member: "a", at: 136000, end: 138000, text: "E então?" })],
+        next: false,
+        previous: true,
+    })
+    render(<Transcript c={c} r={wide} time={0} onPlay={vi.fn()} />)
+    expect(screen.queryAllByRole("separator").map((s) => s.textContent)).toEqual([])
 })
 
 it("sem acompanhar a reprodução, o salto no player não troca a janela", () => {

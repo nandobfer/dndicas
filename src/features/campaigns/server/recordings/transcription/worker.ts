@@ -7,7 +7,7 @@ import { transcribeAudio } from "@/lib/ai/transcribe"
 import { loadSessionTranscription, attributionAvailability, transcriptionAvailability } from "@/features/ai/server/session-transcription"
 import type { SessionTranscriptionSettings } from "@/features/ai/session-transcription"
 import { sessions, segments, transcripts, tracks, chunks, lines, type ChunkDoc, type LineDoc, type Recording, type Segment, type TrackDoc } from "../../../models/recordings"
-import { CHUNKING, chunkLines, planChunks, speechRegions, splitRegion, trimHead, trimTail, type Range } from "../../../recordings/transcript-chunking"
+import { CHUNKING, chunkLines, planChunks, sharedAudio, speechRegions, splitRegion, trimHead, trimTail, type BorderSide, type Range } from "../../../recordings/transcript-chunking"
 import { normalizeSearch, type FailureCode, type TranscriptStatus, type Uncertain } from "../../../recordings/transcript-types"
 import { pathFor } from "../reconciliation"
 import { notify } from "../realtime"
@@ -72,46 +72,54 @@ async function enqueue(r: Recording, options: { start?: boolean }) {
     const enabled = settings.transcription.enabled,
         now = Date.now()
     const ready = await segments().find({ session: r._id, state: "ready" }).project<Pick<Segment, "_id" | "member">>({ _id: 1, member: 1 }).toArray()
-    const created = ready.length
-        ? (
-              await tracks().bulkWrite(
-                  ready.map((s) => ({
-                      updateOne: {
-                          filter: { _id: s._id },
-                          update: { $setOnInsert: { instance: r.instance, session: r._id, member: s.member, state: "pending" as const, attempts: 0, next: 0 } },
-                          upsert: true,
-                      },
-                  })),
-              )
-          ).upsertedCount
-        : 0
-    const before = await transcripts().findOneAndUpdate(
-        { _id: r._id },
-        {
-            $setOnInsert: {
-                instance: r.instance,
-                campaignId: r.campaignId,
-                createdBy: r.createdBy,
-                status: enabled || options.start ? "queued" : "disabled",
-                revision: 1,
-                next: 0,
-                spoken: 0,
-                createdAt: now,
-                updatedAt: now,
+    // As faixas novas, a mudança de geração e a reabertura são uma só transação: uma queda no meio não deixa faixa
+    // criada numa transcrição concluída. A reabertura também vale para faixa aberta já existente (repetição idempotente).
+    const queued = await mongoose.connection.transaction(async (session) => {
+        const created = ready.length
+            ? (
+                  await tracks().bulkWrite(
+                      ready.map((s) => ({
+                          updateOne: {
+                              filter: { _id: s._id },
+                              update: { $setOnInsert: { instance: r.instance, session: r._id, member: s.member, state: "pending" as const, attempts: 0, next: 0 } },
+                              upsert: true,
+                          },
+                      })),
+                      { session },
+                  )
+              ).upsertedCount
+            : 0
+        const before = await transcripts().findOneAndUpdate(
+            { _id: r._id },
+            {
+                $setOnInsert: {
+                    instance: r.instance,
+                    campaignId: r.campaignId,
+                    createdBy: r.createdBy,
+                    status: enabled || options.start ? "queued" : "disabled",
+                    revision: 1,
+                    next: 0,
+                    spoken: 0,
+                    createdAt: now,
+                    updatedAt: now,
+                },
+                // Faixas novas invalidam uma conclusão em andamento (`settle`).
+                $inc: { generation: created ? 1 : 0 },
             },
-            // Faixas novas invalidam uma conclusão em andamento (`settle`).
-            $inc: { generation: created ? 1 : 0 },
-        },
-        { upsert: true, returnDocument: "before" },
-    )
-    let queued = !before ? enabled || !!options.start : false
-    if (before) {
+            { upsert: true, returnDocument: "before", session },
+        )
+        if (!before) return enabled || !!options.start
         const reopen: TranscriptStatus[] = options.start ? ["disabled", "done", "partial", "failed", "limit"] : ["done", "partial", "failed"]
-        if ((created || options.start) && reopen.includes(before.status)) {
-            const updated = await transcripts().updateOne({ _id: r._id, status: before.status }, { $set: { status: "queued", next: 0, updatedAt: now }, $inc: { revision: 1 } })
-            queued = updated.modifiedCount > 0
-        } else queued = ACTIVE.includes(before.status)
-    }
+        if (!reopen.includes(before.status)) return ACTIVE.includes(before.status)
+        const open = created > 0 || (!!ready.length && !!(await tracks().findOne({ session: r._id, state: { $in: ["pending", "planned"] } }, { session })))
+        if (!open && !options.start) return false
+        const updated = await transcripts().updateOne(
+            { _id: r._id, status: before.status },
+            { $set: { status: "queued", next: 0, updatedAt: now }, $inc: { revision: 1, generation: open && !created ? 1 : 0 } },
+            { session },
+        )
+        return updated.modifiedCount > 0
+    })
     if (queued) {
         await notify(r, "transcript", false, false)
         wakeTranscripts()
@@ -230,12 +238,17 @@ async function trackFailed(track: TrackDoc, claim: string, max: number) {
     const attempts = current.attempts + 1
     logger.warn({ session: track.session, attempts }, "Transcrição da faixa pendente.")
     const exhausted = attempts >= max
-    const owned = await tracks().updateOne(
-        { _id: track._id, claim, state: current.state },
-        { $set: { ...(exhausted ? { state: "partial" as const } : {}), next: Date.now() + backoff(attempts) }, $inc: { attempts: 1 } },
-    )
-    if (exhausted && owned.modifiedCount && current.state === "planned")
-        await chunks().updateMany({ segment: track._id, ...retryable(max) }, { $set: { state: "failed", attempts: max, code: "audio" } })
+    // A faixa terminal e a falha dos trechos ainda abertos vão juntas, condicionadas à posse: uma queda entre as duas
+    // escritas não deixa trecho pendente numa faixa que o worker não reivindica mais.
+    await mongoose.connection.transaction(async (session) => {
+        const owned = await tracks().updateOne(
+            { _id: track._id, claim, state: current.state },
+            { $set: { ...(exhausted ? { state: "partial" as const } : {}), next: Date.now() + backoff(attempts) }, $inc: { attempts: 1 } },
+            { session },
+        )
+        if (exhausted && owned.modifiedCount && current.state === "planned")
+            await chunks().updateMany({ segment: track._id, ...retryable(max) }, { $set: { state: "failed", attempts: max, code: "audio" } }, { session })
+    })
 }
 
 async function expireTrack(track: TrackDoc, claim: string) {
@@ -386,25 +399,27 @@ async function reserve(chunk: ChunkDoc, claim: string, limit: number) {
 }
 
 type Success = Extract<Awaited<ReturnType<typeof transcribeAudio>>, { ok: true }>
-/** Texto já gravado do trecho vizinho na mesma faixa (os trechos de uma faixa são gravados em série, pela lease). */
-async function neighborText(chunk: ChunkDoc, step: -1 | 1) {
+/** Resposta já gravada do trecho vizinho na mesma faixa (os trechos de uma faixa são gravados em série, pela lease). */
+async function neighbor(chunk: ChunkDoc, step: -1 | 1): Promise<BorderSide | null> {
     const id = `${chunk.segment}:${chunk.n + step}`
-    if (!(await chunks().findOne({ _id: id, state: "done" }))) return null
-    const rows = await lines().find({ chunk: id }).sort({ at: 1, _id: 1 }).project<Pick<LineDoc, "machine">>({ machine: 1 }).toArray()
-    return rows.map((l) => l.machine.text).join(" ")
+    const other = await chunks().findOne({ _id: id, state: "done" })
+    if (!other) return null
+    const rows = await lines().find({ chunk: id }).sort({ at: 1, _id: 1 }).project<Pick<LineDoc, "machine" | "at" | "end">>({ machine: 1, at: 1, end: 1 }).toArray()
+    return { timed: !!other.timed, rows: rows.map((l) => ({ start: l.at, end: l.end, text: l.machine.text, corte: false })) }
 }
 
 async function saveChunk(chunk: ChunkDoc, claim: string, result: Success, auto: ReturnType<typeof autoCharacter>) {
     let rows = chunkLines(chunk, result.text, result.segments)
-    const spoke = rows.length > 0
+    const spoke = rows.length > 0,
+        timed = !!result.segments?.length
     // Reconcilia a borda forçada com o vizinho já gravado: a fala da sobreposição fica só uma vez.
     if (spoke && chunk.forced.start) {
-        const previous = await neighborText(chunk, -1)
-        if (previous) rows = trimHead(rows, previous)
+        const previous = await neighbor(chunk, -1)
+        if (previous) rows = trimHead(rows, timed, previous, sharedAudio(chunk, "head"))
     }
     if (rows.length && chunk.forced.end) {
-        const next = await neighborText(chunk, 1)
-        if (next) rows = trimTail(rows, next)
+        const next = await neighbor(chunk, 1)
+        if (next) rows = trimTail(rows, timed, next, sharedAudio(chunk, "tail"))
     }
     const empty = !spoke
     const docs: LineDoc[] = (empty ? [{ start: chunk.own.start, end: chunk.own.end, text: "", corte: false }] : rows).map((row, k) => ({
@@ -426,7 +441,7 @@ async function saveChunk(chunk: ChunkDoc, claim: string, result: Success, auto: 
         if (!owned.matchedCount) throw new LostLease()
         const done = await chunks().updateOne(
             { _id: chunk._id, state: { $nin: ["done", "empty"] } },
-            { $set: { state: empty ? "empty" : "done", provider: result.choice.provider, model: result.choice.model, mode: result.choice.mode }, $unset: { code: 1 } },
+            { $set: { state: empty ? "empty" : "done", timed, provider: result.choice.provider, model: result.choice.model, mode: result.choice.mode }, $unset: { code: 1 } },
             { session },
         )
         if (!done.modifiedCount) throw new LostLease()

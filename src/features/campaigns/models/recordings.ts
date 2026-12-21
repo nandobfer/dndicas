@@ -120,6 +120,8 @@ export type ChunkDoc = {
     next: number
     /** Duração já reservada no limite de minutos da sessão (uma vez por trecho). */
     counted?: boolean
+    /** O provedor devolveu marcação de tempo (segmentos): a borda com o vizinho é reconciliada pelo tempo. */
+    timed?: boolean
     code?: FailureCode
     provider?: string
     model?: string
