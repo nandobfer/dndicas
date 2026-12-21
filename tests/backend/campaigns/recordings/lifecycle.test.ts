@@ -12,7 +12,8 @@ import { sessions, people, segments, events, indexes } from "@/features/campaign
 import { deployment } from "@/lib/integrations/deployment"
 import { campaignRoom } from "@/features/livekit/server/tokens"
 import { admissionKey } from "@/features/campaigns/server/call/access"
-import { admissions } from "@/features/livekit/server/recovery"
+import { admissions, revoke } from "@/features/livekit/server/recovery"
+import { config } from "@/features/livekit/server/config"
 import * as sdk from "livekit-server-sdk"
 import { POST as webhook } from "@/app/api/livekit/webhook/route"
 import { wake, recoverRecordings } from "@/features/campaigns/server/recordings/recovery"
@@ -74,6 +75,7 @@ vi.mock("@/features/livekit/server/config", () => ({
         rooms: {
             listRooms: async () => [{ name: room }],
             listParticipants: mock.peers,
+            removeParticipant: vi.fn(),
         },
     }),
 }))
@@ -207,6 +209,37 @@ it("isola timeout persistente e publica a outra faixa", async () => {
     expect(await advance()).toMatchObject({ open: false, status: "partial", audioStatus: "available" })
     mock.files.mockResolvedValue({ body: null })
     expect((await read(req, id, "a", [session, "segments", "fast", "audio"])).status).toBe(200)
+    expect(mock.remove.mock.calls.flat().some((key) => key.endsWith("slow.ogg"))).toBe(false)
+    expect(await segments().findOne({ _id: "slow" })).toMatchObject({ state: "process", attempts: 4 })
+    mock.convert.mockResolvedValue({ length: 1000, bytes: 100 })
+    expect(await advance()).toMatchObject({ status: "completed", retryAudio: false, valid: 2 })
+    expect(mock.remove.mock.calls.flat().some((key) => key.endsWith("slow.ogg"))).toBe(true)
+})
+it.each(["ENOSPC", "ENOENT", "upload indisponível"])("preserva o bruto após cinco falhas de infraestrutura: %s", async (code) => {
+    const { id: session } = await execute(id, "a", "start", op())
+    const now = Date.now()
+    await sessions().updateOne({ _id: session }, { $set: { intervals: [{ start: now - 3000 }] } })
+    await segments().insertOne({
+        _id: "recoverable",
+        session,
+        member: "m",
+        identity: "i",
+        room,
+        sid: "mic",
+        interval: 0,
+        requested: now - 2000,
+        start: now - 1000,
+        end: now,
+        state: "process",
+    })
+    mock.convert.mockRejectedValue(Object.assign(Error(code), { code }))
+    await execute(id, "a", "end", op(1), session)
+    for (let i = 0; i < 5; i++) await expect(advance()).rejects.toThrow()
+    expect(mock.remove).not.toHaveBeenCalled()
+    expect(await segments().findOne({ _id: "recoverable" })).toMatchObject({ state: "process", attempts: 5 })
+    mock.convert.mockResolvedValue({ length: 1000, bytes: 100 })
+    expect(await advance()).toMatchObject({ open: false, status: "completed", valid: 1 })
+    expect(mock.remove).toHaveBeenCalledExactlyOnceWith(mock.convert.mock.calls[0][1])
 })
 it("serializa troca de bucket e reserva nas duas ordens", async () => {
     const inside = Promise.withResolvers<void>(),
@@ -334,6 +367,8 @@ async function admitPeer() {
         campaign: id,
         user: "b",
         identity: "peer",
+        member,
+        admittedAt: Date.now() - 10000,
         closing: false,
         version: 1,
         expires: Date.now() + 60000,
@@ -343,17 +378,24 @@ async function admitPeer() {
         nonce: "n",
     })
 }
-it("registra lacuna única de microfone entre consultas mesmo com webhooks invertidos", async () => {
+it.each([false, true])("registra lacuna única com webhooks invertidos; entrega após finalização: %s", async (late) => {
     const { id: session } = await execute(id, "a", "start", op())
     await admitPeer()
-    await advance()
+    const initial = await advance()
+    const createdAt = BigInt(Math.floor(Date.now() / 1000))
+    if (late) {
+        await execute(id, "a", "end", op(initial.revision), session)
+        expect(await advance()).toMatchObject({ open: false, status: "completed", gaps: 0 })
+        await revoke((await admissions().findOne({ campaign: id, identity: "peer" }))!, await config())
+        expect(await admissions().findOne({ campaign: id })).toBeNull()
+    }
     const receive = vi.spyOn(sdk.WebhookReceiver.prototype, "receive")
     try {
         for (const event of ["track_unpublished", "track_published", "track_published"]) {
             receive.mockResolvedValue({
-                id: event,
+                id: session + event,
                 event,
-                createdAt: BigInt(Math.floor(Date.now() / 1000)),
+                createdAt,
                 room: { name: room },
                 participant: { identity: "peer" },
                 track: { type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "short" },
@@ -362,8 +404,9 @@ it("registra lacuna única de microfone entre consultas mesmo com webhooks inver
         }
         await advance()
         const active = await advance()
-        await execute(id, "a", "end", op(active.revision), session)
-        expect(await advance()).toMatchObject({ status: "failed", gaps: 1 })
+        if (!late) await execute(id, "a", "end", op(active.revision), session)
+        expect(await advance()).toMatchObject({ open: false, status: "failed", gaps: 1, count: 1 })
+        expect(await events().countDocuments({ session, kind: "track_published" })).toBe(1)
         expect(await segments().countDocuments({ session, state: "gap", sid: "short" })).toBe(1)
         expect(mock.start).not.toHaveBeenCalled()
     } finally {
@@ -373,7 +416,9 @@ it("registra lacuna única de microfone entre consultas mesmo com webhooks inver
 it("reconsultas de estado durante queda e retorno da mesa conservam o segmento ativo", async () => {
     const { id: session } = await execute(id, "a", "start", op())
     await admitPeer()
-    mock.peers.mockResolvedValue([{ identity: "peer", tracks: [{ type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "mic" }] }])
+    mock.peers.mockResolvedValue([
+        { identity: "peer", tracks: [{ type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "mic" }] },
+    ])
     mock.start.mockResolvedValue({ egressId: "eg" })
     await advance()
     mock.list.mockResolvedValue([{ roomName: room, egressId: "eg", status: sdk.EgressStatus.EGRESS_ACTIVE }])
@@ -382,7 +427,13 @@ it("reconsultas de estado durante queda e retorno da mesa conservam o segmento a
     expect(original).toHaveLength(1)
     const { TableSession } = await import("@/features/campaigns/table/realtime/session")
     const { QueryClient } = await import("@tanstack/react-query")
-    const table = new TableSession({ id, me: { userId: "b" } } as import("@/features/campaigns/types").Campaign, "scene", 1, new QueryClient(), vi.fn())
+    const table = new TableSession(
+        { id, me: { userId: "b" } } as import("@/features/campaigns/types").Campaign,
+        "scene",
+        1,
+        new QueryClient(),
+        vi.fn(),
+    )
     const admit = () => table.receive({ type: "roster", members: [], diceSince: 0 })
     admit()
     for (const ready of [false, true]) {
@@ -428,7 +479,12 @@ it.each(["pause", "end"] as const)("interrompe e limpa o bruto antes de confirma
     await execute(id, "a", action, op(active.revision), rid)
     expect(mock.stop).toHaveBeenCalledWith("e")
     const pending = action === "pause" ? "pausing" : "finalizing"
-    expect((await advance()).status).toBe(pending)
+    const stopping = await advance()
+    expect(stopping.status).toBe(pending)
+    expect(stopping.endedAt).toBe(0)
+    expect(stopping.intervals[0].end).toBeUndefined()
+    const cutoff = stopping.intervals[0].cutoff!
+    const stoppedAt = cutoff + 1000
     expect(mock.convert).not.toHaveBeenCalled()
     const s = await segments().findOne({ session: rid })
     mock.list.mockResolvedValue([
@@ -439,7 +495,7 @@ it.each(["pause", "end"] as const)("interrompe e limpa o bruto antes de confirma
                 {
                     filename: mock.start.mock.calls[0][1],
                     startedAt: s!.requested * 1e6,
-                    endedAt: (Date.now() + 1000) * 1e6,
+                    endedAt: BigInt(stoppedAt) * BigInt(1000000),
                 },
             ],
         },
@@ -451,10 +507,89 @@ it.each(["pause", "end"] as const)("interrompe e limpa o bruto antes de confirma
     expect(paused.status).toBe(action === "pause" ? "paused" : "completed")
     expect(mock.remove).toHaveBeenCalledWith(mock.start.mock.calls[0][1])
     expect(mock.convert).toHaveBeenCalledOnce()
-    expect(mock.convert.mock.calls[0][3]).toBe(paused.intervals[0].end! - s!.requested)
-    expect((await segments().findOne({ session: rid }))?.end).toBe(paused.intervals[0].end)
+    expect(paused.intervals[0].end).toBeGreaterThanOrEqual(stoppedAt)
+    if (action === "end") expect(paused.endedAt).toBe(paused.intervals[0].end)
+    expect(mock.convert.mock.calls[0][3]).toBe(cutoff - s!.requested)
+    expect((await segments().findOne({ session: rid }))?.end).toBe(cutoff)
     expect(await people().countDocuments({ session: rid })).toBe(1)
 })
+it.skipIf(!process.env.TEST_RECORDING_AUDIO)(
+    "parada atrasada: confirma o fim após o último tom bruto e promove só o tom autorizado",
+    async () => {
+        const { execFileSync } = await import("node:child_process")
+        const { mkdtempSync, rmSync } = await import("node:fs")
+        const { tmpdir } = await import("node:os")
+        const { trimAudio } = await vi.importActual<typeof import("@/features/livekit/server/audio-processing")>(
+            "@/features/livekit/server/audio-processing",
+        )
+        const dir = mkdtempSync(tmpdir() + "/test-stop-")
+        const source = dir + "/raw.ogg",
+            output = dir + "/audio.m4a"
+        const start = Date.now() - 4000
+        const clock = vi.spyOn(Date, "now").mockReturnValue(start)
+        try {
+            const { id: session } = await execute(id, "a", "start", op())
+            await admitPeer()
+            mock.peers.mockResolvedValue([
+                { identity: "peer", tracks: [{ type: sdk.TrackType.AUDIO, source: sdk.TrackSource.MICROPHONE, sid: "mic" }] },
+            ])
+            mock.start.mockResolvedValue({ egressId: "e" })
+            const running = await advance()
+            const e = { roomName: room, egressId: "e", status: sdk.EgressStatus.EGRESS_ACTIVE }
+            mock.list.mockResolvedValue([e])
+            clock.mockReturnValue(start + 2000)
+            await execute(id, "a", "pause", op(running.revision), session)
+            clock.mockReturnValue(start + 3000)
+            expect((await advance()).intervals[0].end).toBeUndefined()
+            // O Egress simulado termina um segundo após o pedido.
+            execFileSync("ffmpeg", [
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=880:duration=1",
+                "-filter_complex",
+                "[0:a][1:a]concat=n=2:v=0:a=1",
+                "-c:a",
+                "libopus",
+                source,
+            ])
+            const samples = (file: string) => execFileSync("ffmpeg", ["-v", "error", "-i", file, "-ar", "8000", "-f", "s16le", "-"])
+            const raw = samples(source)
+            mock.list.mockResolvedValue([
+                {
+                    ...e,
+                    status: sdk.EgressStatus.EGRESS_COMPLETE,
+                    fileResults: [{ filename: mock.start.mock.calls[0][1], startedAt: start * 1e6, endedAt: (start + 3000) * 1e6 }],
+                },
+            ])
+            mock.convert.mockImplementation(async (_target, _raw, _out, ms) => ({
+                length: await trimAudio(source, output, ms),
+                bytes: 100,
+            }))
+            const result = await advance()
+            expect(result.intervals[0]).toEqual({ start, cutoff: start + 2000, end: start + 3000 })
+            expect(raw.length / 16).toBeLessThanOrEqual(result.intervals[0].end! - start)
+            function crossings(pcm: Buffer) {
+                let n = 0
+                for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) < 0 && pcm.readInt16LE(i) >= 0) n++
+                return n
+            }
+            expect(Math.abs(crossings(raw.subarray(32000)) - 880)).toBeLessThan(25)
+            expect(Math.abs(crossings(samples(output)) - 880)).toBeLessThan(25)
+            expect(mock.remove).toHaveBeenCalledWith(mock.start.mock.calls[0][1])
+        } finally {
+            clock.mockRestore()
+            rmSync(dir, { recursive: true, force: true })
+        }
+    },
+    20000,
+)
 it("revalida visibilidade e Range, expira e remove mantendo histórico", async () => {
     const { id: rid } = await execute(id, "a", "start", op())
     await sessions().updateOne(

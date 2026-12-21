@@ -62,7 +62,8 @@ export type Detail = Summary & {
     }[]
     markers: { id: string; title: string; at: number }[]
 }
-export const duration = (rows: Interval[], now: number) => rows.reduce((n, x) => n + Math.max(0, (x.end ?? now) - x.start), 0)
+export const duration = (rows: (Interval & { cutoff?: number })[], now: number) =>
+    rows.reduce((n, x) => n + Math.max(0, (x.cutoff ?? x.end ?? now) - x.start), 0)
 export function clock(ms: number) {
     const s = Math.floor(Math.max(0, ms) / 1000)
     return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((x) => String(x).padStart(2, "0")).join(":")

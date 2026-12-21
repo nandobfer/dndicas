@@ -64,9 +64,13 @@ export async function processAudio(target: string, input: string, output: string
             target,
             signal: AbortSignal.timeout(120000),
         })
-        if (!body || !contentLength || contentLength > 1024 ** 3) {
+        if (!body || contentLength == null || contentLength > 1024 ** 3) {
             await body?.cancel()
-            throw new InvalidRecordingAudio("Arquivo inválido")
+            throw new Error("Leitura de áudio indisponível")
+        }
+        if (!contentLength) {
+            await body.cancel()
+            throw new InvalidRecordingAudio("Arquivo vazio")
         }
         await body.pipeTo(Writable.toWeb(createWriteStream(source, { mode: 0o600 })) as WritableStream<Uint8Array>)
         const length = await trimAudio(source, out, ms).catch((error: unknown) => {

@@ -26,7 +26,7 @@ export async function interrupt(r: Recording) {
     const live = await segments().find({ session: r._id, state: "live" }).toArray()
     await Promise.allSettled(
         live
-            .filter((s) => s.egress && s.room.startsWith(c.prefix + "campaign:") && r.intervals[s.interval]?.end)
+            .filter((s) => s.egress && s.room.startsWith(c.prefix + "campaign:") && r.intervals[s.interval]?.cutoff)
             .map(async (s) => api.stopEgress(s.egress!)),
     )
 }
@@ -91,7 +91,7 @@ async function microphones(c: Config, r: Recording) {
 }
 // O SFU pode perder uma publicação inteira entre duas consultas. Nunca iniciar
 // Egress por webhook: só a presença atual autoriza a captura.
-async function missedTracks(r: Recording, wanted: Map<string, Mic>) {
+export async function missedTracks(r: Recording, wanted: Map<string, Mic>) {
     const session = r._id
     const rows = await events()
         .find({ session, track: { $exists: true } })
@@ -111,14 +111,17 @@ async function missedTracks(r: Recording, wanted: Map<string, Mic>) {
                 e.track.identity === identity &&
                 e.at >= row.at,
         )
-        if (!stop && !window.end) continue
+        const boundary = window.cutoff ?? window.end
+        if (!stop && !boundary) continue
         const key = { session, sid, identity, interval, room }
         const existing = await segments().findOne(key)
         if (existing && existing.state !== "gap") continue
         gap = true
         const requested = Math.max(window.start, row.at)
-        const end = Math.min(window.end ?? Date.now(), (stop?.at ?? window.end!) + 1000)
-        if (!existing) await segments().insertOne({ ...key, member, requested, end, state: "gap", _id: randomUUID() })
+        const end = Math.min(boundary ?? Date.now(), (stop?.at ?? boundary!) + 1000)
+        if (!existing) await segments().insertOne({ ...key, member, requested, end, state: "gap", _id: randomUUID(), clean: true })
+        else if (stop && existing.requested === requested && existing.end! > end)
+            await segments().updateOne({ _id: existing._id }, { $set: { end } })
         if (!(await people().findOne({ session, member }))) {
             const m = await MemberModel.findById(member).lean()
             if (m)
@@ -140,7 +143,7 @@ export async function reconcile(r: Recording) {
     const c = await config(),
         api = client(c),
         last = r.intervals.at(-1)!,
-        running = !last.end
+        running = !last.end && !last.cutoff
     const wanted = running || r.status === "paused" ? await microphones(c, r) : new Map<string, Mic>()
     if (!running) wanted.clear()
     const live = await segments().find({ session: r._id, state: "live" }).toArray()
@@ -156,7 +159,7 @@ export async function reconcile(r: Recording) {
             keep = mic?.identity === s.identity && mic.room === s.room && s.interval === r.intervals.length - 1 && !s.cut
         if (mic?.room === s.room) wanted.delete(s.sid)
         if (!keep && !s.cut) {
-            s.cut = r.intervals[s.interval].end ?? Date.now()
+            s.cut = r.intervals[s.interval].cutoff ?? r.intervals[s.interval].end ?? Date.now()
             await segments().updateOne({ _id: s._id }, { $set: { cut: s.cut } })
         }
         const matches = list.filter(
@@ -217,13 +220,14 @@ export async function reconcile(r: Recording) {
         }
         const file = e.fileResults[0],
             start = Math.ceil(Number(file?.startedAt || e.startedAt) / 1e6),
+            stoppedAt = Math.ceil(Number(file?.endedAt || e.endedAt) / 1e6) || Date.now(),
             end = Math.min(s.cut ?? Infinity, Math.floor(Number(file?.endedAt || e.endedAt) / 1e6))
         const usable =
             file?.filename === pathFor(r, s, true) && start >= Math.max(s.requested, r.intervals[s.interval].start) && end > start
         await segments().updateOne(
             { _id: s._id },
             {
-                $set: usable ? { state: "process", start, end } : { state: "gap", end: s.cut ?? Date.now() },
+                $set: usable ? { state: "process", start, end, stoppedAt } : { state: "gap", end: s.cut ?? Date.now(), stoppedAt },
             },
         )
         warning ||= !usable || keep
@@ -260,7 +264,7 @@ export async function reconcile(r: Recording) {
                         !(await sessions().findOne({
                             _id: r._id,
                             intervals: {
-                                $elemMatch: { start: last.start, end: { $exists: false } },
+                                $elemMatch: { start: last.start, end: { $exists: false }, cutoff: { $exists: false } },
                             },
                         }))
                     )

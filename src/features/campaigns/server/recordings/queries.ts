@@ -45,7 +45,7 @@ export async function read(req: Request, id: string, user: string, parts: string
             id: owner ? r?._id : undefined,
             status: r?.status,
             elapsed: r ? duration(r.intervals, now) : 0,
-            since: last && !last.end ? last.start : undefined,
+            since: last && !last.end && !last.cutoff ? last.start : undefined,
             waiting: r?.waiting,
             warning: r?.warning,
         }
@@ -152,7 +152,7 @@ export async function read(req: Request, id: string, user: string, parts: string
     const detail: Detail = {
         ...dto,
         owner,
-        intervals: r.intervals,
+        intervals: r.intervals.map(({ start, cutoff, end }) => ({ start, end: cutoff ?? end })),
         people: members.map(({ member: id, name, color, role, periods }) => ({
             id,
             name,

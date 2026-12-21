@@ -6,19 +6,16 @@ import { processAudio, InvalidRecordingAudio } from "@/features/livekit/server/a
 import { logger } from "@/lib/logger"
 import { sessions, events, people, segments, indexes, type Recording } from "../../models/recordings"
 import { notify } from "./realtime"
-import { pathFor, reconcile } from "./reconciliation"
+import { pathFor, reconcile, missedTracks } from "./reconciliation"
 
-async function finish(r: Recording, pending = false): Promise<Partial<Recording> | null> {
+async function finish(r: Recording): Promise<Partial<Recording> | null> {
     const store = await recordingStorage(r.storage),
         session = r._id
     const deleting = r.audioStatus === "deleting" || (r.expiresAt > 0 && r.expiresAt <= Date.now())
     let retry = false
     const rows = await segments().find({ session }).toArray()
     for (const s of rows) {
-        if (s.state === "live") {
-            pending = true
-            continue
-        }
+        if (s.state === "live") return null
         if (!deleting && s.clean) continue
         if (
             !(await sessions().findOne({
@@ -36,7 +33,7 @@ async function finish(r: Recording, pending = false): Promise<Partial<Recording>
                 // A confirmação remota pode ter chegado em paralelo ao comando de pausa.
                 // Recalcule o corte no documento encerrado antes de promover qualquer arquivo.
                 const interval = r.intervals[s.interval],
-                    limit = Math.min(interval.end!, s.end!, s.cut ?? Infinity)
+                    limit = Math.min(interval.cutoff ?? interval.end!, s.end!, s.cut ?? Infinity)
                 if (!Number.isFinite(limit) || !s.start || s.start < interval.start || limit <= s.start)
                     throw new InvalidRecordingAudio("Intervalo inválido")
                 const { bytes, length } = await processAudio(r.storage, raw, out, limit - s.start)
@@ -45,9 +42,9 @@ async function finish(r: Recording, pending = false): Promise<Partial<Recording>
                 s.end = Math.min(limit, s.start + length)
             } catch (error) {
                 s.attempts = (s.attempts ?? 0) + 1
-                if (!(error instanceof InvalidRecordingAudio) && s.attempts < 4) {
+                if (!(error instanceof InvalidRecordingAudio)) {
                     await segments().updateOne({ _id: s._id }, { $set: { attempts: s.attempts } })
-                    retry = true
+                    if (s.attempts < 4 || r.status === "pausing") retry = true
                     continue
                 }
                 s.state = "gap"
@@ -69,7 +66,6 @@ async function finish(r: Recording, pending = false): Promise<Partial<Recording>
         }
     }
     if (retry) throw Error("Processamento de áudio pendente.")
-    if (pending) return { warning: true }
     if (r.status === "pausing") return { status: "paused", warning: rows.some((s) => s.state === "gap") }
     const participants = await people().find({ session }).toArray()
     for (const p of participants) {
@@ -79,10 +75,13 @@ async function finish(r: Recording, pending = false): Promise<Partial<Recording>
             await people().replaceOne({ _id: p._id }, p)
         }
     }
-    const gaps = rows.filter((s) => s.state === "gap").length,
+    const gaps = rows.filter((s) => s.state === "gap" || s.state === "process").length,
         valid = rows.filter((s) => s.state === "ready").length
+    const retryAudio = !deleting && rows.some((s) => s.state === "process")
+    if (retryAudio && (!valid || (!r.open && r.valid === valid && !r.lateTracks))) throw Error("Áudio aguardando recuperação.")
     return {
         open: false,
+        retryAudio,
         count: participants.length,
         gaps,
         valid,
@@ -98,9 +97,37 @@ export async function step(r: Recording) {
         const { pending, waiting, warning } = await reconcile(r)
         patch = { waiting, warning }
         if (["starting", "resuming"].includes(r.status)) patch.status = "recording"
-        if (r.status === "pausing" || r.status === "finalizing") patch = await finish(r, pending)
-    } else patch = await finish(r)
+        if (r.status === "pausing" || r.status === "finalizing") {
+            if (pending || (await segments().findOne({ session: r._id, state: "live" }))) return
+            // cutoff limita o conteúdo autorizado. O fim físico só existe após a parada de todos os escritores.
+            const last = r.intervals.at(-1)!
+            if (!last.end || (r.status === "finalizing" && !r.endedAt)) {
+                const latest = await segments().findOne({ session: r._id }, { sort: { stoppedAt: -1 } })
+                last.end ??= Math.max(Date.now(), latest?.stoppedAt ?? 0)
+                if (r.status === "finalizing") {
+                    r.endedAt = Math.max(r.endRequestedAt ?? 0, last.end)
+                    r.expiresAt = r.endedAt + r.days * 86400000
+                }
+                const saved = await sessions().updateOne(
+                    { _id: r._id, claim: r.claim, revision: r.revision },
+                    { $set: { intervals: r.intervals, endedAt: r.endedAt, expiresAt: r.expiresAt } },
+                )
+                if (!saved.matchedCount) return
+            }
+            patch = await finish(r)
+        }
+    } else {
+        if (r.lateTracks) await missedTracks(r, new Map())
+        if (r.retryAudio || r.audioStatus === "deleting" || (r.audioStatus === "available" && r.expiresAt <= Date.now()))
+            patch = await finish(r)
+        else if (r.lateTracks) {
+            const gaps = await segments().countDocuments({ session: r._id, state: "gap" })
+            const count = await people().countDocuments({ session: r._id })
+            patch = { count, gaps, status: gaps ? (r.valid ? "partial" : "failed") : r.status }
+        } else return
+    }
     if (!patch) return
+    if (r.lateTracks) patch.lateTracks = false
     const changed = Object.entries(patch).some(([k, v]) => r[k as keyof Recording] !== v)
     const updated = await sessions().findOneAndUpdate(
         { _id: r._id, claim: r.claim, revision: r.revision },
@@ -119,7 +146,7 @@ export async function step(r: Recording) {
             kind,
             at: Date.now(),
         })
-        await notify(updated, kind, !r.open && r.visibility === "campaign")
+        await notify(updated, kind, !r.open && r.visibility === "campaign" && ["deleted", "expired"].includes(updated.audioStatus))
     }
 }
 async function work(id: string) {
@@ -145,7 +172,8 @@ async function work(id: string) {
         15000,
     )
     try {
-        if (r.open || r.audioStatus === "deleting" || (r.audioStatus === "available" && r.expiresAt <= now)) await step(r)
+        if (r.open || r.lateTracks || r.retryAudio || r.audioStatus === "deleting" || (r.audioStatus === "available" && r.expiresAt <= now))
+            await step(r)
     } catch {
         const updated = await sessions().findOneAndUpdate(
             { ...filter, revision: r.revision },
@@ -183,7 +211,13 @@ async function sweep() {
     const rows = await sessions()
         .find({
             instance,
-            $or: [{ open: true }, { audioStatus: "deleting" }, { audioStatus: "available", expiresAt: { $lte: now } }],
+            $or: [
+                { open: true },
+                { lateTracks: true },
+                { retryAudio: true },
+                { audioStatus: "deleting" },
+                { audioStatus: "available", expiresAt: { $lte: now } },
+            ],
         })
         .sort({ next: 1 })
         .limit(24)

@@ -284,7 +284,7 @@ it.each(["closing", "excluída"])("após E11000, a aba atrasada não reabre nem 
         } else {
             await revoke(row!, c)
         }
-        const expected = state === "closing" ? [{ ...row, closing: true }] : []
+        const expected = state === "closing" ? [{ ...row, closing: true, revokedAt: expect.any(Number) }] : []
         expect(await admissions().find({ campaign: id }).toArray()).toEqual(expected)
         allowRetry.resolve()
         const response = await delayed

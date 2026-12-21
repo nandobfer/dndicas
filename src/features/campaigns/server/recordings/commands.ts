@@ -79,17 +79,16 @@ export async function execute(id: string, user: string, action: Action, input: z
                 const last = r.intervals.at(-1)!,
                     running = ["recording", "starting", "resuming"].includes(r.status)
                 if (action === "pause" && running) {
-                    last.end = now
+                    last.cutoff = now
                     r.status = "pausing"
                 } else if (action === "resume" && r.status === "paused") {
                     r.intervals.push({ start: now })
                     r.status = "resuming"
                 } else if (action === "end" && (running || r.status === "paused" || r.status === "pausing")) {
-                    last.end ??= now
+                    last.cutoff ??= last.end ?? now
                     r.status = "finalizing"
-                    r.endedAt = now
+                    r.endRequestedAt = now
                     r.days = days
-                    r.expiresAt = now + days * 86400000
                 } else if (action === "markers" && r.status === "recording") {
                     if (!input.at || input.at < last.start || input.at > now + 1000) throw conflict()
                     input.at = Math.min(input.at, now)

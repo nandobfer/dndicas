@@ -11,6 +11,9 @@ export interface Admission {
     _id: string
     instance: string
     campaign: string
+    member?: string
+    admittedAt?: number
+    revokedAt?: number
     user: string
     identity: string
     version: number
@@ -65,13 +68,39 @@ export async function revoke(a: Admission, c: Config) {
     // O timeout do RoomService é de 5 s. Após uma queda, outra passagem pode assumir o trabalho.
     const result = await admissions().updateOne(
         { ...match, $or: [{ claimUntil: { $exists: false } }, { claimUntil: { $lte: now } }] },
-        { $set: { closing: true, claim, claimUntil: now + 60_000 } },
+        { $set: { closing: true, claim, claimUntil: now + 60_000 }, $min: { revokedAt: now } },
     )
     if (!result.matchedCount) return
     void import("./events").then((m) => m.scheduleRecordings(a.campaign)).catch(() => logger.warn("Revisão de gravação pendente."))
     const room = campaignRoom(c.prefix, a.campaign, a.version)
     try {
         await c.rooms.removeParticipant(room, a.identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000) + 1) })
+        if (a.member && a.admittedAt) {
+            const { sessions, events } = await import("@/features/campaigns/models/recordings")
+            const expires = Math.min(a.revokedAt ?? now, a.expires)
+            const recordings = await sessions()
+                .find({
+                    instance: a.instance,
+                    campaignId: a.campaign,
+                    startedAt: { $lt: expires },
+                    $or: [{ open: true }, { endedAt: { $gte: a.admittedAt } }],
+                })
+                .toArray()
+            for (const r of recordings)
+                await events().updateOne(
+                    { _id: `admission:${r._id}:${a.identity}` },
+                    {
+                        $setOnInsert: {
+                            campaignId: a.campaign,
+                            session: r._id,
+                            kind: "admission",
+                            at: a.admittedAt,
+                            admission: { room, identity: a.identity, member: a.member, expires },
+                        },
+                    },
+                    { upsert: true },
+                )
+        }
         await admissions().deleteOne({ ...match, claim })
     } catch (error) {
         await admissions().updateOne({ ...match, claim }, { $unset: { claim: 1, claimUntil: 1 } })

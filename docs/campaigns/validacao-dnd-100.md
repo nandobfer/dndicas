@@ -4,6 +4,15 @@
 
 ## Ensaios locais
 
+### Revisão 2 · limites da captura e recuperação
+
+Em 21/12/2026, passaram os 122 testes selecionados em 23 arquivos, com `TEST_RECORDING_AUDIO=1`, FFmpeg e FFprobe locais, dois workers e limite de 20 s por caso. LiveKit, S3 e transporte de eventos foram simulados.
+
+- **F1:** em `recordings/lifecycle.test.ts`, o pedido de pausa congela o trecho autorizado em 2 s. O Egress simulado ainda está ativo na consulta seguinte. O bruto sintético contém 440 Hz por 2 s e 880 Hz por 1 s durante o atraso. O teste compara a duração decodificada com o fim físico confirmado e mede os cruzamentos por zero da cauda e da saída AAC. O ensaio separa o horário do comando do fim da captura. A escrita direta pelo Egress permite que a cauda chegue ao staging privado até a parada; o corte exclui a cauda da reprodução. A medição do provedor real permanece pendente.
+- **F4:** publicação e remoção entregues em ordem inversa, com repetição, após finalizar e revogar a admissão. A recuperação deve produzir uma lacuna, manter a sessão fechada e não iniciar Egress.
+- **F9:** cinco falhas simuladas de cada tipo (disco cheio, executável ausente, upload indisponível), seguidas da recuperação do mesmo bruto. Com uma segunda faixa válida, a reprodução parcial fica disponível durante a recuperação.
+- **F8:** nova consulta à mesa em 21/12/2026 retornou `previa: null`. V12–V13 continuam bloqueados. O roteiro da revisão 1 descreve o ensaio a executar quando houver prévia HTTPS.
+
 ### Revisão 1 · interrupção e reconexão
 
 Em 21/12/2026, passaram 117 testes de gravação, chamada, mesa e LiveKit (23 arquivos), mais 67 da central de integrações (12 arquivos). O teste de corte com FFmpeg passou nas duas rodadas e foi contado uma vez. TypeScript sem erros.

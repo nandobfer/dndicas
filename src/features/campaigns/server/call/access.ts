@@ -5,7 +5,7 @@ import { config } from "@/features/livekit/server/config"
 import { campaignRoom, issue, opaque } from "@/features/livekit/server/tokens"
 import { admissions } from "@/features/livekit/server/recovery"
 import { withGate } from "@/features/livekit/server/rotation"
-import { scheduleRecordings } from '@/features/livekit/server/events'
+import { scheduleRecordings } from "@/features/livekit/server/events"
 import { MemberModel } from "../../models"
 import { requireActiveCampaign, requireCampaignMember } from "../access"
 import type { CampaignCallAccess } from "@/features/livekit/types"
@@ -64,6 +64,7 @@ export async function admit(
         const fields = {
             instance: c.instance,
             campaign: canonical,
+            member: String(member._id),
             user,
             version,
             sessionVersion,
@@ -73,7 +74,12 @@ export async function admit(
             nonce: randomUUID(),
             closing: false,
         }
-        const save = (upsert: boolean) => admissions().updateOne({ _id, identity, closing: { $ne: true } }, { $set: fields }, { upsert })
+        const save = (upsert: boolean) =>
+            admissions().updateOne(
+                { _id, identity, closing: { $ne: true } },
+                { $set: fields, $setOnInsert: { admittedAt: Date.now() } },
+                { upsert },
+            )
         const result = await save(!previous).catch(async (error: unknown) => {
             if (previous || !(error instanceof Error) || !("code" in error) || error.code !== 11000) throw error
             // Outra aba criou a geração. Só podemos atualizar essa mesma admissão ainda aberta.

@@ -1,7 +1,8 @@
 import { dbConnect } from "@/lib/db"
 import { config } from "@/features/livekit/server/config"
 import { campaignRoom } from "@/features/livekit/server/tokens"
-import { events, sessions } from "@/features/campaigns/models/recordings"
+import { events, sessions, people } from "@/features/campaigns/models/recordings"
+import mongoose from "mongoose"
 import { wake } from "@/features/campaigns/server/recordings/recovery"
 import { admissions, authorized } from "@/features/livekit/server/recovery"
 import { MemberModel } from "@/features/campaigns/models"
@@ -16,14 +17,24 @@ export async function POST(req: Request) {
     const room = event.room?.name ?? event.egressInfo?.roomName
     if (room?.startsWith(c.prefix + "campaign:")) {
         const version = Number(room.split(":").at(-1))
-        const r = (await sessions().find({ instance: c.instance, open: true }).toArray()).find(
-            (s) => campaignRoom(c.prefix, s.campaignId, version) === room,
+        const at = Number(event.createdAt) * 1000 || Date.now()
+        const timed = !!event.createdAt && !!event.track?.sid && ["track_published", "track_unpublished"].includes(event.event)
+        const candidates = await sessions()
+            .find({
+                instance: c.instance,
+                ...(timed ? { startedAt: { $lt: at + 1000 }, $or: [{ open: true }, { endedAt: { $gte: at } }] } : { open: true }),
+            })
+            .sort({ startedAt: 1 })
+            .toArray()
+        const r = candidates.find(
+            (s) =>
+                campaignRoom(c.prefix, s.campaignId, version) === room &&
+                (!timed || s.intervals.some((i) => i.start < at + 1000 && (i.cutoff ?? i.end ?? Infinity) >= at)),
         )
         if (r) {
             const identity = event.participant?.identity,
                 t = event.track
-            const at = Number(event.createdAt) * 1000 || Date.now()
-            let track
+            let track: { room: string; identity: string; sid: string; member: string; interval: number } | undefined
             if (
                 identity &&
                 t?.sid &&
@@ -31,30 +42,63 @@ export async function POST(req: Request) {
                 t.source === c.sdk.TrackSource.MICROPHONE &&
                 ["track_published", "track_unpublished"].includes(event.event)
             ) {
-                const interval = r.intervals.findIndex((i) => i.start < at + 1000 && (!i.end || at <= i.end))
-                const a = await admissions().findOne({ instance: r.instance, campaign: r.campaignId, version, identity, closing: false })
-                if (!a || interval < 0 || !(await authorized(a, c))) return new Response(null, { status: 204 })
-                const m = await MemberModel.findOne({ campaignId: r.campaignId, userId: a.user, status: "joined" }).lean()
-                if (!m || admissionKey(room, c.prefix, r.campaignId, String(m._id)) !== a._id) return new Response(null, { status: 204 })
-                track = { room, identity, sid: t.sid, member: String(m._id), interval }
-            }
-            const saved = await events().updateOne(
-                { _id: c.instance + ":webhook:" + event.id },
-                {
-                    $setOnInsert: {
+                const interval = r.intervals.findIndex((i) => i.start < at + 1000 && at <= (i.cutoff ?? i.end ?? Infinity))
+                if (interval < 0) return new Response(null, { status: 204 })
+                const a = await admissions().findOne({ instance: r.instance, campaign: r.campaignId, version, identity })
+                let member: string | undefined
+                if (a && (a.admittedAt ?? 0) < at + 1000 && at < Math.min(a.expires, a.revokedAt ?? Infinity)) {
+                    if (a.admittedAt && a.member && admissionKey(room, c.prefix, r.campaignId, a.member) === a._id) member = a.member
+                    else if (await authorized(a, c)) {
+                        const m = await MemberModel.findOne({ campaignId: r.campaignId, userId: a.user, status: "joined" }).lean()
+                        if (m && admissionKey(room, c.prefix, r.campaignId, String(m._id)) === a._id) member = String(m._id)
+                    }
+                }
+                if (!member) {
+                    const past = await events().findOne({
                         session: r._id,
-                        campaignId: r.campaignId,
-                        kind: event.event,
-                        at,
-                        ...(track ? { track } : {}),
-                    },
-                },
-                { upsert: true },
-            )
-            if (saved.upsertedCount) {
-                await sessions().updateOne({ _id: r._id, open: true }, { $set: { next: 0 }, ...(track ? { $inc: { revision: 1 } } : {}) })
-                wake()
+                        kind: "admission",
+                        at: { $lt: at + 1000 },
+                        "admission.room": room,
+                        "admission.identity": identity,
+                        "admission.expires": { $gt: at },
+                    })
+                    member =
+                        past?.admission?.member ??
+                        (
+                            await people().findOne({
+                                session: r._id,
+                                periods: { $elemMatch: { identity, room, start: { $lt: at + 1000 }, end: { $gte: at } } },
+                            })
+                        )?.member
+                }
+                if (!member) return new Response(null, { status: 204 })
+                track = { room, identity, sid: t.sid, member, interval }
             }
+            if (!r.open && !track) return new Response(null, { status: 204 })
+            const savedNew = await mongoose.connection.transaction(async (session) => {
+                const saved = await events().updateOne(
+                    { _id: c.instance + ":webhook:" + event.id },
+                    {
+                        $setOnInsert: {
+                            session: r._id,
+                            campaignId: r.campaignId,
+                            kind: event.event,
+                            at,
+                            ...(track ? { track } : {}),
+                        },
+                    },
+                    { upsert: true, session },
+                )
+                if (saved.upsertedCount) {
+                    await sessions().updateOne(
+                        { _id: r._id },
+                        { $set: { next: 0, ...(track ? { lateTracks: true } : {}) }, ...(track ? { $inc: { revision: 1 } } : {}) },
+                        { session },
+                    )
+                }
+                return saved.upsertedCount
+            })
+            if (savedNew) wake()
         }
     }
     return new Response(null, { status: 204 })

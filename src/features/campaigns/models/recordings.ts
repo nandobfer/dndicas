@@ -6,7 +6,10 @@ export type Recording = Omit<Summary, "id"> & {
     campaignId: string
     createdBy: string
     open: boolean
-    intervals: Interval[]
+    intervals: (Interval & { cutoff?: number })[]
+    endRequestedAt?: number
+    retryAudio?: boolean
+    lateTracks?: boolean
     storage: string
     days: number
     warning: boolean
@@ -44,6 +47,7 @@ export type Segment = {
     start?: number
     end?: number
     cut?: number
+    stoppedAt?: number
     bytes?: number
     attempts?: number
     clean?: boolean
@@ -55,6 +59,7 @@ type Event = {
     kind: string
     at: number
     track?: { room: string; identity: string; sid: string; member: string; interval: number }
+    admission?: { room: string; identity: string; member: string; expires: number }
     title?: string
     actor?: string
     revision?: number
