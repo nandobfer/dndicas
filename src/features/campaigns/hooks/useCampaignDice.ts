@@ -39,7 +39,14 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
     }
     function launch() {
         if (!room?.ready || room.observing || room.switching || current.current || lost) return
-        const parsed = intent.safeParse({ operation: randomId(), terms, mode: draft.mode, modifierParts })
+        // A seleção do início da rolagem fica congelada no pedido, inclusive nas recuperações.
+        const parsed = intent.safeParse({
+            operation: randomId(),
+            terms,
+            mode: draft.mode,
+            modifierParts,
+            ...(room.acting ? { as: room.acting } : {}),
+        })
         if (!parsed.success) return warn("Use de 1 a 20 dados e modificadores inteiros de −100 a +100, diferentes de zero.")
         const request = { draft, input: parsed.data, room, admission: room.admission }
         again(0)

@@ -7,6 +7,7 @@ import type { Campaign } from "../types"
 import type { Group, Ref } from "../table/editor/schema"
 import { postWithRecovery, UnconfirmedOperation, useRoom } from "../table/realtime/session"
 import type { DrawingResult } from "./useCampaignDrawings"
+import { MoveBlocked } from "../barriers/blocked"
 export function useTableCommands(c: Campaign, version: number, select: (refs: Ref[]) => void) {
     const client = useQueryClient(),
         room = useRoom(),
@@ -66,6 +67,8 @@ export function useTableCommands(c: Campaign, version: number, select: (refs: Re
             else if (cmd.action === "delete") select([])
         },
         async onError(error, cmd) {
+            // Parede no caminho de uma seleção mista: volta à posição oficial em silêncio.
+            if (error instanceof MoveBlocked) return void (await reconcile())
             toast.error(
                 error instanceof UnconfirmedOperation
                     ? "Confirmação pendente. Confira a conexão e tente novamente."

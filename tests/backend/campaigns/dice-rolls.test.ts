@@ -134,3 +134,22 @@ it("pagina sem lacunas nas duas direções e preserva os percentis", async () =>
     const next = await page("?after=0")
     faces.forEach((value, i) => expect(next.items[i].result.total).toBe(value))
 })
+it("grava o nome de quem age: `mestre`, token público selecionado ou personagem, e mantém na repetição", async () => {
+    const { Tokens } = await import("@/features/campaigns/models/tokens")
+    const gm = { id: "gm", realUserId: "gm" }
+    expect((await commitRoll(scope, gm, roll())).entry.author.name).toBe("mestre")
+    const { newToken } = await import("@/features/campaigns/tokens/schema")
+    const live = newToken({ kind: "npc", npcId: oid(), name: "Lobo" }, oid(), 1, { x: 0, y: 0 }, 1),
+        wolf = live.id
+    await Tokens.create({ campaignId: scope.id, sceneId: scope.sceneId, id: wolf, live })
+    const input = { ...roll(), as: wolf }
+    const first = await commitRoll(scope, gm, input)
+    expect(first.entry.author.name).toBe("Lobo")
+    await Tokens.updateOne({ campaignId: scope.id, id: wolf }, { "live.name": "Lobo cinza" })
+    expect((await commitRoll(scope, gm, input)).entry.author.name).toBe("Lobo")
+    // Jogador sem controle do token e sem personagem sai com o nome da conta.
+    expect((await commitRoll(scope, actor, { ...roll(), as: wolf })).entry.author.name).toBe("Lia")
+    expect(m.audit).toHaveBeenLastCalledWith(expect.objectContaining({ depois: expect.objectContaining({ as: wolf, author: "Lia" }) }))
+    const listed = (await (await get()).json()).data.items.map((i: { author: { name: string } }) => i.author.name)
+    expect(listed).toEqual(expect.arrayContaining(["mestre", "Lobo", "Lia"]))
+})

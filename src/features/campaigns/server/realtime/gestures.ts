@@ -5,8 +5,13 @@ import { intent } from "../../dice/schema"
 import { request, linked } from "../../combat/schema"
 
 const common = { session: z.uuid(), sequence: z.int().positive() }
+/** Token selecionado por quem age. Só indica a autoria; o nome sai do servidor. */
+const as = z
+    .string()
+    .regex(/^[a-f\d]{24}$/)
+    .optional()
 export const packet = z.discriminatedUnion("type", [
-    z.strictObject({ type: z.literal("cursor"), point: point.nullable() }),
+    z.strictObject({ type: z.literal("cursor"), point: point.nullable(), as }),
     z.strictObject({
         type: z.literal("observe"),
         member: z
@@ -18,7 +23,7 @@ export const packet = z.discriminatedUnion("type", [
     linked.extend({ type: z.literal("sheet-roll") }),
     z.strictObject({ type: z.literal("combat-watch") }),
     z.strictObject({ type: z.literal("dice-roll"), ...intent.shape }),
-    z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive() }),
+    z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive(), as }),
     z.strictObject({ type: z.literal("frame"), ...common, value: z.union([move, frame]) }),
     z.strictObject({ type: z.literal("cancel"), ...common }),
     z.strictObject({
@@ -42,8 +47,11 @@ export class Gestures {
         }
         return ++rate.count <= 120
     }
-    current = new Map<string, { connection: string; session: string; seq: number; last: number; until: number; cancelled: boolean }>()
-    reserve(member: string, connection: string, id: string, order: number, now = Date.now()) {
+    current = new Map<
+        string,
+        { connection: string; session: string; seq: number; last: number; until: number; cancelled: boolean; name?: string }
+    >()
+    reserve(member: string, connection: string, id: string, order: number, now = Date.now(), name?: string) {
         for (const [k, v] of this.attempts) if (v.until <= now) this.attempts.delete(k)
         const key = connection + ":" + id,
             old = this.attempts.get(key)
@@ -53,7 +61,7 @@ export class Gestures {
             prev = this.current.get(member)
         this.attempts.set(key, { session, until: now + RETENTION })
         this.orders.set(connection, order)
-        this.current.set(member, { connection, session, seq: 0, last: prev?.last ?? -Infinity, until: now + 1500, cancelled: false })
+        this.current.set(member, { connection, session, seq: 0, last: prev?.last ?? -Infinity, until: now + 1500, cancelled: false, name })
         return session
     }
     accept(member: string, connection: string, session: string, seq: number, cancel: boolean, now = Date.now()) {

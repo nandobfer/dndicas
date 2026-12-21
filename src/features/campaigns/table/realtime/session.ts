@@ -15,6 +15,7 @@ import type { DiceEvent } from "../../dice/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
 import { TerrainFrame } from "../../vision/terrain-frame"
 import { Doc, applyUpdate } from "yjs"
+import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
 type Sample = Extract<Command, { action: "move" }> | Visual
 export class UnconfirmedOperation extends Error {}
@@ -24,6 +25,7 @@ export async function postWithRecovery(kind: string, send: () => Promise<Drawing
         try {
             return await send()
         } catch (error) {
+            if (isMoveBlockedResponse(error)) throw new MoveBlocked()
             if (isAxiosError(error) && error.response && error.response.status < 500 && error.response.status !== 408) throw error
             try {
                 const confirmed = await lookup()
@@ -48,6 +50,8 @@ type Message = {
     requestId: string
     session: string
     operation: string
+    code?: string
+    name?: string
     result: DrawingResult
     board: Board
     part: Board["items"]
@@ -68,6 +72,7 @@ type Gesture = {
     dirty: boolean
     requested: number
     attempts: number
+    as?: string
 }
 export function interpolate(a: Point, b: Point, elapsed: number) {
     const t = Math.max(0, Math.min(1, elapsed / 65))
@@ -130,7 +135,17 @@ export class TableSession {
     ready = false
     hidden = false
     members = new Map<string, string>()
-    cursors = new Map<string, { point: Point; at: number; from: Point }>()
+    cursors = new Map<string, { point: Point; at: number; from: Point; name?: string }>()
+    /** Token em nome do qual este participante age: um único token selecionado, congelado em cada pedido. */
+    acting?: string
+    /** Nomes de autoria devolvidos pela sala, por token (`""` sem token), para a prévia local. */
+    private actingNames = new Map<string, string>()
+    setActing(id?: string | null) {
+        this.acting = id ?? undefined
+    }
+    actingName() {
+        return this.actingNames.get(this.acting ?? "")
+    }
     moves = new Map<string, { frame: MovePreview }>()
     visual?: (v?: IncomingVisual, member?: string) => void
     paint?: () => void
@@ -159,7 +174,8 @@ export class TableSession {
         for (const [operation, confirmed] of this.confirmedDrawings)
             if (confirmed > previous && confirmed <= revision) this.finishVisual?.(operation)
     }
-    pending = new Map<string, (result: DrawingResult | null | undefined) => void>()
+    /** `false`: recusa por colisão com parede; `null`: recusa comum; `undefined`: sem resposta. */
+    pending = new Map<string, (result: DrawingResult | false | null | undefined) => void>()
     gesture?: Gesture
     order = 0
     lastCursor = 0
@@ -188,8 +204,9 @@ export class TableSession {
         this.end()
         const requestId = crypto.randomUUID(),
             order = ++this.order
-        this.gesture = { requestId, order, value, seq: 0, answered: 0, last: 0, dirty: true, requested: Date.now(), attempts: 1 }
-        this.send({ type: "reserve", requestId, order })
+        const as = this.acting
+        this.gesture = { requestId, order, value, seq: 0, answered: 0, last: 0, dirty: true, requested: Date.now(), attempts: 1, as }
+        this.send({ type: "reserve", requestId, order, ...(as ? { as } : {}) })
     }
     update(value: Sample) {
         if (!this.gesture) this.begin(value)
@@ -204,7 +221,7 @@ export class TableSession {
         const g = this.gesture,
             now = Date.now()
         if (g && !g.session && now - g.requested >= 400 && g.attempts < 3) {
-            this.send({ type: "reserve", requestId: g.requestId, order: g.order })
+            this.send({ type: "reserve", requestId: g.requestId, order: g.order, ...(g.as ? { as: g.as } : {}) })
             g.attempts++
             g.requested = now
         }
@@ -244,7 +261,7 @@ export class TableSession {
     cursor(point: Point | null) {
         if (point && Date.now() - this.lastCursor < 50) return
         this.lastCursor = Date.now()
-        this.send({ type: "cursor", point })
+        this.send({ type: "cursor", point, ...(this.acting ? { as: this.acting } : {}) })
     }
     media?: (event:import('../../media/schema').Presentation)=>void
     receive(m: Message | DiceEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
@@ -292,8 +309,8 @@ export class TableSession {
             return
         }
         if (m.type === "cursor") {
-            const { id, point } = m as unknown as { id: string; point: Point | null }
-            if (point) this.cursors.set(id, { point, from: this.cursors.get(id)?.point ?? point, at: Date.now() })
+            const { id, point, name } = m as unknown as { id: string; point: Point | null; name?: string }
+            if (point) this.cursors.set(id, { point, from: this.cursors.get(id)?.point ?? point, at: Date.now(), name })
             else this.cursors.delete(id)
             this.paint?.()
             return
@@ -412,6 +429,7 @@ export class TableSession {
                 at: Date.now(),
                 expires: Infinity,
                 visual: m.visual,
+                name: m.name,
             })
             if (confirmed !== undefined && confirmed <= this.renderedRevision) this.finishVisual?.(m.operation)
         }
@@ -463,6 +481,7 @@ export class TableSession {
         }
         if (m.type === "reserved" && this.gesture?.requestId === m.requestId && this.gesture && !this.gesture.session) {
             this.gesture.session = m.session
+            if (m.name) this.actingNames.set(this.gesture.as ?? "", m.name)
             this.tick()
         }
         if (m.type === "frame") {
@@ -497,7 +516,16 @@ export class TableSession {
             if (!m.items)
                 this.visual?.(
                     m.visual
-                        ? { memberId, id: memberId, session: m.session, visual: m.visual, at, expires: at + 1500, sequence: m.sequence }
+                        ? {
+                              memberId,
+                              id: memberId,
+                              session: m.session,
+                              visual: m.visual,
+                              at,
+                              expires: at + 1500,
+                              sequence: m.sequence,
+                              name: m.name,
+                          }
                         : undefined,
                     memberId,
                 )
@@ -524,7 +552,8 @@ export class TableSession {
             )
             this.paint?.()
         }
-        if (m.type === "ack" || m.type === "refused") this.pending.get(m.operation)?.(m.type === "ack" ? m.result : null)
+        if (m.type === "ack" || m.type === "refused")
+            this.pending.get(m.operation)?.(m.type === "ack" ? m.result : m.code === MOVE_BLOCKED ? false : null)
     }
     async command(
         kind: "tokens" | "drawings" | "group" | "barriers" | "vision" | "exploration",
@@ -539,7 +568,7 @@ export class TableSession {
             return found?.kind === kind ? ({ ...found, synced: true } as DrawingResult) : undefined
         }
         if (this.ready && new TextEncoder().encode(JSON.stringify(data)).length < 65000) {
-            const result = await new Promise<DrawingResult | null | undefined>((resolve) => {
+            const result = await new Promise<DrawingResult | false | null | undefined>((resolve) => {
                 const timer = setTimeout(() => this.pending.get(operation)?.(undefined), 9000)
                 this.pending.set(operation, (r) => {
                     clearTimeout(timer)
@@ -549,6 +578,7 @@ export class TableSession {
                 this.send(data)
             })
             if (result) return result
+            if (result === false) throw new MoveBlocked()
             if (result === null) throw Error("A seleção mudou ou você não tem permissão. Confira a mesa e tente novamente.")
             const found = await lookup().catch(() => {
                 throw new UnconfirmedOperation()
@@ -609,6 +639,7 @@ export class TableSession {
         this.cursors.clear()
         this.moves.clear()
         this.confirmedDrawings.clear()
+        this.actingNames.clear()
         this.gesture = undefined
         this.cancelCapture?.()
         this.visual?.()

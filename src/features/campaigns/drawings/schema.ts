@@ -58,7 +58,15 @@ const target = {
     revision: z.int().positive(),
 }
 export const command = z.discriminatedUnion("action", [
-    z.strictObject({ action: z.literal("create"), shape }),
+    z.strictObject({
+        action: z.literal("create"),
+        shape,
+        /** Token selecionado por quem desenha. Só indica a autoria; o nome sai do servidor. */
+        as: z
+            .string()
+            .regex(/^[a-f\d]{24}$/)
+            .optional(),
+    }),
     z.strictObject({ action: z.literal("edit"), ...target, shape }),
     z.strictObject({ action: z.literal("delete"), ...target }),
     z.strictObject({
@@ -71,6 +79,8 @@ export type Shape = z.infer<typeof shape>
 export type Drawing = {
     id: string
     author: string
+    /** Nome exibido do autor, congelado na criação (personagem, token ou `mestre`). */
+    authorName?: string
     revision: number
     shape: Shape
 }

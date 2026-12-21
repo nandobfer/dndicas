@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Campaign } from "@/features/campaigns/types"
 import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
+import { MoveBlocked, isMoveBlockedResponse } from "@/features/campaigns/barriers/blocked"
 
 function setup() {
     const client = new QueryClient()
@@ -56,4 +57,31 @@ it("mantém a revisão inicial na fila e descarta só os dependentes da recusa",
         ["t1", "anterior"],
         ["t2", "anterior"],
     ])
+})
+it("distingue a recusa por parede das demais recusas da sala", async () => {
+    const { room, client, receive } = setup()
+    const sent: { operation: string }[] = []
+    Object.assign(room, { ready: true, send: (data: { operation: string }) => sent.push(data) })
+    const blocked = room.command("tokens", { action: "move" }, "op-1").catch((e: unknown) => e)
+    receive({ type: "refused", operation: "op-1", code: "MOVE_BLOCKED" })
+    expect(await blocked).toBeInstanceOf(MoveBlocked)
+    const other = room.command("tokens", { action: "move" }, "op-2").catch((e: unknown) => e)
+    receive({ type: "refused", operation: "op-2" })
+    const error = await other
+    expect(error).not.toBeInstanceOf(MoveBlocked)
+    expect((error as Error).message).toContain("permissão")
+    expect(sent).toHaveLength(2)
+    client.clear()
+})
+it("entrega o motivo da recusa à fila para o aviso só aparecer em falha real", async () => {
+    const fail = vi.fn()
+    const send = vi.fn().mockRejectedValueOnce(new MoveBlocked()).mockResolvedValue({ revision: 2 })
+    const queue = new PendingMoves(send, vi.fn(), fail)
+    queue.push({ action: "move", stamp: "s", targets: [{ id: "t1", revision: 1 }], position: { x: 80, y: 0 }, free: true })
+    await vi.waitFor(() => expect(fail).toHaveBeenCalledOnce())
+    expect(fail.mock.calls[0][0]).toBeInstanceOf(MoveBlocked)
+    queue.push({ action: "move", stamp: "s", targets: [{ id: "t1", revision: 1 }], position: { x: 140, y: 0 }, free: true })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(isMoveBlockedResponse({ response: { status: 409, data: { code: "MOVE_BLOCKED" } } })).toBe(true)
+    expect(isMoveBlockedResponse({ response: { status: 409, data: { code: "OUTRO" } } })).toBe(false)
 })

@@ -61,9 +61,10 @@ export async function drawingService(
                         sequence: campaign.revision,
                         items: rows
                             .filter((r) => !vision || visibleShape(vision, r.shape))
-                            .map(({ _id, author, revision, shape }) => ({
+                            .map(({ _id, author, authorName, revision, shape }) => ({
                                 id: String(_id),
                                 author,
+                                ...(authorName ? { authorName } : {}),
                                 revision,
                                 shape,
                             })),

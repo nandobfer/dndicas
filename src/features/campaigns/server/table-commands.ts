@@ -28,6 +28,7 @@ import { reverse } from "./token-history"
 import { drawingFields, tokenFields, reverseDrawing, tableStack, retire } from "./table-history"
 import { executeCommand, authorizeChanges } from "./token-commands"
 import { drawingChanges } from "./drawing-commands"
+import { resolveActing } from "./acting"
 import { tokenAccess } from "./token-access"
 import { invalidatePreviews, notifyTokens } from "./token-realtime"
 import { notify } from "./tool-realtime"
@@ -140,8 +141,8 @@ export async function commitTable(
                         .lean())
                         if (row.live) tokens.set(row.live.id, row.live)
                 if (entry ? deltas.some((d) => d.drawing) : kind === "group" || kind === "drawings")
-                    for (const { _id, author, shape, revision } of await Drawings.find(scope).session(session).lean())
-                        drawings.set(String(_id), { id: String(_id), author, shape, revision })
+                    for (const { _id, author, authorName, shape, revision } of await Drawings.find(scope).session(session).lean())
+                        drawings.set(String(_id), { id: String(_id), author, ...(authorName ? { authorName } : {}), shape, revision })
                 let tc: Change[] = [],
                     dc: DrawingChange[] = []
                 if (needTokens) {
@@ -217,7 +218,18 @@ export async function commitTable(
                     dc = deltas.flatMap(({ drawing: d }) =>
                         d ? [reverseDrawing(d, cmd.action === "undo", drawings.get(d.id) ?? null)] : [],
                     )
-                else if (kind === "group" || kind === "drawings") dc = drawingChanges(cmd, drawings, memberId, owner, dr, grid.size)
+                else if (kind === "group" || kind === "drawings") {
+                    // Desenho novo congela o nome de quem o criou; colar e duplicar usam o nome padrão de quem age.
+                    const authorName = ["create", "duplicate", "paste"].includes(cmd.action)
+                        ? await resolveActing(
+                              scope,
+                              { memberId, userId: actor, owner },
+                              "as" in cmd && typeof cmd.as === "string" ? cmd.as : undefined,
+                              session,
+                          )
+                        : undefined
+                    dc = drawingChanges(cmd, drawings, memberId, owner, dr, grid.size, authorName)
+                }
                 if (drawings.size + dc.reduce((n, d) => n + Number(!!d.after) - Number(!!d.before), 0) > 500)
                     throw new DomainError(400, "Limite de 500 desenhos por cena atingido.")
                 for (const c of dc) {
@@ -272,7 +284,14 @@ export async function commitTable(
                                 ? {
                                       updateOne: {
                                           filter: { ...scope, _id: c.id },
-                                          update: { $set: { shape: c.after.shape, author: c.after.author, revision: dr + 1 } },
+                                          update: {
+                                              $set: {
+                                                  shape: c.after.shape,
+                                                  author: c.after.author,
+                                                  authorName: c.after.authorName,
+                                                  revision: dr + 1,
+                                              },
+                                          },
                                           upsert: true,
                                       },
                                   }

@@ -9,10 +9,11 @@ export async function sceneDrawings(campaignId: string, sceneId: string, action:
         const items = await Drawings.find(filter).sort({ _id: 1 }).session(session).lean()
         if (items.length)
             await Drawings.insertMany(
-                items.map(({ author, shape }) => ({
+                items.map(({ author, authorName, shape }) => ({
                     campaignId,
                     sceneId: id,
                     author,
+                    ...(authorName ? { authorName } : {}),
                     shape,
                     revision: 1,
                 })),

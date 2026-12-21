@@ -13,6 +13,7 @@ import { tokenAccess } from "./token-access"
 import { changed, checked, loadBarriers, mergeGraph, type Scope } from "./barrier-scenes"
 import { forbidden } from "./preparation"
 import { DomainError } from "@/lib/api/route"
+import { MOVE_BLOCKED } from "../barriers/blocked"
 
 export async function applyBarriers(
     scope: Scope,
@@ -73,7 +74,7 @@ export function checkMovement(row: BarrierRow, changes: Change[], size: number, 
             resolveBlockingSegments(row.live),
         )
     )
-        throw new DomainError(409, "Movimento bloqueado. Confira o caminho e tente novamente.")
+        throw new DomainError(409, "Movimento bloqueado. Confira o caminho e tente novamente.", MOVE_BLOCKED)
 }
 export function intendedPath(changes: Change[], position: Point, path: Point[] = []) {
     const origin = changes[0]?.before?.position

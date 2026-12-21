@@ -20,7 +20,7 @@ Edições de rascunho preservam a sala e seus gestos. Na publicação, alteraç�
 
 O mestre escolhe um personagem ou uma instância de NPC na biblioteca e clica na posição do mapa ou arrasta o cartão. Também pode enviar uma imagem avulsa ou colocar um pseudo-token privado. Duplicar uma representação preserva o vínculo e os PV da instância. Para PV independentes, prepare outro NPC no lobby.
 
-Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use **Propriedades** ou o botão direito para editar, **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete pede confirmação, Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
+Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no menu de contexto), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete pede confirmação, Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
 
 ## Persistência e acesso
 

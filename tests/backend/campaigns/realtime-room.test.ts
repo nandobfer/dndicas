@@ -34,6 +34,8 @@ import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
 vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit }))
+const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string) => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
+vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
 
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: vi.fn(async () => 1) }))
@@ -319,6 +321,25 @@ it("não entrega o ping rápido enquanto a primeira perspectiva está suspensa",
     expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame" }))
     expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
 })
+it("entrega o nome de quem age no reservado, nos quadros e no cursor, igual para todos", async () => {
+    await joined()
+    message("1", { type: "reserve", order: 1, requestId: crypto.randomUUID(), as: "c".repeat(24) })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "reserved", name: "Lobo" })))
+    const session = send.mock.calls.at(-1)![1].session
+    message("1", { type: "frame", session, sequence: 1, value: { kind: "ping", at: { x: 10, y: 12 } } })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "frame", name: "Lobo" })))
+    message("2", { type: "reserve", order: 1, requestId: crypto.randomUUID() })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "reserved", name: "Lia" })))
+    // O cursor não espera a resolução: o nome entra assim que estiver em cache.
+    message("2", { type: "cursor", point: { x: 1, y: 1 }, as: "d".repeat(24) })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "cursor", point: { x: 1, y: 1 } })))
+    await vi.waitFor(() => expect(acting).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ owner: false }), "d".repeat(24)))
+    await new Promise((r) => setTimeout(r))
+    message("2", { type: "cursor", point: { x: 2, y: 2 }, as: "d".repeat(24) })
+    await vi.waitFor(() =>
+        expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "cursor", point: { x: 2, y: 2 }, name: "Lobo" })),
+    )
+})
 it("recusa operações de combate e dados na perspectiva observada", async () => {
     await joined()
     const operation = crypto.randomUUID()
@@ -475,6 +496,7 @@ it("associa a medição à operação e projeta os pontos e opções no document
     expect(send).toHaveBeenCalledWith("1", {
         type: "finishing",
         member: "p",
+        name: "Lia",
         operation,
         session,
         sequence: 2,

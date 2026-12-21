@@ -20,7 +20,9 @@ import { command } from "../../drawings/schema"
 import { add } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
+import { MOVE_BLOCKED } from "../../barriers/blocked"
 import { commitRoll } from "../dice-rolls"
+import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
 import { roomProjection } from "../combat-dto"
@@ -39,6 +41,9 @@ type Peer = {
     visibleDrawings?: Drawing[]
     perspective?: Perspective
     as?: string
+    /** Nomes de autoria por token selecionado (`""` sem token), refeitos a cada reconstrução. */
+    names?: Map<string, { value?: string; promise: Promise<string | undefined> }>
+    cursorName?: string
     generation: number
     cursor: boolean
     tiles?: Record<string, string>
@@ -360,6 +365,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const cmd = command.safeParse(m.cmd).data
         if (cmd?.action !== "create" || cmd.shape.text) return
         const { session, sequence } = m.finish
+        const name = gestures.current.get(p.member)?.name
         if (!gestures.accept(p.member, id, session, sequence, true)) return
         const { shape } = cmd
         const visual =
@@ -376,14 +382,38 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             ([, q]) => valid(q) && q.member !== p.member && (!q.perspective || visibleShape(q.perspective, shape)),
         )
         for (const [peer] of recipients)
-            link.send(peer, { type: "finishing", member: p.member, operation: m.operation, session, sequence, visual })
+            link.send(peer, { type: "finishing", member: p.member, operation: m.operation, session, sequence, visual, ...(name ? { name } : {}) })
         return () => {
             for (const [peer, q] of recipients)
                 if (!closed && peers.get(peer) === q && valid(q))
                     link.send(peer, { type: "discard", member: p.member, operation: m.operation, session })
         }
     }
+    function acting(p: Peer, token?: string) {
+        const key = token ?? "",
+            names = (p.names ??= new Map())
+        let entry = names.get(key)
+        if (!entry) {
+            const created: { value?: string; promise: Promise<string | undefined> } = {
+                promise: resolveActing(
+                    { campaignId: s.id, sceneId: s.sceneId },
+                    { memberId: p.member, userId: p.actor.id, owner: p.owner },
+                    token,
+                ).then(
+                    (value) => (created.value = value),
+                    () => {
+                        if (p.names?.get(key) === created) p.names.delete(key)
+                        return undefined
+                    },
+                ),
+            }
+            entry = created
+            names.set(key, entry)
+        }
+        return entry
+    }
     async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number) {
+        p.names?.clear()
         const hadPreview = clearLight(p)
         const previous = p.generation ? p.board : undefined
         const started = performance.now()
@@ -563,12 +593,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         if (m.type === "cursor") {
             if (!p.cursor) return
+            // Não segura o cursor: sem o nome em cache, usa o último e resolve em segundo plano.
+            const known = acting(p, m.as)
+            const name = (p.cursorName = known.value ?? p.cursorName)
             for (const [peer, q] of peers)
                 if (valid(q) && q.member !== p.member)
                     link.send(peer, {
                         type: "cursor",
                         id,
                         point: m.point && q.perspective && !q.perspective.sees(m.point) ? null : m.point,
+                        ...(name ? { name } : {}),
                     })
             return
         }
@@ -698,7 +732,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 discard?.()
                 // Em falhas de infraestrutura o commit pode já ter ocorrido.
                 // A reconexão consulta o UUID antes de tentar novamente.
-                if (!committed && (error instanceof DomainError || error instanceof ZodError)) link.send(id, { type: "refused", operation })
+                if (!committed && (error instanceof DomainError || error instanceof ZodError))
+                    link.send(id, {
+                        type: "refused",
+                        operation,
+                        // Só a colisão tem motivo próprio. Os demais códigos não saem da sala.
+                        ...(error instanceof DomainError && error.code === MOVE_BLOCKED ? { code: MOVE_BLOCKED } : {}),
+                    })
                 else link.close()
             }
             return
@@ -710,9 +750,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 return drop(id)
             }
             if (closed || peers.get(id) !== p) return
-            const session = gestures.reserve(p.member, id, m.requestId, m.order)
+            const name = await acting(p, m.as).promise
+            if (closed || peers.get(id) !== p) return
+            const session = gestures.reserve(p.member, id, m.requestId, m.order, Date.now(), name)
             if (session) for (const [peer, q] of peers) pruneLights(peer, q)
-            if (session) link.send(id, { type: "reserved", requestId: m.requestId, session })
+            if (session) link.send(id, { type: "reserved", requestId: m.requestId, session, ...(name ? { name } : {}) })
             return
         }
         const pulse = m.type === "frame" && "kind" in m.value && ["focus", "ping"].includes(m.value.kind)
@@ -762,6 +804,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             )
                 continue
             if (!pulse && value && (!items || items.length)) (q.gesturesSeen ??= new Map()).set(p.member, session)
+            const name = gestures.current.get(p.member)?.name
             link.send(peer, {
                 type: "frame",
                 member: p.member,
@@ -769,6 +812,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 sequence: m.sequence,
                 items,
                 visual: moved ? undefined : value,
+                ...(name && !moved ? { name } : {}),
             })
         }
     }

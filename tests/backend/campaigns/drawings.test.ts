@@ -183,6 +183,8 @@ it("serializa repetições, preserva autoria e nega escrita alheia", async () =>
     expect(JSON.stringify(m.publish.mock.calls)).not.toContain(shape.text)
     const [item] = (await (await call()).json()).data.items
     expect(item.author).toBe(player)
+    // Sem seleção, o jogador assina pelo token do próprio personagem.
+    expect(item.authorName).toBe("p")
     const edit = {
         action: "edit",
         id: item.id,
@@ -197,8 +199,19 @@ it("serializa repetições, preserva autoria e nega escrita alheia", async () =>
     expect((await call(edit)).status).toBe(200)
     expect((await call(edit)).status).toBe(409)
     expect((await call({ action: "clear", all: true, revision: 1 })).status).toBe(409)
-    expect((await Drawings.findOne({ sceneId }))?.author).toBe(player)
+    expect(await Drawings.findOne({ sceneId })).toMatchObject({ author: player, authorName: "p" })
     expect((await call({ action: "clear", all: true, revision: 2 })).status).toBe(200)
+})
+it("assina o desenho do mestre como `mestre` ou pelo token público selecionado, e o do jogador sem controle pelo personagem", async () => {
+    const { Tokens } = await import("@/features/campaigns/models/tokens")
+    const q = (await Tokens.findOne({ campaignId: id, "live.name": "q" }).lean())!.id
+    m.user = "gm"
+    expect((await call(create)).status).toBe(200)
+    expect((await call({ ...create, as: q })).status).toBe(200)
+    m.user = "p"
+    expect((await call({ ...create, as: q })).status).toBe(200)
+    const names = (await (await call()).json()).data.items.map((d: { authorName?: string }) => d.authorName)
+    expect(names).toEqual(["mestre", "q", "p"])
 })
 it("rejeita falsificação, versão antiga, usuário sem vínculo ou permissão", async () => {
     expect((await call({ ...create, author: "gm" })).status).toBe(400)

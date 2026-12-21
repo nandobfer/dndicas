@@ -61,6 +61,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
                 addTool: tools.add,
                 camera: () => ({ zoom: 1 }),
                 toScreen: () => ({ x: 10, y: 10 }),
+                toWorldClient: () => ({ x: 0, y: 0 }),
                 focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
             })
         }, [camera, onControl])
@@ -368,7 +369,9 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     fireEvent.click(screen.getByText(/Restaurar · Preparando/))
     expect(screen.getByText("Decoração").closest("[hidden]")).toBeNull()
     fireEvent.click(screen.getByText("Lobo"))
-    fireEvent.click(screen.getByText("Propriedades"))
+    // Sem botão flutuante no token: as propriedades abrem pelo botão direito.
+    expect(screen.queryByRole("button", { name: /^(Propriedades|Enquadrar)$/ })).toBeNull()
+    fireEvent.contextMenu(screen.getByLabelText("/novo"))
     fireEvent.change(screen.getByDisplayValue("Lobo"), { target: { value: "Lobo cinza" } })
     fireEvent.change(screen.getByRole("slider"), { target: { value: "2" } })
     fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)

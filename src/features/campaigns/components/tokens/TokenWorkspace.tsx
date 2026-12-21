@@ -9,6 +9,7 @@ import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
 import { useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
+import { nextActing } from "../../table/acting"
 import { TableContextMenu } from "../tools/TableContextMenu"
 import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
 import { PreparationVisible } from "../table/PreparationWindow"
@@ -132,6 +133,15 @@ function Session({
         selected = items.filter((t) => tools.selection.some((r) => r.type === "token" && r.id === t.id)),
         targets = references(selected),
         t = selected[0]
+    // A autoria das ações segue o token selecionado; cada pedido congela o valor do seu início.
+    const selectedTokens = tools.selection.flatMap((r) => (r.type === "token" ? [r.id] : [])),
+        actingKey = selectedTokens.join(),
+        actingSeen = useRef<{ room: typeof room; key: string }>(undefined)
+    useEffect(() => {
+        if (!room || (actingSeen.current?.room === room && actingSeen.current.key === actingKey)) return
+        actingSeen.current = { room, key: actingKey }
+        room.setActing(nextActing(room.acting, selectedTokens, tools.mode))
+    }, [room, actingKey, selectedTokens, tools.mode])
     const sessionPaused = paused || !visible || !!watch,
         drawings = useCampaignDrawings(campaign, publication ?? 0, draft, sessionPaused, (id) => {
             tools.setMode("select")
@@ -342,7 +352,6 @@ function Session({
               : selected.length > 1
                 ? `${selected.length} selecionados`
                 : t?.name
-    const anchor = t && control?.toScreen(t.position)
     const wallButton = owner && data?.barriers?.graph && (
         <>
             {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} />}
@@ -693,22 +702,6 @@ function Session({
                     }}
                 />
             )}
-            {anchor &&
-                !table.editor.refs.some((r) => r.type === "drawing") &&
-                !panel &&
-                (owner || (selected.length === 1 && t.canFrame)) && (
-                    <Button
-                        className="absolute"
-                        style={{
-                            left: `clamp(0px,${anchor.x + 22}px,100% - 110px)`,
-                            top: `clamp(48px,${anchor.y - 48}px,100% - 40px)`,
-                        }}
-                        size="sm"
-                        onClick={() => open("inspect")}
-                    >
-                        {owner ? "Propriedades" : "Enquadrar"}
-                    </Button>
-                )}
             {placing && (
                 <Button className="absolute bottom-8 left-16" onClick={escape}>
                     Posicionar {placing.name} · Cancelar
