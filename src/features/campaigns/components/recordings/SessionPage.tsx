@@ -1,0 +1,89 @@
+"use client"
+import Link from "next/link"
+import { useContext, useState } from "react"
+import { GlassCard } from "@/components/ui/glass-card"
+import { Button } from "@/components/ui/opex/button"
+import { CampaignQuery } from "../call/CampaignCallProvider"
+import type { Campaign } from "../../types"
+import { campaignRoutes } from "../../routes"
+import { clock, labels, media, type Detail } from "../../recordings/types"
+import { useRecordings, useCommand } from "../../hooks/useRecordings"
+import { WindowBox } from "./History"
+import { RecordingPanel } from "./RecordingPanel"
+import { Player } from "./Player"
+export function SessionPage({ rid }: { rid: string }) {
+    const q = useContext(CampaignQuery)
+    if (!q?.data || q.isError) return <p>{q?.isLoading ? "Carregando…" : "Campanha indisponível."}</p>
+    return <Session c={q.data} rid={rid} key={rid + q.data.me.id} />
+}
+function Session({ c, rid }: { c: Campaign; rid: string }) {
+    const q = useRecordings<Detail>(c, "/" + encodeURIComponent(rid)),
+        r = q.data?.value,
+        { pending, send } = useCommand(c),
+        [confirm, set] = useState(false)
+    const back = (
+        <Link className="text-primary" href={campaignRoutes.detail(c.id)}>
+            ← Voltar à campanha
+        </Link>
+    )
+    if (!r || q.isError)
+        return (
+            <>
+                {back}
+                <p>{q.isLoading ? "Carregando sessão…" : "Sessão indisponível. Confira seu acesso."}</p>
+            </>
+        )
+    const shared = r.visibility === "campaign",
+        available = r.audioStatus === "available"
+    return (
+        <main className="space-y-5">
+            {back} <RecordingPanel compact />
+            <GlassCard className="space-y-3 p-5">
+                <h1 className="text-xl font-bold">Sessão de {new Date(r.startedAt).toLocaleString("pt-BR")}</h1>
+                <p>
+                    Até {new Date(r.endedAt).toLocaleTimeString("pt-BR")} · {clock(r.duration)} gravados · {r.count} participantes ·{" "}
+                    {labels[r.status]}
+                </p>
+                {r.owner && (
+                    <div className="flex flex-wrap items-center gap-3">
+                        {shared ? "Compartilhada" : "Privada"}
+                        {(shared || c.status === "active") && (
+                            <Button
+                                disabled={pending}
+                                variant="outline"
+                                onClick={() =>
+                                    send("/" + rid + "/visibility", r.revision, {
+                                        visibility: shared ? "owner" : "campaign",
+                                    })
+                                }
+                            >
+                                {shared ? "Tornar privada" : "Compartilhar com a campanha"}
+                            </Button>
+                        )}
+                    </div>
+                )}
+            </GlassCard>
+            <GlassCard className="space-y-4 p-5">
+                <h2 className="font-semibold">{media[r.audioStatus]}</h2>
+                <Player r={r} campaign={c.id} />
+                {available && <p>Disponível até {new Date(r.expiresAt).toLocaleString("pt-BR")}</p>}
+                {r.owner && available && (
+                    <Button variant="outline" onClick={() => set(true)}>
+                        Excluir áudio
+                    </Button>
+                )}
+                {confirm && (
+                    <WindowBox title="Excluir o áudio desta sessão?" close={() => set(false)}>
+                        <p>Esta ação é permanente. A sessão, os participantes, os marcadores e a documentação serão preservados.</p>
+                        <Button variant="ghost" onClick={() => set(false)}>
+                            Cancelar
+                        </Button>
+                        <Button disabled={pending} onClick={() => send("/" + rid + "/audio", r.revision, {}, () => set(false))}>
+                            Confirmar exclusão
+                        </Button>
+                    </WindowBox>
+                )}
+            </GlassCard>
+        </main>
+    )
+}

@@ -254,6 +254,7 @@ const APP_DEFINITIONS: readonly IntegrationDefinition[] = [
             {key:'internalUrl',kind:'url',label:'URL interna',required:true,description:'http://livekit:7880 ou, em desenvolvimento, http://127.0.0.1:3012'},
             {key:'publicUrl',kind:'text',label:'URL WebSocket pública',required:true,description:'wss://livekit.nandoburgos.dev'},
             {key:'namespace',kind:'text',label:'Namespace',required:true,description:'dndicas em produção; dndicaspreview nas prévias e no desenvolvimento.'},
+            {key:'recordingRetentionDays',kind:'number',label:'Retenção do áudio das sessões',unit:'dias',min:1,max:365,defaultValue:30,description:'Aplicada às próximas sessões encerradas.'},
         ],
         secretFields:[{key:'apiKey',label:'API Key',required:true,description:'Identificador correspondente ao namespace.'},{key:'apiSecret',label:'API Secret',required:true,description:'Segredo de assinatura do ambiente.'}],
     },

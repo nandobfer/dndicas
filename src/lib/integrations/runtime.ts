@@ -45,7 +45,7 @@ const scoped = scopedService(async () => tablePersistence, 'livekit', validateEn
     try {
         await (await import('@/features/livekit/server/recovery')).rotate(save)
     } catch {
-        throw new IntegrationUpdateError('Aguarde o encerramento dos diagnósticos e das chamadas antes de substituir as credenciais.')
+        throw new IntegrationUpdateError('Aguarde o encerramento dos diagnósticos, das gravações e das chamadas antes de substituir as credenciais.')
     }
 })
 export const integrations = createIntegrationsServer<IntegrationConfigMap>({

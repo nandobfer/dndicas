@@ -29,6 +29,8 @@ export async function rotate(save: () => Promise<void>) {
         const { runs } = await import("@/features/livekit/server/egress")
         const instance = deployment("livekit").instance
         if (await runs().findOne({ _id: instance })) throw Error("Diagnóstico em andamento.")
+        if (await (await import("@/features/campaigns/models/recordings")).sessions().findOne({ instance, open: true }))
+            throw Error("Gravação em andamento.")
         await review(undefined, true)
         // Uma revisão concorrente pode já ter reivindicado uma das expulsões.
         if (await admissions().findOne({ instance })) throw Error("Revogação pendente.")
@@ -36,7 +38,7 @@ export async function rotate(save: () => Promise<void>) {
         await save()
     })
 }
-async function authorized(a: Admission, c: Config) {
+export async function authorized(a: Admission, c: Config) {
     if (a.closing || a.expires <= Date.now() || a.revision !== c.version) return false
     const { resolveAccess, requirePermissions } = await import("@/features/perfix/server/access")
     const { isActiveCampaignMember } = await import("@/features/campaigns/server/access")
@@ -66,6 +68,7 @@ export async function revoke(a: Admission, c: Config) {
         { $set: { closing: true, claim, claimUntil: now + 60_000 } },
     )
     if (!result.matchedCount) return
+    void import("./events").then((m) => m.scheduleRecordings(a.campaign)).catch(() => logger.warn("Revisão de gravação pendente."))
     const room = campaignRoom(c.prefix, a.campaign, a.version)
     try {
         await c.rooms.removeParticipant(room, a.identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000) + 1) })
@@ -95,7 +98,11 @@ export async function review(campaign?: string, drain = false) {
 }
 export async function recover() {
     await admissions().createIndex({ instance: 1, campaign: 1 })
-    const results = await Promise.allSettled([review(), import("@/features/livekit/server/egress").then((m) => m.recoverRuns())])
+    const results = await Promise.allSettled([
+        review(),
+        import("@/features/livekit/server/egress").then((m) => m.recoverRuns()),
+        import("@/features/campaigns/server/recordings/recovery").then((m) => m.recoverRecordings()),
+    ])
     if (results.some((r) => r.status === "rejected")) {
         logger.warn("Operações LiveKit pendentes.")
         throw Error("Confira o LiveKit e o storage.")

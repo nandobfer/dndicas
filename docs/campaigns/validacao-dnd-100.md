@@ -1,0 +1,34 @@
+# DND-100 · Validação das sessões gravadas
+
+**20–21/12/2026 · Linux · worktree da DND-100 sobre `7eb02482`.** A mesa do Opex informou `previa: null`. Não houve publicação de imagem, configuração de proxy, alteração de serviço compartilhado ou gravação de voz pessoal.
+
+## Ensaios locais
+
+| Ensaio | Evidência | Alcance |
+| --- | --- | --- |
+| Persistência | `tests/backend/campaigns/recordings/lifecycle.test.ts` com `MongoMemoryReplSet` | Transações reais em banco efêmero. SFU, Egress, Pusher, credenciais e S3 simulados. |
+| Corte físico | `tests/backend/livekit/audio-processing.test.ts` com `TEST_RECORDING_AUDIO=1`, FFmpeg e FFprobe no PATH | Uma faixa sintética Ogg/Opus, 2 s a 440 Hz seguidos de 2 s a 880 Hz. Saída AAC/M4A de 2 s, uma faixa de áudio, contagem de cruzamentos ascendentes dentro de 880 ± 25. O teste não mede o relógio do Egress. |
+| Interface | `tests/frontend/campaigns/recordings/` em happy-dom | Aviso, pausa, revisão, marcador e duas faixas simuladas. Ao buscar 12 s, o participante com entrada em 10 s deve estar em 2 s. Silenciar e revogar liberam os recursos. |
+| Mutação | Transformação Vite temporária, sem gravar mutações nas fontes | Oito casos ficaram vermelhos: simulação, expiração, ausência de JWT, falta de perfil, arquivamento, remoção de membro, câmera e leitura de áudio privado. O caso autorizado continuou verde. As mutações foram aplicadas em conjunto; não houve prova individual de cada entrada da recuperação. |
+
+O teste `reconciliation.test.ts` cobre entrada sem microfone, troca de SID, silêncio, retorno, mudança de sala, revogação, início com resposta perdida e pausa durante o início remoto. Em uma segunda rodada de mutação, remover a recuperação do LiveKit e o disparo pelo webhook derrubou os três casos esperados (subida, cron e webhook). Os demais pontos de entrada não receberam prova individual por mutação.
+
+`pnpm exec vitest run --changed origin/main --maxWorkers=3 --testTimeout=30000` selecionou 156 arquivos. Foram 1.663 sucessos e 11 falhas na primeira passagem, entre limites de tempo e asserções de campanhas, Maddox e Engramind. Os 11 casos passaram nas repetições com um worker, incluindo nova execução isolada das duas travas de turno com `--testTimeout=45000`. Não houve alteração em Maddox nem Engramind. A rodada ampliada antecede os últimos ajustes de recuperação e notificação e a inclusão de testes adicionais.
+
+Na rodada final, **99 testes em 22 arquivos passaram**, incluindo gravações, chamada, LiveKit, card administrativo e FFmpeg. `pnpm exec tsc --noEmit` terminou sem erros. O diagnóstico de 27 arquivos não encontrou erros nem avisos de TypeScript.
+
+## Aceite externo
+
+Todos os casos abaixo estão **bloqueados pela ausência de prévia**. Os testes locais não comprovam o aceite externo.
+
+| Casos | Ensaio a registrar |
+| --- | --- |
+| V01–V04 | Lobby e mesa sem gravação automática. Mestre e dois jogadores, cada um com sinal distinto antes e depois do início. Conferir três arquivos e ausência dos sinais anteriores. |
+| V05–V07 | Marcar, pausar mantendo a chamada e retomar. Buscar pelo marcador e verificar fisicamente a ausência do tom emitido na pausa. |
+| V08–V11 | Entrada tardia, troca de dispositivo, saída, retorno e desconexão do mestre. Comparar os períodos com a forma de onda. |
+| V12–V14 | Interromper e restaurar Hocuspocus e Pusher separadamente; verificar continuidade da chamada e reconciliação HTTP. |
+| V15–V17 | Falha individual, encerramento e reprodução. Medir o desvio entre faixas no início e no fim (meta ≤ 250 ms). Conferir o sinal posterior ao encerramento. |
+| V18–V20 | Comparar histórico, detalhe, GET, HEAD e Range como mestre, membro ativo, removido e terceiro antes e depois de compartilhar e restringir. |
+| V21–V23 | Confirmar exclusão física de objetos e versões, expiração antes do cron, preservação dos metadados e retomada após interrupção da finalização. |
+
+Antes do ensaio, verificar HTTPS, proteção dos logs, entrega de webhooks, conectividade LiveKit/MinIO, política de versões e bloqueio do bucket, Pusher, Hocuspocus, rotina de recuperação e executáveis de mídia. Capturar lobby, mesa, histórico, pausa, finalização e player sem dados privados. Registrar versões dos navegadores (inclusive WebKit), duração, memória, CPU, tamanho dos objetos e tempo de finalização. O limite anteriormente documentado de 2 CPUs e 2 GiB não comprova capacidade para três participantes.

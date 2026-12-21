@@ -7,6 +7,7 @@ import { usePreferences } from "../../call/preferences"
 import type { Campaign, CampaignMember } from "../../types"
 import type { Peer } from "@/features/livekit/client/session"
 import { CallAudio } from "./CallAudio"
+import { RecordingProvider } from '../recordings/RecordingPanel'
 
 export const CampaignQuery = createContext<ReturnType<typeof useCampaign> | null>(null)
 export function CampaignScope({ id, children }: { id: string; children: ReactNode }) {
@@ -17,7 +18,7 @@ export function CampaignScope({ id, children }: { id: string; children: ReactNod
         <CampaignQuery.Provider value={query}>
             {c?.status === "active" && !denied ? (
                 <CampaignCallProvider campaign={c} key={`${c.id}:${c.me.userId}:${c.me.id}`}>
-                    {children}
+                    <RecordingProvider campaign={c}>{children}</RecordingProvider>
                 </CampaignCallProvider>
             ) : (
                 children

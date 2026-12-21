@@ -5,6 +5,7 @@ import { config } from "@/features/livekit/server/config"
 import { campaignRoom, issue, opaque } from "@/features/livekit/server/tokens"
 import { admissions } from "@/features/livekit/server/recovery"
 import { withGate } from "@/features/livekit/server/rotation"
+import { scheduleRecordings } from '@/features/livekit/server/events'
 import { MemberModel } from "../../models"
 import { requireActiveCampaign, requireCampaignMember } from "../access"
 import type { CampaignCallAccess } from "@/features/livekit/types"
@@ -95,6 +96,7 @@ export async function admit(
             Date.parse(grant.expiresAt) <= Date.now()
         )
             throw stale()
+        scheduleRecordings(canonical)
         return { ...grant, accessVersion: version, participants }
     })
 }

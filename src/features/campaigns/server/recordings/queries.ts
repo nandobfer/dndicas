@@ -1,0 +1,165 @@
+import { deployment } from "@/lib/integrations/deployment"
+import { getFileObject, headFile } from "@/lib/storage/s3"
+import { sessions, segments, people, events, type Recording } from "../../models/recordings"
+import { duration, type Summary, type Detail, type Current } from "../../recordings/types"
+import { requireCampaignMember, missing } from "../access"
+import { wake } from "./recovery"
+import { retention } from "./commands"
+import { pathFor } from "./reconciliation"
+import { ok } from "@/lib/api/responses"
+const headers = { "Cache-Control": "private, no-store" }
+function summary(r: Recording): Summary {
+    const { _id: id, startedAt, endedAt, status, revision, visibility, expiresAt, count, duration } = r
+    return {
+        id,
+        startedAt,
+        endedAt,
+        status,
+        revision,
+        visibility,
+        expiresAt,
+        count,
+        duration,
+        audioStatus: r.audioStatus === "available" && expiresAt <= Date.now() ? "expired" : r.audioStatus,
+    }
+}
+export async function read(req: Request, id: string, user: string, parts: string[]) {
+    const { campaign, member } = await requireCampaignMember(id, user),
+        owner = campaign.ownerId === user && member.role === "owner"
+    const scope = {
+        instance: deployment("livekit").instance,
+        campaignId: String(campaign._id),
+    }
+    const [rid, folder, sid, file] = parts
+    if (rid === "current" && parts.length === 1) {
+        const r = await sessions().findOne({ ...scope, open: true }),
+            now = Date.now(),
+            last = r?.intervals.at(-1)
+        if (r && r.next <= now) wake()
+        const current: Current = {
+            now,
+            days: owner ? await retention() : 30,
+            owner,
+            revision: r?.revision ?? 0,
+            id: owner ? r?._id : undefined,
+            status: r?.status,
+            elapsed: r ? duration(r.intervals, now) : 0,
+            since: last && !last.end ? last.start : undefined,
+            waiting: r?.waiting,
+            warning: r?.warning,
+        }
+        return ok(current, { headers })
+    }
+    const allowed = {
+        ...scope,
+        open: false,
+        ...(owner ? {} : { visibility: "campaign" as const }),
+    }
+    if (!rid) {
+        const cursor = Number(new URL(req.url).searchParams.get("before")) || Number.MAX_SAFE_INTEGER
+        const rows = await sessions()
+            .find({ ...allowed, startedAt: { $lt: cursor } })
+            .sort({ startedAt: -1 })
+            .limit(21)
+            .toArray()
+        return ok(
+            {
+                items: rows.slice(0, 20).map(summary),
+                next: rows.length > 20 ? rows[19].startedAt : null,
+            },
+            { headers },
+        )
+    }
+    const r = await sessions().findOne({ ...allowed, _id: rid })
+    if (!r) throw missing()
+    const dto = summary(r)
+    if (parts.length === 4 && folder === "segments" && file === "audio" && dto.audioStatus === "available") {
+        const s = await segments().findOne({
+            session: rid,
+            _id: sid,
+            state: "ready",
+        })
+        if (!s) throw missing()
+        const key = pathFor(r, s),
+            size = (await headFile(key, r.storage)).contentLength
+        if (
+            !size ||
+            size !== s.bytes ||
+            !(await sessions().findOne({
+                ...allowed,
+                _id: rid,
+                revision: r.revision,
+                audioStatus: "available",
+                expiresAt: { $gt: Date.now() },
+            }))
+        )
+            throw missing()
+        const range = req.headers.get("range"),
+            h = new Headers({
+                ...headers,
+                "Accept-Ranges": "bytes",
+                "Content-Length": String(size),
+                "Content-Type": "audio/mp4",
+                "X-Content-Type-Options": "nosniff",
+            })
+        let start = 0,
+            end = size - 1
+        if (range !== null) {
+            const m = /^bytes=(\d*)-(\d*)$/.exec(range)
+            if (m) {
+                start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
+                if (m[1] && m[2]) end = Math.min(end, Number(m[2]))
+            }
+            if (!m || start > end)
+                return new Response(null, {
+                    status: 416,
+                    headers: { ...headers, "Content-Range": `bytes */${size}` },
+                })
+            h.set("Content-Range", `bytes ${start}-${end}/${size}`)
+            h.set("Content-Length", String(end - start + 1))
+        }
+        const body =
+            req.method === "HEAD"
+                ? null
+                : (
+                      await getFileObject(key, {
+                          target: r.storage,
+                          range: range ? `bytes=${start}-${end}` : undefined,
+                          signal: req.signal,
+                      })
+                  ).body
+        return new Response(body, { status: range ? 206 : 200, headers: h })
+    }
+    if (parts.length !== 1) throw missing()
+    const [members, tracks, marks] = await Promise.all([
+        people().find({ session: rid }).toArray(),
+        segments().find({ session: rid }).sort({ requested: 1 }).toArray(),
+        events().find({ session: rid, kind: "markers" }).sort({ at: 1 }).toArray(),
+    ])
+    const detail: Detail = {
+        ...dto,
+        owner,
+        intervals: r.intervals,
+        people: members.map(({ member: id, name, color, role, periods }) => ({
+            id,
+            name,
+            color,
+            role,
+            periods: periods.map(({ start, end }) => ({ start, end })),
+        })),
+        segments: tracks.map((s) => ({
+            id: s._id,
+            member: s.member,
+            start: s.start ?? s.requested,
+            end: s.end ?? s.requested,
+            gap: s.state !== "ready",
+        })),
+        markers: marks.map((m) => ({
+            id: m._id.split(":").at(-1)!,
+            at: m.at,
+            title: m.title!,
+        })),
+    }
+    if (!(await sessions().findOne({ ...allowed, _id: rid, revision: r.revision }))) throw missing()
+    return ok(detail, { headers })
+}

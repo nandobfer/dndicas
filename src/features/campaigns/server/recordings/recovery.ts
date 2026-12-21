@@ -1,0 +1,196 @@
+import { randomUUID } from "node:crypto"
+import mongoose from "mongoose"
+import { deployment } from "@/lib/integrations/deployment"
+import { recordingStorage, storageErrorInfo } from "@/lib/storage/s3"
+import { processAudio, InvalidRecordingAudio } from "@/features/livekit/server/audio-processing"
+import { logger } from "@/lib/logger"
+import { sessions, events, people, segments, indexes, type Recording } from "../../models/recordings"
+import { notify } from "./realtime"
+import { pathFor, reconcile } from "./reconciliation"
+
+async function finish(r: Recording): Promise<Partial<Recording> | null> {
+    const store = await recordingStorage(r.storage),
+        session = r._id
+    const deleting = r.audioStatus === "deleting" || r.expiresAt <= Date.now()
+    const rows = await segments().find({ session }).toArray()
+    for (const s of rows) {
+        if (!deleting && s.clean) continue
+        if (
+            !(await sessions().findOne({
+                _id: session,
+                claim: r.claim,
+                revision: r.revision,
+                until: { $gt: Date.now() },
+            }))
+        )
+            return null
+        const raw = pathFor(r, s, true),
+            out = pathFor(r, s)
+        if (!deleting && s.state === "process") {
+            try {
+                // A confirmação remota pode ter chegado em paralelo ao comando de pausa.
+                // Recalcule o corte no documento encerrado antes de promover qualquer arquivo.
+                const interval = r.intervals[s.interval],
+                    limit = Math.min(interval.end!, s.end!, s.cut ?? Infinity)
+                if (!Number.isFinite(limit) || !s.start || s.start < interval.start || limit <= s.start)
+                    throw new InvalidRecordingAudio("Intervalo inválido")
+                const { bytes, length } = await processAudio(r.storage, raw, out, limit - s.start)
+                s.state = "ready"
+                s.bytes = bytes
+                s.end = s.start! + length
+            } catch (error) {
+                await segments().updateOne({ _id: s._id }, { $inc: { attempts: 1 } })
+                if ((s.attempts ?? 0) < 3 || (!(error instanceof InvalidRecordingAudio) && storageErrorInfo(error).kind !== "not_found"))
+                    throw error
+                s.state = "gap"
+            }
+            await segments().replaceOne({ _id: s._id }, s)
+        }
+        if (s.state === "gap")
+            await events().updateOne(
+                { _id: "gap:" + s._id },
+                { $setOnInsert: { session, campaignId: r.campaignId, kind: "gap", at: s.requested } },
+                { upsert: true },
+            )
+        await store.remove(raw)
+        if (deleting || s.state === "gap") await store.remove(out)
+        await segments().updateOne({ _id: s._id }, { $set: { clean: true } })
+    }
+    const participants = await people().find({ session }).toArray()
+    for (const p of participants) {
+        const last = p.periods.at(-1)
+        if (last && !last.end) {
+            last.end = r.endedAt
+            await people().replaceOne({ _id: p._id }, p)
+        }
+    }
+    const gaps = rows.filter((s) => s.state === "gap").length,
+        valid = rows.filter((s) => s.state === "ready").length
+    return {
+        open: false,
+        count: participants.length,
+        gaps,
+        valid,
+        finalizedAt: r.finalizedAt ?? Date.now(),
+        status: gaps ? (valid ? "partial" : "failed") : "completed",
+        audioStatus: deleting ? (r.audioStatus === "deleting" ? "deleted" : "expired") : valid ? "available" : "unavailable",
+        ...(deleting ? { audioDeletedAt: Date.now() } : {}),
+    }
+}
+export async function step(r: Recording) {
+    let patch: Partial<Recording> | null
+    if (r.open) {
+        const { pending, waiting, warning } = await reconcile(r)
+        patch = { waiting, warning }
+        if (["starting", "resuming"].includes(r.status)) patch.status = "recording"
+        if (!pending && r.status === "pausing") patch.status = "paused"
+        if (!pending && r.status === "finalizing") patch = await finish(r)
+    } else patch = await finish(r)
+    if (!patch) return
+    const changed = Object.entries(patch).some(([k, v]) => r[k as keyof Recording] !== v)
+    const updated = await sessions().findOneAndUpdate(
+        { _id: r._id, claim: r.claim, revision: r.revision },
+        {
+            $set: { ...patch, attempts: 0, next: Date.now() + 1800 },
+            $inc: { revision: changed ? 1 : 0 },
+        },
+        { returnDocument: "after" },
+    )
+    if (updated && changed) {
+        const kind = !r.open ? updated.audioStatus : !updated.open ? "finalized" : updated.status
+        await events().insertOne({
+            _id: randomUUID(),
+            campaignId: r.campaignId,
+            session: r._id,
+            kind,
+            at: Date.now(),
+        })
+        await notify(updated, kind, !r.open && r.visibility === "campaign")
+    }
+}
+async function work(id: string) {
+    const claim = randomUUID(),
+        now = Date.now(),
+        filter = { _id: id, claim }
+    const r = await sessions().findOneAndUpdate(
+        {
+            _id: id,
+            instance: deployment("livekit").instance,
+            next: { $lte: now },
+            $or: [{ until: { $exists: false } }, { until: { $lte: now } }],
+        },
+        { $set: { claim, until: now + 60000 } },
+        { returnDocument: "after" },
+    )
+    if (!r) return
+    const timer = setInterval(
+        () =>
+            void sessions()
+                .updateOne(filter, { $set: { until: Date.now() + 60000 } })
+                .catch(() => {}),
+        15000,
+    )
+    try {
+        if (r.open || r.audioStatus === "deleting" || (r.audioStatus === "available" && r.expiresAt <= now)) await step(r)
+    } catch {
+        const updated = await sessions().findOneAndUpdate(
+            { ...filter, revision: r.revision },
+            {
+                $set: {
+                    warning: true,
+                    next: Date.now() + Math.min(30000, 1000 * 2 ** (r.attempts ?? 0)),
+                },
+                $inc: { attempts: 1, revision: r.warning ? 0 : 1 },
+            },
+            { returnDocument: "after" },
+        )
+        if (updated && !r.warning) await notify(updated, "retry")
+        logger.warn("Gravação pendente de recuperação.")
+    } finally {
+        clearInterval(timer)
+        await sessions().updateOne(filter, { $unset: { claim: 1, until: 1 } })
+    }
+}
+let timer: ReturnType<typeof setTimeout> | undefined
+let running = 0
+export function wake(delay = 0) {
+    if (timer && delay) return
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+        timer = undefined
+        void sweep().catch(() => logger.warn("Reconciliação pendente."))
+    }, delay)
+    timer.unref?.()
+}
+async function sweep() {
+    if (mongoose.connection.readyState !== 1) return
+    const instance = deployment("livekit").instance,
+        now = Date.now()
+    const rows = await sessions()
+        .find({
+            instance,
+            $or: [{ open: true }, { audioStatus: "deleting" }, { audioStatus: "available", expiresAt: { $lte: now } }],
+        })
+        .sort({ next: 1 })
+        .limit(24)
+        .toArray()
+    if (rows.length) wake(2000)
+    const jobs = rows.filter((r) => r.next <= now && (!r.until || r.until <= now)).slice(0, Math.max(0, 6 - running))
+    running += jobs.length
+    await Promise.allSettled(
+        jobs.map((r) =>
+            work(r._id).finally(() => {
+                running--
+            }),
+        ),
+    )
+}
+export async function recoverRecordings() {
+    await indexes()
+    await sweep()
+}
+export async function refreshCampaign(campaignId: string) {
+    if (mongoose.connection.readyState !== 1) return
+    const result = await sessions().updateOne({ campaignId, instance: deployment("livekit").instance, open: true }, { $set: { next: 0 } })
+    if (result.matchedCount) wake()
+}

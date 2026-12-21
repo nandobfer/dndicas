@@ -24,6 +24,7 @@ import { useCampaignPresence, presenceLabel } from "../hooks/useCampaignRealtime
 import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
 import {CampaignCall} from './call/CampaignCall'
+import { History } from './recordings/History'
 import { CampaignBadges } from "./CampaignCard"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CampaignPreparation } from "./preparation/CampaignPreparation"
@@ -173,7 +174,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                     </CampaignParticipantRow>
                 ))}
             </CampaignParticipants>
-            {active && <CampaignCall />}
+            {active ? <CampaignCall /> : <History campaign={campaign} />}
             {query.isError && <p role="alert">Não foi possível atualizar a campanha. Salvamento pausado até a reconexão.</p>}
             <CampaignPreparation key={`${id}:${campaign.me.id}:${campaign.status}`} campaign={campaign} paused={query.isError} presence={online}/>
             {editing && active && owner && (
