@@ -188,6 +188,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         spatialWrites = 0,
         chain = Promise.resolve(),
         bytes = 0
+    const tiles = tileCache(s.id)
     const link = await controller(
         s.id,
         (event) => {
@@ -255,10 +256,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             listeners.delete(refresh)
             presentations.delete(present)
             clearInterval(lifetime.timer)
+            tiles.dispose()
             remove()
         },
     )
-    const tiles = tileCache(s.id)
     const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
     function clearLight(p: Peer) {
         p.lightEpoch = (p.lightEpoch ?? 0) + 1
@@ -318,7 +319,14 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (!lights) return
             const measured = metrics()
             measured.queueMs = performance.now() - queued
-            const changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured)
+            let changes: Awaited<ReturnType<typeof tiles.preview>>
+            try {
+                changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured)
+            } catch (error) {
+                // A prévia é descartável: sem ela, o gesto segue e a reconstrução ao soltar entrega a luz.
+                log.warn({ err: error }, "campaign.vision.light-failed")
+                return
+            }
             if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return
             // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
             if (spatialWrites) return renderLights(id, p, false)

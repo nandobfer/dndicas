@@ -93,7 +93,8 @@ export class TableSession {
     private tiles: Record<string, string> = {}
     private memory?: import("../../exploration/schema").Manifest
     private visibleDrawings: Drawing[] = []
-    terrainPreview?: { at: number; parts: { x: number; y: number; img?: HTMLImageElement }[] }
+    /** Prévia de luz: retângulos do mapa com a imagem reduzida, esticada no desenho (sem imagem = escuro). */
+    terrainPreview?: { at: number; parts: { x: number; y: number; w: number; h: number; img?: HTMLImageElement }[] }
     private nextTerrain?: TableSession["terrainPreview"]
     private terrainEpoch = 0
     private terrainData = ""
@@ -291,19 +292,18 @@ export class TableSession {
             const { first, last } = m as Message & { first: boolean; last: boolean }
             this.terrainData = (first ? "" : this.terrainData) + m.chunk
             if (!last) return
-            const tiles = Object.entries(JSON.parse(this.terrainData) as Record<string, string>)
+            const tiles = Object.values(JSON.parse(this.terrainData) as Record<string, { r: [number, number, number, number]; d: string }>)
             this.terrainData = ""
             // A sala pode limpar a luz do novo gesto antes de enviar seu cancelamento.
             if (!tiles.length) return this.confirming.size ? this.clearNextTerrain() : this.clearTerrain()
             const epoch = ++this.terrainEpoch
             void Promise.all(
-                tiles.map(async ([key, data]) => {
-                    const [x, y] = key.split(":").map(Number)
-                    if (!data) return { x, y }
+                tiles.map(async ({ r: [x, y, w, h], d }) => {
+                    if (!d) return { x, y, w, h }
                     const img = new Image()
-                    img.src = "data:image/webp;base64," + data
+                    img.src = "data:image/webp;base64," + d
                     await img.decode()
-                    return { x, y, img }
+                    return { x, y, w, h, img }
                 }),
             )
                 .then((parts) => {

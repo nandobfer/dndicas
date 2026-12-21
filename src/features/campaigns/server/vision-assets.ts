@@ -1,8 +1,10 @@
 import sharp from "sharp"
-import { falloff } from "../vision/perception"
 import type { Perspective } from "./vision-projection"
 import { readAsset } from "./map-assets"
 import { snapshot } from "./maps"
+import { cropRaw, previewStep, rasterVisibility as rasterize, sceneOf, type Prepared, type Rect } from "./vision-raster"
+import { visionPool } from "./vision-pool"
+import type { PreviewResult, TilesResult } from "./vision-worker"
 
 export async function pixels(key: string, check?: () => Promise<void>) {
     const stream = await readAsset(key)
@@ -19,7 +21,7 @@ export async function pixels(key: string, check?: () => Promise<void>) {
         .raw()
         .toBuffer({ resolveWithObject: true })
 }
-type Image = Awaited<ReturnType<typeof pixels>>
+type Image = { data: Uint8Array; info: { width: number; height: number } }
 /** Tempos e contagens de uma atualização de luz ou reconstrução, sem dado do mapa. */
 export type VisionMetrics = {
     rasterMs: number
@@ -32,26 +34,14 @@ export type VisionMetrics = {
     step: number
     mode: "worker" | "process"
 }
-function timed<T>(metrics: VisionMetrics | undefined, field: "rasterMs" | "encodeMs", run: () => T) {
-    const started = performance.now()
-    try {
-        return run()
-    } finally {
-        if (metrics) metrics[field] += performance.now() - started
-    }
-}
-async function encode(metrics: VisionMetrics | undefined, run: () => Promise<Buffer>) {
-    const started = performance.now()
-    const result = await run()
-    if (metrics) metrics.encodeMs += performance.now() - started
-    return result.toString("base64")
-}
+/** Bloco da prévia de luz: retângulo `r` no mapa e a imagem reduzida (`""` = retângulo escuro). */
+export type PreviewPart = { r: Rect; d: string }
 export async function protectedImage(image: Image, view: Perspective) {
     const { width, height } = image.info
     const data = Buffer.alloc(width * height * 4)
     for (let y = 0; y < height; y += 64) {
         const strip = crop(image, view, 0, y, width, Math.min(64, height - y))
-        if (strip.any) (await strip.image.raw().toBuffer()).copy(data, y * width * 4)
+        if (strip.any) strip.data.copy(data, y * width * 4)
     }
     return sharp(data, { raw: { width, height, channels: 4 } })
         .png()
@@ -64,41 +54,20 @@ export function crop(
     y = 0,
     width = image.info.width,
     height = image.info.height,
-    allowed?: Buffer,
+    allowed?: Uint8Array,
 ) {
     const key = `${x}:${y}:${width}:${height}`
     const prepared = preparedTiles.get(view)
-    const { mask, channels } = prepared?.get(key) ?? rasterVisibility(view, x, y, width, height)
+    const ready = prepared?.get(key)
     prepared?.delete(key)
-    const data = Buffer.alloc(width * height * 4),
-        { base, tone } = view
-    let any = false
-    for (let index = 0; index < mask.length; index++) {
-        const m = mask[index],
-            offset = index * 5,
-            end = index * 4
-        if (!m || (allowed && !allowed[end + 3])) continue
-        const weight = channels[offset + 3] + base
-        const start = ((y + Math.floor(index / width)) * image.info.width + x + (index % width)) * 3
-        any = true
-        if (!weight)
-            data[end] =
-                data[end + 1] =
-                data[end + 2] =
-                    Math.round((image.data[start] * 0.299 + image.data[start + 1] * 0.587 + image.data[start + 2] * 0.114) * 0.45)
-        else {
-            const v = (m === 2 ? 1 : Math.max(0.1, base, channels[offset + 4])) / weight
-            for (let k = 0; k < 3; k++) data[end + k] = Math.round(image.data[start + k] * (channels[offset + k] + tone[k] * base) * v)
-        }
-        data[end + 3] = 255
-    }
+    const { any, data } = cropRaw(image, view, [x, y, width, height], 1, allowed, ready)
     return { any, data, image: sharp(data, { raw: { width, height, channels: 4 } }) }
 }
 // A projeção confirmada pode ser reutilizada pela sala. Limite por perspectiva
 // para que a rasterização de um mapa grande não retenha todos os canais.
-const preparedTiles = new WeakMap<Perspective, Map<string, ReturnType<typeof rasterVisibility>>>()
+const preparedTiles = new WeakMap<Perspective, Map<string, Prepared>>()
 export function discoveryMask(view: Perspective, x: number, y: number, width: number, height: number) {
-    const tiles = preparedTiles.get(view) ?? new Map<string, ReturnType<typeof rasterVisibility>>()
+    const tiles = preparedTiles.get(view) ?? new Map<string, Prepared>()
     const data = rasterVisibility(view, x, y, width, height)
     if (tiles.size < 8) {
         tiles.set(`${x}:${y}:${width}:${height}`, data)
@@ -107,36 +76,7 @@ export function discoveryMask(view: Perspective, x: number, y: number, width: nu
     return data.mask
 }
 export function rasterVisibility(view: Perspective, x: number, y: number, width: number, height: number) {
-    const n = width * height,
-        mask = new Uint8Array(n),
-        { base } = view
-    for (const o of view.observers)
-        o.raster(x, y, width, height, (i, d) => {
-            if (o.dark && d <= o.dark * o.dark) mask[i] = 2
-            else if (!mask[i]) mask[i] = 1
-        })
-    const channels = new Float32Array(n * 5)
-    for (const l of view.lights) {
-        if (
-            l.origin.x + l.radius < x ||
-            l.origin.y + l.radius < y ||
-            l.origin.x - l.radius >= x + width ||
-            l.origin.y - l.radius >= y + height
-        )
-            continue
-        l.raster(x, y, width, height, (i, d) => {
-            if (!mask[i]) return
-            const w = l.power * falloff(Math.sqrt(d), l.bright, l.radius),
-                k = i * 5
-            channels[k] += w * l.color[0]
-            channels[k + 1] += w * l.color[1]
-            channels[k + 2] += w * l.color[2]
-            channels[k + 3] += w
-            channels[k + 4] = Math.max(channels[k + 4], w)
-        })
-    }
-    if (!base) for (let i = 0; i < n; i++) if (mask[i] === 1 && !channels[i * 5 + 3]) mask[i] = 0
-    return { mask, channels }
+    return rasterize(view, [x, y, width, height])
 }
 export function tileKey(view: Perspective, x: number, y: number, size: number) {
     const touches = (o: Perspective["observers"][number] | Perspective["lights"][number]) =>
@@ -148,52 +88,115 @@ export function tileKey(view: Perspective, x: number, y: number, size: number) {
     const local = (o: (typeof observers)[number] | (typeof lights)[number]) => [o, o.blockers(x, y, size)]
     return JSON.stringify([x, y, view.base, view.tone, observers.map(local), lights.map(local)])
 }
-export async function previewTiles(
-    image: Image,
-    view: Perspective,
-    lights: Perspective["lights"],
-    keys: string[],
-    masks = new Map<string, Buffer>(),
-    metrics?: VisionMetrics,
-) {
+/** Caixa (inteira) das luzes que entraram, saíram ou mudaram na prévia. */
+export function changedLights(before: Perspective["lights"], after: Perspective["lights"]) {
+    const keys = (list: Perspective["lights"]) => new Map(list.map((l) => [JSON.stringify(l), l]))
+    const a = keys(before),
+        b = keys(after)
+    const changed = [...[...a].filter(([k]) => !b.has(k)), ...[...b].filter(([k]) => !a.has(k))].map(([, l]) => l)
+    if (!changed.length) return
+    return {
+        left: Math.floor(Math.min(...changed.map((l) => l.origin.x - l.radius))),
+        top: Math.floor(Math.min(...changed.map((l) => l.origin.y - l.radius))),
+        right: Math.ceil(Math.max(...changed.map((l) => l.origin.x + l.radius))),
+        bottom: Math.ceil(Math.max(...changed.map((l) => l.origin.y + l.radius))),
+    }
+}
+/**
+ * Prévia de luz durante o gesto: só a região das luzes que mudaram, em resolução reduzida, recortada
+ * aos pontos alterados. Blocos sem mudança ficam de fora; os pontos fora do recorte confirmado nunca aparecem.
+ */
+export async function previewTiles(image: Image, view: Perspective, lights: Perspective["lights"], keys: string[], metrics?: VisionMetrics) {
     const next = { ...view, lights },
-        changes: Record<string, string> = {}
-    const pending: Promise<void>[] = []
+        changes: Record<string, PreviewPart> = {},
+        box = changedLights(view.lights, lights)
+    if (!box) return changes
+    const regions: [string, Rect][] = []
     for (const key of keys) {
         const [x, y] = key.split(":").map(Number)
         if (tileKey(view, x, y, 256) === tileKey(next, x, y, 256)) continue
-        const w = Math.min(256, image.info.width - x),
-            h = Math.min(256, image.info.height - y)
-        let confirmed = masks.get(key)
-        if (!confirmed) {
-            confirmed = timed(metrics, "rasterMs", () => crop(image, view, x, y, w, h).data)
-            if (masks.size >= 32) masks.delete(masks.keys().next().value!)
-            masks.set(key, confirmed)
-        }
-        const part = timed(metrics, "rasterMs", () => crop(image, next, x, y, w, h, confirmed))
-        if (metrics) metrics.pixels += w * h
-        if (!part.any) changes[key] = ""
-        else
-            pending.push(
-                encode(metrics, () => part.image.webp({ quality: 72, effort: 0 }).toBuffer()).then((b) => {
-                    changes[key] = b
-                }),
-            )
-        if (pending.length === 8) await Promise.all(pending.splice(0))
+        const left = Math.max(x, box.left),
+            top = Math.max(y, box.top),
+            right = Math.min(x + 256, image.info.width, box.right),
+            bottom = Math.min(y + 256, image.info.height, box.bottom)
+        if (right > left && bottom > top) regions.push([key, [left, top, right - left, bottom - top]])
     }
-    await Promise.all(pending)
+    if (!regions.length) return changes
+    const step = previewStep(regions.reduce((n, [, r]) => n + r[2] * r[3], 0)),
+        pool = visionPool(),
+        id = pool.register(image),
+        scene = sceneOf(view),
+        nextScene = sceneOf(next)
+    if (metrics) metrics.step = step
+    await Promise.all(
+        regions.map(async ([key, rect]) => {
+            const run = await pool.run<PreviewResult>({ kind: "preview", image: id, scene, next: nextScene, rect, step }, "preview")
+            if (metrics) {
+                metrics.rasterMs += run.result.rasterMs
+                metrics.encodeMs += run.result.encodeMs
+                metrics.queueMs += run.queueMs
+                metrics.pixels += run.result.pixels
+                metrics.mode = run.mode
+            }
+            if (run.result.region) changes[key] = run.result.region
+        }),
+    )
     return changes
 }
+/** Blocos por tarefa da reconstrução: um mapa grande não monopoliza um worker. */
+const TILES_PER_TASK = 8
 export function tileCache(campaignId: string) {
-    let source: Promise<Image> | undefined
+    let source: Promise<Image> | undefined,
+        imageId: string | undefined,
+        disposed = false
     const cache = new Map<string, Promise<Record<string, string>>>()
     const parts = new Map<string, Promise<string>>()
+    const pool = visionPool()
+    async function load(map: { mapId: string; mapVersionId: string }) {
+        source ??= snapshot(campaignId, map.mapId, map.mapVersionId)
+            .then((r) => pixels(r.asset.storageKey))
+            .then((img) => {
+                if (!disposed) imageId = pool.register(img)
+                return img
+            })
+        return source
+    }
     async function render(view: Perspective, map: { mapId: string; mapVersionId: string }, metrics?: VisionMetrics) {
-        const image = await (source ??= snapshot(campaignId, map.mapId, map.mapVersionId).then((r) => pixels(r.asset.storageKey)))
+        const img = await load(map)
+        if (disposed) throw Error("sala encerrada")
+        const id = imageId ?? (imageId = pool.register(img))
         const tiles: Record<string, string> = {},
             size = 256,
-            { width, height } = image.info,
-            pending: Promise<void>[] = []
+            { width, height } = img.info,
+            scene = sceneOf(view),
+            waiting: Promise<void>[] = []
+        let batch: { key: string; rect: Rect; prepared?: Prepared; done: PromiseWithResolvers<string> }[] = []
+        const flush = () => {
+            if (!batch.length) return
+            const items = batch
+            batch = []
+            const prepared = items.map((i) => i.prepared)
+            const transfer = prepared.flatMap((p) => (p ? [p.mask.buffer as ArrayBuffer, p.channels.buffer as ArrayBuffer] : []))
+            pool.run<TilesResult>({ kind: "tiles", image: id, scene, rects: items.map((i) => i.rect), prepared }, "tiles", transfer).then(
+                (run) => {
+                    if (metrics) {
+                        metrics.rasterMs += run.result.rasterMs
+                        metrics.encodeMs += run.result.encodeMs
+                        metrics.queueMs = Math.max(metrics.queueMs, run.queueMs)
+                        metrics.mode = run.mode
+                    }
+                    items.forEach((i, n) => i.done.resolve(run.result.tiles[n]))
+                },
+                (error: Error) => {
+                    for (const i of items) {
+                        // Falha não fica no cache: a próxima reconstrução tenta de novo.
+                        if (parts.get(i.key) === i.done.promise) parts.delete(i.key)
+                        i.done.reject(error)
+                    }
+                },
+            )
+        }
+        if (metrics) metrics.mode = pool.mode
         for (let y = 0; y < height; y += size)
             for (let x = 0; x < width; x += size) {
                 const key = tileKey(view, x, y, size)
@@ -201,21 +204,26 @@ export function tileCache(campaignId: string) {
                 let encoded = parts.get(key)
                 if (metrics) metrics[encoded ? "cached" : "rendered"]++
                 if (!encoded) {
-                    const part = timed(metrics, "rasterMs", () =>
-                        crop(image, view, x, y, Math.min(size, width - x), Math.min(size, height - y)),
-                    )
-                    encoded = part.any ? encode(metrics, () => part.image.webp({ quality: 86, effort: 0 }).toBuffer()) : Promise.resolve("")
+                    const rect: Rect = [x, y, Math.min(size, width - x), Math.min(size, height - y)],
+                        ready = preparedTiles.get(view),
+                        name = rect.join(":"),
+                        prepared = ready?.get(name),
+                        done = Promise.withResolvers<string>()
+                    ready?.delete(name)
+                    batch.push({ key, rect, prepared, done })
+                    if (batch.length === TILES_PER_TASK) flush()
+                    encoded = done.promise
                     if (parts.size >= 128) parts.delete(parts.keys().next().value!)
                     parts.set(key, encoded)
                 }
-                pending.push(
+                waiting.push(
                     encoded.then((value) => {
                         if (value) tiles[`${x}:${y}`] = value
                     }),
                 )
-                if (pending.length === 8) await Promise.all(pending.splice(0))
             }
-        await Promise.all(pending)
+        flush()
+        await Promise.all(waiting)
         return tiles
     }
     async function get(view: Perspective, map: { mapId: string; mapVersionId: string }, metrics?: VisionMetrics) {
@@ -226,14 +234,24 @@ export function tileCache(campaignId: string) {
         const tiles = render(view, map, metrics)
         if (cache.size >= 4) cache.delete(cache.keys().next().value!)
         cache.set(key, tiles)
+        // Falha não fica no cache do escopo.
+        tiles.catch(() => {
+            if (cache.get(key) === tiles) cache.delete(key)
+        })
         return tiles
     }
-    const masks = new WeakMap<Perspective, Map<string, Buffer>>()
     return Object.assign(get, {
         async preview(view: Perspective, lights: Perspective["lights"], keys: string[], metrics?: VisionMetrics) {
-            let cache = masks.get(view)
-            if (!cache) masks.set(view, (cache = new Map()))
-            return source ? previewTiles(await source, view, lights, keys, cache, metrics) : {}
+            if (!source || disposed) return {}
+            return previewTiles(await source, view, lights, keys, metrics)
+        },
+        /** Libera o snapshot dos workers e os caches no fechamento da sala. */
+        dispose() {
+            disposed = true
+            if (imageId) pool.release(imageId)
+            imageId = undefined
+            cache.clear()
+            parts.clear()
         },
     })
 }
