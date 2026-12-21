@@ -49,7 +49,7 @@ vi.mock("@/lib/logger", async (importOriginal) => {
     return {
         ...original,
         loggerFor: (bindings: Record<string, unknown>) =>
-            bindings.module === "campaign-vision" ? { info: (data: object, msg: string) => logged({ ...bindings, ...data }, msg) } : original.loggerFor(bindings),
+            bindings.module === "campaign-vision" ? { info: (data: object, msg: string) => logged({ ...bindings, ...data }, msg), warn: (data: object, msg: string) => logged({ ...bindings, ...data }, msg) } : original.loggerFor(bindings),
     }
 })
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: vi.fn(async () => 1) }))
@@ -581,13 +581,13 @@ it("valida só o trecho novo a partir do último ponto aceito e responde com con
         clock.mockRestore()
     }
 })
-it("repassa o movimento validado mesmo com a luz da prévia ainda em cálculo", async () => {
+it.each(["em cálculo", "com falha"])("repassa o movimento validado mesmo com a luz da prévia %s", async (mode) => {
     torches = "dark"
     const { step, clock } = await corridorGesture()
     await admit(scope, actor("novo"), 3, true)
     receive({ id: "3", type: "join", payload: "" })
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
-    preview.mockImplementation(() => new Promise(() => {}))
+    preview.mockImplementation(() => (mode === "com falha" ? Promise.reject(Error("worker")) : new Promise(() => {})))
     try {
         expect(await step([10])).toMatchObject({ type: "allowed", count: 1 })
         await vi.waitFor(() => expect(preview).toHaveBeenCalled())
@@ -595,6 +595,11 @@ it("repassa o movimento validado mesmo com a luz da prévia ainda em cálculo", 
         expect(await step([30], 2)).toMatchObject({ type: "allowed", count: 3 })
         const frames = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "frame")
         expect(frames.at(-1)?.[1].items[0].position).toEqual({ x: 31, y: 2 })
+        // A prévia que falha só é descartada: a sala continua aberta.
+        expect(close).toBeTypeOf("function")
+        expect(revoke).not.toHaveBeenCalled()
+        if (mode === "com falha")
+            await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(expect.anything(), "campaign.vision.light-failed"))
     } finally {
         clock.mockRestore()
         preview.mockReset().mockImplementation(async (_view: Perspective, lights: Perspective["lights"]) => ({

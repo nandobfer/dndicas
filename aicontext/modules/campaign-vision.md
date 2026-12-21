@@ -38,4 +38,20 @@ Antes de calcular a percepção, a sala compara por membro o ambiente, a grade, 
 
 Durante comandos espaciais e trocas de perspectiva, a sala mantém a recomposição luminosa pendente. Quando o último comando termina, a sala revalida os gestos antes de entregar o recorte. Uma nova projeção da própria conexão invalida a prévia antiga.
 
-Os testes usam o replica set descartável em `tests/backend/campaigns`, e happy-dom em `tests/frontend/campaigns`. Para a prévia e os limites medidos, consulte [validação](../../docs/campaigns/validacao-dnd-96.md).
+## Rasterização fora do processo da sala (DND-118)
+
+- `server/vision-raster.ts` tem as funções puras: `sceneOf(view)` serializa a perspectiva (base, tom, observadores e luzes com os segmentos locais de `field().segments()`; cache por `WeakMap`), `hydrate` refaz os campos com `fieldOf`, `rasterVisibility`/`cropRaw` recortam e `previewRegion` monta a prévia. `segments()` é função para ficar fora do JSON de `scopeKey`/`tileKey`.
+- `vision/geometry.ts`: `raster(..., step)` amostra a grade exata de pixels inteiros (`sample(i, step, size) = min(i·step + ⌊step/2⌋, size-1)`). `step = 1` é o resultado de antes; com `step > 1` cada ponto é idêntico ao da resolução total.
+- `server/vision-pool.ts`: pool único em `globalThis` (`min(2, núcleos-1)`, mínimo 1; `VISION_POOL_SIZE` sobrescreve e `0` roda no processo), workers `server/vision-worker.ts` em `unref()`. A prévia de luz passa na frente dos blocos; a reconstrução vai em lotes de 8 blocos. O snapshot do mapa é copiado uma vez para `SharedArrayBuffer` (`register`) e liberado no fechamento da sala (`tileCache().dispose()` → `release`), com até 8 imagens por worker. Tarefa que passa de `VISION_TASK_TIMEOUT_MS` encerra e recria o worker; worker que não sobe duas vezes leva o pool para o processo, com `logger.error` uma vez. Máscaras preparadas pela exploração vão como buffers transferíveis.
+- Continuam no processo: `protectedImage` (download HTTP protegido) e `discoveryMask` (exploração, dentro da transação), com `step = 1`.
+- Nos testes, `tests/setup.ts` fixa `VISION_POOL_SIZE=0`; `vision-pool.test.ts` cobre os workers com `node:worker_threads` falso.
+
+### Prévia de luz reduzida
+
+`previewTiles` calcula, para cada bloco cuja `tileKey` mudou, a região bloco ∩ caixa das luzes que mudaram. No worker, recorta confirmado e novo nessa região na grade de `previewStep(area)` (2, ou 4 acima de `PREVIEW_AREA_BUDGET`), com `allowed` lido do alfa confirmado no mesmo ponto, e devolve só a caixa dos pontos alterados; bloco sem mudança não é enviado. Formato: `terrain-preview` com `{ "x:y": { r: [x, y, w, h], d: base64 | "" } }`; `{}` limpa. O cliente preenche `r` com o fundo escuro e desenha a imagem esticada (`drawImage(img, x, y, w, h)`); a máscara confirmada continua cobrindo o restante. Ao soltar, a reconstrução entrega os blocos em `step = 1`. Falha da prévia só descarta a atualização (`campaign.vision.light-failed` em `warn`).
+
+### Medições
+
+`loggerFor({ module: "campaign-vision", campaignId })` em `info`, sem coordenadas, chaves de bloco nem conteúdo: `campaign.vision.light` a cada prévia entregue (`rasterMs`, `encodeMs`, `queueMs`, `sendMs`, `tiles`, `bytes`, `step`, `pixels`, `mode`) e `campaign.vision.rebuild` a cada reconstrução (`totalMs`, `perspectiveMs`, `objects`, `rasterMs`, `encodeMs`, `queueMs`, `sendMs`, `tiles`, `rendered`, `cached`, `bytes`, `mode`). `mode: "process"` em produção indica que o worker não subiu.
+
+Os testes usam o replica set descartável em `tests/backend/campaigns`, e happy-dom em `tests/frontend/campaigns`. Para a prévia e os limites medidos, consulte [validação](../../docs/campaigns/validacao-dnd-96.md) e o protocolo de [fluidez do jogador](../../docs/campaigns/validacao-dnd-118.md).
