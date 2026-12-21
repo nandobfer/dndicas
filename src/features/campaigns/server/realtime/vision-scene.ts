@@ -16,7 +16,7 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
     const rows = await Tokens.find(scope).select("live").session(session).lean()
     const list = rows.flatMap((r) => (r.live ? [r.live] : [])).sort(resolveTokenOrder)
     const access = await tokenAccess(scope.campaignId, "", false, list, session, `/api/campaigns/${scope.campaignId}/table/tokens`, version)
-    const { graph: live, stamp, segments } = await readBarrierGeometry(scope, session)
+    const { graph: live, stamp, segments, pending } = await readBarrierGeometry(scope, session)
     const project = projectScene(list, access, live, grid)
     const members = (
         await MemberModel.find({ campaignId: scope.campaignId, status: "joined", role: { $ne: "owner" } })
@@ -34,7 +34,8 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
     }
     function build(memberId: string, owner: boolean, as?: string) {
         const perspective = view(memberId, owner)
-        const barriers = projectBarriers(live, stamp, owner)
+        // A preparação privada pendente é sinalizada só ao mestre (DND-117).
+        const barriers = { ...projectBarriers(live, stamp, owner), ...(owner && pending ? { pending: true } : {}) }
         if (!owner) barriers.doors = barriers.doors.filter((d) => knownDoor(perspective, d))
         const board: Board = {
             version,

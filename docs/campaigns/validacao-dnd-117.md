@@ -1,0 +1,34 @@
+# DND-117 · Validação de visão e colisão em mapas do battlemap e do editor de paredes na mesa
+
+Use a prévia com dois clientes ao mesmo tempo: o mestre (dono da campanha) e um jogador com personagem na cena.
+
+## Preparação
+
+1. Em **Campanhas → Preparação → Mapas**, gere (ou abra) um mapa pelo battlemap com duas salas ligadas por uma porta, aprove a revisão e **Salvar mapa**.
+2. Não use **Aplicar à cena**. Em **Cenas**, crie uma cena nova escolhendo esse mapa na biblioteca.
+
+## Aceite
+
+| # | Passos | Esperado |
+| --- | --- | --- |
+| 1 | Mestre: abra **Preparar** na cena nova e ligue **Paredes e portas**. | As paredes e a porta do battlemap aparecem no rascunho. Nenhum diálogo "Descartar o rascunho?" abre sozinho. |
+| 2 | Mestre: ative a cena. Jogador: com o token na primeira sala, arraste-o rápido em direção à segunda sala, com e sem Shift. | O token para antes da parede, sem aviso de erro. A segunda sala fica escura para o jogador. |
+| 3 | Mestre ou jogador: abra a porta e repita o arraste. Feche e tranque; depois marque a porta como secreta. | Com a porta aberta, o token passa e a segunda sala é revelada. Fechada, trancada ou secreta, bloqueia passagem e visão. O jogador não vê a porta secreta. |
+| 4 | Mestre: na mesa publicada, ligue e desligue **Paredes e portas** várias vezes, selecione e edite uma parede, sem recarregar. | Nenhum diálogo de descarte aparece, os cliques continuam funcionando e as edições valem na hora. |
+
+## Casos complementares
+
+- Cena criada antes da correção (mapa do battlemap sem paredes): em **Preparar → Paredes e portas**, use **Usar paredes do battlemap**. As paredes entram mescladas com os ajustes existentes; Ctrl/Cmd+Z desfaz. Se cruzarem uma parede da cena, a ação é recusada com orientação para revisar no battlemap.
+- Com a cena ativa e preparação privada não publicada, o editor de paredes da mesa mostra ao mestre o aviso "Há preparação privada nesta cena…". O jogador não vê o aviso.
+- Na preparação com troca de mapa pendente, **Descartar rascunho** abre a confirmação; **Voltar** fecha sem enviar e devolve o foco; **Confirmar descarte** envia uma vez.
+
+## Ensaios automatizados
+
+- `tests/frontend/campaigns/barrier-workspace.test.tsx`: carimbo vazio não abre o descarte, mesa publicada sem descarte e com aviso, confirmação única, botão do battlemap.
+- `tests/backend/campaigns/battlemaps.test.ts`: cena nova recebe a geometria e a ativação publica; versão sem geometria; comando `battlemap` com mesclagem, carimbo, permissão, conflito e desfazer.
+- `tests/backend/campaigns/barrier-access.test.ts`: `pending` só para o mestre; o jogador não recebe grafo, flags nem portas secretas.
+- `tests/backend/campaigns/battlemap-parity.test.ts`: grafo de `compilePlan` e o mesmo grafo traçado à mão têm os mesmos segmentos sólidos e a mesma colisão (arraste rápido, ponto bruto além da parede) e visão (porta aberta, fechada, trancada e secreta).
+
+## Pendências
+
+A conferência visual na prévia (itens 1 a 4) depende de navegador e fica aberta até ser feita com os dois clientes.

@@ -499,6 +499,8 @@ function Session({
                     active={editingWalls}
                     exit={() => setWalls(false)}
                     disabled={blocked || moving}
+                    draft={draft}
+                    working={barriers.isPending}
                     available={!sessionPaused && !pan && (draft || tools.mode === "select") && !placing}
                     send={barriers.mutate}
                     history={history}

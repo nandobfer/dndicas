@@ -10,7 +10,8 @@ import { corridor } from "../../backend/campaigns/barrier-fixture"
 import { toast } from "sonner"
 afterEach(cleanup)
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn() } }))
-function setup(owner: boolean, x = 35, canMove = true, locked = false, pendingMap = false) {
+type Extra = { draft?: boolean; stamp?: string; view?: Record<string, unknown> }
+function setup(owner: boolean, x = 35, canMove = true, locked = false, pendingMap = false, extra: Extra = {}) {
     const scope = toolScope(),
         send = vi.fn(),
         graph = corridor(),
@@ -30,17 +31,19 @@ function setup(owner: boolean, x = 35, canMove = true, locked = false, pendingMa
     }))
     const view = {
         pendingMap,
-        stamp: "s",
+        stamp: extra.stamp ?? "s",
+        ...extra.view,
         enabled: true,
         graph: owner ? graph : undefined,
         doors: [{ ...door, locked, a: { x: 105, y: 0 }, b: { x: 105, y: 70 } }],
     }
-    render(
+    const ui = (props: Extra = extra) => (
         <BarrierTools
             control={control}
             grid={initialGrid}
             active={owner}
             available
+            draft={props.draft ?? pendingMap}
             disabled={false}
             exit={vi.fn()}
             send={send}
@@ -48,13 +51,14 @@ function setup(owner: boolean, x = 35, canMove = true, locked = false, pendingMa
             history={vi.fn()}
             items={items}
             selection={[items[1]]}
-        />,
+        />
     )
+    const { rerender, unmount } = render(ui())
     const click = (y: number) =>
         act(() => {
             for (const type of ["pointerdown", "pointerup"]) scope.dispatch(new PointerEvent(type), { x: 105, y })
         })
-    return { click, send, door }
+    return { click, send, door, rerender: () => rerender(ui()), unmount }
 }
 it.each([true, false])("silencia apenas distância, controle=%s", (canMove) => {
     vi.clearAllMocks()
@@ -117,4 +121,44 @@ it("oferece só a operação ao jogador e prioriza o NPC selecionado", () => {
         open: true,
         token: { id: "Bia", revision: 1 },
     })
+})
+
+// DND-117: o carimbo vazio de uma cena sem barreiras gravadas nunca abre o descarte, e a mesa publicada não o oferece.
+it.each([false, true])("com carimbo vazio não abre o descarte ao entrar no editor (prepara\u00e7\u00e3o=%s)", (draft) => {
+    const { send, rerender } = setup(true, 35, true, false, false, { draft, stamp: "" })
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(screen.queryByText("Descartar rascunho")).toBeNull()
+    rerender()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(document.body.style.pointerEvents).not.toBe("none")
+    expect(send).not.toHaveBeenCalled()
+})
+it("a mesa publicada n\u00e3o oferece descarte e avisa s\u00f3 o mestre da prepara\u00e7\u00e3o pendente", () => {
+    setup(true, 35, true, false, true, { draft: false, view: { conflict: true, pending: true } })
+    expect(screen.queryByText("Descartar rascunho")).toBeNull()
+    expect(screen.getByRole("status").textContent).toContain("Publicar altera\u00e7\u00f5es")
+    cleanup()
+    setup(true, 35, true, false, false, { draft: false })
+    expect(screen.queryByText(/prepara\u00e7\u00e3o privada nesta cena/)).toBeNull()
+})
+it("descarte confirmado envia uma \u00fanica vez, reabre e n\u00e3o deixa camada bloqueando a p\u00e1gina", async () => {
+    const { send, unmount } = setup(true, 35, true, false, true)
+    const button = screen.getByText("Descartar rascunho")
+    fireEvent.click(button)
+    fireEvent.click(screen.getByText("Confirmar descarte"))
+    expect(send).toHaveBeenCalledOnce()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    fireEvent.click(button)
+    expect(screen.getByRole("alertdialog")).toBeTruthy()
+    unmount()
+    await waitFor(() => expect(document.body.style.pointerEvents).not.toBe("none"))
+    expect(send).toHaveBeenCalledOnce()
+})
+it("oferece as paredes do battlemap s\u00f3 na prepara\u00e7\u00e3o", () => {
+    const { send } = setup(true, 35, true, false, false, { draft: true, view: { battlemap: true } })
+    fireEvent.click(screen.getByText("Usar paredes do battlemap"))
+    expect(send).toHaveBeenCalledWith({ action: "battlemap", stamp: "s" })
+    cleanup()
+    setup(true, 35, true, false, false, { draft: false, view: { battlemap: true } })
+    expect(screen.queryByText("Usar paredes do battlemap")).toBeNull()
 })

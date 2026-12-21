@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
+import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -30,6 +31,8 @@ export function BarrierTools({
     redo,
     available,
     geometryOnly = false,
+    draft = false,
+    working = false,
 }: {
     control: Control
     view: Projection
@@ -45,12 +48,18 @@ export function BarrierTools({
     redo?: string
     available: boolean
     geometryOnly?: boolean
+    /** Preparação privada: só nela existe rascunho a descartar ou geometria do battlemap a mesclar. */
+    draft?: boolean
+    /** Um comando das barreiras aguarda o servidor. */
+    working?: boolean
 }) {
     const [mode, change] = useState<Mode>("Selecionar"),
         [id, select] = useState(""),
         [pending, ask] = useState<{ graph: Graph; description: string; stamp: string }>(),
         [candidate, choose] = useState<Portal>(),
-        [discarding, discard] = useState(""),
+        // Pedido explícito de descarte, preso ao carimbo do rascunho. O carimbo vazio (cena sem barreiras gravadas) é
+        // válido e nunca pode abrir o diálogo sozinho (DND-117).
+        [discarding, discard] = useState<{ stamp: string }>(),
         discardButton = useRef<HTMLButtonElement>(null)
     const g = view.graph,
         d = g?.doors.find((o) => o.id === id),
@@ -284,15 +293,33 @@ export function BarrierTools({
                     </Button>
                 )}
             </div>
-            {(view.conflict || view.pendingMap) && (
+            {draft && view.battlemap && (
+                <div className="space-y-1 border-t border-white/20 pt-2">
+                    <p className="text-xs text-slate-300">
+                        Este mapa tem paredes e portas aprovadas no battlemap. Elas entram mescladas com os ajustes da cena, como
+                        preparação privada.
+                    </p>
+                    <Button size="sm" disabled={disabled || working} onClick={() => send({ action: "battlemap", stamp })}>
+                        {working && <Loader2 className="animate-spin" aria-hidden />}
+                        Usar paredes do battlemap
+                    </Button>
+                </div>
+            )}
+            {!draft && view.pending && (
+                <p role="status" className="rounded-lg bg-amber-500/15 p-2 text-xs text-amber-200">
+                    Há preparação privada nesta cena. Os jogadores só a veem depois de <strong>Publicar alterações</strong> em
+                    Cenas.
+                </p>
+            )}
+            {draft && (view.conflict || view.pendingMap) && (
                 <p>
                     {view.conflict ? "Conflito com a mesa." : "Troca de mapa pendente."}{" "}
-                    <Button ref={discardButton} disabled={disabled} onClick={() => discard(stamp)}>
+                    <Button ref={discardButton} disabled={disabled} onClick={() => discard({ stamp })}>
                         Descartar rascunho
                     </Button>
                 </p>
             )}
-            {available && discarding === stamp && (
+            {draft && available && discarding?.stamp === stamp && (
                 <ConfirmDialog
                     open
                     title="Descartar o rascunho?"
@@ -300,12 +327,12 @@ export function BarrierTools({
                     variant="destructive"
                     confirmLabel="Confirmar descarte"
                     onOpenChange={() => {
-                        discard("")
+                        discard(undefined)
                         // Diálogo controlado, sem Trigger do Radix: o foco volta ao botão que o abriu.
                         setTimeout(() => discardButton.current?.focus(), 0)
                     }}
                     onConfirm={() => {
-                        discard("")
+                        discard(undefined)
                         send({ action: "discard", stamp })
                     }}
                 />

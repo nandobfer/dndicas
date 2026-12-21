@@ -39,6 +39,10 @@ export type Projection = {
     redo?: string
     conflict?: boolean
     pendingMap?: boolean
+    /** Só na preparação do mestre: a versão do mapa tem geometria salva pelo battlemap ainda não contida no rascunho. */
+    battlemap?: boolean
+    /** Só na mesa do mestre: a cena ativa tem preparação privada não publicada. */
+    pending?: boolean
 }
 export const emptyGraph = (): Graph => ({ vertices: [], walls: [], doors: [], enabled: false })
 export const barrierCommand = z.discriminatedUnion("action", [
@@ -57,5 +61,6 @@ export const draftCommand = z.union([
     visionCommand,
     barrierCommand,
     z.strictObject({ action: z.enum(["undo", "redo", "discard"]), stamp: z.string().max(50), operation: id.optional() }),
+    z.strictObject({ action: z.literal("battlemap"), stamp: z.string().max(50) }),
 ])
 export type DraftCommand = z.infer<typeof draftCommand>

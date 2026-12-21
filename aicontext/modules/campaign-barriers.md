@@ -15,6 +15,12 @@ Em **Cenas → Preparar**, no lobby ou na preparação privada durante a partida
 
 Ao arrastar uma parede, o encaixe parte de uma extremidade e aplica o mesmo deslocamento às duas. Shift suspende o encaixe. Fora da edição, soltar sobre o ícone com deslocamento de até 3 px opera a porta. Acima desse limite, o arraste começa no token móvel sob o ícone, mantendo o ponto de pega original.
 
+### Descarte, preparação pendente e paredes do battlemap (DND-117)
+
+- **Descartar rascunho** existe só na preparação (`BarrierTools` com `draft`) e só com `conflict` ou `pendingMap`. O pedido de descarte é um estado explícito `{ stamp }`: o carimbo vazio de uma cena sem documento em `campaign_scene_barriers` nunca abre o diálogo sozinho. **Voltar** limpa o pedido e devolve o foco ao gatilho; **Confirmar descarte** limpa antes de enviar.
+- Na mesa publicada, a projeção do dono traz `pending: true` quando a cena ativa tem `draft`, e o editor avisa que os jogadores só veem a preparação depois de **Publicar alterações** em Cenas. Jogadores nunca recebem `pending`.
+- Na preparação, `battlemap: true` (só dono, só `version === -1`) indica que a versão do mapa da cena tem geometria salva pelo battlemap ainda ausente do rascunho (comparação por `fingerprint`). O botão **Usar paredes do battlemap** envia `{ action: "battlemap", stamp }`: o servidor relê a geometria (`savedGeometry`), faz `reconcile(before, graph, false)` preservando ajustes e grava como edição do histórico (desfazível). Cruzamento com parede da cena devolve 409 sem gravar.
+
 ## Autoridade e transporte
 
 Cada obstrução invalida os quadros já enviados daquele caminho. Só uma nova amostra após o corte pode avançar o gesto. Em seleção mista, o caminho registra o movimento bruto e a prévia inclui o destino encaixado. A sala valida também esse último trecho. Durante o gesto, desenhos e tokens seguem o mesmo deslocamento autorizado. Ao soltar sem obstrução conhecida, a fila projeta o destino localmente. A recuperação usa o comando original.

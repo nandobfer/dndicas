@@ -1,4 +1,6 @@
 import mongoose, { type ClientSession } from "mongoose"
+import { createHash, randomUUID } from "node:crypto"
+import { MemberModel } from "../models"
 import { sceneBarriers } from "./barrier-scenes"
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
@@ -118,6 +120,39 @@ export async function calibrated(campaignId: string, mapId: string, version: str
     return v.grid
 }
 
+/**
+ * Cena nova com uma versão salva pelo battlemap recebe as paredes e portas aprovadas daquela versão como preparação
+ * privada, na mesma transação (DND-117). A publicação continua sendo a ativação explícita da cena.
+ */
+async function seedBattlemap(
+    campaign: Awaited<ReturnType<typeof requireCampaignOwner>>,
+    scene: InstanceType<typeof Scenes>,
+    actor: string,
+    realUserId: string | undefined,
+    session: ClientSession,
+) {
+    const campaignId = String(campaign._id),
+        sceneId = String(scene._id)
+    const { savedGeometry } = await import("./battlemaps/geometry")
+    const graph = await savedGeometry(campaignId, campaign.ownerId, scene.mapVersionId, session)
+    if (!graph) return false
+    const member = await MemberModel.findOne({ campaignId, userId: actor, status: "joined", role: "owner" }).select("_id").session(session).lean()
+    if (!member) return false
+    const { writePrivateBarrier } = await import("./barriers"),
+        operation = randomUUID()
+    const who = { campaignId, sceneId, actor, realUserId, memberId: String(member._id), version: -1 }
+    await writePrivateBarrier({
+        campaign,
+        scene,
+        who,
+        cmd: { action: "replace", stamp: "", graph },
+        operation,
+        signature: createHash("sha256").update(JSON.stringify([who, "battlemap", scene.mapVersionId])).digest("hex"),
+        session,
+    })
+    return true
+}
+
 export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
     const { id: actor, realUserId } = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     const path = (params as { path?: string[] }).path ?? [],
@@ -164,6 +199,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             }
         }
         const prior = campaign.table?.activeScene
+        let seeded = false
         let version = campaign.table?.version ?? 0
         const publish = action === "activate" || (action === "delete" && prior?.sceneId === target)
         if ((publish || action === "delete") && String(version) !== expected) throw conflict()
@@ -206,6 +242,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                 })
                 await scene.save({ session })
             }
+            if (action === "create") seeded = await seedBattlemap(campaign, scene, actor, realUserId, session)
         }
         if (publish) {
             version++
@@ -238,7 +275,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
             revision: scene.revision,
             version,
         }).save({ session })
-        return { changed: true, id, revision: scene.revision, version, publish }
+        return { changed: true, id, revision: scene.revision, version, publish, seeded }
     })
     const created = result.changed && ["create", "duplicate"].includes(action)
     if (result.changed) {
@@ -255,6 +292,7 @@ export const sceneRoute = withRoute<{ id: string }>(async ({ req, params }) => {
                 revision: result.revision,
                 version: result.version,
                 realUserId,
+                ...("seeded" in result && result.seeded ? { barriers: "battlemap" } : {}),
             },
         })
         await notifyScenes(campaignId, actor, result.publish ? result.version : undefined)

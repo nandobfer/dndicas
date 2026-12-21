@@ -8,4 +8,6 @@ const schema = new Schema<Entry>(
 schema.index({ campaignId: 1, id: 1, revision: -1 }, { unique: true })
 schema.index({ campaignId: 1, operation: 1 }, { unique: true })
 schema.index({ campaignId: 1, owner: 1, createdAt: -1 })
+// Geometria salva por versão de mapa (DND-117): `savedGeometry` na criação de cena e na preparação do mestre.
+schema.index({ campaignId: 1, "data.versionId": 1, createdAt: -1 }, { partialFilterExpression: { "data.lastSaved": { $exists: true } } })
 export const Versions = (models.BattlemapVersion as Model<Entry>) || model("BattlemapVersion", schema)

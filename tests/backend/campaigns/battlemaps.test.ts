@@ -487,3 +487,96 @@ it("imagens de battlemap não consomem nem são bloqueadas pela cota de mídia",
     await Jobs.collection.insertOne({ campaignId: id, createdBy: "owner", counts: true, status: "done", createdAt: new Date() })
     expect((await quota(who, { campaign: 1, user: 1 })).remaining).toBe(0)
 }, 30000)
+
+// DND-117: a geometria aprovada acompanha a versão do mapa escolhida pela biblioteca de cenas.
+function sceneCall(method: string, path: string[], revision: number, body?: unknown, version = 0) {
+    return sceneRoute(
+        new NextRequest("http://localhost/", {
+            method,
+            headers: {
+                "X-Operation": crypto.randomUUID(),
+                "If-Match": String(revision),
+                "X-Table-Version": String(version),
+                "Content-Type": "application/json",
+            },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+        { params: Promise.resolve({ id, path }) },
+    )
+}
+function prep(sceneId: string, revision: number, body?: unknown) {
+    return barriers(request(body === undefined ? "GET" : "POST", revision, body, crypto.randomUUID()), {
+        params: Promise.resolve(body === undefined ? { id, sceneId } : { id, sceneId, path: ["commands"] }),
+    })
+}
+it("cena nova pela biblioteca recebe as paredes do battlemap como preparação privada e a ativação as publica", async () => {
+    const d = await correctedMap()
+    const created = await sceneCall("POST", [], 0, { name: "Biblioteca", mapId: d.mapId, mapVersionId: d.versionId })
+    expect(created.status).toBe(201)
+    const { id: sceneId, revision } = (await created.json()).data
+    const scope = { campaignId: id, sceneId }
+    const row = await Barriers.findOne(scope).orFail()
+    expect(row.live.walls).toHaveLength(0)
+    expect(row.stamp).toBe("")
+    expect(row.draft?.walls).toHaveLength(d.current.graph.walls.length)
+    expect(row.draft?.doors.map((o) => o.secret)).toEqual(d.current.graph.doors.map((o) => o.secret))
+    expect(JSON.stringify(m.audit.mock.calls)).toContain('"barriers":"battlemap"')
+    expect((await CampaignModel.findById(id))?.table?.activeScene).toBeFalsy()
+    const view = (await (await prep(sceneId, revision)).json()).data
+    expect(view.battlemap).toBeUndefined()
+    expect(view.undo).toBeTruthy()
+    expect((await sceneCall("POST", [sceneId, "activate"], revision, undefined, 0)).status).toBe(200)
+    const published = await Barriers.findOne(scope).orFail()
+    expect(published.live.walls).toHaveLength(d.current.graph.walls.length)
+    expect(published.stamp).not.toBe("")
+    expect(published.draft).toBeUndefined()
+}, 30000)
+it("cena nova com versão sem geometria salva continua sem barreiras", async () => {
+    const d = await correctedMap()
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.lastSaved": 1 } })
+    const created = await sceneCall("POST", [], 0, { name: "Sem paredes", mapId: d.mapId, mapVersionId: d.versionId })
+    expect(created.status).toBe(201)
+    const { id: sceneId } = (await created.json()).data
+    expect(await Barriers.findOne({ campaignId: id, sceneId })).toBeNull()
+    expect(JSON.stringify(m.audit.mock.calls)).not.toContain('"barriers":"battlemap"')
+}, 30000)
+it("cena existente usa as paredes do battlemap mesclando ajustes, recusa conflito e carimbo antigo e permite desfazer", async () => {
+    const d = await correctedMap()
+    const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Antiga", revision: 1 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId }
+    const manual = emptyGraph()
+    append(manual, { a: { x: 700, y: 700 }, b: { x: 800, y: 700 } })
+    await Barriers.create({ ...scope, stamp: "manual", live: manual })
+    const view = (await (await prep(sceneId, 1)).json()).data
+    expect(view).toMatchObject({ battlemap: true, stamp: "manual" })
+    m.actor = "player"
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "manual" })).status).not.toBe(200)
+    m.actor = "owner"
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "outro" })).status).toBe(409)
+    expect((await prep(sceneId, 1, { action: "battlemap", stamp: "manual" })).status).toBe(200)
+    const merged = await Barriers.findOne(scope).orFail()
+    expect(merged.draft?.walls).toHaveLength(d.current.graph.walls.length + 1)
+    expect(merged.draft?.vertices.some((v) => v.x === 800 && v.y === 700)).toBe(true)
+    expect(merged.live.walls).toHaveLength(1)
+    const after = (await (await prep(sceneId, 2)).json()).data
+    expect(after.battlemap).toBeUndefined()
+    const undo = await prep(sceneId, 2, { action: "undo", stamp: merged.draftStamp, operation: after.undo })
+    expect(undo.status).toBe(200)
+    expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(1)
+}, 30000)
+it("recusa as paredes do battlemap quando cruzam uma parede da cena, sem gravar", async () => {
+    const d = await correctedMap()
+    const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Cruzada", revision: 1 })
+    const sceneId = String(scene._id),
+        scope = { campaignId: id, sceneId }
+    const manual = emptyGraph()
+    append(manual, { a: { x: 300, y: 300 }, b: { x: 300, y: 900 } })
+    await Barriers.create({ ...scope, stamp: "manual", live: manual })
+    const r = await prep(sceneId, 1, { action: "battlemap", stamp: "manual" })
+    expect(r.status).toBe(409)
+    expect(await r.text()).toContain("conflitos")
+    const row = await Barriers.findOne(scope).orFail()
+    expect(row.draft).toBeUndefined()
+    expect((await Scenes.findById(sceneId).orFail()).revision).toBe(1)
+}, 30000)
