@@ -511,6 +511,34 @@ it("projeta ao jogador quem alcança a porta e exclui o token com outra parede n
         (await publishEdit("barriers", { ...operate, revision: board.barriers!.doors[0].revision, stamp: board.barriers!.stamp })).status,
     ).toBe(200)
 })
+it("pede à sala para republicar e entrega a nova projeção ao alternar a operação pelos jogadores (DND-119)", async () => {
+    const { commitTable } = await import("@/features/campaigns/server/table-commands")
+    const { edit } = await import("@/features/campaigns/table/editor/schema")
+    await call(add())
+    const graph = corridor(),
+        door = graph.doors[0].id
+    expect((await publishEdit("barriers", { action: "replace", stamp: "", graph })).status).toBe(200)
+    for (const enabled of [false, true]) {
+        const stamp = (await read()).barriers!.stamp
+        let scene: import("@/features/campaigns/server/realtime/vision-scene").RoomScene | undefined
+        const headers = new Headers({ "If-Match": "1", "X-Access-Version": "1", "X-Operation": crypto.randomUUID() })
+        const res = await commitTable(
+            id,
+            headers,
+            { id: "gm", realUserId: "gm" },
+            edit.parse({ kind: "barriers", cmd: { action: "replace", stamp, graph: { ...graph, enabled } } }),
+            true,
+            (value) => {
+                scene = value
+            },
+        )
+        // Sem `refreshBarriers` a sala confirma ao mestre e não refaz o quadro de quem está conectado.
+        expect((await res.json()).data.refreshBarriers).toBe(true)
+        expect(scene).toBeDefined()
+        expect(scene!(responsible, false).board.barriers!.doors.map((d) => d.id)).toEqual(enabled ? [door] : [])
+        expect(scene!("", true).board.barriers!.doors.map((d) => d.id)).toEqual([door])
+    }
+})
 it("esconde as portas do jogador com a interação desligada sem mudar o bloqueio e registra a autoria (DND-119)", async () => {
     const { roomScene } = await import("@/features/campaigns/server/realtime/vision-scene")
     const { doorChange } = await import("@/features/campaigns/barriers/door-menu")

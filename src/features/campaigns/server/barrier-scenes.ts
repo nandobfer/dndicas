@@ -4,7 +4,7 @@ import { isDeepStrictEqual as same } from "node:util"
 import type { ClientSession } from "mongoose"
 import { Barriers, type BarrierRow } from "../models/barriers"
 import { emptyGraph, graph, type Graph, type Portal, type Projection } from "../barriers/schema"
-import { canReachDoor } from "../barriers/doors"
+import { doorReach } from "../barriers/doors"
 import type { View } from "../tokens/schema"
 import { span, wallsOf, resolveBlockingSegments } from "../barriers/geometry"
 import { validateBarrierGraph } from "../barriers/graph"
@@ -43,7 +43,9 @@ export function withReach(doors: Portal[], g: Graph, items: View[], size: number
         movers = items.filter((t) => t.canMove && (t.kind === "character" || t.kind === "npc"))
     return doors.map((p) => {
         const d = byId.get(p.id)
-        return { ...p, reach: d ? movers.filter((t) => canReachDoor(t, g, d, size)).map((t) => t.id) : [] }
+        if (!d || !movers.length) return { ...p, reach: [] }
+        const reaches = doorReach(g, d, size, p)
+        return { ...p, reach: movers.filter(reaches).map((t) => t.id) }
     })
 }
 /** Contrato privado da cena publicada para visão e iluminação. */

@@ -48,14 +48,28 @@ export function doorCandidates(items: View[], enabled: boolean, door: Portal, si
     return { tokens, distant: !door.open && eligible.length > 0 && !tokens.length }
 }
 export function canReachDoor(token: Shape, g: Graph, d: Door, size: number) {
-    const door = span(wallsOf(g).get(d.wall)!, d)
-    if (!g.enabled || d.secret || d.locked) return false
-    const hit = closest(token, door, size)
-    if (hit.distance > size + 1e-7) return false
+    return doorReach(g, d, size)(token)
+}
+/**
+ * Regra de alcance de uma porta preparada uma vez para vários tokens: o vão pode vir já projetado e os segmentos
+ * bloqueadores só são montados quando algum token está perto, no máximo uma vez por porta.
+ */
+export function doorReach(g: Graph, d: Door, size: number, projected?: Segment): (token: Shape) => boolean {
+    if (!g.enabled || d.secret || d.locked) return () => false
+    const door = projected ?? span(wallsOf(g).get(d.wall)!, d)
+    let blocking: ReturnType<typeof resolveBlockingSegments> | undefined
+    return (token) => {
+        const hit = closest(token, door, size)
+        if (hit.distance > size + 1e-7) return false
+        blocking ??= resolveBlockingSegments({ ...g, doors: g.doors.map((o) => (o.id === d.id ? { ...o, open: true } : o)) })
+        return clear(token, hit.point, blocking)
+    }
+}
+function clear(token: Shape, target: Point, blocking: ReturnType<typeof resolveBlockingSegments>) {
     const p = token.position,
-        v = diff(hit.point, p),
+        v = diff(target, p),
         normal = { x: -v.y, y: v.x }
-    return !resolveBlockingSegments({ ...g, doors: g.doors.map((o) => (o.id === d.id ? { ...o, open: true } : o)) }).some(({ a, b }) => {
+    return !blocking.some(({ a, b }) => {
         const u = diff(b, a),
             den = dot(normal, u),
             w = diff(a, p)
