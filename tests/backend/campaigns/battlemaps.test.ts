@@ -2,7 +2,7 @@ import { beforeEach, beforeAll, afterAll, it, vi, expect } from "vitest"
 import { NextRequest } from "next/server"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import mongoose from "mongoose"
-import { createHash } from "node:crypto"
+import AuditLog from "@/features/perfix/server/audit"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Versions } from "@/features/campaigns/models/battlemaps"
 import { Jobs } from "@/features/campaigns/models/media"
@@ -91,6 +91,16 @@ beforeEach(async () => {
     m.vision = true
     m.permissions = ["*"]
     vi.clearAllMocks()
+    // Mesmo registro que `recordAudit` → `logAction` grava em produção (`details.depois`).
+    m.audit.mockImplementation(async (input: { acao: string; entidade: string; entidadeId: string; userId: string; depois?: unknown }) => {
+        await AuditLog.create({
+            action: input.acao,
+            collectionName: input.entidade,
+            documentId: input.entidadeId,
+            userId: input.userId,
+            details: { depois: input.depois },
+        })
+    })
     m.generate.mockImplementation(async ({ dispatch, messages }) => {
         await dispatch()
         return {
@@ -596,9 +606,17 @@ async function forkSaved(d: Draft, secret: boolean, savedAt?: string) {
     delete approved.savedAt
     const data = { ...approved, revision: 1, saved: 1, lastSaved: content }
     if (savedAt) data.savedAt = savedAt
-    const base = { campaignId: id, owner: latest.owner, id: fork, signature: "x" }
+    const base = { campaignId: id, owner: latest.owner, id: fork, signature: "x" },
+        operation = crypto.randomUUID()
     await Versions.create({ ...base, revision: 0, operation: crypto.randomUUID(), data: approved })
-    await Versions.create({ ...base, revision: 1, operation: crypto.randomUUID(), data })
+    await Versions.create({ ...base, revision: 1, operation, data })
+    await AuditLog.create({
+        action: "ATUALIZAR",
+        collectionName: "Battlemap",
+        documentId: fork,
+        userId: latest.owner,
+        details: { depois: { campaignId: id, operation, action: "save", revision: 1 } },
+    })
 }
 async function sceneDoorSecret(d: Draft) {
     const created = await sceneCall("POST", [], 0, { name: `Cena ${crypto.randomUUID()}`, mapId: d.mapId, mapVersionId: d.versionId })
@@ -663,6 +681,47 @@ it.each([
     await new Promise((r) => setTimeout(r, 5))
     const resaved = await resave(a)
     expect(JSON.stringify(resaved.lastSaved)).toBe(JSON.stringify(a.lastSaved))
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    expect(await sceneDoorSecret(a)).toBe(true)
+}, 30000)
+it("rascunhos legados: salvar A de novo após B normalizando uma aprovação anterior ao DND-115 mantém a geometria de A", async () => {
+    const a = await correctedMap()
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, false)
+    await new Promise((r) => setTimeout(r, 5))
+    // Aprovação legada: `checked` sem `approval`. `save` a normaliza e grava `lastSaved` diferente do `current` anterior.
+    await Versions.updateOne({ id: a.id, revision: a.revision }, { $unset: { "data.current.approval": 1, "data.accepted.approval": 1 } })
+    const legacy = await data(call(a.id))
+    expect(legacy.current.approval).toBeUndefined()
+    const saved = await update(legacy, "save")
+    expect(saved.lastSaved?.approval).toBeDefined()
+    expect(saved.versionId).toBe(a.versionId)
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    expect(await sceneDoorSecret(a)).toBe(true)
+}, 30000)
+it("rascunhos legados: descartar com JSON não vazio num A já salvo, depois de B, mantém B", async () => {
+    const a = await correctedMap()
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, false)
+    await new Promise((r) => setTimeout(r, 5))
+    const d = await update(a, "discard", { motivo: "cliente da API" })
+    expect(d.saved).toBe(d.revision)
+    expect(JSON.stringify(d.lastSaved)).toBe(JSON.stringify(a.lastSaved))
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    expect(await sceneDoorSecret(a)).toBe(false)
+}, 30000)
+it("rascunhos legados sem auditoria: só a assinatura do Salvar mapa prova o salvamento", async () => {
+    const a = await correctedMap()
+    await new Promise((r) => setTimeout(r, 5))
+    await forkSaved(a, false)
+    await new Promise((r) => setTimeout(r, 5))
+    const discarded = await update(a, "discard")
+    await AuditLog.deleteMany({ documentId: a.id })
+    await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
+    expect(await sceneDoorSecret(a)).toBe(false)
+    await new Promise((r) => setTimeout(r, 5))
+    await update(discarded, "save")
+    await AuditLog.deleteMany({ documentId: a.id })
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(true)
 }, 30000)
