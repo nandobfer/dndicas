@@ -217,6 +217,29 @@ it("volta token e desenho juntos ao deslocamento aceito quando a sala recusa a s
     movement({ x: 220, y: 0 }, 2)
     expect(at()).toEqual([255, 220])
 })
+it.each(["depois", "antes"])("solta a seleção mista contra a parede com a recusa %s da soltura e grava para a sala parar no ponto aceito", (when) => {
+    const { move, movement, tool, commit } = mixedSetup()
+    move(110, 40)
+    movement({ x: 70, y: 0 }, 1)
+    move(250, 40)
+    if (when === "depois") movement()
+    tool.finish({ x: 250, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    // O grupo inteiro vai no comando; a sala encurta até o último ponto válido sem separar token e desenho.
+    expect(commit).toHaveBeenCalledOnce()
+    expect(commit.mock.calls[0][0]).toMatchObject({ action: "move", stamp: "inicial", path: expect.arrayContaining([{ x: 70, y: 0 }]) })
+})
+it("solta um token antes de a recusa chegar e grava o caminho inteiro para a sala parar no ponto aceito", () => {
+    const { actions, move, movement, tool } = setup()
+    move(60, 40)
+    movement({ x: 20, y: 0 }, 1)
+    move(180, 40)
+    tool.finish({ x: 180, y: 40 }, new PointerEvent("pointerup", { shiftKey: true }))
+    expect(actions.commit).toHaveBeenCalledOnce()
+    expect(actions.commit.mock.calls[0][0].path.slice(0, 2)).toEqual([
+        { x: 20, y: 0 },
+        { x: 140, y: 0 },
+    ])
+})
 it("envia só o trecho ainda não confirmado e retoma do ponto aceito pela sala", () => {
     const room = new TableSession({ id: "c", me: { userId: "p" } } as Campaign, "s", 1, new QueryClient(), vi.fn())
     const sent: { type: string; from?: number; value?: { path: { x: number }[] } }[] = []

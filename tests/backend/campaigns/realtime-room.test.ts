@@ -33,7 +33,10 @@ const reading = vi.fn(async () => {})
 let torches: false | "pair" | "dark" = false
 let enemy = false
 const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { preview, dispose() {} }) }))
+const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
+vi.mock("@/features/campaigns/server/vision-assets", () => ({
+    tileCache: () => Object.assign((...args: unknown[]) => rasterize(...args), { preview, dispose() {} }),
+}))
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
@@ -104,7 +107,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
         }
         return Response.json({
             data: {
-                vision: { empty: false, shared: false },
+                vision: { empty: false, shared: false, ...(observe?.member ? { as: observe.member } : {}) },
                 items: [
                     {
                         id: "a".repeat(24),
@@ -579,6 +582,43 @@ it("valida só o trecho novo a partir do último ponto aceito e responde com con
         expect(call()[4]).toEqual({ x: 30, y: 0 })
     } finally {
         clock.mockRestore()
+    }
+})
+it("responde aos quadros de movimento enquanto a reconstrução de quem entra espera os recortes", async () => {
+    const { step, clock } = await corridorGesture()
+    const pending = Promise.withResolvers<Record<string, string>>()
+    rasterize.mockImplementation(() => pending.promise)
+    try {
+        await admit(scope, actor("novo"), 3, true)
+        receive({ id: "3", type: "join", payload: "" })
+        await vi.waitFor(() => expect(rasterize).toHaveBeenCalled())
+        expect(await step([10, 20])).toMatchObject({ type: "allowed", count: 2 })
+        expect(await step([30], 2)).toMatchObject({ type: "allowed", count: 3 })
+        expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" }))
+        pending.resolve({})
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("3", expect.objectContaining({ type: "roster" })))
+    } finally {
+        clock.mockRestore()
+        rasterize.mockReset().mockImplementation(async () => ({}))
+    }
+})
+it("conta no log todos os blocos do lote completo na troca de perspectiva", async () => {
+    rasterize.mockImplementation(async () => ({ "0:0": "x", "1:0": "y" }))
+    try {
+        await joined()
+        const rebuilt = async (member: string) => {
+            logged.mockClear()
+            message("1", { type: "observe", member: member.padStart(24, "0") })
+            await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(expect.anything(), "campaign.vision.rebuild"))
+            return logged.mock.calls.find(([, msg]) => msg === "campaign.vision.rebuild")![0]
+        }
+        expect((await rebuilt("a")).tiles).toBe(2)
+        // Outro jogador com os mesmos fragmentos: o lote reenvia todos os blocos e o log conta todos.
+        const line = await rebuilt("b")
+        expect(send.mock.calls.filter(([id, m]) => id === "1" && m.type === "perspective").length).toBeGreaterThan(0)
+        expect(line.tiles).toBe(2)
+    } finally {
+        rasterize.mockReset().mockImplementation(async () => ({}))
     }
 })
 it.each(["em cálculo", "com falha"])("repassa o movimento validado mesmo com a luz da prévia %s", async (mode) => {

@@ -216,7 +216,8 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         finish(p, e) {
             const a = read()
             if (mixed) {
-                if (!a.blocked && !mixed.click && !blocked) mixed.move(p, e.shiftKey, true)
+                // Mesmo com recusa conhecida ou em trânsito, a soltura grava: a sala para o grupo no último ponto válido.
+                if (!a.blocked && !mixed.click) mixed.move(p, e.shiftKey, true)
                 if (cmd) a.send(cmd, true)
                 return reset()
             }
@@ -230,7 +231,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 return reset()
             }
             if (cmd?.action === "move" && (blocked || full)) {
-                if (blocked && !full && accepted && group.length === 1 && !a.blocked) {
+                if (blocked && !full && accepted && !a.blocked) {
                     const position = add(group[0].position, path[accepted - 1])
                     const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
                     if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit({ ...cmd, position, path: path.slice(0, accepted) }, end)

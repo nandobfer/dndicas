@@ -55,7 +55,7 @@ it("põe a prévia de luz na frente dos blocos e registra a imagem uma vez por w
     const second = pool.run(tiles(id), "tiles")
     const light = pool.run(preview(id), "preview")
     const [w] = workers
-    w.emit("online")
+    w.emit("message", { type: "ready" })
     expect(tasks(w).map((t) => t.task.kind)).toEqual(["tiles"])
     reply(w)
     expect((await first).result).toMatchObject({ tiles: ["ok"] })
@@ -77,14 +77,14 @@ it("encerra o worker que estoura o tempo, rejeita a tarefa e segue com um novo",
     const pool = await configureVisionPool({ size: 1, timeoutMs: 50 })
     const id = pool.register(image())
     const stuck = pool.run(tiles(id), "tiles")
-    workers[0].emit("online")
+    workers[0].emit("message", { type: "ready" })
     const failed = expect(stuck).rejects.toThrow("tempo esgotado")
     await vi.advanceTimersByTimeAsync(60)
     await failed
     expect(workers[0].terminate).toHaveBeenCalled()
     expect(workers).toHaveLength(2)
     const next = pool.run(tiles(id), "tiles")
-    workers[1].emit("online")
+    workers[1].emit("message", { type: "ready" })
     reply(workers[1])
     expect((await next).result).toMatchObject({ tiles: ["ok"] })
     // O snapshot é reenviado ao worker novo.
@@ -95,7 +95,7 @@ it("rejeita a tarefa de um worker que cai em execução e recria o worker", asyn
     const pool = await configureVisionPool({ size: 1 })
     const id = pool.register(image())
     const job = pool.run(tiles(id), "tiles")
-    workers[0].emit("online")
+    workers[0].emit("message", { type: "ready" })
     workers[0].emit("error", Error("falhou"))
     await expect(job).rejects.toThrow("falhou")
     expect(workers).toHaveLength(2)
@@ -113,6 +113,47 @@ it("sem worker disponível, avisa uma vez e roda no processo sem perder a tarefa
     expect(logger.error).toHaveBeenCalledOnce()
     await pool.run(tiles(id), "tiles")
     expect(workers).toHaveLength(2)
+})
+
+it("worker que sobe mas falha ao carregar o módulo não recebe a tarefa: cai para o processo", async () => {
+    const pool = await configureVisionPool({ size: 1 })
+    const id = pool.register(image())
+    const job = pool.run(tiles(id), "tiles")
+    for (const i of [0, 1]) {
+        // A thread sobe (`online`), mas a importação de uma dependência falha antes do `ready`.
+        workers[i].emit("online")
+        workers[i].emit("error", Error("Cannot find module 'sharp'"))
+    }
+    expect(await job).toMatchObject({ mode: "process", result: { tiles: ["local"] } })
+    expect(pool.mode).toBe("process")
+})
+
+it("worker que nunca confirma o módulo conta como falha de carga, sem rejeitar a tarefa", async () => {
+    vi.useFakeTimers()
+    const pool = await configureVisionPool({ size: 1, timeoutMs: 50 })
+    const id = pool.register(image())
+    const job = pool.run(tiles(id), "tiles")
+    await vi.advanceTimersByTimeAsync(60)
+    await vi.advanceTimersByTimeAsync(60)
+    expect(await job).toMatchObject({ mode: "process" })
+})
+
+it("ao fechar uma sala, descarta as tarefas dela e não trava a fila de outra sala", async () => {
+    const pool = await configureVisionPool({ size: 2 })
+    const closed = pool.register(image()),
+        open = pool.register(image())
+    const running = [pool.run(tiles(closed), "tiles"), pool.run(tiles(closed), "tiles")]
+    const queued = Array.from({ length: 5 }, () => pool.run(tiles(closed), "tiles"))
+    const other = pool.run(tiles(open), "tiles")
+    for (const w of workers) w.emit("message", { type: "ready" })
+    pool.release(closed)
+    for (const job of queued) await expect(job).rejects.toThrow("imagem liberada")
+    // Os dois workers terminam as tarefas da sala fechada e o próximo lote é o da outra sala.
+    for (const w of workers) reply(w)
+    await Promise.all(running)
+    const w = workers.find((x) => tasks(x).at(-1)?.task.image === open)!
+    reply(w)
+    expect((await other).result).toMatchObject({ tiles: ["ok"] })
 })
 
 it("com tamanho zero roda tudo no processo", async () => {

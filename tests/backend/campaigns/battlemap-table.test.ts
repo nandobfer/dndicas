@@ -231,7 +231,12 @@ async function playerCrosses(sceneId: string, d: Draft) {
     const blocked = await tokens(sceneId, move)
     expect(blocked.status).toBe(409)
     expect((await blocked.json()).code).toBe(MOVE_BLOCKED)
-    const open = { action: "operate", token: targets[0], door: view.doors[0].id, revision: view.doors[0].revision, stamp: view.stamp, open: true }
+    // Soltura contra a porta com trecho já percorrido: grava no último ponto válido em vez de voltar à origem.
+    const stopped = await tokens(sceneId, { ...move, path: [{ x: 20, y: 0 }] })
+    expect(stopped.status).toBe(200)
+    const halted: Board = (await (await tokens(sceneId)).json()).data
+    expect(halted.items[0].position.x).toBeCloseTo(x - 50)
+    const open = { action: "operate", token: references(halted.items)[0], door: view.doors[0].id, revision: view.doors[0].revision, stamp: view.stamp, open: true }
     // A porta aprovada chega fechada e só o mestre libera a operação pelos jogadores ("Permitir que jogadores abram…").
     expect((await operate(open)).status).toBe(409)
     m.actor = "gm"
@@ -254,7 +259,7 @@ async function playerCrosses(sceneId: string, d: Draft) {
     expect(opened.board.barriers!.stamp).not.toBe(allowed.stamp)
     expect(opened.perspective.sees({ x: x + 140, y })).toBe(true)
     const after: Board = (await (await tokens(sceneId)).json()).data
-    const moved = await tokens(sceneId, { ...move, targets: references(after.items), stamp: after.barriers!.stamp })
+    const moved = await tokens(sceneId, { ...move, position: { x: x + 70, y }, targets: references(after.items), stamp: after.barriers!.stamp })
     expect(moved.status).toBe(200)
     const final: Board = (await (await tokens(sceneId)).json()).data
     expect(final.items[0].position.x).toBeCloseTo(x + 70)

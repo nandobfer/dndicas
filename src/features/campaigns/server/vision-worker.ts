@@ -45,7 +45,10 @@ export type WorkerRequest =
     | { type: "image"; id: string; data: Uint8Array; width: number; height: number }
     | { type: "forget"; id: string }
     | { type: "task"; seq: number; task: VisionTask }
-export type WorkerReply = { type: "done"; seq: number; result: VisionResult } | { type: "failed"; seq: number; message: string }
+export type WorkerReply =
+    | { type: "ready" }
+    | { type: "done"; seq: number; result: VisionResult }
+    | { type: "failed"; seq: number; message: string }
 
 if (!isMainThread && parentPort && (workerData as { vision?: boolean } | null)?.vision) {
     const port = parentPort,
@@ -63,4 +66,6 @@ if (!isMainThread && parentPort && (workerData as { vision?: boolean } | null)?.
             )
         }
     })
+    // Só agora o módulo e as dependências (sharp) carregaram: a sala pode contar com este worker.
+    port.postMessage({ type: "ready" } satisfies WorkerReply)
 }

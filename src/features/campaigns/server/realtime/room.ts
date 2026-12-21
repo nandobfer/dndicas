@@ -14,7 +14,7 @@ import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requireActiveCampaign, requireCampaignMember, missing } from "../access"
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
-import { Gestures, advance, packet } from "./gestures"
+import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
 import { command } from "../../drawings/schema"
@@ -211,10 +211,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 // A soltura envia comando e logo em seguida encerra o mesmo gesto.
                 // Só esse encerramento aguarda a publicação (ou recusa) do comando.
-                if (
-                    (message.type === "cancel" && !committing.has(message.session)) ||
-                    (!spatialWrites && message.type === "frame" && "kind" in message.value)
-                ) {
+                // Sem gravação espacial na fila, o estado de colisão confirmado vale: quadros (inclusive de
+                // movimento) não esperam a reconstrução de quem entra nem os recortes. Com comando ou troca de
+                // perspectiva na fila, o contexto pode mudar e o quadro segue a ordem da fila.
+                if ((message.type === "cancel" && !committing.has(message.session)) || (!spatialWrites && message.type === "frame")) {
                     void handle(event, message).catch(() => link.close())
                     return
                 }
@@ -547,6 +547,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             operation,
             revision: Number(meta.get("revision")),
         }
+        const sentTiles = batch.board.vision.tiles
         const chunks = fragments(batch, generation)
         if (
             previous &&
@@ -566,7 +567,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         log.info(
             measurement({
                 ...measured,
-                tiles: Object.keys(diff).length,
+                tiles: Object.keys(sentTiles).length,
                 totalMs: performance.now() - started,
                 perspectiveMs: p.perspective?.calculationMs,
                 objects: p.perspective?.objects,
@@ -814,20 +815,27 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const group = value.targets.map((ref) => p.board.items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision))
             if (group.some((i) => !i)) return
             const delta = add(value.position, group[0]!.position, -1)
+            const gesture = gestures.current.get(p.member)!,
+                frame = m.type === "frame" ? m : undefined
+            if (!p.owner && staleCut(gesture, frame?.cut)) return
             if (!p.owner && ((value.stamp ?? "") !== stamp || (stamp && !scale))) {
+                cutTrail(gesture)
                 link.send(id, { type: "obstructed", session: m.session, sequence: m.sequence })
                 return
             }
             if (!p.owner && stamp) {
-                const gesture = gestures.current.get(p.member)!
-                const verdict = advance(gesture, (m.type === "frame" && m.from) || 0, value.path ?? [], delta, (path, start) =>
-                    validPrefix(
-                        group.map((t) => t!),
-                        path,
-                        scale,
-                        solid,
-                        start,
-                    ),
+                const context = JSON.stringify([stamp, scale, value.targets.map((r) => [r.id, r.revision])])
+                const verdict = advance(
+                    gesture,
+                    { from: frame?.from ?? 0, sent: value.path ?? [], delta, context, cut: frame?.cut },
+                    (path, start) =>
+                        validPrefix(
+                            group.map((t) => t!),
+                            path,
+                            scale,
+                            solid,
+                            start,
+                        ),
                 )
                 if (!verdict) return
                 if (verdict.blocked) {

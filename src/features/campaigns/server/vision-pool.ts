@@ -14,7 +14,14 @@ type Job = {
     resolve(run: VisionRun): void
     reject(error: Error): void
 }
-type Slot = { worker: Worker; online: boolean; loaded: string[]; job?: Job & { seq: number; timer: ReturnType<typeof setTimeout> } }
+type Slot = {
+    worker: Worker
+    /** Só depois do `ready` do módulo: o evento `online` sai antes de o worker carregar as dependências. */
+    online: boolean
+    loaded: string[]
+    job?: Job & { seq: number; timer: ReturnType<typeof setTimeout> }
+    lost(error: unknown): void
+}
 export type VisionPoolOptions = { size?: number; timeoutMs?: number; imagesPerWorker?: number }
 
 /** Tempo máximo de uma tarefa: passado o limite, o worker é encerrado e recriado. */
@@ -47,7 +54,7 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
         for (const slot of slots.splice(0)) {
             if (slot.job) {
                 clearTimeout(slot.job.timer)
-                queue(slot.job).unshift(slot.job)
+                requeue(slot.job)
             }
             void slot.worker.terminate()
         }
@@ -61,13 +68,14 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
             return fallback(error)
         }
         worker.unref()
-        const slot: Slot = { worker, online: false, loaded: [] }
+        const slot: Slot = { worker, online: false, loaded: [], lost: () => {} }
         slots.push(slot)
-        worker.on("online", () => {
-            slot.online = true
-            failures = 0
-        })
         worker.on("message", (reply: WorkerReply) => {
+            if (reply.type === "ready") {
+                slot.online = true
+                failures = 0
+                return
+            }
             const job = slot.job
             if (!job || job.seq !== reply.seq) return
             clearTimeout(job.timer)
@@ -87,16 +95,25 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
             // Um worker que cai antes de subir não chegou a rodar a tarefa: ela volta para a fila. Duas
             // quedas seguidas assim indicam ambiente sem suporte, e a sala segue no processo.
             if (!slot.online) {
-                if (job) queue(job).unshift(job)
+                if (job) requeue(job)
                 if (++failures >= 2) return fallback(error)
             } else job?.reject(error instanceof Error ? error : Error("worker encerrado"))
             spawn()
             dispatch()
         }
+        slot.lost = lost
         worker.on("error", lost)
         worker.on("exit", (code) => lost(Error(`worker encerrado (${code})`)))
     }
-    const queue = (job: Job) => (job.task.kind === "preview" ? previews : tiles)
+    /**
+     * Devolve à frente da fila a tarefa que o worker não chegou a executar. As máscaras já foram
+     * transferidas (buffers destacados): a tarefa volta sem elas e recalcula.
+     */
+    function requeue(job: Job) {
+        if (job.task.kind === "tiles") job.task = { ...job.task, prepared: job.task.prepared.map(() => undefined) }
+        job.transfer = []
+        ;(job.task.kind === "preview" ? previews : tiles).unshift(job)
+    }
     function start() {
         if (started || inline) return
         started = true
@@ -119,17 +136,20 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
         if (inline) return
         for (const slot of slots) {
             if (slot.job) continue
-            const job = previews.shift() ?? tiles.shift()
-            if (!job) return
-            if (!images.has(job.task.image)) {
+            let job = previews.shift() ?? tiles.shift()
+            // Tarefa de imagem já liberada não ocupa o slot: segue até uma executável ou o fim da fila.
+            while (job && !images.has(job.task.image)) {
                 job.reject(Error("imagem liberada"))
-                continue
+                job = previews.shift() ?? tiles.shift()
             }
+            if (!job) return
             load(slot, job.task.image)
             const queued = performance.now() - job.enqueued
             const id = ++seq
             const timer = setTimeout(() => {
                 if (slot.job?.seq !== id) return
+                // Worker que nem confirmou o módulo conta como falha de carga, não como tarefa lenta.
+                if (!slot.online) return slot.lost(Error("worker não confirmou o módulo"))
                 slot.job = undefined
                 job.reject(Error("tempo esgotado na rasterização"))
                 const index = slots.indexOf(slot)
@@ -170,6 +190,12 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
         },
         release(id: string) {
             if (!images.delete(id)) return
+            // As tarefas da sala fechada saem da fila na hora, sem esperar um slot livre.
+            for (const list of [previews, tiles])
+                for (const job of list.splice(0)) {
+                    if (job.task.image === id) job.reject(Error("imagem liberada"))
+                    else list.push(job)
+                }
             for (const slot of slots) {
                 const at = slot.loaded.indexOf(id)
                 if (at < 0) continue

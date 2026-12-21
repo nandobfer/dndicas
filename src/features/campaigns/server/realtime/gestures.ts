@@ -29,6 +29,8 @@ export const packet = z.discriminatedUnion("type", [
         ...common,
         /** Índice absoluto do primeiro ponto de `value.path`: o cliente reenvia só o trecho ainda não confirmado. */
         from: z.int().min(0).max(900).optional(),
+        /** Recusas que o cliente já aplicou: quadro de uma contagem menor é da trajetória cortada. */
+        cut: z.int().min(0).max(1_000_000).optional(),
         value: z.union([move, frame]),
     }),
     z.strictObject({ type: z.literal("cancel"), ...common }),
@@ -42,33 +44,58 @@ export const packet = z.discriminatedUnion("type", [
 ])
 export const RETENTION = 30000
 type Point = z.infer<typeof point>
-/** Cadeia já validada do gesto: quantos pontos do caminho passaram e o último deles. */
-export type Trail = { count: number; tip: Point }
+/**
+ * Cadeia já validada do gesto: quantos pontos do caminho passaram e o último deles.
+ * `cuts` conta as recusas enviadas (a trajetória cortada) e `context` identifica alvos,
+ * revisões, barreiras e grade em que a ponta foi validada.
+ */
+export type Trail = { count: number; tip: Point; cuts: number; context?: string }
 const MAX_PATH = 900
 const same = (a: Point | undefined, b: Point) => !!a && a.x === b.x && a.y === b.y
+const origin = () => ({ x: 0, y: 0 })
+function trailOf(gesture: { trail?: Trail }) {
+    return (gesture.trail ??= { count: 0, tip: origin(), cuts: 0 })
+}
+/** Quadro enviado antes de o cliente aplicar a última recusa: pertence à trajetória cortada. */
+export function staleCut(gesture: { trail?: Trail }, cut?: number) {
+    return cut !== undefined && cut !== trailOf(gesture).cuts
+}
+/** Toda recusa corta a trajetória: o cliente passa a enviar a contagem seguinte. */
+export function cutTrail(gesture: { trail?: Trail }) {
+    trailOf(gesture).cuts++
+}
 /**
  * Valida só o trecho novo do caminho, a partir do último ponto aceito (`tip`).
  * `sent` começa no índice absoluto `from`; o trecho já validado que ainda vem
  * no pacote (resposta em trânsito) é descartado depois de conferir a emenda.
  * `check` devolve quantos pontos de `path` passam partindo de `start`.
- * Sem retorno: quadro de um caminho que o servidor ainda não conhece (ignorar).
+ * Se o contexto da colisão mudou, a ponta anterior não vale: só o caminho inteiro é aceito.
+ * Sem retorno: quadro de um caminho que o servidor ainda não conhece ou de uma trajetória cortada (ignorar).
  */
 export function advance(
     gesture: { trail?: Trail },
-    from: number,
-    sent: Point[],
-    delta: Point,
+    frame: { from: number; sent: Point[]; delta: Point; context: string; cut?: number },
     check: (path: Point[], start: Point) => number,
 ): { blocked: boolean } | undefined {
-    let trail = (gesture.trail ??= { count: 0, tip: { x: 0, y: 0 } })
+    const { from, sent, delta, context } = frame,
+        trail = trailOf(gesture)
+    if (staleCut(gesture, frame.cut)) return
+    const refuse = () => {
+        cutTrail(gesture)
+        return { blocked: true }
+    }
+    if (trail.context !== context) {
+        Object.assign(trail, { count: 0, tip: origin(), context })
+        if (from) return refuse()
+    }
     if (from > trail.count) return
     const end = from + sent.length
-    if (end > MAX_PATH) return { blocked: true }
+    if (end > MAX_PATH) return refuse()
     const seam = trail.count && (end < trail.count || (from < trail.count && !same(sent[trail.count - 1 - from], trail.tip)))
     if (seam) {
         // O caminho completo (cliente antigo ou recuperação) recomeça da origem.
-        if (from) return { blocked: true }
-        trail = gesture.trail = { count: 0, tip: { x: 0, y: 0 } }
+        if (from) return refuse()
+        Object.assign(trail, { count: 0, tip: origin() })
     }
     const fresh = sent.slice(trail.count - from),
         steps = [...fresh, delta]
@@ -78,7 +105,7 @@ export function advance(
         trail.count += valid
         trail.tip = fresh[valid - 1]
     }
-    return { blocked: passed < steps.length }
+    return passed < steps.length ? refuse() : { blocked: false }
 }
 export class Gestures {
     attempts = new Map<string, { session: string; until: number }>()

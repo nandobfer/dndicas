@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
-import { applyBarriers, checkMovement, intendedPath } from "./barrier-commands"
+import { applyBarriers, blockedPrefix, checkMovement, intendedPath } from "./barrier-commands"
+import { MOVE_BLOCKED } from "../barriers/blocked"
 import { loadBarriers, projectBarriers } from "./barrier-scenes"
 import { readVision, knownDoor, visibleShape } from "./vision-projection"
 import { createHash } from "node:crypto"
@@ -18,7 +19,7 @@ import { edit, type Edit, type Ref } from "../table/editor/schema"
 import { newToken, point, type Token } from "../tokens/schema"
 import { shape, type Drawing } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
-import { add } from "../maps/geometry"
+import { add, type Point } from "../maps/geometry"
 import { visible } from "../tokens/permissions"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { invalid, forbidden } from "./preparation"
@@ -187,7 +188,7 @@ export async function commitTable(
                             if (entry && access(c.after).missing) throw conflict()
                         }
                 }
-                const path = entry
+                let path = entry
                     ? deltas.find((d) => d.path)?.path
                     : cmd.action === "move"
                       ? "position" in cmd
@@ -195,8 +196,25 @@ export async function commitTable(
                           : cmd.path
                       : undefined
                 const stamp = "stamp" in cmd ? cmd.stamp : undefined
-                if (!owner && tc.length && (entry || cmd.action === "move"))
-                    checkMovement(await loadBarriers(scope, session), tc, grid.size, stamp, path, cmd.action === "undo")
+                // Deslocamento do grupo encurtado pela colisão, aplicado também aos desenhos da seleção mista.
+                let shortened: Point | undefined
+                if (!owner && tc.length && (entry || cmd.action === "move")) {
+                    const row = await loadBarriers(scope, session)
+                    try {
+                        checkMovement(row, tc, grid.size, stamp, path, cmd.action === "undo")
+                    } catch (error) {
+                        // A soltura contra a parede grava o grupo inteiro no último ponto válido do caminho.
+                        const cut =
+                            !entry && stamp && cmd.action === "move" && error instanceof DomainError && error.code === MOVE_BLOCKED
+                                ? blockedPrefix(row, tc, grid.size, path)
+                                : undefined
+                        if (!cut || (!cut.delta.x && !cut.delta.y)) throw error
+                        for (const c of tc) if (c.before && c.after) c.after = { ...c.after, position: add(c.before.position, cut.delta) }
+                        path = cut.path
+                        shortened = cut.delta
+                        checkMovement(row, tc, grid.size, stamp, path)
+                    }
+                }
                 const delta = deltas.find((d) => d.barrier)?.barrier
                 const bc =
                     kind === "barriers" || kind === "vision" || delta
@@ -228,7 +246,15 @@ export async function commitTable(
                               session,
                           )
                         : undefined
-                    dc = drawingChanges(cmd, drawings, memberId, owner, dr, grid.size, authorName)
+                    dc = drawingChanges(
+                        shortened && kind === "group" && cmd.action === "move" ? { ...cmd, delta: shortened } : cmd,
+                        drawings,
+                        memberId,
+                        owner,
+                        dr,
+                        grid.size,
+                        authorName,
+                    )
                 }
                 if (drawings.size + dc.reduce((n, d) => n + Number(!!d.after) - Number(!!d.before), 0) > 500)
                     throw new DomainError(400, "Limite de 500 desenhos por cena atingido.")

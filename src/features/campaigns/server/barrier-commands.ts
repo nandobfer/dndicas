@@ -6,7 +6,7 @@ import type { BarrierChange } from "../models/table-operations"
 import { Barriers, type BarrierRow } from "../models/barriers"
 import { Tokens, type Change } from "../models/tokens"
 import { canReachDoor } from "../barriers/doors"
-import { validateGroupMovement } from "../barriers/collision"
+import { validPrefix, validateGroupMovement } from "../barriers/collision"
 import { resolveBlockingSegments, diff } from "../barriers/geometry"
 import type { Point } from "../maps/geometry"
 import { tokenAccess } from "./token-access"
@@ -77,6 +77,26 @@ export function checkMovement(row: BarrierRow, changes: Change[], size: number, 
         )
     )
         throw new DomainError(409, "Movimento bloqueado. Confira o caminho e tente novamente.", MOVE_BLOCKED)
+}
+/**
+ * Soltura recusada pela colisão: o maior trecho válido do caminho, para gravar o grupo inteiro
+ * parado no último ponto aceito em vez de devolvê-lo à origem. Sem trecho válido: `undefined`.
+ */
+export function blockedPrefix(row: BarrierRow, changes: Change[], size: number, path: Point[] = []) {
+    const moves = changes.flatMap(({ before, after }) => (before && after ? [{ token: before, end: diff(after.position, before.position) }] : []))
+    if (!moves.length) return
+    const steps = [...path, moves[0].end]
+    const passed = Math.min(
+        validPrefix(
+            moves.map((m) => m.token),
+            steps,
+            size,
+            resolveBlockingSegments(row.live),
+        ),
+        path.length,
+    )
+    if (!passed) return
+    return { delta: path[passed - 1], path: path.slice(0, passed) }
 }
 export function intendedPath(changes: Change[], position: Point, path: Point[] = []) {
     const origin = changes[0]?.before?.position

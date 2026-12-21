@@ -75,11 +75,14 @@ type Gesture = {
     as?: string
     /** Pontos do caminho já confirmados pela sala: os quadros seguintes levam só o restante. */
     acked?: number
+    /** Recusas aplicadas: a sala descarta os quadros enviados antes de cada corte. */
+    cuts?: number
 }
 /** Quadro com o caminho incremental: só os pontos a partir do último confirmado pela sala. */
-export function framePayload(value: Sample, acked = 0) {
-    if (!("action" in value) || !value.path || !acked || acked > value.path.length) return { value }
-    return { from: acked, value: { ...value, path: value.path.slice(acked) } }
+export function framePayload(value: Sample, acked = 0, cut = 0) {
+    if (!("action" in value) || !value.path) return { value }
+    if (!acked || acked > value.path.length) return { cut, value }
+    return { from: acked, cut, value: { ...value, path: value.path.slice(acked) } }
 }
 export function interpolate(a: Point, b: Point, elapsed: number) {
     const t = Math.max(0, Math.min(1, elapsed / 65))
@@ -237,7 +240,7 @@ export class TableSession {
             g.requested = now
         }
         if (g?.session && !g.truncated && now - g.last >= (g.dirty ? 50 : 500)) {
-            this.send({ type: "frame", session: g.session, sequence: ++g.seq, ...framePayload(g.value, g.acked) })
+            this.send({ type: "frame", session: g.session, sequence: ++g.seq, ...framePayload(g.value, g.acked, g.cuts) })
             g.last = now
             g.dirty = false
             if ("kind" in g.value && ["ping", "focus"].includes(g.value.kind)) this.gesture = undefined
@@ -461,6 +464,7 @@ export class TableSession {
             // mesmo os de sequência maior que ainda estão em trânsito.
             g.answered = blocked ? g.seq : m.sequence
             g.truncated = blocked
+            if (blocked) g.cuts = (g.cuts ?? 0) + 1
             if (Number.isSafeInteger(m.count) && m.count >= 0) g.acked = m.count
             this.movement?.(m.delta, m.count, blocked)
         }
