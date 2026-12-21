@@ -141,6 +141,12 @@ describe("segmentação das faixas", () => {
         // Recorte que confirma duas ocorrências ("agora agora"): cada janela pode ter ouvido uma delas, e nada sai.
         expect(trimHead(lone, false, previous, head, "agora agora").map((l) => l.text)).toEqual(["agora vamos"])
         expect(trimHead(chunkLines(chunks[1]!, "olha para a mesa, furioso.", null), false, { rows: first, timed: false }, head, "olha para a mesa e olha para a mesa").map((l) => l.text)).toEqual(["olha para a mesa, furioso."])
+        // Três "não" no recorte e duas palavras candidatas: "não não" se alinha em duas posições que se sobrepõem, as janelas
+        // podem dividir só o do meio, e nada sai. Com dois "não" no recorte, o alinhamento é único e a repetição sai.
+        const no = chunkLines(chunks[1]!, "não não, espera", null)
+        const before = { rows: chunkLines(chunks[0]!, "Eu disse não não", null), timed: false }
+        expect(trimHead(no, false, before, head, "não não não").map((l) => l.text)).toEqual(["não não, espera"])
+        expect(trimHead(no, false, before, head, "não não").map((l) => l.text)).toEqual(["espera"])
         // Recorte que não contém a repetição: são duas falas, e a borda fica (marcada `corte`, incerta).
         expect(trimHead(lone, false, previous, head, "silêncio").map((l) => l.text)).toEqual(["agora vamos"])
         expect(lone[0]!.corte).toBe(true)

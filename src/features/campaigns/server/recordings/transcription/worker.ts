@@ -371,8 +371,6 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
         // Recorte compartilhado de uma borda forçada transcrito à parte: a prova de quais palavras repetidas sem marcação
         // de tempo foram ditas uma vez só. Falha aqui não falha o trecho: a borda fica preservada e marcada `corte`.
         const bridge: Bridge = async (range, label) => {
-            // O recorte também vai ao provedor: entra no limite da sessão antes da chamada. Sem saldo, a borda fica.
-            if (!(await reserveBridge(track._id, chunk.session, claim, label, range.end - range.start, limit))) return null
             let clip: Uint8Array
             try {
                 clip = await extract(file, dir, { start: range.start - offset, end: range.end - offset })
@@ -380,6 +378,8 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
                 if (signal.aborted) throw new LostLease()
                 return null
             }
+            // Só o recorte extraído vai ao provedor: entra no limite da sessão logo antes da chamada. Sem saldo, a borda fica.
+            if (!(await reserveBridge(track._id, chunk.session, claim, label, range.end - range.start, limit))) return null
             const answer = await call(clip, `transcription:${track._id}:${label}:${claim}:${chunk.attempts}`)
             if (answer.ok) return answer.text
             if (answer.code === "aborted") throw new LostLease()

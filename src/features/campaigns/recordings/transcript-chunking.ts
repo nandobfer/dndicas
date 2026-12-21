@@ -219,7 +219,10 @@ function sameOccurrence(a: Range, b: Range, shared: Range) {
     return common > 0 && common >= SAME_OCCURRENCE * Math.min(a.end - a.start, b.end - b.start)
 }
 
-/** Quantas vezes `run` aparece seguido em `bridge`, sem sobreposição (as pontas do recorte podem vir truncadas). */
+/**
+ * Em quantas posições `run` se alinha seguido em `bridge`, contando os alinhamentos que se sobrepõem ("não não" em
+ * "não não não" são dois). As pontas do recorte podem vir truncadas.
+ */
 function inBridge(bridge: readonly Word[], run: readonly Word[]) {
     let count = 0
     for (let i = 0; i + run.length <= bridge.length; i++) {
@@ -229,10 +232,7 @@ function inBridge(bridge: readonly Word[], run: readonly Word[]) {
                 w = run[j]!.key
             ok = b === w || (i + j === 0 && w.endsWith(b)) || (i + j === bridge.length - 1 && w.startsWith(b))
         }
-        if (ok) {
-            count++
-            i += run.length - 1
-        }
+        if (ok) count++
     }
     return count
 }

@@ -583,6 +583,36 @@ describe("revisão adversarial: retomada, concorrência e bordas", () => {
         expect(rows.every((l) => l.uncertain.includes("corte"))).toBe(true)
     })
 
+    it("recorte que falha no FFmpeg não consome o limite dos trechos principais", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 90000, [])
+        texts.set("A:0", "Então, agora")
+        texts.set("A:1", "agora vamos")
+        texts.set("A:2", "E seguimos.")
+        texts.set("A:0-1", "agora")
+        mock.settings.attribution.enabled = false
+        // A extração do recorte compartilhado (só ele tem a duração da sobreposição) falha; a dos trechos funciona.
+        const real = mock.extract.getMockImplementation()!
+        mock.extract.mockImplementation(async (file: string, dir: string, range: { start: number; end: number }) => {
+            if (range.end - range.start === SHARED) throw new Error("ffmpeg")
+            return real(file, dir, range)
+        })
+        await queueTranscript(r)
+        // Os três trechos cabem no limite só sem a reserva do recorte.
+        const windows = planChunks([{ start: 0, end: 90000 }], 90000).reduce((sum, c) => sum + c.end - c.start, 0)
+        mock.settings.transcription.maxMinutesPerSession = windows / 60000
+        await drain()
+        const all = await chunks().find({ session: "s1" }).toArray()
+        expect(all.map((c) => c.state)).toEqual(["done", "done", "done"])
+        expect((await transcripts().findOne({ _id: "s1" }))!.spoken).toBe(windows)
+        expect((await tracks().findOne({ _id: "A" }))!.bridges ?? []).toEqual([])
+        const keys = mock.transcribe.mock.calls.map(([req]) => chunkOf(req.consumption.key))
+        expect(keys.filter((k) => k.includes("-"))).toEqual([])
+        const rows = await page("s1")
+        expect(rows.map((l) => l.text)).toEqual(["Então, agora", "agora vamos", "E seguimos."])
+        expect(rows.every((l) => l.uncertain.includes("corte"))).toBe(true)
+    })
+
     it("repetir a borda depois de uma queda não soma o recorte duas vezes no limite", async () => {
         const r = await seed()
         await track("s1", "A", m.a, T0, 90000, [])
