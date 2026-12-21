@@ -153,14 +153,32 @@ it("a confirmação da soltura anterior só renova a revisão da alça em curso;
     tool.start(knob, new PointerEvent("pointerdown"))
     tool.move(p, new PointerEvent("pointermove"))
     a.items = [{ ...a.selected[0], revision: 2 }, a.items[1]]
+    vi.mocked(a.send).mockClear()
     expect(stale()).toBe(false)
     expect(state.local[0].rotation).toBe(30)
+    // Com o ponteiro parado, a prévia dos observadores segue com a revisão confirmada.
+    expect(a.send).toHaveBeenCalledExactlyOnceWith({
+        action: "transform",
+        target: { id: "a", revision: 2 },
+        position: a.selected[0].position,
+        size: a.selected[0].size,
+        rotation: 30,
+    })
     tool.finish(p, new PointerEvent("pointerup"))
     expect(a.commit).toHaveBeenCalledExactlyOnceWith({ action: "edit", targets: [{ id: "a", revision: 2 }], patch: { rotation: 30 } })
     tool.start(knob, new PointerEvent("pointerdown"))
     tool.move(p, new PointerEvent("pointermove"))
     a.items = [{ ...a.selected[0], revision: 3, size: { width: 2, height: 2 } }, a.items[1]]
     expect(stale()).toBe(true)
+})
+it("trocar o recorte em outra aba cancela o redimensionamento em curso", () => {
+    const { tool, a, stale } = handles()
+    tool.start(handle, new PointerEvent("pointerdown"))
+    tool.move({ x: 168, y: 91 }, new PointerEvent("pointermove"))
+    a.items = [{ ...a.selected[0], revision: 2, circle: true }, a.items[1]]
+    expect(stale()).toBe(true)
+    a.items = [{ ...a.selected[0], revision: 2 }, a.items[1]]
+    expect(stale()).toBe(false)
 })
 it("Esc cancela o gesto da alça sem gravar e encerra a prévia", () => {
     const { tool, state, a } = handles()

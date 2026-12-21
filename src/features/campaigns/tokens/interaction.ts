@@ -355,9 +355,11 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             paint()
         },
         obstructed: () => blocked,
-        stale: () =>
-            (!!start && stamp !== read().stamp) ||
-            group.some((t) => {
+        stale: () => {
+            let renewed = false
+            const stale =
+                (!!start && stamp !== read().stamp) ||
+                group.some((t) => {
                 const current = read().items.find((i) => i.id === t.id)
                 if (!current || current.canMove !== t.canMove) return true
                 // A confirmação de uma soltura anterior só troca a revisão: a captura segue se a forma usada no início não mudou.
@@ -368,11 +370,20 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                     current.position.x === t.position.x &&
                     current.position.y === t.position.y &&
                     (!handle ||
-                        (current.size.width === t.size.width && current.size.height === t.size.height && current.rotation === t.rotation))
-                )
+                        (current.size.width === t.size.width &&
+                            current.size.height === t.size.height &&
+                            current.rotation === t.rotation &&
+                            // O recorte decide entre lado único e dois lados no redimensionamento.
+                            (mode !== "resize" || current.circle === t.circle)))
+                ) {
                     group = group.map((i) => (i === t ? current : i))
-                else if (current.revision !== t.revision) return true
+                    renewed = handle
+                } else if (current.revision !== t.revision) return true
                 return false
-            }),
+            })
+            // A prévia já enviada levava a revisão antiga, que a sala descarta: reenvia com a nova sem esperar o ponteiro.
+            if (!stale && renewed && streaming) transform()
+            return stale
+        },
     }
 }
