@@ -534,6 +534,9 @@ describe("revisão adversarial: retomada, concorrência e bordas", () => {
         texts.set("A:0", "Era uma vez um dragão que dormia sobre o ouro")
         texts.set("A:1", "dormia sobre o ouro até que três heróis chegaram à caverna")
         texts.set("A:2", "chegaram à caverna em silêncio.")
+        // O recorte compartilhado de cada borda, transcrito à parte, prova o que foi dito uma vez só.
+        texts.set("A:0-1", "ormia sobre o ouro")
+        texts.set("A:1-2", "chegaram à caverna")
         mock.settings.attribution.enabled = false
         await queueTranscript(r)
         await drain()
@@ -541,6 +544,24 @@ describe("revisão adversarial: retomada, concorrência e bordas", () => {
         expect(rows.map((l) => l.text).join(" ")).toBe("Era uma vez um dragão que dormia sobre o ouro até que três heróis chegaram à caverna em silêncio.")
         // O original da máquina de cada linha é o texto já reconciliado; nada inventado.
         expect(rows.every((l) => l.uncertain.includes("corte"))).toBe(true)
+        // O recorte é uma chamada à parte, com chave de consumo própria.
+        const keys = mock.transcribe.mock.calls.map(([req]) => chunkOf(req.consumption.key))
+        expect(keys.filter((k) => k === "A:0-1")).toHaveLength(1)
+        expect(keys.filter((k) => k === "A:1-2")).toHaveLength(1)
+    })
+
+    it("corte forçado sem marcação de tempo e recorte que falha preserva a borda inteira, sem falhar o trecho", async () => {
+        const r = await seed()
+        await track("s1", "A", m.a, T0, 90000, [])
+        texts.set("A:0", "Então, agora")
+        texts.set("A:1", "agora vamos.")
+        texts.set("A:2", "E seguimos.")
+        texts.set("A:0-1", "fail")
+        mock.settings.attribution.enabled = false
+        await queueTranscript(r)
+        await drain()
+        expect((await page("s1")).map((l) => l.text)).toEqual(["Então, agora", "agora vamos.", "E seguimos."])
+        expect((await chunks().find({}).toArray()).every((c) => c.state === "done")).toBe(true)
     })
 
     it("queda no meio de 'Tentar de novo' não prende a sessão e a mesma operação pode ser repetida", async () => {

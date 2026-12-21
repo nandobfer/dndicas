@@ -138,13 +138,10 @@ const wordsOf = (text: string): Word[] =>
         .map((raw) => ({ raw, key: normalizeSearch(raw).replace(/[^\p{L}\p{N}]+/gu, "") }))
 
 /**
- * Quantas palavras do fim de `before` se repetem no começo de `after` (a fala da sobreposição transcrita pelos dois
- * trechos). Sem acento, caixa e pontuação; a primeira palavra de `after` e a última de `before` podem vir truncadas
- * pelo corte. Por padrão exige ao menos duas palavras idênticas, para não cortar fala por coincidência.
+ * Maior `k` em que as `k` últimas palavras de `x` repetem as `k` primeiras de `y`, aceito por `accept`. Sem acento,
+ * caixa e pontuação; a primeira palavra de `y` e a última de `x` podem vir truncadas pelo corte.
  */
-export function overlapWords(before: string, after: string, max = 24, min = 2) {
-    const x = wordsOf(before).filter((w) => w.key),
-        y = wordsOf(after).filter((w) => w.key)
+function overlapCount(x: readonly Word[], y: readonly Word[], max: number, min: number, accept: (k: number) => boolean = () => true) {
     for (let k = Math.min(max, x.length, y.length); k >= Math.max(1, min); k--) {
         let exact = 0,
             ok = true
@@ -154,9 +151,22 @@ export function overlapWords(before: string, after: string, max = 24, min = 2) {
             if (a === b) exact++
             else if (!((j === 0 && a.endsWith(b)) || (j === k - 1 && b.startsWith(a)))) ok = false
         }
-        if (ok && exact >= min) return k
+        if (ok && exact >= min && accept(k)) return k
     }
     return 0
+}
+
+/**
+ * Quantas palavras do fim de `before` se repetem no começo de `after` (só texto, sem prova de que são a mesma fala).
+ * Por padrão exige ao menos duas palavras idênticas.
+ */
+export function overlapWords(before: string, after: string, max = 24, min = 2) {
+    return overlapCount(
+        wordsOf(before).filter((w) => w.key),
+        wordsOf(after).filter((w) => w.key),
+        max,
+        min,
+    )
 }
 
 /** Remove `count` palavras (com a pontuação solta entre elas) do começo ou do fim das linhas. */
@@ -181,44 +191,76 @@ function dropWords(rows: readonly ChunkLine[], count: number, from: "head" | "ta
 
 /** Resposta de um lado da borda: as linhas (tempos absolutos) e se o provedor devolveu marcação de tempo. */
 export type BorderSide = { rows: readonly ChunkLine[]; timed: boolean }
-/** Palavras por segundo que cabem no áudio compartilhado (fala rápida), teto da reconciliação sem marcação de tempo. */
-const WORDS_PER_SECOND = 4
 
 /** Áudio que o trecho divide com o anterior (`head`) ou com o seguinte (`tail`) num corte forçado. */
 export function sharedAudio(chunk: PlannedChunk, side: "head" | "tail"): Range {
     return side === "head" ? { start: chunk.start, end: chunk.own.start + (chunk.own.start - chunk.start) } : { start: chunk.own.end - (chunk.end - chunk.own.end), end: chunk.end }
 }
 
-const touches = (row: ChunkLine, range: Range) => row.start < range.end && row.end > range.start
+type Placed = Word & { row: ChunkLine }
+const placed = (rows: readonly ChunkLine[]): Placed[] => rows.flatMap((row) => wordsOf(row.text).filter((w) => w.key).map((w) => ({ ...w, row })))
+
+/** `run` aparece seguido em `bridge` (as pontas do recorte podem cortar a primeira ou a última palavra). */
+function inBridge(bridge: readonly Word[], run: readonly Word[]) {
+    for (let i = 0; i + run.length <= bridge.length; i++) {
+        let ok = true
+        for (let j = 0; j < run.length && ok; j++) {
+            const b = bridge[i + j]!.key,
+                w = run[j]!.key
+            ok = b === w || (i + j === 0 && w.endsWith(b)) || (i + j === bridge.length - 1 && w.startsWith(b))
+        }
+        if (ok) return true
+    }
+    return false
+}
+
+/**
+ * A borda só tem palavras candidatas a repetição pelo texto (e precisa do recorte compartilhado transcrito à parte para
+ * decidir) quando algum dos lados veio sem marcação de tempo.
+ */
+export function needsBridge(before: BorderSide, after: BorderSide) {
+    if (before.timed && after.timed) return false
+    const text = (rows: readonly ChunkLine[]) => rows.map((r) => r.text).join(" ")
+    return overlapWords(text(before.rows), text(after.rows), 24, 1) > 0
+}
 
 /**
  * Quantas palavras repetidas na borda entre `before` (fim do trecho anterior) e `after` (começo do seguinte) podem ser
- * removidas com segurança. Com marcação de tempo dos dois lados, só as linhas que tocam o áudio compartilhado entram, e
- * elas precisam se sobrepor no tempo: a mesma frase dita antes e depois da sobreposição é fala legítima e fica, e
- * uma só palavra em comum na sobreposição já basta. Sem marcação, a borda é ambígua: só sai uma repetição de duas
- * ou mais palavras que caiba no áudio compartilhado; o resto é preservado, com a linha marcada `corte` (incerta).
+ * removidas com segurança. A remoção só vale para palavras alinhadas no áudio compartilhado:
+ * - com marcação de tempo dos dois lados, cada palavra repetida precisa estar num segmento que se sobrepõe no tempo ao
+ *   segmento da palavra correspondente, dentro do áudio compartilhado. Uma palavra basta; frases iguais em horários
+ *   distintos ficam;
+ * - sem marcação, a prova é o recorte compartilhado transcrito à parte (`bridge`): só sai a sequência que também está
+ *   nele. Sem o recorte (falha ou ainda não pedido), nada sai e a linha segue marcada `corte` (incerta).
  */
-function borderOverlap(before: BorderSide, after: BorderSide, shared: Range) {
-    const text = (rows: readonly ChunkLine[]) => rows.map((r) => r.text).join(" ")
-    if (before.timed && after.timed) {
-        const x = before.rows.filter((r) => touches(r, shared)),
-            y = after.rows.filter((r) => touches(r, shared))
-        if (!x.length || !y.length || !x.some((a) => y.some((b) => a.start < b.end && b.start < a.end))) return 0
-        return overlapWords(text(x), text(y), 24, 1)
-    }
-    const budget = Math.ceil(((shared.end - shared.start) / 1000) * WORDS_PER_SECOND)
-    return overlapWords(text(before.timed ? before.rows.filter((r) => touches(r, shared)) : before.rows), text(after.timed ? after.rows.filter((r) => touches(r, shared)) : after.rows), budget, 2)
+function borderOverlap(before: BorderSide, after: BorderSide, shared: Range, bridge: string | null) {
+    const x = placed(before.rows),
+        y = placed(after.rows)
+    if (before.timed && after.timed)
+        return overlapCount(x, y, 24, 1, (k) => {
+            for (let j = 0; j < k; j++) {
+                const a = x[x.length - k + j]!.row,
+                    b = y[j]!.row
+                const start = Math.max(a.start, b.start, shared.start),
+                    end = Math.min(a.end, b.end, shared.end)
+                if (start >= end) return false
+            }
+            return true
+        })
+    if (!bridge) return 0
+    const words = wordsOf(bridge).filter((w) => w.key)
+    return overlapCount(x, y, 24, 1, (k) => inBridge(words, y.slice(0, k)))
 }
 
 /** Corta do começo do trecho a fala que o trecho anterior (`previous`, já gravado) transcreveu na sobreposição. */
-export function trimHead(rows: readonly ChunkLine[], timed: boolean, previous: BorderSide, shared: Range): ChunkLine[] {
-    const k = borderOverlap(previous, { rows, timed }, shared)
+export function trimHead(rows: readonly ChunkLine[], timed: boolean, previous: BorderSide, shared: Range, bridge: string | null = null): ChunkLine[] {
+    const k = borderOverlap(previous, { rows, timed }, shared, bridge)
     return k ? dropWords(rows, k, "head") : [...rows]
 }
 
 /** Corta do fim do trecho a fala que o trecho seguinte (`next`, já gravado) transcreveu na sobreposição. */
-export function trimTail(rows: readonly ChunkLine[], timed: boolean, next: BorderSide, shared: Range): ChunkLine[] {
-    const k = borderOverlap({ rows, timed }, next, shared)
+export function trimTail(rows: readonly ChunkLine[], timed: boolean, next: BorderSide, shared: Range, bridge: string | null = null): ChunkLine[] {
+    const k = borderOverlap({ rows, timed }, next, shared, bridge)
     return k ? dropWords(rows, k, "tail") : [...rows]
 }
 

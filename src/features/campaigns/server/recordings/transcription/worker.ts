@@ -7,7 +7,7 @@ import { transcribeAudio } from "@/lib/ai/transcribe"
 import { loadSessionTranscription, attributionAvailability, transcriptionAvailability } from "@/features/ai/server/session-transcription"
 import type { SessionTranscriptionSettings } from "@/features/ai/session-transcription"
 import { sessions, segments, transcripts, tracks, chunks, lines, type ChunkDoc, type LineDoc, type Recording, type Segment, type TrackDoc } from "../../../models/recordings"
-import { CHUNKING, chunkLines, planChunks, sharedAudio, speechRegions, splitRegion, trimHead, trimTail, type BorderSide, type Range } from "../../../recordings/transcript-chunking"
+import { CHUNKING, chunkLines, needsBridge, planChunks, sharedAudio, speechRegions, splitRegion, trimHead, trimTail, type BorderSide, type Range } from "../../../recordings/transcript-chunking"
 import { normalizeSearch, type FailureCode, type TranscriptStatus, type Uncertain } from "../../../recordings/transcript-types"
 import { pathFor } from "../reconciliation"
 import { notify } from "../realtime"
@@ -351,22 +351,39 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
             if (await fail("audio")) return
             continue
         }
-        const result = await transcribeAudio({
-            audio,
-            mediaType: "audio/mpeg",
-            primary: { provider: cfg.provider!, model: cfg.model!, mode: cfg.modo },
-            fallbacks: cfg.fallbacks.filter((f) => f.provider && f.model).map((f) => ({ provider: f.provider!, model: f.model!, mode: f.modo })),
-            timeoutMs: cfg.timeoutSeconds * 1000,
-            signal,
-            endUser: aiEndUserOf(r.createdBy),
-            consumption: { origin: "campaign-recording-transcription", key: `transcription:${chunk._id}:${claim}:${chunk.attempts}`, subject: r._id },
-        })
+        const call = (clip: Uint8Array, key: string) =>
+            transcribeAudio({
+                audio: clip,
+                mediaType: "audio/mpeg",
+                primary: { provider: cfg.provider!, model: cfg.model!, mode: cfg.modo },
+                fallbacks: cfg.fallbacks.filter((f) => f.provider && f.model).map((f) => ({ provider: f.provider!, model: f.model!, mode: f.modo })),
+                timeoutMs: cfg.timeoutSeconds * 1000,
+                signal,
+                endUser: aiEndUserOf(r.createdBy),
+                consumption: { origin: "campaign-recording-transcription", key, subject: r._id },
+            })
+        const result = await call(audio, `transcription:${chunk._id}:${claim}:${chunk.attempts}`)
         if (!result.ok) {
             if (result.code === "aborted") throw new LostLease()
             if (await fail(result.code, { provider: result.choice.provider, model: result.choice.model, mode: result.choice.mode })) return
             continue
         }
-        await saveChunk(chunk, claim, result, auto)
+        // Recorte compartilhado de uma borda forçada transcrito à parte: a prova de quais palavras repetidas sem marcação
+        // de tempo foram ditas uma vez só. Falha aqui não falha o trecho: a borda fica preservada e marcada `corte`.
+        const bridge: Bridge = async (range, label) => {
+            let clip: Uint8Array
+            try {
+                clip = await extract(file, dir, { start: range.start - offset, end: range.end - offset })
+            } catch {
+                if (signal.aborted) throw new LostLease()
+                return null
+            }
+            const answer = await call(clip, `transcription:${track._id}:${label}:${claim}:${chunk.attempts}`)
+            if (answer.ok) return answer.text
+            if (answer.code === "aborted") throw new LostLease()
+            return null
+        }
+        await saveChunk(chunk, claim, result, auto, bridge)
         await progress(r._id)
     }
     const states = await chunks().find({ segment: track._id }).project<Pick<ChunkDoc, "state" | "attempts">>({ state: 1, attempts: 1 }).toArray()
@@ -408,18 +425,29 @@ async function neighbor(chunk: ChunkDoc, step: -1 | 1): Promise<BorderSide | nul
     return { timed: !!other.timed, rows: rows.map((l) => ({ start: l.at, end: l.end, text: l.machine.text, corte: false })) }
 }
 
-async function saveChunk(chunk: ChunkDoc, claim: string, result: Success, auto: ReturnType<typeof autoCharacter>) {
+type Bridge = (range: Range, label: string) => Promise<string | null>
+async function saveChunk(chunk: ChunkDoc, claim: string, result: Success, auto: ReturnType<typeof autoCharacter>, bridge: Bridge) {
     let rows = chunkLines(chunk, result.text, result.segments)
     const spoke = rows.length > 0,
         timed = !!result.segments?.length
     // Reconcilia a borda forçada com o vizinho já gravado: a fala da sobreposição fica só uma vez.
     if (spoke && chunk.forced.start) {
         const previous = await neighbor(chunk, -1)
-        if (previous) rows = trimHead(rows, timed, previous, sharedAudio(chunk, "head"))
+        if (previous) {
+            const shared = sharedAudio(chunk, "head"),
+                self = { rows, timed }
+            const text = needsBridge(previous, self) ? await bridge(shared, `${chunk.n - 1}-${chunk.n}`) : null
+            rows = trimHead(rows, timed, previous, shared, text)
+        }
     }
     if (rows.length && chunk.forced.end) {
         const next = await neighbor(chunk, 1)
-        if (next) rows = trimTail(rows, timed, next, sharedAudio(chunk, "tail"))
+        if (next) {
+            const shared = sharedAudio(chunk, "tail"),
+                self = { rows, timed }
+            const text = needsBridge(self, next) ? await bridge(shared, `${chunk.n}-${chunk.n + 1}`) : null
+            rows = trimTail(rows, timed, next, shared, text)
+        }
     }
     const empty = !spoke
     const docs: LineDoc[] = (empty ? [{ start: chunk.own.start, end: chunk.own.end, text: "", corte: false }] : rows).map((row, k) => ({

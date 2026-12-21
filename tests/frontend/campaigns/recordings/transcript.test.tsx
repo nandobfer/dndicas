@@ -17,13 +17,14 @@ const state = vi.hoisted(() => ({
     more: false,
     // Páginas devolvidas por âncora (janela real trocada); sem ele, sempre `lines`.
     pager: null as null | ((anchor: unknown) => { items: TranscriptLine[]; next: boolean; previous: boolean }),
+    fetching: false,
 }))
 vi.mock("@/features/campaigns/hooks/useTranscript", () => ({
     useTranscript: () => ({ data: state.status, isError: false }),
     useTranscriptLines: (_c: unknown, _r: unknown, anchor: unknown) => {
         state.anchors.push(anchor)
         const page = state.pager ? state.pager(anchor) : { items: state.lines, next: state.more, previous: false }
-        return { data: { pages: [{ items: page.items, next: null, previous: null }] }, isLoading: false, isError: false, isFetching: false, hasNextPage: page.next, hasPreviousPage: page.previous }
+        return { data: { pages: [{ items: page.items, next: null, previous: null }] }, isLoading: false, isError: false, isFetching: state.fetching, hasNextPage: page.next, hasPreviousPage: page.previous }
     },
     useTranscriptSearch: (_c: unknown, _r: unknown, term: string) => ({ data: term.trim().length >= 2 ? state.hits : undefined, isFetching: false }),
     useLineHistory: (_c: unknown, _r: unknown, line: string | null) => ({ data: line ? state.history : undefined, isLoading: false }),
@@ -71,6 +72,7 @@ beforeEach(() => {
     state.anchors = []
     state.more = false
     state.pager = null
+    state.fetching = false
 })
 
 it("mostra horário, falante, personagem, selos, falas simultâneas e divisores", () => {
@@ -161,6 +163,29 @@ it("depois de ir a uma ocorrência, o salto no player abre a janela do horário 
     expect(state.anchors.at(-1)).toEqual({ at: 3 * HOUR + 500 })
     expect(document.getElementById("line-y")).toBeTruthy()
     expect(document.getElementById("line-x")).toBeNull()
+})
+
+it("apagar a busca enquanto uma página carrega cancela o salto pendente para a ocorrência", () => {
+    const HOUR = 3600000
+    const long: Detail = { ...r, endedAt: 4 * HOUR, intervals: [{ start: 0, end: 4 * HOUR }], segments: [] }
+    const start = [line({ id: "s1", member: "a", at: 1000, end: 3000, text: "Início." })],
+        found = [line({ id: "x", member: "a", at: HOUR, end: HOUR + 2000, text: "O dragão." })]
+    state.pager = (anchor) => ((anchor as { line?: string } | null)?.line === "x" ? { items: found, next: true, previous: true } : { items: start, next: true, previous: false })
+    state.hits = [{ id: "x", at: HOUR, excerpt: "O dragão." }]
+    Element.prototype.scrollIntoView = vi.fn()
+    // Mais uma página está chegando quando o jogador escolhe a ocorrência fora da janela.
+    state.fetching = true
+    const v = render(<Transcript c={c} r={long} time={0} onPlay={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText("Buscar na transcrição"), { target: { value: "dragao" } })
+    fireEvent.click(screen.getByLabelText("Próxima ocorrência"))
+    expect(state.anchors).not.toContainEqual({ line: "x" })
+    // Apaga o termo antes de a página chegar; depois a requisição termina.
+    fireEvent.change(screen.getByLabelText("Buscar na transcrição"), { target: { value: "" } })
+    state.fetching = false
+    v.rerender(<Transcript c={c} r={long} time={0} onPlay={vi.fn()} />)
+    v.rerender(<Transcript c={c} r={long} time={0} onPlay={vi.fn()} />)
+    expect(state.anchors).not.toContainEqual({ line: "x" })
+    expect(document.getElementById("line-s1")).toBeTruthy()
 })
 
 it("fala longa que começou na página anterior não vira silêncio", () => {

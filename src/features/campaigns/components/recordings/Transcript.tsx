@@ -169,6 +169,7 @@ export function Transcript({ c, r, time, onPlay }: { c: Campaign; r: Detail; tim
                                 setTerm(e.target.value)
                                 setHit(0)
                                 setFocus(null)
+                                setSeek(null)
                             }}
                         />
                         {term.trim().length >= 2 && (
