@@ -38,6 +38,15 @@ const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, 
 vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
 
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
+const logged = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/logger", async (importOriginal) => {
+    const original: typeof import("@/lib/logger") = await importOriginal()
+    return {
+        ...original,
+        loggerFor: (bindings: Record<string, unknown>) =>
+            bindings.module === "campaign-vision" ? { info: (data: object, msg: string) => logged({ ...bindings, ...data }, msg) } : original.loggerFor(bindings),
+    }
+})
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: vi.fn(async () => 1) }))
 vi.mock("@/features/perfix/server/access", () => ({ resolveAccess: async (userId: string) => ({ userId }), requirePermissions: vi.fn() }))
 vi.mock("@/features/campaigns/server/access", () => ({
@@ -224,6 +233,36 @@ it.each([false, true])("encerra a prévia de luz junto com o quadro do movimento
         expect(latest("3")).toBeUndefined()
         expect(send).not.toHaveBeenCalledWith("3", expect.objectContaining({ type: "frame" }))
     }
+})
+it("registra cada atualização de luz e reconstrução com tempos e contagens, sem conteúdo do mapa", async () => {
+    const { reserve, move, latest } = await torchRoom("dark")
+    const rebuild = logged.mock.calls.find(([, msg]) => msg === "campaign.vision.rebuild")
+    expect(rebuild?.[0]).toMatchObject({
+        module: "campaign-vision",
+        campaignId: "table",
+        totalMs: expect.any(Number),
+        rasterMs: expect.any(Number),
+        encodeMs: expect.any(Number),
+        sendMs: expect.any(Number),
+        tiles: expect.any(Number),
+        bytes: expect.any(Number),
+    })
+    const session = await reserve("2")
+    move("2", session, 21, 1)
+    await vi.waitFor(() => expect(latest()).toBe('{"origins":[21]}'))
+    const light = logged.mock.calls.filter(([, msg]) => msg === "campaign.vision.light")
+    expect(light.length).toBeGreaterThan(0)
+    expect(light[0][0]).toMatchObject({
+        queueMs: expect.any(Number),
+        sendMs: expect.any(Number),
+        tiles: 1,
+        bytes: Buffer.byteLength('{"origins":[21]}'),
+        step: expect.any(Number),
+        mode: expect.stringMatching(/^(worker|process)$/),
+    })
+    const line = JSON.stringify(logged.mock.calls)
+    expect(line).not.toContain("origins")
+    expect(line).not.toMatch(/\d+:\d+/)
 })
 it("retira a prévia da primeira aba quando o gesto da segunda está fora da visão do observador", async () => {
     const { reserve, move } = await torchRoom("dark")

@@ -1,5 +1,6 @@
 import { edit } from "../../table/editor/schema"
-import { tileCache } from "../vision-assets"
+import { tileCache, type VisionMetrics } from "../vision-assets"
+import { loggerFor } from "@/lib/logger"
 import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
 import { fragments, memoryDelta } from "../../vision/reconciliation"
 import { encodeDrawings } from "./vision-drawings"
@@ -57,6 +58,14 @@ type Peer = {
     revision: number
 }
 type Position = Pick<View, "id" | "position" | "revision">
+function metrics(): VisionMetrics {
+    return { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "process" }
+}
+const round = (ms: number) => Math.round(ms * 100) / 100
+/** Medição de uma atualização de luz ou reconstrução: só tempos e contagens, nunca o conteúdo do mapa. */
+function measurement(m: VisionMetrics & Record<string, number | string | undefined>) {
+    return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === "number" && k.endsWith("Ms") ? round(v) : v]))
+}
 async function check(s: Scope, a: Identity) {
     if (a.expires <= Date.now() || (await currentSessionVersion(a.realUserId)) !== (a.sessionVersion ?? 0)) throw missing()
     const access = await resolveAccess(a.realUserId, a.viewAs)
@@ -250,6 +259,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         },
     )
     const tiles = tileCache(s.id)
+    const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
     function clearLight(p: Peer) {
         p.lightEpoch = (p.lightEpoch ?? 0) + 1
         p.pendingLight = undefined
@@ -300,19 +310,32 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
             return
         }
-        const epoch = p.lightEpoch
+        const epoch = p.lightEpoch,
+            queued = performance.now()
         p.pendingLight = async () => {
             if (pruneLights(id, p)) return
             const lights = view.preview([...active].flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
             if (!lights) return
-            const changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}))
+            const measured = metrics()
+            measured.queueMs = performance.now() - queued
+            const changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured)
             if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return
             // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
             if (spatialWrites) return renderLights(id, p, false)
             if (pruneLights(id, p)) return
+            const sending = performance.now()
             const text = JSON.stringify(changes)
             for (let i = 0; i < text.length; i += 32000)
                 link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+            log.info(
+                measurement({
+                    ...measured,
+                    tiles: Object.keys(changes).length,
+                    sendMs: performance.now() - sending,
+                    bytes: Buffer.byteLength(text),
+                }),
+                "campaign.vision.light",
+            )
         }
         drainLights(id, p)
     }
@@ -445,7 +468,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (board.vision?.ambient && (board.vision.ambient.manualFog || board.vision.ambient.persistent))
             board.vision = { ...board.vision, fogRevision: board.sequence }
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
-        const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map) : {}
+        const measured = metrics()
+        const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map, measured) : {}
         const sequence = await verify(p)
         if (
             closed ||
@@ -528,17 +552,21 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 previous.vision?.empty !== board.vision.empty)
         )
             link.send(id, { type: "cover" })
+        const sending = performance.now()
         for (const part of chunks) link.send(id, part)
-        performance.mark("campaign.vision", {
-            detail: {
-                ms: performance.now() - started,
-                calculationMs: p.perspective?.calculationMs,
-                objects: p.perspective?.objects,
+        const sendMs = performance.now() - sending
+        log.info(
+            measurement({
+                ...measured,
                 tiles: Object.keys(diff).length,
+                totalMs: performance.now() - started,
+                perspectiveMs: p.perspective?.calculationMs,
+                objects: p.perspective?.objects,
+                sendMs,
                 bytes: chunks.reduce((n, c) => n + Buffer.byteLength(JSON.stringify(c)), 0),
-            },
-        })
-        performance.clearMarks("campaign.vision")
+            }),
+            "campaign.vision.rebuild",
+        )
     }
     function deliver(id: string, p: Peer) {
         // O quadro completo pode ultrapassar o limite stateless. A fila da sala

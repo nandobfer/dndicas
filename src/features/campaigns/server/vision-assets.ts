@@ -20,6 +20,32 @@ export async function pixels(key: string, check?: () => Promise<void>) {
         .toBuffer({ resolveWithObject: true })
 }
 type Image = Awaited<ReturnType<typeof pixels>>
+/** Tempos e contagens de uma atualização de luz ou reconstrução, sem dado do mapa. */
+export type VisionMetrics = {
+    rasterMs: number
+    encodeMs: number
+    queueMs: number
+    tiles: number
+    rendered: number
+    cached: number
+    pixels: number
+    step: number
+    mode: "worker" | "process"
+}
+function timed<T>(metrics: VisionMetrics | undefined, field: "rasterMs" | "encodeMs", run: () => T) {
+    const started = performance.now()
+    try {
+        return run()
+    } finally {
+        if (metrics) metrics[field] += performance.now() - started
+    }
+}
+async function encode(metrics: VisionMetrics | undefined, run: () => Promise<Buffer>) {
+    const started = performance.now()
+    const result = await run()
+    if (metrics) metrics.encodeMs += performance.now() - started
+    return result.toString("base64")
+}
 export async function protectedImage(image: Image, view: Perspective) {
     const { width, height } = image.info
     const data = Buffer.alloc(width * height * 4)
@@ -128,6 +154,7 @@ export async function previewTiles(
     lights: Perspective["lights"],
     keys: string[],
     masks = new Map<string, Buffer>(),
+    metrics?: VisionMetrics,
 ) {
     const next = { ...view, lights },
         changes: Record<string, string> = {}
@@ -139,20 +166,18 @@ export async function previewTiles(
             h = Math.min(256, image.info.height - y)
         let confirmed = masks.get(key)
         if (!confirmed) {
-            confirmed = crop(image, view, x, y, w, h).data
+            confirmed = timed(metrics, "rasterMs", () => crop(image, view, x, y, w, h).data)
             if (masks.size >= 32) masks.delete(masks.keys().next().value!)
             masks.set(key, confirmed)
         }
-        const part = crop(image, next, x, y, w, h, confirmed)
+        const part = timed(metrics, "rasterMs", () => crop(image, next, x, y, w, h, confirmed))
+        if (metrics) metrics.pixels += w * h
         if (!part.any) changes[key] = ""
         else
             pending.push(
-                part.image
-                    .webp({ quality: 72, effort: 0 })
-                    .toBuffer()
-                    .then((b) => {
-                        changes[key] = b.toString("base64")
-                    }),
+                encode(metrics, () => part.image.webp({ quality: 72, effort: 0 }).toBuffer()).then((b) => {
+                    changes[key] = b
+                }),
             )
         if (pending.length === 8) await Promise.all(pending.splice(0))
     }
@@ -163,7 +188,7 @@ export function tileCache(campaignId: string) {
     let source: Promise<Image> | undefined
     const cache = new Map<string, Promise<Record<string, string>>>()
     const parts = new Map<string, Promise<string>>()
-    async function render(view: Perspective, map: { mapId: string; mapVersionId: string }) {
+    async function render(view: Perspective, map: { mapId: string; mapVersionId: string }, metrics?: VisionMetrics) {
         const image = await (source ??= snapshot(campaignId, map.mapId, map.mapVersionId).then((r) => pixels(r.asset.storageKey)))
         const tiles: Record<string, string> = {},
             size = 256,
@@ -174,14 +199,12 @@ export function tileCache(campaignId: string) {
                 const key = tileKey(view, x, y, size)
                 if (!key) continue
                 let encoded = parts.get(key)
+                if (metrics) metrics[encoded ? "cached" : "rendered"]++
                 if (!encoded) {
-                    const part = crop(image, view, x, y, Math.min(size, width - x), Math.min(size, height - y))
-                    encoded = part.any
-                        ? part.image
-                              .webp({ quality: 86, effort: 0 })
-                              .toBuffer()
-                              .then((b) => b.toString("base64"))
-                        : Promise.resolve("")
+                    const part = timed(metrics, "rasterMs", () =>
+                        crop(image, view, x, y, Math.min(size, width - x), Math.min(size, height - y)),
+                    )
+                    encoded = part.any ? encode(metrics, () => part.image.webp({ quality: 86, effort: 0 }).toBuffer()) : Promise.resolve("")
                     if (parts.size >= 128) parts.delete(parts.keys().next().value!)
                     parts.set(key, encoded)
                 }
@@ -195,22 +218,22 @@ export function tileCache(campaignId: string) {
         await Promise.all(pending)
         return tiles
     }
-    async function get(view: Perspective, map: { mapId: string; mapVersionId: string }) {
+    async function get(view: Perspective, map: { mapId: string; mapVersionId: string }, metrics?: VisionMetrics) {
         if (view.empty) return {}
         const key = view.scopeKey
         const prev = cache.get(key)
         if (prev) return prev
-        const tiles = render(view, map)
+        const tiles = render(view, map, metrics)
         if (cache.size >= 4) cache.delete(cache.keys().next().value!)
         cache.set(key, tiles)
         return tiles
     }
     const masks = new WeakMap<Perspective, Map<string, Buffer>>()
     return Object.assign(get, {
-        async preview(view: Perspective, lights: Perspective["lights"], keys: string[]) {
+        async preview(view: Perspective, lights: Perspective["lights"], keys: string[], metrics?: VisionMetrics) {
             let cache = masks.get(view)
             if (!cache) masks.set(view, (cache = new Map()))
-            return source ? previewTiles(await source, view, lights, keys, cache) : {}
+            return source ? previewTiles(await source, view, lights, keys, cache, metrics) : {}
         },
     })
 }
