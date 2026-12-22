@@ -14,7 +14,7 @@ exports.run = async ({ pages, route, base }) => {
         page.setDefaultTimeout(7000)
         await page.goto(route)
         await page
-            .getByText(/Roda: zoom/)
+            .locator('canvas[aria-label="Mapa"][aria-busy="false"]')
             .last()
             .waitFor()
         await page.getByText("Reconectando à mesa…", { exact: true }).waitFor({ state: "hidden" })

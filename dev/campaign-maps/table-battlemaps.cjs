@@ -65,7 +65,7 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await master.getByText("Localizar").waitFor()
     const fit = () => master.getByRole("button", { name: "Ajustar à tela" }).last().click()
     await master
-        .getByText(/Roda: zoom/)
+        .locator('canvas[aria-label="Mapa"][aria-busy="false"]')
         .last()
         .waitFor()
     await fit()
@@ -100,7 +100,7 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await step("Aplicar como preparação privada", "Aplicar à cena")
     await master.getByText(/Preparação vinculada/).waitFor()
     await master
-        .getByText(/Roda: zoom/)
+        .locator('canvas[aria-label="Mapa"][aria-busy="false"]')
         .last()
         .waitFor()
     await fit()
@@ -187,7 +187,7 @@ exports.run = async ({ pages: [master, player], route, base, out, command, map, 
     await master.getByRole("button", { name: /^Fortaleza/ }).first().click()
     await master.getByText("Localizar").waitFor()
     await master
-        .getByText(/Roda: zoom/)
+        .locator('canvas[aria-label="Mapa"][aria-busy="false"]')
         .last()
         .waitFor()
     await shot("upload")

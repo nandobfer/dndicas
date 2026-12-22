@@ -103,6 +103,7 @@ export function MapViewport({
                 key={retry}
                 ref={canvas}
                 aria-label="Mapa"
+                aria-busy={state !== "ready"}
                 tabIndex={0}
                 className={`absolute inset-0 size-full touch-none outline-none ${tool === "move" ? "cursor-grab active:cursor-grabbing" : tool === "select" ? "cursor-default" : "cursor-crosshair"}`}
             />

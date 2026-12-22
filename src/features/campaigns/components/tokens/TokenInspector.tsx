@@ -236,7 +236,7 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, com
                 </div>
                 {waiting}
             </InspectorSection>
-            <div className="sticky bottom-0 z-10 -mx-2 -mb-2 flex items-center justify-end gap-2 border-t border-white/10 bg-popover/95 p-2 backdrop-blur-xl">
+            <div className="sticky -bottom-2 z-10 -mx-2 -mb-2 flex items-center justify-end gap-2 border-t border-white/10 bg-popover/95 p-2 backdrop-blur-xl">
                 <span role="status" className="mr-auto text-xs text-muted-foreground">
                     {invalid ? "Corrija os campos destacados." : dirty ? "Alterações não aplicadas." : ""}
                 </span>
