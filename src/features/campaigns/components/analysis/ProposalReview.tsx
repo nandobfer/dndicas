@@ -119,7 +119,7 @@ export function ProposalActions({ item, proposal: p, review }: { item: AnalysisI
 const NONE = "none"
 export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onCancel }: { c: Campaign; analysis: SessionAnalysis; proposal: WikiProposal; pending: boolean; onSave: (content: WikiEdit) => void; onCancel: () => void }) {
     const id = useId()
-    const [form, setForm] = useState<WikiEdit>(() => ({ title: p.title, kind: p.kind, text: p.text, status: p.status, aliases: p.aliases, relations: p.relations.map(({ name, label }) => ({ name, label })), timeline: p.timeline, attachments: p.attachments, mode: p.mode, target: p.target as WikiEdit["target"] }))
+    const [form, setForm] = useState<WikiEdit>(() => ({ title: p.title, kind: p.kind as WikiEdit["kind"], text: p.text, status: p.status, aliases: p.aliases, relations: p.relations.map(({ name, label }) => ({ name, label })), timeline: p.timeline, attachments: p.attachments, mode: p.mode, target: p.target as WikiEdit["target"] }))
     const set = (next: Partial<WikiEdit>) => setForm((current) => ({ ...current, ...next }))
     const chosen = p.options.find((o) => o.id === form.target)
     const existing = !!chosen?.entry
@@ -142,7 +142,7 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
                         value={form.target ?? NONE}
                         onValueChange={(value) => {
                             const option = p.options.find((o) => o.id === value)
-                            const kind = option?.kind ?? form.kind
+                            const kind = (option?.kind ?? form.kind) as WikiEdit["kind"]
                             set({ target: (value === NONE ? null : value) as WikiEdit["target"], kind, status: form.status && (statusesOf(kind) as readonly string[]).includes(form.status) ? form.status : null })
                         }}
                     >
@@ -164,7 +164,7 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
                 {!chosen && (
                     <div className="space-y-1">
                         <span>Tipo</span>
-                        <Select value={form.kind} onValueChange={(value) => set({ kind: value as JournalEntryKind, status: null })}>
+                        <Select value={form.kind} onValueChange={(value) => set({ kind: value as WikiEdit["kind"], status: null })}>
                             <SelectTrigger aria-label="Tipo da entrada">
                                 <SelectValue />
                             </SelectTrigger>

@@ -9,7 +9,7 @@ import type { JournalNoteInput } from "../../journal/schema"
 import type { JournalNoteDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
 import { conflict } from "./entries"
-import { rewriteLinks, visibleRefs, linkTargets } from "./dto"
+import { projectTexts, visibleRefs } from "./dto"
 import { withoutJournalLinks } from "./markdown"
 import { notifyJournal } from "./realtime"
 import { loadViewer, noteVisibilityFilter, type JournalViewer } from "./visibility"
@@ -22,18 +22,17 @@ import { loadViewer, noteVisibilityFilter, type JournalViewer } from "./visibili
 const PAGE = 50
 
 export async function noteDtos(viewer: JournalViewer, docs: JournalNoteDoc[]): Promise<JournalNoteDto[]> {
-    const entryIds = docs.flatMap((doc) => [...(doc.entryId ? [doc.entryId] : []), ...linkTargets(doc.body).entries])
-    const noteIds = docs.flatMap((doc) => linkTargets(doc.body).notes)
-    const [refs, members] = await Promise.all([visibleRefs(viewer, entryIds, noteIds), viewer.owner ? MemberModel.find({ campaignId: viewer.campaignId, _id: { $in: [...new Set(docs.map((doc) => doc.memberId))] } }).select({ userId: 1 }).lean() : []])
+    const [{ refs, items }, members] = await Promise.all([projectTexts(viewer, docs.map((doc) => doc.body), docs.flatMap((doc) => doc.entryId ?? [])), viewer.owner ? MemberModel.find({ campaignId: viewer.campaignId, _id: { $in: [...new Set(docs.map((doc) => doc.memberId))] } }).select({ userId: 1 }).lean() : []])
     const labels = viewer.owner ? await userLabels(members.map((member) => member.userId)) : new Map()
     const authorOf = new Map(members.map((member) => [String(member._id), labels.get(member.userId)?.name ?? "Jogador"]))
-    return docs.map((doc) => {
+    return docs.map((doc, index) => {
         const shared = doc.memberId !== viewer.memberId
         const entry = doc.entryId ? refs.entries.get(doc.entryId) : undefined
         return {
             id: String(doc._id),
             title: doc.title,
-            body: rewriteLinks(doc.body, refs),
+            body: items[index]!.text,
+            mentions: items[index]!.mentions,
             entry: entry && doc.entryId ? { id: doc.entryId, kind: entry.kind, title: entry.title } : null,
             sharedWithMaster: doc.sharedWithMaster,
             shared,

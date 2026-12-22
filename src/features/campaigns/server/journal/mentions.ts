@@ -1,0 +1,70 @@
+import type { ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { accentInsensitivePattern } from "@/features/campaign-shared/journal/search"
+import { nameKey } from "../../journal/aliases"
+import { bodyImages, withBlockIds } from "../../journal/blocks"
+import { JOURNAL_LIMITS } from "../../journal/constants"
+import type { JournalMentionOption } from "../../journal/types"
+import { JournalEntries, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
+import { Assets } from "../../models/media"
+import { linkTargets, mentionDtos } from "./dto"
+import { rewriteJournalLinks } from "./markdown"
+import { contentOf, journalVisibilityFilter, recentSort, type JournalViewer } from "./visibility"
+
+/** Menções do diário (DND-125): busca do `@` e conferência das referências ao salvar. */
+
+/**
+ * Entradas para o `@`, por título ou apelido. O mestre encontra também pelos apelidos secretos; o jogador busca só no que
+ * foi publicado para ele. Sem termo, as mais recentes.
+ */
+export async function searchMentions(viewer: JournalViewer, query: string): Promise<JournalMentionOption[]> {
+    const limit = JOURNAL_LIMITS.mentions
+    const root = viewer.owner ? "draft" : "publication"
+    const term = nameKey(query)
+    const name = { $regex: accentInsensitivePattern(term), $options: "i" }
+    const match = term ? { $and: [{ $or: [{ [`${root}.title`]: name }, { [`${root}.aliases.name`]: name }] }] } : {}
+    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), ...match })
+        .sort(recentSort(viewer))
+        .limit(term ? 60 : limit)
+        .select({ kind: 1, publication: 1, "draft.title": 1, "draft.aliases": 1, "draft.status": 1, "draft.subject": 1 })
+        .lean<JournalEntryDoc[]>()
+    const rank = (value: string) => {
+        const key = nameKey(value)
+        return key === term ? 0 : key.startsWith(term) ? 1 : key.includes(` ${term}`) ? 2 : key.includes(term) ? 3 : 9
+    }
+    const found = docs
+        .map((doc) => {
+            const content = contentOf(doc, viewer)!
+            const title = rank(content.title)
+            const alias = term ? (content.aliases ?? []).map(({ name }) => ({ name, rank: rank(name) })).sort((a, b) => a.rank - b.rank)[0] : undefined
+            return { doc, rank: Math.min(title, alias?.rank ?? 9), alias: alias && alias.rank < title ? alias.name : null }
+        })
+        .sort((a, b) => a.rank - b.rank)
+        .slice(0, limit)
+    const dtos = await mentionDtos(viewer, found.map((item) => item.doc))
+    return found.map((item, index) => ({ ...dtos[index]!, alias: item.alias }))
+}
+
+/**
+ * Referências novas têm de existir nesta campanha: a que não existe vira texto e o nome volta em `removed`. A que já estava
+ * no rascunho fica, mesmo que a entrada tenha sido apagada depois.
+ */
+export async function normalizeBody(campaignId: string, body: string, before: JournalEntryContent | null, session: ClientSession): Promise<{ body: string; removed: string[] }> {
+    const known = new Set(before ? linkTargets(before.body).entries : [])
+    const added = [...new Set(linkTargets(body).entries)].filter((id) => !known.has(id))
+    const alive = new Set(added.length ? (await JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: added } }).select({ _id: 1 }).session(session).lean()).map((row) => String(row._id)) : [])
+    const lost = new Set(added.filter((id) => !alive.has(id)))
+    const removed = new Set<string>()
+    const kept = lost.size
+        ? rewriteJournalLinks(body, (target, label) => {
+              if ("noteId" in target) return `#diario-nota:${target.noteId}`
+              if (!lost.has(target.entryId)) return `#diario:${target.kind ? `${target.kind}:` : ""}${target.entryId}`
+              if (label) removed.add(label)
+              return null
+          })
+        : body
+    const old = new Set(before ? bodyImages(before.body) : [])
+    const images = bodyImages(kept).filter((id) => !old.has(id))
+    if (images.length && (await Assets.countDocuments({ campaignId, status: "ready", mime: /^image\//, _id: { $in: images } }).session(session)) !== images.length) throw new DomainError(400, "Uma imagem do texto não está mais na biblioteca da campanha.", "INVALID_REFERENCE")
+    return { body: withBlockIds(kept), removed: [...removed] }
+}

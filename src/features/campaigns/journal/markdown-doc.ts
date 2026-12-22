@@ -367,14 +367,14 @@ export function joinBlocks(all: DocBlock[]): string {
     const kept = (item: DocBlock) => !!item.origin && item.origin.canon === item.canon
     const definitions = all.filter((item) => item.origin?.isDefinition && kept(item)).length
     let out = ""
-    let previous: DocBlock | null = null
+    let previous = null as DocBlock | null
     let marker: string | null = null
     for (const item of all) {
         if (!item.canon.trim()) continue
         const { origin } = item
-        const neighbor = !!origin && !!previous?.origin && previous.origin.index === origin.index - 1 && kept(previous)
+        const neighbor: boolean = !!origin && !!previous?.origin && previous.origin.index === origin.index - 1 && kept(previous)
         // Código recuado e referências só valem no contexto original.
-        const inPlace = kept(item) && (neighbor || !/^(?: {4}|\t)/.test(origin!.raw)) && (!origin!.usesDefinitions || definitions >= origin!.definitions)
+        const inPlace: boolean = kept(item) && (neighbor || !/^(?: {4}|\t)/.test(origin!.raw)) && (!origin!.usesDefinitions || definitions >= origin!.definitions)
         if (previous) out += inPlace && neighbor ? origin!.before : "\n\n"
         else if (inPlace && origin!.index === 0) out += origin!.before
         let text = inPlace ? origin!.raw : item.canon

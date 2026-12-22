@@ -110,7 +110,7 @@ const listTool = defineTool({
     name: "list_campaign_journal",
     label: "Listar o diário",
     description: "Seções do diário desta campanha com as contagens e, se pedir um tipo, as entradas mais recentes dele (título e `link`).",
-    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista) ou secret (segredo)") }),
+    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista), secret (segredo) ou encounter (encontro)") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
         // As contagens saem dos próprios ids registrados: perder qualquer entrada ou nota contada invalida a resposta.
@@ -274,6 +274,6 @@ export function campaignJournalInstructions(campaignName: string, owner: boolean
         '- Se as ferramentas não trouxerem a informação, responda: "Não encontrei isso no diário da campanha."',
         "- Nas análises das sessões, o que vem com `natureza` é plano ou hipótese: nunca apresente como fato. Diga quando um feito foi sugerido pela IA.",
         "- No diário você só consulta: não narra, não joga, não decide pelo mestre e não promete alterar o diário.",
-        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). Deixe claro quando a fonte não foi publicada aos jogadores. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
+        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). No texto, os blocos que começam com `[!segredo]` ou `[!revelar]` são só do mestre: avise sempre que usar algo deles. Deixe claro quando a fonte não foi publicada aos jogadores. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
     ].join("\n")
 }

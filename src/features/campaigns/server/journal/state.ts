@@ -2,6 +2,7 @@ import { recordAudit } from "@/lib/db"
 import { JournalStates, type JournalStateDoc, type JournalStateFields } from "../../models/journal"
 import type { JournalStateInput } from "../../journal/schema"
 import type { JournalStateDto } from "../../journal/types"
+import { projectTexts } from "./dto"
 import { conflict, ownerTransaction } from "./entries"
 import { notifyJournal } from "./realtime"
 import type { JournalViewer } from "./visibility"
@@ -11,9 +12,17 @@ import type { JournalViewer } from "./visibility"
 const EMPTY: JournalStateFields = { scene: "", location: "", situation: "", pendingDecision: "" }
 const fields = (value: Partial<JournalStateFields> | null | undefined): JournalStateFields => ({ scene: value?.scene ?? "", location: value?.location ?? "", situation: value?.situation ?? "", pendingDecision: value?.pendingDecision ?? "" })
 
-export function stateDto(viewer: Pick<JournalViewer, "owner">, doc: JournalStateDoc | null): JournalStateDto {
+const KEYS = ["scene", "location", "situation", "pendingDecision"] as const
+
+/** Os textos aceitam menções: o leitor recebe só os links do que ele vê, com os dados dos badges (DND-125). */
+export async function stateDto(viewer: JournalViewer, doc: JournalStateDoc | null): Promise<JournalStateDto> {
     const published = doc?.publication ? fields(doc.publication) : EMPTY
-    const dto: JournalStateDto = { ...published, publishedAt: doc?.publication?.publishedAt ? new Date(doc.publication.publishedAt).toISOString() : null }
+    const { items } = await projectTexts(viewer, KEYS.map((key) => published[key]), [], true)
+    // O mestre edita o rascunho: os badges do que só está nele também vão, com o texto como ele escreveu.
+    const draft = viewer.owner && doc?.draft ? (await projectTexts(viewer, KEYS.map((key) => fields(doc.draft)[key]))).items : []
+    const mentions = new Map([...items, ...draft].flatMap((item) => item.mentions).map((mention) => [mention.id, mention]))
+    const texts = Object.fromEntries(KEYS.map((key, index) => [key, items[index]!.text])) as unknown as JournalStateFields
+    const dto: JournalStateDto = { ...texts, mentions: [...mentions.values()], publishedAt: doc?.publication?.publishedAt ? new Date(doc.publication.publishedAt).toISOString() : null }
     if (viewer.owner) dto.draft = { ...fields(doc?.draft), dirty: Boolean(doc?.dirty), revision: doc?.revision ?? 0 }
     return dto
 }

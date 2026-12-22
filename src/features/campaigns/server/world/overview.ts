@@ -33,7 +33,7 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
     const [state, session, chapter, table, world] = await Promise.all([
         block("state", async () => {
             const doc = await JournalStates.findOne({ campaignId }).lean<(JournalStateDoc & { updatedAt: Date }) | null>()
-            return { dto: stateDto(viewer, doc), at: doc ? new Date(doc.updatedAt).getTime() : null, dirty: Boolean(doc?.dirty) }
+            return { dto: await stateDto(viewer, doc), at: doc ? new Date(doc.updatedAt).getTime() : null, dirty: Boolean(doc?.dirty) }
         }),
         block("session", async () => {
             const scope = { instance: deployment("livekit").instance, campaignId }

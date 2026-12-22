@@ -4,12 +4,15 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
-import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
-import { journalEntryInputSchema, journalNoteInputSchema, journalPublishSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
+import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
+import { journalBlockSchema, journalEntryInputSchema, journalNoteInputSchema, journalPublishSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
 import { missing } from "../access"
+import { changeBlock } from "./blocks"
 import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, publishEntry, restoreVersion, unpublishEntry, updateEntry } from "./entries"
 import { attachmentFile, portraitFile, subjects } from "./files"
+import { searchMentions } from "./mentions"
 import { createNote, deleteNote, listNotes, updateNote } from "./notes"
+import { entryPreview } from "./preview"
 import { gallery, searchJournal, summary, timeline } from "./search"
 import { publishState, readState, saveStateDraft } from "./state"
 import { loadViewer } from "./visibility"
@@ -50,6 +53,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "timeline" && !second && method === "GET") return reply(await timeline(viewer))
         if (first === "gallery" && !second && method === "GET") return reply(await gallery(viewer))
         if (first === "subjects" && !second && method === "GET") return reply(await subjects(viewer))
+        // O `@` do editor (DND-125): vazio traz as mais recentes.
+        if (first === "mentions" && !second && method === "GET") return reply(await searchMentions(viewer, (query.get("q") ?? "").slice(0, JOURNAL_LIMITS.queryMax)))
         if (first === "search" && !second && method === "GET") {
             const q = journalQuerySchema.safeParse(query.get("q") ?? "")
             if (!q.success) throw new DomainError(400, q.error.issues[0]?.message ?? "Busca inválida.")
@@ -84,6 +89,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
                 throw missing()
             }
             if (third === "draft" && !fourth && method === "GET") return reply(await getEntryDraft(viewer, second))
+            if (third === "preview" && !fourth && method === "GET") return reply(await entryPreview(viewer, second))
+            if (third === "blocks" && !fourth && method === "POST") return reply(await changeBlock(campaignId, account.id, second, revision(), journalBlockSchema.parse(await body())))
             if (third === "publish" && !fourth && method === "POST") return reply(await publishEntry(campaignId, account.id, second, revision(), journalPublishSchema.parse(await body()).correction))
             if (third === "unpublish" && !fourth && method === "POST") return reply(await unpublishEntry(campaignId, account.id, second, revision()))
             if (third === "versions" && !fourth && method === "GET") return reply(await listVersions(viewer, second))

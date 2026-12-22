@@ -5,18 +5,23 @@ import { dbConnect, recordAudit } from "@/lib/db"
 import type { AcaoAuditoriaTipo } from "@/lib/audit/record"
 import { copyFile } from "@/lib/storage/s3"
 import { CampaignModel, MemberModel } from "../../models"
+import { Maps } from "../../models/maps"
 import { Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
 import { sessions } from "../../models/recordings"
 import { JournalEntries, JournalVersions, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { hideAliases, mentions } from "../../journal/aliases"
+import { detailsOf, detailEntries, mapDetailTexts, sharedDetails } from "../../journal/details"
 import { catalogKindOf, JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalEntryInput } from "../../journal/schema"
-import type { JournalEntryPage, JournalVersionDto } from "../../journal/types"
+import type { JournalEntryDraftDto, JournalEntryPage, JournalVersionDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
 import { cleanup } from "../covers"
+import { maskLabels, publicAttachments, publicText, sealedOf, secretNames } from "./blocks"
 import { catalogNames } from "./catalog"
-import { entryDraftDto, entryDtos, searchText } from "./dto"
+import { bodyIndex, entryDraftDto, entryDtos, targetSecrets } from "./dto"
+import { normalizeBody } from "./mentions"
+import { withoutJournalLinks } from "./markdown"
 import { notifyJournal } from "./realtime"
 import { subjectIds, subjectKey, subjectRef } from "./subjects"
 import { journalVisibilityFilter, kindField, loadViewer, recentSort, recordingFilter, type JournalViewer } from "./visibility"
@@ -38,20 +43,24 @@ export async function ownerTransaction<T>(campaignId: string, userId: string, fn
     })
 }
 
-function contentFrom(input: JournalEntryInput): JournalEntryContent {
-    const tags = [...new Set(input.tags)]
-    const base = { title: input.title, body: input.body, tags, aliases: input.aliases }
-    return {
+/** Conteúdo do rascunho com as referências conferidas; `removed` são os nomes que viraram texto. */
+async function contentFrom(viewer: JournalViewer, input: JournalEntryInput, before: JournalEntryDoc | null, session: ClientSession): Promise<{ content: JournalEntryContent; removed: string[] }> {
+    const { body, removed } = await normalizeBody(viewer.campaignId, input.body, before?.draft ?? null, session)
+    const base = {
         status: input.status,
-        ...base,
+        title: input.title,
+        body,
+        tags: [...new Set(input.tags)],
+        aliases: input.aliases,
         relations: input.relations,
         attachments: [...new Set(input.attachments)],
         subject: input.subject,
         catalog: input.catalog,
+        details: detailsOf(input.kind, input.details),
         sources: input.sources,
         timeline: input.timeline,
-        search: searchText(base),
     }
+    return { content: { ...base, ...bodyIndex(base) }, removed }
 }
 
 type Subject = JournalEntryContent["subject"]
@@ -90,6 +99,15 @@ async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, 
     }
     const catalog = input.catalog
     if (catalog && (catalog.kind !== before?.draft.catalog?.kind || catalog.id !== before.draft.catalog.id.toLowerCase()) && !(await catalogNames([catalog], session)).size) throw invalid("Esta origem não está mais no catálogo.")
+    // Mesma regra das relações: só o que foi acrescentado agora precisa existir.
+    const details = detailsOf(input.kind, input.details)
+    const cited = new Set(detailEntries(before?.draft.details))
+    const entries = [...new Set(detailEntries(details))].filter((id) => !cited.has(id))
+    if (entries.length && (await JournalEntries.countDocuments({ campaignId: viewer.campaignId, deletedAt: null, _id: { $in: entries } }).session(session)) !== entries.length) throw invalid("Um detalhe aponta para uma entrada que não existe mais.")
+    const fought = new Set((before?.draft.details?.participants ?? []).map((item) => item.id))
+    const monsters = [...new Set((details?.participants ?? []).flatMap((item) => (item.kind === "monster" && !fought.has(item.id) ? [item.id] : [])))]
+    if (monsters.length && (await catalogNames(monsters.map((id) => ({ kind: "monster" as const, id })), session)).size !== monsters.length) throw invalid("Um participante não está mais no catálogo.")
+    if (details?.map && details.map !== before?.draft.details?.map && !(await Maps.exists({ _id: details.map, campaignId: viewer.campaignId, status: "active" }).session(session))) throw invalid("Este mapa não está mais na campanha.")
     const recordings = [...new Set(input.sources.map((source) => source.recordingId))]
     if (recordings.length && (await sessions().countDocuments({ ...recordingFilter(viewer), _id: { $in: recordings } }, { session })) !== recordings.length) throw invalid("Uma sessão gravada citada não está disponível.")
     const members = [...new Set(input.visibility.memberIds)]
@@ -138,22 +156,25 @@ export async function getEntry(viewer: JournalViewer, entryId: string) {
 
 export async function getEntryDraft(viewer: JournalViewer, entryId: string) {
     if (!viewer.owner) throw missing()
-    const doc = await findVisibleEntry(viewer, entryId)
-    const { catalog } = doc.draft
-    return entryDraftDto(doc, catalog ? ((await catalogNames([catalog])).get(`${catalog.kind}:${catalog.id}`)?.name ?? null) : null)
+    return entryDraftDto(viewer, await findVisibleEntry(viewer, entryId))
 }
+
+/** Rascunho atualizado que toda ação do mestre devolve. */
+export const entryResult = async (campaignId: string, userId: string, entryId: string): Promise<JournalEntryDraftDto> => getEntryDraft(await loadViewer(campaignId, userId), entryId)
+const withRemoved = (dto: JournalEntryDraftDto, removed: string[]) => (removed.length ? { ...dto, removedLinks: removed } : dto)
 
 /** Cria dentro de uma transação do mestre já aberta. A mesma operação devolve a entrada já criada. */
 export async function createEntryIn(viewer: JournalViewer, session: ClientSession, operation: string, input: JournalEntryInput) {
     const { campaignId, userId } = viewer
     const existing = await JournalEntries.findOne({ campaignId, createdBy: userId, operation }).session(session).lean<JournalEntryDoc>()
-    if (existing) return { id: String(existing._id), created: false }
+    if (existing) return { id: String(existing._id), created: false, removed: [] }
     await checkReferences(viewer, input, null, session)
+    const { content, removed } = await contentFrom(viewer, input, null, session)
     const [doc] = await JournalEntries.create(
-        [{ campaignId, kind: input.kind, draft: contentFrom(input), publication: null, visibility: visibilityOf(input), revision: 1, dirty: true, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
+        [{ campaignId, kind: input.kind, draft: content, publication: null, visibility: visibilityOf(input), revision: 1, dirty: true, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
         { session },
     )
-    return { id: String(doc!._id), created: true }
+    return { id: String(doc!._id), created: true, removed }
 }
 
 /** Auditoria e aviso da criação, depois do commit. */
@@ -165,7 +186,7 @@ export async function entryCreated(viewer: JournalViewer, entryId: string) {
 export async function createEntry(campaignId: string, userId: string, operation: string, input: JournalEntryInput) {
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, ...(await createEntryIn(viewer, session, operation, input)) }))
     if (result.created) await entryCreated(result.viewer, result.id)
-    return getEntryDraft(await loadViewer(campaignId, userId), result.id)
+    return withRemoved(await entryResult(campaignId, userId, result.id), result.removed)
 }
 
 /** Atualiza dentro de uma transação do mestre já aberta; a revisão tem de ser a que ele viu. */
@@ -174,14 +195,15 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
     if (!before) throw missing()
     if (before.revision !== revision) throw conflict()
     await checkReferences(viewer, input, before, session)
+    const { content, removed } = await contentFrom(viewer, input, before, session)
     const visibility = visibilityOf(input)
     const updated = await JournalEntries.updateOne(
         { _id: entryId, revision },
-        { $set: { kind: input.kind, draft: contentFrom(input), visibility, dirty: true, updatedBy: viewer.userId }, $inc: { revision: 1 } },
+        { $set: { kind: input.kind, draft: content, visibility, dirty: true, updatedBy: viewer.userId }, $inc: { revision: 1 } },
         { session },
     )
     if (!updated.modifiedCount) throw conflict()
-    return { before, visibility }
+    return { before, visibility, removed }
 }
 
 /** Auditoria e aviso da edição, depois do commit. */
@@ -196,7 +218,13 @@ export async function updateEntry(campaignId: string, userId: string, entryId: s
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
     const { viewer, change } = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, change: await updateEntryIn(viewer, session, entryId, revision, input) }))
     await entryUpdated(viewer, entryId, change)
-    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+    return withRemoved(await entryResult(campaignId, userId, entryId), change.removed)
+}
+
+/** Auditoria e aviso de uma mudança pontual; `published` = quem já lia a entrada também recebe. */
+export async function entryChanged(viewer: JournalViewer, entryId: string, action: string, published: JournalEntryDoc["visibility"] | null) {
+    await audit(viewer, entryId, "ATUALIZAR", action)
+    await notifyJournal(viewer.campaignId, viewer.ownerId, published ? { kind: "visibility", before: published, after: published } : { kind: "owner" })
 }
 
 /**
@@ -222,21 +250,31 @@ async function subjectSnapshot(campaignId: string, { subject, aliases }: Journal
     return { kind: subject.kind, id: subject.id, name: source?.name || (subject.kind === "character" ? "Personagem" : "NPC"), portraitKey }
 }
 
-/** O que os jogadores podem receber do rascunho: sem apelidos secretos na lista, na busca ou em qualquer texto. */
-function publicContent(draft: JournalEntryContent): JournalEntryContent {
+/** O que os jogadores podem receber do rascunho: sem blocos do mestre, detalhes não compartilhados e apelidos secretos. */
+async function publicContent(campaignId: string, draft: JournalEntryContent, session: ClientSession | null = null): Promise<JournalEntryContent> {
     const aliases = (draft.aliases ?? []).filter((alias) => !alias.secret)
-    const secrets = (draft.aliases ?? []).filter((alias) => alias.secret).map((alias) => alias.name)
+    const secrets = secretNames(draft)
     if (secrets.some((name) => mentions(draft.title, name))) throw invalid("O título contém um apelido secreto. Mude o título ou o apelido antes de publicar.")
     const hide = (text: string) => hideAliases(text, secrets)
-    const base = { title: draft.title, body: hide(draft.body), tags: draft.tags.filter((tag) => hide(tag) === tag), aliases }
+    const visible = publicText(draft.body, secrets)
+    const details = sharedDetails(draft.details)
+    const base = {
+        title: draft.title,
+        body: maskLabels(visible, await targetSecrets(campaignId, visible, session)),
+        tags: draft.tags.filter((tag) => hide(tag) === tag),
+        aliases,
+        // Os detalhes são texto simples: um link colado ali não pode levar o destino.
+        details: details && mapDetailTexts(details, (text) => withoutJournalLinks(publicText(text, secrets))),
+        relations: draft.relations.map((relation) => ({ entryId: relation.entryId, label: hide(relation.label ?? "") })),
+    }
     return {
         ...draft,
         ...base,
+        ...bodyIndex(base),
         // De onde o mestre tirou a criatura ou o item pode ser spoiler: fica só no rascunho.
         catalog: undefined,
-        relations: draft.relations.map((relation) => ({ entryId: relation.entryId, label: hide(relation.label ?? "") })),
+        attachments: publicAttachments(draft.attachments, draft.body, base.body),
         timeline: draft.timeline ? { order: draft.timeline.order, label: hide(draft.timeline.label ?? "") } : null,
-        search: searchText(base),
     }
 }
 
@@ -254,7 +292,7 @@ export async function publishEntry(campaignId: string, userId: string, entryId: 
     const current = await findVisibleEntry(owner, entryId)
     if (current.revision !== revision) throw conflict()
     // Recusa antes de copiar o retrato.
-    publicContent(current.draft)
+    await publicContent(owner.campaignId, current.draft)
     const subject = await subjectSnapshot(owner.campaignId, current.draft)
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
@@ -264,7 +302,8 @@ export async function publishEntry(campaignId: string, userId: string, entryId: 
         const last = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId }).sort({ version: -1 }).select({ version: 1 }).session(session).lean()
         const version = (last?.version ?? 0) + 1
         const publishedAt = new Date()
-        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...publicContent(doc.draft), kind: doc.kind, subject, version, publishedAt }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        const content = await publicContent(viewer.campaignId, doc.draft, session)
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...content, kind: doc.kind, subject, version, publishedAt, sealed: sealedOf(doc.draft) }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         // A versão é do mestre e serve para restaurar: guarda o rascunho com os apelidos secretos, mas sem a origem no catálogo.
         const snapshot = { ...doc.draft, kind: doc.kind }
         delete snapshot.catalog
@@ -277,7 +316,7 @@ export async function publishEntry(campaignId: string, userId: string, entryId: 
     await dropPortrait(result.doc)
     await audit(result.viewer, entryId, "PUBLICAR", result.version > 1 ? "corrigir" : "publicar", { version: result.version, correction: Boolean(correction) })
     await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "visibility", before: result.doc.visibility, after: result.doc.visibility })
-    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+    return entryResult(campaignId, userId, entryId)
 }
 
 export async function unpublishEntry(campaignId: string, userId: string, entryId: string, revision: number) {
@@ -292,7 +331,7 @@ export async function unpublishEntry(campaignId: string, userId: string, entryId
     await dropPortrait(result.doc)
     await audit(result.viewer, entryId, "ATUALIZAR", "despublicar")
     await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "visibility", before: result.doc.visibility, after: null })
-    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+    return entryResult(campaignId, userId, entryId)
 }
 
 export async function deleteEntry(campaignId: string, userId: string, entryId: string, revision: number) {
@@ -329,12 +368,12 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         const { kind = doc.kind, ...content } = snapshot.snapshot
         // A origem no catálogo não tem versões: fica a de hoje, se ainda combina com o tipo restaurado.
         const catalog = doc.draft.catalog && catalogKindOf(kind) === doc.draft.catalog.kind ? doc.draft.catalog : null
-        const draft: JournalEntryContent = { ...content, subject: content.subject ? subjectRef(content.subject) : null, catalog }
+        const draft: JournalEntryContent = { ...content, subject: content.subject ? subjectRef(content.subject) : null, catalog, details: detailsOf(kind, content.details), refs: bodyIndex(content).refs }
         if (draft.subject && !sameSubject(draft.subject, doc.draft.subject)) await claimSubject(viewer, draft.subject, entryId, session)
         await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind, draft, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return viewer
     })
     await audit(result, entryId, "RESTAURAR", "restaurar", { version })
     await notifyJournal(result.campaignId, result.ownerId, { kind: "owner" })
-    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+    return entryResult(campaignId, userId, entryId)
 }
