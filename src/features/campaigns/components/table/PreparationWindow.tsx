@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode,
 import { createPortal } from "react-dom"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
-import { soundFront, useCovered, useWindowLayer } from "./window-layer"
+import { reveal, soundFront, useCoverable, useCovered, useWindowLayer } from "./window-layer"
 
 const positions = { editor: { x: 72, y: 0 }, preparation: { x: 8, y: 0 } }
 type CloseGuard = (close: () => void) => void
@@ -57,17 +57,7 @@ export function PreparationWindow({
             soundFront.set(false)
         }
     }, [visible, compact, attention])
-    useEffect(() => {
-        if (compact || !present) return
-        return soundFront.offer({
-            title,
-            visible: !mini,
-            show() {
-                minimize(false)
-                soundFront.set(false)
-            },
-        })
-    }, [compact, present, mini, title])
+    useCoverable(root, title, present && !compact, mini, () => minimize(false))
     return createPortal(
         <>
             <div ref={root} hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
@@ -111,7 +101,7 @@ export function PreparationWindow({
                 <div hidden={hidden} className={`safe-window-layer pointer-events-none fixed inset-0 ${compact ? "z-[49]" : "z-[48]"}`}>
                     <Button
                         className={`pointer-events-auto absolute left-3 max-w-[85vw] truncate ${compact ? "bottom-28" : editor ? "bottom-16" : "bottom-4"}`}
-                        onClick={() => (mini ? minimize(false) : soundFront.set(true))}
+                        onClick={() => reveal(root.current, () => (mini ? minimize(false) : soundFront.set(true)))}
                     >
                         {mini ? "Restaurar" : "Mostrar"} · {title}
                     </Button>

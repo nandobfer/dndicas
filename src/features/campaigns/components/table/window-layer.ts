@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from "react"
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react"
+import { flushSync } from "react-dom"
 
 let front = false,
     others = 0
-type Covered = { title: string; visible: boolean; show: () => void }
+type Covered = { root: HTMLElement; title: string; visible: boolean; show: () => void }
 let covered: Covered[] = []
 const listeners = new Set<() => void>()
 const notify = () => {
@@ -25,7 +26,10 @@ export const soundFront = {
     },
     /** Janela da preparação, aberta ou minimizada, que o som pode encobrir junto com o próprio botão dela. */
     offer(entry: Covered) {
-        covered = [...covered, entry]
+        // Na mesma camada, quem vem depois no DOM fica por cima, em qualquer ordem de registro.
+        covered = [...covered, entry].sort((a, b) =>
+            a.root.compareDocumentPosition(b.root) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+        )
         notify()
         return () => {
             covered = covered.filter((other) => other !== entry)
@@ -51,7 +55,7 @@ export function useWindowLayer(sound = false) {
     return { behind, layer: behind ? "z-[47]" : "z-[48]" }
 }
 const none: Covered[] = []
-/** A janela a que o som oferece a volta. Basta uma: as da preparação vêm à frente juntas. */
+/** A janela a que o som oferece a volta: a de cima, porque as da preparação vêm à frente juntas. */
 export function useCovered() {
     const all = useSyncExternalStore(
         subscribe,
@@ -59,4 +63,33 @@ export function useCovered() {
         () => none,
     )
     return all.filter(({ visible }) => visible).at(-1) ?? all.at(-1)
+}
+/** Traz a janela e leva o foco ao título dela: o botão acionado some, e o próximo Tab segue nos controles da janela. */
+export function reveal(root: HTMLElement | null, change: () => void) {
+    flushSync(change)
+    const title = root?.querySelector<HTMLElement>("[data-window-title]")
+    if (!title) return
+    title.tabIndex = -1
+    title.focus({ preventScroll: true })
+}
+/** Registra uma janela da preparação para o som oferecer a volta a ela. */
+export function useCoverable(root: RefObject<HTMLElement | null>, title: string, present: boolean, mini: boolean, restore: () => void) {
+    const latest = useRef(restore)
+    useEffect(() => {
+        latest.current = restore
+    })
+    useEffect(() => {
+        const el = root.current
+        if (!present || !el) return
+        return soundFront.offer({
+            root: el,
+            title,
+            visible: !mini,
+            show: () =>
+                reveal(el, () => {
+                    latest.current()
+                    soundFront.set(false)
+                }),
+        })
+    }, [root, title, present, mini])
 }

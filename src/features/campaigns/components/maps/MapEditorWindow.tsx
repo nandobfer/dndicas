@@ -13,7 +13,7 @@ import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { MapViewport, type Control } from "./MapViewport"
 import { GridSettings } from "./GridSettings"
-import { useWindowLayer } from "../table/window-layer"
+import { soundFront, useCoverable, useWindowLayer } from "../table/window-layer"
 
 export type { Control } from "./MapViewport"
 const tools = [
@@ -51,6 +51,9 @@ export default function MapEditorWindow({
         [tool, select] = useState<Tool>("move")
     const [history, set] = useState({ items: [map.grid], index: 0 }),
         grid = history.items[history.index]
+    const root = useRef<HTMLDivElement>(null)
+    useEffect(() => (mini ? undefined : soundFront.cover()), [mini])
+    useCoverable(root, `Mapa · ${name}`, true, mini, () => minimize(false))
     const [position] = useState(() => ({ x: window.innerWidth * 0.05, y: 0 }))
     const camera = useRef<Camera | null>(null),
         control = useRef<Control | null>(null),
@@ -162,7 +165,7 @@ export default function MapEditorWindow({
     }
     return createPortal(
         <>
-            <div className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer}`}>
+            <div ref={root} className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer}`}>
                 <GlassWindow
                     id={map.id}
                     title={`Mapa · ${name}`}

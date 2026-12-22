@@ -301,6 +301,38 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     await preparation.waitFor({ state: "hidden" })
     await swap(toPreparation, area, pause)
     await swap(button(m, "Mostrar · Som da mesa"), pause)
+    // Pelo teclado, o foco segue para a janela que o atalho trouxe, e o Tab continua nela.
+    const focused = (win) => win.evaluate((el) => el.contains(document.activeElement))
+    const byKeyboard = async (from, control, win) => {
+        await from.focus()
+        const reached = () => control.evaluate((el) => el === document.activeElement)
+        for (let i = 0; i < 40 && !(await reached()); i++) await m.keyboard.press("Tab")
+        assert.ok(await reached(), "o Tab chega ao atalho")
+        await m.keyboard.press("Enter")
+        await m.waitForTimeout(400)
+        assert.ok(await win.locator("[data-window-title]").evaluate((el) => el === document.activeElement), "o foco vai para o título")
+        await shot(m, "foco-na-preparacao")
+        await m.keyboard.press("Tab")
+        assert.ok(await focused(win), "o Tab continua na janela")
+    }
+    await byKeyboard(pause, toPreparation, preparation)
+    // Três janelas: o atalho anuncia o editor de mapa, que fica por cima da Preparação, e é ele que aparece.
+    await preparation.getByText("Mapas", { exact: true }).first().click()
+    await preparation.getByRole("button", { name: "Editar", exact: true }).first().click()
+    const editor = m.locator("[data-glass-window]").filter({ hasText: /^Mapa ·/ }),
+        toEditor = panel(m).getByRole("button", { name: /^Mostrar · Mapa ·/ })
+    await editor.locator('canvas[aria-label="Mapa"]').waitFor()
+    await m.waitForTimeout(600)
+    await swap(button(m, "Mostrar · Som da mesa"), pause)
+    assert.equal(await toPreparation.count(), 0)
+    await shot(m, "som-a-frente-mapa")
+    await swap(toEditor, button(editor, "Ajustar à tela"), pause)
+    await swap(button(m, "Mostrar · Som da mesa"), pause)
+    await swap(toEditor, button(editor, "Ajustar à tela"), pause)
+    await editor.locator("button:has(svg.lucide-x)").first().click()
+    await editor.waitFor({ state: "hidden" })
+    await preparation.getByText("Visão geral", { exact: true }).first().click()
+    await swap(button(m, "Mostrar · Som da mesa"), pause)
     // Com a lista inteira rolada, a volta continua à mão.
     await pick("Acervo")
     await panel(m).getByRole("button", { name: /^Tocar .+ em (Música|Ambiente)$/ }).last().scrollIntoViewIfNeeded()

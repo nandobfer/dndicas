@@ -16,29 +16,30 @@ Em 22/12/2026, três contextos Chromium (mestre e jogadores A e B) abriram a mes
 10. Queda da sala de B, com o WebSocket fechado de fato, sem rede e sem avisos: a música em repetição deu a volta e o ambiente ficou pausado. Enquanto isso, o mestre mudou o volume da música e disparou um efeito. B foi readmitido na sala sem recarregar, manteve a posição e o volume do ambiente, seguiu na posição certa da música, recebeu o volume novo e não tocou o efeito perdido.
 11. A mesma conta em dois aparelhos, um na sala e outro só com o aviso (WebSocket recusado): os dois tocaram o efeito uma vez e receberam a pausa e a retomada.
 12. Com Som e Preparação abertas, em 1366×768 e em 390×844, a Preparação encobriu os canais e o atalho **Mostrar · Som da mesa** os trouxe de volta. Em 390×844, o som encobriu a Preparação e o botão dela; **Mostrar · Preparação**, dentro da janela do som, a trouxe à frente, também quando minimizada e com a lista rolada até o fim. As trocas foram feitas com cliques reais nos dois sentidos, sem fechar a outra janela.
+13. Com o editor de um mapa aberto sobre a Preparação, em 390×844, o atalho do som anunciou **Mostrar · Mapa** e foi o editor que veio à frente. Pelo teclado, com Tab e Enter, o foco foi do atalho para o título da Preparação, e o Tab seguinte continuou nela.
 
 | Medida | Valor |
 |---|---:|
-| Entrada: diferença musica (ms) | 571 |
-| Entrada: diferença ambiente (ms) | 482 |
-| Retomada: diferença musica (ms) | 571 |
-| Recarga: diferença musica (ms) | 407 |
-| Queda da sala: tempo até a nova leitura (s) | 11,1 |
+| Entrada: diferença musica (ms) | 237 |
+| Entrada: diferença ambiente (ms) | 225 |
+| Retomada: diferença musica (ms) | 252 |
+| Recarga: diferença musica (ms) | 348 |
+| Queda da sala: tempo até a nova leitura (s) | 6 |
 | Queda da sala: variação da posição pausada (ms) | 0 |
-| Queda da sala: desvio da música em repetição (ms) | 37 |
+| Queda da sala: desvio da música em repetição (ms) | 7 |
 | Queda da sala: volume da música antes e depois (%) | 5 → 10 |
 | Queda da sala: volume do ambiente antes e depois (%) | 60 → 60 |
 | Queda da sala: efeitos repetidos | 0 |
 | Reconexão: diferença musica (ms) | 179 |
-| Reconexão: diferença ambiente (ms) | 244 |
+| Reconexão: diferença ambiente (ms) | 134 |
 | Mensagens de som em 5 s tocando | 0 |
-| Maior mensagem da sala (caracteres) | 762 |
+| Maior mensagem da sala (caracteres) | 763 |
 
 As diferenças são entre os três navegadores na mesma máquina, com margem de medição das consultas do Playwright. O limite do roteiro é 1.500 ms.
 
 | Tela | Captura |
 |---|---|
-| Mestre | [canais](dnd-105/mestre.jpg) · [busca](dnd-105/acervo-busca.jpg) · [lista rolada](dnd-105/acervo-rolado.jpg) · [campanha](dnd-105/campanha.jpg) · [efeitos](dnd-105/efeitos.jpg) · [som atrás da Preparação](dnd-105/som-atras-computador.jpg) · [som atrás, celular](dnd-105/som-atras-celular.jpg) · [som à frente](dnd-105/som-a-frente-computador.jpg) · [som à frente, celular](dnd-105/som-a-frente-celular.jpg) · [som à frente, lista rolada](dnd-105/som-a-frente-acervo.jpg) |
+| Mestre | [canais](dnd-105/mestre.jpg) · [busca](dnd-105/acervo-busca.jpg) · [lista rolada](dnd-105/acervo-rolado.jpg) · [campanha](dnd-105/campanha.jpg) · [efeitos](dnd-105/efeitos.jpg) · [som atrás da Preparação](dnd-105/som-atras-computador.jpg) · [som atrás, celular](dnd-105/som-atras-celular.jpg) · [som à frente](dnd-105/som-a-frente-computador.jpg) · [som à frente, celular](dnd-105/som-a-frente-celular.jpg) · [som à frente, lista rolada](dnd-105/som-a-frente-acervo.jpg) · [som à frente do mapa](dnd-105/som-a-frente-mapa.jpg) · [foco na Preparação](dnd-105/foco-na-preparacao.jpg) |
 | Jogador | [janela](dnd-105/jogador.jpg) · [bloqueado](dnd-105/bloqueado.jpg) · [outra aba](dnd-105/outra-aba.jpg) · [celular](dnd-105/celular.jpg) |
 
 ## Importação
