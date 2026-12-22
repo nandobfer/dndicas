@@ -5,6 +5,7 @@ import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import type { SessionAnalysisSettings } from "@/features/ai/session-analysis"
 import type { AnalysisFailure } from "../../analysis/constants"
+import type { SceneReference } from "../../analysis/types"
 import type { SceneRequest } from "../../media/schema"
 import { JournalEntries } from "../../models/journal"
 import { Assets, Jobs } from "../../models/media"
@@ -38,9 +39,8 @@ export async function queueImage(sessionId: string, item: string, generation: nu
     await stages().replaceOne({ _id: doc._id }, doc, { upsert: true, session })
 }
 
-export type ReferenceOption = { id: string; name: string; kind: "character" | "npc" | "location" }
 /** Referências oferecidas numa cena: retratos de personagens e NPCs ativos e imagens anexadas às entradas de Local. */
-export async function referenceOptions(campaignId: string, sessionId: string): Promise<ReferenceOption[]> {
+export async function referenceOptions(campaignId: string, sessionId: string): Promise<SceneReference[]> {
     const portrait = { campaignId, active: true, portraitKey: { $nin: [null, ""] } }
     const [cast, characters, npcs, places] = await Promise.all([
         loadCast(campaignId, sessionId),
@@ -64,9 +64,9 @@ export async function referenceOptions(campaignId: string, sessionId: string): P
 }
 
 /** Quem e onde a cena cita, pelo nome exato; um nome repetido fica de fora, para não ilustrar a pessoa errada. */
-export function matchReferences(names: string[], options: ReferenceOption[]) {
+export function matchReferences(names: string[], options: SceneReference[]) {
     const wanted = new Set(names.map((name) => normalizeSearch(name).trim()).filter(Boolean))
-    const matched = new Map<string, ReferenceOption[]>()
+    const matched = new Map<string, SceneReference[]>()
     for (const option of options) {
         const name = normalizeSearch(option.name).trim()
         if (wanted.has(name)) matched.set(name, [...(matched.get(name) ?? []), option])
@@ -77,7 +77,7 @@ export function matchReferences(names: string[], options: ReferenceOption[]) {
 }
 
 /** Escolhe os primeiros destaques sem imagem até o máximo automático da sessão, na transação da etapa. */
-export async function pickImages(analysis: AnalysisDoc, settings: SessionAnalysisSettings, options: ReferenceOption[], session: ClientSession) {
+export async function pickImages(analysis: AnalysisDoc, settings: SessionAnalysisSettings, options: SceneReference[], session: ClientSession) {
     const all = await items().find({ session: analysis._id, group: "highlight" }, { session }).sort({ order: 1 }).toArray()
     const free = settings.automaticImages - all.filter((item) => item.image).length
     for (const item of all.filter((i) => !i.image && i.status !== "rejected").slice(0, Math.max(0, free))) {

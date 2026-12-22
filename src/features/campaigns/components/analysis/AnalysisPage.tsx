@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useContext, useState, type ReactNode } from "react"
-import { BookText, ScrollText, Trophy } from "lucide-react"
+import { BookText, Images, ScrollText, Trophy } from "lucide-react"
 import { EmptyState } from "@/components/feedback/EmptyState"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { GlassCard } from "@/components/ui/glass-card"
@@ -17,10 +17,11 @@ import { useAnalysisCommand, useSessionAnalysis } from "../../hooks/useSessionAn
 import { campaignRoutes } from "../../routes"
 import type { Campaign } from "../../types"
 import { CampaignQuery } from "../call/CampaignCallProvider"
+import { AnalysisGallery } from "./AnalysisGallery"
 import { AnalysisProgress, analysisHeadline } from "./AnalysisProgress"
 import { AnalysisSections, FeatSections, RecapSections } from "./AnalysisSections"
 
-type Tab = "resumo" | "analise" | "feitos"
+type Tab = "resumo" | "analise" | "feitos" | "galeria"
 
 /** `/campanhas/[id]/sessoes/[recordingId]/analise` (DND-103). Não depende de a gravação estar compartilhada. */
 export function AnalysisPage({ rid }: { rid: string }) {
@@ -70,18 +71,19 @@ function Analysis({ c, rid }: { c: Campaign; rid: string }) {
                 )}
             </GlassCard>
             {a.owner && <AnalysisProgress analysis={a} editable={c.status === "active"} command={command} />}
-            <Content analysis={a} />
+            <Content c={c} analysis={a} />
         </main>
     )
 }
 
-function Content({ analysis: a }: { analysis: SessionAnalysis }) {
+function Content({ c, analysis: a }: { c: Campaign; analysis: SessionAnalysis }) {
     const [tab, setTab] = useState<Tab>("resumo")
     const of = (group: AnalysisItem["group"]) => a.items.filter((item) => item.group === group)
     const recap = of("recap"),
         speech = a.items.find((item) => item.content.key === "speech"),
         analysis = of("analysis"),
-        feats = of("feat").filter((item) => item !== speech)
+        feats = of("feat").filter((item) => item !== speech),
+        highlights = of("highlight")
     if (!a.items.length) {
         const running = ACTIVE_ANALYSIS.includes(a.status as AnalysisStatus)
         return <EmptyState icon={ScrollText} title={running ? "A análise está em andamento" : "Nada para mostrar ainda"} description={a.message ?? (a.owner ? "Os resultados aparecem aqui conforme cada etapa termina." : ANALYSIS_PLAYER_MESSAGE)} />
@@ -90,12 +92,14 @@ function Content({ analysis: a }: { analysis: SessionAnalysis }) {
         { id: "resumo", label: "Resumo", icon: ScrollText, badge: recap.length },
         { id: "analise", label: "Análise", icon: BookText, badge: analysis.length + (speech ? 1 : 0) },
         { id: "feitos", label: "Feitos", icon: Trophy, badge: feats.length },
+        { id: "galeria", label: "Galeria", icon: Images, badge: highlights.length },
     ]
     const empty = (text: string) => <EmptyState icon={ScrollText} title={text} />
     const views: Record<Tab, ReactNode> = {
         resumo: recap.length ? <RecapSections items={recap} startedAt={a.startedAt} /> : empty("Sem resumo desta sessão"),
         analise: analysis.length || speech ? <AnalysisSections items={analysis} speech={speech} startedAt={a.startedAt} /> : empty("Sem análise desta sessão"),
         feitos: feats.length ? <FeatSections items={feats} startedAt={a.startedAt} /> : empty("Nenhum feito nesta sessão"),
+        galeria: highlights.length ? <AnalysisGallery c={c} analysis={a} items={highlights} editable={a.owner && c.status === "active"} /> : empty("Nenhum destaque nesta sessão"),
     }
     return (
         <IntegrationTabs tabs={tabs} active={tab} onSelect={setTab} pendingTab={null} onConfirmDiscard={() => undefined} onCancelDiscard={() => undefined} label="Seções da análise">

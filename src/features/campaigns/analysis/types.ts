@@ -30,6 +30,8 @@ export type AnalysisItem = {
     /** Só para o mestre. */
     review?: { status: ItemStatus; revision: number; alerts: AnalysisAlert[]; visibility: { mode: JournalVisibilityMode; memberIds: string[] }; machine: AnalysisContent | null }
 }
+/** Imagem que pode orientar uma ilustração: retrato de personagem ou NPC, ou anexo de um Local. */
+export type SceneReference = { id: string; name: string; kind: "character" | "npc" | "location" }
 export type AnalysisStage = {
     key: string
     state: "pending" | "done" | "failed"

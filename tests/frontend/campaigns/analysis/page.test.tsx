@@ -6,7 +6,7 @@ import type { AnalysisItem, SessionAnalysis } from "@/features/campaigns/analysi
 import type { Campaign } from "@/features/campaigns/types"
 
 const state = vi.hoisted(() => ({ query: {} as Record<string, unknown>, send: vi.fn(), campaign: {} as unknown }))
-vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useSessionAnalysis: () => state.query, useAnalysisCommand: () => ({ pending: false, send: state.send }) }))
+vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useSessionAnalysis: () => state.query, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), useAnalysisCommand: () => ({ pending: false, send: state.send }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignRealtime", () => ({ useCampaignRealtime: () => ({}) }))
 vi.mock("@/features/campaigns/components/call/CampaignCallProvider", async () => {
     const { createContext } = await import("react")

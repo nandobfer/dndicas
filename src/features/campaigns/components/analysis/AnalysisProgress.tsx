@@ -23,9 +23,9 @@ function StageIcon({ stage, active }: { stage: AnalysisStage; active: boolean })
     if (stage.state === "failed" && !stage.retrying) return <TriangleAlert className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />
     return active ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden /> : <CircleDashed className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
 }
-const stateText = (stage: AnalysisStage) => {
+export const stateText = (stage: AnalysisStage) => {
     if (stage.state === "done") return "Concluída"
-    if (stage.state === "pending") return "Aguardando"
+    if (stage.state === "pending") return stage.code === "quota" ? `${analysisFailures.quota}${stage.next ? ` · tenta de novo em ${new Date(stage.next).toLocaleString("pt-BR")}` : ""}` : "Aguardando"
     const reason = stage.code ? analysisFailures[stage.code] : analysisFailures.internal
     return stage.retrying ? `${reason} · nova tentativa automática` : reason
 }
@@ -36,7 +36,9 @@ export function AnalysisProgress({ analysis: a, editable, command }: { analysis:
     const stages = a.stages ?? [],
         revision = a.revision ?? 0,
         active = ACTIVE_ANALYSIS.includes(a.status as AnalysisStatus)
-    const failed = stages.filter((s) => s.state === "failed" && !s.retrying)
+    // Ilustração tem comando próprio, na Galeria.
+    const retryable = (s: AnalysisStage) => s.state === "failed" && !s.retrying && stageKindOf(s.key) !== "image"
+    const failed = stages.filter(retryable)
     const costs = stages.flatMap((s) => (s.usage?.cost != null ? [s.usage.cost] : []))
     const idle = editable && !active
     return (
@@ -60,7 +62,7 @@ export function AnalysisProgress({ analysis: a, editable, command }: { analysis:
                                     {stage.model} · {(stage.usage.input + stage.usage.output).toLocaleString("pt-BR")} tokens
                                 </span>
                             )}
-                            {idle && stage.state === "failed" && !stage.retrying && (
+                            {idle && retryable(stage) && (
                                 <Button size="sm" variant="ghost" disabled={command.pending} aria-label={`Tentar de novo: ${stageName(stage, stages)}`} onClick={() => command.send("retry", revision, { stage: stage.key })}>
                                     Tentar de novo
                                 </Button>
