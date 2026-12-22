@@ -343,11 +343,13 @@ interface MentionChipProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, "
     imageUrl?: string | null
     /** Alvo apagado ou que o leitor não vê mais. */
     muted?: boolean
+    /** Alvo que segue existindo, mas saiu de cena (morto, missão encerrada). */
+    faded?: boolean
     delayDuration?: number
 }
 
 /** Aparência do badge, sem comportamento: o gatilho dos tooltips do catálogo e da campanha. */
-export const MentionChip = React.forwardRef<HTMLSpanElement, MentionChipProps>(function MentionChip({ label, type, tone, icon, imageUrl, muted = false, delayDuration = 400, className, ...props }, ref) {
+export const MentionChip = React.forwardRef<HTMLSpanElement, MentionChipProps>(function MentionChip({ label, type, tone, icon, imageUrl, muted = false, faded = false, delayDuration = 400, className, ...props }, ref) {
     const key = (type in entityColors ? type : "Regra") as keyof typeof entityColors
     return (
         <span
@@ -356,6 +358,7 @@ export const MentionChip = React.forwardRef<HTMLSpanElement, MentionChipProps>(f
             className={cn(
                 "mention inline-flex max-w-full items-center gap-1.5 px-1.5 py-0.5 rounded-md font-bold text-[12px] border transition-all cursor-help outline-none focus-visible:ring-2 focus-visible:ring-primary/60 motion-reduce:transition-none",
                 tone ?? entityColors[key].mention,
+                faded && "opacity-70 saturate-50",
                 muted && "cursor-default border-dashed border-white/20 bg-white/5 text-white/50 line-through decoration-white/30",
                 className,
             )}

@@ -13,6 +13,7 @@ import { isWorldKind, WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/con
 import { NEXT_ACTIONS } from "../../../world/next-action"
 import type { PreparationOverviewDto } from "../../../world/types"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
+import { JournalMasterProvider } from "../../journal/JournalMasterProvider"
 import { JournalStateAside, JournalStateEditor } from "../../journal/JournalStateAside"
 import { CampaignJournalTargetLink, useCampaignJournalNavigation } from "../../journal/journal-navigation"
 import { PreparationState } from "../PreparationState"
@@ -48,7 +49,11 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                         <NextStep campaign={campaign} data={data} navigation={navigation} />
                         <div className="grid items-start gap-4 lg:grid-cols-2">
                             <div className="min-w-0 space-y-4">
-                                {summary.data && <JournalStateAside summary={summary.data} color={summary.data.color} preparing />}
+                                {summary.data && (
+                                    <JournalMasterProvider summary={summary.data}>
+                                        <JournalStateAside summary={summary.data} color={summary.data.color} preparing />
+                                    </JournalMasterProvider>
+                                )}
                                 <Stopped campaignId={campaign.id} data={data} navigation={navigation} />
                             </div>
                             <div className="min-w-0 space-y-4">
@@ -123,7 +128,11 @@ function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: Pr
                 <p className="text-sm text-white/70">{step.text}</p>
             </div>
             {actions[data.next]()}
-            {editing && draft && <JournalStateEditor campaignId={campaign.id} draft={draft} onClose={() => setEditing(false)} />}
+            {editing && draft && summary.data && (
+                <JournalMasterProvider summary={summary.data}>
+                    <JournalStateEditor campaignId={campaign.id} draft={draft} mentions={summary.data.state.mentions} onClose={() => setEditing(false)} />
+                </JournalMasterProvider>
+            )}
         </section>
     )
 }

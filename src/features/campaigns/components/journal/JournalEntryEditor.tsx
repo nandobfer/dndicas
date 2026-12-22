@@ -1,12 +1,12 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { Loader2, Mic, X } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Input } from "@/components/ui/opex/input"
 import { Label } from "@/components/ui/opex/label"
-import { Textarea } from "@/components/ui/opex/textarea"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { Checkbox } from "@/core/ui/checkbox"
@@ -14,19 +14,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { apiErrorMessage } from "@/lib/api"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, catalogKindOf, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
 import { HIDDEN_ALIAS, type JournalAlias } from "../../journal/aliases"
+import { detailsOf, emptyDetails, type JournalDetails } from "../../journal/details"
 import type { JournalEntryInput } from "../../journal/schema"
-import type { JournalEntryDraftDto, JournalEntryDto, JournalMemberOption } from "../../journal/types"
+import type { JournalEntryDraftDto, JournalEntryDto, JournalMemberOption, JournalMentionDto } from "../../journal/types"
 import { isJournalConflict, useCampaignJournalActions, useCampaignJournalDraft, useCampaignJournalSubjects } from "../../hooks/useCampaignJournal"
 import { useWorldMatches } from "../../hooks/useCampaignWorld"
 import { nameKey } from "../../journal/aliases"
 import { isWorldKind } from "../../world/constants"
 import { AttachmentPicker } from "./AttachmentPicker"
+import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
+import { JournalMentionsProvider, MentionTargetsContext } from "./entity/entity-context"
+import { JournalMentionBadge } from "./entity/JournalMentionBadge"
+import { EntryDetailsFields } from "./EntryDetailsFields"
+import { MentionDrop, MentionField } from "./MentionField"
 import { CatalogPicker, type CatalogChoice } from "./CatalogPicker"
 import { formatSourceAt } from "./JournalEntryCard"
-import { EntryPicker } from "./EntryPicker"
 import { SourcePicker } from "./SourcePicker"
 
-type Relation = { entryId: string; label: string; title: string; kind: JournalEntryKind | null }
+type Relation = JournalEntryInput["relations"][number]
 type Source = JournalEntryInput["sources"][number]
 
 interface Form {
@@ -41,6 +46,7 @@ interface Form {
     subject: string
     catalog: CatalogChoice | null
     sources: Source[]
+    details: JournalDetails
     timeline: boolean
     timelineOrder: string
     timelineLabel: string
@@ -49,6 +55,7 @@ interface Form {
 }
 
 const NO_SUBJECT = "nenhum"
+const NO_MENTIONS: readonly JournalMentionDto[] = []
 
 export interface JournalEntryEditorStart {
     kind: JournalEntryKind
@@ -56,8 +63,7 @@ export interface JournalEntryEditorStart {
     prefill?: Partial<Pick<JournalEntryInput, "title" | "body" | "sources" | "subject">>
 }
 
-function formOf(kind: JournalEntryKind, draft: JournalEntryDraftDto | null, entry: JournalEntryDto | null, prefill?: JournalEntryEditorStart["prefill"]): Form {
-    const titles = new Map(entry?.relations.map((relation) => [relation.entryId, relation]) ?? [])
+function formOf(kind: JournalEntryKind, draft: JournalEntryDraftDto | null, prefill?: JournalEntryEditorStart["prefill"]): Form {
     return {
         kind: draft?.kind ?? kind,
         status: draft?.status ?? null,
@@ -65,11 +71,12 @@ function formOf(kind: JournalEntryKind, draft: JournalEntryDraftDto | null, entr
         body: draft?.body ?? prefill?.body ?? "",
         tags: draft?.tags.join(", ") ?? "",
         aliases: draft?.aliases ?? [],
-        relations: draft?.relations.map((relation) => ({ ...relation, title: titles.get(relation.entryId)?.title ?? "Registro removido", kind: titles.get(relation.entryId)?.kind ?? null })) ?? [],
+        relations: draft?.relations ?? [],
         attachments: draft?.attachments ?? [],
         subject: draft?.subject ? `${draft.subject.kind}:${draft.subject.id}` : prefill?.subject ? `${prefill.subject.kind}:${prefill.subject.id}` : NO_SUBJECT,
         catalog: draft?.catalog ?? null,
         sources: draft?.sources ?? prefill?.sources ?? [],
+        details: draft?.details ?? emptyDetails(),
         timeline: Boolean(draft?.timeline),
         timelineOrder: String(draft?.timeline?.order ?? 0),
         timelineLabel: draft?.timeline?.label ?? "",
@@ -99,6 +106,7 @@ function inputOf(form: Form): JournalEntryInput {
         subject: form.subject === NO_SUBJECT ? null : { kind: subjectKind as "character" | "npc", id: subjectId },
         catalog: form.catalog && catalogKindOf(form.kind) === form.catalog.kind ? { kind: form.catalog.kind, id: form.catalog.id } : null,
         sources: form.sources,
+        details: detailsOf(form.kind, { ...form.details, steps: form.details.steps.map((step) => ({ ...step, text: step.text.trim() })).filter((step) => step.text) }),
         timeline: form.timeline ? { order: Number.parseInt(form.timelineOrder, 10) || 0, label: form.timelineLabel.trim() } : null,
         visibility: { mode: form.mode, memberIds: form.mode === "members" ? form.memberIds : [] },
     }
@@ -107,20 +115,20 @@ function inputOf(form: Form): JournalEntryInput {
 const at = (ms: number | null) => (ms === null ? "" : ` · ${formatSourceAt(ms)}`)
 
 /** Editor do mestre: o rascunho só chega aos jogadores ao publicar. Conflito (409) mantém o texto e avisa. */
-export function JournalEntryEditor({ campaignId, entry, start, members, onClose, onSaved }: { campaignId: string; entry: JournalEntryDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void }) {
-    const draft = useCampaignJournalDraft(campaignId, entry?.id ?? null)
-    if (entry && draft.isLoading) {
+export function JournalEntryEditor({ campaignId, entryId, entry, start, members, onClose, onSaved }: { campaignId: string; /** Nulo = entrada nova. */ entryId: string | null; /** Já carregada por quem abriu; o rascunho vem sempre do servidor. */ entry: JournalEntryDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void }) {
+    const draft = useCampaignJournalDraft(campaignId, entryId)
+    if (entryId && draft.isLoading) {
         return (
             <GlassModal open onOpenChange={(open) => !open && onClose()}>
                 <GlassModalContent size="lg">
-                    <GlassModalTitle>Editar entrada</GlassModalTitle>
+                    <GlassModalTitle>{entry ? `Editar “${entry.title}”` : "Editar entrada"}</GlassModalTitle>
                     <GlassModalDescription>Carregando o rascunho…</GlassModalDescription>
                     <Loader2 className="mx-auto my-6 h-5 w-5 animate-spin" aria-hidden />
                 </GlassModalContent>
             </GlassModal>
         )
     }
-    if (entry && (draft.isError || !draft.data)) {
+    if (entryId && (draft.isError || !draft.data)) {
         return (
             <GlassModal open onOpenChange={(open) => !open && onClose()}>
                 <GlassModalContent size="lg">
@@ -137,19 +145,44 @@ export function JournalEntryEditor({ campaignId, entry, start, members, onClose,
         )
     }
     // A chave não inclui a revisão: recarregar o rascunho (realtime, conflito) não apaga o que o mestre está digitando.
-    return <EditorForm key={draft.data?.id ?? "new"} campaignId={campaignId} entry={entry} draft={draft.data ?? null} start={start} members={members} onClose={onClose} onSaved={onSaved} onReload={async () => (await draft.refetch()).data?.revision ?? null} />
+    return <EditorForm key={draft.data?.id ?? "new"} campaignId={campaignId} draft={draft.data ?? null} start={start} members={members} onClose={onClose} onSaved={onSaved} onReload={async () => (await draft.refetch()).data?.revision ?? null} />
 }
 
-function EditorForm({ campaignId, entry, draft, start, members, onClose, onSaved, onReload }: { campaignId: string; entry: JournalEntryDto | null; draft: JournalEntryDraftDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void; onReload: () => Promise<number | null> }) {
+function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onReload }: { campaignId: string; draft: JournalEntryDraftDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void; onReload: () => Promise<number | null> }) {
     const actions = useCampaignJournalActions(campaignId)
     const subjects = useCampaignJournalSubjects(campaignId, true)
-    const [initial] = useState(() => formOf(start.kind, draft, entry, start.prefill))
+    const [initial] = useState(() => formOf(start.kind, draft, start.prefill))
     const [form, setForm] = useState(initial)
     // Revisão em que o mestre começou a editar: só muda quando ele escolhe carregar a versão atual após um conflito.
     const [revision, setRevision] = useState(draft?.revision ?? 0)
     const [conflict, setConflict] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [discard, setDiscard] = useState(false)
+    /** Dados dos badges: os do rascunho e os que o mestre escolheu ou criou desde que abriu. */
+    const [mentions, setMentions] = useState<readonly JournalMentionDto[]>(draft?.mentions ?? NO_MENTIONS)
+    const learn = useCallback((mention: JournalMentionDto) => setMentions((current) => (current.some((item) => item.id === mention.id) ? current : [...current, mention])), [])
+    const mentionOf = (id: string) => mentions.find((mention) => mention.id === id)
+    const self = draft?.id
+    const relate = useCallback(
+        (entry: JournalMentionDto) => {
+            learn(entry)
+            setForm((current) => (entry.id === self || current.relations.some((relation) => relation.entryId === entry.id) || current.relations.length >= JOURNAL_LIMITS.relations ? current : { ...current, relations: [...current.relations, { entryId: entry.id, label: "" }] }))
+        },
+        [learn, self],
+    )
+    const { relations } = form
+    const targets = useMemo(
+        () => ({
+            addRelation: (entry: Pick<JournalMentionDto, "id" | "kind" | "title">) => {
+                if (entry.id === self) return void toast.info("Uma entrada não se relaciona com ela mesma.")
+                if (relations.some((relation) => relation.entryId === entry.id)) return void toast.info(`“${entry.title}” já está nas relações.`)
+                if (relations.length >= JOURNAL_LIMITS.relations) return void toast.info(`Uma entrada aceita até ${JOURNAL_LIMITS.relations} relações.`)
+                relate({ status: null, portraitUrl: null, ...entry })
+                toast.success(`“${entry.title}” entrou nas relações.`)
+            },
+        }),
+        [relate, relations, self],
+    )
     const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((current) => ({ ...current, [key]: value }))
     const changed = JSON.stringify(form) !== JSON.stringify(initial)
     const pending = actions.createEntry.isPending || actions.updateEntry.isPending
@@ -158,7 +191,8 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onSaved
     const save = () => {
         setError(null)
         const done = {
-            onSuccess: ({ id }: { id: string }) => {
+            onSuccess: ({ id, removedLinks }: JournalEntryDraftDto) => {
+                if (removedLinks?.length) toast.info(`Ficaram só como texto, porque o registro não existe nesta campanha: ${removedLinks.join(", ")}.`)
                 onClose()
                 onSaved?.(id)
             },
@@ -219,9 +253,10 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onSaved
                         )}
                     </div>
                     <div className="space-y-1 md:col-span-2">
-                        <Label htmlFor="journal-entry-body">Texto</Label>
-                        <Textarea id="journal-entry-body" rows={8} value={form.body} maxLength={JOURNAL_LIMITS.body} onChange={(event) => set("body", event.target.value)} />
-                        <p className="text-[11px] text-white/50">Markdown. Para citar outra entrada use as Relações abaixo; links para entradas que o leitor não vê aparecem como texto.</p>
+                        <MentionTargetsContext.Provider value={targets}>
+                            <JournalMarkdownEditor campaignId={campaignId} id="journal-entry-body" label="Texto" value={form.body} maxLength={JOURNAL_LIMITS.body} mentions={mentions} images={draft?.images} entryBlocks onMention={learn} onChange={(body) => set("body", body)} />
+                        </MentionTargetsContext.Provider>
+                        <p className="text-[11px] text-white/50">Quem não vê uma entrada citada lê só o nome dela, sem link.</p>
                     </div>
                     <div className="space-y-2 md:col-span-2">
                         <Label>Apelidos</Label>
@@ -279,41 +314,41 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onSaved
                             <CatalogPicker key={catalogKind} kind={catalogKind} value={form.catalog?.kind === catalogKind ? form.catalog : null} onChange={(value) => set("catalog", value)} />
                         </div>
                     )}
-                    <div className="space-y-2 md:col-span-2">
-                        <Label>Relações</Label>
-                        {form.relations.length > 0 && (
-                            <ul className="space-y-1.5">
-                                {form.relations.map((relation, index) => (
-                                    <li key={relation.entryId} className="flex items-center gap-2">
-                                        <span className="min-w-0 flex-1 truncate text-sm">
-                                            {relation.title}
-                                            {relation.kind && <span className="text-white/50"> ({JOURNAL_ENTRY_KIND_LABELS[relation.kind]})</span>}
-                                        </span>
-                                        <Input
-                                            className="h-8 max-w-48"
-                                            placeholder="Rótulo (ex.: aliado)"
-                                            aria-label={`Rótulo da relação com ${relation.title}`}
-                                            value={relation.label}
-                                            maxLength={JOURNAL_LIMITS.relationLabel}
-                                            onChange={(event) => set("relations", form.relations.map((item, i) => (i === index ? { ...item, label: event.target.value } : item)))}
-                                        />
-                                        <Button size="icon" variant="ghost" onClick={() => set("relations", form.relations.filter((_, i) => i !== index))} aria-label={`Remover relação com ${relation.title}`}>
-                                            <X aria-hidden />
-                                        </Button>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                        {form.relations.length < JOURNAL_LIMITS.relations && (
-                            <EntryPicker
-                                campaignId={campaignId}
-                                value={null}
-                                exclude={[...form.relations.map((relation) => relation.entryId), ...(draft ? [draft.id] : [])]}
-                                placeholder="Relacionar com outra entrada…"
-                                onChange={(picked) => picked && set("relations", [...form.relations, { entryId: picked.id, kind: picked.kind, title: picked.title, label: "" }])}
-                            />
-                        )}
-                    </div>
+                    <JournalMentionsProvider mentions={mentions}>
+                        <EntryDetailsFields campaignId={campaignId} kind={form.kind} self={self} value={form.details} onChange={(change) => setForm((current) => ({ ...current, details: { ...current.details, ...change } }))} onMention={learn} monsters={draft?.monsters} mapName={draft?.mapName ?? null} />
+                        <MentionDrop className="space-y-2 md:col-span-2" onDrop={({ entry }) => (entry ? targets.addRelation(entry) : toast.info("As relações aceitam só entradas da campanha."))}>
+                            <Label>Relações</Label>
+                            {form.relations.length > 0 && (
+                                <ul className="space-y-1.5" aria-label="Relações da entrada">
+                                    {form.relations.map((relation, index) => {
+                                        const mention = mentionOf(relation.entryId)
+                                        const title = mention?.title ?? "Registro removido"
+                                        return (
+                                            <li key={relation.entryId} className="flex items-center gap-2">
+                                                <span className="min-w-0 flex-1">
+                                                    <JournalMentionBadge campaignId={campaignId} id={relation.entryId} kind={mention?.kind ?? null} label={title} />
+                                                </span>
+                                                <Input
+                                                    className="h-8 max-w-48"
+                                                    placeholder="Rótulo (ex.: aliado)"
+                                                    aria-label={`Rótulo da relação com ${title}`}
+                                                    value={relation.label}
+                                                    maxLength={JOURNAL_LIMITS.relationLabel}
+                                                    onChange={(event) => set("relations", form.relations.map((item, i) => (i === index ? { ...item, label: event.target.value } : item)))}
+                                                />
+                                                <Button size="icon" variant="ghost" onClick={() => set("relations", form.relations.filter((_, i) => i !== index))} aria-label={`Remover relação com ${title}`}>
+                                                    <X aria-hidden />
+                                                </Button>
+                                            </li>
+                                        )
+                                    })}
+                                </ul>
+                            )}
+                            {form.relations.length < JOURNAL_LIMITS.relations && (
+                                <MentionField campaignId={campaignId} exclude={[...form.relations.map((relation) => relation.entryId), ...(self ? [self] : [])]} label="Relacionar com outra entrada" placeholder="Busque ou arraste uma menção para cá…" onPick={relate} />
+                            )}
+                        </MentionDrop>
+                    </JournalMentionsProvider>
                     <div className="space-y-1 md:col-span-2">
                         <Label>Imagens</Label>
                         <AttachmentPicker campaignId={campaignId} value={form.attachments} onChange={(ids) => set("attachments", ids)} />
@@ -395,7 +430,7 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onSaved
                     <Button variant="ghost" onClick={close} disabled={pending}>
                         Cancelar
                     </Button>
-                    <Button onClick={save} disabled={pending || !form.title.trim() || missingMembers} data-testid="journal-entry-save">
+                    <Button onClick={save} disabled={pending || !form.title.trim() || missingMembers || form.body.length > JOURNAL_LIMITS.body} data-testid="journal-entry-save">
                         {pending && <Loader2 className="animate-spin" aria-hidden />} Salvar rascunho
                     </Button>
                 </GlassModalFooter>

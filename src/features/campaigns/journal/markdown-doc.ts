@@ -128,11 +128,11 @@ function tableOf(node: MdNode, definitions: Definitions): JSONContent {
     if (!width || rows.some((row) => (row.children?.length ?? 0) > width)) throw new Unsupported()
     return {
         type: "table",
-        attrs: { align: node.align ?? [] },
         content: rows.map((row, index) => ({
             type: "tableRow",
             content: Array.from({ length: width }, (_, column) => ({
                 type: index ? "tableCell" : "tableHeader",
+                ...(node.align?.[column] ? { attrs: { align: node.align[column] } } : {}),
                 content: [paragraph(inline(row.children?.[column]?.children ?? [], definitions))],
             })),
         })),
@@ -322,11 +322,9 @@ function blockToMd(node: JSONContent): MdNode | null {
             return kept.length ? { type: "list", ordered: node.type === "orderedList", start: node.type === "orderedList" ? Number(attrs.start ?? 1) : null, spread: false, children: kept } : null
         }
         case "table": {
-            const width = node.content?.[0]?.content?.length ?? 0
-            const align = Array.isArray(attrs.align) ? (attrs.align as (string | null)[]) : []
             return {
                 type: "table",
-                align: Array.from({ length: width }, (_, index) => align[index] ?? null),
+                align: (node.content?.[0]?.content ?? []).map((cell) => (cell.attrs?.align as string | null | undefined) ?? null),
                 children: (node.content ?? []).map((row) => ({
                     type: "tableRow",
                     children: (row.content ?? []).map((cell) => ({

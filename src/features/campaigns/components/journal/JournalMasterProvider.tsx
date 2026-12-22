@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { History, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -9,13 +9,37 @@ import { Textarea } from "@/components/ui/opex/textarea"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
 import { toast } from "sonner"
 import { apiErrorMessage } from "@/lib/api"
+import { focusOrigin } from "@/features/rules/components/entity-popover"
 import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import type { JournalEntryDto, JournalSummaryDto } from "../../journal/types"
 import { isJournalConflict, loadJournalEntry, useCampaignJournalActions, useCampaignJournalVersions } from "../../hooks/useCampaignJournal"
-import { JournalMasterContext, type JournalMasterActions } from "./JournalEntryCard"
+import { onTokenPlacing } from "../../tokens/place-token"
+import { EntityDetailsContext, StackedDetails, type EntityDetails } from "./entity/entity-context"
+import { EntityWindowView, type EntityWindow } from "./entity/EntityWindows"
+import { JournalMasterContext, type JournalMasterActions } from "./journal-master"
 import { JournalEntryEditor, type JournalEntryEditorStart } from "./JournalEntryEditor"
 
-type Editing = { entry: JournalEntryDto | null; start: JournalEntryEditorStart }
+/** Janelas por cima da tela, da mais antiga para a de cima. O editor de baixo continua montado enquanto há outra sobre ele. */
+type Window = { key: number; origin: HTMLElement | null } & (EntityWindow | { type: "editor"; entryId: string | null; entry: JournalEntryDto | null; start: JournalEntryEditorStart })
+type NewWindow = Window extends infer W ? (W extends Window ? Omit<W, "key" | "origin"> : never) : never
+
+function useWindows(initial: JournalEntryEditorStart | null | undefined, campaignId: string) {
+    const [windows, setWindows] = useState<Window[]>(() => (initial ? [{ key: 0, origin: null, type: "editor", entryId: null, entry: null, start: initial }] : []))
+    const next = useRef(1)
+    const push = useCallback((window: NewWindow) => {
+        const key = next.current++
+        const origin = focusOrigin()
+        setWindows((current) => [...current, { ...window, key, origin }])
+    }, [])
+    /** Fecha a janela e devolve o foco a quem a abriu, depois que o diálogo desmontar. */
+    const close = useCallback((window: Window) => {
+        setWindows((current) => current.filter((item) => item.key !== window.key))
+        setTimeout(() => window.origin?.isConnected && window.origin.focus(), 0)
+    }, [])
+    // A mesa entrou no modo de posicionar um token: as janelas de consulta saem da frente (um editor aberto, não).
+    useEffect(() => onTokenPlacing(campaignId, () => setWindows((current) => (current.some((item) => item.type === "editor") ? current : []))), [campaignId])
+    return { windows, push, close, drop: useCallback((id: string) => setWindows((current) => current.filter((item) => item.type !== "entry" || item.id !== id)), []) }
+}
 
 /**
  * Conflito (409) numa confirmação: o diálogo continua aberto, com o que foi digitado, e o botão principal passa a carregar a
@@ -59,7 +83,7 @@ function ConflictNotice() {
 export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, children }: { summary: JournalSummaryDto; initial?: JournalEntryEditorStart | null; onSaved?: (id: string) => void; onRemoved?: (id: string) => void; children: ReactNode }) {
     const campaignId = summary.campaignId
     const actions = useCampaignJournalActions(campaignId)
-    const [editing, setEditing] = useState<Editing | null>(() => (initial ? { entry: null, start: initial } : null))
+    const { windows, push, close, drop } = useWindows(initial, campaignId)
     const [publishing, setPublishing] = useState<JournalEntryDto | null>(null)
     const [correction, setCorrection] = useState("")
     const [unpublishing, setUnpublishing] = useState<JournalEntryDto | null>(null)
@@ -74,12 +98,31 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
         clearConflict()
         set(entry)
     }
+    const editing = windows.some((window) => window.type === "editor")
+    const edited = windows.flatMap((window) => (window.type === "editor" && window.entryId ? [window.entryId] : [])).join()
+    const edit = useCallback(
+        (id: string, entry: JournalEntryDto | null = null) => {
+            if (edited.split(",").includes(id)) toast.info("Esta entrada já está aberta para edição.")
+            else push({ type: "editor", entryId: id, entry, start: { kind: entry?.kind ?? "reference" } })
+        },
+        [edited, push],
+    )
+    const details = useMemo<EntityDetails>(
+        () => ({
+            openEntry: (id, kind) => push({ type: "entry", id, kind }),
+            openCatalog: (entity) => push({ type: "catalog", entity }),
+            openSheet: (sheet) => push({ type: "sheet", sheet }),
+            edit: enabled ? (id) => edit(id) : null,
+            editing,
+        }),
+        [edit, editing, enabled, push],
+    )
     const value = useMemo<JournalMasterActions | null>(
         () =>
             enabled
                 ? {
-                      create: (kind: JournalEntryKind) => setEditing({ entry: null, start: { kind } }),
-                      edit: (entry) => setEditing({ entry, start: { kind: entry.kind } }),
+                      create: (kind: JournalEntryKind) => push({ type: "editor", entryId: null, entry: null, start: { kind } }),
+                      edit: (entry) => edit(entry.id, entry),
                       publish: (entry) => {
                           setCorrection("")
                           open(setPublishing)(entry)
@@ -91,13 +134,23 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
                   }
                 : null,
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `open` só usa setters estáveis
-        [enabled, busy],
+        [enabled, busy, edit, push],
     )
 
     return (
+        <EntityDetailsContext.Provider value={details}>
         <JournalMasterContext.Provider value={value}>
             {children}
-            {enabled && editing && <JournalEntryEditor campaignId={campaignId} entry={editing.entry} start={editing.start} members={summary.members ?? []} onSaved={onSaved} onClose={() => setEditing(null)} />}
+            {windows.map((window, index) =>
+                window.type !== "editor" ? (
+                    <EntityWindowView key={window.key} campaignId={campaignId} window={window} color={summary.color} onClose={() => close(window)} />
+                ) : enabled ? (
+                    <StackedDetails key={window.key}>
+                        {/* Só a janela de baixo leva a tela ao registro salvo; a de cima devolve o mestre ao texto que ele escrevia. */}
+                        <JournalEntryEditor campaignId={campaignId} entryId={window.entryId} entry={window.entry} start={window.start} members={summary.members ?? []} onSaved={index ? undefined : onSaved} onClose={() => close(window)} />
+                    </StackedDetails>
+                ) : null,
+            )}
             <ConfirmDialog
                 open={Boolean(publishing)}
                 onOpenChange={(open) => !open && setPublishing(null)}
@@ -112,6 +165,12 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
                 }}
             >
                 {conflict.conflict && <ConflictNotice />}
+                {publishing?.master && publishing.master.visibility.mode !== "master" && publishing.master.unseen.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3 text-xs text-amber-100" data-testid="journal-publish-unseen">
+                        <p>Quem lê esta entrada ainda não vê o registro destes nomes. Eles aparecem como texto, sem link:</p>
+                        <p className="font-semibold">{publishing.master.unseen.join(", ")}</p>
+                    </div>
+                )}
                 {publishing?.master?.published && (
                     <div className="space-y-1">
                         <Label htmlFor="journal-correction">Nota da correção (opcional)</Label>
@@ -149,7 +208,8 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
                     else actions.deleteEntry.mutate({ id: removing.id, revision: removing.master?.revision ?? 0 }, {
                         onSuccess: () => {
                             setRemoving(null)
-                            onRemoved?.(removing.id)
+                            drop(removing.id)
+                            if (!windows.length) onRemoved?.(removing.id)
                         },
                         onError: conflict.onError,
                     })
@@ -159,6 +219,7 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
             </ConfirmDialog>
             {versions && <VersionsDialog campaignId={campaignId} entry={versions} onReload={setVersions} onClose={() => setVersions(null)} />}
         </JournalMasterContext.Provider>
+        </EntityDetailsContext.Provider>
     )
 }
 

@@ -3,7 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import { accentInsensitivePattern } from "@/features/campaign-shared/journal/search"
 import { nameKey } from "../../journal/aliases"
 import { bodyImages, withBlockIds } from "../../journal/blocks"
-import { JOURNAL_LIMITS } from "../../journal/constants"
+import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import type { JournalMentionOption } from "../../journal/types"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { Assets } from "../../models/media"
@@ -15,15 +15,15 @@ import { contentOf, journalVisibilityFilter, recentSort, type JournalViewer } fr
 
 /**
  * Entradas para o `@`, por título ou apelido. O mestre encontra também pelos apelidos secretos; o jogador busca só no que
- * foi publicado para ele. Sem termo, as mais recentes.
+ * foi publicado para ele. Sem termo, as mais recentes; `kinds` limita aos tipos que um campo aceita.
  */
-export async function searchMentions(viewer: JournalViewer, query: string): Promise<JournalMentionOption[]> {
+export async function searchMentions(viewer: JournalViewer, query: string, kinds: readonly JournalEntryKind[] = []): Promise<JournalMentionOption[]> {
     const limit = JOURNAL_LIMITS.mentions
     const root = viewer.owner ? "draft" : "publication"
     const term = nameKey(query)
     const name = { $regex: accentInsensitivePattern(term), $options: "i" }
     const match = term ? { $and: [{ $or: [{ [`${root}.title`]: name }, { [`${root}.aliases.name`]: name }] }] } : {}
-    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), ...match })
+    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), ...(kinds.length ? { kind: { $in: kinds } } : {}), ...match })
         .sort(recentSort(viewer))
         .limit(term ? 60 : limit)
         .select({ kind: 1, publication: 1, "draft.title": 1, "draft.aliases": 1, "draft.status": 1, "draft.subject": 1 })

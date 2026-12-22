@@ -96,7 +96,7 @@ beforeEach(() => {
         if (url === "/campaigns/c1/world/unlinked") return ok(unlinked)
         if (url === "/campaigns/c1/world/matches") return ok(matches)
         if (url === `/campaigns/c1/journal/entries/${ID(1)}/draft`)
-            return ok({ id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], monsters: {}, visibility: { mode: "master", memberIds: [] }, revision: 3 } satisfies JournalEntryDraftDto)
+            return ok({ id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "master", memberIds: [] }, revision: 3 } satisfies JournalEntryDraftDto)
         if (url === "/campaigns/c1/journal/entries" || url === "/campaigns/c1/journal/recordings") return ok({ items: [], next: null })
         throw failure(500, `rota inesperada ${url}`)
     })

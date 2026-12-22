@@ -125,7 +125,9 @@ export interface JournalEntryDraftDto {
     sources: { kind: "recording"; recordingId: string; at: number | null; lineId: string | null }[]
     timeline: { order: number; label: string } | null
     details: JournalDetails | null
-    /** Entradas e imagens citadas no texto e nos detalhes, para o editor mostrar os badges. */
+    /** Nome do mapa escolhido nos detalhes; nulo quando não há mapa ou ele foi arquivado. */
+    mapName: string | null
+    /** Entradas citadas no texto, nas relações e nos detalhes, e as imagens do texto, para o editor mostrar os badges. */
     mentions: JournalMentionDto[]
     images: JournalAttachmentDto[]
     /** Nome dos monstros do catálogo entre os participantes; vazio = saiu do catálogo. */

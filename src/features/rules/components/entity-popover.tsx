@@ -31,6 +31,15 @@ interface EntityPopoverProps {
     className?: string
 }
 
+/** Gatilho do primeiro nível aberto por último: tooltips e menus somem quando uma janela abre, ele continua na tela. */
+let rootTrigger: HTMLElement | null = null
+/** Quem deve receber o foco de volta quando a janela aberta agora fechar. */
+export function focusOrigin(): HTMLElement | null {
+    const active = document.activeElement
+    if (active?.closest('[data-mention-interaction-surface^="entity"]')) return rootTrigger
+    return active instanceof HTMLElement && active !== document.body ? active : rootTrigger
+}
+
 const isNativeControl = (element: Element) => element instanceof HTMLButtonElement || element instanceof HTMLAnchorElement
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), [tabindex='0']"
 
@@ -52,6 +61,10 @@ export function EntityPopover({ entityKey, children, content, onOpen, onLimit, m
     const skipClick = React.useRef(false)
     const restoreFocus = React.useRef(false)
     const enterContent = React.useRef(false)
+
+    React.useEffect(() => {
+        if ((open || menuOpen) && !stack.length) rootTrigger = triggerRef.current
+    }, [open, menuOpen, stack])
 
     const clearTimer = () => {
         if (timer.current) clearTimeout(timer.current)
@@ -137,6 +150,8 @@ export function EntityPopover({ entityKey, children, content, onOpen, onLimit, m
                 return
             }
             if (!onOpen && !blocked) return
+            // Link com tecla modificadora continua abrindo em outra aba.
+            if ((event.ctrlKey || event.metaKey || event.shiftKey) && event.currentTarget instanceof HTMLAnchorElement) return
             event.preventDefault()
             if (touch.current && !blocked) {
                 clearTimer()

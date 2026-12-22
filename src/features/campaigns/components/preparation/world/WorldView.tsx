@@ -22,7 +22,6 @@ import type { Campaign } from "../../../types"
 import { useJournalMaster } from "../../journal/JournalEntryCard"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
 import { JournalMasterProvider } from "../../journal/JournalMasterProvider"
-import { JournalMarkdownLinks } from "../../journal/journal-ui"
 import { PreparationState, preparationStatus } from "../PreparationState"
 import { PreparationToolbar } from "../PreparationToolbar"
 import type { PreparationNavigation } from "../preparation-navigation"
@@ -50,12 +49,10 @@ export function WorldView({ campaign, navigation, active }: { campaign: Campaign
         )
     return (
         <JournalMasterProvider summary={summary.data} onSaved={(record) => go({ record })} onRemoved={() => go({ record: null })}>
-            <JournalMarkdownLinks campaignId={campaign.id}>
                 <div className="pt-4">
                     <div hidden={Boolean(location.record)}>{list}</div>
                     {location.record && <WorldRecordPanel key={location.record} campaignId={campaign.id} id={location.record} color={summary.data.color} onBack={() => go({ record: null })} />}
                 </div>
-            </JournalMarkdownLinks>
         </JournalMasterProvider>
     )
 }

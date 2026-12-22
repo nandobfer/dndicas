@@ -1,34 +1,24 @@
 "use client"
 
-import { createContext, useContext } from "react"
 import Link from "next/link"
 import { CalendarClock, EyeOff, History, Link2, Mic, Pencil, Send, SquareArrowOutUpRight, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
-import { JournalItemCard, JournalText } from "@/features/campaign-shared/journal/JournalLists"
-import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../journal/constants"
+import { JournalItemCard } from "@/features/campaign-shared/journal/JournalLists"
+import { JOURNAL_ENTRY_KIND_LABELS } from "../../journal/constants"
 import { journalAnchor } from "../../journal/links"
 import type { JournalEntryDto } from "../../journal/types"
 import { isWorldKind } from "../../world/constants"
 import { preparationHref } from "../../world/links"
 import { requestOpenPreparation } from "../../world/open-preparation"
 import { usePreparationNavigation } from "../preparation/preparation-navigation"
+import { EntryDetails } from "./EntryDetails"
+import { JournalBody } from "./JournalBody"
+import { JournalMasterContext, useJournalMaster, type JournalMasterActions } from "./journal-master"
 import { CampaignJournalTargetLink } from "./journal-navigation"
 import { EntryKindChip, EntryStatusChip, MasterBadges, TagList } from "./journal-ui"
 
-/** Ações do mestre sobre as entradas (abre o editor, publica, versões); `null` para jogadores. */
-export interface JournalMasterActions {
-    create: (kind: JournalEntryKind) => void
-    edit: (entry: JournalEntryDto) => void
-    publish: (entry: JournalEntryDto) => void
-    unpublish: (entry: JournalEntryDto) => void
-    versions: (entry: JournalEntryDto) => void
-    remove: (entry: JournalEntryDto) => void
-    busy: boolean
-}
-
-export const JournalMasterContext = createContext<JournalMasterActions | null>(null)
-export const useJournalMaster = () => useContext(JournalMasterContext)
+export { JournalMasterContext, useJournalMaster, type JournalMasterActions }
 
 /** `at` é o instante (ms) do trecho na gravação, o mesmo do `?at=` da página da sessão. */
 export const formatSourceAt = (at: number) => new Date(at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "medium" })
@@ -60,7 +50,10 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
                     <MasterBadges entry={entry} />
                 </div>
             </header>
-            <JournalText>{entry.body}</JournalText>
+            <JournalBody campaignId={campaignId} mentions={entry.mentions} images={entry.images} entry={entry}>
+                {entry.body}
+            </JournalBody>
+            <EntryDetails campaignId={campaignId} details={entry.details} />
             {entry.relations.length > 0 && (
                 <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Relações">
                     {entry.relations.map((relation) => (

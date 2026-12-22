@@ -42,6 +42,7 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
     const viewer = await loadViewer(params.id, account.id)
     const campaignId = viewer.campaignId
     const query = req.nextUrl.searchParams
+    const kinds = () => (query.get("kind") ?? "").split(",").filter(Boolean).map((kind) => kindSchema.parse(kind))
     const operation = () => z.uuid().parse(req.headers.get("X-Operation"))
     const revision = () => z.coerce.number().int().nonnegative().parse(req.headers.get("If-Match"))
     const body = async () => (await req.json().catch(() => null)) ?? {}
@@ -54,7 +55,7 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "gallery" && !second && method === "GET") return reply(await gallery(viewer))
         if (first === "subjects" && !second && method === "GET") return reply(await subjects(viewer))
         // O `@` do editor (DND-125): vazio traz as mais recentes.
-        if (first === "mentions" && !second && method === "GET") return reply(await searchMentions(viewer, (query.get("q") ?? "").slice(0, JOURNAL_LIMITS.queryMax)))
+        if (first === "mentions" && !second && method === "GET") return reply(await searchMentions(viewer, (query.get("q") ?? "").slice(0, JOURNAL_LIMITS.queryMax), kinds()))
         if (first === "search" && !second && method === "GET") {
             const q = journalQuerySchema.safeParse(query.get("q") ?? "")
             if (!q.success) throw new DomainError(400, q.error.issues[0]?.message ?? "Busca inválida.")
@@ -75,9 +76,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "entries") {
             if (!second) {
                 if (method === "GET") {
-                    const kinds = (query.get("kind") ?? "").split(",").filter(Boolean).map((kind) => kindSchema.parse(kind))
                     const status = query.get("status") ? statusSchema.parse(query.get("status")) : null
-                    return reply(await listEntries(viewer, { kinds, status, cursor: query.get("cursor") }))
+                    return reply(await listEntries(viewer, { kinds: kinds(), status, cursor: query.get("cursor") }))
                 }
                 if (method === "POST") return reply(await createEntry(campaignId, account.id, operation(), journalEntryInputSchema.parse(await body())), 201)
                 throw missing()

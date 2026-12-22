@@ -247,10 +247,11 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
 export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc): Promise<JournalEntryDraftDto> {
     const d = doc.draft
     const details = detailsOf(doc.kind, d.details)
-    const [refs, assets, names] = await Promise.all([
-        visibleRefs(viewer, [...linkTargets(d.body).entries, ...detailEntries(details)], []),
+    const [refs, assets, names, map] = await Promise.all([
+        visibleRefs(viewer, [...linkTargets(d.body).entries, ...d.relations.map((relation) => relation.entryId), ...detailEntries(details)], []),
         loadAssets(viewer, bodyImages(d.body)),
         catalogNames([...(d.catalog ? [d.catalog] : []), ...monstersOf(details).map((id) => ({ kind: "monster" as const, id }))]),
+        details?.map ? Maps.findOne({ campaignId: viewer.campaignId, status: "active", _id: details.map }).select({ name: 1 }).lean() : null,
     ])
     const id = String(doc._id)
     return {
@@ -268,6 +269,7 @@ export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc)
         sources: d.sources.map((source) => ({ kind: "recording", recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null })),
         timeline: d.timeline ? { order: d.timeline.order, label: d.timeline.label ?? "" } : null,
         details,
+        mapName: map?.name ?? null,
         mentions: await mentionDtos(viewer, refs.docs),
         images: bodyImages(d.body).flatMap((assetId) => (assets.has(assetId) ? [attachmentDto(viewer, id, assets.get(assetId)!)] : [])),
         monsters: Object.fromEntries(monstersOf(details).map((monster) => [monster, names.get(`monster:${monster}`)?.name ?? ""])),

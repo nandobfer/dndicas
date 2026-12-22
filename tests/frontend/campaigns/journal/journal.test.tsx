@@ -39,7 +39,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
     aliases: [],
     relations: [{ entryId: ID(2), kind: "npc", title: "Bartolomeu", label: "aliado" }],
     attachments: [],
-    subject: null, portraitUrl: null, mentions: [], images: [], details: null,
+    subject: null, portraitUrl: null, mentions: [{ id: ID(2), kind: "npc", title: "Bartolomeu", status: "alive", portraitUrl: null }], images: [], details: null,
     sources: [],
     timeline: null,
     publishedAt: "2026-12-01T10:00:00.000Z",
@@ -47,7 +47,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
 })
 
 const npc = entry({ id: ID(2), kind: "npc", title: "Bartolomeu", body: "Taverneiro gordo.", relations: [] })
-const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], monsters: {}, visibility: { mode: "party", memberIds: [] }, revision: 4 }
+const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "party", memberIds: [] }, revision: 4 }
 
 let summary: JournalSummaryDto
 let entries: (kinds: string) => JournalEntryDto[]
@@ -93,7 +93,7 @@ describe("diário na janela", () => {
 
     it("links internos navegam dentro da janela, sem mudar a URL da página", async () => {
         const dialog = await openWindow()
-        fireEvent.click(within(dialog).getByRole("link", { name: "Bartolomeu" }))
+        fireEvent.click(within(dialog).getByRole("link", { name: /^Bartolomeu/ }))
         await within(dialog).findByText("Taverneiro gordo.")
         expect(within(dialog).getByRole("tab", { name: /NPCs/ }).getAttribute("aria-selected")).toBe("true")
         expect(nav.push).not.toHaveBeenCalled()
