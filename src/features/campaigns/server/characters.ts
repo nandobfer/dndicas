@@ -15,6 +15,7 @@ import { hpAdjustment } from "../combat/schema"
 import { adjust } from "../combat/rules"
 import { lifeOf, recordHp } from "./combat-facts"
 import type { HpSource } from "../models/combat-facts"
+import { renameRecords } from "./world/links"
 import { missing } from "./access"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
 
@@ -198,7 +199,8 @@ export async function characters(ctx: Context): Promise<Result> {
         revision: doc.revision,
     })
     const before = summary(),
-        lifeBefore = lifeOf(doc.sheet)
+        lifeBefore = lifeOf(doc.sheet),
+        nameBefore = doc.sheet.name ?? ""
     let source: HpSource = "set"
     let data: unknown,
         previous: string | null | undefined,
@@ -253,7 +255,9 @@ export async function characters(ctx: Context): Promise<Result> {
         .map((k) => k.split(".")[1])
     await doc.save({ session })
     await recordHp(campaignId, { key: `character:${resource}`, name: doc.sheet.name ?? "", member: doc.memberId }, source, lifeBefore, lifeOf(doc.sheet), session)
+    const renamed = await renameRecords({ campaignId, userId: ctx.userId }, { kind: "character", id: resource }, nameBefore, doc.sheet.name ?? "", session)
     return {
+        records: { ids: renamed, action: "renomear" },
         data: data ?? dto(doc, ctx),
         effect: {
             id: resource,

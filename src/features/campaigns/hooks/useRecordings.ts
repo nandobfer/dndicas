@@ -4,6 +4,7 @@ import type { ApiResponse } from "@/lib/types/api"
 import { randomId } from "@/lib/random-id"
 import { toast } from "sonner"
 import type { Campaign } from "../types"
+import { preparationOverviewKey } from "./useCampaignWorld"
 const root = (c: Campaign) => `/campaigns/${c.id}/recordings`
 const key = (c: Campaign) => ["campaigns", c.me.userId, c.id, "recordings"]
 export function useRecordings<T>(c: Campaign, path: string) {
@@ -32,7 +33,7 @@ export function useCommand(c: Campaign) {
         },
         retry: 1,
         onError: (e) => toast.error(apiErrorMessage(e, "Não foi possível atualizar a gravação.")),
-        onSettled: () => client.invalidateQueries({ queryKey: key(c) }),
+        onSettled: () => Promise.all([client.invalidateQueries({ queryKey: key(c) }), client.invalidateQueries({ queryKey: preparationOverviewKey(c.me.userId, c.id) })]),
     })
     return {
         pending: mutation.isPending,

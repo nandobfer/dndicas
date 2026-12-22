@@ -1,10 +1,12 @@
 import mongoose from "mongoose"
 import { getFileObject } from "@/lib/storage/s3"
 import { Assets } from "../../models/media"
+import { JournalEntries } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import type { JournalSubjectOption } from "../../journal/types"
 import { missing } from "../access"
 import { findVisibleEntry } from "./entries"
+import { subjectKey } from "./subjects"
 import { contentOf, type JournalViewer } from "./visibility"
 
 /**
@@ -71,12 +73,15 @@ export async function portraitFile(viewer: JournalViewer, entryId: string, reche
 /** Personagens e NPCs da campanha para vincular a uma entrada (mestre; só id, nome e tipo). */
 export async function subjects(viewer: JournalViewer): Promise<JournalSubjectOption[]> {
     if (!viewer.owner) throw missing()
-    const [characters, npcs] = await Promise.all([
+    const [linked, characters, npcs] = await Promise.all([
+        JournalEntries.find({ campaignId: viewer.campaignId, deletedAt: null, "draft.subject": { $ne: null } }).select({ "draft.subject": 1, "draft.title": 1 }).lean(),
         Characters.find({ campaignId: viewer.campaignId, active: true }).select({ "sheet.name": 1 }).limit(200).lean(),
         Npcs.find({ campaignId: viewer.campaignId, active: true }).select({ "statBlock.name": 1, instanceNumber: 1 }).limit(300).lean(),
     ])
+    const entries = new Map(linked.map((row) => [subjectKey(row.draft.subject!), { id: String(row._id), title: row.draft.title }]))
+    const entryOf = (kind: string, id: unknown) => entries.get(`${kind}:${String(id)}`) ?? null
     return [
-        ...characters.map((row) => ({ kind: "character" as const, id: String(row._id), name: String((row.sheet as { name?: string } | undefined)?.name || "Personagem") })),
-        ...npcs.map((row) => ({ kind: "npc" as const, id: String(row._id), name: `${String((row.statBlock as { name?: string } | undefined)?.name || "NPC")}${row.instanceNumber > 1 ? ` ${row.instanceNumber}` : ""}` })),
+        ...characters.map((row) => ({ kind: "character" as const, id: String(row._id), entry: entryOf("character", row._id), name: String((row.sheet as { name?: string } | undefined)?.name || "Personagem") })),
+        ...npcs.map((row) => ({ kind: "npc" as const, id: String(row._id), entry: entryOf("npc", row._id), name: `${String((row.statBlock as { name?: string } | undefined)?.name || "NPC")}${row.instanceNumber > 1 ? ` ${row.instanceNumber}` : ""}` })),
     ]
 }

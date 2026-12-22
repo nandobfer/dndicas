@@ -10,6 +10,7 @@ import type { WikiEdit } from "../analysis/wiki"
 import type { JournalVisibilityMode } from "../journal/constants"
 import type { Availability, ImageRequest } from "../media/schema"
 import { campaignJournalKey } from "./useCampaignJournal"
+import { preparationOverviewKey } from "./useCampaignWorld"
 import { base, readMedia } from "./useCampaignMedia"
 
 /** Análise da sessão (DND-103). As chaves ficam sob `[..., "analysis"]`, invalidadas pelo `campaigns.analysis.changed`. */
@@ -68,6 +69,7 @@ export function useAnalysisReview(c: Campaign, rid: string) {
         onError: (e) => toast.error(apiErrorMessage(e, "Não foi possível salvar a revisão.")),
         onSettled: (_data, _error, { kind }) => {
             void client.invalidateQueries({ queryKey: ["campaigns", c.me.userId, c.id, "analysis"] })
+            void client.invalidateQueries({ queryKey: preparationOverviewKey(c.me.userId, c.id) })
             if (kind === "apply") void client.invalidateQueries({ queryKey: campaignJournalKey(c.me.userId, c.id) })
         },
     })
@@ -114,7 +116,7 @@ export function useAnalysisCommand(c: Campaign, rid: string) {
     const mutation = useMutation({
         mutationFn: async ({ action, data }: { action: AnalysisAction; data: Record<string, unknown> }) => unwrapApi((await api.post<ApiResponse<{ revision: number }>>(`${root(c, rid)}/${action}`, data)).data),
         onError: (e) => toast.error(apiErrorMessage(e, "Não foi possível atualizar a análise.")),
-        onSettled: () => client.invalidateQueries({ queryKey: ["campaigns", c.me.userId, c.id, "analysis"] }),
+        onSettled: () => Promise.all([client.invalidateQueries({ queryKey: ["campaigns", c.me.userId, c.id, "analysis"] }), client.invalidateQueries({ queryKey: preparationOverviewKey(c.me.userId, c.id) })]),
     })
     return {
         pending: mutation.isPending,

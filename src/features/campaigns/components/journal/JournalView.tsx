@@ -52,7 +52,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
         { id: "faccoes", label: "Facções", icon: KIND_ICONS.faction, badge: counts.faction },
         { id: "missoes", label: "Missões", icon: KIND_ICONS.quest, badge: counts.quest },
         { id: "itens", label: "Itens", icon: KIND_ICONS.item, badge: counts.item },
-        { id: "anotacoes", label: "Anotações", icon: BookOpen, badge: counts.event + counts.relation + counts.reference },
+        { id: "anotacoes", label: "Anotações", icon: BookOpen, badge: JOURNAL_NOTE_KINDS.reduce((sum, value) => sum + counts[value], 0) },
         { id: "notas", label: summary.canEdit ? "Notas" : "Minhas notas", icon: NotebookPen, badge: counts.notes },
     ]
     const kind = KIND_TABS[tab]

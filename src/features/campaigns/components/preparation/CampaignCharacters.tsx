@@ -23,6 +23,8 @@ import { ChevronDown, UserPlus, Users } from "lucide-react"
 import { PreparationToolbar } from "./PreparationToolbar"
 import { PreparationState, preparationStatus } from "./PreparationState"
 import { CharactersSkeleton } from "./PreparationSkeletons"
+import { usePreparationNavigation } from "./preparation-navigation"
+import { SheetWorldButton } from "./world/SheetWorldButton"
 
 export type Card = CharacterSheet & { revision: number; memberId: string }
 function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; pending: boolean }) {
@@ -66,6 +68,7 @@ function Picker({ choose, pending }: { choose: (sheet: CharacterSheet) => void; 
 }
 export function CampaignCharacters({ campaign, paused, active = true }: { campaign: Campaign; paused?: boolean; active?: boolean }) {
     const { query, rows, save, pending } = usePreparation<Card>(campaign, "characters", paused, { active })
+    const central = usePreparationNavigation() !== null
     const [modal, setModal] = useState<"create" | "pick">(),
         [operation, setOperation] = useState(""),
         [open, setOpen] = useState<string>(),
@@ -151,20 +154,25 @@ export function CampaignCharacters({ campaign, paused, active = true }: { campai
                                     showDelete={editable}
                                     onRequestDelete={(s) => setRemove(rows.find((r) => r._id === s._id))}
                                     footer={
-                                        editable
+                                        editable || central
                                             ? (sheet) => {
                                                   const s = rows.find((r) => r._id === sheet._id)!
                                                   return (
-                                                      <ImageSourcePicker
-                                                          campaign={campaign}
-                                                          to={{
-                                                              kind: "characters",
-                                                              target: s._id,
-                                                              current: s.photo,
-                                                              description: [s.name, s.race, s.class].filter(Boolean).join(", "),
-                                                              apply: (body) => save({ suffix: `/${s._id}/portrait`, body, revision: s.revision }),
-                                                          }}
-                                                      />
+                                                      <>
+                                                          {editable && (
+                                                              <ImageSourcePicker
+                                                                  campaign={campaign}
+                                                                  to={{
+                                                                      kind: "characters",
+                                                                      target: s._id,
+                                                                      current: s.photo,
+                                                                      description: [s.name, s.race, s.class].filter(Boolean).join(", "),
+                                                                      apply: (body) => save({ suffix: `/${s._id}/portrait`, body, revision: s.revision }),
+                                                                  }}
+                                                              />
+                                                          )}
+                                                          <SheetWorldButton campaign={campaign} sheet={{ kind: "character", id: s._id, name: s.name ?? "" }} />
+                                                      </>
                                                   )
                                               }
                                             : undefined

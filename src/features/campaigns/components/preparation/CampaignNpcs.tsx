@@ -37,6 +37,7 @@ import { NpcControlDialog } from "./NpcControlDialog"
 import { PreparationToolbar } from "./PreparationToolbar"
 import { PreparationState, preparationStatus } from "./PreparationState"
 import { NpcsSkeleton } from "./PreparationSkeletons"
+import { SheetWorldButton } from "./world/SheetWorldButton"
 
 export interface Npc extends NpcRow {
     source: Monster
@@ -337,7 +338,8 @@ export function CampaignNpcs({
                                                     <Gamepad2 className="size-3.5 shrink-0" aria-hidden />
                                                     <span className="truncate">{controller}</span>
                                                 </span>
-                                                <div className="ml-auto flex items-center gap-1">
+                                                <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+                                                    <SheetWorldButton campaign={campaign} sheet={{ kind: "npc", id: n.id, name: n.source.name }} />
                                                     {n.access.edit && (
                                                         <GlassButton size="sm" variant="ghost" onClick={() => edit(n)}>
                                                             <Pencil className="size-4" aria-hidden />

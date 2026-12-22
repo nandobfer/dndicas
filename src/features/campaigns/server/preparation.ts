@@ -64,6 +64,8 @@ export interface Result {
     effect?: Effect
     key?: string | null
     sourceImage?: string | null
+    /** Registros do mundo que mudaram junto com a ficha (vínculo ou nome): auditoria e aviso ao mestre depois do commit. */
+    records?: { ids: string[]; action: "vincular" | "renomear" }
 }
 export function sourceKey(url?: string | null, kind?: Kind) {
     if (kind === "npcs" && url && /^https?:\/\//i.test(url)) return url
@@ -195,6 +197,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                     ...effect.after,
                 },
             })
+            if (result.records?.ids.length) await (await import("./world/links")).recordsChanged({ campaignId: id, ownerId: result.ownerId, userId }, result.records)
             try {
                 if (action === "control" || portrait || req.method === "DELETE" || (!resource && kind === "characters")) {
                     const { notifyLink } = await import("./token-realtime")

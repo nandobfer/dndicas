@@ -8,6 +8,7 @@ import type { JournalEntryKind } from "../../journal/constants"
 import { entryLink, noteLink } from "../../journal/links"
 import type { JournalEntryDraftDto, JournalEntryDto } from "../../journal/types"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
+import { subjectKey, subjectRef } from "./subjects"
 import { contentOf, kindOf, journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
 
 /**
@@ -79,7 +80,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
         noteIds.push(...links.notes)
         assetIds.push(...content.attachments)
         recordingIds.push(...content.sources.map((source) => source.recordingId))
-        // O jogador recebe o nome e o retrato copiados na publicação; só o mestre lê os dados atuais da preparação.
+        // O jogador recebe o título publicado e o retrato copiado na publicação; só o mestre lê os dados atuais da preparação.
         if (!viewer.owner) continue
         if (content.subject?.kind === "character") characterIds.push(content.subject.id)
         if (content.subject?.kind === "npc") npcIds.push(content.subject.id)
@@ -99,8 +100,10 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
 
     return rows.map(({ doc, content }) => {
         const id = String(doc._id)
-        const published = content.subject?.name ? { name: content.subject.name, portrait: Boolean(content.subject.portraitKey) } : undefined
-        const subject = !content.subject ? undefined : viewer.owner ? subjects.get(`${content.subject.kind}:${content.subject.id}`) : published
+        // Até a existência de uma ficha pode revelar algo ("O Encapuzado" ligado à ficha do Duque): o vínculo é só do mestre, e o
+        // jogador recebe apenas o retrato publicado, sem saber de onde veio.
+        const sheet = viewer.owner && content.subject ? subjects.get(subjectKey(content.subject)) : undefined
+        const portrait = viewer.owner ? sheet?.portrait : content.subject?.portraitKey
         const dto: JournalEntryDto = {
             id,
             kind: kindOf(doc, viewer),
@@ -117,7 +120,8 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
                 const asset = assetById.get(assetId)
                 return asset ? [{ id: assetId, name: asset.name, mime: asset.mime, url: fileUrl(viewer.campaignId, id, assetId), thumbnailUrl: asset.thumbnail ? fileUrl(viewer.campaignId, id, assetId, true) : null }] : []
             }),
-            subject: content.subject && subject ? { kind: content.subject.kind, id: content.subject.id, name: subject.name, portraitUrl: subject.portrait ? portraitUrl(viewer.campaignId, id) : null } : null,
+            subject: content.subject && sheet ? { ...subjectRef(content.subject), name: sheet.name } : null,
+            portraitUrl: portrait ? portraitUrl(viewer.campaignId, id) : null,
             sources: content.sources.flatMap((source) =>
                 recordings.has(source.recordingId) ? [{ kind: "recording" as const, recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null, link: recordingLink(viewer.campaignId, source.recordingId, source.at ?? null) }] : [],
             ),
@@ -130,7 +134,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
 }
 
 /** Rascunho cru para o editor do mestre. */
-export function entryDraftDto(doc: JournalEntryDoc): JournalEntryDraftDto {
+export function entryDraftDto(doc: JournalEntryDoc, catalogName: string | null = null): JournalEntryDraftDto {
     const d = doc.draft
     return {
         id: String(doc._id),
@@ -142,7 +146,8 @@ export function entryDraftDto(doc: JournalEntryDoc): JournalEntryDraftDto {
         aliases: (d.aliases ?? []).map((alias) => ({ name: alias.name, secret: alias.secret })),
         relations: d.relations.map((relation) => ({ entryId: relation.entryId, label: relation.label ?? "" })),
         attachments: [...d.attachments],
-        subject: d.subject ? { kind: d.subject.kind, id: d.subject.id } : null,
+        subject: d.subject ? subjectRef(d.subject) : null,
+        catalog: d.catalog ? { kind: d.catalog.kind, id: d.catalog.id, name: catalogName } : null,
         sources: d.sources.map((source) => ({ kind: "recording", recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null })),
         timeline: d.timeline ? { order: d.timeline.order, label: d.timeline.label ?? "" } : null,
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },

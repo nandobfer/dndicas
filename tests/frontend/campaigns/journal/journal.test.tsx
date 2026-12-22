@@ -22,7 +22,7 @@ const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const conflict = () => Object.assign(new Error("conflito"), { response: { status: 409, data: { success: false, error: "Esta entrada mudou." } } })
 const ID = (n: number) => n.toString(16).padStart(24, "0")
 
-const counts = { chapter: 1, character: 0, npc: 1, location: 0, faction: 0, quest: 0, item: 0, event: 0, relation: 0, reference: 0, notes: 0, images: 0 }
+const counts = { chapter: 1, character: 0, npc: 1, location: 0, faction: 0, quest: 0, item: 0, event: 0, relation: 0, reference: 0, clue: 0, secret: 0, notes: 0, images: 0 }
 const state = { scene: "A ponte em chamas.", location: "Ponte", situation: "", pendingDecision: "", publishedAt: "2026-12-01T10:00:00.000Z" }
 
 function summaryOf(over: Partial<JournalSummaryDto> = {}): JournalSummaryDto {
@@ -39,7 +39,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
     aliases: [],
     relations: [{ entryId: ID(2), kind: "npc", title: "Bartolomeu", label: "aliado" }],
     attachments: [],
-    subject: null,
+    subject: null, portraitUrl: null,
     sources: [],
     timeline: null,
     publishedAt: "2026-12-01T10:00:00.000Z",
@@ -47,7 +47,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
 })
 
 const npc = entry({ id: ID(2), kind: "npc", title: "Bartolomeu", body: "Taverneiro gordo.", relations: [] })
-const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, visibility: { mode: "party", memberIds: [] }, revision: 4 }
+const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, visibility: { mode: "party", memberIds: [] }, revision: 4 }
 
 let summary: JournalSummaryDto
 let entries: (kinds: string) => JournalEntryDto[]

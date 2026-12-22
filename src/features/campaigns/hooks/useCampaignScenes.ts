@@ -4,6 +4,7 @@ import { api } from "@/lib/api"
 import type { Campaign } from "../types"
 import type { Library, Scene, SceneInput } from "../scenes/schema"
 import { useCampaignResource, denied } from "./useCampaignTable"
+import { preparationOverviewKey } from "./useCampaignWorld"
 
 export type Command = {
     operation: string
@@ -58,6 +59,7 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
             const key = ["campaigns", campaign.me.userId, campaign.id]
             if (denied(e)) void client.invalidateQueries({ queryKey: key, exact: true })
             void client.invalidateQueries({ queryKey: [...key, "scenes"] })
+            void client.invalidateQueries({ queryKey: preparationOverviewKey(campaign.me.userId, campaign.id) })
             if (cmd.action === "activate" || cmd.action === "delete") void client.invalidateQueries({ queryKey: [...key, "table"] })
         },
     })

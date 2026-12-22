@@ -7,6 +7,7 @@ import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { JournalWindowFrame, JournalWindowShell } from "@/features/campaign-shared/journal/JournalWindowShell"
 import type { CampaignJournalTarget } from "../../journal/links"
 import { onOpenCampaignJournal } from "../../journal/open-journal"
+import { onOpenPreparation } from "../../world/open-preparation"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
 import { CampaignJournalNavigationProvider, useLocalCampaignJournalNavigation } from "./journal-navigation"
 import type { JournalEntryEditorStart } from "./JournalEntryEditor"
@@ -28,6 +29,14 @@ export function CampaignJournalButton({ campaignId, "data-testid": testId = "cam
                 setTarget(request.target)
                 setOpen(true)
                 return true
+            }),
+        [campaignId],
+    )
+    // O registro abre na preparação: a janela do diário sai da frente.
+    useEffect(
+        () =>
+            onOpenPreparation((request) => {
+                if (request.campaignId === campaignId) setOpen(false)
             }),
         [campaignId],
     )

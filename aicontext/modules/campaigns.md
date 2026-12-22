@@ -26,6 +26,8 @@ Em `/campanhas/[id]`, o lobby e a mesa usam a navegação da própria campanha. 
 
 O mestre tem a aba [Mapas](campaign-maps.md) após Personagens e NPCs. A mudança de campanha, vínculo ou estado de arquivamento recria a preparação.
 
+A [central de preparação](campaign-preparation.md) (`/campanhas/[id]/preparacao` e janela da mesa, só para o mestre) usa este mesmo componente com `navigation` e acrescenta Visão geral e Mundo. O lobby e o combate não passam `navigation` e ficam com as abas abaixo.
+
 Desde a DND-116, as cinco abas (Personagens, NPCs, Mapas, Cenas e Biblioteca; Mapas e Cenas só para o mestre) seguem o mesmo padrão em `components/preparation/`:
 
 - **Abas montadas.** Cada aba é montada na primeira visita e depois só fica oculta (`PreparationPanel`, `role="tabpanel"`, `aria-labelledby="integration-tab-{id}"`, `hidden`), preservando busca, filtros, página, prévia, gerador e janelas de editor. O `IntegrationTabs` é só a barra: o painel interno dele recria o conteúdo a cada troca, então fica vazio e oculto por CSS, e cada instância de `CampaignPreparation` gera IDs próprios (`useId`): as abas são renomeadas para `{escopo}-tab-{id}` e o `aria-controls` aponta para o `{escopo}-panel-{id}` montado na mesma instância, porque a mesa pode manter duas Preparações montadas (Cenas e combate, uma minimizada). Nos testes, localize o painel por `data-preparation-panel`. Com falha transitória e dados em cache, NPCs mostra o alerta com nova tentativa acima da lista e mantém as linhas (e seus rascunhos) montadas; só sem dados o estado vira erro. A entrada do painel usa o movimento das abas da central (opacidade e x ±10, 0,2 s) sob `MotionConfig reducedMotion="user"`.

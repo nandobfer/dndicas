@@ -144,6 +144,28 @@ describe("propostas para o diário", () => {
         expect((await getEntry(player, id)).body).toBe("Senhor da ponte.\n\nReapareceu no portão.")
     })
 
+    it("aprovar preserva a origem no catálogo e a relação com um registro já removido", async () => {
+        const id = await entry({})
+        const catalog = { kind: "monster" as const, id: "a".repeat(24) }
+        const relations = [{ entryId: "b".repeat(24), label: "rival de" }]
+        await JournalEntries.updateOne({ _id: id }, { $set: { "draft.catalog": catalog, "draft.relations": relations } })
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
+        await run()
+        const item = await proposal("Duque Varn")
+        await review({ kind: "apply", ...refOf(item), entry: item.proposal!.current!.revision })
+        expect((await doc(id))!.draft).toMatchObject({ body: "Senhor da ponte.\n\nFugiu.", catalog, relations })
+    })
+
+    it("recusa aprovar quando a ficha ganhou outro registro no meio do caminho", async () => {
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
+        await run()
+        const item = await proposal("Duque Varn")
+        const id = await entry({ title: "O Encapuzado", subject: { kind: "npc", id: world.npc } })
+        await review({ kind: "apply", ...refOf(item), entry: null }).catch(() => undefined)
+        const linked = await JournalEntries.find({ campaignId: world.campaignId, "draft.subject.id": world.npc }).lean()
+        expect(linked.map((row) => String(row._id))).toEqual([id])
+    })
+
     it("recusa aprovar sobre uma entrada que mudou depois da comparação", async () => {
         const id = await entry({})
         wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]

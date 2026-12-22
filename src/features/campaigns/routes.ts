@@ -6,6 +6,7 @@ export const campaignRoutes = {
     recording:(id:string,rid:string)=>`${detail(id)}/sessoes/${encodeURIComponent(rid)}`,
     analysis: (id: string, rid: string) => `${detail(id)}/sessoes/${encodeURIComponent(rid)}/analise`,
     journal: (id: string) => `${detail(id)}/diario`,
+    preparation: (id: string) => `${detail(id)}/preparacao`,
     table: (id:string) => `${detail(id)}?mesa=1`,
     invite: (token: string) => `${root}/convite/${encodeURIComponent(token)}`,
 }

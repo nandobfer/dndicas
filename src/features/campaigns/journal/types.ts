@@ -1,6 +1,6 @@
 import type { JournalSearchGroup } from "@/features/campaign-shared/journal/SearchResults"
 import type { JournalAlias } from "./aliases"
-import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "./constants"
+import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "./constants"
 
 /** DTOs do diário das campanhas com mestre humano (DND-102). O jogador só recebe o que foi publicado para ele. */
 
@@ -23,7 +23,6 @@ export interface JournalSubjectDto {
     kind: "character" | "npc"
     id: string
     name: string
-    portraitUrl: string | null
 }
 
 export interface JournalSourceDto {
@@ -57,7 +56,10 @@ export interface JournalEntryDto {
     aliases: string[]
     relations: JournalRelationDto[]
     attachments: JournalAttachmentDto[]
+    /** Ficha vinculada: só para o mestre; o jogador recebe sempre `null`, sem sinal de que ela existe. */
     subject: JournalSubjectDto | null
+    /** Retrato da ficha para o mestre; para o jogador, a cópia feita na publicação. */
+    portraitUrl: string | null
     sources: JournalSourceDto[]
     timeline: { order: number; label: string } | null
     publishedAt: string | null
@@ -76,6 +78,8 @@ export interface JournalEntryDraftDto {
     relations: { entryId: string; label: string }[]
     attachments: string[]
     subject: { kind: "character" | "npc"; id: string } | null
+    /** Origem no catálogo (só o mestre); `name` é nulo quando o item saiu do catálogo. */
+    catalog: { kind: JournalCatalogKind; id: string; name: string | null } | null
     sources: { kind: "recording"; recordingId: string; at: number | null; lineId: string | null }[]
     timeline: { order: number; label: string } | null
     visibility: { mode: JournalVisibilityMode; memberIds: string[] }
@@ -182,4 +186,6 @@ export interface JournalSubjectOption {
     kind: "character" | "npc"
     id: string
     name: string
+    /** Registro que já usa esta ficha: cada ficha pertence a um só. */
+    entry: { id: string; title: string } | null
 }
