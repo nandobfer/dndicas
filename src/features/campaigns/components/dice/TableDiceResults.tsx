@@ -4,14 +4,14 @@ import { Button } from "@/components/ui/opex/button"
 import type { Entry } from "../../dice/schema"
 import { TableDiceResultCard } from "./TableDiceResultCard"
 
-type Props = { rows: Entry[]; error: string; rolling: string[]; reduced: boolean }
+type Props = { rows: Entry[]; error: string; rolling: string[]; reduced: boolean; secrecy?: (entry: Entry) => string | undefined }
 
 function containsPoint(element: Element, { clientX, clientY }: WheelEvent) {
     const { left, right, top, bottom } = element.getBoundingClientRect()
     return clientX >= left && clientX < right && clientY >= top && clientY < bottom
 }
 
-export function TableDiceResults({ rows, error, rolling, reduced }: Props) {
+export function TableDiceResults({ rows, error, rolling, reduced, secrecy }: Props) {
     const strip = useRef<HTMLDivElement>(null)
     const content = useRef<HTMLDivElement>(null)
     const [overflow, setOverflow] = useState(false)
@@ -75,7 +75,13 @@ export function TableDiceResults({ rows, error, rolling, reduced }: Props) {
             <div ref={content} className="flex flex-wrap items-start justify-center gap-2 py-2">
                 {error && <p className="order-last rounded-xl bg-black/80 p-2 text-xs">{error}</p>}
                 {rows.map((entry) => (
-                    <TableDiceResultCard key={entry.result.rollId} entry={entry} rolling={rolling.includes(entry.result.rollId)} reduced={reduced} />
+                    <TableDiceResultCard
+                        key={entry.result.rollId}
+                        entry={entry}
+                        rolling={rolling.includes(entry.result.rollId)}
+                        reduced={reduced}
+                        secrecy={secrecy?.(entry)}
+                    />
                 ))}
             </div>
         </div>

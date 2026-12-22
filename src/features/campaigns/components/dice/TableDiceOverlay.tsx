@@ -74,7 +74,7 @@ function Stage({ d }: { d: TableDice }) {
     return (
         <>
             <div ref={host} data-official className="absolute inset-x-16 top-[18%] bottom-[min(36%,14rem)]" />
-            <TableDiceResults rows={rows} error={error} rolling={d.rolling} reduced={!!reduced} />
+            <TableDiceResults rows={rows} error={error} rolling={d.rolling} reduced={!!reduced} secrecy={d.secrecy} />
             {target && createPortal(<HistoryButton open={history} toggle={toggle} />, target)}
             <TableDiceBar d={d} active={!!rows.length} history={history} toggleHistory={toggle} />
             <AnimatePresence>{history && <TableDiceHistory d={d} close={() => show(false)} />}</AnimatePresence>

@@ -20,8 +20,9 @@ export function TableDiceStandby({ d }: { d: TableDice }) {
                     style={{ width, height, left: x - width / 2, top: y - height / 2 }}
                 >
                     <button
-                        aria-label={`Jogar dados · ${die}`}
-                        disabled={!d.enabled}
+                        aria-label={`Jogar dados · ${die}${d.destination.suffix}`}
+                        title={d.destination.suffix ? `Jogar${d.destination.suffix}` : undefined}
+                        disabled={!d.enabled || !!d.destination.blocked}
                         onClick={d.launch}
                         className="absolute inset-0 flex items-center justify-center rounded-xl cursor-pointer"
                     >

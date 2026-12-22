@@ -5,10 +5,11 @@ import { diceFormula } from "@/features/dice-roller/dice-breakdown"
 import { resultPresentation } from "../../dice/result-presentation"
 import type { Entry } from "../../dice/schema"
 import { authorStyle } from "./author-style"
+import { SecrecyBadge } from "./RollDestination"
 
-type Props = { entry: Entry; rolling: boolean; reduced: boolean }
+type Props = { entry: Entry; rolling: boolean; reduced: boolean; secrecy?: string }
 
-export function TableDiceResultCard({ entry, rolling, reduced }: Props) {
+export function TableDiceResultCard({ entry, rolling, reduced, secrecy }: Props) {
     const { author, label, result } = entry
     const { critical, modeColor, modeLabel, pair } = resultPresentation(result, rolling)
     const badge = critical && CRITICAL_STAGE_CONFIG[critical]
@@ -45,6 +46,11 @@ export function TableDiceResultCard({ entry, rolling, reduced }: Props) {
                             {formula}
                         </span>
                     </div>
+                    {secrecy && (
+                        <div>
+                            <SecrecyBadge entry={entry} label={secrecy} />
+                        </div>
+                    )}
                     {(badge || modeLabel) && (
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-bold">
                             {badge && (

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/opex/button"
 import type { TableDice } from "../../hooks/useCampaignDice"
 import { useCampaignDiceHistory } from "../../hooks/useCampaignDiceHistory"
 import type { Campaign } from "../../types"
+import { secrecyLabel } from "../../dice/destination"
 import { TableDiceHistoryCard } from "./TableDiceHistoryCard"
 
 export function HistoryButton({ open, toggle }: { open: boolean; toggle: () => void }) {
@@ -17,10 +18,10 @@ export function HistoryButton({ open, toggle }: { open: boolean; toggle: () => v
 
 export function SceneLessHistory({ campaign, close }: { campaign: Campaign; close: () => void }) {
     const history = useCampaignDiceHistory(campaign, "")
-    return <TableDiceHistory d={{ history, rolling: [] }} close={close} />
+    return <TableDiceHistory d={{ history, rolling: [], secrecy: (entry) => secrecyLabel(entry, campaign) }} close={close} />
 }
 
-export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | "rolling">; close: () => void }) {
+export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | "rolling" | "secrecy">; close: () => void }) {
     const { query, items, lost } = d.history
     const panel = useRef<HTMLElement>(null)
     useLayoutEffect(() => {
@@ -65,7 +66,12 @@ export function TableDiceHistory({ d, close }: { d: Pick<TableDice, "history" | 
                     "Nenhuma rolagem nesta campanha."
                 ) : null}
                 {items.map((entry) => (
-                    <TableDiceHistoryCard key={entry.result.rollId} entry={entry} rolling={d.rolling.includes(entry.result.rollId)} />
+                    <TableDiceHistoryCard
+                        key={entry.result.rollId}
+                        entry={entry}
+                        rolling={d.rolling.includes(entry.result.rollId)}
+                        secrecy={d.secrecy(entry)}
+                    />
                 ))}
                 {!lost && query.hasNextPage && (
                     <Button disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>

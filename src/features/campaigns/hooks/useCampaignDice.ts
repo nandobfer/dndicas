@@ -1,9 +1,11 @@
 import { createContext, useEffect, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import type { DiceRollMode } from "@/features/dice-roller/types"
 import type { Unit } from "../dice/preview"
 import { randomId } from "@/lib/random-id"
 import { groupDice, singleD20 } from "../dice/composition"
 import { intent, type Entry, type Intent } from "../dice/schema"
+import { describeChoice, isMaster, playersOf, publicChoice, secrecyLabel, type RollChoice } from "../dice/destination"
 import { useCampaignDiceHistory } from "./useCampaignDiceHistory"
 import { lookupRoll, sendRoll } from "../table/realtime/dice"
 import type { TableSession } from "../table/realtime/session"
@@ -26,7 +28,11 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         animated = useRef(new Set<string>())
     const [rolling, mark] = useState<string[]>([])
     const ready = !!room?.ready
-    const history = useCampaignDiceHistory(c, ready ? `${room.sceneId}:${room.version}:${room.admission}` : "")
+    // Durante o "Ver como" o mestre não recebe as rolagens restritas: a volta à própria visão recupera o intervalo.
+    const watching = !!room?.observing || !!room?.switching
+    const history = useCampaignDiceHistory(c, ready && !watching ? `${room.sceneId}:${room.version}:${room.admission}` : "")
+    const { to, setTo } = useRollChoice(c)
+    const destination = describeChoice(to, c)
     const { base, lost, add } = history
     const terms = groupDice(draft.dice.map((u) => u.die))
     const modifierParts = draft.parts.map((p, i) => ({ label: p.label.trim() || `Modificador ${i + 1}`, value: Number(p.value) }))
@@ -39,13 +45,15 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
     }
     function launch() {
         if (!room?.ready || room.observing || room.switching || current.current || lost) return
-        // A seleção do início da rolagem fica congelada no pedido, inclusive nas recuperações.
+        if (destination.blocked) return warn(destination.blocked)
+        // A seleção e o destino do início da rolagem ficam congelados no pedido, inclusive nas recuperações.
         const parsed = intent.safeParse({
             operation: randomId(),
             terms,
             mode: draft.mode,
             modifierParts,
             ...(room.acting ? { as: room.acting } : {}),
+            ...(destination.value ? { to: destination.value } : {}),
         })
         if (!parsed.success) return warn("Use de 1 a 20 dados e modificadores inteiros de −100 a +100, diferentes de zero.")
         const request = { draft, input: parsed.data, room, admission: room.admission }
@@ -55,12 +63,12 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         warn("")
         sendRoll(room, request.input)
     }
-    function finish(request: Pending, entry?: Entry) {
+    function finish(request: Pending, entry?: Entry | null, recorded = !!entry) {
         if (current.current !== request) return
         current.current = undefined
         setPending(undefined)
-        if (entry) {
-            add(entry)
+        if (recorded) {
+            if (entry) add(entry)
             edit((prev) => (prev === request.draft ? empty : prev))
             warn("")
         } else
@@ -91,7 +99,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
                     play.current(event.entry)
                 }
             } else if (current.current?.input.operation === event.operation)
-                finish(current.current, event.type === "dice-ack" ? event.entry : undefined)
+                finish(current.current, event.type === "dice-ack" ? event.entry : undefined, event.type === "dice-ack")
         }
         return () => {
             room.dice = undefined
@@ -105,9 +113,9 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         let timer: ReturnType<typeof setTimeout>
         async function recover() {
             try {
-                const entry = await lookupRoll(base, request.input.operation, signal)
+                const { entry, recorded } = await lookupRoll(base, request.input.operation, signal)
                 if (signal.aborted || current.current !== request) return
-                if (entry) return finish(request, entry)
+                if (entry || recorded) return finish(request, entry, true)
                 if (!room?.ready) return
                 if (
                     room.version !== request.room.version ||
@@ -138,8 +146,11 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         terms,
         modifierParts,
         launch,
-        sheet(input: import("../combat/schema").Linked) {
+        /** Rolagem de ficha no destino escolhido. A iniciativa que entra na ordem (`encounter`) é sempre pública. */
+        sheet(choice: import("../combat/schema").Linked) {
             if (!room?.ready || room.observing || room.switching || current.current || lost) return
+            if (!choice.encounter && destination.blocked) return warn(destination.blocked)
+            const input = choice.encounter || !destination.value ? choice : { ...choice, to: destination.value }
             const request = { input, room, admission: room.admission }
             current.current = request
             setPending(request)
@@ -152,6 +163,15 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
             if (!pending) warn("")
         },
         color: c.me.primaryColor,
+        to,
+        setTo(next: RollChoice) {
+            setTo(next)
+            if (!pending) warn("")
+        },
+        master: isMaster(c),
+        players: playersOf(c),
+        destination,
+        secrecy: (entry: Entry) => secrecyLabel(entry, c),
         history,
         play,
         mark,
@@ -167,3 +187,22 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
     }
 }
 export type TableDice = ReturnType<typeof useCampaignDice>
+
+/**
+ * O destino permanece até a pessoa trocar ou recarregar a página. Fica no cache, fora do controlador,
+ * porque a troca de cena o desmonta: voltar sozinho para Pública exporia a próxima rolagem de uma sequência secreta.
+ */
+function useRollChoice(c: Campaign) {
+    const client = useQueryClient()
+    const queryKey = ["campaign-roll-destination", c.me.userId, c.id]
+    const [to, set] = useState(() => client.getQueryData<RollChoice>(queryKey) ?? publicChoice)
+    return {
+        to,
+        setTo(next: RollChoice) {
+            set(next)
+            // Sem observador, o cache descartaria a escolha após alguns minutos.
+            client.setQueryDefaults(queryKey, { gcTime: Infinity })
+            client.setQueryData(queryKey, next)
+        },
+    }
+}

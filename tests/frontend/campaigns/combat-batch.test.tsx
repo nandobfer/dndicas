@@ -28,7 +28,7 @@ function startBatch() {
     const sheet = vi.fn()
     function Room() {
         const [enabled, setEnabled] = useState(true)
-        const dice = { enabled, sheet: (input: unknown) => { sheet(input); setEnabled(false) } } as unknown as TableDice
+        const dice = { enabled, to: { visibility: "public" }, destination: { suffix: "" }, sheet: (input: unknown) => { sheet(input); setEnabled(false) } } as unknown as TableDice
         return (
             <QueryClientProvider client={client}>
                 <DiceContext.Provider value={dice}>

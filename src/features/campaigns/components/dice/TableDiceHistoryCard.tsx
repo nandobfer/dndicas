@@ -2,8 +2,9 @@ import { buildDiceBreakdown, signedNumber } from "@/features/dice-roller/dice-br
 import { DiceResultTooltip } from "@/features/dice-roller/components/dice-result-tooltip"
 import type { Entry } from "../../dice/schema"
 import { authorStyle } from "./author-style"
+import { SecrecyBadge } from "./RollDestination"
 
-export function TableDiceHistoryCard({ entry, rolling }: { entry: Entry; rolling: boolean }) {
+export function TableDiceHistoryCard({ entry, rolling, secrecy }: { entry: Entry; rolling: boolean; secrecy?: string }) {
     const { result, author, sessionId } = entry,
         b = buildDiceBreakdown(result)
     return (
@@ -22,6 +23,7 @@ export function TableDiceHistoryCard({ entry, rolling }: { entry: Entry; rolling
                     </DiceResultTooltip>
                 )}
             </div>
+            <SecrecyBadge entry={entry} label={secrecy} />
             <p className="text-xs text-slate-300">
                 {new Date(result.createdAt).toLocaleString("pt-BR")} · {b.modeLabel}
                 {sessionId && ` · Sessão ${sessionId}`}
