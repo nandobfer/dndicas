@@ -11,6 +11,8 @@ import { JOURNAL_REDACTED_TEXT } from "@/features/campaigns/server/journal/agent
 
 const U = vi.hoisted(() => ({ gm: "c00000000000000000000001", A: "c00000000000000000000002" }))
 const m = vi.hoisted(() => ({ streamText: vi.fn(), title: vi.fn(async (..._args: unknown[]) => undefined) }))
+/** Último passo de cada turno: depois dele nada mais usa o banco. */
+const turnDone = vi.hoisted(() => vi.fn())
 const PERMISSIONS = vi.hoisted(() => ["campaigns.play", "campaigns.journal.agent"])
 
 vi.mock("ai", async (importOriginal) => ({ ...(await importOriginal<typeof import("ai")>()), streamText: m.streamText }))
@@ -22,6 +24,16 @@ vi.mock("@/lib/ai/stream", () => ({
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "") }))
 vi.mock("@/lib/db", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/db")>()), dbConnect: vi.fn(), recordAudit: vi.fn() }))
+vi.mock("@/features/opex-agent/server/hub", async (importOriginal) => {
+    const hub = await importOriginal<typeof import("@/features/opex-agent/server/hub")>()
+    return {
+        ...hub,
+        takeFollowUp: (sessionId: string) => {
+            turnDone(sessionId)
+            return hub.takeFollowUp(sessionId)
+        },
+    }
+})
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
 vi.mock("@/features/opex-agent/server/titler", () => ({ refreshSessionTitle: m.title }))
 vi.mock("@/features/auth/server/actor", () => ({
@@ -111,6 +123,8 @@ const settled = (sessionId: string, count: number) =>
     vi.waitFor(async () => {
         expect(await OpexMessage.countDocuments({ sessionId: new mongoose.Types.ObjectId(sessionId) })).toBe(count)
         expect((await OpexSession.findById(sessionId).lean())!.status).not.toBe("running")
+        // Cada turno grava duas mensagens (pergunta e resposta).
+        expect(turnDone.mock.calls.filter(([done]) => done === sessionId)).toHaveLength(count / 2)
     }, 8000)
 
 /** Uma conexão de stream aberta, com tudo o que já chegou nela. */
@@ -194,6 +208,28 @@ describe("revogação de fonte na conversa", () => {
         model({ read: { toolName: "get_campaign_journal_entry", input: { id: String(chapter._id) } }, text: `Veja ${link}.` })
         await ask(session, "O que houve?")
         await settled(session, 2)
+        expect((await data(call(`sessions/${session}`))).messages[1].text).toContain(link)
+
+        await revoke()
+        const detail = await data(call(`sessions/${session}`))
+        expect(detail.messages[1].text).toBe(JOURNAL_REDACTED_TEXT)
+        expect(JSON.stringify(detail)).not.toContain(clue)
+        model({ text: "Certo." })
+        await ask(session, "Reformule.")
+        await settled(session, 4)
+        const sent = JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)
+        expect(sent).toContain(JOURNAL_REDACTED_TEXT)
+        expect(sent).not.toContain(clue)
+    }, 30000)
+
+    it("entrada citada só no texto gerado, sem ferramenta: vira fonte da resposta e some depois da revogação", async () => {
+        const link = `[a pista](#diario:reference:${clue})`
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        model({ text: `Veja ${link}.` })
+        await ask(session, "Onde procuro?")
+        await settled(session, 2)
+        const answer = await OpexMessage.findOne({ sessionId: new mongoose.Types.ObjectId(session), role: "assistant" }).lean()
+        expect(answer!.journalRefs).toMatchObject({ entries: [clue], notes: [], recordings: [] })
         expect((await data(call(`sessions/${session}`))).messages[1].text).toContain(link)
 
         await revoke()
