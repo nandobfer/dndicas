@@ -169,8 +169,11 @@ function splitHidden(source: string): { visible: string; hidden: string[] } {
     const hidden: string[] = []
     const definitions = new Map<string, { node: MdNode; content: string }>()
     const cited = new Set<string>()
-    // Trecho cru e texto já lido (escapes e entidades).
-    const contentOf = (node: MdNode) => `${text.slice(spanOf(node).start, spanOf(node).end)}\n${textOf(node)}`
+    // Trecho cru e tudo o que o parser leu nele, já sem escapes e entidades: texto, título, texto alternativo, rótulo.
+    const contentOf = (node: MdNode) => {
+        const fields = nodesOf(node).flatMap((child) => Object.values(child).filter((value) => typeof value === "string"))
+        return [text.slice(spanOf(node).start, spanOf(node).end), textOf(node), ...fields].join("\n")
+    }
     const cite = (node: MdNode) => {
         for (const { type, identifier, url } of nodesOf(node)) {
             if (url) hidden.push(url, unescaped(url))

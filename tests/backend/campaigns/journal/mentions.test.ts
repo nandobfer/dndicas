@@ -107,10 +107,14 @@ describe("blocos privados e reveláveis", () => {
         ["em texto com entidade na nota", "O mapa[^m].", "[^m]: Arquivo ENTIDADE."],
         ["numa nota citada por outra nota", "O mapa[^m].", "[^m]: Veja[^n].\n\n[^n]: Arquivo `ID`."],
         ["no título de uma definição", "O [mapa][m].", '[m]: https://exemplo.com "Arquivo ID"'],
+        ["com entidade no título de um link na nota", "O mapa[^m].", '[^m]: Veja [aqui](https://exemplo.com "Arquivo ENTIDADE").'],
+        ["com entidade no texto alternativo de uma imagem na nota", "O mapa[^m].", "[^m]: ![Arquivo ENTIDADE](https://exemplo.com/x.png)"],
+        ["com entidade no título de uma definição citada pela nota", "O mapa[^m].", '[^m]: Veja [aqui][d].\n\n[d]: https://exemplo.com "Arquivo ENTIDADE"'],
+        ["com entidade no título de um link do bloco", 'O [mapa](https://exemplo.com "Arquivo ENTIDADE").', ""],
     ])("anexo citado %s que só o bloco oculto usa não chega ao jogador", async (_form, secret, notes) => {
         const hidden = await image("Planta")
-        const text = notes.replace("ID", hidden).replace("ENTIDADE", `&#${hidden.charCodeAt(0)};${hidden.slice(1)}`)
-        const entry = await published({ kind: "location", title: "Cripta", body: `A cripta.\n\n> [!segredo] O duque\n> ${secret}\n\n${text}`, attachments: [hidden] })
+        const fill = (text: string) => text.replace("ENTIDADE", `&#${hidden.charCodeAt(0)};${hidden.slice(1)}`).replace("ID", hidden)
+        const entry = await published({ kind: "location", title: "Cripta", body: `A cripta.\n\n> [!segredo] O duque\n> ${fill(secret)}\n\n${fill(notes)}`, attachments: [hidden] })
         expect(await seen(entry.id)).toMatchObject({ body: "A cripta.", images: [], attachments: [] })
         expect(await everything(entry.id)).not.toContain(hidden)
         expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toEqual([])
