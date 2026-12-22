@@ -42,7 +42,7 @@ it("quebra em colunas pela altura do mapa, sem rolagem, e informa o espaço ocup
     const space = () => container.style.getPropertyValue("--toolbar-space")
     expect(bar.className).not.toMatch(/overflow|max-h/)
     expect(rows()).toBe(buttons)
-    expect(space()).toBe("64px")
+    expect(space()).toBe("4rem")
     const resize = (value: number) => {
         height = value
         act(() => resized.forEach((run) => run()))
@@ -50,14 +50,29 @@ it("quebra em colunas pela altura do mapa, sem rolagem, e informa o espaço ocup
     resize(320)
     expect(rows()).toBe(7)
     expect(rows() * 40 - 4 + 14).toBeLessThanOrEqual(320 - 16)
-    expect(space()).toBe("104px")
+    expect(space()).toBe("6.5rem")
     resize(200)
-    expect(space()).toBe(`${64 + (Math.ceil(buttons / rows()) - 1) * 40}px`)
+    expect(space()).toBe(`${4 + (Math.ceil(buttons / rows()) - 1) * 2.5}rem`)
     expect(Math.ceil(buttons / rows())).toBeGreaterThan(2)
     resize(900)
-    expect(space()).toBe("64px")
+    expect(space()).toBe("4rem")
     unmount()
     expect(space()).toBe("")
+})
+it.each([16, 20, 24])("com fonte padrão de %i px, a barra inteira cabe na altura do mapa", (font) => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320)
+    document.documentElement.style.fontSize = `${font}px`
+    try {
+        render(<Bar owner />)
+        const bar = screen.getByRole("toolbar"),
+            [, rows, cell] = /repeat\((\d+), ([\d.]+)rem/.exec(bar.style.gridTemplateRows)!.map(Number)
+        // Classes da barra: top-2 e folga igual embaixo, p-1.5, gap-1 e borda de 1 px.
+        const used = (0.5 * 2 + 0.375 * 2 + rows * cell + (rows - 1) * 0.25) * font + 2
+        expect(used).toBeLessThanOrEqual(320)
+        expect(used + (cell + 0.25) * font).toBeGreaterThan(320)
+    } finally {
+        document.documentElement.style.fontSize = ""
+    }
 })
 it("preserva atalhos de editores e diálogos", () => {
     for (const tag of ["textarea", "input", "select", "div", "canvas"]) {

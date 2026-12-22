@@ -71,8 +71,10 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, com
     const initial = useMemo(() => ({ light: savedLight(t, unit), sight: savedSight(t) }), [t, unit])
     const light = draft.light ?? initial.light,
         sight = draft.sight ?? initial.sight,
-        size = draft.size ?? t.size
-    useLightOutline(t, single ? light : undefined, single && creature ? sight : undefined, preview)
+        size = draft.size ?? t.size,
+        // Com a rotação ainda inválida no campo, o contorno segue a salva.
+        rotation = errors.rotation ? t.rotation : (draft.rotation ?? t.rotation)
+    useLightOutline(t, rotation, single ? light : undefined, single && creature ? sight : undefined, preview)
 
     /** Valor de um interruptor na seleção; com valores diferentes, fica desligado e avisa. */
     function flag(key: "hidden" | "locked" | "flipX") {

@@ -123,7 +123,7 @@ describe("GlobalFabGroup", () => {
         expect(slot).toHaveClass(HIDDEN)
         let release = () => {}
         act(() => {
-            release = registerTableDice(vi.fn())
+            release = registerTableDice({ expand: vi.fn(), shown: vi.fn() })
         })
         expect(slot).not.toHaveClass(HIDDEN)
         act(() => release())

@@ -35,8 +35,35 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
         resize()
         return () => observer.disconnect()
     }, [])
+    const sheet = useRef<HTMLDivElement>(null),
+        folder = useRef<HTMLButtonElement>(null),
+        origin = useRef<DOMRect | null>(null)
     useLayoutEffect(() => {
-        if (fold) return registerTableDice(() => toggle(false))
+        // A barra cresce do centro do botão de dados e volta a ele, onde quer que a ordem salva o tenha posto.
+        function aim(button: DOMRect) {
+            const bar = sheet.current
+            if (!bar) return
+            // A posição vem do elemento pai porque a própria barra já pode estar reduzida pela animação.
+            const box = ref.current!.getBoundingClientRect()
+            const x = button.left + button.width / 2 - box.left - bar.offsetLeft,
+                y = button.top + button.height / 2 - box.top - bar.offsetTop
+            bar.style.transformOrigin = `${x}px ${y}px`
+        }
+        if (fold)
+            return registerTableDice({
+                expand(button) {
+                    origin.current = button.getBoundingClientRect()
+                    toggle(false)
+                },
+                shown(button) {
+                    aim(button.getBoundingClientRect())
+                    button.focus({ preventScroll: true })
+                },
+            })
+        if (!origin.current) return
+        aim(origin.current)
+        origin.current = null
+        folder.current?.focus({ preventScroll: true })
     }, [fold])
     useLayoutEffect(() => {
         open(null)
@@ -78,15 +105,16 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
                             }}
                         />
                     )}
-                    <AnimatePresence initial={false} mode="popLayout">
+                    {/* Sem `popLayout`: fora do fluxo, a barra desceria sobre os botões ao recolher. */}
+                    <AnimatePresence initial={false}>
                         {!fold && (
                             <motion.div
                                 key="bar"
-                                initial={{ opacity: 0, scale: 0.4 }}
+                                ref={sheet}
+                                initial={{ opacity: 0, scale: 0.2 }}
                                 animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.4 }}
+                                exit={{ opacity: 0, scale: 0.2 }}
                                 transition={{ duration: 0.2, ease: "easeOut" }}
-                                style={{ transformOrigin: "bottom right" }}
                                 className="flex min-h-0 w-full flex-col"
                             >
                                 <motion.div
@@ -112,6 +140,7 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
                                                 <History />
                                             </Button>
                                             <Button
+                                                ref={folder}
                                                 variant="ghost"
                                                 size="icon"
                                                 aria-label="Recolher dados"

@@ -2,12 +2,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Control } from "@/features/campaigns/components/maps/MapViewport"
 import type { Graph } from "@/features/campaigns/barriers/schema"
-import { createRenderer } from "@/features/campaigns/maps/renderer"
+import { createRenderer, type Frame } from "@/features/campaigns/maps/renderer"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { newToken, type View } from "@/features/campaigns/tokens/schema"
-import { lightStops, masterFloor } from "@/features/campaigns/vision/master-light"
+import { masterFloor, masterTile } from "@/features/campaigns/vision/master-light"
 import { perception } from "@/features/campaigns/vision/perception"
 import { mountVision } from "@/features/campaigns/vision/renderer"
+import { cropRaw } from "@/features/campaigns/server/vision-raster"
 import { daylight, normal, type Ambient, type Light } from "@/features/campaigns/vision/schema"
 
 const grid = { ...initialGrid, size: 50, distance: 5, enabled: true, opacity: 1 }
@@ -23,7 +24,17 @@ const token = (light?: Light): View => ({
 const graph = (ambient: Ambient) => ({ vertices: [], walls: [], doors: [], enabled: false, ambient }) as unknown as Graph
 
 type Call = { target: string; name: string; args: unknown[]; mode: string; fill: unknown }
-let calls: Call[], stops: [number, string][]
+let calls: Call[]
+const frame: Frame = {
+    camera: { x: 0, y: 0, zoom: 1 },
+    grid,
+    tool: "move",
+    pointer: { x: 0, y: 0 },
+    free: false,
+    selected: false,
+    view: { width: 1000, height: 1000 },
+    map: { width: 1000, height: 1000 },
+}
 function context(target: string) {
     const state: Record<string, unknown> = { globalCompositeOperation: "source-over" }
     return new Proxy(state, {
@@ -32,8 +43,6 @@ function context(target: string) {
             if (key in state) return state[key]
             return (...args: unknown[]) => {
                 calls.push({ target, name: key, args, mode: String(state.globalCompositeOperation), fill: state.fillStyle })
-                if (key === "createRadialGradient") return { addColorStop: (at: number, color: string) => stops.push([at, color]) }
-                if (key === "getTransform") return "matriz do mapa"
             }
         },
         set(_, key: string, value) {
@@ -43,25 +52,27 @@ function context(target: string) {
     }) as unknown as CanvasRenderingContext2D
 }
 function mount(ambient: Ambient | undefined, items: View[]) {
-    const layers = new Map<string, (ctx: CanvasRenderingContext2D) => void>()
+    const layers = new Map<string, (ctx: CanvasRenderingContext2D, frame: Frame) => void>()
     const control = {
-        register: (slot: string, draw: (ctx: CanvasRenderingContext2D) => void) => {
+        register: (slot: string, draw: (ctx: CanvasRenderingContext2D, frame: Frame) => void) => {
             layers.set(slot, draw)
             return () => layers.delete(slot)
         },
         invalidate: vi.fn(),
     } as unknown as Control
     const vision = mountVision(control, ambient && graph(ambient), grid, 1000, 1000, () => items, null)
-    return { layers, vision }
+    return { layers, vision, control }
 }
 beforeEach(() => {
     calls = []
-    stops = []
     vi.stubGlobal(
-        "Path2D",
+        "ImageData",
         class {
-            lineTo() {}
-            closePath() {}
+            constructor(
+                public data: Uint8ClampedArray,
+                public width: number,
+                public height: number,
+            ) {}
         },
     )
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((() => context("luz")) as never)
@@ -80,57 +91,204 @@ it("mantém o mapa do mestre visível e distingue luz plena, penumbra e escurid�
     expect(Math.min(...masterFloor({ ...daylight, color: "#000033", level: "dim", intensity: 0.1 }))).toBeGreaterThanOrEqual(0.42)
 })
 
-it.each([
-    ["no escuro", dark],
-    ["na luz plena", daylight],
-])("usa no centro da luz a mesma cor que o jogador vê %s", (_, ambient) => {
-    const observer = {
-        ...token(),
-        kind: "character" as const,
-        responsible: "j",
+/** Fatores (0 a 1) do mestre e do jogador no mesmo pixel do mapa, com as mesmas luzes. */
+function compare(lights: { light: Light; at?: [number, number] }[], ambient: Ambient, [x, y]: [number, number]) {
+    const observer = { ...token(), kind: "character" as const, responsible: "j", public: true, sight: { ...normal, range: 200 } }
+    const sources = lights.map(({ light, at = [500, 500] }, i) => ({
+        ...token(light),
+        id: `luz-${i}`,
+        position: { x: at[0], y: at[1] },
         public: true,
-        sight: normal,
+    }))
+    const view = perception([observer, ...sources], [], grid, ambient, "j")
+    return {
+        player: view.sample({ x: x + 0.5, y: y + 0.5 })?.slice(0, 3) ?? [],
+        master: [...masterTile(view.lights, ambient, [x, y, 1, 1]).data].slice(0, 3).map((c) => c / 255),
     }
-    const player = perception([observer, { ...token(torch), id: "2", public: true }], [], grid, ambient, "j").sample({ x: 500, y: 500 })!
-    const floor = masterFloor(ambient),
-        [, opacity] = lightStops(torch, ambient)[0]
-    const mixed = [1, 0xbb / 255, 0x66 / 255].map((c, i) => c * opacity + floor[i] * (1 - opacity))
-    mixed.forEach((c, i) => expect(c).toBeCloseTo(player[i], 5))
+}
+const equal = ({ player, master }: ReturnType<typeof compare>) =>
+    master.forEach((c, i) => expect(Math.abs(c - player[i])).toBeLessThanOrEqual(1 / 255))
+const white: Light = { ...torch, color: "#ffffff" }
+
+it.each<[string, Light, Ambient, [number, number]]>([
+    ["no centro, no escuro", torch, dark, [500, 500]],
+    ["no centro, na luz plena", torch, daylight, [500, 500]],
+    ["com intensidade parcial", { ...white, intensity: 0.5 }, dark, [500, 500]],
+    ["na borda da luz plena", torch, dark, [690, 500]],
+    ["na penumbra", torch, dark, [760, 500]],
+    ["na penumbra, com intensidade parcial", { ...torch, intensity: 0.8 }, dark, [710, 500]],
+])("o mestre vê a mesma luz do jogador %s", (_, light, ambient, at) => equal(compare([{ light }], ambient, at)))
+
+it("usa o valor da meia intensidade, sem somar o piso", () => {
+    const { master } = compare([{ light: { ...white, intensity: 0.5 } }], dark, [500, 500])
+    master.forEach((c) => expect(c).toBeCloseTo(0.5, 2))
 })
 
-it("a luz perde força até a borda e some no mapa escurecido", () => {
-    const list = lightStops(torch, dark)
-    expect(list.map(([at]) => at)).toEqual([0, 0.5, 1])
-    expect(list[0][1]).toBeGreaterThan(list[1][1])
-    expect(list[1][1]).toBeGreaterThan(list[2][1])
-    expect(list[2][1]).toBeLessThan(0.1)
-    expect(lightStops({ ...torch, bright: 0 }, dark)[0]).toEqual([0, 1])
-    expect(lightStops({ ...torch, dim: 0 }, dark)).toHaveLength(2)
+it("mistura luzes sobrepostas como o jogador, em qualquer ordem", () => {
+    const red = { light: { ...torch, color: "#ff0000" } },
+        blue = { light: { ...torch, color: "#0000ff" } },
+        weak = { light: { ...torch, color: "#00ff00", intensity: 0.4 }, at: [600, 500] as [number, number] }
+    const both = compare([red, blue], dark, [500, 500])
+    expect(both.master[0]).toBeCloseTo(0.5, 2)
+    expect(both.master[1]).toBeCloseTo(0, 2)
+    expect(both.master[2]).toBeCloseTo(0.5, 2)
+    for (const at of [
+        [500, 500],
+        [580, 520],
+    ] as [number, number][]) {
+        const first = compare([red, blue, weak], dark, at)
+        equal(first)
+        expect(compare([weak, blue, red], dark, at).master).toEqual(first.master)
+    }
+})
+
+it("na borda a luz se dissolve no piso do mestre, sem anel escuro", () => {
+    for (const ambient of [dark, { ...daylight, level: "dim" as const }]) {
+        const floor = masterFloor(ambient)[0],
+            along = Array.from({ length: 41 }, (_, i) => compare([{ light: white }], ambient, [500 + i * 10, 500]).master[0])
+        for (const value of along) expect(value).toBeGreaterThanOrEqual(floor - 1 / 255)
+        for (let i = 1; i < along.length; i++) expect(along[i]).toBeLessThanOrEqual(along[i - 1])
+        expect(along.at(-1)).toBeCloseTo(floor, 2)
+    }
 })
 
 it("multiplica o mapa pela luz uma única vez, sem somar cor", () => {
     const { layers, vision } = mount(dark, [token(torch), { ...token(torch), id: "2" }])
     expect([...layers.keys()]).toEqual(["vision"])
-    layers.get("vision")!(context("mapa"))
+    layers.get("vision")!(context("mapa"), frame)
     expect(calls.filter((c) => c.target === "mapa" && c.name === "drawImage").map((c) => c.mode)).toEqual(["multiply"])
     expect(calls.some((c) => c.mode === "screen")).toBe(false)
-    const floor = calls.find((c) => c.target === "luz" && c.name === "fillRect")!
-    expect(floor.fill).toBe("rgba(107,107,107,1)")
-    expect(calls.find((c) => c.target === "luz" && c.name === "setTransform" && c.args[0] === "matriz do mapa")).toBeTruthy()
-    expect(calls.filter((c) => c.target === "luz" && c.name === "fill")).toHaveLength(2)
-    expect(stops[0]).toEqual([0, "rgba(255,187,102,1)"])
+    expect(calls.find((c) => c.target === "luz" && c.name === "fillRect")!.fill).toBe("rgb(107,107,107)")
     vision.destroy()
     expect(layers.size).toBe(0)
 })
 
+it("recalcula só os blocos que a luz deixou ou alcançou", () => {
+    const items = [token({ ...torch, bright: 5, dim: 5 })]
+    const { layers, control } = mount(dark, items)
+    /** Blocos do mapa pintados no quadro, direto ou pelo rascunho reduzido. */
+    const painted = () => {
+        calls = []
+        vi.mocked(control.invalidate).mockClear()
+        layers.get("vision")!(context("mapa"), frame)
+        const scaled = calls.filter((c) => c.target === "luz" && c.name === "drawImage").map((c) => c.args.slice(5, 7).join(":"))
+        return scaled.length ? scaled : calls.filter((c) => c.name === "putImageData").map((c) => c.args.slice(1).join(":"))
+    }
+    expect(painted()).toEqual(["256:256", "512:256", "256:512", "512:512"])
+    while (vi.mocked(control.invalidate).mock.calls.length) painted()
+    expect(painted()).toEqual([])
+    items[0] = { ...items[0], position: { x: 880, y: 500 } }
+    expect(painted()).toEqual(["768:256", "768:512"])
+    expect(calls.filter((c) => c.target === "luz" && c.name === "fillRect").map((c) => c.args.slice(0, 2).join(":"))).toEqual([
+        "256:256",
+        "512:256",
+        "256:512",
+        "512:512",
+    ])
+})
+
+it("numa área grande, mostra a luz reduzida na hora e a refina nos quadros seguintes", () => {
+    const { layers, control } = mount(dark, [token({ ...torch, bright: 60, dim: 60 })])
+    const run = () => {
+        calls = []
+        vi.mocked(control.invalidate).mockClear()
+        layers.get("vision")!(context("mapa"), frame)
+        return calls.filter((c) => c.target === "luz" && c.name === "putImageData").length
+    }
+    expect(run()).toBe(16)
+    expect(calls.filter((c) => c.target === "luz" && c.name === "drawImage")).toHaveLength(16)
+    expect(control.invalidate).toHaveBeenCalled()
+    for (let n = 0; n < 12 && vi.mocked(control.invalidate).mock.calls.length; n++) run()
+    expect(control.invalidate).not.toHaveBeenCalled()
+    expect(run()).toBe(0)
+})
+
 it("não gasta um quadro de luz em plena luz branca e sem fontes acesas", () => {
     const { layers } = mount(daylight, [token({ ...torch, enabled: false })])
-    layers.get("vision")!(context("mapa"))
+    layers.get("vision")!(context("mapa"), frame)
     expect(calls).toEqual([])
 })
 
 it("o jogador continua só com o recorte do servidor e a máscara", () => {
     expect([...mount(undefined, []).layers.keys()]).toEqual(["terrain", "mask"])
+})
+
+// RGBA fixo, obtido com o código anterior à DND-121: não recalcule com `perception` ao mudar a luz.
+it.each([
+    [
+        "escuro",
+        "dark" as const,
+        {
+            "200,100": [160, 88, 32, 255],
+            "200,180": [56, 31, 11, 255],
+            "200,80": [106, 68, 44, 255],
+            "60,100": [72, 72, 72, 255],
+            "130,100": [200, 110, 40, 255],
+            "280,100": [0, 0, 0, 0],
+            "20,20": [0, 0, 0, 0],
+        },
+    ],
+    [
+        "penumbra",
+        "dim" as const,
+        {
+            "200,100": [148, 94, 50, 255],
+            "200,180": [84, 59, 37, 255],
+            "200,80": [109, 76, 53, 255],
+            "60,100": [160, 130, 100, 255],
+            "130,100": [178, 121, 73, 255],
+            "280,100": [0, 0, 0, 0],
+            "20,20": [77, 62, 48, 255],
+        },
+    ],
+])("os pixels entregues ao jogador não mudam com ambiente em %s", (_, level, expected) => {
+    const width = 400,
+        height = 200,
+        data = new Uint8Array(width * height * 3)
+    for (let i = 0; i < data.length; i += 3) data.set([200, 150, 100], i)
+    const at = (id: string, x: number, y: number, light?: Light) => ({ ...token(light), id, position: { x, y }, public: true })
+    const observer = {
+        ...at("1", 100, 100),
+        kind: "character" as const,
+        responsible: "j",
+        sight: { ...normal, range: 40, dark: 5 },
+    }
+    const view = perception(
+        [
+            observer,
+            at("2", 200, 100, { ...torch, bright: 5, dim: 5, intensity: 0.8 }),
+            at("3", 200, 60, { ...torch, bright: 2, dim: 2, intensity: 0.5, color: "#3366ff" }),
+        ],
+        [{ a: { x: 260, y: 0 }, b: { x: 260, y: height } }],
+        grid,
+        { level, shared: false, color: "#ccddff", intensity: 1 },
+        "j",
+    )
+    const crop = cropRaw({ data, info: { width, height } }, view, [0, 0, width, height]).data
+    const pixels = Object.keys(expected).map((key) => {
+        const [x, y] = key.split(",").map(Number)
+        return [key, [...crop.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]]
+    })
+    expect(Object.fromEntries(pixels)).toEqual(expected)
+})
+
+it("a máscara do jogador cobre as entidades: terreno, tokens e só então o que está oculto", () => {
+    const canvas = document.createElement("canvas"),
+        ctx = context("mapa"),
+        order: string[] = []
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce(ctx as never)
+    const renderer = createRenderer(canvas)
+    renderer.register("tokens", () => order.push("tokens"))
+    const register: Control["register"] = (slot, draw) =>
+        renderer.register(slot, (target, f) => {
+            order.push(slot)
+            draw(target, f)
+        })
+    mountVision({ register, invalidate: vi.fn() } as unknown as Control, undefined, grid, 1000, 1000, () => [], null)
+    calls = []
+    renderer.draw(frame)
+    expect(order).toEqual(["terrain", "tokens", "mask"])
+    expect(calls.filter((c) => c.target === "mapa" && c.name === "drawImage")).toHaveLength(2)
 })
 
 it("pinta a luz sobre o mapa e antes da grade, dos tokens e das marcações", () => {
@@ -145,15 +303,6 @@ it("pinta a luz sobre o mapa e antes da grade, dos tokens e das marcações", ()
             if (slot === "vision") expect(calls.some((c) => c.name === "stroke")).toBe(false)
             if (slot === "objects") expect(calls.some((c) => c.name === "stroke")).toBe(true)
         })
-    renderer.draw({
-        camera: { x: 0, y: 0, zoom: 1 },
-        grid,
-        tool: "move",
-        pointer: { x: 0, y: 0 },
-        free: false,
-        selected: false,
-        view: { width: 400, height: 300 },
-        map: { width: 1000, height: 1000 },
-    })
+    renderer.draw(frame)
     expect(drawn).toEqual(["terrain", "vision", "objects", "tokens", "tools", "selection", "mask"])
 })

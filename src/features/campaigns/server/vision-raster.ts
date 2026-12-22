@@ -1,20 +1,18 @@
-import { falloff } from "../vision/perception"
+import { lightChannels, reduced, type LightSource, type Raster, type Rect } from "../vision/light-channels"
 import { fieldOf, sample } from "../vision/geometry"
 import type { Point } from "../maps/geometry"
 import type { Segment } from "../barriers/schema"
 
-/** Recorte em pixels inteiros do mapa: `[x, y, largura, altura]`. */
-export type Rect = [number, number, number, number]
+export { reduced, type Rect }
 /** Pixels RGB do mapa publicado, iguais aos devolvidos por `pixels()`. */
 export type RasterImage = { data: Uint8Array; info: { width: number; height: number } }
 export type Prepared = { mask: Uint8Array; channels: Float32Array }
-type Raster = (left: number, top: number, width: number, height: number, visit: (i: number, r2: number) => void, step?: number) => void
 /** O que a rasterização lê de uma perspectiva: a da sala ou a reconstruída em um worker. */
 export type RasterView = {
     base: number
     tone: number[]
     observers: { raster: Raster; dark?: number }[]
-    lights: { raster: Raster; origin: Point; radius: number; bright: number; power: number; color: number[] }[]
+    lights: LightSource[]
 }
 type Cone = { origin: Point; radius: number; direction: number; angle: number; segments: Segment[] }
 /** Perspectiva como dados simples, para atravessar `postMessage`. Só contém o que a própria perspectiva já recorta. */
@@ -55,10 +53,6 @@ export function hydrate(scene: RasterScene): RasterView {
         lights: scene.lights.map((l) => ({ ...make(l), bright: l.bright, power: l.power, color: l.color })),
     }
 }
-/** Tamanho da grade reduzida de um recorte. */
-export function reduced([, , width, height]: Rect, step: number) {
-    return { width: Math.ceil(width / step), height: Math.ceil(height / step) }
-}
 export function rasterVisibility(view: RasterView, rect: Rect, step = 1): Prepared {
     const [x, y, width, height] = rect,
         size = reduced(rect, step),
@@ -77,33 +71,7 @@ export function rasterVisibility(view: RasterView, rect: Rect, step = 1): Prepar
             },
             step,
         )
-    const channels = new Float32Array(n * 5)
-    for (const l of view.lights) {
-        if (
-            l.origin.x + l.radius < x ||
-            l.origin.y + l.radius < y ||
-            l.origin.x - l.radius >= x + width ||
-            l.origin.y - l.radius >= y + height
-        )
-            continue
-        l.raster(
-            x,
-            y,
-            width,
-            height,
-            (i, d) => {
-                if (!mask[i]) return
-                const w = l.power * falloff(Math.sqrt(d), l.bright, l.radius),
-                    k = i * 5
-                channels[k] += w * l.color[0]
-                channels[k + 1] += w * l.color[1]
-                channels[k + 2] += w * l.color[2]
-                channels[k + 3] += w
-                channels[k + 4] = Math.max(channels[k + 4], w)
-            },
-            step,
-        )
-    }
+    const channels = lightChannels(view.lights, rect, step, mask)
     if (!base) for (let i = 0; i < n; i++) if (mask[i] === 1 && !channels[i * 5 + 3]) mask[i] = 0
     return { mask, channels }
 }

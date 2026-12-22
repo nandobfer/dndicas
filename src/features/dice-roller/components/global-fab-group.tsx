@@ -7,7 +7,7 @@ import { SortableContext, rectSortingStrategy, useSortable } from "@dnd-kit/sort
 import { CSS } from "@dnd-kit/utilities"
 import { cn } from "@/core/utils"
 import { DiceRollerFab } from "./dice-roller-fab"
-import { useTableDiceExpand } from "./table-dice-fab"
+import { useTableDice } from "./table-dice-fab"
 import { GlobalSearchFAB } from "@/components/ui/global-search-fab"
 import { OpexFab, useOpexFabEnabled } from "@/features/opex-agent/components/OpexFab"
 import { useIsOwlbearAvailable } from "@/features/owlbear/hooks/use-is-owlbear-available"
@@ -34,7 +34,7 @@ export function onlyFromOwnDom(listeners: DndListeners | undefined): DndListener
 
 function SortableFab({ id, disabled, children, suppressClick }: { id: FabId; disabled: boolean; children: React.ReactNode; suppressClick: React.RefObject<boolean> }) {
     // Na mesa de campanha, o botão de dados só aparece com a barra de dados recolhida.
-    const tableDice = !!useTableDiceExpand()
+    const tableDice = !!useTableDice()
     const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled })
     return (
         <div

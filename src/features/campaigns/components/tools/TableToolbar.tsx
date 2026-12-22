@@ -2,7 +2,7 @@ import { MousePointer2, Hand, Undo2, Redo2, Plus, Shapes, MapPin, Ruler, Pencil,
 import { Button } from "@/components/ui/opex/button"
 import { type Panel } from "../tokens/TokenToolbar"
 import type { ToolMode } from "../../tools/shortcuts"
-import { useToolbarGrid } from "../../hooks/useToolbarGrid"
+import { cell, useToolbarGrid } from "../../hooks/useToolbarGrid"
 import type { TableTools } from "../../hooks/useTableTools"
 
 /** Linha acima do primeiro botão de cada grupo; não ocupa célula da grade. */
@@ -58,7 +58,7 @@ export function TableToolbar({
             aria-label="Ferramentas da mesa"
             aria-orientation="vertical"
             ref={ref}
-            style={{ gridTemplateRows: `repeat(${rows}, 2.25rem)` }}
+            style={{ gridTemplateRows: `repeat(${rows}, ${cell}rem)` }}
             onClick={() => focus?.()}
             className="absolute left-2 top-2 z-20 grid grid-flow-col gap-1 rounded-2xl border border-white/15 bg-slate-950/80 p-1.5 text-white shadow-xl backdrop-blur-xl [&>button]:size-9 [&>button]:shrink-0 [&>button]:rounded-xl [&>button]:p-0"
         >

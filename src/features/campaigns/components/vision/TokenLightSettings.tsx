@@ -26,8 +26,8 @@ export function Toggle({ value, set, label }: { value: boolean; set: (v: boolean
     )
 }
 
-/** Contorno tracejado, no mapa, do alcance da luz e da visão em edição. */
-export function useLightOutline(item: View, l: Light | undefined, s: Sight | undefined, preview?: PreviewOptions) {
+/** Contorno tracejado, no mapa, do alcance da luz e da visão em edição, com a rotação do rascunho. */
+export function useLightOutline(item: View, rotation: number, l: Light | undefined, s: Sight | undefined, preview?: PreviewOptions) {
     const { control, graph, scale } = preview ?? {}
     useLayoutEffect(() => {
         if (!control || !graph || !scale) return
@@ -36,7 +36,7 @@ export function useLightOutline(item: View, l: Light | undefined, s: Sight | und
         function outline(radius: number, beam: Light | Sight, color: string) {
             if (!radius || !beam.enabled) return
             const path = new Path2D()
-            for (const p of field(item.position, radius * scale!, item.rotation + beam.direction, beam.angle, tree).polygon())
+            for (const p of field(item.position, radius * scale!, rotation + beam.direction, beam.angle, tree).polygon())
                 path.lineTo(p.x, p.y)
             path.closePath()
             outlines.push({ path, color })
@@ -58,7 +58,7 @@ export function useLightOutline(item: View, l: Light | undefined, s: Sight | und
                 ctx.stroke(path)
             }
         })
-    }, [control, graph, scale, l, s, item])
+    }, [control, graph, scale, l, s, item, rotation])
 }
 
 function Presets<T extends Light | Pick<Sight, "range" | "dark">>({

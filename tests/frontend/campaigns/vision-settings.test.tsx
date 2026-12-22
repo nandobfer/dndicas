@@ -1,7 +1,9 @@
 /** @vitest-environment happy-dom */
-import { it, expect, vi } from "vitest"
+import { it, expect, vi, afterEach } from "vitest"
 import { render, fireEvent, screen } from "@testing-library/react"
 import { TokenInspector } from "@/features/campaigns/components/tokens/TokenInspector"
+import type { Control } from "@/features/campaigns/components/maps/MapViewport"
+import type { Graph } from "@/features/campaigns/barriers/schema"
 import { newToken, type View } from "@/features/campaigns/tokens/schema"
 import { presets, sightPresets } from "@/features/campaigns/vision/presets"
 import { light, sight, normal } from "@/features/campaigns/vision/schema"
@@ -15,7 +17,7 @@ const view = (origin: Parameters<typeof newToken>[0], extra: Partial<View> = {})
     ...extra,
 })
 const npc = (extra?: Partial<View>) => view({ kind: "npc", npcId: "n", name: "Goblin" }, extra)
-function open(item: View, props: { unit?: "m" | "ft"; responsible?: string } = {}) {
+function open(item: View, props: Partial<Pick<Parameters<typeof TokenInspector>[0], "unit" | "responsible" | "preview">> = {}) {
     const commit = vi.fn()
     render(<TokenInspector items={[item]} owner commit={commit} remove={vi.fn()} {...props} />)
     return { commit, patch: () => commit.mock.calls.at(-1)![0].patch }
@@ -87,4 +89,41 @@ it("descarta a autorização de quem não controla mais o NPC ao salvar a visão
     click("Aplicar")
     expect(patch().sight.member).toBeUndefined()
     expect(patch().sight.suspended).toBe(true)
+})
+afterEach(() => vi.unstubAllGlobals())
+it("o contorno no mapa segue a rotação e a direção ainda não aplicadas", () => {
+    let points: { x: number; y: number }[] = []
+    vi.stubGlobal(
+        "Path2D",
+        class {
+            constructor() {
+                points = []
+            }
+            lineTo(x: number, y: number) {
+                points.push({ x, y })
+            }
+            closePath() {}
+        },
+    )
+    const control = { register: vi.fn(() => vi.fn()) } as unknown as Control
+    const graph = { vertices: [], walls: [], doors: [], enabled: true } as unknown as Graph
+    const { patch } = open(view({ kind: "pseudo", name: "Lanterna" }, { position: { x: 0, y: 0 } }), {
+        preview: { control, graph, scale: 1 },
+    })
+    /** Direção central do feixe desenhado, em graus. */
+    const beam = () => {
+        const sum = points.reduce((a, p) => ({ x: a.x + p.x, y: a.y + p.y }), { x: 0, y: 0 })
+        return Math.round((Math.atan2(sum.y, sum.x) * 180) / Math.PI)
+    }
+    click("Lanterna direcionada")
+    expect(beam()).toBe(0)
+    type("Rotação", "90")
+    expect(beam()).toBe(90)
+    type("Direção da luz", "30")
+    expect(beam()).toBe(120)
+    type("Rotação", "")
+    expect(beam()).toBe(30)
+    type("Rotação", "90")
+    click("Aplicar")
+    expect(patch()).toMatchObject({ rotation: 90, light: { direction: 30 } })
 })
