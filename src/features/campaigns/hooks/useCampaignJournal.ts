@@ -8,6 +8,7 @@ import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
 import type { JournalEntryInput, JournalNoteInput, JournalStateInput } from "../journal/schema"
+import type { Summary as RecordingSummary } from "../recordings/types"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGalleryItem, JournalNoteDto, JournalSearchDto, JournalStateDto, JournalSubjectOption, JournalSummaryDto, JournalTimelineItem, JournalVersionDto } from "../journal/types"
 
 /**
@@ -93,6 +94,19 @@ export function useCampaignJournalSubjects(campaignId: string, enabled: boolean)
     return useQuery({ queryKey: [...key, "subjects"], queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalSubjectOption[]>>(`${path(campaignId)}/subjects`, { signal })).data), enabled })
 }
 
+/** Sessões gravadas que o mestre pode citar como fonte (a mesma lista de "Sessões gravadas"). */
+export function useCampaignJournalRecordings(campaignId: string, enabled: boolean) {
+    const key = useKey(campaignId)
+    return useInfiniteQuery({
+        queryKey: [...key, "recordings"],
+        initialPageParam: null as number | null,
+        queryFn: async ({ pageParam, signal }) => unwrapApi((await api.get<ApiResponse<{ items: RecordingSummary[]; next: number | null }>>(`/campaigns/${campaignId}/recordings`, { signal, params: pageParam ? { before: pageParam } : {} })).data),
+        getNextPageParam: (last) => last.next,
+        enabled,
+        retry: false,
+    })
+}
+
 /** Busca com espera: só consulta com o termo mínimo (o servidor recusa o resto com 400). */
 export function useCampaignJournalSearch(campaignId: string, term: string) {
     const key = useKey(campaignId)
@@ -112,6 +126,14 @@ const operation = () => (typeof crypto !== "undefined" && "randomUUID" in crypto
 
 /** Conflito de revisão (409): o editor mantém o rascunho e avisa. */
 export const isJournalConflict = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status === 409
+
+/** Para as ações sem diálogo próprio de conflito: o 409 nunca passa em silêncio. */
+export const toastJournalConflict = (error: unknown) => {
+    if (isJournalConflict(error)) toast.error("O conteúdo mudou em outra aba. Confira a versão atual e tente de novo.")
+}
+
+/** Versão atual de uma entrada, para confirmar de novo depois de um conflito. */
+export const loadJournalEntry = async (campaignId: string, entryId: string) => unwrapApi((await api.get<ApiResponse<JournalEntryDto>>(`${path(campaignId)}/entries/${entryId}`)).data)
 
 /** Escritas do diário. Cada uma manda `X-Operation` (criação) ou `If-Match` (revisão); o servidor confere tudo de novo. */
 export function useCampaignJournalActions(campaignId: string) {

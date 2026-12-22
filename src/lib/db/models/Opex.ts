@@ -8,6 +8,13 @@ import type { OpexConfirmationStatus, OpexMessageStatus, OpexPart, OpexSessionSt
  * `ensure-opex-indexes`.
  */
 
+/** Entradas, notas e sessões gravadas do diário de uma campanha (DND-102). */
+export interface IOpexJournalRefs {
+    entries: string[]
+    notes: string[]
+    recordings: string[]
+}
+
 export interface IOpexSession {
     title: string
     summary: string
@@ -29,6 +36,8 @@ export interface IOpexSession {
      * ausente) = sessão do Opex global; uma nunca aparece na lista da outra.
      */
     campaignId?: string | null
+    /** Agente do diário (DND-102): fontes de que o título automático e o resumo dependem (revalidadas a cada leitura). */
+    journalRefs?: IOpexJournalRefs | null
     lastMessageAt: Date
     createdAt: Date
     updatedAt: Date
@@ -63,10 +72,10 @@ export interface IOpexMessage {
     durationMs: number | null
     model: string | null
     /**
-     * Agente do diário (DND-102): entradas, notas e sessões gravadas que os resultados das ferramentas trouxeram para a
-     * resposta. Na retomada, a mensagem que cita algo que o leitor não vê mais é redigida (tela e histórico do modelo).
+     * Agente do diário (DND-102): fontes de que a resposta depende — as que as ferramentas trouxeram no turno e as herdadas
+     * do histórico e do resumo enviados ao modelo. Se o leitor perde uma delas, a mensagem é redigida (tela e histórico).
      */
-    journalRefs?: { entries: string[]; notes: string[]; recordings: string[] } | null
+    journalRefs?: IOpexJournalRefs | null
     createdAt: Date
 }
 
@@ -121,6 +130,7 @@ const OpexSessionSchema = new Schema<IOpexSession>(
         anonymousId: { type: String, default: null },
         expiresAt: { type: Date, default: null },
         campaignId: { type: String, default: null },
+        journalRefs: { type: Schema.Types.Mixed, default: undefined },
         lastMessageAt: { type: Date, default: () => new Date() },
     },
     { collection: "opex_sessions", versionKey: false, timestamps: true },

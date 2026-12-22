@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto"
 import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { dbConnect, recordAudit } from "@/lib/db"
 import type { AcaoAuditoriaTipo } from "@/lib/audit/record"
+import { copyFile } from "@/lib/storage/s3"
 import { MemberModel } from "../../models"
 import { Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
@@ -11,9 +13,10 @@ import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "
 import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryPage, JournalVersionDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
+import { cleanup } from "../covers"
 import { entryDraftDto, entryDtos, searchText } from "./dto"
 import { notifyJournal } from "./realtime"
-import { journalVisibilityFilter, loadViewer, recordingFilter, type JournalViewer } from "./visibility"
+import { journalVisibilityFilter, kindField, loadViewer, recentSort, recordingFilter, type JournalViewer } from "./visibility"
 
 /** Entradas do diário (DND-102): rascunho do mestre, publicação, versões, restauração e exclusão lógica. */
 
@@ -84,11 +87,10 @@ export async function listEntries(viewer: JournalViewer, options: EntryListOptio
     const statusField = viewer.owner ? "draft.status" : "publication.status"
     const filter = {
         ...journalVisibilityFilter(viewer),
-        ...(options.kinds?.length ? { kind: { $in: options.kinds } } : {}),
+        ...(options.kinds?.length ? { [kindField(viewer)]: { $in: options.kinds } } : {}),
         ...(options.status ? { [statusField]: options.status } : {}),
     }
-    const sort: Record<string, -1> = viewer.owner ? { updatedAt: -1, _id: -1 } : { "publication.publishedAt": -1, _id: -1 }
-    const docs = await JournalEntries.find(filter).sort(sort).skip(skip).limit(limit + 1).lean<JournalEntryDoc[]>()
+    const docs = await JournalEntries.find(filter).sort(recentSort(viewer)).skip(skip).limit(limit + 1).lean<JournalEntryDoc[]>()
     return { items: await entryDtos(viewer, docs.slice(0, limit)), next: docs.length > limit ? String(skip + limit) : null }
 }
 
@@ -146,24 +148,63 @@ export async function updateEntry(campaignId: string, userId: string, entryId: s
         return { viewer, before, visibility }
     })
     const { viewer, before, visibility } = result
-    const visibilityChanged = before.visibility.mode !== visibility.mode || before.visibility.memberIds.join() !== visibility.memberIds.join() || before.kind !== input.kind
+    const visibilityChanged = before.visibility.mode !== visibility.mode || before.visibility.memberIds.join() !== visibility.memberIds.join()
     await audit(viewer, entryId, "ATUALIZAR", "editar", { visibility: visibility.mode, recipients: visibility.memberIds.length })
     await notifyJournal(viewer.campaignId, viewer.ownerId, before.publication && visibilityChanged ? { kind: "visibility", before: before.visibility, after: visibility } : { kind: "owner" })
     return getEntryDraft(await loadViewer(campaignId, userId), entryId)
 }
 
+/**
+ * Nome e retrato do vínculo copiados para a publicação: mudanças posteriores na preparação privada só chegam aos jogadores
+ * numa nova publicação. O arquivo é uma cópia própria (o original é apagado quando o mestre troca o retrato).
+ */
+async function subjectSnapshot(campaignId: string, subject: JournalEntryContent["subject"]): Promise<JournalEntryContent["subject"]> {
+    if (!subject) return null
+    const find = { _id: subject.id, campaignId, active: true }
+    const row =
+        subject.kind === "character"
+            ? await Characters.findOne(find).select({ "sheet.name": 1, portraitKey: 1 }).lean()
+            : await Npcs.findOne(find).select({ "statBlock.name": 1, portraitKey: 1 }).lean()
+    if (!row) return null
+    const source = ("sheet" in row ? row.sheet : "statBlock" in row ? row.statBlock : undefined) as { name?: string } | undefined
+    let portraitKey: string | null = null
+    if (row.portraitKey) {
+        portraitKey = `campaigns/${campaignId}/journal/${randomUUID()}`
+        await copyFile(row.portraitKey, portraitKey)
+    }
+    return { kind: subject.kind, id: subject.id, name: source?.name || (subject.kind === "character" ? "Personagem" : "NPC"), portraitKey }
+}
+
+const dropPortrait = async (doc: Pick<JournalEntryDoc, "publication">) => {
+    if (doc.publication?.subject?.portraitKey) await cleanup(doc.publication.subject.portraitKey)
+}
+
 export async function publishEntry(campaignId: string, userId: string, entryId: string, revision: number, correction: string) {
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
+    // O storage fica fora da transação, que confere de novo o dono e a revisão (o vínculo faz parte do rascunho).
+    await dbConnect()
+    const owner = await loadViewer(campaignId, userId)
+    if (!owner.owner) throw ownerOnly()
+    requireActiveCampaign(owner.status)
+    const current = await findVisibleEntry(owner, entryId)
+    if (current.revision !== revision) throw conflict()
+    const subject = await subjectSnapshot(owner.campaignId, current.draft.subject)
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
         if (!doc) throw missing()
         if (doc.revision !== revision) throw conflict()
-        const version = (doc.publication?.version ?? 0) + 1
+        // A sequência vem do histórico: despublicar zera a publicação, mas não as versões.
+        const last = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId }).sort({ version: -1 }).select({ version: 1 }).session(session).lean()
+        const version = (last?.version ?? 0) + 1
         const publishedAt = new Date()
-        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...doc.draft, version, publishedAt }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
-        await JournalVersions.create([{ campaignId: viewer.campaignId, entryId, version, snapshot: doc.draft, visibility: doc.visibility, correction, publishedBy: userId, publishedAt }], { session })
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...doc.draft, kind: doc.kind, subject, version, publishedAt }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        await JournalVersions.create([{ campaignId: viewer.campaignId, entryId, version, snapshot: { ...doc.draft, kind: doc.kind }, visibility: doc.visibility, correction, publishedBy: userId, publishedAt }], { session })
         return { viewer, doc, version }
+    }).catch(async (error: unknown) => {
+        if (subject?.portraitKey) await cleanup(subject.portraitKey)
+        throw error
     })
+    await dropPortrait(result.doc)
     await audit(result.viewer, entryId, "PUBLICAR", result.version > 1 ? "corrigir" : "publicar", { version: result.version, correction: Boolean(correction) })
     await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "visibility", before: result.doc.visibility, after: result.doc.visibility })
     return getEntryDraft(await loadViewer(campaignId, userId), entryId)
@@ -178,6 +219,7 @@ export async function unpublishEntry(campaignId: string, userId: string, entryId
         await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: null, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return { viewer, doc }
     })
+    await dropPortrait(result.doc)
     await audit(result.viewer, entryId, "ATUALIZAR", "despublicar")
     await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "visibility", before: result.doc.visibility, after: null })
     return getEntryDraft(await loadViewer(campaignId, userId), entryId)
@@ -192,6 +234,7 @@ export async function deleteEntry(campaignId: string, userId: string, entryId: s
         await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { deletedAt: new Date(), updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return { viewer, doc }
     })
+    await dropPortrait(result.doc)
     await audit(result.viewer, entryId, "EXCLUIR", "excluir")
     await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, result.doc.publication ? { kind: "visibility", before: result.doc.visibility, after: null } : { kind: "owner" })
     return null
@@ -213,7 +256,8 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         if (doc.revision !== revision) throw conflict()
         const snapshot = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId, version }).session(session).lean()
         if (!snapshot) throw missing()
-        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { draft: snapshot.snapshot, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        const { kind, ...draft } = snapshot.snapshot
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind: kind ?? doc.kind, draft, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return viewer
     })
     await audit(result, entryId, "RESTAURAR", "restaurar", { version })

@@ -17,7 +17,7 @@ import { rarityColors } from "@/lib/config/colors"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS } from "../../journal/constants"
 import { journalAnchor } from "../../journal/links"
 import type { JournalNoteDto } from "../../journal/types"
-import { isJournalConflict, useCampaignJournalActions, useCampaignJournalNotes } from "../../hooks/useCampaignJournal"
+import { isJournalConflict, toastJournalConflict, useCampaignJournalActions, useCampaignJournalNotes } from "../../hooks/useCampaignJournal"
 import { CampaignJournalTargetLink, useCampaignJournalAnchor } from "./journal-navigation"
 import { EntryPicker, type PickedEntry } from "./EntryPicker"
 
@@ -96,7 +96,7 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
                 confirmLabel="Excluir"
                 variant="destructive"
                 pending={actions.deleteNote.isPending}
-                onConfirm={() => removing && actions.deleteNote.mutate({ id: removing.id, revision: removing.revision }, { onSettled: () => setRemoving(null) })}
+                onConfirm={() => removing && actions.deleteNote.mutate({ id: removing.id, revision: removing.revision }, { onSettled: () => setRemoving(null), onError: toastJournalConflict })}
             />
         </div>
     )

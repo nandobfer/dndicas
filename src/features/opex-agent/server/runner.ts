@@ -14,8 +14,8 @@ import type { OpexAgentSettings } from "../schemas"
 import type { OpexTool, OpexToolContext } from "./tools/define"
 import type { OpexMessageDto, OpexMessageStatus, OpexPart, OpexSessionStatus, OpexUsageDto } from "../types"
 import { refreshConfirmations, requestConfirmation } from "./confirmations"
-import { beginTurn, endTurn, enqueueFollowUp, isTurnActive, liveMessageOf, publishLine, takeFollowUp, abortTurn, type OpexFollowUp } from "./hub"
-import { OpexMessage, OpexSession, type IOpexFileRef, type IOpexMessage } from "@/lib/db/models/Opex"
+import { beginTurn, endTurn, enqueueFollowUp, isTurnActive, liveMessageOf, publishLine, takeFollowUp, abortTurn, type OpexFollowUp, type OpexJournalRefs } from "./hub"
+import { OpexMessage, OpexSession, type IOpexFileRef, type IOpexMessage, type IOpexSession } from "@/lib/db/models/Opex"
 import { claimOpexFiles, fileMarkers, resolveFileMarkers } from "./files"
 import { loadSession, loadSessionRaw, opexDb, publishSessionUpdated, toMessageDto } from "./sessions"
 import { loadOpexSettings, opexAvailability } from "./settings"
@@ -120,7 +120,8 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
     }
     const assistantId = new Types.ObjectId()
     const controller = new AbortController()
-    beginTurn(sessionId, assistantId.toString(), controller)
+    const journalRefs: TurnArgs["journalRefs"] = { entries: new Set(), notes: new Set(), recordings: new Set() }
+    beginTurn(sessionId, assistantId.toString(), controller, campaignOf(scope) ? journalRefs : null)
 
     const text = followUp.display ?? followUp.text
     const content = files.length ? [...(followUp.text ? [{ type: "text", text: followUp.text }] : []), ...fileMarkers(files)] : followUp.text
@@ -139,7 +140,7 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
     })
     await publishSessionUpdated(sessionId)
     const userText = files.length ? `${text}${text ? "\n" : ""}(arquivos: ${files.map((file) => file.name).join(", ")})` : text
-    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null, journalRefs: { entries: new Set(), notes: new Set(), recordings: new Set() } })
+    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null, journalRefs })
     return toMessageDto(userDoc.toObject() as IOpexMessage & { _id: Types.ObjectId })
 }
 
@@ -223,20 +224,22 @@ interface TurnArgs {
     userText: string
     /** Job agendado que disparou o turno. */
     jobId: string | null
-    /** Agente do diário (DND-102): ids citados pelas ferramentas no turno. */
-    journalRefs: { entries: Set<string>; notes: Set<string>; recordings: Set<string> }
+    /** Agente do diário (DND-102): fontes de que a resposta depende (ferramentas do turno + histórico e resumo enviados). */
+    journalRefs: OpexJournalRefs
 }
 
-async function loadHistory(sessionId: string, summary: string, provider: OpexProviderId, scope: OpexServerScope): Promise<ModelMessage[]> {
+async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "journalRefs">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs): Promise<ModelMessage[]> {
     let stored: Pick<IOpexMessage, "role" | "modelMessages">[] = await OpexMessage.find({ sessionId: new Types.ObjectId(sessionId) }).sort({ seq: 1 }).select({ role: 1, modelMessages: 1, journalRefs: 1 }).lean<Pick<IOpexMessage, "role" | "modelMessages" | "journalRefs">[]>()
     if (campaignOf(scope)) {
-        // Agente do diário (DND-102): resposta que cita fonte que o leitor não vê mais vai ao modelo só com o aviso.
-        const { redactJournalHistory } = await import("@/features/campaigns/server/journal/agent-refs")
-        stored = await redactJournalHistory(scope, stored)
+        // Agente do diário (DND-102): resposta que depende de fonte que o leitor não vê mais vai ao modelo só com o aviso. As
+        // fontes do que o modelo recebe (histórico e resumo) passam a ser também as desta resposta.
+        const { inheritJournalRefs, redactJournalHistory } = await import("@/features/campaigns/server/journal/agent-refs")
+        stored = await redactJournalHistory(scope, stored, journalRefs)
+        inheritJournalRefs(journalRefs, session.journalRefs)
     }
     const turns = stored.map((item) => ({ role: item.role, modelMessages: parseModelMessages(item.modelMessages) }))
     // Os arquivos entram só nos turnos que couberam no orçamento, no formato que o provedor atual lê.
-    const messages = await resolveFileMarkers(stripPastReasoning(selectHistory(turns, summary).messages), provider)
+    const messages = await resolveFileMarkers(stripPastReasoning(selectHistory(turns, session.summary).messages), provider)
     // A data e a hora do turno vão só no envio, ao fim da mensagem do usuário, para o prompt de sistema não mudar.
     return withTurnContext(messages, turnContext()) as ModelMessage[]
 }
@@ -271,7 +274,7 @@ async function executeTurn(args: TurnArgs): Promise<void> {
     try {
         const session = await loadSession(sessionId, scope)
         const campaign = campaignOf(scope)
-        const history = await loadHistory(sessionId, session.summary, main.provider!, scope)
+        const history = await loadHistory(sessionId, session, main.provider!, scope, args.journalRefs)
         const { tools, overrides } = toolsForTurn(scope, settings)
         // O escopo é mutável: a revalidação antes de cada ferramenta troca o usuário pelo atual (papel
         // pode ter mudado no meio do turno). As ferramentas leem sempre `context.scope`.
@@ -287,6 +290,11 @@ async function executeTurn(args: TurnArgs): Promise<void> {
                     if (!next || !sameCampaignScope(current, next)) {
                         controller.abort(INTERRUPTED)
                         throw new OpexToolError("Você não tem mais acesso a esta campanha.")
+                    }
+                    const { JOURNAL_SOURCE_LOST, journalRefsLost } = await import("@/features/campaigns/server/journal/agent-refs")
+                    if (await journalRefsLost(next, args.journalRefs)) {
+                        controller.abort(new Error(JOURNAL_SOURCE_LOST))
+                        throw new OpexToolError(JOURNAL_SOURCE_LOST)
                     }
                     toolContext.scope = next
                 } else if (current.kind === "user") toolContext.scope = userOpexScope(await loadActor(current.actor.id))
@@ -404,14 +412,29 @@ interface TurnOutcome {
     toolNames: string[]
 }
 
+/**
+ * Agente do diário (DND-102): o subagente de título só recebe a resposta se o leitor ainda vê todas as fontes dela; ler a
+ * sessão antes limpa o título e o resumo que dependiam de fonte perdida (os dois entram no prompt).
+ */
+async function journalTitleAllowed(args: TurnArgs): Promise<boolean> {
+    try {
+        const { journalRefsLost } = await import("@/features/campaigns/server/journal/agent-refs")
+        await loadSession(args.sessionId, args.scope)
+        return !(await journalRefsLost(args.scope, args.journalRefs))
+    } catch {
+        return false
+    }
+}
+
 async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
     const { sessionId, assistantId, controller, settings, scope } = args
     const status: OpexMessageStatus = outcome.aborted ? "interrupted" : outcome.errorMessage ? "error" : "complete"
-    const error = outcome.aborted ? INTERRUPTED : outcome.errorMessage
+    const campaign = campaignOf(scope)
+    const reason: unknown = controller.signal.reason
+    const error = outcome.aborted ? (campaign && reason instanceof Error ? reason.message : INTERRUPTED) : outcome.errorMessage
     let parts: OpexPart[] = liveMessageOf(sessionId)?.parts ?? []
     if (status !== "complete") parts = closeRunningTools(parts, error ?? "Turno encerrado")
     let responseJson = outcome.responseMessages ? JSON.stringify(outcome.responseMessages) : null
-    const campaign = campaignOf(scope)
     if (campaign) {
         // Agente do diário (DND-102): link interno para algo invisível ao leitor (id inventado) vira texto puro antes de gravar.
         try {
@@ -427,6 +450,7 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
         }
     }
     const text = partsText(parts)
+    const storedRefs = { entries: [...args.journalRefs.entries], notes: [...args.journalRefs.notes], recordings: [...args.journalRefs.recordings] }
     let pendingConfirmation = false
     try {
         parts = await refreshConfirmations(parts)
@@ -449,7 +473,7 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
             usage: outcome.usage,
             durationMs: Date.now() - outcome.startedAt,
             model: settings.main.model ? `${settings.main.provider}/${settings.main.model}` : null,
-            ...(campaign ? { journalRefs: { entries: [...args.journalRefs.entries], notes: [...args.journalRefs.notes], recordings: [...args.journalRefs.recordings] } } : {}),
+            ...(campaign ? { journalRefs: storedRefs } : {}),
         })
         const pending = parts.some((part) => part.type === "tool" && part.confirmation?.status === "pending")
         pendingConfirmation = pending
@@ -476,8 +500,8 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
             apiKeyId: outcome.cost?.apiKeyId ?? null,
         })
     }
-    if (status !== "interrupted" || text) {
-        await refreshSessionTitle(sessionId, settings, { userText: args.userText, assistantText: text, tools: outcome.toolNames }, turnEndUser(args.scope)).catch((titleError: unknown) =>
+    if ((status !== "interrupted" || text) && (!campaign || (await journalTitleAllowed(args)))) {
+        await refreshSessionTitle(sessionId, settings, { userText: args.userText, assistantText: text, tools: outcome.toolNames, ...(campaign ? { journalRefs: storedRefs } : {}) }, turnEndUser(args.scope)).catch((titleError: unknown) =>
             log.warn({ err: titleError, sessionId }, "[opex] falha no subagente de título"),
         )
     }

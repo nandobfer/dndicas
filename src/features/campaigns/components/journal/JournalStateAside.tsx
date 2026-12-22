@@ -13,7 +13,7 @@ import { JOURNAL_STATE_FIELDS, StateCard, useStateItemVariants, type JournalStat
 import { rarityColors } from "@/lib/config/colors"
 import { JOURNAL_LIMITS } from "../../journal/constants"
 import type { JournalSummaryDto } from "../../journal/types"
-import { isJournalConflict, useCampaignJournalActions } from "../../hooks/useCampaignJournal"
+import { isJournalConflict, toastJournalConflict, useCampaignJournalActions } from "../../hooks/useCampaignJournal"
 import { CampaignJournalTargetLink } from "./journal-navigation"
 
 /** Situação atual publicada (um único estado para o grupo) e as missões ativas; o mestre edita o rascunho e publica. */
@@ -54,7 +54,7 @@ export function JournalStateAside({ summary, color }: { summary: JournalSummaryD
                                 <Pencil aria-hidden />
                             </Button>
                             {draft.dirty && (
-                                <Button size="sm" variant="ghost" onClick={() => actions.publishState.mutate({ revision: draft.revision })} disabled={actions.publishState.isPending} aria-label="Publicar situação atual">
+                                <Button size="sm" variant="ghost" onClick={() => actions.publishState.mutate({ revision: draft.revision }, { onError: toastJournalConflict })} disabled={actions.publishState.isPending} aria-label="Publicar situação atual">
                                     <Send aria-hidden />
                                 </Button>
                             )}
@@ -81,7 +81,7 @@ function StateEditor({ campaignId, draft, onClose }: { campaignId: string; draft
             { revision, input: form },
             {
                 onSuccess: (state) => {
-                    if (publish && state.draft) actions.publishState.mutate({ revision: state.draft.revision }, { onSuccess: onClose })
+                    if (publish && state.draft) actions.publishState.mutate({ revision: state.draft.revision }, { onSuccess: onClose, onError: toastJournalConflict })
                     else onClose()
                 },
                 onError: (error) => setConflict(isJournalConflict(error)),

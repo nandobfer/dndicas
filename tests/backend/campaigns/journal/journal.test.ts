@@ -5,6 +5,7 @@ import { NextRequest } from "next/server"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Assets } from "@/features/campaigns/models/media"
 import { JournalEntries } from "@/features/campaigns/models/journal"
+import { Npcs } from "@/features/campaigns/models/preparation"
 import { sessions } from "@/features/campaigns/models/recordings"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { deployment } from "@/lib/integrations/deployment"
@@ -21,6 +22,8 @@ const m = vi.hoisted(() => ({
     publish: vi.fn(),
     audit: vi.fn(),
     read: vi.fn(),
+    copy: vi.fn(async (_from: string, _to: string) => undefined),
+    remove: vi.fn(async (_key: string) => undefined),
 }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: m.audit }))
 vi.mock("@/features/auth/server/actor", () => ({
@@ -30,7 +33,7 @@ vi.mock("@/features/auth/server/actor", () => ({
     },
 }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: m.publish }))
-vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.read, uploadFile: vi.fn(), deleteFile: vi.fn() }))
+vi.mock("@/lib/storage/s3", () => ({ getFileObject: m.read, uploadFile: vi.fn(), deleteFile: m.remove, copyFile: m.copy }))
 
 let db: MongoMemoryReplSet
 let id: string, other: string, a: string, b: string
@@ -179,6 +182,38 @@ describe("visibilidade das entradas", () => {
         expect(master.relations).toHaveLength(2)
     })
 
+    it("trechos da busca, da cronologia e das notas não levam o destino dos links internos", async () => {
+        const hidden = await create({ title: "Covil secreto", kind: "location", visibility: { mode: "master", memberIds: [] } })
+        const main = await create({ title: "Rumores", kind: "event", body: `Fale do [covil](#diario:location:${hidden.id}) hoje.`, timeline: { order: 1, label: "Dia 1" } })
+        await publish(main.id, main.revision)
+        await data(call("notes", "POST", { title: "Minha", body: `Rever o [covil](#diario:location:${hidden.id})`, entryId: null, sharedWithMaster: false }, { as: U.A }), 201)
+        const found = await data(call("search?q=covil", "GET", undefined, { as: U.A }))
+        expect(found.entries.items[0].excerpt).toBe("Fale do covil hoje.")
+        expect(found.notes.items[0].excerpt).toBe("Rever o covil")
+        const line = await data(call("timeline", "GET", undefined, { as: U.A }))
+        expect(line[0].excerpt).toBe("Fale do covil hoje.")
+        expect(JSON.stringify([found, line])).not.toMatch(new RegExp(`${hidden.id}|#diario`))
+        // O índice também não guarda o destino: o id e o tipo do alvo não são pesquisáveis.
+        for (const q of [hidden.id, "diario:location"]) expect((await data(call(`search?q=${q}`, "GET", undefined, { as: U.A }))).entries.items).toEqual([])
+    })
+
+    it("mudar o tipo do rascunho não muda nada para o jogador até publicar", async () => {
+        const created = await create({ title: "Estranho", kind: "npc" })
+        const v1 = await publish(created.id, created.revision)
+        const before = await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))
+        expect(before).not.toHaveProperty("revision")
+        const edited = await data(call(`entries/${created.id}`, "PATCH", entry({ title: "Estranho", kind: "quest", status: "active" }), { rev: v1.revision }))
+        expect(await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))).toEqual(before)
+        expect(titles(await data(call("entries?kind=npc", "GET", undefined, { as: U.A })))).toEqual(["Estranho"])
+        expect(titles(await data(call("entries?kind=quest", "GET", undefined, { as: U.A })))).toEqual([])
+        expect((await data(call("search?q=estranho", "GET", undefined, { as: U.A }))).entries.items[0].kind).toBe("npc")
+        expect(await data(call("summary", "GET", undefined, { as: U.A }))).toMatchObject({ counts: { npc: 1, quest: 0 }, activeQuests: [] })
+        expect((await data(call("summary"))).counts).toMatchObject({ npc: 0, quest: 1 })
+        const v2 = await publish(created.id, edited.revision)
+        expect((await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))).kind).toBe("quest")
+        expect((await data(call(`entries/${created.id}/versions/1/restore`, "POST", {}, { rev: v2.revision }))).kind).toBe("npc")
+    })
+
     it("mudar a visibilidade vale na hora para a versão publicada e avisa só os afetados", async () => {
         const created = await create({ title: "Carta", visibility: { mode: "members", memberIds: [a] } })
         const published = await publish(created.id, created.revision)
@@ -262,6 +297,19 @@ describe("escritas do mestre", () => {
         expect((await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))).title).toBe("Segunda")
     })
 
+    it("despublicar e publicar de novo segue a sequência de versões", async () => {
+        const created = await create({ title: "Primeira" })
+        const v1 = await publish(created.id, created.revision)
+        const off = await data(call(`entries/${created.id}/unpublish`, "POST", {}, { rev: v1.revision }))
+        expect((await call(`entries/${created.id}`, "GET", undefined, { as: U.A })).status).toBe(404)
+        const edited = await data(call(`entries/${created.id}`, "PATCH", entry({ title: "Corrigida" }), { rev: off.revision }))
+        await publish(created.id, edited.revision)
+        expect((await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))).title).toBe("Corrigida")
+        expect((await data(call(`entries/${created.id}`))).master.version).toBe(2)
+        const versions = await data(call(`entries/${created.id}/versions`))
+        expect(versions.map((row: { version: number; title: string }) => [row.version, row.title])).toEqual([[2, "Corrigida"], [1, "Primeira"]])
+    })
+
     it("exclusão lógica tira a entrada de todas as leituras", async () => {
         const created = await create()
         const published = await publish(created.id, created.revision)
@@ -299,6 +347,27 @@ describe("anexos, retrato e saída da campanha", () => {
         })
         expect((await call(`entries/${entryId}/attachments/${assetId}`, "GET", undefined, { as: U.A })).status).toBe(404)
         expect(cancel).toHaveBeenCalled()
+    })
+
+    it("o vínculo publicado é uma cópia: mudar nome e retrato na preparação só chega ao jogador ao publicar de novo", async () => {
+        const npcId = new mongoose.Types.ObjectId()
+        await Npcs.collection.insertOne({ _id: npcId, campaignId: id, active: true, statBlock: { name: "Mascarado" }, portraitKey: "npc/mascara", instanceNumber: 1 } as never)
+        const created = await create({ title: "O vulto", subject: { kind: "npc", id: String(npcId) } })
+        const v1 = await publish(created.id, created.revision)
+        const copy = m.copy.mock.calls[0]![1]
+        expect(m.copy).toHaveBeenCalledExactlyOnceWith("npc/mascara", copy)
+        await Npcs.collection.updateOne({ _id: npcId }, { $set: { "statBlock.name": "Duque Arven", portraitKey: "npc/duque" } })
+
+        const player = await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))
+        expect(player.subject.name).toBe("Mascarado")
+        expect(JSON.stringify(player)).not.toContain(copy)
+        expect((await call(`entries/${created.id}/portrait`, "GET", undefined, { as: U.A })).status).toBe(200)
+        expect(m.read).toHaveBeenLastCalledWith(copy)
+        expect((await data(call(`entries/${created.id}`))).subject.name).toBe("Duque Arven")
+
+        await publish(created.id, v1.revision)
+        expect((await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))).subject.name).toBe("Duque Arven")
+        expect(m.remove).toHaveBeenCalledExactlyOnceWith(copy)
     })
 
     it("quem sai perde as concessões por destinatário e não as recupera", async () => {

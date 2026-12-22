@@ -54,7 +54,7 @@ async function seed(title: string, options: { visibility?: Visibility; published
         campaignId: options.campaign ?? id,
         kind: options.kind ?? "npc",
         draft: content,
-        publication: options.published === false ? null : { ...content, version: 1, publishedAt: new Date() },
+        publication: options.published === false ? null : { ...content, kind: options.kind ?? "npc", version: 1, publishedAt: new Date() },
         visibility: options.visibility ?? { mode: "party", memberIds: [] },
         createdBy: U.gm,
         updatedBy: U.gm,
@@ -151,7 +151,7 @@ describe("retomada da conversa", () => {
         const entry = await seed("Pista do mapa", { visibility: { mode: "members", memberIds: [a] } })
         const scope = await scopeFor(U.A)
         const session = await createSession(U.A, scope)
-        await OpexSession.updateOne({ _id: session.id }, { $set: { title: "Pista do mapa" } })
+        await OpexSession.updateOne({ _id: session.id }, { $set: { title: "Pista do mapa", journalRefs: { entries: [entry], notes: [], recordings: [] } } })
         const sessionId = new Types.ObjectId(session.id)
         await OpexMessage.create([
             { sessionId, seq: 1, role: "user", text: "Qual a pista?", modelMessages: "[]" },

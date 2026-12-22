@@ -4,8 +4,9 @@ import { CampaignModel, MemberModel } from "../../models"
 import { JournalEntries, JournalNotes, JournalStates, type JournalEntryDoc, type JournalNoteDoc, type JournalStateDoc } from "../../models/journal"
 import { JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import type { JournalGalleryItem, JournalSearchDto, JournalSummaryDto, JournalTimelineItem } from "../../journal/types"
+import { withoutJournalLinks } from "../../journal/links"
 import { userLabels } from "../dto"
-import { contentOf, journalVisibilityFilter, noteVisibilityFilter, type JournalViewer } from "./visibility"
+import { contentOf, kindField, kindOf, recentSort, journalVisibilityFilter, noteVisibilityFilter, type JournalViewer } from "./visibility"
 import { stateDto } from "./state"
 import { withBasePath } from "@/lib/base-path"
 
@@ -20,7 +21,7 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
     const field = viewer.owner ? "draft.search" : "publication.search"
     const [entries, notes, state] = await Promise.all([
         JournalEntries.find({ ...journalVisibilityFilter(viewer), [field]: { $regex: pattern } })
-            .sort({ updatedAt: -1, _id: -1 })
+            .sort(recentSort(viewer))
             .limit(limit + 1)
             .lean<JournalEntryDoc[]>(),
         JournalNotes.find({ ...noteVisibilityFilter(viewer), search: { $regex: pattern } })
@@ -31,7 +32,7 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
     ])
     const stateFields = stateDto(viewer, state)
     const stateSource = viewer.owner && stateFields.draft ? stateFields.draft : stateFields
-    const stateText = [stateSource.scene, stateSource.location, stateSource.situation, stateSource.pendingDecision].join("\n")
+    const stateText = [stateSource.scene, stateSource.location, stateSource.situation, stateSource.pendingDecision].map(withoutJournalLinks).join("\n")
     return {
         query,
         entries: {
@@ -39,12 +40,12 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
             items: entries.slice(0, limit).flatMap((doc) => {
                 const content = contentOf(doc, viewer)
                 if (!content) return []
-                return [{ id: String(doc._id), kind: doc.kind, title: content.title, status: content.status ?? null, excerpt: excerptAround(content.body || content.title, query), ...(viewer.owner && !doc.publication ? { draft: true } : {}) }]
+                return [{ id: String(doc._id), kind: kindOf(doc, viewer), title: content.title, status: content.status ?? null, excerpt: excerptAround(withoutJournalLinks(content.body) || content.title, query), ...(viewer.owner && !doc.publication ? { draft: true } : {}) }]
             }),
         },
         notes: {
             hasMore: notes.length > limit,
-            items: notes.slice(0, limit).map((doc) => ({ id: String(doc._id), title: doc.title, excerpt: excerptAround(doc.body || doc.title, query), shared: doc.memberId !== viewer.memberId })),
+            items: notes.slice(0, limit).map((doc) => ({ id: String(doc._id), title: doc.title, excerpt: excerptAround(withoutJournalLinks(doc.body) || doc.title, query), shared: doc.memberId !== viewer.memberId })),
         },
         state: foldAccents(stateText).includes(foldAccents(query.trim())) ? { excerpt: excerptAround(stateText, query) } : null,
     }
@@ -59,7 +60,7 @@ export async function timeline(viewer: JournalViewer): Promise<JournalTimelineIt
     return docs.flatMap((doc) => {
         const content = contentOf(doc, viewer)
         if (!content?.timeline) return []
-        return [{ id: String(doc._id), kind: doc.kind, title: content.title, label: content.timeline.label, order: content.timeline.order, excerpt: plainText(content.body).slice(0, 240) }]
+        return [{ id: String(doc._id), kind: kindOf(doc, viewer), title: content.title, label: content.timeline.label, order: content.timeline.order, excerpt: plainText(withoutJournalLinks(content.body)).slice(0, 240) }]
     })
 }
 
@@ -68,7 +69,7 @@ const imageFilter = { status: "ready", mime: { $regex: "^image/" } }
 export async function gallery(viewer: JournalViewer): Promise<JournalGalleryItem[]> {
     const path = viewer.owner ? "draft.attachments" : "publication.attachments"
     const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), [`${path}.0`]: { $exists: true } })
-        .sort({ updatedAt: -1, _id: -1 })
+        .sort(recentSort(viewer))
         .limit(200)
         .lean<JournalEntryDoc[]>()
     const ids = docs.flatMap((doc) => contentOf(doc, viewer)?.attachments ?? [])
@@ -83,7 +84,7 @@ export async function gallery(viewer: JournalViewer): Promise<JournalGalleryItem
             if (!asset || seen.has(`${entryId}:${assetId}`)) return []
             seen.add(`${entryId}:${assetId}`)
             const url = withBasePath(`/api/campaigns/${viewer.campaignId}/journal/entries/${entryId}/attachments/${assetId}`)
-            return [{ id: `${entryId}-${assetId}`, entryId, entryKind: doc.kind, entryTitle: content!.title, name: asset.name, url, thumbnailUrl: asset.thumbnail ? `${url}?thumbnail=1` : null }]
+            return [{ id: `${entryId}-${assetId}`, entryId, entryKind: kindOf(doc, viewer), entryTitle: content!.title, name: asset.name, url, thumbnailUrl: asset.thumbnail ? `${url}?thumbnail=1` : null }]
         })
     })
 }
@@ -94,10 +95,10 @@ export async function summary(viewer: JournalViewer, canUseAgent: boolean): Prom
     const [campaign, me, grouped, notes, state, quests, images] = await Promise.all([
         CampaignModel.findById(viewer.campaignId).select({ name: 1, status: 1 }).lean(),
         MemberModel.findById(viewer.memberId).select({ primaryColor: 1 }).lean(),
-        JournalEntries.aggregate<{ _id: JournalEntryKind; count: number }>([{ $match: filter }, { $group: { _id: "$kind", count: { $sum: 1 } } }]),
+        JournalEntries.aggregate<{ _id: JournalEntryKind; count: number }>([{ $match: filter }, { $group: { _id: `$${kindField(viewer)}`, count: { $sum: 1 } } }]),
         JournalNotes.countDocuments(noteVisibilityFilter(viewer)),
         JournalStates.findOne({ campaignId: viewer.campaignId }).lean<JournalStateDoc>(),
-        JournalEntries.find({ ...filter, kind: "quest", [statusPath]: "active" }).sort({ updatedAt: -1 }).limit(12).lean<JournalEntryDoc[]>(),
+        JournalEntries.find({ ...filter, [kindField(viewer)]: "quest", [statusPath]: "active" }).sort(recentSort(viewer)).limit(12).lean<JournalEntryDoc[]>(),
         gallery(viewer),
     ])
     const counts = Object.fromEntries(JOURNAL_ENTRY_KINDS.map((kind) => [kind, grouped.find((row) => row._id === kind)?.count ?? 0])) as Record<JournalEntryKind, number>

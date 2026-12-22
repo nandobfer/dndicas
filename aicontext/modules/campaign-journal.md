@@ -34,7 +34,10 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   (idempotência). O conteúdo tem `status`, `title`, `body` (Markdown), `tags`, `relations`, `attachments` (ids da Biblioteca
   da campanha), `subject` (personagem/NPC), `sources` (`{kind: "recording", recordingId, at, lineId}` — extensível para
   conquistas no futuro), `timeline` e `search` (texto sem acento).
-- `campaign_journal_entry_versions`: um registro por publicação, com `correction` (nota da correção).
+  A publicação guarda o próprio `kind` e uma cópia do nome e do retrato do vínculo: mudar o tipo no rascunho ou o NPC na
+  preparação só chega ao jogador ao publicar de novo.
+- `campaign_journal_entry_versions`: um registro por publicação, com `correction` (nota da correção). A numeração segue o
+  histórico e não reinicia ao despublicar.
 - `campaign_journal_state`: situação atual da campanha (cena, local, situação, decisão pendente), rascunho + publicado para o grupo.
 - `campaign_journal_notes`: notas pessoais (`memberId`, `entryId?`, `sharedWithMaster`).
 
@@ -47,8 +50,10 @@ cronologia, galeria, anexos, relações, links e ferramentas do agente):
 - jogador: `publication != null`, `deletedAt == null` e (`party` ou `members` contendo o seu `memberId`). `master` nunca.
 
 O DTO do jogador (`dto.ts`) sai de lista explícita de campos a partir de `publication`; o `master` (visibilidade, `dirty`,
-versão) só vai para o mestre. Links `#diario:<tipo>:<id>` e relações para algo invisível viram texto puro no servidor;
-fontes gravadas só aparecem se a sessão puder ser aberta pelo leitor. Mudar a visibilidade vale na hora também para a
+versão e `revision`) só vai para o mestre. Links `#diario:<tipo>:<id>` e relações para algo invisível viram texto puro no servidor;
+os trechos (busca, cronologia, notas e ferramentas) e o
+índice `search` são montados sem o destino dos links internos. Fontes gravadas só aparecem se a sessão puder ser aberta pelo
+leitor. Mudar a visibilidade vale na hora também para a
 versão publicada. Sair ou ser removido da campanha faz `$pull` do `memberId` em `visibility.memberIds` na mesma transação
 (voltar por convite não devolve as concessões).
 
@@ -77,7 +82,9 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   notas (Notas para o mestre) e Consultar. Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. Publicar,
-  publicar correção, despublicar, versões (restaurar no rascunho) e excluir.
+  publicar correção, despublicar, versões (restaurar no rascunho) e excluir. Conflito (409) nessas confirmações mantém o
+  diálogo e a nota, e o botão passa a "Carregar a versão atual" antes de confirmar de novo.
+- Fontes: `SourcePicker` no editor vincula uma sessão gravada real a uma entrada nova ou existente, com momento opcional.
 - Sessão gravada (`recordings/SessionPage.tsx`): "Documentar no diário" (só mestre) abre o editor com a fonte preenchida.
 
 ## Agente de consulta
@@ -91,7 +98,11 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` e, do catálogo,
   `search_catalog`/`get_entity`. Nenhuma ferramenta administrativa, de memória, job ou arquivo; o `campaignId` vem sempre do
   escopo. O mestre também vê rascunhos (marcados como tal).
-- `journalRefs` em cada resposta (`agent-refs.ts`): na retomada, mensagem que cita fonte perdida vira "Conteúdo
+- `journalRefs` em cada resposta (`agent-refs.ts`) soma as fontes das ferramentas às herdadas do histórico e do resumo
+  enviados ao modelo; título automático e resumo da sessão guardam as suas e voltam ao padrão, já na lista, quando uma se
+  perde. O stream e o retrato conferem acesso e fontes antes de cada entrega: fonte perdida esvazia a resposta e interrompe
+  o turno; acesso perdido fecha a conexão. O que já foi entregue antes da revogação não tem como ser recolhido.
+- Na retomada, mensagem que depende de fonte perdida vira "Conteúdo
   indisponível: seu acesso a esta fonte mudou." na tela e no histórico do modelo; links inventados viram texto puro antes
   de gravar. Ressalva: texto do modelo que não veio de ferramenta não é rastreável.
 - UI: `CampaignOpexScopeProvider` sobrescreve `apiBase`, `queryPrefix`, `tabsKey` e canal; o `OpexPanel` aparece embutido
@@ -105,5 +116,7 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   estado e notas.
 - `tests/backend/campaigns/journal/agent.test.ts`: lista fechada de ferramentas, 403/404 do escopo, sessões isoladas,
   ferramentas filtradas, revogação no meio da conversa, redação na retomada, links inventados e a migração do Perfix.
+- `tests/backend/campaigns/journal/agent-turn.test.ts`: turnos reais pela rota com o modelo simulado (herança de fontes,
+  lista antes do detalhe, revogação com a geração pausada, perda do vínculo com o stream aberto).
 - `tests/backend/campaigns/journal/links.test.ts` e `tests/frontend/campaigns/journal/journal.test.tsx` (janela, navegação
   local, agente embutido, editor do mestre com conflito, descarte e destinatários).

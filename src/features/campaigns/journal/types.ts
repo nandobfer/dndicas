@@ -39,6 +39,8 @@ export interface JournalEntryMasterDto {
     published: boolean
     dirty: boolean
     version: number
+    /** Revisão de edição (`If-Match`). O jogador não a recebe: ela muda a cada rascunho salvo. */
+    revision: number
 }
 
 export interface JournalEntryDto {
@@ -54,7 +56,6 @@ export interface JournalEntryDto {
     sources: JournalSourceDto[]
     timeline: { order: number; label: string } | null
     publishedAt: string | null
-    revision: number
     master?: JournalEntryMasterDto
 }
 

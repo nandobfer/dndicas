@@ -19,6 +19,7 @@ import { isJournalConflict, useCampaignJournalActions, useCampaignJournalDraft, 
 import { AttachmentPicker } from "./AttachmentPicker"
 import { formatSourceAt } from "./JournalEntryCard"
 import { EntryPicker } from "./EntryPicker"
+import { SourcePicker } from "./SourcePicker"
 
 type Relation = { entryId: string; label: string; title: string; kind: JournalEntryKind | null }
 type Source = JournalEntryInput["sources"][number]
@@ -259,9 +260,9 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onReloa
                         <Label>Imagens</Label>
                         <AttachmentPicker campaignId={campaignId} value={form.attachments} onChange={(ids) => set("attachments", ids)} />
                     </div>
-                    {form.sources.length > 0 && (
-                        <div className="space-y-1 md:col-span-2">
-                            <Label>Fontes</Label>
+                    <div className="space-y-2 md:col-span-2">
+                        <Label>Fontes</Label>
+                        {form.sources.length > 0 && (
                             <ul className="flex flex-wrap gap-1.5">
                                 {form.sources.map((source, index) => (
                                     <li key={`${source.recordingId}:${source.at}:${index}`} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-xs">
@@ -272,8 +273,9 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onReloa
                                     </li>
                                 ))}
                             </ul>
-                        </div>
-                    )}
+                        )}
+                        {form.sources.length < JOURNAL_LIMITS.sources && <SourcePicker campaignId={campaignId} value={form.sources} onAdd={(source) => set("sources", [...form.sources, source])} />}
+                    </div>
                     <div className="space-y-2 md:col-span-2">
                         <label className="flex items-center gap-2 text-sm">
                             <Checkbox checked={form.timeline} onCheckedChange={(checked) => set("timeline", checked)} aria-label="Mostrar na cronologia" />

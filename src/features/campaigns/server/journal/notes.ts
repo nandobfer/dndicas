@@ -5,6 +5,7 @@ import { foldAccents } from "@/features/campaign-shared/journal/search"
 import { userLabels } from "../dto"
 import { MemberModel } from "../../models"
 import { JournalNotes, type JournalNoteDoc } from "../../models/journal"
+import { withoutJournalLinks } from "../../journal/links"
 import type { JournalNoteInput } from "../../journal/schema"
 import type { JournalNoteDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
@@ -55,7 +56,7 @@ async function checkEntry(viewer: JournalViewer, entryId: string | null) {
     if (!refs.entries.has(entryId)) throw new DomainError(400, "A entrada vinculada não está disponível para você.", "INVALID_REFERENCE")
 }
 
-const searchOf = (input: Pick<JournalNoteInput, "title" | "body">) => foldAccents(`${input.title}\n${input.body}`)
+const searchOf = (input: Pick<JournalNoteInput, "title" | "body">) => foldAccents(`${input.title}\n${withoutJournalLinks(input.body)}`)
 
 async function authorTransaction<T>(campaignId: string, userId: string, fn: (viewer: JournalViewer, session: mongoose.ClientSession) => Promise<T>) {
     await dbConnect()

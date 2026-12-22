@@ -53,6 +53,13 @@ export function noteVisibilityFilter(viewer: Pick<JournalViewer, "campaignId" | 
 /** Conteúdo que o leitor recebe: o rascunho para o mestre, a publicação para o jogador. */
 export const contentOf = (doc: Pick<JournalEntryDoc, "draft" | "publication">, viewer: Pick<JournalViewer, "owner">) => (viewer.owner ? doc.draft : doc.publication)
 
+/** Tipo da entrada para o leitor: o do rascunho para o mestre, o publicado para o jogador. */
+export const kindOf = (doc: Pick<JournalEntryDoc, "kind" | "publication">, viewer: Pick<JournalViewer, "owner">) => (viewer.owner ? doc.kind : (doc.publication?.kind ?? doc.kind))
+export const kindField = (viewer: Pick<JournalViewer, "owner">) => (viewer.owner ? "kind" : "publication.kind")
+
+/** Mais recentes primeiro. O jogador ordena pela publicação: salvar o rascunho não reordena o que ele vê. */
+export const recentSort = (viewer: Pick<JournalViewer, "owner">): Record<string, -1> => (viewer.owner ? { updatedAt: -1, _id: -1 } : { "publication.publishedAt": -1, _id: -1 })
+
 /** Sessões gravadas que o leitor pode abrir (o mesmo critério de `recordings/queries.ts → read()`). */
 export function recordingFilter(viewer: Pick<JournalViewer, "campaignId" | "owner">) {
     return { instance: deployment("livekit").instance, campaignId: viewer.campaignId, open: false, ...(viewer.owner ? {} : { visibility: "campaign" as const }) }

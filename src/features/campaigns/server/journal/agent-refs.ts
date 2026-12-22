@@ -1,19 +1,23 @@
 import type { Types } from "mongoose"
 import { OPEX_DEFAULT_TITLE } from "@/features/opex-agent/constants"
-import type { OpexServerScope } from "@/features/opex-agent/server/scope"
-import { OpexSession, type IOpexMessage, type IOpexSession } from "@/lib/db/models/Opex"
+import { loadActor, type OpexServerScope } from "@/features/opex-agent/server/scope"
+import { DomainError } from "@/lib/api/route"
+import { OpexSession, type IOpexJournalRefs, type IOpexMessage, type IOpexSession } from "@/lib/db/models/Opex"
 import { JournalEntries, JournalNotes } from "../../models/journal"
 import { journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
+import { campaignJournalScope, sameCampaignScope } from "./agent-scope"
 import { rewriteLinks, visibleRefs } from "./dto"
 import { loadViewer } from "./visibility"
 
 /**
  * Referências das respostas do agente do diário (DND-102). Cada resposta guarda os ids de entradas, notas e sessões
- * gravadas que as ferramentas trouxeram. Ao retomar a conversa, a mensagem que cita algo que o leitor não vê mais sai
- * redigida, na tela e no histórico enviado ao modelo; links internos inventados viram texto puro antes de gravar.
+ * gravadas que as ferramentas trouxeram e os herdados do histórico e do resumo enviados ao modelo; o título e o resumo
+ * guardam os seus. Perdida uma fonte, tudo o que depende dela sai redigido, na tela, no stream e no histórico do modelo;
+ * links internos inventados viram texto puro antes de gravar.
  */
 
 export const JOURNAL_REDACTED_TEXT = "Conteúdo indisponível: seu acesso a esta fonte mudou."
+export const JOURNAL_SOURCE_LOST = "Resposta interrompida: seu acesso a uma das fontes mudou."
 
 export interface JournalRefs {
     entries: Set<string>
@@ -30,10 +34,8 @@ export async function journalViewerOf(scope: OpexServerScope): Promise<JournalVi
     return loadViewer(scope.campaign.id, scope.actor.id)
 }
 
-type StoredRefs = NonNullable<IOpexMessage["journalRefs"]>
-
-/** Quais mensagens citam algo que o leitor não vê mais (`true` = redigir). */
-async function lostRefs(viewer: JournalViewer, list: (StoredRefs | null | undefined)[]): Promise<boolean[]> {
+/** Quais listas de fontes têm algo que o leitor não vê mais (`true` = redigir). */
+async function lostRefs(viewer: JournalViewer, list: (IOpexJournalRefs | null | undefined)[]): Promise<boolean[]> {
     const entries = [...new Set(list.flatMap((refs) => refs?.entries ?? []))]
     const notes = [...new Set(list.flatMap((refs) => refs?.notes ?? []))]
     const recordings = [...new Set(list.flatMap((refs) => refs?.recordings ?? []))]
@@ -47,29 +49,61 @@ async function lostRefs(viewer: JournalViewer, list: (StoredRefs | null | undefi
     return list.map((refs) => Boolean(refs) && (refs!.entries.some((id) => !okEntries.has(id)) || refs!.notes.some((id) => !okNotes.has(id)) || refs!.recordings.some((id) => !recordingRows.has(id))))
 }
 
-type MessageLike = Pick<IOpexMessage, "role" | "text" | "parts" | "journalRefs"> & { modelMessages?: string }
-
-/** DTO da sessão: mensagens com fonte perdida saem com o aviso; o título automático volta ao padrão. */
-export async function redactJournalMessages<M extends MessageLike>(scope: OpexServerScope, messages: M[], sessionId?: string): Promise<{ messages: M[]; session: (IOpexSession & { _id: Types.ObjectId }) | null }> {
-    const viewer = await journalViewerOf(scope)
-    const lost = await lostRefs(viewer, messages.map((message) => (message.role === "assistant" ? message.journalRefs : null)))
-    if (!lost.some(Boolean)) return { messages, session: null }
-    const redacted = messages.map((message, index) => (lost[index] ? { ...message, text: JOURNAL_REDACTED_TEXT, parts: [{ type: "text", text: JOURNAL_REDACTED_TEXT }] as M["parts"], ...(message.modelMessages !== undefined ? { modelMessages: JSON.stringify([{ role: "assistant", content: JOURNAL_REDACTED_TEXT }]) } : {}) } : message))
-    if (!sessionId) return { messages: redacted, session: null }
-    await resetAutoTitle(sessionId)
-    return { messages: redacted, session: await OpexSession.findById(sessionId).lean<IOpexSession & { _id: Types.ObjectId }>() }
+/** O leitor perdeu alguma das fontes de que o turno depende? */
+export async function journalRefsLost(scope: OpexServerScope, refs: JournalRefs): Promise<boolean> {
+    return (await lostRefs(await journalViewerOf(scope), [storedRefs(refs)]))[0]!
 }
 
-/** Mesmo critério para o histórico do modelo: o JSON da mensagem com fonte perdida vira só o aviso. */
-export async function redactJournalHistory(scope: OpexServerScope, stored: (Pick<IOpexMessage, "role" | "modelMessages" | "journalRefs">)[]): Promise<{ role: IOpexMessage["role"]; modelMessages: string }[]> {
-    const viewer = await journalViewerOf(scope)
-    const lost = await lostRefs(viewer, stored.map((item) => (item.role === "assistant" ? item.journalRefs : null)))
-    return stored.map((item, index) => ({ role: item.role, modelMessages: lost[index] ? JSON.stringify([{ role: "assistant", content: JOURNAL_REDACTED_TEXT }]) : item.modelMessages }))
+/** Soma fontes gravadas às do turno em andamento: a resposta herda as dependências do contexto que recebeu. */
+export function inheritJournalRefs(into: JournalRefs, refs: IOpexJournalRefs | null | undefined): void {
+    refs?.entries.forEach((id) => into.entries.add(id))
+    refs?.notes.forEach((id) => into.notes.add(id))
+    refs?.recordings.forEach((id) => into.recordings.add(id))
 }
 
-/** Título automático que pode ter vindo de uma fonte perdida volta ao padrão. */
-export async function resetAutoTitle(sessionId: string) {
-    await OpexSession.updateOne({ _id: sessionId, titleSource: "auto" }, { $set: { title: OPEX_DEFAULT_TITLE, summary: "" } })
+/** DTO da sessão: mensagens que dependem de fonte perdida saem só com o aviso. */
+export async function redactJournalMessages<M extends Pick<IOpexMessage, "role" | "text" | "parts" | "journalRefs">>(scope: OpexServerScope, messages: M[]): Promise<M[]> {
+    const lost = await lostRefs(await journalViewerOf(scope), messages.map((message) => (message.role === "assistant" ? message.journalRefs : null)))
+    return messages.map((message, index) => (lost[index] ? { ...message, text: JOURNAL_REDACTED_TEXT, parts: [{ type: "text", text: JOURNAL_REDACTED_TEXT }] as M["parts"] } : message))
+}
+
+/** Mesmo critério para o histórico do modelo; as fontes das mensagens que seguem inteiras passam para o turno (`inherit`). */
+export async function redactJournalHistory(scope: OpexServerScope, stored: Pick<IOpexMessage, "role" | "modelMessages" | "journalRefs">[], inherit?: JournalRefs): Promise<{ role: IOpexMessage["role"]; modelMessages: string }[]> {
+    const lost = await lostRefs(await journalViewerOf(scope), stored.map((item) => (item.role === "assistant" ? item.journalRefs : null)))
+    return stored.map((item, index) => {
+        if (lost[index]) return { role: item.role, modelMessages: JSON.stringify([{ role: "assistant", content: JOURNAL_REDACTED_TEXT }]) }
+        if (inherit) inheritJournalRefs(inherit, item.journalRefs)
+        return { role: item.role, modelMessages: item.modelMessages }
+    })
+}
+
+/** Título automático e resumo que dependem de fonte perdida voltam ao padrão, no banco e na resposta (o título manual fica). */
+export async function redactJournalSessions<S extends IOpexSession & { _id: Types.ObjectId }>(scope: OpexServerScope, sessions: S[]): Promise<S[]> {
+    const lost = await lostRefs(await journalViewerOf(scope), sessions.map((session) => session.journalRefs))
+    return Promise.all(
+        sessions.map(async (session, index) => {
+            if (!lost[index]) return session
+            const clean = { ...(session.titleSource === "manual" ? {} : { title: OPEX_DEFAULT_TITLE }), summary: "", journalRefs: null }
+            await OpexSession.updateOne({ _id: session._id }, { $set: clean })
+            return { ...session, ...clean }
+        }),
+    )
+}
+
+/**
+ * Confere, antes de cada entrega do stream, se o leitor ainda tem o acesso (`denied` = perdeu a permissão ou o vínculo) e as
+ * fontes de que a resposta em andamento depende (`lost`).
+ */
+export async function checkJournalDelivery(scope: OpexServerScope, refs: JournalRefs | null): Promise<"ok" | "lost" | "denied"> {
+    if (scope.kind !== "user" || !scope.campaign) return "denied"
+    try {
+        const current = await campaignJournalScope(scope.campaign.id, await loadActor(scope.actor.id))
+        if (!sameCampaignScope(scope, current)) return "denied"
+        return refs && (await journalRefsLost(current, refs)) ? "lost" : "ok"
+    } catch (error) {
+        if (error instanceof DomainError) return "denied"
+        throw error
+    }
 }
 
 /** Links internos da resposta que apontam para algo invisível ao leitor viram texto puro (defesa contra ids inventados). */

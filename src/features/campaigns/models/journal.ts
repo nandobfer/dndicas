@@ -20,7 +20,8 @@ export interface JournalEntryContent {
     tags: string[]
     relations: { entryId: string; label: string }[]
     attachments: string[]
-    subject: { kind: "character" | "npc"; id: string } | null
+    /** `name` e `portraitKey` só existem na publicação: cópia do momento em que o mestre publicou, nunca os dados atuais. */
+    subject: { kind: "character" | "npc"; id: string; name?: string; portraitKey?: string | null } | null
     sources: JournalSource[]
     timeline: { order: number; label: string } | null
     /** Título, corpo e tags sem acentos, para a busca. */
@@ -28,6 +29,8 @@ export interface JournalEntryContent {
 }
 
 export interface JournalPublication extends JournalEntryContent {
+    /** Tipo publicado: mudar o tipo do rascunho não muda o que o jogador vê. */
+    kind: JournalEntryKind
     version: number
     publishedAt: Date
 }
@@ -35,6 +38,7 @@ export interface JournalPublication extends JournalEntryContent {
 export interface JournalEntryDoc {
     _id: import("mongoose").Types.ObjectId
     campaignId: string
+    /** Tipo do rascunho (o do jogador está em `publication.kind`). */
     kind: JournalEntryKind
     draft: JournalEntryContent
     publication: JournalPublication | null
@@ -56,7 +60,7 @@ const content = {
     tags: { type: [String], default: [] },
     relations: { type: [{ _id: false, entryId: String, label: String }], default: [] },
     attachments: { type: [String], default: [] },
-    subject: { type: { _id: false, kind: String, id: String }, default: null },
+    subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String }, default: null },
     sources: { type: [{ _id: false, kind: String, recordingId: String, at: Number, lineId: String }], default: [] },
     timeline: { type: { _id: false, order: Number, label: String }, default: null },
     search: { type: String, default: "" },
@@ -67,7 +71,7 @@ const entry = new Schema<JournalEntryDoc>(
         campaignId: { type: String, required: true },
         kind: { type: String, required: true },
         draft: { type: new Schema(content, { _id: false }), required: true },
-        publication: { type: new Schema({ ...content, version: Number, publishedAt: Date }, { _id: false }), default: null },
+        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date }, { _id: false }), default: null },
         visibility: { type: new Schema({ mode: { type: String, required: true }, memberIds: { type: [String], default: [] } }, { _id: false }), required: true },
         revision: { type: Number, default: 1 },
         dirty: { type: Boolean, default: true },
@@ -79,6 +83,7 @@ const entry = new Schema<JournalEntryDoc>(
     { timestamps: true, collection: "campaign_journal_entries", minimize: false },
 )
 entry.index({ campaignId: 1, kind: 1, deletedAt: 1, "publication.publishedAt": -1 })
+entry.index({ campaignId: 1, "publication.kind": 1, deletedAt: 1, "publication.publishedAt": -1 })
 entry.index({ campaignId: 1, "visibility.memberIds": 1 })
 entry.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
 
@@ -86,7 +91,7 @@ export interface JournalVersionDoc {
     campaignId: string
     entryId: string
     version: number
-    snapshot: JournalEntryContent
+    snapshot: JournalEntryContent & { kind: JournalEntryKind }
     visibility: { mode: JournalVisibilityMode; memberIds: string[] }
     correction: string
     publishedBy: string

@@ -3,7 +3,7 @@ import { loggerFor } from "@/lib/logger"
 import { OPEX_DEFAULT_TITLE, OPEX_SUMMARY_MAX, OPEX_TITLE_CONSUMPTION_ORIGIN, OPEX_TITLE_MAX } from "../constants"
 import { parseTitleOutput, fallbackTitle } from "../title"
 import type { OpexAgentSettings } from "../schemas"
-import { OpexSession } from "@/lib/db/models/Opex"
+import { OpexSession, type IOpexJournalRefs, type IOpexSession } from "@/lib/db/models/Opex"
 import { publishSessionUpdated } from "./sessions"
 
 const log = loggerFor({ module: "opex-agent", feature: "title" })
@@ -12,6 +12,8 @@ export interface TitleTurn {
     userText: string
     assistantText: string
     tools: string[]
+    /** Agente do diário (DND-102): fontes de que o turno depende; gravadas com o título e o resumo gerados dele. */
+    journalRefs?: IOpexJournalRefs
 }
 
 function buildPrompt(current: { title: string; summary: string; titleSource: string }, turn: TitleTurn): string {
@@ -63,8 +65,13 @@ export async function refreshSessionTitle(sessionId: string, settings: OpexAgent
         await publishSessionUpdated(sessionId)
         return
     }
-    const $set: Record<string, string> = { summary: parsed.summary.slice(0, OPEX_SUMMARY_MAX) }
+    const $set: Partial<IOpexSession> = { summary: parsed.summary.slice(0, OPEX_SUMMARY_MAX) }
     if (session.titleSource !== "manual") $set.title = parsed.title.slice(0, OPEX_TITLE_MAX)
+    if (turn.journalRefs) {
+        // O título e o resumo atuais entram no prompt: as fontes deles seguem valendo.
+        const merge = (key: keyof IOpexJournalRefs) => [...new Set([...(session.journalRefs?.[key] ?? []), ...turn.journalRefs![key]])]
+        $set.journalRefs = { entries: merge("entries"), notes: merge("notes"), recordings: merge("recordings") }
+    }
     await OpexSession.updateOne({ _id: session._id }, { $set })
     await publishSessionUpdated(sessionId)
 }

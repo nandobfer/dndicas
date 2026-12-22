@@ -5,17 +5,17 @@ import { Characters, Npcs } from "../../models/preparation"
 import { JournalEntries, JournalNotes, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { campaignRoutes } from "../../routes"
 import type { JournalEntryKind } from "../../journal/constants"
-import { entryLink, JOURNAL_LINK_PATTERN, parseJournalLink } from "../../journal/links"
+import { entryLink, JOURNAL_LINK_PATTERN, parseJournalLink, withoutJournalLinks } from "../../journal/links"
 import type { JournalEntryDraftDto, JournalEntryDto } from "../../journal/types"
-import { contentOf, journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
+import { contentOf, kindOf, journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
 
 /**
  * DTOs do diário por lista explícita de campos (DND-102). O jogador recebe só a publicação; relações, links internos,
  * anexos, retrato e fontes passam pelo mesmo filtro de visibilidade do leitor (o que ele não vê vira texto puro ou some).
  */
 
-/** Texto de busca: título, corpo e tags sem acentos. */
-export const searchText = (content: Pick<JournalEntryContent, "title" | "body" | "tags">) => foldAccents([content.title, content.body, ...content.tags].join("\n"))
+/** Texto de busca: título, corpo (sem os destinos dos links internos) e tags, sem acentos. */
+export const searchText = (content: Pick<JournalEntryContent, "title" | "body" | "tags">) => foldAccents([content.title, withoutJournalLinks(content.body), ...content.tags].join("\n"))
 
 /** Ids citados nos links internos de um texto. */
 export function linkTargets(text: string): { entries: string[]; notes: string[] } {
@@ -51,11 +51,11 @@ export async function visibleRefs(viewer: JournalViewer, entryIds: string[], not
     const entries = [...new Set(entryIds)].filter((id) => /^[a-f0-9]{24}$/.test(id))
     const notes = [...new Set(noteIds)].filter((id) => /^[a-f0-9]{24}$/.test(id))
     const [entryRows, noteRows] = await Promise.all([
-        entries.length ? JournalEntries.find({ ...journalVisibilityFilter(viewer), _id: { $in: entries } }).select({ kind: 1, "draft.title": 1, "publication.title": 1 }).lean() : [],
+        entries.length ? JournalEntries.find({ ...journalVisibilityFilter(viewer), _id: { $in: entries } }).select({ kind: 1, "draft.title": 1, "publication.title": 1, "publication.kind": 1 }).lean() : [],
         notes.length ? JournalNotes.find({ ...noteVisibilityFilter(viewer), _id: { $in: notes } }).select({ _id: 1 }).lean() : [],
     ])
     return {
-        entries: new Map(entryRows.map((row) => [String(row._id), { kind: row.kind, title: (viewer.owner ? row.draft?.title : row.publication?.title) ?? "" }])),
+        entries: new Map(entryRows.map((row) => [String(row._id), { kind: kindOf(row, viewer), title: (viewer.owner ? row.draft?.title : row.publication?.title) ?? "" }])),
         notes: new Set(noteRows.map((row) => String(row._id))),
     }
 }
@@ -80,9 +80,11 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
         entryIds.push(...links.entries, ...content.relations.map((relation) => relation.entryId))
         noteIds.push(...links.notes)
         assetIds.push(...content.attachments)
+        recordingIds.push(...content.sources.map((source) => source.recordingId))
+        // O jogador recebe o nome e o retrato copiados na publicação; só o mestre lê os dados atuais da preparação.
+        if (!viewer.owner) continue
         if (content.subject?.kind === "character") characterIds.push(content.subject.id)
         if (content.subject?.kind === "npc") npcIds.push(content.subject.id)
-        recordingIds.push(...content.sources.map((source) => source.recordingId))
     }
     const [refs, assets, characters, npcs, recordings] = await Promise.all([
         visibleRefs(viewer, entryIds, noteIds),
@@ -99,10 +101,11 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
 
     return rows.map(({ doc, content }) => {
         const id = String(doc._id)
-        const subject = content.subject ? subjects.get(`${content.subject.kind}:${content.subject.id}`) : undefined
+        const published = content.subject?.name ? { name: content.subject.name, portrait: Boolean(content.subject.portraitKey) } : undefined
+        const subject = !content.subject ? undefined : viewer.owner ? subjects.get(`${content.subject.kind}:${content.subject.id}`) : published
         const dto: JournalEntryDto = {
             id,
-            kind: doc.kind,
+            kind: kindOf(doc, viewer),
             status: content.status ?? null,
             title: content.title,
             body: rewriteLinks(content.body, refs),
@@ -121,9 +124,8 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
             ),
             timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
             publishedAt: doc.publication?.publishedAt ? new Date(doc.publication.publishedAt).toISOString() : null,
-            revision: doc.revision,
         }
-        if (viewer.owner) dto.master = { visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] }, published: Boolean(doc.publication), dirty: doc.dirty, version: doc.publication?.version ?? 0 }
+        if (viewer.owner) dto.master = { visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] }, published: Boolean(doc.publication), dirty: doc.dirty, version: doc.publication?.version ?? 0, revision: doc.revision }
         return dto
     })
 }

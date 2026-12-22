@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { toast } from "sonner"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
@@ -52,7 +53,6 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
     sources: [],
     timeline: null,
     publishedAt: "2026-12-01T10:00:00.000Z",
-    revision: 1,
     ...over,
 })
 
@@ -151,7 +151,7 @@ describe("agente de consulta", () => {
 describe("mestre", () => {
     beforeEach(() => {
         summary = summaryOf({ canEdit: true, members: [{ memberId: "m2", name: "Ana" }, { memberId: "m3", name: "Bia" }] })
-        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: true, version: 1 } })] : [])
+        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: true, version: 1, revision: 4 } })] : [])
     })
 
     it("vê as ações e o rascunho pendente de publicação", async () => {
@@ -183,6 +183,72 @@ describe("mestre", () => {
         await waitFor(() => expect(http.patch).toHaveBeenCalledTimes(2))
         expect(http.patch.mock.calls[1]![1]).toMatchObject({ title: "Título novo" })
         expect(http.patch.mock.calls[1]![2]).toEqual({ headers: { "If-Match": "5" } })
+    })
+
+    it("vincula uma sessão gravada real a uma entrada que já existe", async () => {
+        const base = http.get.getMockImplementation()!
+        const startedAt = Date.parse("2026-12-01T20:00:00.000Z")
+        http.get.mockImplementation(async (url: string, config?: unknown) =>
+            url === "/campaigns/c1/recordings" ? ok({ items: [{ id: "rec-1", startedAt, endedAt: startedAt + 3_600_000, duration: 3_600_000 }], next: null }) : base(url, config),
+        )
+        http.patch.mockResolvedValueOnce(ok({ ...draft, revision: 5 }))
+        const dialog = await openWindow()
+        fireEvent.click(within(dialog).getByRole("button", { name: /Editar/ }))
+        const editor = await screen.findByTestId("journal-entry-editor")
+        fireEvent.click(within(editor).getByRole("button", { name: /Vincular sessão gravada/ }))
+        const picker = await within(editor).findByTestId("journal-source-picker")
+        const trigger = within(picker).getByRole("combobox", { name: "Sessão gravada" })
+        trigger.focus()
+        fireEvent.keyDown(trigger, { key: "Enter" })
+        fireEvent.click(await screen.findByRole("option", { name: /01:00:00/ }))
+        const moment = within(picker).getByLabelText(/Momento da sessão/)
+        fireEvent.change(moment, { target: { value: "2:00:00" } })
+        expect((within(picker).getByRole("button", { name: "Vincular" }) as HTMLButtonElement).disabled).toBe(true)
+        fireEvent.change(moment, { target: { value: "12:30" } })
+        fireEvent.click(within(picker).getByRole("button", { name: "Vincular" }))
+        fireEvent.click(within(editor).getByTestId("journal-entry-save"))
+        await waitFor(() => expect(http.patch).toHaveBeenCalled())
+        expect(http.patch.mock.calls[0]![0]).toBe(`/campaigns/c1/journal/entries/${ID(1)}`)
+        expect(http.patch.mock.calls[0]![1].sources).toEqual([{ kind: "recording", recordingId: "rec-1", at: startedAt + 750_000, lineId: null }])
+    })
+
+    it("conflito ao publicar mantém o diálogo e a nota, carrega a revisão atual e só então confirma de novo", async () => {
+        const master = { visibility: { mode: "party" as const, memberIds: [] }, published: true, dirty: true, version: 1, revision: 7 }
+        const base = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string, config?: unknown) => (url === `/campaigns/c1/journal/entries/${ID(1)}` ? ok(entry({ master })) : base(url, config)))
+        http.post.mockRejectedValueOnce(conflict()).mockResolvedValueOnce(ok(draft))
+        const dialog = await openWindow()
+        fireEvent.click(within(dialog).getByRole("button", { name: /Publicar correção/ }))
+        const confirm = await screen.findByRole("alertdialog")
+        fireEvent.change(within(confirm).getByLabelText(/Nota da correção/), { target: { value: "Nome corrigido" } })
+        fireEvent.click(within(confirm).getByRole("button", { name: "Publicar" }))
+        await within(confirm).findByTestId("journal-confirm-conflict")
+        expect(http.post.mock.calls[0]![2]).toEqual({ headers: { "If-Match": "4" } })
+        expect((within(confirm).getByLabelText(/Nota da correção/) as HTMLTextAreaElement).value).toBe("Nome corrigido")
+
+        fireEvent.click(within(confirm).getByRole("button", { name: "Carregar a versão atual" }))
+        fireEvent.click(await within(confirm).findByRole("button", { name: "Publicar" }))
+        await waitFor(() => expect(http.post).toHaveBeenCalledTimes(2))
+        expect(http.post.mock.calls[1]![1]).toEqual({ correction: "Nome corrigido" })
+        expect(http.post.mock.calls[1]![2]).toEqual({ headers: { "If-Match": "7" } })
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    })
+
+    it("conflito ao excluir não fecha a confirmação; entrada já excluída avisa e fecha", async () => {
+        const base = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string, config?: unknown) => {
+            if (url === `/campaigns/c1/journal/entries/${ID(1)}`) throw Object.assign(new Error("sumiu"), { response: { status: 404 } })
+            return base(url, config)
+        })
+        http.delete.mockRejectedValueOnce(conflict())
+        const dialog = await openWindow()
+        fireEvent.click(within(dialog).getByRole("button", { name: /Excluir/ }))
+        const confirm = await screen.findByRole("alertdialog")
+        fireEvent.click(within(confirm).getByRole("button", { name: "Excluir" }))
+        await within(confirm).findByTestId("journal-confirm-conflict")
+        fireEvent.click(within(confirm).getByRole("button", { name: "Carregar a versão atual" }))
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(toast.error).toHaveBeenCalled()
     })
 
     it("fechar o editor com alterações pede confirmação de descarte", async () => {
