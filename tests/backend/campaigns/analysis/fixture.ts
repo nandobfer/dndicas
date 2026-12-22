@@ -6,6 +6,7 @@ import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
 import { edits, events, lines, people, sessions, transcripts, type LineDoc, type Recording, type TranscriptDoc } from "@/features/campaigns/models/recordings"
 import { analyses, items, stages, versions } from "@/features/campaigns/models/session-analysis"
 import { normalizeSearch } from "@/features/campaigns/recordings/transcript-types"
+import { WIKI_GROUPS, wikiGroups } from "@/features/campaigns/analysis/wiki"
 import { deployment } from "@/lib/integrations/deployment"
 
 /** Sessão gravada e transcrita para os testes da análise (DND-103): mestre `a`, jogadores `b` (Garrick) e `c` (Lyra). */
@@ -17,7 +18,7 @@ export type World = { campaignId: string; members: Record<"a" | "b" | "c", strin
 export async function resetWorld(): Promise<World> {
     for (const c of [sessions(), people(), events(), transcripts(), lines(), edits(), analyses(), stages(), items(), versions()] as { deleteMany: (filter: object) => Promise<unknown> }[]) await c.deleteMany({})
     await Promise.all([CampaignModel.deleteMany({}), MemberModel.deleteMany({}), CombatFacts.deleteMany({}), DiceRolls.deleteMany({})])
-    for (const name of ["campaign_characters", "campaign_npcs"]) await mongoose.connection.collection(name).deleteMany({})
+    for (const name of ["campaign_characters", "campaign_npcs", "campaign_journal_entries"]) await mongoose.connection.collection(name).deleteMany({})
     const campaignId = String((await CampaignModel.create({ name: "Mesa", ownerId: "a" }))._id)
     const members = { a: "", b: "", c: "" }
     for (const user of ["a", "b", "c"] as const)
@@ -93,7 +94,9 @@ export function codeOf(prompt: string, text: string) {
     return prompt.split("\n").find((row) => /^[A-Z]\d+ \| /.test(row) && row.includes(text))?.split(" | ")[0] ?? "X0"
 }
 export const stageOf = (prompt: string) =>
-    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : prompt.startsWith("Escolha até") ? "highlights" : "other"
+    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : prompt.startsWith("Escolha até") ? "highlights" : wikiGroupOfPrompt(prompt) ? "wiki" : "other"
+/** Grupo de entidades pedido por um prompt de propostas para o diário. */
+export const wikiGroupOfPrompt = (prompt: string) => (prompt.startsWith("Proponha o que registrar") ? WIKI_GROUPS.find((group) => prompt.split("\n")[0]!.includes(`sobre ${wikiGroups[group].label} `)) : undefined)
 /** Respostas coerentes com a cena padrão, com o modelo afirmando demais: o plano de Garrick vem como `ocorreu`. */
 export function answerFor(prompt: string): string {
     const ref = (text: string) => [codeOf(prompt, text)]
@@ -123,5 +126,6 @@ export function answerFor(prompt: string): string {
                 { title: "O portão", scene: "Um portão antigo se abre na névoa", about: [], refs: ref("portão se abriu") },
             ],
         })
+    if (stageOf(prompt) === "wiki") return JSON.stringify({ entries: [] })
     return "{}"
 }

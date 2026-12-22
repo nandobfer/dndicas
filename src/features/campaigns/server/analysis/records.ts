@@ -1,0 +1,71 @@
+import type { ClientSession } from "mongoose"
+import type { WikiRecord } from "../../analysis/matching"
+import { nameKey } from "../../journal/aliases"
+import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
+import { loadCast } from "../recordings/transcription/attribution"
+
+/**
+ * Registros da campanha com que a análise compara nomes (DND-103): entradas do diário e, sem entrada, personagens e NPCs.
+ * Da preparação sai só o nome: ficha, estatísticas e notas do mestre nunca entram aqui.
+ */
+export async function loadRecords(campaignId: string, recording: string, session: ClientSession | null = null): Promise<WikiRecord[]> {
+    const [docs, cast] = await Promise.all([
+        JournalEntries.find({ campaignId, deletedAt: null })
+            .select({ kind: 1, draft: 1, "publication.version": 1, revision: 1, dirty: 1, visibility: 1 })
+            .sort({ updatedAt: -1 })
+            .limit(2000)
+            .session(session)
+            .lean<JournalEntryDoc[]>(),
+        loadCast(campaignId, recording),
+    ])
+    const people = [...cast.characters.map((c) => ({ kind: "character" as const, id: c.id, label: c.label })), ...cast.npcs.map((n) => ({ kind: "npc" as const, id: n.id, label: n.label }))]
+    const linked = new Set<string>()
+    const entries = docs.map((doc): WikiRecord => {
+        const { draft } = doc
+        const subject = draft.subject ? { kind: draft.subject.kind, id: draft.subject.id } : null
+        const person = subject && people.find((p) => p.kind === subject.kind && p.id === subject.id)
+        if (subject) linked.add(`${subject.kind}:${subject.id}`)
+        const aliases = (draft.aliases ?? []).map((alias) => ({ name: alias.name, secret: alias.secret }))
+        return {
+            id: `entry:${doc._id}`,
+            kind: doc.kind,
+            title: draft.title,
+            names: [draft.title, ...aliases.map((alias) => alias.name), ...(person ? [person.label] : [])],
+            subject,
+            entry: {
+                id: String(doc._id),
+                revision: doc.revision,
+                body: draft.body,
+                status: draft.status ?? null,
+                aliases,
+                attachments: [...draft.attachments],
+                timeline: !!draft.timeline,
+                published: !!doc.publication,
+                dirty: doc.dirty,
+                visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
+            },
+        }
+    })
+    const free = people.filter((p) => !linked.has(`${p.kind}:${p.id}`))
+    // Cópias do mesmo NPC ("Goblin" cinco vezes) não identificam ninguém: a proposta nasce sem vínculo.
+    const count = new Map<string, number>()
+    for (const p of free) count.set(`${p.kind}:${nameKey(p.label)}`, (count.get(`${p.kind}:${nameKey(p.label)}`) ?? 0) + 1)
+    const single = free.filter((p) => count.get(`${p.kind}:${nameKey(p.label)}`) === 1)
+    // Entrada escrita sem vínculo, com o tipo e o título de alguém da campanha: é a mesma pessoa, não uma segunda opção.
+    for (const p of single) {
+        const namesakes = entries.filter((entry) => !entry.subject && entry.kind === p.kind && nameKey(entry.title) === nameKey(p.label))
+        if (namesakes.length === 1) namesakes[0]!.same = `${p.kind}:${p.id}`
+    }
+    return [
+        ...entries,
+        ...single
+            .filter((p) => !entries.some((entry) => entry.same === `${p.kind}:${p.id}`))
+            .map((p): WikiRecord => ({ id: `${p.kind}:${p.id}`, kind: p.kind, title: p.label, names: [p.label], subject: { kind: p.kind, id: p.id }, entry: null })),
+    ]
+}
+
+/** Registro em vigor: o NPC que ganhou uma entrada depois da proposta passa a ser essa entrada. */
+export function recordOf(records: WikiRecord[], target: string | null) {
+    if (!target || target === "new") return undefined
+    return records.find((record) => record.id === target) ?? records.find((record) => record.same === target || (record.subject && `${record.subject.kind}:${record.subject.id}` === target))
+}

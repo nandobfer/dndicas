@@ -1,0 +1,254 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import mongoose from "mongoose"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import { defaults } from "@/features/ai/session-analysis"
+import { JournalEntries } from "@/features/campaigns/models/journal"
+import { sessions } from "@/features/campaigns/models/recordings"
+import { analyses, items, stages, versions } from "@/features/campaigns/models/session-analysis"
+import { reprocessAnalysis } from "@/features/campaigns/server/analysis/commands"
+import { publishAnalysis, unpublishAnalysis } from "@/features/campaigns/server/analysis/publish"
+import { readAnalysis, readSessions } from "@/features/campaigns/server/analysis/queries"
+import { reviewCommand, reviewItems } from "@/features/campaigns/server/analysis/review"
+import { holdAnalysisWorker, queueAnalysis, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
+import { createEntry, getEntry, publishEntry } from "@/features/campaigns/server/journal/entries"
+import { loadViewer } from "@/features/campaigns/server/journal/visibility"
+import { journalEntryInputSchema } from "@/features/campaigns/journal/schema"
+import { removeMember } from "@/features/campaigns/server/members"
+import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
+import { answerFor, codeOf, op, resetWorld, seedSession, wikiGroupOfPrompt, type World } from "./fixture"
+
+const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}) }))
+vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
+vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: mock.notify }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["a", "b", "c"] }))
+vi.mock("@/features/campaigns/server/dto", () => ({ userLabels: async () => new Map() }))
+vi.mock("@/lib/ai/stream", () => ({ generateAiText: mock.generate }))
+vi.mock("@/features/livekit/server/events", () => ({ scheduleReview: vi.fn() }))
+vi.mock("@/features/campaigns/server/realtime", () => ({ changed: vi.fn() }))
+vi.mock("@/features/campaigns/server/tool-realtime", () => ({ clearTools: vi.fn() }))
+vi.mock("@/features/campaigns/server/exploration", () => ({ forget: vi.fn(), exploreActive: vi.fn() }))
+vi.mock("@/features/ai/server/session-analysis", () => ({
+    loadSessionAnalysis: async () => ({ settings: { ...defaults, attempts: 2, automaticImages: 0, analysis: { ...defaults.analysis, enabled: true, provider: "openai", model: "m" } }, isDefault: false, updatedAt: null }),
+    analysisAvailability: async () => ({ available: true, reason: null }),
+}))
+
+let repl: MongoMemoryReplSet
+let world: World
+type Row = Record<string, unknown>
+/** Respostas por grupo; `at` é o trecho do acontecimento que sustenta a proposta. */
+let wiki: Partial<Record<string, (Row & { at: string })[]>>
+async function drain() {
+    for (let i = 0; i < 4; i++) {
+        await sweepAnalyses({ schedule: false })
+        await stages().updateMany({}, { $set: { next: 0 } })
+        await analyses().updateMany({}, { $set: { next: 0 } })
+    }
+}
+const read = (user = "a", published = false) => readAnalysis(world.campaignId, user, "s1", published)
+const proposals = async () => (await read()).items.filter((item) => item.group === "wiki")
+const proposal = async (title: string) => (await proposals()).find((item) => item.proposal!.title === title)!
+const review = (input: Row, user = "a") => reviewItems(world.campaignId, user, "s1", reviewCommand.parse({ operation: op(), ...input }))
+const refOf = (item: { id: string; review?: { revision: number } }) => ({ item: item.id, revision: item.review!.revision })
+const listOf = (rows: { id: string; review?: { revision: number } }[]) => rows.map((item) => ({ id: item.id, revision: item.review!.revision }))
+const command = async () => ({ operation: op(), revision: (await analyses().findOne({ _id: "s1" }))!.revision })
+const entry = async (over: Row) => (await createEntry(world.campaignId, "a", op(), journalEntryInputSchema.parse({ kind: "npc", title: "Duque Varn", body: "Senhor da ponte.", visibility: { mode: "party", memberIds: [] }, ...over }))).id
+const doc = (id: string) => JournalEntries.findById(id).lean()
+/** Conteúdo editável de uma proposta, como a tela devolve. */
+const contentOf = (item: Awaited<ReturnType<typeof proposal>>, over: Row = {}) => {
+    const { title, kind, text, status, aliases, relations, timeline, attachments, mode, target } = item.proposal!
+    return { title, kind, text, status, aliases, relations: relations.map(({ name, label }) => ({ name, label })), timeline, attachments, mode, target, ...over }
+}
+async function run() {
+    await queueAnalysis(await seedSession(world))
+    await drain()
+}
+
+beforeAll(async () => {
+    holdAnalysisWorker(true)
+    repl = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    await mongoose.connect(repl.getUri())
+    await ensureCampaignIndexes()
+}, 180000)
+afterAll(async () => {
+    await mongoose.disconnect()
+    await repl?.stop()
+})
+beforeEach(async () => {
+    vi.clearAllMocks()
+    wiki = {}
+    mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+        const group = wikiGroupOfPrompt(prompt)
+        if (!group) return { text: answerFor(prompt), usage: {}, durationMs: 1 }
+        const entries = (wiki[group] ?? []).map(({ at, record, ...row }) => ({ kind: "npc", refs: [codeOf(prompt, at)], target: record ? codeOf(prompt, String(record)) : "new", ...row }))
+        return { text: JSON.stringify({ entries }), usage: {}, durationMs: 1 }
+    })
+    world = await resetWorld()
+})
+
+describe("propostas para o diário", () => {
+    it("propõe o capítulo pelo resumo e liga o NPC existente sem criar outro", async () => {
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Perdeu a ponte.", at: "ponte desabou" }]
+        await run()
+        expect(await proposal("A ponte e o portão")).toMatchObject({ proposal: { kind: "chapter", target: "new", current: null }, review: { status: "pending", alerts: [] } })
+        const duke = await proposal("Duque Varn")
+        expect(duke).toMatchObject({ nature: "ocorreu", proposal: { target: `npc:${world.npc}`, current: null }, evidence: [{ lineId: "l1" }] })
+        const { entryId } = await review({ kind: "apply", ...refOf(duke), entry: null }) as { entryId: string }
+        const saved = (await doc(entryId))!
+        expect(saved.draft).toMatchObject({ title: "Duque Varn", body: "Perdeu a ponte.", subject: { kind: "npc", id: world.npc }, sources: [{ recordingId: "s1", lineId: "l1" }] })
+        // Nasce rascunho e só do mestre.
+        expect(saved).toMatchObject({ publication: null, visibility: { mode: "master" } })
+        await expect(getEntry(await loadViewer(world.campaignId, "b"), entryId)).rejects.toMatchObject({ status: 404 })
+    })
+
+    it("nome que serve a mais de um registro fica com o mestre", async () => {
+        const varn = await entry({ title: "Duque Varn" })
+        const orsino = await entry({ title: "Duque Orsino", body: "Rival." })
+        wiki.people = [{ name: "Duque", record: "Duque Varn", text: "Fugiu pela ponte.", at: "ponte desabou" }]
+        await run()
+        const item = await proposal("Duque")
+        expect(item).toMatchObject({ proposal: { target: null, current: null }, review: { alerts: ["ambiguous"] } })
+        expect(item.proposal!.options.map((option) => option.title).sort()).toEqual(["Duque Orsino", "Duque Varn"])
+        await expect(review({ kind: "apply", ...refOf(item), entry: null })).rejects.toMatchObject({ code: "AMBIGUOUS" })
+        await review({ kind: "edit-proposal", ...refOf(item), content: contentOf(item, { target: `entry:${orsino}` }) })
+        const chosen = (await proposals()).find((row) => row.id === item.id)!
+        expect(chosen).toMatchObject({ proposal: { current: { entryId: orsino, body: "Rival." } }, review: { alerts: [] } })
+        await review({ kind: "apply", ...refOf(chosen), entry: chosen.proposal!.current!.revision })
+        expect((await doc(orsino))!.draft.body).toBe("Rival.\n\nFugiu pela ponte.")
+        expect((await doc(varn))!.draft.body).toBe("Senhor da ponte.")
+    })
+
+    it("mostra a divergência, acrescenta sem apagar e só publica quando o mestre pede", async () => {
+        const id = await entry({ status: "dead" })
+        await publishEntry(world.campaignId, "a", id, 1, "")
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Reapareceu no portão.", status: "alive", conflict: "O diário o dá como morto.", at: "portão se abriu" }]
+        await run()
+        const item = await proposal("Duque Varn")
+        expect(item).toMatchObject({ proposal: { conflict: "O diário o dá como morto.", status: "alive", current: { status: "dead", published: true } }, review: { alerts: ["divergent"] } })
+        await review({ kind: "apply", ...refOf(item), entry: item.proposal!.current!.revision })
+        const player = await loadViewer(world.campaignId, "b")
+        expect((await getEntry(player, id)).body).toBe("Senhor da ponte.")
+        expect(await doc(id)).toMatchObject({ dirty: true, draft: { status: "alive", body: "Senhor da ponte.\n\nReapareceu no portão." }, visibility: { mode: "party" } })
+        // Reaberta e aprovada de novo com publicação: o trecho não entra duas vezes.
+        await review({ kind: "reopen", items: listOf([await proposal("Duque Varn")]) })
+        const again = await proposal("Duque Varn")
+        expect(await review({ kind: "apply", ...refOf(again), entry: again.proposal!.current!.revision, publish: true })).toEqual({ entryId: id, warning: null })
+        expect((await getEntry(player, id)).body).toBe("Senhor da ponte.\n\nReapareceu no portão.")
+    })
+
+    it("recusa aprovar sobre uma entrada que mudou depois da comparação", async () => {
+        const id = await entry({})
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
+        await run()
+        const item = await proposal("Duque Varn")
+        await publishEntry(world.campaignId, "a", id, 1, "")
+        await expect(review({ kind: "apply", ...refOf(item), entry: item.proposal!.current!.revision })).rejects.toMatchObject({ code: "REVISION_CONFLICT" })
+        const now = await proposal("Duque Varn")
+        expect(now.review!.alerts).toContain("changed")
+        expect((await doc(id))!.draft.body).toBe("Senhor da ponte.")
+        expect(now.review!.status).toBe("pending")
+    })
+
+    it("apelido novo nasce secreto e não chega ao jogador", async () => {
+        const id = await entry({})
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", aliases: ["Máscara Rubra"], text: "Máscara Rubra fugiu.", at: "ponte desabou" }]
+        await run()
+        const item = await proposal("Duque Varn")
+        expect(item.proposal!.aliases).toEqual([{ name: "Máscara Rubra", secret: true }])
+        await review({ kind: "apply", ...refOf(item), entry: 1, publish: true })
+        expect(JSON.stringify(await getEntry(await loadViewer(world.campaignId, "a"), id))).toContain("Máscara Rubra")
+        const seen = await getEntry(await loadViewer(world.campaignId, "b"), id)
+        expect(seen.body).toContain("fugiu")
+        expect(JSON.stringify(seen)).not.toContain("Máscara Rubra")
+    })
+
+    it("a operação repetida e o reprocessamento não duplicam entradas nem propostas", async () => {
+        wiki.places = [{ kind: "location", name: "Portão de Ferro", text: "Aberto.", at: "portão se abriu" }]
+        await run()
+        const item = await proposal("Portão de Ferro")
+        const input = { kind: "apply", ...refOf(item), entry: null, operation: op() }
+        expect(await review(input)).toEqual(await review(input))
+        await expect(review({ ...input, operation: op() })).rejects.toMatchObject({ status: 409 })
+        expect(await JournalEntries.countDocuments({ campaignId: world.campaignId })).toBe(1)
+        const total = await items().countDocuments({ group: "wiki" })
+        await reprocessAnalysis(world.campaignId, "a", "s1", await command())
+        await drain()
+        expect(await items().countDocuments({ group: "wiki" })).toBe(total)
+        expect((await proposal("Portão de Ferro")).review!.status).toBe("approved")
+    })
+})
+
+describe("revisão e publicação", () => {
+    const approve = async (visibility: Row = { mode: "party", memberIds: [] }) => {
+        const summary = (await read()).items.find((item) => item.section === "summary")!
+        await review({ kind: "visibility", items: listOf([summary]), visibility })
+        await review({ kind: "approve", items: listOf([(await read()).items.find((item) => item.id === summary.id)!]) })
+        return summary.id
+    }
+
+    it("só o mestre revisa e publica", async () => {
+        await run()
+        const [item] = (await read()).items
+        await expect(review({ kind: "reject", items: listOf([item!]) }, "b")).rejects.toMatchObject({ status: 403 })
+        await expect(publishAnalysis(world.campaignId, "b", "s1", await command())).rejects.toMatchObject({ status: 403 })
+    })
+
+    it("o jogador recebe só o aprovado e visível para ele, sem link para a gravação privada", async () => {
+        await run()
+        await expect(publishAnalysis(world.campaignId, "a", "s1", await command())).rejects.toMatchObject({ status: 409 })
+        const id = await approve({ mode: "members", memberIds: [world.members.b] })
+        const input = await command()
+        expect(await publishAnalysis(world.campaignId, "a", "s1", input)).toEqual({ version: 1 })
+        expect(await publishAnalysis(world.campaignId, "a", "s1", input)).toEqual({ version: 1 })
+        const seen = await read("b")
+        expect(seen).toMatchObject({ status: "published", published: 1, items: [{ id, content: { title: "A ponte e o portão" } }] })
+        expect(seen.items).toHaveLength(1)
+        expect(JSON.stringify(seen)).not.toMatch(/"(link|review|stages|proposal|visibility)"/)
+        await expect(read("c")).rejects.toMatchObject({ status: 404 })
+        expect((await readSessions(world.campaignId, "b")).sessions).toMatchObject([{ recordingId: "s1", title: "A ponte e o portão" }])
+        expect(await readSessions(world.campaignId, "c")).toEqual({ owner: false, sessions: [], feats: [], hooks: [] })
+    })
+
+    it("editar depois de publicar não muda o que está no ar até a próxima versão", async () => {
+        await run()
+        const id = await approve()
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        const item = (await read()).items.find((row) => row.id === id)!
+        await review({ kind: "edit", ...refOf(item), content: { text: "Texto corrigido" } })
+        expect((await read("b")).items[0]!.content.text).toBe("A ponte caiu e o portão se abriu.")
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        expect(await read("b")).toMatchObject({ published: 2, items: [{ content: { text: "Texto corrigido" } }] })
+        await unpublishAnalysis(world.campaignId, "a", "s1", await command())
+        await expect(read("b")).rejects.toMatchObject({ status: 404 })
+        expect(await versions().countDocuments({ session: "s1" })).toBe(2)
+    })
+
+    it("dois mestres na mesma revisão: a segunda gravação é recusada", async () => {
+        await run()
+        const item = (await read()).items.find((row) => row.section === "summary")!
+        await review({ kind: "edit", ...refOf(item), content: { text: "Primeira" } })
+        await expect(review({ kind: "edit", ...refOf(item), content: { text: "Segunda" } })).rejects.toMatchObject({ status: 409 })
+    })
+
+    it("avisa quando o item cita um NPC que os jogadores ainda não conhecem", async () => {
+        await run()
+        const item = (await read()).items.find((row) => row.section === "summary")!
+        await review({ kind: "edit", ...refOf(item), content: { text: "Duque Varn vigiava a ponte." } })
+        const alerts = async () => (await read()).items.find((row) => row.id === item.id)!.review!.alerts
+        expect(await alerts()).toEqual(["unpublished"])
+        await publishEntry(world.campaignId, "a", await entry({}), 1, "")
+        expect(await alerts()).toEqual([])
+    })
+
+    it("quem sai da campanha perde o que foi liberado para ele", async () => {
+        await run()
+        await approve({ mode: "members", memberIds: [world.members.b, world.members.c] })
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        await removeMember(world.campaignId, "a", world.members.b)
+        await expect(read("b")).rejects.toMatchObject({ status: 404 })
+        const kept = [(await versions().findOne({ session: "s1" }))!.items[0]!, (await items().findOne({ session: "s1", status: "approved" }))!]
+        expect(kept.map((item) => item.visibility.memberIds)).toEqual([[world.members.c], [world.members.c]])
+        expect((await read("c")).items).toHaveLength(1)
+        await sessions().deleteMany({})
+        await expect(read("c")).rejects.toMatchObject({ status: 404 })
+    })
+})

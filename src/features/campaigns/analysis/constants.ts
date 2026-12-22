@@ -83,6 +83,7 @@ export const alertLabels = {
     divergent: "Diverge do diário",
     changed: "O diário mudou depois da proposta",
     unpublished: "Cita alguém que ainda não foi publicado",
+    secret: "Contém um apelido secreto",
 } as const
 export type AnalysisAlert = keyof typeof alertLabels
 

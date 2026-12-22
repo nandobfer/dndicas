@@ -1,6 +1,9 @@
 import type { CharacterRef } from "../../recordings/transcript-types"
 import type { LineDoc } from "../../models/recordings"
 import { MAX_HIGHLIGHTS } from "../../analysis/constants"
+import type { WikiRecord } from "../../analysis/matching"
+import { wikiGroups, type WikiGroup } from "../../analysis/wiki"
+import { statusesOf } from "../../journal/constants"
 import { speakerOf, textOf, type SessionFacts } from "./facts"
 
 /**
@@ -122,4 +125,26 @@ export const featsPrompt = (facts: SessionFacts, players: Coded[], events: Coded
         block(cast(facts), rows("Jogadores (código | nome):", players), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
         "",
         `${JSON_RULE} Formato: {"feats":[{"player":"P1","title":"…","reason":"…","refs":["E1"]}]}.`,
+    ].join("\n")
+
+/** Registros que a campanha já tem, com o texto atual do diário: o modelo escolhe um deles ou `new`. */
+const known = (records: WikiRecord[]) => [
+    "Registros da campanha (código | tipo | nomes | situação | texto atual):",
+    ...records.map((record, i) => [`C${i + 1}`, record.kind, oneLine(record.names.join(", "), 400), record.entry?.status ?? "-", oneLine(record.entry?.body ?? "", 1500) || "-"].join(" | ")),
+]
+export const wikiPrompt = (facts: SessionFacts, group: WikiGroup, records: WikiRecord[], events: Coded[]) =>
+    [
+        `Proponha o que registrar no diário da campanha sobre ${wikiGroups[group].label} depois desta sessão. O mestre revisa cada proposta.`,
+        'Em "target", o código C do registro quando for claramente a mesma pessoa, lugar ou assunto; na dúvida, ou se não existir, "new". Nunca crie um código.',
+        'Em "text", só o que é novo nesta sessão, em um ou dois parágrafos, sem repetir o texto atual. Em "name", o nome próprio usado nos dados, sem inventar um.',
+        'Em "aliases", outros nomes usados para a mesma entidade. Em "relations", os nomes das entidades ligadas e o tipo da ligação.',
+        'Em "conflict", explique em uma frase o que a sessão contradiz no texto atual ou na situação; senão, null.',
+        ...wikiGroups[group].kinds.flatMap((kind) => (statusesOf(kind).length ? [`Situações de "${kind}": ${statusesOf(kind).join(", ")}. Use null se a sessão não mudou a situação.`] : [])),
+        "Só vale o que ocorreu, e só o que merece uma entrada: ignore figurantes e detalhes sem consequência.",
+        EVENT_RULES,
+        DATA_RULE,
+        "",
+        block(cast(facts), known(records), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
+        "",
+        `${JSON_RULE} Formato: {"entries":[{"target":"C1|new","kind":"${wikiGroups[group].kinds.join("|")}","name":"…","aliases":["…"],"text":"…","status":null,"relations":[{"name":"…","label":"…"}],"timeline":"quando ocorreu, se for dito","conflict":null,"refs":["E1"]}]}. Use {"entries":[]} se não houver nada a registrar.`,
     ].join("\n")

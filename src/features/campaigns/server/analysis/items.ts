@@ -8,6 +8,8 @@ export type Draft = {
     section: string
     /** Identidade própria (feito objetivo, entidade da wiki); ausente = a evidência identifica. */
     identity?: string
+    /** Item já aprovado que esta proposta repete. */
+    fingerprint?: string
     nature?: Nature
     machine: Record<string, unknown>
     evidence: Evidence[]
@@ -17,6 +19,7 @@ export type Draft = {
 export const hashOf = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32)
 const linesOf = (evidence: Evidence[]) => [...new Set(evidence.flatMap((e) => (e.lineId ? [e.lineId] : [])))].sort()
 export function fingerprintOf(draft: Draft) {
+    if (draft.fingerprint) return draft.fingerprint
     if (draft.identity) return hashOf(draft.section, draft.identity)
     const cited = linesOf(draft.evidence)
     return cited.length ? hashOf(draft.section, cited) : hashOf(draft.section, draft.machine)

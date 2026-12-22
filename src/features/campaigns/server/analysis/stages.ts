@@ -12,7 +12,9 @@ import { analysisPrompt, digestPrompt, featsPrompt, highlightsPrompt, recapPromp
  * natureza e a evidência: código citado que não existe é descartado, e `ocorreu` sem sustentação vira `intencao`.
  */
 export type DigestEvent = Omit<DigestAnswer, "refs"> & { evidence: Evidence[] }
-export type StageInput = { r: Recording; facts: SessionFacts; events: DigestEvent[]; /** Resumo já gerado; vazio se a etapa dele falhou. */ summary: string }
+export type RecapOutput = { title: string; summary: { text: string; evidence: Evidence[] }; items: { section: string; nature: Nature; text: string; evidence: Evidence[] }[] }
+export type InsightOutput = { section: string; nature: Nature; about: string; text: string; evidence: Evidence[] }[]
+export type StageInput = { r: Recording; facts: SessionFacts; events: DigestEvent[]; /** Resumo já gerado; `null` se a etapa dele falhou. */ recap: RecapOutput | null; insights: InsightOutput }
 export type AiStage = {
     prompt: string
     /** Ids por trás dos códigos: entram no hash da entrada junto com o texto. */
@@ -27,7 +29,7 @@ export const sessionWindows = async (session: string) => {
     return windowsOf(all, (line: LineDoc) => line.machine.text.length + 40)
 }
 
-const unique = (evidence: Evidence[]) => [...new Map(evidence.map((e) => [e.lineId ?? `@${e.at}`, e])).values()].sort((a, b) => a.at - b.at).slice(0, 20)
+export const unique = (evidence: Evidence[]) => [...new Map(evidence.map((e) => [e.lineId ?? `@${e.at}`, e])).values()].sort((a, b) => a.at - b.at).slice(0, 20)
 
 export async function digestStage({ r, facts }: StageInput, n: number): Promise<AiStage | null> {
     const windows = await sessionWindows(r._id)
@@ -64,7 +66,7 @@ export async function digestStage({ r, facts }: StageInput, n: number): Promise<
 }
 
 type Source = { nature: Nature; evidence: Evidence[] }
-const coded = (events: DigestEvent[]) => {
+export const coded = (events: DigestEvent[]) => {
     const useful = events.filter((event) => event.nature !== "fora")
     const list: Coded[] = useful.map((event, i) => ({ code: `E${i + 1}`, text: `[${event.type}, ${natureLabels[event.nature]}] ${event.text}${event.about.length ? ` (${event.about.join(", ")})` : ""}` }))
     return { list, known: new Map<string, Source>(useful.map((event, i) => [`E${i + 1}`, event])) }
@@ -75,7 +77,7 @@ function settleNature(claimed: Nature, sources: Source[]): Nature {
     if (sources.length && sources.every((s) => s.nature === "ocorreu")) return "ocorreu"
     return sources.length && sources.every((s) => s.nature === "hipotese") ? "hipotese" : "intencao"
 }
-const resolve = (refs: string[], known: Map<string, Source>) => {
+export const resolve = (refs: string[], known: Map<string, Source>) => {
     const sources = refs.flatMap((code) => known.get(code) ?? [])
     return { sources, evidence: unique(sources.flatMap((s) => s.evidence)) }
 }
@@ -84,11 +86,10 @@ const alertsOf = (evidence: Evidence[]): Draft["alerts"] => (evidence.length ? [
 export function recapStage({ facts, events }: StageInput): AiStage | null {
     const { list, known } = coded(events)
     if (!list.length) return null
-    type Output = { title: string; summary: { text: string; evidence: Evidence[] }; items: { section: string; nature: Nature; text: string; evidence: Evidence[] }[] }
     return {
         prompt: recapPrompt(facts, list),
         ids: [...known.values()].map((s) => s.evidence),
-        parse: (answer): Output | null => {
+        parse: (answer): RecapOutput | null => {
             const value = parseRecap(answer)
             if (!value) return null
             return {
@@ -105,7 +106,7 @@ export function recapStage({ facts, events }: StageInput): AiStage | null {
             }
         },
         drafts: (output) => {
-            const value = output as Output
+            const value = output as RecapOutput
             return {
                 group: "recap",
                 list: [
@@ -125,7 +126,6 @@ export function analysisStage({ facts, events }: StageInput): AiStage | null {
         return text ? [{ text, evidence: [{ lineId: null, at: fact.at }] }] : []
     })
     table.forEach((row, i) => known.set(`F${i + 1}`, { nature: "ocorreu", evidence: row.evidence }))
-    type Output = { section: string; nature: Nature; about: string; text: string; evidence: Evidence[] }[]
     return {
         prompt: analysisPrompt(
             facts,
@@ -133,7 +133,7 @@ export function analysisStage({ facts, events }: StageInput): AiStage | null {
             table.map((row, i) => ({ code: `F${i + 1}`, text: row.text })),
         ),
         ids: [...known.values()].map((s) => s.evidence),
-        parse: (answer): Output | null =>
+        parse: (answer): InsightOutput | null =>
             parseAnalysis(answer)?.flatMap(({ refs, ...item }) => {
                 const { sources, evidence } = resolve(refs, known)
                 const nature = settleNature(item.nature, sources)
@@ -141,18 +141,18 @@ export function analysisStage({ facts, events }: StageInput): AiStage | null {
             }) ?? null,
         drafts: (output) => ({
             group: "analysis",
-            list: (output as Output).map(({ section, nature, about, text, evidence }) => ({ section, nature, machine: { about, text }, evidence, alerts: alertsOf(evidence) })),
+            list: (output as InsightOutput).map(({ section, nature, about, text, evidence }) => ({ section, nature, machine: { about, text }, evidence, alerts: alertsOf(evidence) })),
         }),
     }
 }
 
 /** Cenas para ilustrar, em ordem de destaque: só o que ocorreu, com evidência. A imagem é outra etapa. */
-export function highlightsStage({ facts, events, summary }: StageInput): AiStage | null {
+export function highlightsStage({ facts, events, recap }: StageInput): AiStage | null {
     const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
     if (!list.length) return null
     type Output = { title: string; text: string; names: string[]; evidence: Evidence[] }[]
     return {
-        prompt: highlightsPrompt(facts, summary, list),
+        prompt: highlightsPrompt(facts, recap?.summary.text ?? "", list),
         ids: [...known.values()].map((s) => s.evidence),
         parse: (answer): Output | null =>
             parseHighlights(answer)

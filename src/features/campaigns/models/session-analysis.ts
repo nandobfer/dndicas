@@ -84,6 +84,8 @@ export type ItemDoc = {
     alerts: AnalysisAlert[]
     /** Só nos destaques. */
     image?: ItemImage
+    /** Só nas propostas: a entrada do diário que a aprovação criou ou atualizou. */
+    applied?: { entryId: string; at: number }
     visibility: ItemVisibility
     revision: number
     updatedAt: number

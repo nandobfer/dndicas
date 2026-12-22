@@ -4,6 +4,7 @@ import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { aiEndUserOf } from "@/lib/ai/end-user"
 import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/session-analysis"
+import { WIKI_GROUPS } from "../../analysis/wiki"
 import type { SessionAnalysisSettings } from "@/features/ai/session-analysis"
 import { ACTIVE_ANALYSIS, stageKindOf, type AnalysisFailure, type AnalysisStatus } from "../../analysis/constants"
 import { sessions, transcripts, type Recording, type TranscriptDoc } from "../../models/recordings"
@@ -12,7 +13,8 @@ import { loadFacts, objectiveDrafts, type SessionFacts } from "./facts"
 import { advanceImages, isImageStage, pickImages, referenceOptions } from "./images"
 import { hashOf, saveItems } from "./items"
 import { notifyAnalysis } from "./realtime"
-import { analysisStage, digestStage, featsStage, highlightsStage, recapStage, sessionWindows, type AiStage, type DigestEvent, type StageInput } from "./stages"
+import { analysisStage, digestStage, featsStage, highlightsStage, recapStage, sessionWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
+import { wikiGroupOfKey, wikiStage } from "./wiki"
 
 /**
  * Worker da análise (DND-103), no molde da transcrição: fila no Mongo, posse de 60 s renovada a cada 15 s e espera
@@ -182,7 +184,8 @@ function ready(stage: StageDoc, all: StageDoc[], max: number) {
     if (stage.key === "facts") return true
     if (all.find((s) => s.key === "facts")?.state !== "done") return false
     if (stageKindOf(stage.key) === "digest") return true
-    const before = stage.key === "highlights" ? all.filter((s) => s.key === "recap") : []
+    const needs = stage.key === "highlights" ? ["recap"] : stageKindOf(stage.key) === "wiki" ? ["recap", "analysis"] : []
+    const before = all.filter((s) => needs.includes(s.key))
     return [...digestsOf(all), ...before].every((s) => terminal(s, max))
 }
 
@@ -233,7 +236,7 @@ async function factsStep(analysis: AnalysisDoc, r: Recording, claim: string) {
     await analyses().updateOne({ _id: id, claim }, { $unset: { stale: 1 } })
     const facts = await loadFacts(r)
     const windows = (await sessionWindows(id)).length
-    const next = windows ? [...Array.from({ length: windows }, (_, n) => `digest:${n}`), "recap", "analysis", "feats", "highlights"] : []
+    const next = windows ? [...Array.from({ length: windows }, (_, n) => `digest:${n}`), "recap", "analysis", "feats", "highlights", ...WIKI_GROUPS.map((group) => `wiki:${group}`)] : []
     await commit(id, claim, async (session) => {
         await stages().updateOne({ _id: stageId(id, "facts") }, { $set: { state: "done", output: facts, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
         await stages().deleteMany({ session: id, key: { $nin: ["facts", ...next], $not: isImageStage } }, { session })
@@ -249,6 +252,7 @@ function build(key: string, input: StageInput): Promise<AiStage | null> | AiStag
     if (kind === "analysis") return analysisStage(input)
     if (kind === "feats") return featsStage(input)
     if (kind === "highlights") return highlightsStage(input)
+    if (kind === "wiki") return wikiStage(input, wikiGroupOfKey(key))
     throw new StageFailure("internal", true)
 }
 
@@ -258,8 +262,8 @@ async function aiStep(analysis: AnalysisDoc, r: Recording, claim: string, stage:
     if (!isDigest && !digests.some((s) => s.state === "done")) throw new StageFailure("dependency", true)
     const facts = all.find((s) => s.key === "facts")!.output as SessionFacts
     const events = isDigest ? [] : digests.flatMap((s) => (s.state === "done" ? ((s.output as DigestEvent[] | null) ?? []) : []))
-    const recap = all.find((s) => s.key === "recap" && s.state === "done")?.output as { summary?: { text?: string } } | null | undefined
-    const input = await build(stage.key, { r, facts, events, summary: recap?.summary?.text ?? "" })
+    const outputOf = (key: string) => all.find((s) => s.key === key && s.state === "done")?.output ?? null
+    const input = await build(stage.key, { r, facts, events, recap: outputOf("recap") as RecapOutput | null, insights: (outputOf("analysis") as InsightOutput | null) ?? [] })
     let result: Pick<StageDoc, "output" | "inputHash" | "provider" | "model" | "usage"> = { output: null, inputHash: hashOf(null) }
     if (input) {
         const agent = settings.analysis

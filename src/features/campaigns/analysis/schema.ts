@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { analysisSections, recapSections, NATURES, type AnalysisSection, type RecapSection } from "./constants"
+import { JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS } from "../journal/constants"
 
 /** Respostas da IA na análise (DND-103). Item fora do formato é descartado; resposta sem JSON utilizável é inválida. */
 const text = (max: number) => z.string().trim().min(1).transform((value) => value.slice(0, max))
@@ -19,6 +20,25 @@ const analysisItem = z.object({ section: z.enum(analysisKeys), nature, about: te
 const featItem = z.object({ player: z.string().trim().max(12), title: text(100), reason: text(500), refs })
 
 const highlightItem = z.object({ title: text(100), scene: text(1500), about: z.array(text(80)).max(6).default([]), refs })
+
+const optional = (max: number) =>
+    z
+        .string()
+        .trim()
+        .nullish()
+        .transform((value) => (value ? value.slice(0, max) : null))
+const wikiItem = z.object({
+    target: z.string().trim().max(12).default("new"),
+    kind: z.enum(JOURNAL_ENTRY_KINDS),
+    name: text(JOURNAL_LIMITS.title),
+    aliases: z.array(z.string().trim().min(2).max(JOURNAL_LIMITS.alias)).max(8).default([]),
+    text: text(4000),
+    status: optional(20),
+    relations: z.array(z.object({ name: text(JOURNAL_LIMITS.title), label: optional(JOURNAL_LIMITS.relationLabel).transform((value) => value ?? "") })).max(12).default([]),
+    timeline: optional(JOURNAL_LIMITS.timelineLabel),
+    conflict: optional(600),
+    refs,
+})
 
 /** Primeiro objeto JSON da resposta (com ou sem cerca de código); `null` quando não há. */
 export function jsonOf(answer: string): Record<string, unknown> | null {
@@ -52,3 +72,4 @@ export function parseRecap(answer: string) {
 export const parseAnalysis = (answer: string) => listOf(jsonOf(answer)?.items, analysisItem, 80)
 export const parseFeats = (answer: string) => listOf(jsonOf(answer)?.feats, featItem, 40)
 export const parseHighlights = (answer: string) => listOf(jsonOf(answer)?.highlights, highlightItem, 20)
+export const parseWiki = (answer: string) => listOf(jsonOf(answer)?.entries, wikiItem, 60)

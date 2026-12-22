@@ -1,11 +1,13 @@
 import { deployment } from "@/lib/integrations/deployment"
 import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/session-analysis"
 import { ANALYSIS_PLAYER_MESSAGE, STAGE_ORDER, stageKindOf } from "../../analysis/constants"
-import type { AnalysisItem, SessionAnalysis } from "../../analysis/types"
+import type { AnalysisItem, SessionAnalysis, SessionsOverview } from "../../analysis/types"
 import { sessions } from "../../models/recordings"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
 import { missing, requireCampaignMember } from "../access"
 import { contentOf, evidenceOf, masterItem } from "./dto"
+import { sensitiveNames } from "./proposals"
+import { loadRecords } from "./records"
 
 /** Leitura da análise (DND-103): o mestre vê o rascunho; os demais, só a versão publicada e o que é visível para eles. */
 type Viewer = { campaignId: string; memberId: string; owner: boolean }
@@ -26,19 +28,24 @@ export function publishedItems(viewer: Viewer, version: AnalysisVersionDoc, link
         }))
 }
 
-export async function readAnalysis(id: string, user: string, rid: string, published = false): Promise<SessionAnalysis> {
+async function viewerOf(id: string, user: string): Promise<Viewer> {
     const { campaign, member } = await requireCampaignMember(id, user)
-    const viewer: Viewer = { campaignId: String(campaign._id), memberId: String(member._id), owner: campaign.ownerId === user && member.role === "owner" }
+    return { campaignId: String(campaign._id), memberId: String(member._id), owner: campaign.ownerId === user && member.role === "owner" }
+}
+
+export async function readAnalysis(id: string, user: string, rid: string, published = false): Promise<SessionAnalysis> {
+    const viewer = await viewerOf(id, user)
     const scope = { instance: deployment("livekit").instance, campaignId: viewer.campaignId, _id: rid }
     const [r, analysis] = await Promise.all([sessions().findOne({ ...scope, open: false }), analyses().findOne(scope)])
     if (!r) throw missing()
     const base = { recordingId: rid, startedAt: r.startedAt, owner: viewer.owner, published: analysis?.published ?? 0 }
     if (!viewer.owner || published) {
         const version = analysis?.published ? await versions().findOne({ session: rid, campaignId: viewer.campaignId, version: analysis.published }) : null
-        // Sem versão publicada, o jogador só fica sabendo de uma sessão que já está compartilhada com ele.
-        if (!version && !viewer.owner && r.visibility !== "campaign") throw missing()
-        if (!version) return { ...base, status: "none", items: [], message: ANALYSIS_PLAYER_MESSAGE }
-        return { ...base, status: "published", items: publishedItems(viewer, version, viewer.owner || r.visibility === "campaign") }
+        const list = version ? publishedItems(viewer, version, viewer.owner || r.visibility === "campaign") : []
+        // Sem nada publicado para ele, o jogador só fica sabendo de uma sessão que já está compartilhada com ele.
+        if (!list.length && !viewer.owner && r.visibility !== "campaign") throw missing()
+        if (!version || (!list.length && !viewer.owner)) return { ...base, published: 0, status: "none", items: [], message: ANALYSIS_PLAYER_MESSAGE }
+        return { ...base, status: "published", items: list }
     }
     const { settings } = await loadSessionAnalysis()
     const [rows, steps, agent] = await Promise.all([
@@ -46,6 +53,8 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
         stages().find({ session: rid }).project<Omit<import("../../models/session-analysis").StageDoc, "output">>({ output: 0 }).toArray(),
         analysisAvailability(settings),
     ])
+    const records = rows.length ? await loadRecords(viewer.campaignId, rid) : []
+    const names = sensitiveNames(records)
     const order = (key: string) => STAGE_ORDER.indexOf(stageKindOf(key))
     return {
         ...base,
@@ -67,6 +76,77 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
                 ...(s.usage ? { usage: s.usage } : {}),
                 ...(s.code === "quota" ? { next: s.next } : {}),
             })),
-        items: rows.map(masterItem),
+        items: rows.map((item) => masterItem(item, records, names)),
     }
+}
+
+export type PublishedSession = { recordingId: string; startedAt: number; version: number; publishedAt: number; items: AnalysisItem[] }
+/** Versões no ar, da sessão mais recente à mais antiga, só com o que o leitor vê; sessão sem nada para ele não aparece. */
+export async function publishedSessions(viewer: Viewer, ids?: string[]): Promise<PublishedSession[]> {
+    const instance = deployment("livekit").instance
+    const live = await analyses()
+        .find({ instance, campaignId: viewer.campaignId, published: { $gt: 0 }, ...(ids ? { _id: { $in: ids } } : {}) })
+        .project<{ _id: string; published: number }>({ published: 1 })
+        .toArray()
+    if (!live.length) return []
+    const [rows, recorded] = await Promise.all([
+        versions().find({ _id: { $in: live.map((a) => `${a._id}:${a.published}`) }, campaignId: viewer.campaignId }).toArray(),
+        sessions()
+            .find({ _id: { $in: live.map((a) => a._id) }, instance, campaignId: viewer.campaignId })
+            .project<{ _id: string; startedAt: number; visibility: string }>({ startedAt: 1, visibility: 1 })
+            .toArray(),
+    ])
+    const byId = new Map(recorded.map((r) => [r._id, r]))
+    return rows
+        .flatMap((version) => {
+            const r = byId.get(version.session)
+            const list = r ? publishedItems(viewer, version, viewer.owner || r.visibility === "campaign") : []
+            return r && list.length ? [{ recordingId: r._id, startedAt: r.startedAt, version: version.version, publishedAt: version.publishedAt, items: list }] : []
+        })
+        .sort((a, b) => b.startedAt - a.startedAt)
+}
+
+const HOOKS = ["hook", "mystery", "quest"] as const
+/** Aba Sessões do diário: sessões publicadas, feitos por jogador e o que ficou em aberto. */
+export async function readSessions(id: string, user: string): Promise<SessionsOverview> {
+    const viewer = await viewerOf(id, user)
+    const list = await publishedSessions(viewer)
+    const feats = new Map<string, SessionsOverview["feats"][number]>()
+    for (const { recordingId, items } of list)
+        for (const item of items)
+            if (item.group === "feat")
+                for (const member of item.content.members ?? []) {
+                    const row = feats.get(member.id) ?? { member, feats: [] }
+                    row.feats.push({ recordingId, title: item.content.title ?? "", objective: item.section === "objective" })
+                    feats.set(member.id, row)
+                }
+    const summaryOf = (items: AnalysisItem[]) => items.find((item) => item.group === "recap" && item.section === "summary")?.content
+    return {
+        owner: viewer.owner,
+        sessions: list.map(({ recordingId, startedAt, version, publishedAt, items }) => ({ recordingId, startedAt, version, publishedAt, title: summaryOf(items)?.title ?? "", summary: summaryOf(items)?.text ?? "" })),
+        feats: [...feats.values()].sort((a, b) => b.feats.length - a.feats.length || a.member.name.localeCompare(b.member.name, "pt-BR")),
+        hooks: list.flatMap(({ recordingId, items }) =>
+            items.flatMap((item) => {
+                const section = HOOKS.find((s) => item.group === "recap" && s === item.section)
+                return section ? [{ recordingId, section, text: item.content.text ?? "" }] : []
+            }),
+        ),
+        ...(viewer.owner ? { drafts: await drafts(viewer.campaignId) } : {}),
+    }
+}
+
+/** Análises que ainda pedem algo do mestre. */
+async function drafts(campaignId: string): Promise<NonNullable<SessionsOverview["drafts"]>> {
+    const instance = deployment("livekit").instance
+    const all = await analyses().find({ instance, campaignId, status: { $ne: "disabled" } }).toArray()
+    const ids = all.map((a) => a._id)
+    const [counts, recorded] = await Promise.all([
+        items().aggregate<{ _id: string; pending: number }>([{ $match: { session: { $in: ids }, status: "pending" } }, { $group: { _id: "$session", pending: { $sum: 1 } } }]).toArray(),
+        sessions().find({ _id: { $in: ids } }).project<{ _id: string; startedAt: number }>({ startedAt: 1 }).toArray(),
+    ])
+    const pending = new Map(counts.map((c) => [c._id, c.pending]))
+    const started = new Map(recorded.map((r) => [r._id, r.startedAt]))
+    return all
+        .flatMap((a) => (started.has(a._id) && (pending.get(a._id) || a.status !== "review") ? [{ recordingId: a._id, startedAt: started.get(a._id)!, status: a.status, pending: pending.get(a._id) ?? 0 }] : []))
+        .sort((a, b) => b.startedAt - a.startedAt)
 }
