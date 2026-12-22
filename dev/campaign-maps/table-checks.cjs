@@ -1,6 +1,22 @@
 const assert = require("node:assert/strict"),
     fs = require("node:fs")
 // DND-104: três contas na mesma sala. Nada restrito pode aparecer no HTTP nem nos pacotes de quem não participa.
+/** Ada também tem ficha, para responder junto com Rui. */
+exports.seed = async (app, campaignId) => {
+    // O bônus vem da ficha: sem nível e Sabedoria o servidor recusaria a resposta.
+    await app.Characters.collection.updateOne({ campaignId }, { $set: { "sheet.level": 1, "sheet.wisdom": 12 } })
+    const member = await app.MemberModel.findOne({ campaignId, userId: "q" })
+    await app.Characters.collection.insertOne({
+        campaignId,
+        memberId: String(member._id),
+        operation: crypto.randomUUID(),
+        createdBy: "u",
+        revision: 1,
+        active: true,
+        sheet: { name: "Bruma", level: 1, dexterity: 10, wisdom: 14 },
+        items: [],
+    })
+}
 exports.run = async ({ pages, route, base, out }) => {
     const [gm, p, q] = pages
     const press = (page, name) => page.getByRole("button", { name, exact: true }).first().click({ timeout: 12000 })
@@ -8,9 +24,17 @@ exports.run = async ({ pages, route, base, out }) => {
     const rolls = async (page) => (await json(page, "/table/rolls")).items
     const shot = (page, name) => page.screenshot({ path: `${out}/${name}.jpg`, quality: 85 })
     const frames = pages.map(() => [])
-    pages.forEach((page, i) =>
-        page.on("websocket", (ws) => ws.on("framereceived", ({ payload }) => frames[i].push(payload.toString()))),
-    )
+    const listen = (page, i) => page.on("websocket", (ws) => ws.on("framereceived", ({ payload }) => frames[i].push(payload.toString())))
+    pages.forEach(listen)
+    const status = async (page, path) => (await page.request.get(base + path)).status()
+    const destination = (page, name) => page.getByRole("group", { name: "Quem vê a rolagem" }).getByRole("button", { name, exact: true }).click()
+    const roll = (page) => page.getByRole("button", { name: "Rolar Percepção", exact: true })
+    /** O checkbox nativo fica escondido sob o desenho: marca pelo teclado, sem depender da posição da janela. */
+    async function pick(name) {
+        const box = gm.getByRole("checkbox", { name: new RegExp(`· ${name}$`) })
+        await box.press("Space")
+        assert(await box.isChecked(), "personagem marcado: " + name)
+    }
     const received = (i, text) => frames[i].filter((f) => f.includes(text)).length
     const until = async (check, label) => {
         for (let i = 0; i < 100; i++) {
@@ -55,7 +79,7 @@ exports.run = async ({ pages, route, base, out }) => {
 
     // 2. Percepção para Rui, com dificuldade secreta e um valor fácil de procurar nos pacotes.
     await press(gm, "Testes")
-    await gm.getByLabel(/· Rui$/).check({ force: true })
+    await pick("Rui")
     await gm.getByLabel("CD (opcional)").fill("73")
     await gm.getByLabel("Motivo (opcional)").fill("Algo se move no escuro")
     await shot(gm, "pedido-mestre")
@@ -77,7 +101,8 @@ exports.run = async ({ pages, route, base, out }) => {
     await until(async () => (await json(gm, "/table/checks")).items[0].targets[0].status === "done", "teste respondido")
     await gm.getByText("Falha", { exact: true }).waitFor()
     await new Promise((resolve) => setTimeout(resolve, 1500))
-    assert.equal((await rolls(gm)).length, before + 1)
+    const single = (await rolls(gm)).length - before
+    assert.equal(single, 1)
     await shot(p, "resultado-jogador")
     await shot(gm, "resultado-mestre")
     await tab.close()
@@ -86,22 +111,96 @@ exports.run = async ({ pages, route, base, out }) => {
     assert(![...frames[1], ...frames[2]].some((f) => /"(dc|dcShown|success)":/.test(f)))
     assert.deepEqual((await json(q, "/table/checks")).items, [])
 
-    // 5. Cancelamento: o jogador vê o encerramento e a resposta tardia é recusada.
-    await gm.getByLabel(/· Rui$/).check({ force: true })
+    // 5. Rui (duas abas) e Ada respondem ao mesmo tempo: um resultado para cada um, sem um saber do outro.
+    const second = await p.context().newPage()
+    listen(second, 1)
+    await second.goto(route)
+    await pick("Rui")
+    await pick("Ada")
+    await press(gm, "Pedir teste")
+    await Promise.all([p, second, q].map((page) => roll(page).waitFor({ timeout: 20000 })))
+    const count = (await rolls(gm)).length
+    await Promise.all([p, second, q].map((page) => roll(page).evaluate((b) => (b.click(), b.click()))))
+    const both = async () => (await json(gm, "/table/checks")).items[0].targets
+    await until(async () => (await both()).every((t) => t.status === "done"), "os dois responderam")
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const double = (await rolls(gm)).length - count
+    assert.equal(double, 2)
+    for (const page of [p, q]) assert.equal((await json(page, "/table/checks")).items[0].targets.length, 1)
+    await shot(gm, "dois-respondentes")
+
+    // 6. Rui perde a permissão com duas abas abertas e tenta reconectar enquanto o mestre rola em privado para ele.
+    const revision = async () => (await json(q, "/table/tokens")).sequence
+    const from = [frames[1].length, frames[2].length, await revision(), (await json(q, "/table/rolls")).items[0].sequence]
+    global.labRevoked = new Set(["p"])
+    const attempt = second.reload()
+    await press(gm, "Adicionar d20")
+    await destination(gm, "Privada")
+    await gm.getByRole("combobox", { name: "Jogador que recebe a rolagem" }).click()
+    await gm.getByRole("option", { name: "Rui" }).click()
+    const total = (await rolls(gm)).length
+    await press(gm, "Jogar só para Rui")
+    await until(async () => (await rolls(gm)).length === total + 1, "privada gravada durante a revogação")
+    const sent = (await rolls(gm))[0].result.rollId
+    await attempt
+    // Passa do intervalo de revalidação da sala (5 s) e das tentativas de reconexão das duas abas.
+    await new Promise((resolve) => setTimeout(resolve, 9000))
+    const leaked = [received(1, sent), received(2, sent)]
+    assert.deepEqual(leaked, [0, 0])
+    const denied = await Promise.all(["/table/rolls", "/table/checks"].map((path) => status(p, path)))
+    assert.deepEqual(denied, [403, 403])
+    // Nada que Ada recebe muda por causa da rolagem restrita: revisão da mesa, corte da entrada e última sequência.
+    const moved = [(await revision()) - from[2], (await json(q, "/table/rolls")).items[0].sequence - from[3]]
+    assert.deepEqual(moved, [0, 0])
+    await shot(p, "acesso-revogado")
+    global.labRevoked.clear()
+    await Promise.all([p.reload(), second.reload()])
+    await p.getByRole("button", { name: "Adicionar d20", exact: true }).waitFor({ timeout: 20000 })
+    assert((await rolls(p)).some((r) => r.result.rollId === sent), "a privada volta ao histórico de quem recuperou o acesso")
+    assert(!(await rolls(q)).some((r) => r.result.rollId === sent))
+    await q.reload()
+    await q.getByRole("button", { name: "Adicionar d20", exact: true }).waitFor({ timeout: 20000 })
+    // A conexão antiga entrou antes da primeira rolagem (corte 0); a nova usa a última que Ada pode ler. Nenhum outro valor chega a ela.
+    const cuts = () => frames[2].slice(from[1]).flatMap((f) => [...f.matchAll(/"diceSince":(\d+)/g)].map((m) => Number(m[1])))
+    await until(() => cuts().at(-1) === from[3], "reentrada de Ada")
+    assert(cuts().every((cut) => cut === 0 || cut === from[3]))
+    await second.close()
+
+    // 7. Teste às cegas: a confirmação volta depois de recarregar, sem resultado.
+    await pick("Rui")
+    await gm.getByLabel("CD (opcional)").fill("73")
+    await gm.getByRole("form", { name: "Pedir teste" }).getByRole("button", { name: "Secreta", exact: true }).click()
+    await press(gm, "Pedir teste")
+    await roll(p).waitFor({ timeout: 12000 })
+    await roll(p).click()
+    await p.getByText("Resultado enviado ao mestre.").waitFor({ timeout: 12000 })
+    await p.reload()
+    await p.getByText("Resultado enviado ao mestre.").waitFor({ timeout: 20000 })
+    await shot(p, "cegas-recarregado")
+    await until(async () => (await rolls(gm))[0].visibility === "secret", "às cegas gravada")
+    assert.equal(received(1, (await rolls(gm))[0].result.rollId), 0)
+    await p.getByRole("button", { name: "Fechar Percepção", exact: true }).click()
+
+    // 8. Cancelamento: o jogador vê o encerramento e nada é rolado.
+    const settled = (await rolls(gm)).length
+    await pick("Rui")
     await press(gm, "Pedir teste")
     await p.getByRole("button", { name: "Rolar Percepção", exact: true }).waitFor()
     await gm.getByRole("button", { name: /^Cancelar o teste de/ }).click()
     await p.getByText("Teste cancelado.").waitFor()
-    assert.equal((await rolls(gm)).length, before + 1)
+    assert.equal((await rolls(gm)).length, settled)
 
-    // 6. Depois de atualizar as páginas, a regra é a mesma.
-    const answered = (await rolls(gm)).find((r) => !readers.gm.includes(r.result.rollId)).result.rollId
-    for (const list of Object.values(readers)) list.push(answered), list.sort()
+    // 9. Depois de atualizar as páginas, a regra é a mesma.
+    const seen = await Promise.all(pages.map(ids))
     await Promise.all(pages.map((page) => page.reload()))
-    await history()
-    // 7. Telas estreitas: o card não cobre a barra de dados.
+    await gm.getByRole("button", { name: "Adicionar d20", exact: true }).waitFor({ timeout: 20000 })
+    assert.deepEqual(await Promise.all(pages.map(ids)), seen)
+    const [all, rui, ada] = seen
+    assert(all.includes(secret) && !rui.includes(secret) && !ada.includes(secret))
+    assert(rui.includes(hidden) && !ada.includes(hidden))
+    // 10. Telas estreitas: o card não cobre a barra de dados.
     await press(gm, "Testes")
-    await gm.getByLabel(/· Rui$/).check({ force: true })
+    await pick("Rui")
     await press(gm, "Pedir teste")
     const card = p.getByRole("region", { name: "Testes pedidos pelo mestre" })
     for (const [width, height] of [[390, 844], [980, 720], [1920, 1080]]) {
@@ -109,20 +208,27 @@ exports.run = async ({ pages, route, base, out }) => {
         await card.waitFor()
         await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
         await p.waitForTimeout(500)
+        const [a, b] = await Promise.all([card, p.getByRole("button", { name: "Adicionar d20", exact: true })].map((item) => item.boundingBox()))
+        assert(a && b && (a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y), "card livre da barra em " + width)
         await shot(p, `jogador-${width}`)
     }
-    fs.writeFileSync(
-        `${out}/resultados.json`,
-        JSON.stringify(
-            {
-                historico: { mestre: readers.gm.length, rui: readers.p.length, ada: readers.q.length },
-                pacotesSecreta: [received(1, secret), received(2, secret)],
-                pacotesPrivadaParaAda: received(2, hidden),
-                resultadosDoTeste: 1,
-                dificuldadeEntregueAJogador: false,
-            },
-            null,
-            2,
-        ) + "\n",
-    )
+    // A varredura cobre tudo o que os jogadores receberam no ensaio, inclusive o teste às cegas com CD.
+    const bodies = await Promise.all([p, q].flatMap((page) => ["/table/checks", "/table/rolls"].map(async (path) => JSON.stringify(await json(page, path)))))
+    const hintsIn = (texts) => texts.filter((text) => /"(dc|dcShown|success)":/.test(text)).length
+    const hints = hintsIn([...frames[1], ...frames[2], ...bodies])
+    assert.equal(hints, 0)
+    // Controle: a mesma busca encontra a CD no que o mestre recebeu.
+    const control = hintsIn(frames[0])
+    assert(control > 0)
+    const report = {
+        historico: { mestre: all.length, rui: rui.length, ada: ada.length },
+        pacotesRecebidos: { rui: frames[1].length, ada: frames[2].length },
+        secretaDoMestre: { rui: received(1, secret), ada: received(2, secret) },
+        privadaDeRui: { ada: received(2, hidden) },
+        rolagensComCliqueDuploEDuasAbas: single,
+        rolagensComDoisRespondentes: double,
+        revogacao: { http: denied, pacotesDaPrivada: { rui: leaked[0], ada: leaked[1] }, avancoVistoPorAda: { revisao: moved[0], sequencia: moved[1] } },
+        mensagensComDificuldadeOuSucesso: { jogadores: hints, mestre: control },
+    }
+    fs.writeFileSync(`${out}/resultados.json`, JSON.stringify(report, null, 2) + "\n")
 }

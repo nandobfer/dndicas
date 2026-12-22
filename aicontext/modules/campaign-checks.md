@@ -6,7 +6,7 @@ O mestre pede um teste de perícia, atributo ou salvaguarda a um ou mais jogador
 
 `campaign_check_requests` (`models/check-requests.ts`) guarda o pedido e um alvo por personagem. Cada alvo tem `status` (`pending`, `done`, `cancelled`) e um **UUID de operação criado pelo servidor**. Todas as abas e reconexões respondem com esse UUID, então clique duplo ou perda de confirmação nunca gera outro resultado. A rolagem guarda `check` com o id do pedido.
 
-Limites: 12 personagens e 6 modificadores por pedido, motivo de 200 caracteres, CD de 1 a 99, 60 pedidos abertos por campanha.
+Limites: 12 personagens e 6 modificadores por pedido, motivo de 200 caracteres, CD de 1 a 99, 60 pedidos abertos por campanha. Ao atingir esse limite, `expireOrphans` grava o cancelamento dos alvos que ninguém mais pode responder antes de recusar.
 
 ## Regras
 
@@ -24,12 +24,12 @@ Limites: 12 personagens e 6 modificadores por pedido, motivo de 200 caracteres, 
 
 Entrada: `check-open`, `check-cancel`, `check-roll`. Saída: `check-state` (estado para o mestre e os alvos afetados, cada um com a própria visão), `check-ack` e `check-refused`. Tudo por `link.send` depois de `verify`; nada em Yjs, Awareness ou Pusher. No "Ver como" as três entradas são recusadas.
 
-`GET /api/campaigns/[id]/table/checks` devolve os pedidos abertos e os 20 mais recentes de quem lê. `useCampaignChecks` consulta na entrada e em cada reconexão, junta os eventos por maior `revision` e reenvia a mesma operação enquanto não houver confirmação.
+`GET /api/campaigns/[id]/table/checks` devolve os pedidos abertos e os 20 mais recentes de quem lê. Com `known`, devolve também os que a tela ainda mostra em aberto, mesmo fora dos recentes: sem isso, um pedido encerrado durante a queda continuaria pendente. `useCampaignChecks` consulta na entrada e em cada reconexão, junta os eventos por maior `revision` e reenvia a mesma operação enquanto não houver confirmação.
 
 ## Interface
 
-- `CheckPanel` + `CheckRequestForm`: botão **Testes** ao lado de Fichas e Combate, só para o mestre, com o total de pendentes.
-- `CheckPrompt`: cards do jogador no canto do mapa, recolhíveis. Pedidos encerrados antes da entrada não reaparecem; o resultado fica no histórico.
+- `CheckPanel` + `CheckRequestForm`: botão **Testes** ao lado de Fichas e Combate, só para o mestre, com o total de pendentes. O cancelamento em lote informa quantos testes serão cancelados e quantos resultados serão mantidos.
+- `CheckPrompt`: cards do jogador no canto do mapa, recolhíveis. Pedidos encerrados antes da entrada não reaparecem; o resultado fica no histórico. A exceção é o teste às cegas respondido: como não aparece no histórico do jogador, "Resultado enviado ao mestre" volta após recarregar, até a pessoa fechar (guardado no navegador).
 - `CheckModifierChips` (`campaign-shared/components/check-modifiers.tsx`) é compartilhado com o `GameCheckCard` do [Maddox](maddox.md).
 
 Veja o [roteiro de validação](../../docs/campaigns/validacao-dnd-104.md).

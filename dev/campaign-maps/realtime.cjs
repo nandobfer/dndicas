@@ -4,6 +4,7 @@ const fs = require("node:fs"),
 let origin, stop, character
 const baseline = (exports.baseline = process.argv.includes("--baseline"))
 const delayed = process.argv.includes("--rtt150")
+const hocus = Number(process.env.LAB_HOCUS_PORT ?? 3011)
 let relay
 exports.stop = () => {
     stop?.()
@@ -12,10 +13,10 @@ exports.stop = () => {
 
 // Atraso apenas entre navegador e /ws. O controlador continua na rede local.
 async function publicPort() {
-    if (!delayed) return 3011
+    if (!delayed) return hocus
     const net = require("node:net")
     relay = net.createServer((browser) => {
-        const service = net.connect(3011, "127.0.0.1")
+        const service = net.connect(hocus, "127.0.0.1")
         const destroy = () => {
             browser.destroy()
             service.destroy()
@@ -39,6 +40,7 @@ exports.seed = async (app, id) => {
     stop = () => app.invalidateRooms()
     await require("./tokens.cjs").seed(app, id)
     character = String((await app.Characters.findOne({ campaignId: id }))._id)
+    if(process.argv.includes('--checks'))await require('./table-checks.cjs').seed(app,id)
     if(process.argv.includes('--combat'))await require('./table-combat.cjs').seed(app,id)
 }
 exports.access = async (req, res, app, id, user) => {
@@ -72,7 +74,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
         !baseline && require("node:util").parseEnv(fs.readFileSync(process.env.LAB_HOCUS_FILE, "utf8")).HOCUSPOCUS_DNDICASPREVIEW_KEY
     global.labHocusConfig = () => ({
         namespace: "dndicaspreview",
-        internalUrl: "http://127.0.0.1:3011",
+        internalUrl: `http://127.0.0.1:${hocus}`,
         publicUrl: `ws://127.0.0.1:${port}/ws`,
         serverKey,
     })

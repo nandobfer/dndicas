@@ -30,7 +30,7 @@ A barra abre no canto inferior direito, acima dos botões flutuantes (`--dice-bo
 
 `server/realtime/room.ts` revalida sessão, Perfix (`campaigns.play`), identidade efetiva e vínculo antes da operação e para cada destinatário. O pacote stateless `dice-roll` leva `operation` (UUID), `terms`, `mode` e `modifierParts`. Os schemas estritos em `dice/schema.ts` e `server/realtime/gestures.ts` impedem atribuir autor, forçar resultados ou selecionar destinatários.
 
-`server/dice-rolls.ts` verifica vínculo, campanha ativa, publicação e versão de acesso na transação. Reutiliza a revisão crescente da campanha como sequência, com possíveis intervalos entre lançamentos. Só sorteia após disputar a escrita. Guarda o sorteio entre tentativas do driver. `campaign_dice_rolls` tem unicidade por campanha + operação, por campanha + sequência e por `rollId`, sem expiração. Nome e cor são históricos. `sessionId` fica ausente até existir sessão de partida. A auditoria `RolagemCampanha` ocorre na criação. A entrega pública passa por `server/dice-dto.ts`.
+`server/dice-rolls.ts` verifica vínculo, campanha ativa, publicação e versão de acesso na transação. A sequência vem de `campaign.rollSequence`, que segue o relógio e sempre cresce. Só a rolagem pública avança a revisão da campanha. Só sorteia após disputar a escrita. Guarda o sorteio entre tentativas do driver. `campaign_dice_rolls` tem unicidade por campanha + operação, por campanha + sequência e por `rollId`, sem expiração. Nome e cor são históricos. `sessionId` fica ausente até existir sessão de partida. A auditoria `RolagemCampanha` ocorre na criação. A entrega pública passa por `server/dice-dto.ts`.
 
 ### Autoria pelo personagem (DND-114)
 
@@ -65,7 +65,7 @@ Toda rolagem tem um destino, visível antes de jogar. O padrão é **Pública**.
 - `publicRoll` entrega `visibility` e `with` (o outro participante da privada, nunca a lista) apenas nas restritas. A auditoria delas registra o destino, sem total, nome da criatura ou token.
 - A [análise da sessão](campaign-session-analysis.md) lê só `publicRolls`, inclusive na versão do mestre.
 - Na tela, `dice/destination.ts` descreve o destino e `RollDestination` o escolhe, na barra e na ficha. A escolha permanece até a pessoa trocar ou recarregar, inclusive ao mudar de cena, e fica congelada no pedido em andamento. Com destino incompleto o botão fica desabilitado: nunca caia em Pública por falta de dado. O botão muda de texto e cor ("Jogar em segredo") e o resultado leva `SecrecyBadge`.
-- A sequência das rolagens usa a revisão da campanha, que também avança por movimento, combate e preparação. Um salto não prova que houve rolagem secreta.
+- Rolagem restrita não deixa rastro numérico: a sequência segue o relógio, em vez de contar lançamentos, e a revisão da campanha não avança. Nunca volte a usar um contador comum: o intervalo entre duas públicas revelaria as restritas.
 
 ## Histórico e reconexão
 
@@ -74,7 +74,7 @@ Toda rolagem tem um destino, visível antes de jogar. O padrão é **Pública**.
 
 `useCampaignDiceHistory` mescla páginas, recuperação incremental após admissão e eventos ao vivo por `rollId`. Somente o evento de resultado dispara o 3D. Na perda de confirmação, consultar o UUID antes de reenviar. A falha de leitura mantém a pendência e oferece nova tentativa. A troca de versão ou vínculo desmonta o controlador. A confirmação só limpa o rascunho original.
 
-O primeiro `roster` de cada conexão informa `diceSince`, a revisão da campanha no ingresso pela fila da sala. Só animar `dice-result` com sequência superior a esse corte, uma vez por `rollId`. A consulta HTTP pode incluir o mesmo lançamento antes da entrega ao vivo e nunca marca animações como executadas. Sem cena publicada, mestre e jogadores podem abrir **Histórico de dados** na mesa vazia, sem conectar o palco.
+O primeiro `roster` de cada conexão informa `diceSince`, a sequência da última rolagem que a própria pessoa pode ler no ingresso pela fila da sala (`lastSequence`), ou 0. Só animar `dice-result` com sequência superior a esse corte, uma vez por `rollId`. A consulta HTTP pode incluir o mesmo lançamento antes da entrega ao vivo e nunca marca animações como executadas. Sem cena publicada, mestre e jogadores podem abrir **Histórico de dados** na mesa vazia, sem conectar o palco.
 
 Na mesa sem cena, se a consulta inicial ou a paginação receber HTTP 401, 403 ou 404, o painel permanece aberto com “Acesso ao histórico indisponível” e **Fechar**. O hook oculta os registros em cache e o painel esconde a paginação.
 

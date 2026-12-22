@@ -2,7 +2,7 @@
 
 ## Executado em 22/12/2026
 
-- **Servidor (Vitest, MongoDB temporário):** `dice-visibility`, `checks`, `dice-rolls`, `combat`, `realtime-room` e `analysis/pipeline`. Cobrem quem lê cada rolagem, a paginação, a entrega dirigida na sala, clique duplo, disputa entre cancelar e responder, CD fora de respostas e eventos do jogador, e análise só com rolagens públicas.
+- **Servidor (Vitest, MongoDB temporário):** `dice-visibility`, `checks`, `dice-rolls`, `combat`, `realtime-room`, `analysis/pipeline` e `analysis/review`. Cobrem quem lê cada rolagem, a paginação, a entrega dirigida na sala, clique duplo, disputa entre cancelar e responder, CD fora de respostas e eventos do jogador, e análise só com rolagens públicas.
 - **Telas (Vitest, happy-dom):** `roll-destination`, `checks`, `table-dice*` e `combat-*`.
 - **Aparência:** os componentes reais foram abertos no Chromium com **dados fictícios e sem servidor**, em 1100 px e 390 px.
 
@@ -14,12 +14,37 @@
 | Painel de testes do mestre | [JPG](dnd-104/painel.jpg) |
 | Selos no histórico | [JPG](dnd-104/selos.jpg) |
 
-## Pendente
+## Ensaio com três contas
 
-O ensaio com três contas em navegadores reais, pela rede do Hocuspocus, **ainda não foi executado**. O roteiro está em `dev/campaign-maps/table-checks.cjs` e também nunca rodou: pode precisar de ajustes na primeira vez. Ele exige o arquivo privado do namespace de prévia, conforme o [laboratório da DND-110](validacao-dnd-110.md):
+Executado em 22/12/2026 com `dev/campaign-maps/table-checks.cjs`: três contas em Chromium (Lia, mestre; Rui e Ada, jogadores), rotas e sala reais, MongoDB temporário e transporte por WebSocket do Hocuspocus. Todas as verificações passaram. Os números medidos estão em [resultados.json](dnd-104/resultados.json).
+
+| Situação | Observado |
+| --- | --- |
+| Secreta do mestre, privada de Rui e pública de Ada | Histórico HTTP: Lia lê 3, Rui 2 e Ada 1. Nos pacotes, a secreta não chega a Rui nem a Ada, e a privada não chega a Ada. |
+| Clique duplo de Rui em duas abas | 1 rolagem gravada. |
+| Rui (duas abas) e Ada respondem juntos, com clique duplo | 2 rolagens gravadas. Cada um recebe só o próprio alvo. |
+| Rui perde a permissão com duas abas abertas e uma tenta reconectar enquanto o mestre rola em privado para ele | HTTP 403 em rolagens e testes, e nenhum pacote da rolagem em nenhuma aba. Ada não vê avanço de revisão nem de sequência. Ao recuperar o acesso, Rui encontra a rolagem no histórico. |
+| Teste às cegas, com a página recarregada | A confirmação volta, sem total. O resultado não chega a Rui. |
+| CD secreta | Nenhum pacote ou resposta dos jogadores traz CD ou sucesso. A mesma busca encontra os campos nos pacotes do mestre. |
+| Cancelamento | O jogador vê "Teste cancelado." e nada é rolado. |
+| 390, 980 e 1920 px | O card não cobre o botão do d20 na barra. |
+
+Imagens: [secreta](dnd-104/destino-secreta.jpg), [privada](dnd-104/destino-privada.jpg), [pedido do mestre](dnd-104/pedido-mestre.jpg), [pedido no jogador](dnd-104/pedido-jogador.jpg), [resultado no mestre](dnd-104/resultado-mestre.jpg), [resultado no jogador](dnd-104/resultado-jogador.jpg), [dois respondentes](dnd-104/dois-respondentes.jpg), [acesso revogado](dnd-104/acesso-revogado.jpg), [às cegas após recarregar](dnd-104/cegas-recarregado.jpg), [390 px](dnd-104/jogador-390.jpg), [980 px](dnd-104/jogador-980.jpg) e [1920 px](dnd-104/jogador-1920.jpg).
+
+**Agente do Diário:** verificado em `tests/backend/campaigns/analysis/review.test.ts`, com MongoDB real. Um crítico público, um secreto e um privado passam pela análise, com tudo aprovado e publicado, e as sete ferramentas do agente são executadas como mestre e como jogadores (a leitura do capítulo, só como mestre, porque ele nasce "Só mestre"). Só o público aparece e é contado. O teste falha se o filtro de `facts.ts` for retirado.
+
+### O que o ensaio não cobre
+
+- Login e perfis são simulados: a revogação é aplicada no ponto em que a rota e a sala consultam a permissão.
+- O Hocuspocus foi uma instância local isolada, com chave própria, e não o serviço compartilhado.
+- O agente não foi consultado em conversa com um modelo real. O teste cobre tudo o que as ferramentas entregam a ele.
+
+### Como repetir
+
+O arquivo de `LAB_HOCUS_FILE` define `HOCUSPOCUS_DNDICASPREVIEW_KEY`. `LAB_HOCUS_PORT` aponta para um Hocuspocus próprio; sem ela, usa a porta 3011. `LAB_FAILURES` recebe capturas das três telas em caso de falha.
 
 ```sh
-LAB_HOCUS_FILE=… NODE_PATH=…/s3rver/node_modules node dev/campaign-maps/table.cjs --checks --no-video
+LAB_HOCUS_PORT=… LAB_HOCUS_FILE=… NODE_PATH=…/s3rver/node_modules node dev/campaign-maps/table.cjs --checks --no-video
 ```
 
 ## Roteiro manual na prévia

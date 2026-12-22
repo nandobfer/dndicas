@@ -1,0 +1,38 @@
+{
+  "historico": {
+    "mestre": 8,
+    "rui": 6,
+    "ada": 4
+  },
+  "pacotesRecebidos": {
+    "rui": 110,
+    "ada": 52
+  },
+  "secretaDoMestre": {
+    "rui": 0,
+    "ada": 0
+  },
+  "privadaDeRui": {
+    "ada": 0
+  },
+  "rolagensComCliqueDuploEDuasAbas": 1,
+  "rolagensComDoisRespondentes": 2,
+  "revogacao": {
+    "http": [
+      403,
+      403
+    ],
+    "pacotesDaPrivada": {
+      "rui": 0,
+      "ada": 0
+    },
+    "avancoVistoPorAda": {
+      "revisao": 0,
+      "sequencia": 0
+    }
+  },
+  "mensagensComDificuldadeOuSucesso": {
+    "jogadores": 0,
+    "mestre": 5
+  }
+}
