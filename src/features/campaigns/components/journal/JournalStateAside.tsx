@@ -1,0 +1,127 @@
+"use client"
+
+import { useState } from "react"
+import { motion } from "framer-motion"
+import { Pencil, ScrollText, Send } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { Label } from "@/components/ui/opex/label"
+import { Textarea } from "@/components/ui/opex/textarea"
+import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
+import { RarityChip } from "@/features/campaign-shared/components/visuals"
+import { JOURNAL_STATE_FIELDS, StateCard, useStateItemVariants, type JournalStateFieldsValue } from "@/features/campaign-shared/journal/StateCard"
+import { rarityColors } from "@/lib/config/colors"
+import { JOURNAL_LIMITS } from "../../journal/constants"
+import type { JournalSummaryDto } from "../../journal/types"
+import { isJournalConflict, useCampaignJournalActions } from "../../hooks/useCampaignJournal"
+import { CampaignJournalTargetLink } from "./journal-navigation"
+
+/** Situação atual publicada (um único estado para o grupo) e as missões ativas; o mestre edita o rascunho e publica. */
+export function JournalStateAside({ summary, color }: { summary: JournalSummaryDto; color: string }) {
+    const itemVariants = useStateItemVariants()
+    const [editing, setEditing] = useState(false)
+    const actions = useCampaignJournalActions(summary.campaignId)
+    const draft = summary.canEdit ? summary.state.draft : undefined
+    const quests = summary.activeQuests.length > 0 && (
+        <motion.div variants={itemVariants} className="space-y-1.5 border-t border-white/10 pt-3" data-testid="journal-active-quests">
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-white/50">
+                <ScrollText className="h-3.5 w-3.5" aria-hidden /> Missões ativas
+            </p>
+            <ul className="space-y-1 text-sm">
+                {summary.activeQuests.map((quest) => (
+                    <li key={quest.id}>
+                        <CampaignJournalTargetLink campaignId={summary.campaignId} target={{ entryId: quest.id, kind: "quest" }} className="text-white/85 hover:text-white hover:underline">
+                            {quest.title}
+                        </CampaignJournalTargetLink>
+                    </li>
+                ))}
+            </ul>
+        </motion.div>
+    )
+    return (
+        <>
+            <StateCard
+                state={summary.state}
+                color={color}
+                emptyText={summary.canEdit ? "Nada publicado ainda. Escreva a cena, o local e a decisão aguardada para o grupo." : "O mestre ainda não publicou a situação atual da campanha."}
+                badge={draft?.dirty ? <RarityChip color={rarityColors.legendary}>Rascunho não publicado</RarityChip> : undefined}
+                extra={quests || undefined}
+                collapsible
+                headerActions={
+                    draft && summary.status === "active" ? (
+                        <div className="flex gap-1">
+                            <Button size="sm" variant="ghost" onClick={() => setEditing(true)} aria-label="Editar situação atual">
+                                <Pencil aria-hidden />
+                            </Button>
+                            {draft.dirty && (
+                                <Button size="sm" variant="ghost" onClick={() => actions.publishState.mutate({ revision: draft.revision })} disabled={actions.publishState.isPending} aria-label="Publicar situação atual">
+                                    <Send aria-hidden />
+                                </Button>
+                            )}
+                        </div>
+                    ) : undefined
+                }
+            />
+            {editing && draft && <StateEditor campaignId={summary.campaignId} draft={draft} onClose={() => setEditing(false)} />}
+        </>
+    )
+}
+
+function StateEditor({ campaignId, draft, onClose }: { campaignId: string; draft: NonNullable<JournalSummaryDto["state"]["draft"]>; onClose: () => void }) {
+    const actions = useCampaignJournalActions(campaignId)
+    const initial: JournalStateFieldsValue = { scene: draft.scene, location: draft.location, situation: draft.situation, pendingDecision: draft.pendingDecision }
+    const [form, setForm] = useState(initial)
+    const [revision, setRevision] = useState(draft.revision)
+    const [conflict, setConflict] = useState(false)
+    const [discard, setDiscard] = useState(false)
+    const changed = JOURNAL_STATE_FIELDS.some((field) => form[field.key] !== initial[field.key])
+    const close = () => (changed ? setDiscard(true) : onClose())
+    const save = (publish: boolean) =>
+        actions.saveState.mutate(
+            { revision, input: form },
+            {
+                onSuccess: (state) => {
+                    if (publish && state.draft) actions.publishState.mutate({ revision: state.draft.revision }, { onSuccess: onClose })
+                    else onClose()
+                },
+                onError: (error) => setConflict(isJournalConflict(error)),
+            },
+        )
+    const pending = actions.saveState.isPending || actions.publishState.isPending
+    return (
+        <GlassModal open onOpenChange={(open) => !open && close()}>
+            <GlassModalContent size="lg" data-testid="journal-state-editor">
+                <GlassModalTitle>Situação atual</GlassModalTitle>
+                <GlassModalDescription>O grupo vê a versão publicada; o rascunho fica só com você até publicar.</GlassModalDescription>
+                <div className="mt-4 space-y-3">
+                    {JOURNAL_STATE_FIELDS.map((field) => (
+                        <div key={field.key} className="space-y-1">
+                            <Label htmlFor={`journal-state-${field.key}-input`}>{field.label}</Label>
+                            <Textarea id={`journal-state-${field.key}-input`} rows={field.key === "situation" ? 4 : 2} maxLength={JOURNAL_LIMITS.stateField} value={form[field.key]} onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))} />
+                        </div>
+                    ))}
+                    {conflict && (
+                        <p className="text-xs text-amber-300" role="alert">
+                            A situação mudou em outra aba. Seu texto continua aqui.{" "}
+                            <button type="button" className="underline" onClick={() => (setRevision(draft.revision), setConflict(false))}>
+                                Salvar por cima da versão atual
+                            </button>
+                        </p>
+                    )}
+                </div>
+                <GlassModalFooter className="mt-4">
+                    <Button variant="ghost" onClick={close} disabled={pending}>
+                        Cancelar
+                    </Button>
+                    <Button variant="outline" onClick={() => save(false)} disabled={pending}>
+                        Salvar rascunho
+                    </Button>
+                    <Button onClick={() => save(true)} disabled={pending}>
+                        Salvar e publicar
+                    </Button>
+                </GlassModalFooter>
+            </GlassModalContent>
+            <ConfirmDialog open={discard} onOpenChange={setDiscard} title="Descartar alterações?" description="O que você mudou na situação atual será perdido." confirmLabel="Descartar" variant="destructive" onConfirm={onClose} />
+        </GlassModal>
+    )
+}

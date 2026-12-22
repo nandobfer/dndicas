@@ -25,6 +25,7 @@ import { campaignRoutes } from "../routes"
 import { CampaignDialog } from "./CampaignDialog"
 import {CampaignCall} from './call/CampaignCall'
 import { History } from './recordings/History'
+import { CampaignJournalButton } from "./journal/JournalWindow"
 import { CampaignBadges } from "./CampaignCard"
 import { ParticipantColorPicker } from "./ParticipantColorPicker"
 import { CampaignPreparation } from "./preparation/CampaignPreparation"
@@ -133,6 +134,7 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                                 </Link>
                             </Button>
                         )}
+                        <CampaignJournalButton campaignId={id} size="default" />
                         {active && owner && (
                             <>
                                 <Button variant="outline" onClick={() => setEditing(true)}>

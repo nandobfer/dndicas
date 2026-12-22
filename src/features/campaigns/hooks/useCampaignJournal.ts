@@ -1,0 +1,150 @@
+"use client"
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { toast } from "sonner"
+import { useAuth } from "@/core/hooks/useAuth"
+import { useDebounce } from "@/core/hooks/useDebounce"
+import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
+import type { ApiResponse } from "@/lib/types/api"
+import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
+import type { JournalEntryInput, JournalNoteInput, JournalStateInput } from "../journal/schema"
+import type { JournalEntryDraftDto, JournalEntryDto, JournalEntryPage, JournalGalleryItem, JournalNoteDto, JournalSearchDto, JournalStateDto, JournalSubjectOption, JournalSummaryDto, JournalTimelineItem, JournalVersionDto } from "../journal/types"
+
+/**
+ * Diário das campanhas com mestre humano (DND-102). As chaves ficam sob `["campaigns", userId, campaignId, "journal"]`:
+ * o `campaigns.journal.changed` (só para os afetados) invalida tudo de uma vez pelo `useCampaignRealtime`.
+ */
+export const campaignJournalKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "journal"] as const
+
+const path = (campaignId: string) => `/campaigns/${campaignId}/journal`
+
+export const CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS = 300
+
+function useKey(campaignId: string) {
+    const { userId } = useAuth()
+    return campaignJournalKey(userId, campaignId)
+}
+
+export function useCampaignJournalSummary(campaignId: string, enabled = true) {
+    const key = useKey(campaignId)
+    return useQuery({
+        queryKey: [...key, "summary"],
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalSummaryDto>>(`${path(campaignId)}/summary`, { signal })).data),
+        retry: false,
+        enabled,
+    })
+}
+
+export function useCampaignJournalEntries(campaignId: string, kinds: readonly JournalEntryKind[], status: JournalEntryStatus | null = null, enabled = true) {
+    const key = useKey(campaignId)
+    return useInfiniteQuery({
+        queryKey: [...key, "entries", kinds.join(","), status],
+        initialPageParam: null as string | null,
+        queryFn: async ({ pageParam, signal }) =>
+            unwrapApi((await api.get<ApiResponse<JournalEntryPage>>(`${path(campaignId)}/entries`, { signal, params: { kind: kinds.join(","), ...(status ? { status } : {}), ...(pageParam ? { cursor: pageParam } : {}) } })).data),
+        getNextPageParam: (last) => last.next,
+        enabled,
+    })
+}
+
+export function useCampaignJournalTimeline(campaignId: string, enabled = true) {
+    const key = useKey(campaignId)
+    return useQuery({ queryKey: [...key, "timeline"], queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalTimelineItem[]>>(`${path(campaignId)}/timeline`, { signal })).data), enabled })
+}
+
+export function useCampaignJournalGallery(campaignId: string, enabled = true) {
+    const key = useKey(campaignId)
+    return useQuery({ queryKey: [...key, "gallery"], queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalGalleryItem[]>>(`${path(campaignId)}/gallery`, { signal })).data), enabled })
+}
+
+export function useCampaignJournalNotes(campaignId: string, enabled = true) {
+    const key = useKey(campaignId)
+    return useInfiniteQuery({
+        queryKey: [...key, "notes"],
+        initialPageParam: null as string | null,
+        queryFn: async ({ pageParam, signal }) => unwrapApi((await api.get<ApiResponse<{ items: JournalNoteDto[]; next: string | null }>>(`${path(campaignId)}/notes`, { signal, params: pageParam ? { cursor: pageParam } : {} })).data),
+        getNextPageParam: (last) => last.next,
+        enabled,
+    })
+}
+
+export function useCampaignJournalVersions(campaignId: string, entryId: string | null) {
+    const key = useKey(campaignId)
+    return useQuery({
+        queryKey: [...key, "versions", entryId],
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalVersionDto[]>>(`${path(campaignId)}/entries/${entryId}/versions`, { signal })).data),
+        enabled: Boolean(entryId),
+    })
+}
+
+export function useCampaignJournalDraft(campaignId: string, entryId: string | null) {
+    const key = useKey(campaignId)
+    return useQuery({
+        queryKey: [...key, "draft", entryId],
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalEntryDraftDto>>(`${path(campaignId)}/entries/${entryId}/draft`, { signal })).data),
+        enabled: Boolean(entryId),
+        gcTime: 0,
+        retry: false,
+    })
+}
+
+export function useCampaignJournalSubjects(campaignId: string, enabled: boolean) {
+    const key = useKey(campaignId)
+    return useQuery({ queryKey: [...key, "subjects"], queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalSubjectOption[]>>(`${path(campaignId)}/subjects`, { signal })).data), enabled })
+}
+
+/** Busca com espera: só consulta com o termo mínimo (o servidor recusa o resto com 400). */
+export function useCampaignJournalSearch(campaignId: string, term: string) {
+    const key = useKey(campaignId)
+    const query = useDebounce(term.trim(), CAMPAIGN_JOURNAL_SEARCH_DEBOUNCE_MS)
+    const ready = query.length >= JOURNAL_LIMITS.queryMin
+    const search = useQuery({
+        queryKey: [...key, "search", query],
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<JournalSearchDto>>(`${path(campaignId)}/search`, { signal, params: { q: query } })).data),
+        enabled: ready,
+        retry: false,
+        staleTime: 15_000,
+    })
+    return { ...search, query, ready, pending: term.trim() !== query }
+}
+
+const operation = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(16)}-0000-4000-8000-${Math.random().toString(16).slice(2, 14).padEnd(12, "0")}`)
+
+/** Conflito de revisão (409): o editor mantém o rascunho e avisa. */
+export const isJournalConflict = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status === 409
+
+/** Escritas do diário. Cada uma manda `X-Operation` (criação) ou `If-Match` (revisão); o servidor confere tudo de novo. */
+export function useCampaignJournalActions(campaignId: string) {
+    const key = useKey(campaignId)
+    const client = useQueryClient()
+    const base = path(campaignId)
+    const refresh = () => client.invalidateQueries({ queryKey: key })
+    const fail = (error: unknown) => {
+        if (!isJournalConflict(error)) toast.error(apiErrorMessage(error, "Não foi possível salvar o diário."))
+    }
+    const unwrap = <T>(promise: Promise<{ data: ApiResponse<T> }>) => promise.then((response) => unwrapApi(response.data))
+    const useWrite = <I, T>(fn: (input: I) => Promise<T>, success?: string) =>
+        useMutation({
+            mutationFn: fn,
+            onSuccess: () => {
+                if (success) toast.success(success)
+            },
+            onError: fail,
+            onSettled: refresh,
+        })
+    const revision = (value: number) => ({ headers: { "If-Match": String(value) } })
+
+    return {
+        createEntry: useWrite((input: JournalEntryInput) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries`, input, { headers: { "X-Operation": operation() } })), "Rascunho salvo."),
+        updateEntry: useWrite(({ id, revision: value, input }: { id: string; revision: number; input: JournalEntryInput }) => unwrap<JournalEntryDraftDto>(api.patch(`${base}/entries/${id}`, input, revision(value))), "Rascunho salvo."),
+        publishEntry: useWrite(({ id, revision: value, correction = "" }: { id: string; revision: number; correction?: string }) => unwrap<JournalEntryDto>(api.post(`${base}/entries/${id}/publish`, { correction }, revision(value))), "Entrada publicada."),
+        unpublishEntry: useWrite(({ id, revision: value }: { id: string; revision: number }) => unwrap<JournalEntryDto>(api.post(`${base}/entries/${id}/unpublish`, {}, revision(value))), "Entrada despublicada."),
+        deleteEntry: useWrite(({ id, revision: value }: { id: string; revision: number }) => unwrap<{ id: string }>(api.delete(`${base}/entries/${id}`, revision(value))), "Entrada excluída."),
+        restoreVersion: useWrite(({ id, version, revision: value }: { id: string; version: number; revision: number }) => unwrap<JournalEntryDraftDto>(api.post(`${base}/entries/${id}/versions/${version}/restore`, {}, revision(value))), "Versão restaurada no rascunho."),
+        saveState: useWrite(({ revision: value, input }: { revision: number; input: JournalStateInput }) => unwrap<JournalStateDto>(api.put(`${base}/state`, input, revision(value))), "Rascunho da situação salvo."),
+        publishState: useWrite(({ revision: value }: { revision: number }) => unwrap<JournalStateDto>(api.post(`${base}/state/publish`, {}, revision(value))), "Situação publicada."),
+        createNote: useWrite((input: JournalNoteInput) => unwrap<JournalNoteDto>(api.post(`${base}/notes`, input, { headers: { "X-Operation": operation() } })), "Nota salva."),
+        updateNote: useWrite(({ id, revision: value, input }: { id: string; revision: number; input: JournalNoteInput }) => unwrap<JournalNoteDto>(api.patch(`${base}/notes/${id}`, input, revision(value))), "Nota salva."),
+        deleteNote: useWrite(({ id, revision: value }: { id: string; revision: number }) => unwrap<{ id: string }>(api.delete(`${base}/notes/${id}`, revision(value))), "Nota excluída."),
+    }
+}

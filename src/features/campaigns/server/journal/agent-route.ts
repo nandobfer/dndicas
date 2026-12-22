@@ -16,7 +16,8 @@ import { journalAccount } from "./route"
  * status, sessões, mensagens (só texto: sem arquivos), stream e interrupção; não há jobs, arquivos nem ações. Cada pedido
  * revalida `campaigns.play`, `campaigns.journal.agent` e o vínculo; a sessão de outra campanha ou do Opex global = 404.
  */
-const messageSchema = z.strictObject({ text: z.string().trim().min(1, "Escreva uma mensagem").max(20000, "Mensagem longa demais") })
+// O chat comum manda `fileIds` (vazio); aqui não há arquivos.
+const messageSchema = z.strictObject({ text: z.string().trim().min(1, "Escreva uma mensagem").max(20000, "Mensagem longa demais"), fileIds: z.array(z.string()).max(0, "O agente do diário não recebe arquivos.").optional() })
 
 async function scopeOf(campaignId: string) {
     const actor = await journalAccount()

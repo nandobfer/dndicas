@@ -9,6 +9,7 @@ import { OpexComposer, type OpexComposerHandle } from "./OpexComposer"
 import { OpexDropZone } from "./OpexDropZone"
 import { OpexEmptyChat } from "./OpexEmptyChat"
 import { OpexUnavailable } from "./OpexChat"
+import { useOpexScope } from "../OpexScopeProvider"
 
 /**
  * Nova sessão ainda não criada: a primeira mensagem cria a sessão e abre a aba dela. Anexar um
@@ -16,6 +17,8 @@ import { OpexUnavailable } from "./OpexChat"
  */
 export function OpexDraftChat({ onCreated }: { onCreated: (sessionId: string, draftText?: string) => void }) {
     const view = useOpexView()
+    const { chat } = useOpexScope()
+    const allowFiles = chat?.files ?? true
     const create = useCreateOpexSession()
     const uploads = useOpexUploads(null)
     const composerRef = useRef<OpexComposerHandle>(null)
@@ -36,7 +39,7 @@ export function OpexDraftChat({ onCreated }: { onCreated: (sessionId: string, dr
     }
 
     return (
-        <OpexDropZone onFiles={attach} disabled={Boolean(disabledReason)}>
+        <OpexDropZone onFiles={attach} disabled={Boolean(disabledReason) || !allowFiles}>
             {disabledReason && <OpexUnavailable reason={disabledReason} />}
             <OpexEmptyChat onPick={start} disabled={Boolean(disabledReason) || create.isPending} />
             <OpexComposer
@@ -48,6 +51,8 @@ export function OpexDraftChat({ onCreated }: { onCreated: (sessionId: string, dr
                 sending={create.isPending}
                 stopping={false}
                 disabledReason={disabledReason}
+                allowFiles={allowFiles}
+                placeholder={chat?.placeholder}
             />
         </OpexDropZone>
     )

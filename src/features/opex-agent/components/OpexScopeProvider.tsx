@@ -31,6 +31,19 @@ export interface OpexUiScope {
     settingsHref: string | null
     status: OpexStatusDto | undefined
     statusLoading: boolean
+    /**
+     * Ajustes do chat para um escopo restrito (ex.: o agente de consulta do diário de uma campanha, DND-102): título,
+     * descrição e sugestões do estado vazio, texto do campo e se aceita arquivos. Sem `chat`, o painel é o de sempre.
+     */
+    chat?: OpexChatCustomization
+}
+
+export interface OpexChatCustomization {
+    title: string
+    description: string
+    suggestions: readonly string[]
+    placeholder: string
+    files: boolean
 }
 
 export const OPEX_SETTINGS_PAGE_HREF = `/integracoes/ia?aba=${OPEX_AI_TAB}`
@@ -79,4 +92,9 @@ export function OpexScopeProvider({ children }: { children: ReactNode }) {
 
 export function useOpexScope(): OpexUiScope {
     return useContext(OpexScopeContext)
+}
+
+/** Escopo montado por outro módulo (rotas, cache, canal e chat próprios) para o mesmo painel do Agente Opex. */
+export function OpexScopeValueProvider({ value, children }: { value: OpexUiScope; children: ReactNode }) {
+    return <OpexScopeContext.Provider value={value}>{children}</OpexScopeContext.Provider>
 }
