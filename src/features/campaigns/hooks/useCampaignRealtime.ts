@@ -101,6 +101,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.recordingRevoked, revokeRecording)
         const sound = (detail: unknown) => window.dispatchEvent(new CustomEvent("campaign-sound", { detail }))
         channel.bind(CAMPAIGN_EVENTS.sound, sound)
+        // Avisos perdidos enquanto o canal esteve fora: sem campanha no detalhe, a mesa aberta relê os canais.
+        const soundResync = () => sound({})
+        channel.bind("pusher:subscription_succeeded", soundResync)
         const mediaEvents=[CAMPAIGN_EVENTS.media,CAMPAIGN_EVENTS.generation,CAMPAIGN_EVENTS.shared,CAMPAIGN_EVENTS.mediaRevoked,'pusher:subscription_succeeded']
         const handlers=mediaEvents.map(event=>(data?:{campaignId?:string;shareId?:string})=>{
             window.dispatchEvent(new CustomEvent('campaign-media',{detail:{...data,revoked:event===CAMPAIGN_EVENTS.mediaRevoked,shared:event===CAMPAIGN_EVENTS.shared}}))
@@ -109,6 +112,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         return () => {
             mediaEvents.forEach((event,i)=>channel.unbind(event,handlers[i]))
             channel.unbind(CAMPAIGN_EVENTS.sound, sound)
+            channel.unbind("pusher:subscription_succeeded", soundResync)
             unbindTable()
             channel.unbind(CAMPAIGN_EVENTS.recording, currentRecording)
             channel.unbind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)

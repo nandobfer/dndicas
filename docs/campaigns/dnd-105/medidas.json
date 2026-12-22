@@ -1,10 +1,18 @@
 {
-  "entrada: diferença musica (ms)": 237,
-  "entrada: diferença ambiente (ms)": 229,
-  "retomada: diferença musica (ms)": 244,
-  "recarga: diferença musica (ms)": 313,
-  "reconexão: diferença musica (ms)": 128,
-  "reconexão: diferença ambiente (ms)": 287,
+  "entrada: diferença musica (ms)": 230,
+  "entrada: diferença ambiente (ms)": 228,
+  "retomada: diferença musica (ms)": 230,
+  "recarga: diferença musica (ms)": 349,
+  "Preparação cobre o som (computador)": true,
+  "Preparação cobre o som (celular)": true,
+  "Queda da sala: tempo até a nova leitura (s)": 11.8,
+  "Queda da sala: variação da posição pausada (ms)": 0,
+  "Queda da sala: desvio da música em repetição (ms)": 18,
+  "Queda da sala: volume da música antes e depois (%)": "5 → 10",
+  "Queda da sala: volume do ambiente antes e depois (%)": "60 → 60",
+  "Queda da sala: efeitos repetidos": 0,
+  "reconexão: diferença musica (ms)": 160,
+  "reconexão: diferença ambiente (ms)": 209,
   "mensagens de som em 5 s tocando": 0,
-  "maior mensagem da sala (caracteres)": 629
+  "maior mensagem da sala (caracteres)": 762
 }

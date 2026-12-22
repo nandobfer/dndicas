@@ -6,14 +6,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../test-utils"
 import { SoundPanel } from "@/features/campaigns/components/sound/SoundWindow"
 import { useCampaignSound, type CampaignSoundState } from "@/features/campaigns/hooks/useCampaignSound"
+import { useCampaignRealtime } from "@/features/campaigns/hooks/useCampaignRealtime"
 import { initialChannels } from "@/features/campaigns/sound/playback"
 import { personalDefaults } from "@/features/campaigns/sound/preferences"
-import { silentHeard } from "@/features/campaigns/sound/engine"
+import { silentHeard, SoundEngine } from "@/features/campaigns/sound/engine"
 import { soundLibrary, type SoundRequest, type SoundView } from "@/features/campaigns/sound/schema"
 import type { TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Campaign } from "@/features/campaigns/types"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
+const pusher = vi.hoisted(() => {
+    const bound = new Map<string, Set<(data?: unknown) => void>>()
+    return {
+        emit: (event: string, data?: unknown) => bound.get(event)?.forEach((run) => run(data)),
+        channel: {
+            bind: (event: string, run: () => void) => void bound.set(event, (bound.get(event) ?? new Set()).add(run)),
+            unbind: (event: string, run: () => void) => void bound.get(event)?.delete(run),
+        },
+    }
+})
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => true, acquireChannel: () => pusher.channel, releaseChannel: vi.fn(), getPusherClient: vi.fn() }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), api: http }))
 
 const campaign = (role: "owner" | "player") => ({ id: "c", me: { id: "m", userId: "u", role }, members: [] }) as unknown as Campaign
@@ -179,5 +192,62 @@ describe("comandos do som", () => {
         await act(() => result.current.command({ action: "stop", channel: "musica" }))
         expect(result.current.error).toBe("O som mudou em outro lugar.")
         expect(result.current.channels!.musica.revision).toBe(7)
+    })
+    describe("avisos por Pusher", () => {
+        const online = (room: Partial<TableSession> | null) =>
+            renderHook(
+                () => {
+                    useCampaignRealtime("u", "c")
+                    return useCampaignSound(campaign("player"), room as TableSession, false, false)
+                },
+                { wrapper: ({ children }) => <Provider>{children}</Provider> },
+            )
+        const changed = (over: object) => act(() => pusher.emit("campaigns.sound.changed", { campaignId: "c", ...over }))
+
+        it("voltar a assinar relê os canais e recupera a pausa perdida, sem efeito antigo", async () => {
+            const effect = vi.spyOn(SoundEngine.prototype, "effect").mockResolvedValue()
+            const at = (revision: number, status: "tocando" | "pausado") => {
+                const next = view(revision)
+                next.channels.musica = { ...next.channels.musica, durationMs: music.duracaoMs, status, positionMs: 4000, startedAt: status === "tocando" ? Date.now() : null }
+                return next
+            }
+            http.get.mockResolvedValue({ data: { data: at(1, "tocando") } })
+            const { result } = online(null)
+            await waitFor(() => expect(result.current.channels?.musica.status).toBe("tocando"))
+            // O mestre pausou enquanto o Pusher estava fora: nenhum aviso chegou.
+            http.get.mockResolvedValue({ data: { data: at(2, "pausado") } })
+            act(() => pusher.emit("pusher:subscription_succeeded", {}))
+            await waitFor(() => expect(result.current.channels?.musica).toMatchObject({ status: "pausado", positionMs: 4000, revision: 2 }))
+            expect(effect).not.toHaveBeenCalled()
+            effect.mockRestore()
+        })
+        it("o aparelho na sala ignora o aviso que já aplicou e o de outra campanha", async () => {
+            const room = { ready: true } as unknown as TableSession
+            const { result } = online(room)
+            act(() => room.sound!({ type: "sound-state", state: view(3) }))
+            changed({ revisions: { musica: 3, ambiente: 0 } })
+            changed({ campaignId: "outra", revisions: { musica: 9, ambiente: 0 } })
+            expect(http.get).not.toHaveBeenCalled()
+            expect(result.current.channels!.musica.revision).toBe(3)
+        })
+        it("o aparelho sem sala da mesma conta lê a mudança que só chegou por Pusher", async () => {
+            http.get.mockResolvedValue({ data: { data: view(3) } })
+            const { result } = online(null)
+            await waitFor(() => expect(result.current.channels?.musica.revision).toBe(3))
+            http.get.mockResolvedValue({ data: { data: view(4) } })
+            changed({ revisions: { musica: 4, ambiente: 0 } })
+            await waitFor(() => expect(result.current.channels?.musica.revision).toBe(4))
+            expect(http.get).toHaveBeenCalledTimes(2)
+        })
+        it("o efeito que só chegou por Pusher vai ao motor, sem nova leitura do estado", async () => {
+            const effect = vi.spyOn(SoundEngine.prototype, "effect").mockResolvedValue()
+            http.get.mockResolvedValue({ data: { data: view(1) } })
+            online(null)
+            await waitFor(() => expect(http.get).toHaveBeenCalledOnce())
+            changed({ revisions: { musica: 1, ambiente: 0 }, effect: { id: "e", trackId: "t", at: 1 } })
+            expect(effect).toHaveBeenCalledWith({ id: "e", trackId: "t", at: 1 })
+            expect(http.get).toHaveBeenCalledOnce()
+            effect.mockRestore()
+        })
     })
 })

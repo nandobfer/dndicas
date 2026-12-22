@@ -280,9 +280,10 @@ it("som: entrada tardia recebe só o estado, por papel, e o Yjs não muda", asyn
     expect(JSON.stringify(sounds("2")[0])).not.toContain("Vilão")
     const before = encodeStateAsUpdate(doc)
     const effect = { id: crypto.randomUUID(), trackId: "e".repeat(24), at: Date.now(), title: "Rugido" }
-    const reached = [...soundListeners].flatMap((hear) => hear({ campaignId: scope.id, view: soundView, effect }))
-    expect(reached.sort()).toEqual(["gm", "p"])
-    expect([...soundListeners].flatMap((hear) => hear({ campaignId: "outra", view: soundView }))).toEqual([])
+    for (const hear of soundListeners) {
+        hear({ campaignId: "outra", view: soundView })
+        hear({ campaignId: scope.id, view: soundView, effect })
+    }
     await vi.waitFor(() => expect(sounds("2")).toHaveLength(2))
     expect(sounds("1")[1].effect.title).toBe("Rugido")
     const { title: _, ...hidden } = effect

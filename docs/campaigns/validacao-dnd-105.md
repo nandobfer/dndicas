@@ -9,27 +9,36 @@ Em 22/12/2026, três contextos Chromium (mestre e jogadores A e B) abriram a mes
 3. Pausar, retomar e mudar o volume da música não interrompeu o ambiente.
 4. Filtrar e fechar a janela não interrompeu o som.
 5. A silenciou os canais só para si; B continuou ouvindo. O ajuste voltou após recarregar.
-6. A faixa enviada pelo mestre tocou para os jogadores sem revelar o nome. O efeito disparou uma vez em cada navegador e não repetiu após 2,5 s sem rede nem após recarregar.
+6. A faixa enviada pelo mestre tocou para os jogadores sem revelar o nome. O efeito disparou uma vez em cada navegador e não repetiu após recarregar.
 7. Trocar a cena manteve o som, e o comando seguinte funcionou na sala nova.
 8. Duas abas do mesmo jogador: uma toca, a outra assume com **Ouvir nesta aba** e devolve ao fechar.
 9. O lobby ficou em silêncio e a volta à mesa abriu a janela em 390×844.
+10. Queda da sala de B, com o WebSocket fechado de fato, sem rede e sem avisos: a música em repetição deu a volta e o ambiente ficou pausado. Enquanto isso, o mestre mudou o volume da música e disparou um efeito. B foi readmitido na sala sem recarregar, manteve a posição e o volume do ambiente, seguiu na posição certa da música, recebeu o volume novo e não tocou o efeito perdido.
+11. A mesma conta em dois aparelhos, um na sala e outro só com o aviso (WebSocket recusado): os dois tocaram o efeito uma vez e receberam a pausa e a retomada.
+12. Com Som e Preparação abertas, em 1366×768 e em 390×844, a Preparação encobriu os canais. O botão **Som** e o atalho **Mostrar · Som da mesa** trouxeram os controles de volta sem fechar a outra janela.
 
 | Medida | Valor |
 |---|---:|
-| Entrada: diferença musica (ms) | 237 |
-| Entrada: diferença ambiente (ms) | 229 |
-| Retomada: diferença musica (ms) | 244 |
-| Recarga: diferença musica (ms) | 313 |
-| Reconexão: diferença musica (ms) | 128 |
-| Reconexão: diferença ambiente (ms) | 287 |
+| Entrada: diferença musica (ms) | 230 |
+| Entrada: diferença ambiente (ms) | 228 |
+| Retomada: diferença musica (ms) | 230 |
+| Recarga: diferença musica (ms) | 349 |
+| Queda da sala: tempo até a nova leitura (s) | 11,8 |
+| Queda da sala: variação da posição pausada (ms) | 0 |
+| Queda da sala: desvio da música em repetição (ms) | 18 |
+| Queda da sala: volume da música antes e depois (%) | 5 → 10 |
+| Queda da sala: volume do ambiente antes e depois (%) | 60 → 60 |
+| Queda da sala: efeitos repetidos | 0 |
+| Reconexão: diferença musica (ms) | 160 |
+| Reconexão: diferença ambiente (ms) | 209 |
 | Mensagens de som em 5 s tocando | 0 |
-| Maior mensagem da sala (caracteres) | 629 |
+| Maior mensagem da sala (caracteres) | 762 |
 
 As diferenças são entre os três navegadores na mesma máquina, com margem de medição das consultas do Playwright. O limite do roteiro é 1.500 ms.
 
 | Tela | Captura |
 |---|---|
-| Mestre | [canais](dnd-105/mestre.jpg) · [busca](dnd-105/acervo-busca.jpg) · [lista rolada](dnd-105/acervo-rolado.jpg) · [campanha](dnd-105/campanha.jpg) · [efeitos](dnd-105/efeitos.jpg) |
+| Mestre | [canais](dnd-105/mestre.jpg) · [busca](dnd-105/acervo-busca.jpg) · [lista rolada](dnd-105/acervo-rolado.jpg) · [campanha](dnd-105/campanha.jpg) · [efeitos](dnd-105/efeitos.jpg) · [som atrás da Preparação](dnd-105/som-atras-computador.jpg) · [som atrás, celular](dnd-105/som-atras-celular.jpg) · [som à frente](dnd-105/som-a-frente.jpg) |
 | Jogador | [janela](dnd-105/jogador.jpg) · [bloqueado](dnd-105/bloqueado.jpg) · [outra aba](dnd-105/outra-aba.jpg) · [celular](dnd-105/celular.jpg) |
 
 ## Importação
@@ -48,7 +57,7 @@ Requer `ffprobe` no PATH, além das dependências do [laboratório de mapas](ben
 
 - Nenhuma gravação real foi feita com LiveKit. A separação entre música e faixas de voz decorre do código: o motor não publica no LiveKit.
 - A redução por fala foi coberta por teste automatizado, sem chamada real.
-- O corte de rede do Playwright pode não derrubar um WebSocket já aberto. A retomada comprovada no navegador é a da recarga.
+- O corte de rede do Playwright não encerra um WebSocket nem um SSE já abertos. O roteiro fecha a conexão antes do corte e descarta os avisos durante a queda. A volta da assinatura do Pusher foi coberta por teste automatizado.
 - Safari, iOS, Firefox e aparelhos físicos não foram testados. O celular é um Chromium em tela estreita.
 - A emenda da repetição em MP3 não foi avaliada de ouvido.
 - Storage, Pusher e proxy de produção não foram exercitados.

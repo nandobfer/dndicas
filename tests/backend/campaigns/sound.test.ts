@@ -201,7 +201,6 @@ it("efeito sai uma vez, não entra no estado e o acesso do jogador expira", asyn
     const notices: SoundNotice[] = []
     soundListeners.add((notice) => {
         notices.push(notice)
-        return ["gm"]
     })
     const operation = randomUUID()
     const cmd = { action: "effect", trackId: track.id } as const
@@ -210,9 +209,9 @@ it("efeito sai uma vez, não entra no estado e o acesso do jogador expira", asyn
     expect(notices).toHaveLength(1)
     await vi.waitFor(() => expect(m.publish).toHaveBeenCalledTimes(1))
     const [targets, event, payload] = m.publish.mock.calls[0]!
-    expect(targets).toHaveLength(1)
+    expect(targets).toHaveLength(2)
     expect(event).toBe("campaigns.sound.changed")
-    expect(payload).toEqual({ campaignId: id, effect: { id: operation, trackId: track.id, at: expect.any(Number) } })
+    expect(payload).toEqual({ campaignId: id, revisions: { musica: 0, ambiente: 0 }, effect: { id: operation, trackId: track.id, at: expect.any(Number) } })
     m.user = "p1"
     expect(JSON.stringify((await json(await call("GET"))).data)).not.toContain(track.id)
     expect((await call("GET", `/files/${track.id}`)).status).toBe(200)
@@ -265,16 +264,17 @@ it("edita e exclui; faixa em uso é protegida e a selecionada num canal parado s
     expect([...files.keys()].some((key) => key.includes(track.id))).toBe(false)
     expect(recordAudit).toHaveBeenCalledTimes(3)
 })
-it("avisa por Pusher só quem as salas não alcançaram, sem áudio nem nome", async () => {
+it("avisa todas as contas por Pusher, mesmo as que têm um aparelho na sala, com revisões e sem áudio nem nome", async () => {
     await command({ action: "play", channel: "musica", trackId: music.id }, 0)
     await vi.waitFor(() => expect(m.publish).toHaveBeenCalledTimes(1))
     expect(m.publish.mock.calls[0]![0]).toHaveLength(2)
-    expect(m.publish.mock.calls[0]![2]).toEqual({ campaignId: id })
+    expect(m.publish.mock.calls[0]![2]).toEqual({ campaignId: id, revisions: { musica: 1, ambiente: 0 } })
     soundListeners.add(({ view }) => {
         expect(view(false).channels.musica.trackId).toBe(music.id)
-        return ["gm", "p1"]
     })
     await command({ action: "pause", channel: "musica" }, 1)
     await vi.waitFor(() => expect(m.publish).toHaveBeenCalledTimes(2))
-    expect(m.publish.mock.calls[1]![0]).toEqual([])
+    // O computador na sala não prova que o celular da mesma conta recebeu.
+    expect(m.publish.mock.calls[1]![0]).toEqual(m.publish.mock.calls[0]![0])
+    expect(m.publish.mock.calls[1]![2]).toEqual({ campaignId: id, revisions: { musica: 2, ambiente: 0 } })
 })

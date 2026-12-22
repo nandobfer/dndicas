@@ -16,6 +16,9 @@ const TICK = 2000
 const SPEECH_HOLD = 700
 const LOST = "Não foi possível confirmar com a mesa. Tente novamente."
 
+/** Sem campanha, é o pedido de releitura de quem voltou a assinar o canal. */
+type SoundNoticeDetail = { campaignId?: string; revisions?: Record<Channel, number>; effect?: SoundEffect }
+
 function listen(room: TableSession, listener: NonNullable<TableSession["sound"]>) {
     room.sound = listener
     return () => {
@@ -104,10 +107,13 @@ export function useCampaignSound(campaign: Campaign, room: TableSession | null |
             if (!document.hidden) void refresh()
         }
         const notice = (event: Event) => {
-            const { campaignId, effect } = (event as CustomEvent<{ campaignId: string; effect?: SoundEffect }>).detail
-            if (campaignId !== campaign.id) return
-            if (effect) void engine.current?.effect(effect)
-            else void refresh()
+            const { campaignId, revisions, effect } = (event as CustomEvent<SoundNoticeDetail>).detail
+            if (campaignId && campaignId !== campaign.id) return
+            if (effect) return void engine.current?.effect(effect)
+            // A sala costuma chegar antes: com estas revisões já aplicadas, não há o que ler.
+            const known = latest.current?.channels
+            if (known && revisions && channels.every((name) => known[name].revision >= revisions[name])) return
+            void refresh()
         }
         window.addEventListener("campaign-sound", notice)
         window.addEventListener("online", back)

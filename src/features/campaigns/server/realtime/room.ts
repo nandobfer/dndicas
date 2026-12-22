@@ -229,7 +229,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         })
     }
     const hear = ({ campaignId, view, effect }: SoundNotice) => {
-        if (closed || campaignId !== s.id) return []
+        if (closed || campaignId !== s.id) return
         const targets = [...peers].filter(([id, q]) => q.hearing && audible(id, q))
         queueSound(async () => {
             await Promise.all(
@@ -246,7 +246,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }),
             )
         })
-        return targets.map(([, q]) => q.actor.id)
     }
     async function commandSound(id: string, { type: _, ...input }: Extract<ReturnType<typeof packet.parse>, { type: "sound" }>) {
         const p = peers.get(id)

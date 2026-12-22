@@ -25,7 +25,8 @@ O script confere todos os arquivos antes de enviar, pula os íntegros e pode ser
 - `campaign_sound_states` tem um documento por campanha. Fica fora de `Campaign` porque `campaign.revision` invalida a projeção da mesa. Cada canal guarda faixa, situação, posição, `startedAt`, repetição, volume e a própria `revision`. A posição sai do relógio do servidor (`positionAt`), sem tráfego periódico; o fim sem repetição é inferido pela duração (`settle`).
 - O pedido leva o UUID da operação e a revisão do canal. UUID repetido devolve o estado atual sem aplicar de novo; o mesmo UUID com outro comando e a revisão antiga recebem 409.
 - `useCampaignSound` envia pela sala (`sound` → `sound-ack`/`sound-refused`). Sem sala ou sem resposta, repete por HTTP com o **mesmo** UUID. Arrastar o volume mantém um pedido em curso e só o último valor pendente.
-- `room.ts` atende o som em fila própria (`queueSound`): não espera nem atrasa luz e visão, e funciona em "Ver como". `announceSound` entrega às salas e avisa pelo Pusher (`campaigns.sound.changed`) quem elas não alcançaram; o cliente então consulta o estado.
+- `room.ts` atende o som em fila própria (`queueSound`): não espera nem atrasa luz e visão, e funciona em "Ver como". `announceSound` entrega às salas e avisa pelo Pusher (`campaigns.sound.changed`) todas as contas da campanha: uma conexão na sala não prova que os outros aparelhos da mesma conta receberam. O aviso leva as revisões dos canais, e o cliente só consulta o estado se estiver atrás delas; o efeito repetido é ignorado pelo ID.
+- A cada assinatura do canal Pusher, a mesa aberta relê o estado, porque os avisos perdidos na queda não são reenviados.
 - Efeitos são eventos com ID. Não entram no estado recuperado e são descartados se não começarem em 3 s.
 
 ## HTTP
@@ -47,6 +48,7 @@ Envio: MP3, M4A (AAC) ou WAV, conferidos por assinatura e `ffprobe`. OGG fica de
 - `SoundEngine` (`sound/engine.ts`) baixa a faixa inteira e toca um Blob. Ganho final = volume da mesa × ajuste pessoal × redução por fala. Há dois elementos por canal para a troca suave. A posição só é corrigida acima de 1,5 s de desvio.
 - O motor vive em `CampaignTable`, fora da janela: filtrar, minimizar, fechar ou trocar de cena não interrompe. O lobby fica em silêncio e a volta à mesa retoma na posição atual.
 - `SoundWindow` abre pelo botão **Som**. Os canais do mestre ficam fixos no topo quando a tela tem altura; os ajustes "Só para você" dele começam recolhidos.
+- Som e as janelas da preparação dividem a tela. `table/window-layer.ts` guarda quem está à frente: abrir, chamar de novo ou clicar traz a janela, sem fechar a outra. Com o som atrás, o atalho **Mostrar · Som da mesa** fica por cima, porque a Preparação pode encobrir o próprio botão **Som**. Janela nova da preparação precisa usar `useWindowLayer`.
 - Ajustes pessoais ficam em `localStorage`, por campanha e membro. "Abaixar o som quando alguém falar na chamada" vem ligado.
 - `sound/tab.ts` usa Web Locks para uma aba só tocar; a outra oferece **Ouvir nesta aba**.
 - Navegador que bloqueia o áudio mostra **Ativar som**; falha de arquivo mostra **Tentar novamente** só no canal afetado.
@@ -54,5 +56,7 @@ Envio: MP3, M4A (AAC) ou WAV, conferidos por assinatura e `ffprobe`. OGG fica de
 ## Verificação
 
 `sound-rules.test.ts`, `sound.test.ts`, `realtime-room.test.ts`, `sound-engine.test.ts` e `sound-panel.test.tsx`. Roteiro no navegador: `node dev/campaign-maps/table.cjs --sound --no-video`, com `LAB_SOUND_DIR`. Veja [validação e limites](../../docs/campaigns/validacao-dnd-105.md).
+
+No roteiro, uma queda precisa fechar o WebSocket antes de `setOffline`, que sozinho não encerra conexões abertas.
 
 Para medir bloqueio de áudio com Playwright, não use `evaluate` nem `locator` antes da medição: ambos contam como gesto do usuário e liberam o som.

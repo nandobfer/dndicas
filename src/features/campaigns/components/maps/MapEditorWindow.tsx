@@ -13,6 +13,7 @@ import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { MapViewport, type Control } from "./MapViewport"
 import { GridSettings } from "./GridSettings"
+import { useWindowLayer } from "../table/window-layer"
 
 export type { Control } from "./MapViewport"
 const tools = [
@@ -40,6 +41,7 @@ export default function MapEditorWindow({
     busy: boolean
     view: boolean
 }) {
+    const { layer } = useWindowLayer()
     const [base, saved] = useState(map),
         [name, rename] = useState(map.name),
         [mini, minimize] = useState(false),
@@ -160,7 +162,7 @@ export default function MapEditorWindow({
     }
     return createPortal(
         <>
-            <div className={mini ? "fixed bottom-3 left-3 z-[48]" : "pointer-events-none fixed inset-0 z-[48]"}>
+            <div className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer}`}>
                 <GlassWindow
                     id={map.id}
                     title={`Mapa · ${name}`}

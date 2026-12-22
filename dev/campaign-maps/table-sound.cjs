@@ -34,11 +34,33 @@ function probe() {
     window.labAudio = []
     window.labMeters = []
     window.labEffects = 0
+    window.labSources = new Map()
+    window.labSockets = []
+    window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+            super(...args)
+            window.labSockets.push(this)
+        }
+    }
+    // O corte de rede não derruba o SSE já aberto, que faz o papel do Pusher: na queda, os avisos se perdem como nele.
+    window.labLost = 0
+    window.EventSource = class extends EventSource {
+        constructor(...args) {
+            super(...args)
+            this.addEventListener("message", (event) => {
+                if (!window.labCut) return
+                window.labLost++
+                event.stopImmediatePropagation()
+            })
+        }
+    }
     // Só os elementos ligados ao grafo do som: a página cria outros, como os dos dados.
     const source = AudioContext.prototype.createMediaElementSource
     AudioContext.prototype.createMediaElementSource = function (el) {
         window.labAudio.push(el)
-        return source.call(this, el)
+        const node = source.call(this, el)
+        window.labSources.set(el, node)
+        return node
     }
     const connect = AudioNode.prototype.connect
     AudioNode.prototype.connect = function (to, ...rest) {
@@ -47,6 +69,7 @@ function probe() {
             connect.call(this, meter)
             window.labMeters.push(meter)
         }
+        this.labTo = to
         return connect.call(this, to, ...rest)
     }
     const start = AudioBufferSourceNode.prototype.start
@@ -84,12 +107,27 @@ const heard = (page) =>
         return { peak, musica: at(0), ambiente: at(2), effects: window.labEffects }
     })
 
+/** Posição, repetição e volume que chegam ao canal, mesmo pausado: elemento → ganho do elemento → ganho do canal. */
+const decks = (page) =>
+    page.evaluate(() => {
+        const read = (start) => {
+            const loaded = window.labAudio.slice(-4).slice(start, start + 2).filter((a) => a.src.startsWith("blob:")),
+                el = loaded.find((a) => !a.paused) ?? loaded[0]
+            return el && { src: el.src, time: el.currentTime, duration: el.duration, paused: el.paused, loop: el.loop, volume: Math.round(window.labSources.get(el).labTo.labTo.gain.value * 100), now: Date.now() }
+        }
+        return { musica: read(0), ambiente: read(2), effects: window.labEffects, sockets: window.labSockets.length }
+    })
+
 exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     fs.mkdirSync(out, { recursive: true })
     const [m, a, b] = pages,
         report = {},
         frames = [],
         errors = []
+    let admissions = 0
+    b.on("response", (response) => {
+        if (response.url().endsWith("/realtime/access") && response.ok()) admissions++
+    })
     const shot = (page, name) => page.screenshot({ path: `${out}/${name}.jpg`, quality: 80, animations: "disabled" })
     const ready = async (page) => {
         await page.locator('canvas[aria-label="Mapa"][aria-busy="false"]').last().waitFor()
@@ -101,14 +139,14 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
         await page.getByRole("button", { name: /^Som/ }).click()
         await panel(page).waitFor()
     }
-    const visible = async (locator) =>
-        assert.ok(
-            await locator.evaluate((el) => {
-                const r = el.getBoundingClientRect(),
-                    top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
-                return !!top && (el.contains(top) || top.contains(el))
-            }),
-        )
+    /** O ponto central do controle recebe o clique, sem outra janela por cima. */
+    const reachable = (locator) =>
+        locator.evaluate((el) => {
+            const r = el.getBoundingClientRect(),
+                top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+            return !!top && (el.contains(top) || top.contains(el))
+        })
+    const visible = async (locator) => assert.ok(await reachable(locator))
     const until = async (page, test, label) => {
         let last
         for (let i = 0; i < 25; i++) {
@@ -230,24 +268,117 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     await button(m, "Disparar Trovão").click()
     await Promise.all(pages.map((page, i) => until(page, (h) => h.effects === counts[i] + 1, `efeito em ${i}`)))
     await shot(m, "efeitos")
-    // 6. Reconexão: volta na posição atual e o efeito antigo não repete.
-    await b.context().setOffline(true)
+    // 6. Som e Preparação se sobrepõem: o botão Som, ou o atalho quando ele também está coberto, traz os controles de volta.
+    await button(m, "Preparação").click()
+    const preparation = m.locator("[data-glass-window]").filter({ hasText: /^Preparação ·/ })
+    await preparation.waitFor()
+    const pause = button(m, "Pausar Música"),
+        size = m.viewportSize()
+    for (const [name, viewport] of [["computador", size], ["celular", { width: 390, height: 844 }]]) {
+        await m.setViewportSize(viewport)
+        await button(m, "Preparação").press("Enter")
+        await m.waitForTimeout(400)
+        report[`Preparação cobre o som (${name})`] = !(await reachable(pause))
+        await button(m, "Som").press("Enter")
+        await m.waitForTimeout(400)
+        await visible(pause)
+        await button(m, "Preparação").press("Enter")
+        await m.waitForTimeout(400)
+        await shot(m, `som-atras-${name}`)
+        await button(m, "Mostrar · Som da mesa").click()
+        await m.waitForTimeout(400)
+        await visible(pause)
+        assert.ok(await preparation.isVisible(), "a Preparação continua aberta")
+    }
+    assert.ok(report["Preparação cobre o som (computador)"] && report["Preparação cobre o som (celular)"])
+    await shot(m, "som-a-frente")
+    await m.setViewportSize(size)
+    // O clique chega ao controle, e não à janela de baixo.
+    await pause.click()
+    await until(a, (h) => !h.musica && h.ambiente, "pausa com as duas janelas abertas")
+    await button(m, "Retomar Música").click()
+    await until(a, both, "retomada com as duas janelas abertas")
+    await button(m, "Preparação").press("Enter")
+    await preparation.locator("button:has(svg.lucide-x)").first().click()
+    await preparation.waitFor({ state: "hidden" })
+    // 7. Queda real da sala em B, com o ambiente pausado e a música em repetição.
+    await button(m, "Pausar Ambiente").click()
+    await until(b, (h) => h.musica && !h.ambiente, "ambiente pausado em B")
     await b.waitForTimeout(2500)
+    const fallen = await decks(b)
+    assert.ok(admissions > 0, "a entrada na sala é contada")
+    assert.ok(fallen.ambiente.paused && fallen.ambiente.time > 1 && !fallen.musica.paused && fallen.musica.loop)
+    // O corte de rede do Playwright prende o WebSocket em CLOSING: feche a conexão de fato e só então corte a rede.
+    await b.evaluate(() => {
+        window.labCut = true
+        return Promise.all(
+            window.labSockets
+                .filter((socket) => socket.readyState === WebSocket.OPEN)
+                .map((socket) => new Promise((resolve) => (socket.addEventListener("close", resolve), socket.close()))),
+        )
+    })
+    await b.context().setOffline(true)
+    await b.getByText(/Reconectando à mesa…/).first().waitFor()
+    assert.ok(await b.evaluate((n) => window.labSockets.slice(0, n).every((socket) => socket.readyState === WebSocket.CLOSED), fallen.sockets))
+    assert.ok(await b.evaluate(() => window.labSockets.every((socket) => socket.readyState !== WebSocket.OPEN)))
+    // O app já pode ter pedido a volta antes do corte; daqui em diante, nenhuma admissão passa.
+    const joined = admissions
+    // A faixa de 20 s dá a volta sem rede; só então o mestre muda o volume e dispara um efeito que B perde.
+    await b.waitForFunction((time) => window.labAudio.slice(-4).slice(0, 2).some((el) => !el.paused && el.currentTime < time), fallen.musica.time, { timeout: 25000 })
+    for (let i = 0; i < 5; i++) await slider.press("ArrowRight")
+    const fired = (await decks(a)).effects
+    await button(m, "Disparar Trovão").click()
+    await until(a, (h) => h.effects === fired + 1, "efeito em A durante a queda de B")
+    const volume = Number(await slider.getAttribute("aria-valuenow"))
+    const offline = await decks(b)
+    assert.notEqual(offline.musica.volume, volume)
+    assert.equal(offline.effects, fallen.effects)
+    assert.equal(admissions, joined)
+    assert.ok(await b.evaluate(() => window.labLost > 0), "B perdeu os avisos da queda")
+    await b.evaluate(() => (window.labCut = false))
     await b.context().setOffline(false)
+    await b.waitForFunction(() => window.labSockets.some((socket) => socket.readyState === WebSocket.OPEN))
     await ready(b)
-    assert.equal((await heard(b)).effects, counts[2] + 1)
+    await b.waitForFunction((v) => Math.round(window.labSources.get(window.labAudio.slice(-4).slice(0, 2).find((el) => !el.paused)).labTo.labTo.gain.value * 100) === v, volume)
+    await b.waitForTimeout(2500)
+    const recovered = await decks(b),
+        master = await decks(m)
+    assert.ok(recovered.sockets > fallen.sockets && admissions > joined, "a sala readmitiu B")
+    assert.ok(recovered.ambiente.paused, "o canal pausado não retomou")
+    assert.equal(recovered.ambiente.src, fallen.ambiente.src)
+    assert.equal(recovered.ambiente.volume, fallen.ambiente.volume)
+    for (const other of [fallen, master]) assert.ok(Math.abs(recovered.ambiente.time - other.ambiente.time) < 0.3, "posição da pausa preservada")
+    assert.equal(recovered.musica.src, fallen.musica.src)
+    assert.ok(!recovered.musica.paused && recovered.musica.loop)
+    const length = recovered.musica.duration,
+        apart = (x, y) => {
+            const gap = Math.abs(x.time - y.time - (x.now - y.now) / 1000) % length
+            return Math.min(gap, length - gap)
+        }
+    assert.ok(apart(recovered.musica, fallen.musica) < 0.4 && apart(recovered.musica, master.musica) < 1.5, "a repetição avançou sem saltos")
+    assert.equal(recovered.effects, fallen.effects)
+    Object.assign(report, {
+        "Queda da sala: tempo até a nova leitura (s)": +((recovered.musica.now - fallen.musica.now) / 1000).toFixed(1),
+        "Queda da sala: variação da posição pausada (ms)": Math.round(Math.abs(recovered.ambiente.time - fallen.ambiente.time) * 1000),
+        "Queda da sala: desvio da música em repetição (ms)": Math.round(apart(recovered.musica, fallen.musica) * 1000),
+        "Queda da sala: volume da música antes e depois (%)": `${fallen.musica.volume} → ${recovered.musica.volume}`,
+        "Queda da sala: volume do ambiente antes e depois (%)": `${fallen.ambiente.volume} → ${recovered.ambiente.volume}`,
+        "Queda da sala: efeitos repetidos": recovered.effects - fallen.effects,
+    })
+    await button(m, "Retomar Ambiente").click()
+    await until(b, both, "ambiente retomado em B")
     await b.reload()
     await ready(b)
     await b.getByLabel("Selecionar", { exact: true }).click()
     const back = await until(b, both, "B volta após recarregar")
     assert.equal(back.effects, 0)
     await sync("reconexão", ["musica", "ambiente"])
-    // 7. Tocando sem mudanças, o som não troca mensagens na sala.
+    // 8. Tocando sem mudanças, o som não troca mensagens na sala.
     frames.length = 0
     await m.waitForTimeout(5000)
     report["mensagens de som em 5 s tocando"] = frames.filter((f) => f.sound).length
     assert.equal(report["mensagens de som em 5 s tocando"], 0)
-    // 8. Troca de cena: a sala é outra e o som continua do ponto em que estava.
+    // 9. Troca de cena: a sala é outra e o som continua do ponto em que estava.
     const scene = await command("/scenes", { name: "Cripta", mapId, mapVersionId })
     const previous = (await heard(a)).ambiente
     const { data: table } = await (await m.request.get(base + "/table")).json()
@@ -259,7 +390,7 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     assert.ok(Math.abs(moved.time - previous.time - (moved.now - previous.now) / 1000) < 0.4, "troca de cena sem interrupção")
     await button(m, "Pausar Ambiente").click()
     await until(a, (h) => h.musica && !h.ambiente, "comando na sala nova")
-    // 9. Segunda aba do mesmo jogador: só uma toca, e ela pode assumir.
+    // 10. Segunda aba do mesmo jogador: só uma toca, e ela pode assumir.
     const second = await a.context().newPage()
     await second.addInitScript(probe)
     await second.goto(route)
@@ -273,7 +404,26 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     await until(a, (h) => !h.musica, "primeira aba se cala")
     await second.close()
     await until(a, (h) => h.musica, "primeira aba volta")
-    // 10. Lobby cala; voltar à mesa retoma. Tela estreita.
+    // 11. A mesma conta em dois aparelhos: A na sala e o celular dela só com o aviso Pusher (SSE no laboratório).
+    const device = await a.context().browser().newContext({ storageState: await a.context().storageState(), viewport: { width: 390, height: 844 } })
+    await device.routeWebSocket(/.*/, (socket) => socket.close())
+    const phone = await device.newPage()
+    await phone.addInitScript(probe)
+    await phone.goto(route)
+    await phone.getByRole("button", { name: /^Som/ }).click()
+    await until(phone, (h) => h.musica && h.peak > 0.001, "celular sem sala ouve")
+    assert.equal((await phone.evaluate(() => window.labSockets.filter((socket) => socket.readyState === WebSocket.OPEN).length)), 0)
+    const heardBefore = [await decks(a), await decks(phone)].map((d) => d.effects)
+    await button(m, "Disparar Trovão").click()
+    await Promise.all([a, phone].map((page, i) => until(page, (h) => h.effects === heardBefore[i] + 1, `efeito no aparelho ${i}`)))
+    await button(m, "Pausar Música").click()
+    await Promise.all([a, phone].map((page, i) => until(page, (h) => !h.musica, `pausa no aparelho ${i}`)))
+    // A recebe pela sala e pelo aviso: o ID impede repetir.
+    assert.deepEqual([await decks(a), await decks(phone)].map((d) => d.effects), heardBefore.map((n) => n + 1))
+    await button(m, "Retomar Música").click()
+    await until(phone, (h) => h.musica, "retomada no celular")
+    await device.close()
+    // 12. Lobby cala; voltar à mesa retoma. Tela estreita.
     await b.getByText("Voltar ao lobby").click()
     await b.getByText("Entrar na mesa").waitFor()
     const lobby = await b.evaluate(() => window.labAudio.filter((el) => !el.paused).length)
