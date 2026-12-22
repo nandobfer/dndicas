@@ -182,9 +182,13 @@ describe("revogação de fonte na conversa", () => {
         expect(JSON.stringify(detail)).not.toMatch(/poço/i)
     }, 30000)
 
-    it("pista citada só por link no corpo de um capítulo público: revogada, some da conversa e do turno seguinte", async () => {
+    it.each([
+        ["simples", (target: string) => `O grupo achou [a pista](${target}).`],
+        ["com título opcional", (target: string) => `O grupo achou [a pista](${target} "Pista").`],
+        ["por referência", (target: string) => `O grupo achou [a pista][p].\n\n[p]: ${target} "Pista"`],
+    ])("pista citada só por link %s no corpo de um capítulo público: revogada, some da conversa e do turno seguinte", async (_form, body) => {
         const link = `[a pista](#diario:reference:${clue})`
-        const content = { status: null, title: "Capítulo 1", body: `O grupo achou ${link}.`, tags: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, search: "capitulo 1" }
+        const content = { status: null, title: "Capítulo 1", body: body(`#diario:reference:${clue}`), tags: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, search: "capitulo 1" }
         const chapter = await JournalEntries.create({ campaignId: id, kind: "chapter", draft: content, publication: { ...content, kind: "chapter", version: 1, publishedAt: new Date() }, visibility: { mode: "party", memberIds: [] }, createdBy: U.gm, updatedBy: U.gm, operation: crypto.randomUUID() })
         const session: string = (await data(call("sessions", "POST", {}))).session.id
         model({ read: { toolName: "get_campaign_journal_entry", input: { id: String(chapter._id) } }, text: `Veja ${link}.` })

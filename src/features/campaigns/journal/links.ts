@@ -66,12 +66,6 @@ export function parseJournalLink(href: string | null | undefined): { entryId: st
     return { entryId: id, kind: kind as JournalEntryKind | null }
 }
 
-/** Links internos de um texto Markdown: `[texto](#diario:…)`. */
-export const JOURNAL_LINK_PATTERN = /\[([^\]\n]*)\]\((#diario(?:-nota)?:[a-z]*:?[a-f0-9]{24})\)/g
-
-/** Texto para busca e trechos: links internos viram só o rótulo e nenhum destino (`#diario…`) sobra. */
-export const withoutJournalLinks = (text: string) => text.replace(JOURNAL_LINK_PATTERN, "$1").replace(/#diario(?:-nota)?:[a-z0-9:]*/gi, "")
-
 /** Momento de uma fonte gravada (`h:mm:ss` ou `mm:ss` desde o início) em ms: vazio = `null`; formato inválido = `undefined`. */
 export function parseSourceOffset(value: string): number | null | undefined {
     if (!value.trim()) return null

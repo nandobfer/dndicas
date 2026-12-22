@@ -101,6 +101,9 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos
   links do corpo, o item que sustenta `haMais` e cada entrada ou nota contada (`visibleSources`). Ferramenta nova segue a
   mesma regra. Consequência: despublicar, restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.
+- Links internos no servidor são lidos por `server/journal/markdown.ts`, com a mesma gramática da tela (`remark-parse` + GFM):
+  título opcional, referência, escapes e entidades contam. Não use expressão regular para coletar, filtrar ou remover
+  destinos. O link do diário que fica na resposta do agente também entra em `journalRefs`.
 - `journalRefs` em cada resposta (`agent-refs.ts`) soma as fontes das ferramentas às herdadas do histórico e do resumo
   enviados ao modelo; título automático e resumo da sessão guardam as suas e voltam ao padrão, já na lista, quando uma se
   perde (gravação condicionada aos metadados lidos: uma renomeação simultânea prevalece). O stream e o retrato conferem acesso e fontes antes de cada entrega: fonte perdida esvazia a resposta e interrompe

@@ -440,12 +440,14 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
         try {
             const { sanitizeJournalLinks } = await import("@/features/campaigns/server/journal/agent-refs")
             const texts = parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
-            const clean = await sanitizeJournalLinks(scope, [...texts, responseJson ?? ""])
+            const messages: unknown = responseJson ? JSON.parse(responseJson) : null
+            const clean = await sanitizeJournalLinks(scope, [texts, messages], args.journalRefs)
             parts = parts.map((part) => (part.type === "text" ? { ...part, text: clean(part.text) } : part))
-            if (responseJson) responseJson = clean(responseJson)
+            if (messages) responseJson = JSON.stringify(clean(messages))
         } catch (sanitizeError) {
             log.warn({ err: sanitizeError, sessionId }, "[opex] falha ao conferir os links do diário")
-            parts = parts.map((part) => (part.type === "text" ? { ...part, text: part.text.replace(/\]\(#diario[^)]*\)/g, "]").replace(/\[([^\]\n]*)\]/g, "$1") } : part))
+            const { withoutJournalLinks } = await import("@/features/campaigns/server/journal/markdown")
+            parts = parts.map((part) => (part.type === "text" ? { ...part, text: withoutJournalLinks(part.text) } : part))
             responseJson = null
         }
     }

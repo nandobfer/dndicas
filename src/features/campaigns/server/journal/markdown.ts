@@ -1,0 +1,100 @@
+import remarkGfm from "remark-gfm"
+import remarkParse from "remark-parse"
+import { unified } from "unified"
+import { parseJournalLink } from "../../journal/links"
+
+/**
+ * Links internos do diário no Markdown (DND-102), lidos com a mesma gramática da tela (`remark-parse` + GFM, os do
+ * `react-markdown`): título opcional, `<destino>`, referência com definição, escapes e entidades contam como link. Quem
+ * coleta, filtra ou remove destinos no servidor usa este módulo; uma expressão regular deixaria passar formas válidas.
+ */
+
+export type JournalLinkTarget = NonNullable<ReturnType<typeof parseJournalLink>>
+
+interface MdNode {
+    type: string
+    url?: string
+    alt?: string | null
+    identifier?: string
+    children?: MdNode[]
+    position?: { start: { offset?: number }; end: { offset?: number } }
+}
+
+const parser = unified().use(remarkParse).use(remarkGfm)
+/** Destino solto no texto (código, HTML, texto comum): não vira link na tela, mas o id também não pode sair. */
+const RAW_TARGET = /#diario(?:-nota)?:(?:[a-z]+:)?[a-f0-9]{24}/gi
+const MAX_PASSES = 10
+
+/** Alvo de um destino: `undefined` = não é do diário; `null` = é do diário, mas inválido. */
+function targetOf(url: string | undefined): JournalLinkTarget | null | undefined {
+    let href = url ?? ""
+    try {
+        href = decodeURIComponent(href)
+    } catch {
+        // Percentual malformado: vale o texto como está.
+    }
+    return /^#diario(?:-nota)?:/i.test(href) ? parseJournalLink(href.toLowerCase()) : undefined
+}
+
+function nodesOf(text: string): { nodes: MdNode[]; urlOf: (node: MdNode) => string | undefined } {
+    const nodes: MdNode[] = []
+    const walk = (node: MdNode) => {
+        nodes.push(node)
+        node.children?.forEach(walk)
+    }
+    // Todo link em Markdown que aceita um fragmento precisa de `[`.
+    if (text.includes("[")) walk(parser.parse(text) as unknown as MdNode)
+    const definitions = new Map<string, string>()
+    for (const node of nodes) if (node.type === "definition" && node.identifier && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url ?? "")
+    return { nodes, urlOf: (node) => (node.type.endsWith("Reference") ? definitions.get(node.identifier ?? "") : node.url) }
+}
+
+export function journalLinkTargets(text: string): JournalLinkTarget[] {
+    const { nodes, urlOf } = nodesOf(text)
+    return [...nodes.map(urlOf), ...(text.match(RAW_TARGET) ?? [])].flatMap((url) => targetOf(url) ?? [])
+}
+
+type Resolve = (target: JournalLinkTarget) => string | null
+
+function rewriteOnce(text: string, resolve: Resolve): string {
+    const { nodes, urlOf } = nodesOf(text)
+    const edits: { start: number; end: number; value: string }[] = []
+    for (const node of nodes) {
+        const target = targetOf(urlOf(node))
+        const start = node.position?.start.offset
+        const end = node.position?.end.offset
+        if (target === undefined || start === undefined || end === undefined) continue
+        if (node.type === "link" || node.type === "linkReference") {
+            const href = target && resolve(target)
+            const labelEnd = node.children?.at(-1)?.position?.end.offset ?? start + 1
+            edits.push({ start, end: start + 1, value: href ? "[" : "" }, { start: labelEnd, end, value: href ? `](${href})` : "" })
+        } else {
+            // Imagem do diário não existe (fica o texto alternativo); a definição já foi levada para dentro dos links.
+            edits.push({ start, end, value: node.type === "definition" ? "" : (node.alt ?? "") })
+        }
+    }
+    let out = ""
+    let last = 0
+    for (const edit of edits.sort((a, b) => a.start - b.start)) {
+        out += text.slice(last, edit.start) + edit.value
+        last = edit.end
+    }
+    return (out + text.slice(last)).replace(RAW_TARGET, (raw) => {
+        const target = targetOf(raw)
+        return target && resolve(target) ? raw : ""
+    })
+}
+
+/** Troca cada link do diário pelo destino resolvido, em `[texto](destino)`; `null` deixa só o texto. */
+export function rewriteJournalLinks(text: string, resolve: Resolve): string {
+    // Tirar um link pode fazer o texto em volta virar outro (colchetes aninhados): repete até estabilizar.
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+        const next = rewriteOnce(text, resolve)
+        if (next === text) break
+        text = next
+    }
+    return text
+}
+
+/** Texto para busca e trechos: links internos viram só o rótulo e nenhum destino (`#diario…`) sobra. */
+export const withoutJournalLinks = (text: string) => rewriteJournalLinks(text, () => null).replace(/#diario(?:-nota)?:[a-z0-9:]*/gi, "")

@@ -5,8 +5,9 @@ import { Characters, Npcs } from "../../models/preparation"
 import { JournalEntries, JournalNotes, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { campaignRoutes } from "../../routes"
 import type { JournalEntryKind } from "../../journal/constants"
-import { entryLink, JOURNAL_LINK_PATTERN, parseJournalLink, withoutJournalLinks } from "../../journal/links"
+import { entryLink, noteLink } from "../../journal/links"
 import type { JournalEntryDraftDto, JournalEntryDto } from "../../journal/types"
+import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
 import { contentOf, kindOf, journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
 
 /**
@@ -21,9 +22,7 @@ export const searchText = (content: Pick<JournalEntryContent, "title" | "body" |
 export function linkTargets(text: string): { entries: string[]; notes: string[] } {
     const entries: string[] = []
     const notes: string[] = []
-    for (const match of text.matchAll(JOURNAL_LINK_PATTERN)) {
-        const target = parseJournalLink(match[2])
-        if (!target) continue
+    for (const target of journalLinkTargets(text)) {
         if ("noteId" in target) notes.push(target.noteId)
         else entries.push(target.entryId)
     }
@@ -37,12 +36,10 @@ export interface VisibleRefs {
 
 /** Normaliza os links internos (tipo atual da entrada) e troca por texto puro os que apontam para algo invisível ao leitor. */
 export function rewriteLinks(text: string, refs: VisibleRefs): string {
-    return text.replace(JOURNAL_LINK_PATTERN, (whole, label: string, href: string) => {
-        const target = parseJournalLink(href)
-        if (!target) return label
-        if ("noteId" in target) return refs.notes.has(target.noteId) ? whole : label
+    return rewriteJournalLinks(text, (target) => {
+        if ("noteId" in target) return refs.notes.has(target.noteId) ? noteLink(target.noteId) : null
         const entry = refs.entries.get(target.entryId)
-        return entry ? `[${label}](${entryLink(entry.kind, target.entryId)})` : label
+        return entry ? entryLink(entry.kind, target.entryId) : null
     })
 }
 

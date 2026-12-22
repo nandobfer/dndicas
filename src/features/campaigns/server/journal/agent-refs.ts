@@ -6,7 +6,7 @@ import { OpexSession, type IOpexJournalRefs, type IOpexMessage, type IOpexSessio
 import { JournalEntries, JournalNotes } from "../../models/journal"
 import { journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
 import { campaignJournalScope, sameCampaignScope } from "./agent-scope"
-import { rewriteLinks, visibleRefs } from "./dto"
+import { linkTargets, rewriteLinks, visibleRefs } from "./dto"
 import { loadViewer } from "./visibility"
 
 /**
@@ -121,15 +121,29 @@ export async function checkJournalDelivery(scope: OpexServerScope, refs: Journal
     }
 }
 
-/** Links internos da resposta que apontam para algo invisível ao leitor viram texto puro (defesa contra ids inventados). */
-export async function sanitizeJournalLinks(scope: OpexServerScope, texts: string[]): Promise<(text: string) => string> {
+/** Aplica `fn` a cada string de um valor JSON (as mensagens do modelo têm texto e resultados de ferramenta aninhados). */
+function mapStrings(value: unknown, fn: (text: string) => string): unknown {
+    if (typeof value === "string") return fn(value)
+    if (Array.isArray(value)) return value.map((item) => mapStrings(item, fn))
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapStrings(item, fn)]))
+    return value
+}
+
+/**
+ * Links internos da resposta que apontam para algo invisível ao leitor viram texto puro (defesa contra ids inventados). Os
+ * que ficam entram em `cited`: a resposta depende do que cita, qualquer que seja a ferramenta de onde o link veio.
+ */
+export async function sanitizeJournalLinks(scope: OpexServerScope, values: unknown[], cited?: JournalRefs): Promise<<T>(value: T) => T> {
     const viewer = await journalViewerOf(scope)
-    const { linkTargets } = await import("./dto")
-    const targets = texts.map(linkTargets)
-    const refs = await visibleRefs(
-        viewer,
-        targets.flatMap((target) => target.entries),
-        targets.flatMap((target) => target.notes),
-    )
-    return (text: string) => rewriteLinks(text, refs)
+    const entries: string[] = []
+    const notes: string[] = []
+    mapStrings(values, (text) => {
+        const targets = linkTargets(text)
+        entries.push(...targets.entries)
+        notes.push(...targets.notes)
+        return text
+    })
+    const refs = await visibleRefs(viewer, entries, notes)
+    if (cited) inheritJournalRefs(cited, { entries: [...refs.entries.keys()], notes: [...refs.notes], recordings: [] })
+    return <T>(value: T) => mapStrings(value, (text) => rewriteLinks(text, refs)) as T
 }

@@ -151,10 +151,10 @@ describe("ferramentas de consulta", () => {
         const list = contextFor(await scopeFor(U.A))
         expect((await run("list_campaign_journal", {}, list)).contagens).toMatchObject({ [JOURNAL_ENTRY_KIND_LABELS.npc]: ids.length })
         expect([...list.journalRefs!.entries].sort()).toEqual([...ids].sort())
-        const chapter = await seed("Capítulo", { kind: "chapter", body: `Veja [um](#diario:npc:${ids[0]}) e [outro](#diario:npc:${hidden}).` })
+        const chapter = await seed("Capítulo", { kind: "chapter", body: `Veja [um](#diario:npc:${ids[0]} "Um"), [outro](#diario:npc:${hidden} "Outro") e [dois][d].\n\n[d]: #diario:npc:${ids[1]}` })
         const read = contextFor(await scopeFor(U.A))
         await run("get_campaign_journal_entry", { id: chapter }, read)
-        expect([...read.journalRefs!.entries].sort()).toEqual([chapter, ids[0]!].sort())
+        expect([...read.journalRefs!.entries].sort()).toEqual([chapter, ids[0]!, ids[1]!].sort())
         await JournalStates.create({ campaignId: id, draft: { scene: "", location: "", situation: "", pendingDecision: "" }, publication: { scene: `No [covil](#diario:npc:${hidden})`, location: "", situation: "", pendingDecision: "", publishedAt: new Date() }, revision: 1, dirty: false, updatedBy: U.gm })
         expect((await run("get_campaign_state", {}, contextFor(await scopeFor(U.A)))).cena).toBe("No covil")
     })
@@ -186,6 +186,15 @@ describe("retomada da conversa", () => {
         expect(detail.messages[0]!.text).toBe("Qual a pista?")
         const history = await redactJournalHistory(scope, await OpexMessage.find({ sessionId }).sort({ seq: 1 }).lean())
         expect(history[1]!.modelMessages).toBe(JSON.stringify([{ role: "assistant", content: JOURNAL_REDACTED_TEXT }]))
+    })
+
+    it("o link que fica na resposta vira fonte dela, inclusive dentro das mensagens do modelo", async () => {
+        const [first, second] = [await seed("Vila"), await seed("Porto")]
+        const cited = emptyJournalRefs()
+        const messages = [{ role: "assistant", content: [{ type: "text", text: `Vá ao [Porto](#diario:npc:${second} "Porto") ou à [Torre](#diario:npc:${new Types.ObjectId()} "Torre").` }] }]
+        const clean = await sanitizeJournalLinks(await scopeFor(U.A), [`[Vila](#diario:npc:${first})`, messages], cited)
+        expect([...cited.entries].sort()).toEqual([first, second].sort())
+        expect(clean(messages)[0]!.content[0]!.text).toBe(`Vá ao [Porto](#diario:npc:${second}) ou à Torre.`)
     })
 
     it("links inventados na resposta viram texto puro antes de gravar", async () => {
