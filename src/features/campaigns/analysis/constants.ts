@@ -35,6 +35,7 @@ export const analysisFailures = {
     dependency: "Depende de uma etapa que falhou",
     quota: "Aguardando cota de imagens",
     dispatched: "A geração falhou depois do envio ao provedor",
+    reference: "Uma referência não está mais disponível",
     internal: "Falha interna",
 } as const
 export type AnalysisFailure = keyof typeof analysisFailures
@@ -69,6 +70,9 @@ export const analysisSections = {
     combat: "Combates",
 } as const
 export type AnalysisSection = keyof typeof analysisSections
+
+/** Destaques sugeridos por sessão; quantos ganham imagem sozinhos vem da configuração do agente. */
+export const MAX_HIGHLIGHTS = 6
 
 export const itemStatusLabels = { pending: "Pendente", approved: "Aprovado", rejected: "Rejeitado" } as const
 export type ItemStatus = keyof typeof itemStatusLabels

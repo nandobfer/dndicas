@@ -1,5 +1,6 @@
 import type { CharacterRef } from "../../recordings/transcript-types"
 import type { LineDoc } from "../../models/recordings"
+import { MAX_HIGHLIGHTS } from "../../analysis/constants"
 import { speakerOf, textOf, type SessionFacts } from "./facts"
 
 /**
@@ -95,6 +96,20 @@ export const analysisPrompt = (facts: SessionFacts, events: Coded[], table: Code
         block(cast(facts), rows("Acontecimentos (código | tipo e natureza | texto):", events), rows("Combate registrado pela mesa (código | texto):", table)),
         "",
         `${JSON_RULE} Formato: {"items":[{"section":"character|relationship|participation|combat","nature":"ocorreu|intencao|hipotese","about":"…","text":"…","refs":["E1"]}]}.`,
+    ].join("\n")
+
+export const highlightsPrompt = (facts: SessionFacts, summary: string, events: Coded[]) =>
+    [
+        `Escolha até ${MAX_HIGHLIGHTS} cenas desta sessão que renderiam boas ilustrações, da mais para a menos marcante.`,
+        'Em "scene", descreva só o que se vê: lugar, personagens, ação, luz e clima. Sem texto na imagem, sem regras de jogo e sem pessoas reais: use os personagens, nunca os jogadores.',
+        'Em "about", os nomes dos personagens e NPCs que aparecem na cena, como estão nos dados.',
+        "Só vale o que ocorreu.",
+        EVENT_RULES,
+        DATA_RULE,
+        "",
+        block(cast(facts), summary ? ["Resumo da sessão:", oneLine(summary, 6000)] : [], rows("Acontecimentos (código | tipo e natureza | texto):", events)),
+        "",
+        `${JSON_RULE} Formato: {"highlights":[{"title":"…","scene":"…","about":["…"],"refs":["E1"]}]}.`,
     ].join("\n")
 
 export const featsPrompt = (facts: SessionFacts, players: Coded[], events: Coded[]) =>

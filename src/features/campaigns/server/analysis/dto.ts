@@ -33,6 +33,8 @@ export function masterItem(item: ItemDoc): AnalysisItem {
         ...(item.nature ? { nature: item.nature } : {}),
         content: contentOf(effective(item)),
         evidence: evidenceOf(item.campaignId, item.session, item.evidence, true),
+        ...(item.image?.assetId ? { image: { assetId: item.image.assetId } } : {}),
+        ...(item.image ? { scene: { description: item.image.description, references: item.image.references, ratio: item.image.ratio, ...(item.image.model ? { model: item.image.model } : {}) } } : {}),
         review: {
             status: item.status,
             revision: item.revision,

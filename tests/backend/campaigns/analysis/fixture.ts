@@ -93,7 +93,7 @@ export function codeOf(prompt: string, text: string) {
     return prompt.split("\n").find((row) => /^[A-Z]\d+ \| /.test(row) && row.includes(text))?.split(" | ")[0] ?? "X0"
 }
 export const stageOf = (prompt: string) =>
-    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : "other"
+    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : prompt.startsWith("Escolha até") ? "highlights" : "other"
 /** Respostas coerentes com a cena padrão, com o modelo afirmando demais: o plano de Garrick vem como `ocorreu`. */
 export function answerFor(prompt: string): string {
     const ref = (text: string) => [codeOf(prompt, text)]
@@ -116,5 +116,12 @@ export function answerFor(prompt: string): string {
         })
     if (stageOf(prompt) === "analysis") return JSON.stringify({ items: [{ section: "character", nature: "intencao", about: "Garrick", text: "Quer matar o duque", refs: ref("matou o duque") }] })
     if (stageOf(prompt) === "feats") return JSON.stringify({ feats: [{ player: "P1", title: "Última na ponte", reason: "Escapou", refs: ref("ponte desabou") }, { player: "P1", title: "Regicida", reason: "Matou o duque", refs: ref("matou o duque") }] })
+    if (stageOf(prompt) === "highlights")
+        return JSON.stringify({
+            highlights: [
+                { title: "A queda da ponte", scene: "Garrick salta enquanto a ponte desaba", about: ["Garrick"], refs: ref("ponte desabou") },
+                { title: "O portão", scene: "Um portão antigo se abre na névoa", about: [], refs: ref("portão se abriu") },
+            ],
+        })
     return "{}"
 }

@@ -9,7 +9,7 @@ import { contentOf, evidenceOf, masterItem } from "./dto"
 
 /** Leitura da análise (DND-103): o mestre vê o rascunho; os demais, só a versão publicada e o que é visível para eles. */
 type Viewer = { campaignId: string; memberId: string; owner: boolean }
-const visible = (viewer: Viewer, item: AnalysisVersionDoc["items"][number]) =>
+export const visible = (viewer: Viewer, item: AnalysisVersionDoc["items"][number]) =>
     viewer.owner || item.visibility.mode === "party" || (item.visibility.mode === "members" && item.visibility.memberIds.includes(viewer.memberId))
 
 export function publishedItems(viewer: Viewer, version: AnalysisVersionDoc, linked: boolean): AnalysisItem[] {
@@ -22,6 +22,7 @@ export function publishedItems(viewer: Viewer, version: AnalysisVersionDoc, link
             ...(item.nature ? { nature: item.nature } : {}),
             content: contentOf(item.content),
             evidence: evidenceOf(viewer.campaignId, version.session, item.evidence, linked),
+            ...(item.image ? { image: { assetId: item.image.assetId } } : {}),
         }))
 }
 
@@ -58,11 +59,13 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
             .map((s) => ({
                 key: s.key,
                 state: s.state,
-                retrying: s.state === "failed" && s.attempts < settings.attempts,
+                // A ilustração que falhou só volta com o clique do mestre.
+                retrying: s.state === "failed" && stageKindOf(s.key) !== "image" && s.attempts < settings.attempts,
                 attempts: s.attempts,
                 ...(s.code ? { code: s.code } : {}),
                 ...(s.model ? { model: s.model } : {}),
                 ...(s.usage ? { usage: s.usage } : {}),
+                ...(s.code === "quota" ? { next: s.next } : {}),
             })),
         items: rows.map(masterItem),
     }

@@ -1,18 +1,18 @@
-import { natureLabels, type Nature } from "../../analysis/constants"
-import { parseAnalysis, parseDigest, parseFeats, parseRecap, type DigestAnswer } from "../../analysis/schema"
+import { MAX_HIGHLIGHTS, natureLabels, type Nature } from "../../analysis/constants"
+import { parseAnalysis, parseDigest, parseFeats, parseHighlights, parseRecap, type DigestAnswer } from "../../analysis/schema"
 import { windowsOf } from "../../analysis/windows"
 import { lines, type LineDoc, type Recording } from "../../models/recordings"
 import type { Evidence, ItemDoc } from "../../models/session-analysis"
 import { describeCombat, usable, type SessionFacts } from "./facts"
 import type { Draft } from "./items"
-import { analysisPrompt, digestPrompt, featsPrompt, recapPrompt, roleOf, type Coded } from "./prompts"
+import { analysisPrompt, digestPrompt, featsPrompt, highlightsPrompt, recapPrompt, roleOf, type Coded } from "./prompts"
 
 /**
  * Etapas com IA (DND-103). Cada uma monta a entrada, valida a resposta e diz quais itens grava. O servidor decide a
  * natureza e a evidência: código citado que não existe é descartado, e `ocorreu` sem sustentação vira `intencao`.
  */
 export type DigestEvent = Omit<DigestAnswer, "refs"> & { evidence: Evidence[] }
-export type StageInput = { r: Recording; facts: SessionFacts; events: DigestEvent[] }
+export type StageInput = { r: Recording; facts: SessionFacts; events: DigestEvent[]; /** Resumo já gerado; vazio se a etapa dele falhou. */ summary: string }
 export type AiStage = {
     prompt: string
     /** Ids por trás dos códigos: entram no hash da entrada junto com o texto. */
@@ -142,6 +142,28 @@ export function analysisStage({ facts, events }: StageInput): AiStage | null {
         drafts: (output) => ({
             group: "analysis",
             list: (output as Output).map(({ section, nature, about, text, evidence }) => ({ section, nature, machine: { about, text }, evidence, alerts: alertsOf(evidence) })),
+        }),
+    }
+}
+
+/** Cenas para ilustrar, em ordem de destaque: só o que ocorreu, com evidência. A imagem é outra etapa. */
+export function highlightsStage({ facts, events, summary }: StageInput): AiStage | null {
+    const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
+    if (!list.length) return null
+    type Output = { title: string; text: string; names: string[]; evidence: Evidence[] }[]
+    return {
+        prompt: highlightsPrompt(facts, summary, list),
+        ids: [...known.values()].map((s) => s.evidence),
+        parse: (answer): Output | null =>
+            parseHighlights(answer)
+                ?.flatMap(({ title, scene, about, refs }) => {
+                    const { evidence } = resolve(refs, known)
+                    return evidence.length ? [{ title, text: scene, names: about, evidence }] : []
+                })
+                .slice(0, MAX_HIGHLIGHTS) ?? null,
+        drafts: (output) => ({
+            group: "highlight",
+            list: (output as Output).map(({ title, text, names, evidence }) => ({ section: "scene", nature: "ocorreu", machine: { title, text, names }, evidence, alerts: [] })),
         }),
     }
 }

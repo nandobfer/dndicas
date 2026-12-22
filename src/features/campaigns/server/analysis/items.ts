@@ -30,7 +30,8 @@ function overlaps(item: ItemDoc, draft: Draft) {
     const shared = after.filter((id) => before.includes(id)).length
     return shared > 0 && shared * 2 >= new Set([...before, ...after]).size
 }
-export const touched = (item: Pick<ItemDoc, "status" | "edit">) => item.status !== "pending" || !!item.edit
+/** Destaque com imagem conta como mexido: a ilustração foi feita para aquele texto. */
+export const touched = (item: Pick<ItemDoc, "status" | "edit" | "image">) => item.status !== "pending" || !!item.edit || !!item.image
 
 /**
  * Grava os itens de uma etapa na transação dela. O que o mestre editou, aprovou ou rejeitou nunca é reescrito nem
@@ -58,7 +59,7 @@ export async function saveItems(analysis: AnalysisDoc, stage: string, group: Ite
             if (touched(item)) continue
             if (hashOf(item.machine, item.evidence, item.alerts, item.order, item.nature) === hashOf(draft.machine, draft.evidence, draft.alerts, order, draft.nature)) continue
             await items().updateOne(
-                { _id: item._id, status: "pending", edit: { $exists: false } },
+                { _id: item._id, status: "pending", edit: { $exists: false }, image: { $exists: false } },
                 { $set: { ...fields, ...(draft.nature ? { nature: draft.nature } : {}) }, ...(draft.nature ? {} : { $unset: { nature: 1 } }), $inc: { revision: 1 } },
                 { session },
             )

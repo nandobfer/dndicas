@@ -4,6 +4,7 @@ import { Assets, Jobs, Shares } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
 import { TokenAssets, Tokens, TokenOps } from "../../models/tokens"
 import { Changes } from "../../models/table-operations"
+import { items as analysisItems, versions as analysisVersions } from "../../models/session-analysis"
 import { title, type Material } from "../../media/schema"
 import { DomainError } from "@/lib/api/route"
 import { asset, mutate, denied, conflict, type Actor } from "./access"
@@ -53,6 +54,7 @@ export async function list(a: Actor, params: URLSearchParams, shared: boolean, k
         ...(await Characters.distinct("portraitAsset", active)),
         ...(await Npcs.distinct("portraitAsset", active)),
         ...(await TokenAssets.distinct("mediaId", { campaignId, mediaId: { $in: keys } })),
+        ...(owner ? await illustrated(campaignId, keys) : []),
     ])
     const items: Material[] = rows.slice(0, 24).map((r) => {
         const id = String(r._id),
@@ -73,6 +75,15 @@ export async function list(a: Actor, params: URLSearchParams, shared: boolean, k
     })
     if (key && !items.length) throw missing()
     return key ? items[0] : { items, more: rows.length > 24 }
+}
+/** Imagens em uso nas análises das sessões: no rascunho do destaque ou numa versão publicada. */
+async function illustrated(campaignId: string, keys: string[], session?: ClientSession) {
+    const used = { $in: keys }
+    const [drafts, published] = [
+        await analysisItems().find({ campaignId, "image.assetId": used }, { session, projection: { "image.assetId": 1 } }).toArray(),
+        await analysisVersions().find({ campaignId, "items.image.assetId": used }, { session, projection: { "items.image.assetId": 1 } }).toArray(),
+    ]
+    return [...drafts.map((item) => item.image?.assetId), ...published.flatMap((v) => v.items.map((item) => item.image?.assetId))].filter((id): id is string => !!id && keys.includes(id))
 }
 async function detachToken(campaignId: string, mediaId: string, s: ClientSession) {
     const tok = await TokenAssets.findOne({ campaignId, mediaId }).session(s)
@@ -111,6 +122,7 @@ export async function change(a: Actor, key: string, action: "token" | "rename" |
                 (await Shares.exists({ campaignId, assetId: key, revokedAt: null }).session(session)) ||
                 (await Characters.exists({ campaignId, portraitAsset: key }).session(session)) ||
                 (await Npcs.exists({ campaignId, portraitAsset: key }).session(session)) ||
+                (await illustrated(campaignId, [key], session)).length ||
                 !(await detachToken(campaignId, key, session))
             )
                 throw new DomainError(409, "Material em uso. Remova os vínculos antes de excluir.")

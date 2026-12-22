@@ -9,9 +9,10 @@ import { ACTIVE_ANALYSIS, stageKindOf, type AnalysisFailure, type AnalysisStatus
 import { sessions, transcripts, type Recording, type TranscriptDoc } from "../../models/recordings"
 import { analyses, stages, type AnalysisDoc, type StageDoc } from "../../models/session-analysis"
 import { loadFacts, objectiveDrafts, type SessionFacts } from "./facts"
+import { advanceImages, isImageStage, pickImages, referenceOptions } from "./images"
 import { hashOf, saveItems } from "./items"
 import { notifyAnalysis } from "./realtime"
-import { analysisStage, digestStage, featsStage, recapStage, sessionWindows, type AiStage, type DigestEvent, type StageInput } from "./stages"
+import { analysisStage, digestStage, featsStage, highlightsStage, recapStage, sessionWindows, type AiStage, type DigestEvent, type StageInput } from "./stages"
 
 /**
  * Worker da análise (DND-103), no molde da transcrição: fila no Mongo, posse de 60 s renovada a cada 15 s e espera
@@ -99,14 +100,21 @@ export function wakeAnalyses(delay = 0) {
 
 export async function sweepAnalyses(options: { schedule?: boolean } = {}) {
     if (mongoose.connection.readyState !== 1) return
+    const { settings } = await loadSessionAnalysis()
+    const image = await advanceImages(settings.attempts)
+    if (image !== null && options.schedule !== false) wakeAnalyses(Math.min(60000, Math.max(2000, image - Date.now())))
     const rows = await analyses()
         .find({ instance: instance(), status: { $in: ACTIVE_ANALYSIS } })
         .sort({ next: 1 })
         .limit(24)
         .toArray()
     if (!rows.length) return
-    if (options.schedule !== false) wakeAnalyses(2000)
-    const { settings } = await loadSessionAnalysis()
+    if (options.schedule !== false) {
+        // Troca a espera mais longa de uma imagem aguardando cota.
+        clearTimeout(timer)
+        timer = undefined
+        wakeAnalyses(2000)
+    }
     const now = Date.now()
     const jobs = rows.filter((a) => a.next <= now && (!a.until || a.until <= now)).slice(0, Math.max(0, settings.concurrency - running))
     running += jobs.length
@@ -173,7 +181,9 @@ const digestsOf = (all: StageDoc[]) => all.filter((s) => stageKindOf(s.key) === 
 function ready(stage: StageDoc, all: StageDoc[], max: number) {
     if (stage.key === "facts") return true
     if (all.find((s) => s.key === "facts")?.state !== "done") return false
-    return stageKindOf(stage.key) === "digest" || digestsOf(all).every((s) => terminal(s, max))
+    if (stageKindOf(stage.key) === "digest") return true
+    const before = stage.key === "highlights" ? all.filter((s) => s.key === "recap") : []
+    return [...digestsOf(all), ...before].every((s) => terminal(s, max))
 }
 
 async function advance(analysis: AnalysisDoc, r: Recording, claim: string, settings: SessionAnalysisSettings, signal: AbortSignal) {
@@ -182,7 +192,7 @@ async function advance(analysis: AnalysisDoc, r: Recording, claim: string, setti
     await stages().updateOne({ _id: stageId(id, "facts") }, { $setOnInsert: pendingStage(id, "facts") }, { upsert: true })
     for (;;) {
         if (signal.aborted) throw new LostLease()
-        const all = (await stages().find({ session: id }).toArray()).sort((a, b) => a.key.localeCompare(b.key, "en", { numeric: true }))
+        const all = (await stages().find({ session: id, key: { $not: isImageStage } }).toArray()).sort((a, b) => a.key.localeCompare(b.key, "en", { numeric: true }))
         const open = all.filter((s) => !terminal(s, max) && ready(s, all, max))
         const stage = open.find((s) => s.next <= Date.now())
         if (!stage) {
@@ -223,10 +233,10 @@ async function factsStep(analysis: AnalysisDoc, r: Recording, claim: string) {
     await analyses().updateOne({ _id: id, claim }, { $unset: { stale: 1 } })
     const facts = await loadFacts(r)
     const windows = (await sessionWindows(id)).length
-    const next = windows ? [...Array.from({ length: windows }, (_, n) => `digest:${n}`), "recap", "analysis", "feats"] : []
+    const next = windows ? [...Array.from({ length: windows }, (_, n) => `digest:${n}`), "recap", "analysis", "feats", "highlights"] : []
     await commit(id, claim, async (session) => {
         await stages().updateOne({ _id: stageId(id, "facts") }, { $set: { state: "done", output: facts, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
-        await stages().deleteMany({ session: id, key: { $nin: ["facts", ...next] } }, { session })
+        await stages().deleteMany({ session: id, key: { $nin: ["facts", ...next], $not: isImageStage } }, { session })
         for (const key of next) await stages().updateOne({ _id: stageId(id, key) }, { $setOnInsert: pendingStage(id, key) }, { upsert: true, session })
         await saveItems(analysis, "facts", "feat", objectiveDrafts(facts), session)
     })
@@ -238,6 +248,7 @@ function build(key: string, input: StageInput): Promise<AiStage | null> | AiStag
     if (kind === "recap") return recapStage(input)
     if (kind === "analysis") return analysisStage(input)
     if (kind === "feats") return featsStage(input)
+    if (kind === "highlights") return highlightsStage(input)
     throw new StageFailure("internal", true)
 }
 
@@ -247,7 +258,8 @@ async function aiStep(analysis: AnalysisDoc, r: Recording, claim: string, stage:
     if (!isDigest && !digests.some((s) => s.state === "done")) throw new StageFailure("dependency", true)
     const facts = all.find((s) => s.key === "facts")!.output as SessionFacts
     const events = isDigest ? [] : digests.flatMap((s) => (s.state === "done" ? ((s.output as DigestEvent[] | null) ?? []) : []))
-    const input = await build(stage.key, { r, facts, events })
+    const recap = all.find((s) => s.key === "recap" && s.state === "done")?.output as { summary?: { text?: string } } | null | undefined
+    const input = await build(stage.key, { r, facts, events, summary: recap?.summary?.text ?? "" })
     let result: Pick<StageDoc, "output" | "inputHash" | "provider" | "model" | "usage"> = { output: null, inputHash: hashOf(null) }
     if (input) {
         const agent = settings.analysis
@@ -255,9 +267,11 @@ async function aiStep(analysis: AnalysisDoc, r: Recording, claim: string, stage:
         result = stage.inputHash === inputHash && stage.output ? { output: stage.output, inputHash } : { ...(await generate(analysis, stage, input, settings, signal)), inputHash }
     }
     const drafts = input && result.output ? input.drafts(result.output) : null
+    const references = stage.key === "highlights" ? await referenceOptions(analysis.campaignId, analysis._id) : null
     await commit(analysis._id, claim, async (session) => {
         await stages().updateOne({ _id: stage._id }, { $set: { ...result, state: "done", updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
         if (!isDigest) await saveItems(analysis, stage.key, drafts?.group ?? "recap", drafts?.list ?? [], session)
+        if (references) await pickImages(analysis, settings, references, session)
     })
 }
 

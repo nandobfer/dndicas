@@ -1,6 +1,7 @@
 import mongoose from "mongoose"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "../analysis/constants"
 import type { JournalVisibilityMode } from "../journal/constants"
+import type { CampaignRatio } from "@/lib/ai/providers"
 
 /**
  * Análise das sessões gravadas (DND-103). `_id` da análise = id da gravação. As etapas guardam a saída da máquina; os
@@ -44,11 +45,23 @@ export type StageDoc = {
     provider?: string
     model?: string
     usage?: { input: number; output: number; cost: number | null }
+    /** Só nas ilustrações, que têm fila própria: a instância e a geração do pedido (`ItemImage.generation`). */
+    instance?: string
+    generation?: number
     updatedAt: number
 }
 
 /** Sem `lineId`, a evidência é um fato da mesa (rolagem ou combate) naquele instante. */
 export type Evidence = { lineId: string | null; at: number }
+/** Ilustração de um destaque. `assetId` é a imagem em uso; `generation` muda a cada pedido, nunca numa retomada. */
+export type ItemImage = {
+    generation: number
+    description: string
+    references: string[]
+    ratio: CampaignRatio
+    assetId?: string
+    model?: string
+}
 export type ItemVisibility = { mode: JournalVisibilityMode; memberIds: string[] }
 export type ItemDoc = {
     _id: string
@@ -69,6 +82,8 @@ export type ItemDoc = {
     edit?: Record<string, unknown>
     evidence: Evidence[]
     alerts: AnalysisAlert[]
+    /** Só nos destaques. */
+    image?: ItemImage
     visibility: ItemVisibility
     revision: number
     updatedAt: number
@@ -83,7 +98,7 @@ export type AnalysisVersionDoc = {
     publishedAt: number
     publishedBy: string
     title: string
-    items: (Pick<ItemDoc, "_id" | "group" | "section" | "order" | "nature" | "evidence" | "visibility"> & { content: Record<string, unknown> })[]
+    items: (Pick<ItemDoc, "_id" | "group" | "section" | "order" | "nature" | "evidence" | "visibility"> & { content: Record<string, unknown>; image?: { assetId: string } })[]
 }
 
 const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>("campaign_session_" + name)
@@ -99,7 +114,10 @@ export async function analysisIndexes() {
         stages().createIndex({ session: 1, key: 1 }, { unique: true }),
         items().createIndex({ session: 1, group: 1, fingerprint: 1 }, { unique: true }),
         items().createIndex({ session: 1, status: 1 }),
+        items().createIndex({ campaignId: 1, "image.assetId": 1 }, { sparse: true }),
+        stages().createIndex({ instance: 1, state: 1, next: 1 }, { partialFilterExpression: { instance: { $exists: true } } }),
         versions().createIndex({ session: 1, version: -1 }, { unique: true }),
         versions().createIndex({ campaignId: 1, publishedAt: -1 }),
+        versions().createIndex({ campaignId: 1, "items.image.assetId": 1 }, { sparse: true }),
     ])
 }

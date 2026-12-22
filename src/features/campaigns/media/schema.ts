@@ -11,6 +11,15 @@ export const requestImage = z.strictObject({
     references: z.array(z.union([id, z.literal("current")])).max(6),
     ratio: z.enum(campaignRatios),
 })
+/** Ilustração de um destaque da sessão (DND-103): só o servidor cria; a rota da biblioteca aceita apenas `requestImage`. */
+export const requestScene = z.strictObject({
+    kind: z.literal("scene"),
+    description: z.string().trim().min(1).max(4000),
+    references: z.array(z.string().regex(/^((character|npc):)?[a-f0-9]{24}$/)).max(6),
+    ratio: z.enum(campaignRatios),
+})
+export const storedImageRequest = z.union([requestImage, requestScene])
+export type SceneRequest = z.infer<typeof requestScene>
 export const grant = z.strictObject({ title, recipients: z.union([z.literal("all"), z.array(id).min(1).max(500)]) })
 export type Selection = z.infer<typeof selection>
 export type ImageRequest = z.infer<typeof requestImage>
@@ -31,4 +40,4 @@ export type Material = {
     createdAt: string
 }
 export type Job = { id: string; status: string; assetId?: string; counts: boolean; createdAt: string }
-export type Availability = { available: boolean; references: boolean; ratios: ImageRequest["ratio"][]; remaining: number; next?: number }
+export type Availability = { available: boolean; references: boolean; ratios: ImageRequest["ratio"][]; remaining: number; next?: number; /** Só para o mestre. */ model?: string }

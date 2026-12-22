@@ -25,7 +25,7 @@ vi.mock("@/features/ai/server/session-analysis", () => ({
 
 let repl: MongoMemoryReplSet
 let world: World
-const settings = (over: Partial<typeof defaults> = {}, enabled = true) => ({ ...defaults, attempts: 2, ...over, analysis: { ...defaults.analysis, enabled, provider: "openai" as const, model: "m" } })
+const settings = (over: Partial<typeof defaults> = {}, enabled = true) => ({ ...defaults, attempts: 2, automaticImages: 0, ...over, analysis: { ...defaults.analysis, enabled, provider: "openai" as const, model: "m" } })
 const calls = (stage: string) => mock.generate.mock.calls.filter(([request]) => stageOf(request.prompt) === stage)
 const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15, costUsd: 0.01 }
 async function drain(times = 4) {
@@ -62,7 +62,7 @@ describe("fila e gatilho", () => {
         expect((await transcripts().findOne({ _id: "s1" }))!.analyze).toBeUndefined()
         await drain()
         expect(mock.generate.mock.calls.map(([request]) => stageOf(request.prompt)).at(0)).toBe("digest")
-        expect(mock.generate).toHaveBeenCalledTimes(4)
+        expect(mock.generate).toHaveBeenCalledTimes(5)
         const dto = await readAnalysis(world.campaignId, "a", "s1")
         expect(dto).toMatchObject({ status: "review", owner: true, stale: false, incomplete: false })
         expect(dto.stages!.map((s) => [s.key, s.state])).toEqual([
@@ -71,6 +71,7 @@ describe("fila e gatilho", () => {
             ["recap", "done"],
             ["analysis", "done"],
             ["feats", "done"],
+            ["highlights", "done"],
         ])
         expect(dto.stages![1]).toMatchObject({ model: "m", usage: { input: 10, output: 5, cost: 0.01 } })
         // Consumo na origem própria, em nome do dono, e sem ficha nem nota do mestre no texto enviado.
@@ -88,7 +89,7 @@ describe("fila e gatilho", () => {
         await recoverAnalyses()
         await drain()
         expect((await analysis()).status).toBe("review")
-        expect(mock.generate).toHaveBeenCalledTimes(4)
+        expect(mock.generate).toHaveBeenCalledTimes(5)
     })
 
     it("com o início manual, espera o mestre; a operação repetida não reinicia", async () => {

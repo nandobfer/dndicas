@@ -8,6 +8,7 @@ import { ACTIVE_ANALYSIS, stageKindOf } from "../../analysis/constants"
 import { events, sessions, transcripts, type Recording } from "../../models/recordings"
 import { analyses, stages, type AnalysisDoc } from "../../models/session-analysis"
 import { missing, requireCampaignOwner } from "../access"
+import { isImageStage } from "./images"
 import { notifyAnalysis } from "./realtime"
 import { wakeAnalyses } from "./worker"
 
@@ -71,18 +72,18 @@ export const startAnalysis = (id: string, user: string, rid: string, input: Comm
             )
     })
 
-/** Só o que falhou volta à fila. Refazer uma leitura reabre o que depende dela; entrada igual é reaproveitada. */
+/** Só o que falhou volta à fila. Refazer uma leitura reabre o que depende dela; entrada igual é reaproveitada. Imagem tem comando próprio. */
 export const retryAnalysis = (id: string, user: string, rid: string, input: z.infer<typeof retryCommand>) =>
     run(id, user, rid, input, "analysis-retry", async (current, _r, session) => {
         if (!current) throw analysisConflict()
         const failed = await stages()
-            .find({ session: rid, state: "failed", ...(input.stage ? { key: input.stage } : {}) }, { session })
+            .find({ session: rid, state: "failed", $and: [{ key: { $not: isImageStage } }, input.stage ? { key: input.stage } : {}] }, { session })
             .toArray()
         if (!failed.length) throw new DomainError(409, "Não há etapa com falha para tentar de novo.")
         const dependents = failed.some((s) => stageKindOf(s.key) === "digest")
         const keys = failed.map((s) => s.key)
         await stages().updateMany(
-            { session: rid, $or: [{ key: { $in: keys } }, ...(dependents ? [{ key: { $not: /^(facts$|digest:)/ } }] : [])] },
+            { session: rid, $or: [{ key: { $in: keys } }, ...(dependents ? [{ key: { $not: /^(facts$|digest:|image:)/ } }] : [])] },
             { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } },
             { session },
         )
@@ -95,6 +96,6 @@ export const reprocessAnalysis = (id: string, user: string, rid: string, input: 
         if (!current || current.status === "disabled") throw analysisConflict()
         const t = await transcripts().findOne({ _id: rid }, { session })
         if (t && ["queued", "running"].includes(t.status)) throw new DomainError(409, "Aguarde o fim da transcrição para reprocessar a análise.")
-        await stages().updateMany({ session: rid }, { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
+        await stages().updateMany({ session: rid, key: { $not: isImageStage } }, { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
         await analyses().updateOne({ _id: rid }, { $set: { ...requeue, incomplete: t?.status !== "done", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 } }, { session })
     })

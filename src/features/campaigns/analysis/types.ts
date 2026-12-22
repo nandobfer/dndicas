@@ -1,3 +1,4 @@
+import type { CampaignRatio } from "@/lib/ai/providers"
 import type { JournalVisibilityMode } from "../journal/constants"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "./constants"
 
@@ -22,6 +23,10 @@ export type AnalysisItem = {
     content: AnalysisContent
     /** Vazia quando a gravação não está compartilhada com quem lê. */
     evidence: AnalysisEvidence[]
+    /** Só nos destaques com ilustração pronta. */
+    image?: { assetId: string }
+    /** Pedido de ilustração em vigor. Só para o mestre. */
+    scene?: { description: string; references: string[]; ratio: CampaignRatio; model?: string }
     /** Só para o mestre. */
     review?: { status: ItemStatus; revision: number; alerts: AnalysisAlert[]; visibility: { mode: JournalVisibilityMode; memberIds: string[] }; machine: AnalysisContent | null }
 }
@@ -34,6 +39,8 @@ export type AnalysisStage = {
     code?: AnalysisFailure
     model?: string
     usage?: { input: number; output: number; cost: number | null }
+    /** Aguardando cota: quando tenta de novo sozinha. */
+    next?: number
 }
 export type SessionAnalysis = {
     recordingId: string

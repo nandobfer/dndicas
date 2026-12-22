@@ -18,6 +18,8 @@ const analysisKeys = Object.keys(analysisSections) as [AnalysisSection, ...Analy
 const analysisItem = z.object({ section: z.enum(analysisKeys), nature, about: text(140), text: text(1500), refs })
 const featItem = z.object({ player: z.string().trim().max(12), title: text(100), reason: text(500), refs })
 
+const highlightItem = z.object({ title: text(100), scene: text(1500), about: z.array(text(80)).max(6).default([]), refs })
+
 /** Primeiro objeto JSON da resposta (com ou sem cerca de código); `null` quando não há. */
 export function jsonOf(answer: string): Record<string, unknown> | null {
     const raw = /\{[\s\S]*\}/.exec(answer)?.[0]
@@ -49,3 +51,4 @@ export function parseRecap(answer: string) {
 }
 export const parseAnalysis = (answer: string) => listOf(jsonOf(answer)?.items, analysisItem, 80)
 export const parseFeats = (answer: string) => listOf(jsonOf(answer)?.feats, featItem, 40)
+export const parseHighlights = (answer: string) => listOf(jsonOf(answer)?.highlights, highlightItem, 20)
