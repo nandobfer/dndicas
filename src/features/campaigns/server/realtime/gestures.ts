@@ -3,6 +3,7 @@ import { move, point, transform } from "../../tokens/schema"
 import { frame } from "../../tools/schema"
 import { intent } from "../../dice/schema"
 import { request, linked } from "../../combat/schema"
+import { checkCancel, checkDismiss, checkOpen, checkRoll } from "../../checks/schema"
 
 const common = { session: z.uuid(), sequence: z.int().positive() }
 /** Token selecionado por quem age. Só indica a autoria; o nome sai do servidor. */
@@ -23,6 +24,10 @@ export const packet = z.discriminatedUnion("type", [
     linked.extend({ type: z.literal("sheet-roll") }),
     z.strictObject({ type: z.literal("combat-watch") }),
     z.strictObject({ type: z.literal("dice-roll"), ...intent.shape }),
+    z.strictObject({ type: z.literal("check-open"), ...checkOpen.shape }),
+    z.strictObject({ type: z.literal("check-cancel"), ...checkCancel.shape }),
+    z.strictObject({ type: z.literal("check-roll"), ...checkRoll.shape }),
+    z.strictObject({ type: z.literal("check-dismiss"), ...checkDismiss.shape }),
     z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive(), as }),
     z.strictObject({
         type: z.literal("frame"),

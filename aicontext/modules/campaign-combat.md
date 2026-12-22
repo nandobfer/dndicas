@@ -24,7 +24,7 @@ Em uma cena publicada, **Fichas** abre as instâncias autorizadas. **Combate** a
 | Ficha, CA e nome do efeito | Sim | Sim | Não |
 | Notas do mestre | Só no editor de NPC | Não | Não |
 
-`server/combat-dto.ts` carrega instâncias e tokens em lote. `project` usa somente tokens públicos para terceiros. Acesso previamente concedido à ficha permanece; sem token público a criatura sai da ordem dos jogadores e a rolagem vinculada é recusada inclusive ao mestre. Use iniciativa manual. A barra livre continua pública. A vez oculta fica sem destaque público.
+`server/combat-dto.ts` carrega instâncias e tokens em lote. `project` usa somente tokens públicos para terceiros. Acesso previamente concedido à ficha permanece; sem token público a criatura sai da ordem dos jogadores e a rolagem vinculada só é aceita do mestre em segredo ([destinos](campaign-dice.md)). Para a ordem, use iniciativa manual. A vez oculta fica sem destaque público.
 
 ## Entrega e recuperação
 
@@ -40,6 +40,6 @@ O bloco de monstro aceita expressões com tipo de dano, inclusive somas do catá
 
 `combat` carrega UUID, revisão do alvo e comando estrito. A transação disputa a revisão da campanha e grava a alteração e `campaign_combat_operations` juntos. Uma assinatura divergente gera conflito. Após confirmação há auditoria e aviso do lobby. Na perda de ACK, `useCampaignCombat` consulta `GET .../combat/operations/[operationId]` antes de reenviar. A revisão do encontro é independente da revisão de PV. O editor serializa o autosave, rejeita resposta obsoleta e preserva rascunho em conflito.
 
-`sheet-roll` usa a deduplicação do [rolador](campaign-dice.md). A ficha atual fornece bônus e dados; o servidor valida tipo, quantidade, faces e modo. Fórmulas ambíguas devem ser compostas manualmente. Iniciativa só preenche uma posição pendente no encontro indicado. Rolar não aplica dano nem consome recursos. O histórico preserva a identificação pública no momento do lançamento.
+`sheet-roll` usa a deduplicação do [rolador](campaign-dice.md). A ficha atual fornece bônus e dados; o servidor valida tipo, quantidade, faces e modo. Fórmulas ambíguas devem ser compostas manualmente. Iniciativa só preenche uma posição pendente no encontro indicado e, nesse caso, é sempre pública. Rolar não aplica dano nem consome recursos. O histórico preserva a identificação pública no momento do lançamento.
 
 Alterações de preparação confirmadas avisam a fila da sala independentemente do Pusher. Controle, remoção e mudanças de autorização exigem nova admissão. Nunca grave estado de combate em Yjs ou Awareness. [Roteiro de validação](../../docs/campaigns/validacao-dnd-92.md).

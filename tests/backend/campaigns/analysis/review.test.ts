@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { defaults } from "@/features/ai/session-analysis"
 import { CampaignModel } from "@/features/campaigns/models"
+import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { sessions } from "@/features/campaigns/models/recordings"
 import { analyses, items, stages, versions } from "@/features/campaigns/models/session-analysis"
@@ -411,6 +412,47 @@ describe("agente do diário", () => {
             expect(JSON.stringify([...context.journalRefs!.analyses])).not.toContain(hidden)
         }
         await expect(use("list_campaign_sessions", {}, { ...(await contextOf("b")), scope: userOpexScope({ id: "z", permissions: ["campaigns.play", "campaigns.journal.agent"] } as Parameters<typeof userOpexScope>[0], { id: world.campaignId, memberId: "z", owner: false }) })).rejects.toThrow("não tem mais acesso")
+    })
+
+    it("rolagem secreta ou privada não aparece em nenhuma ferramenta do agente, nem para o mestre com tudo publicado", async () => {
+        const critical = (rollId: string, sequence: number, visibility: string) => ({
+            campaignId: world.campaignId,
+            operation: op(),
+            rollId,
+            memberId: world.members.b,
+            sequence,
+            createdAt: new Date(T0 + 5000),
+            author: { memberId: world.members.b, name: `Autor-${rollId}`, primaryColor: "#fff" },
+            label: `Rotulo-${rollId}`,
+            result: { terms: [{ dice: "d20", quantity: 1, results: [20] }], total: visibility === "public" ? 25 : 9731 },
+            visibility,
+            readers: [world.members.b],
+        })
+        await DiceRolls.collection.insertMany([critical("aberta", 1, "public"), critical("secreta", 2, "secret"), critical("privada", 3, "private")] as never[])
+        await run()
+        const chapter = await proposal("A ponte e o portão")
+        await review({ kind: "apply", ...refOf(chapter), entry: null, publish: true })
+        const open = async () => (await read()).items.filter((item) => item.group !== "wiki")
+        await review({ kind: "visibility", items: listOf(await open()), visibility: { mode: "party", memberIds: [] } })
+        await review({ kind: "approve", items: listOf(await open()) })
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        const saved = (await JournalEntries.findOne({ campaignId: world.campaignId, kind: "chapter" }).lean())!
+        for (const user of ["a", "b", "c"]) {
+            const context = await contextOf(user)
+            const listed = await use("list_campaign_sessions", {}, context)
+            // Só o crítico público conta: a soma não denuncia os outros dois.
+            expect(JSON.stringify(listed)).toMatch(/"valor":1,"motivo":"[^"]*20/)
+            const answers = [
+                listed,
+                await use("get_campaign_session_analysis", { id: "s1" }, context),
+                await use("list_campaign_journal", { tipo: "chapter" }, context),
+                // O capítulo aplicado nasce "Só mestre".
+                ...(user === "a" ? [await use("get_campaign_journal_entry", { id: String(saved._id) }, context)] : []),
+                await use("get_campaign_state", {}, context),
+                ...(await Promise.all(["secreta", "privada", "9731"].flatMap((consulta) => ["search_campaign_journal", "search_campaign_transcripts"].map((name) => use(name, { consulta }, context))))),
+            ]
+            expect(JSON.stringify(answers)).not.toMatch(/(Autor|Rotulo)-(secreta|privada)|9731/)
+        }
     })
 
     it("despublicar ou restringir redige a resposta que dependia da análise", async () => {

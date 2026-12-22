@@ -23,7 +23,9 @@ import { add, type Point } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { MOVE_BLOCKED } from "../../barriers/blocked"
-import { commitRoll } from "../dice-rolls"
+import { commitRoll, rollPosition } from "../dice-rolls"
+import { canReadRoll } from "../dice-access"
+import { cancelCheck, checkViews, dismissCheck, openCheck, type CheckChange } from "../checks"
 import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
@@ -73,7 +75,8 @@ type Peer = {
     /** Encerramentos de gestos já exibidos que chegaram durante a revalidação, entregues ao aprová-la. */
     heldEnds?: Map<string, { session: string; sequence: number }>
     checked: number
-    revision: number
+    /** Ordem da última rolagem legível na entrada: as anteriores não são animadas. */
+    diceSince: number
 }
 type Lead = { id: string; position: Point }
 type Position = Pick<View, "id" | "position" | "revision"> & Partial<Pick<View, "size" | "rotation">>
@@ -99,6 +102,7 @@ async function check(s: Scope, a: Identity) {
     )
         throw missing()
     return {
+        campaignId: String(campaign._id),
         member: String(member._id),
         owner: campaign.ownerId === a.id && member.role === "owner",
         revision: campaign.revision,
@@ -484,7 +488,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const members = Array.from(peers)
             .filter(([, p]) => valid(p))
             .map(([id, p]) => ({ id, member: p.member }))
-        for (const { id } of members) link.send(id, { type: "roster", members, diceSince: peers.get(id)!.revision })
+        for (const { id } of members) link.send(id, { type: "roster", members, diceSince: peers.get(id)!.diceSince })
     }
     function drop(id: string) {
         watching.delete(id)
@@ -507,7 +511,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const current = await check(s, p.actor)
         if (current.member !== p.member || current.owner !== p.owner) throw missing()
         p.checked = Date.now()
-        return current.revision
+        return current
     }
     function prepareFinish(id: string, m: Extract<ReturnType<typeof packet.parse>, { type: "command" }>) {
         const p = peers.get(id)
@@ -605,7 +609,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             peers.get(id) !== p ||
             !fresh(p) ||
             ((!p.owner || p.as) && !p.perspective) ||
-            (board.sequence !== undefined && current !== board.sequence)
+            (board.sequence !== undefined && current.revision !== board.sequence)
         ) {
             p.active = false
             p.heldEnds = undefined
@@ -626,7 +630,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
         const measured = metrics()
         const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map, measured) : {}
-        const sequence = await verify(p)
+        const { revision: sequence } = await verify(p)
         if (
             closed ||
             peers.get(id) !== p ||
@@ -751,6 +755,55 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         link.send(id, { type: "board", board: { ...header, items: batch } })
     }
+    /** Executa a entrega em cada conexão indicada depois de revalidar o acesso dela. */
+    async function deliverTo(wanted: (q: Peer, id: string) => boolean, send: (id: string, q: Peer) => void) {
+        await Promise.all(
+            [...peers].map(async ([peer, q]) => {
+                if (!valid(q) || !wanted(q, peer)) return
+                try {
+                    await verify(q)
+                } catch {
+                    return drop(peer)
+                }
+                if (!closed && peers.get(peer) === q && valid(q) && wanted(q, peer)) send(peer, q)
+            }),
+        )
+    }
+    /** Rolagem recém-gravada: só as conexões que podem lê-la recebem algo. Durante o "Ver como", o mestre vê só as públicas. */
+    async function announce(id: string, saved: Awaited<ReturnType<typeof commitRoll>>, operation?: string) {
+        const { repeated } = saved
+        const readerOf = (q: Peer) => ({ memberId: q.member, owner: q.owner && !q.as })
+        // Duas abas do mestre podem ter leituras diferentes: uma na própria visão e outra em "Ver como".
+        const keyOf = (q: Peer) => JSON.stringify(readerOf(q))
+        const reads = (q: Peer) => canReadRoll(saved, readerOf(q))
+        // O mesmo leitor escolhe e numera a rolagem: outro escopo na posição contaria as que ele não recebe.
+        const positions = new Map<string, number>()
+        await Promise.all(
+            [...new Map([...peers].filter(([peer, q]) => reads(q) && (!repeated || peer === id)).map(([, q]) => [keyOf(q), readerOf(q)]))].map(
+                async ([key, reader]) => positions.set(key, await rollPosition(s.id, reader, saved.order)),
+            ),
+        )
+        await deliverTo(
+            (q, peer) => (peer === id && !!operation) || (!repeated && reads(q)),
+            (peer, q) => {
+                const sequence = positions.get(keyOf(q))
+                const allowed = reads(q) && sequence !== undefined
+                const entry = { sequence, ...saved.entry }
+                if (!repeated && allowed) link.send(peer, { type: "dice-result", entry, ...(q.as ? { as: q.as } : {}) })
+                if (peer === id && operation) link.send(peer, { type: "dice-ack", operation, ...(allowed ? { entry } : {}) })
+            },
+        )
+    }
+    /** Estado do pedido para o mestre e os jogadores afetados. Cada um recebe a própria visão. */
+    async function informCheck({ campaignId, check, members }: CheckChange, id: string) {
+        const view = await checkViews(campaignId, { _id: check })
+        await deliverTo(
+            (q, peer) => !q.as && (peer === id || q.owner || members.includes(q.member)),
+            (peer, q) => {
+                for (const row of view({ memberId: q.member, owner: q.owner })) link.send(peer, { type: "check-state", check: row })
+            },
+        )
+    }
     async function handle(
         { type, id }: { type: string; id: string },
         m?: ReturnType<typeof packet.parse>,
@@ -763,7 +816,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (type === "join") {
             try {
                 // A entrada e os lançamentos passam pela mesma fila. Congele o corte no join, não na emissão do token.
-                p.revision = await verify(p)
+                const { campaignId } = await verify(p)
+                p.diceSince = await rollPosition(campaignId, { memberId: p.member, owner: p.owner })
                 await rebuild(id, p)
                 p.active = true
                 roster()
@@ -788,6 +842,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (p.as && m.type !== "combat-watch") {
             if (m.type === "combat") link.send(id, { type: "combat-refused", operation: m.operation })
             if (m.type === "dice-roll" || m.type === "sheet-roll") link.send(id, { type: "dice-refused", operation: m.operation })
+            if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss")
+                link.send(id, { type: "check-refused", operation: m.operation })
             if (m.type === "command") link.send(id, { type: "refused", operation: m.operation })
             return discard?.()
         }
@@ -849,21 +905,28 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 else link.close()
                 return
             }
-            const { entry, repeated } = saved
-            if (kind === "sheet-roll") await distribute()
-            await Promise.all(
-                [...peers].map(async ([peer, q]) => {
-                    if (!valid(q) || (repeated && peer !== id)) return
-                    try {
-                        await verify(q)
-                    } catch {
-                        return drop(peer)
-                    }
-                    if (closed || peers.get(peer) !== q || !valid(q)) return
-                    if (!repeated) link.send(peer, { type: "dice-result", entry })
-                    if (peer === id) link.send(peer, { type: "dice-ack", operation, entry })
-                }),
-            )
+            // Fora da pública nada mudou para os demais: nenhum aviso acompanha a rolagem.
+            if (kind === "sheet-roll" && (saved.visibility ?? "public") === "public") await distribute()
+            await announce(id, saved, operation)
+            return
+        }
+        if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss") {
+            const { type: kind, ...input } = m
+            const { operation } = input
+            let change: CheckChange | undefined, saved: Awaited<ReturnType<typeof commitRoll>> | undefined
+            try {
+                await verify(p)
+                if (closed || !valid(p) || peers.get(id) !== p) return
+                if (kind === "check-roll") saved = await commitRoll(s, p.actor, input)
+                else change = await { "check-open": openCheck, "check-cancel": cancelCheck, "check-dismiss": dismissCheck }[kind](s, p.actor, input)
+            } catch (error) {
+                if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "check-refused", operation })
+                else link.close()
+                return
+            }
+            if (saved) await announce(id, saved)
+            await informCheck(change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }, id)
+            if (!closed && peers.get(id) === p && valid(p)) link.send(id, { type: "check-ack", operation })
             return
         }
         if (m.type === "command") {
@@ -1101,7 +1164,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             link.revoke(g.id)
             throw missing()
         }
-        peers.set(g.id, { ...current, cursor, generation: 0, actor: a, board, active: false, checked: Date.now(), until: g.until })
+        peers.set(g.id, { ...current, cursor, diceSince: 0, generation: 0, actor: a, board, active: false, checked: Date.now(), until: g.until })
         return g
     }
 }

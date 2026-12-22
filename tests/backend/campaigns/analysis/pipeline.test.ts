@@ -133,6 +133,31 @@ describe("fila e gatilho", () => {
     })
 })
 
+describe("rolagens restritas", () => {
+    it("crítico secreto ou privado não entra em feitos, no texto enviado à IA nem nas propostas, nem para o mestre", async () => {
+        let sequence = 0
+        const critical = (rollId: string, visibility?: string) => ({
+            campaignId: world.campaignId,
+            operation: op(),
+            rollId,
+            memberId: world.members.b,
+            sequence: ++sequence,
+            createdAt: new Date(T0 + 5000),
+            author: { memberId: world.members.b, name: `Autor-${rollId}`, primaryColor: "#fff" },
+            label: `Rotulo-${rollId}`,
+            result: { terms: [{ dice: "d20", quantity: 1, results: [20] }], total: 25 },
+            ...(visibility ? { visibility, readers: [world.members.b] } : {}),
+        })
+        await DiceRolls.collection.insertMany([critical("antiga"), critical("aberta", "public"), critical("secreta", "secret"), critical("privada", "private")] as never[])
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        const dto = await readAnalysis(world.campaignId, "a", "s1")
+        expect(dto.items.find((i) => i.content.key === "criticals")).toMatchObject({ content: { value: 2 } })
+        const stored = JSON.stringify([dto, mock.generate.mock.calls, await stages().find({}).toArray(), await items().find({}).toArray()])
+        expect(stored).not.toMatch(/(Autor|Rotulo)-(secreta|privada)/)
+    })
+})
+
 describe("falhas e retomada", () => {
     it("falha de uma etapa não derruba as outras, e a nova tentativa só refaz a que falhou e o que usa o resultado dela", async () => {
         mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
