@@ -8,6 +8,7 @@ import { InviteAcceptPage } from "@/features/campaigns/components/InviteAcceptPa
 import type { Campaign, CampaignMember } from "@/features/campaigns/types"
 import { campaignsPresenceChannel, campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { initialChannels } from "@/features/campaigns/sound/playback"
 import { EventEmitter } from "node:events"
 import { TooltipProvider } from "@/core/ui/tooltip"
 
@@ -16,7 +17,10 @@ const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => router }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u1" }) }))
-vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api }))
+// A mesa também consulta o som, que tem formato próprio: os casos daqui respondem só pela campanha.
+const silence = () => ({ data: { success: true, data: { now: Date.now(), channels: initialChannels() } } })
+const get = async (path: string, ...rest: unknown[]) => (path.endsWith("/sound") ? silence() : api.get(path, ...rest))
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { ...api, get: (path: string, ...rest: unknown[]) => get(path, ...rest) } }))
 class Channel extends EventEmitter {
     bind = this.on
     unbind = this.off

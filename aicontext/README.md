@@ -17,6 +17,7 @@
 
 - [Editor da mesa publicada](modules/campaign-table-editor.md): seleção mista, encaixe, atalhos, comandos e histórico.
 - [Dados da mesa](modules/campaign-dice.md): composição, lançamento multiplayer, quem vê cada rolagem, recuperação e histórico de rolagens.
+- [Som da mesa](modules/campaign-sound.md): acervo, música, ambiente e efeitos compartilhados, volumes pessoais e importação do acervo (DND-105).
 - [Pedidos de teste](modules/campaign-checks.md): o mestre pede perícia, atributo ou salvaguarda aos jogadores na mesa.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.

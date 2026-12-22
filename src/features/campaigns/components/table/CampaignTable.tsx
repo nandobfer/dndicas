@@ -17,6 +17,7 @@ import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
 import { MediaWindow } from "../media/MediaWindow"
+import { CampaignSound } from "../sound/SoundWindow"
 import { CampaignJournalButton } from "../journal/JournalWindow"
 import { TableCallControls } from "../call/CallControls"
 import { TableCallOverlay } from "../call/TableCallOverlay"
@@ -86,6 +87,7 @@ export default function CampaignTable({
                 </div>
                 <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
                     <TableCallControls />
+                    {!table.lost && <CampaignSound campaign={campaign} room={room} paused={disconnected} />}
                     <RecordingPanel compact />
                     {room && (
                         <>

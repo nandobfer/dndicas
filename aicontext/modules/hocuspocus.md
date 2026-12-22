@@ -4,6 +4,8 @@ O estado das [gravações](campaign-recordings.md) pertence ao escopo da campanh
 
 Para [materiais](campaign-media.md), `media-present` é stateless, dirigido por conexão após verificar publicação, identidade e concessão. Nunca coloque título, URL, arquivo, referências ou instruções da geração no documento ou na presença.
 
+O [som da mesa](campaign-sound.md) usa `sound`, `sound-state`, `sound-effect`, `sound-ack` e `sound-refused`, stateless e dirigidos, em fila própria da sala. O áudio segue por HTTP.
+
 Desde a DND-96, a [perspectiva](campaign-vision.md) chega em lotes privados `perspective`. O Y.Doc comum só mantém metadados; o controlador envia o documento filtrado de desenhos e os cursores por conexão. Para [barreiras](campaign-barriers.md), envie `command` com `kind: barriers`. A sala responde ao autor da prévia com `allowed` ou `obstructed`. Desde a DND-118 o `frame` de movimento leva `from` (pontos já confirmados) e só o trecho novo do caminho; as respostas trazem `count` absoluto. A rasterização da luz e dos blocos roda no pool de workers (`server/vision-pool.ts`) e não segura a fila da sala; `terrain-preview` leva retângulos `{ r, d }` em resolução reduzida.
 
 A [exploração](campaign-exploration.md) envia apenas o manifesto privado e suas diferenças em `perspective`. `cover` antecipa o bloqueio de apresentação de lotes sensíveis e `replace` identifica a troca de perspectiva. O cliente recupera os pixels lembrados por HTTP autenticado.

@@ -29,9 +29,12 @@ import { cancelCheck, checkViews, dismissCheck, openCheck, type CheckChange } fr
 import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
+import { commitSound, readSound } from "../sound/state"
+import { soundListeners, type SoundNotice } from "../sound/realtime"
 import { roomProjection } from "../combat-dto"
 import { commitCombat } from "../combat"
 import type { RoomScene } from "./vision-scene"
+import type { SoundEvent, SoundView } from "../../sound/schema"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
@@ -75,6 +78,8 @@ type Peer = {
     /** Encerramentos de gestos já exibidos que chegaram durante a revalidação, entregues ao aprová-la. */
     heldEnds?: Map<string, { session: string; sequence: number }>
     checked: number
+    /** Já recebeu o estado do som: os avisos seguintes chegam por esta conexão. */
+    hearing?: boolean
     /** Ordem da última rolagem legível na entrada: as anteriores não são animadas. */
     diceSince: number
 }
@@ -203,6 +208,61 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
       }).catch(()=>undefined)
     }
+    /**
+     * O som tem fila própria: não espera a reconstrução de luz e visão nem a atrasa. Ele não leva nada do mapa, então
+     * também segue para quem está trocando de perspectiva e para o mestre em "Ver como".
+     */
+    let soundChain = Promise.resolve()
+    const audible = (id: string, q: Peer) => !closed && peers.get(id) === q && q.actor.expires > Date.now()
+    const sendSound = (id: string, event: SoundEvent) => link.send(id, event)
+    function queueSound(run: () => Promise<void>) {
+        soundChain = soundChain.then(run).catch((err: unknown) => log.warn({ err }, "campaign.sound.failed"))
+    }
+    function greetSound(id: string, p: Peer) {
+        queueSound(async () => {
+            if (!audible(id, p)) return
+            await verify(p)
+            // Entra na distribuição antes da leitura: uma mudança no intervalo chega repetida, nunca perdida.
+            p.hearing = true
+            const view = await readSound(s.id)
+            if (audible(id, p)) sendSound(id, { type: "sound-state", state: view(p.owner) })
+        })
+    }
+    const hear = ({ campaignId, view, effect }: SoundNotice) => {
+        if (closed || campaignId !== s.id) return
+        const targets = [...peers].filter(([id, q]) => q.hearing && audible(id, q))
+        queueSound(async () => {
+            await Promise.all(
+                targets.map(async ([id, q]) => {
+                    try {
+                        await verify(q)
+                    } catch {
+                        return
+                    }
+                    if (!audible(id, q)) return
+                    if (!effect) return sendSound(id, { type: "sound-state", state: view(q.owner) })
+                    const { title, ...event } = effect
+                    sendSound(id, { type: "sound-effect", effect: q.owner ? { ...event, title } : event })
+                }),
+            )
+        })
+    }
+    async function commandSound(id: string, { type: _, ...input }: Extract<ReturnType<typeof packet.parse>, { type: "sound" }>) {
+        const p = peers.get(id)
+        if (!p || !audible(id, p)) return
+        const { operation } = input
+        try {
+            await verify(p)
+            const reply = await commitSound(s.id, { userId: p.actor.id, realUserId: p.actor.realUserId }, input)
+            if (audible(id, p)) sendSound(id, { type: "sound-ack", operation, ...reply })
+        } catch (error) {
+            if (!audible(id, p)) return
+            if (!(error instanceof DomainError)) log.warn({ err: error }, "campaign.sound.command-failed")
+            const { message, code, details } = error instanceof DomainError ? error : {}
+            const state = (details as { state?: SoundView } | undefined)?.state
+            sendSound(id, { type: "sound-refused", operation, error: message, code, state })
+        }
+    }
     const lifetime: { timer?: ReturnType<typeof setInterval> } = {}
     const committing = new Set<string>()
     let closed = false,
@@ -247,6 +307,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 // Os quadros validam pelo estado de colisão confirmado: não esperam a reconstrução de quem entra
                 // nem os recortes. Com comando ou troca de perspectiva ainda sem estado espacial aplicado, o
                 // contexto pode mudar e o quadro espera só essa aplicação (`settling`), não a fila inteira.
+                if (message.type === "sound") {
+                    const request = message
+                    queueSound(() => commandSound(event.id, request))
+                    return
+                }
                 if (message.type === "cancel" && !committing.has(message.session)) {
                     void handle(event, message).catch(() => link.close())
                     return
@@ -310,6 +375,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             closed = true
             listeners.delete(refresh)
             presentations.delete(present)
+            soundListeners.delete(hear)
             clearInterval(lifetime.timer)
             tiles.dispose()
             remove()
@@ -821,12 +887,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 await rebuild(id, p)
                 p.active = true
                 roster()
+                greetSound(id, p)
             } catch {
                 drop(id)
             }
             return
         }
-        if (!m || !valid(p)) return discard?.()
+        if (!m || m.type === "sound" || !valid(p)) return discard?.()
         if (m.type === "observe") {
             if (!p.owner) return drop(id)
             p.active = false
@@ -1146,6 +1213,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     }
     listeners.add(refresh)
     presentations.add(present)
+    soundListeners.add(hear)
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()
