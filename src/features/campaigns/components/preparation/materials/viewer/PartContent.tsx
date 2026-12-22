@@ -6,6 +6,7 @@ import { FAILURE_LABELS, PART_METHOD_LABELS, type MaterialKind } from "../../../
 import { clock, type MaterialPlace } from "../../../../materials/references"
 import type { PartDto } from "../../../../materials/types"
 import { findMatches } from "../../../../materials/text"
+import { plural } from "../materials-ui"
 import { Highlighted, useHighlights, useScrollToMark, type TextRange } from "./Highlighted"
 
 const CELL = " | "
@@ -52,12 +53,13 @@ export function PartText({ part, place, term }: { part: PartDto; place: Material
         <div ref={ref} className="space-y-3 p-4">
             {part.method && part.method !== "native" && (
                 <p className="flex items-center gap-1.5 text-xs text-white/50">
-                    <Sparkles className="size-3.5" aria-hidden /> {PART_METHOD_LABELS[part.method]}: confira nomes e números com o original.
+                    <Sparkles className="size-3.5" aria-hidden /> {part.aiFrom === null ? PART_METHOD_LABELS[part.method] : "Parte lida por IA"}: confira nomes e números com o original.
                 </p>
             )}
             {part.state === "failed" && <p className="text-sm text-amber-200">{part.failure ? FAILURE_LABELS[part.failure] : "Esta parte falhou."}</p>}
             {part.state === "pending" && <p className="text-sm text-white/60">{part.text ? "A IA ainda vai completar esta parte." : "Esta parte ainda não foi lida."}</p>}
             {part.state === "unreadable" && <p className="text-sm text-amber-200">Não deu para ler esta parte. O original continua disponível.</p>}
+            {part.cut > 0 && <p className="text-sm text-amber-200">{plural(part.cut, ["caractere passou", "caracteres passaram"])} do limite desta página e não {part.cut === 1 ? "entrou" : "entraram"} no texto. O original continua completo.</p>}
             {part.visual?.description && (
                 <p className="rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/80">
                     {part.visual.map && <MapIcon className="mr-1.5 inline size-4 text-primary" aria-label="Mapa" />}
@@ -68,9 +70,14 @@ export function PartText({ part, place, term }: { part: PartDto; place: Material
                 part.kind === "sheet" ? (
                     <SheetTable text={part.text} row={part.row} ranges={ranges} />
                 ) : (
-                    <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-white/85">
-                        <Highlighted text={part.text} ranges={ranges} />
-                    </div>
+                    (part.aiFrom === null ? [{ title: null, from: 0, to: undefined }] : [{ title: PART_METHOD_LABELS.native, from: 0, to: part.aiFrom }, { title: PART_METHOD_LABELS.ocr, from: part.aiFrom, to: undefined }]).map(({ title, from, to }) => (
+                        <div key={from} className="space-y-1">
+                            {title && <h4 className="text-xs font-medium text-white/50">{title}</h4>}
+                            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-white/85">
+                                <Highlighted text={part.text.slice(from, to)} ranges={ranges} offset={from} />
+                            </div>
+                        </div>
+                    ))
                 )
             ) : (
                 part.state === "done" && !part.visual?.description && <p className="text-sm text-white/60">Sem texto nesta parte.</p>

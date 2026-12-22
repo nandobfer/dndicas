@@ -22,7 +22,7 @@ import type { PreparationNavigation } from "../../preparation-navigation"
 import { MaterialMenu, VersionStatus, type MaterialHandlers } from "../MaterialCard"
 import { HitButton } from "../MaterialSearchResults"
 import { PartSkeleton, ViewerSkeleton } from "../MaterialsSkeletons"
-import { costText, KIND_ICON, shortDate, StateChip } from "../materials-ui"
+import { costText, KIND_ICON, plural, shortDate, skippedTotal, StateChip } from "../materials-ui"
 import { AudioLines, AudioPlayer, hasOriginalView, PartText } from "./PartContent"
 import { PdfPage, usePdf } from "./PdfPage"
 
@@ -87,7 +87,7 @@ function Versions({ material, shown, editable, actions, onOpen }: { material: Ma
                                             {shortDate(version.createdAt)} · {version.name}
                                         </span>
                                     </button>
-                                    <StateChip state={version.state} />
+                                    <StateChip version={version} />
                                     {editable && material.history.length > 1 && (
                                         <Button size="sm" variant="ghost" aria-label={`Excluir a versão ${version.version}`} onClick={() => setRemoving(version.version)}>
                                             <Trash2 aria-hidden />
@@ -180,6 +180,7 @@ function Opened({ campaignId, material, opened, navigation, handlers, actions }:
                     </Button>
                     <MaterialMenu
                         material={material}
+                        version={version.version}
                         handlers={handlers}
                         trigger={
                             <Button size="sm" variant="ghost" aria-label={`Opções de ${material.title}`}>
@@ -417,6 +418,8 @@ function Side({ campaignId, material, opened: { version, marks, parts }, number,
 }
 
 function Skipped({ version }: { version: VersionDetailDto["version"] }) {
+    const hidden = skippedTotal(version) - version.skipped.length
+    const totals = Object.entries(version.skippedCounts) as [keyof typeof ARCHIVE_REFUSALS, number][]
     if (!version.skipped.length) return <EmptyState card size="sm" icon={KIND_ICON.archive} title="Tudo o que havia no compactado virou material." description="Cada arquivo aparece na lista, na pasta com o nome deste." />
     return (
         <section aria-label="Itens que ficaram de fora" className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">
@@ -429,6 +432,11 @@ function Skipped({ version }: { version: VersionDetailDto["version"] }) {
                     </li>
                 ))}
             </ul>
+            {hidden > 0 && (
+                <p className="text-sm text-white/60">
+                    E mais {plural(hidden, ["item", "itens"])}. No total: {totals.map(([reason, n]) => `${ARCHIVE_REFUSALS[reason]} (${n.toLocaleString("pt-BR")})`).join(", ")}.
+                </p>
+            )}
         </section>
     )
 }

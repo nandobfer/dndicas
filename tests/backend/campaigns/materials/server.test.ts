@@ -6,7 +6,8 @@ import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { conflicts, marks, materials, parts, versions } from "@/features/campaigns/models/materials"
 import { recoverMaterials } from "@/features/campaigns/server/materials/recovery"
 import { materialsRoute } from "@/features/campaigns/server/materials/route"
-import { cleanMaterials } from "@/features/campaigns/server/materials/uploads"
+import { notifyMaterials } from "@/features/campaigns/server/materials/realtime"
+import { cleanMaterials, discardVersion } from "@/features/campaigns/server/materials/uploads"
 import { holdMaterialsWorker } from "@/features/campaigns/server/materials/wake"
 import { sweepMaterials } from "@/features/campaigns/server/materials/worker"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
@@ -14,14 +15,27 @@ import { SafeFetchError } from "@/lib/net/safe-fetch"
 import { audit, publish, state, U } from "../world/mocks"
 import { caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { docx, filler, pdf, xlsx, zip } from "./files"
-import { ai, callsOf, files, resetAi, vision } from "./mocks"
+import { ai, callsOf, files, resetAi, store, vision } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
 vi.mock("@/lib/pusher/channels", async () => (await import("../world/mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => (await import("./mocks")).store)
 vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
-vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => [(await import("../world/mocks")).U.gm] }))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async (campaignId: string) => (await import("@/features/campaigns/models")).MemberModel.distinct("userId", { campaignId, status: "joined", userId: (await import("../world/mocks")).U.gm }) }))
+/** O que muda entre a pesquisa escolher as versões e montar a resposta. */
+const between = vi.hoisted(() => ({ run: null as null | (() => Promise<unknown>) }))
+vi.mock("@/features/campaigns/server/materials/review", async (original) => {
+    const real = await original<typeof import("@/features/campaigns/server/materials/review")>()
+    return {
+        ...real,
+        currentVersions: async (...args: Parameters<typeof real.currentVersions>) => {
+            const found = await real.currentVersions(...args)
+            await between.run?.()
+            return found
+        },
+    }
+})
 vi.mock("@/features/ai/server/material-reader", async () => (await import("./mocks")).readerModule)
 vi.mock("@/features/ai/server/session-transcription", async () => (await import("./mocks")).speechModule)
 vi.mock("@/lib/ai/stream", async () => (await import("./mocks")).stream)
@@ -138,6 +152,65 @@ describe("recebimento", () => {
         expect(await items()).toHaveLength(1)
     })
 
+    it("cancelar depois de confirmado não apaga o original", async () => {
+        const { id, url } = await reserve("a.txt", 5)
+        files.set(url.replace("https://storage.test/", ""), Buffer.from("certo"))
+        // O cancelamento leu a reserva; a confirmação gravou antes dele.
+        const before = (await versions().findOne({ _id: id }))!
+        const { material } = await complete(id)
+        await discardVersion(before)
+        await cleanMaterials()
+        expect(await versions().findOne({ _id: id })).toMatchObject({ state: "queued", material: material.id })
+        expect(files.get(before.key)?.toString()).toBe("certo")
+        await drain()
+        expect((await part(material.id, 1)).text).toBe("certo")
+    })
+
+    it("cancelar durante a conferência não deixa material nem arquivo", async () => {
+        const { id, url } = await reserve("a.txt", 5)
+        files.set(url.replace("https://storage.test/", ""), Buffer.from("certo"))
+        const { key } = (await versions().findOne({ _id: id }))!
+        // A cópia chega ao storage depois de o cancelamento já ter apagado tudo.
+        store.copyFile.mockImplementationOnce(async (_from, to) => {
+            await read(api(`uploads/${id}`, "DELETE"))
+            files.set(to, Buffer.from("certo"))
+        })
+        await complete(id, 404)
+        expect(await versions().findOne({ _id: id })).toMatchObject({ state: "removing" })
+        expect(files.has(key)).toBe(false)
+        expect(await items()).toEqual([])
+    })
+
+    it("texto e planilha longos entram inteiros, cada pedaço no seu lugar", async () => {
+        const words = Array.from({ length: 11000 }, (_, i) => `p${i}`).join(" ")
+        const note = await text("Nota", `${words} Strahd`)
+        const rows = Array.from({ length: 100 }, (_, i) => `lugar${i + 1};${"x".repeat(1000)}`)
+        const sheet = await send("longa.csv", [...rows, `gigante;${"palavra ".repeat(9000)}Rahadin`, "depois;Escher"].join("\n"))
+        await drain()
+        const { parts: pieces } = await opened(note.material.id)
+        const read = await Promise.all(pieces.map((row) => part(note.material.id, row.part)))
+        expect(read.map((row) => row.text).join(" ")).toBe(`${words} Strahd`)
+        expect((await search("Strahd")).groups[0]!.hits[0]!.ref).toMatchObject({ part: pieces.length })
+
+        const labels = (await opened(sheet.material.id)).parts.map((row) => row.label.split(" · ")[1])
+        expect(labels).toEqual(["linhas 1 a 59", "linhas 60 a 100", "linha 101 (parte 1 de 2)", "linha 101 (parte 2 de 2)", "linhas 102 a 102"])
+        const place = async (q: string) => {
+            const { ref } = (await search(q)).groups[0]!.hits[0]!
+            const { row, text: body } = await part(sheet.material.id, ref.part)
+            return row! + body.slice(0, ref.start).split("\n").length - 1
+        }
+        expect(await Promise.all(["lugar100", "Rahadin", "Escher"].map(place))).toEqual([100, 101, 102])
+    })
+
+    it("a página que passa do teto diz quanto ficou de fora", async () => {
+        const { material } = await send("densa.pdf", pdf([{ text: Array.from({ length: 80 }, (_, i): [number, string] => [1, `${i} `.padEnd(900, "a")]) }]))
+        await drain()
+        const { cut, text: body } = await part(material.id, 1)
+        expect(body).toHaveLength(60000)
+        expect(cut).toBe(80 * 900 + 79 - 60000)
+        expect((await detail(material.id)).current.counts.cut).toBe(cut)
+    })
+
     it("reconhece o arquivo repetido sem ler de novo, mesmo em envios simultâneos", async () => {
         const [a, b] = await Promise.all([send("um.txt", "O mesmo conteúdo."), send("dois.txt", "O mesmo conteúdo.")])
         expect([a.status, b.status].sort()).toEqual(["duplicate", "queued"])
@@ -196,7 +269,15 @@ describe("compactados", () => {
         await drain()
         const all = await items()
         expect(all).toHaveLength(1)
-        expect(all[0]).toMatchObject({ id: material.id, current: { skipped: [{ path: "bomba.txt", reason: "ratio" }] } })
+        expect(all[0]).toMatchObject({ id: material.id, current: { skipped: [{ path: "bomba.txt", reason: "ratio" }, { path: "depois.txt", reason: "unread" }], skippedCounts: { ratio: 1, unread: 1 } } })
+    })
+
+    it("a lista de recusas é cortada, a contagem não", async () => {
+        await send("bomba.zip", zip([{ name: "bomba.txt", data: Buffer.alloc(12 * 1024 * 1024, 97) }, ...Array.from({ length: 600 }, (_, i) => ({ name: `${i}.txt`, data: "nunca lido" }))]))
+        await drain(2)
+        const [{ current }] = (await items()) as [MaterialsDto["items"][number]]
+        expect(current.skipped).toHaveLength(500)
+        expect(current.skippedCounts).toEqual({ ratio: 1, unread: 600 })
     })
 })
 
@@ -235,6 +316,47 @@ describe("leitura por IA", () => {
         expect(await part(material.id, 3)).toMatchObject({ method: "ocr", text: "CAPÍTULO 3\nA torre submersa guarda o coração de pedra.", visual: { map: true } })
         expect(callsOf("vision")).toHaveLength(1)
         expect(callsOf("vision")[0]).toMatchObject({ endUser: U.gm, consumption: { origin: "campaign-material-reading", subject: (await versionOf(material.id))._id } })
+    })
+
+    it("página mista: o texto do arquivo fica, e o da imagem entra depois dele", async () => {
+        const mixed = { image: [120, 80, 40] as [number, number, number], text: [[11, "Legenda: Ismark Kolyanovich"]] as [number, string][] }
+        ai.generate.mockImplementation(async ({ files: sent }: { files?: unknown[] }) => ({ text: sent ? vision({ text: "TAVERNA\nO salão está vazio.", headings: ["Taverna"] }) : `{"category":"adventure"}` }))
+        const { material } = await send("misto.pdf", pdf([mixed]))
+        await drain()
+        const found = await part(material.id, 1)
+        expect(found).toMatchObject({ method: "ocr", text: "Legenda: Ismark Kolyanovich\n\nTAVERNA\nO salão está vazio.", aiFrom: 29 })
+        const from = async (q: string) => (await search(q)).groups[0]!.hits[0]!.ai
+        expect([await from("Ismark Kolyanovich"), await from("salão")]).toEqual([false, true])
+        // A versão nova reaproveita a leitura com a mesma separação.
+        await send("misto-v2.pdf", pdf([mixed, { text: filler("o Epílogo") }]), { replace: material.id })
+        await drain()
+        expect(callsOf("vision")).toHaveLength(1)
+        expect(await part(material.id, 1, 2)).toMatchObject({ text: found.text, aiFrom: 29 })
+    })
+
+    it("só com a transcrição no ar, o áudio acima do limite é confirmado e lido", async () => {
+        Object.assign(ai, { available: false, speech: true })
+        ai.settings.automaticMinutes = 0
+        const { material } = await send("sessao.mp3", Buffer.concat([Buffer.from("ID3"), Buffer.alloc(200, 1)]))
+        await drain()
+        const { items: [waiting], ai: services } = await list()
+        expect(services).toMatchObject({ available: false, speech: { available: true, reason: null } })
+        expect(waiting!.current).toMatchObject({ state: "waiting", pending: { pages: 0, seconds: 40 } })
+        expect(ai.transcribe).not.toHaveBeenCalled()
+        expect(await read(api("read", "POST", { versions: [waiting!.current.id] }))).toEqual({ queued: 1 })
+        await drain()
+        expect((await detail(material.id)).current).toMatchObject({ state: "ready", counts: { done: 2, waiting: 0 } })
+    })
+
+    it("diz a etapa: com tudo lido, ainda falta revisar", async () => {
+        const { material } = await send("livro.pdf", scanned(2))
+        const steps: unknown[] = []
+        for (let i = 0; i < 4; i++) {
+            const { state, step, counts } = (await detail(material.id)).current
+            steps.push([state, step, counts.done])
+            await sweepMaterials({ schedule: false })
+        }
+        expect(steps).toEqual([["queued", null, 0], ["reading", "ai", 0], ["reading", "finish", 2], ["ready", null, 2]])
     })
 
     it("acima do limite do lote, espera o mestre com a estimativa; sem base, o custo é nulo", async () => {
@@ -368,6 +490,41 @@ describe("versões", () => {
         // A pesquisa geral usa a versão atual; a antiga continua pesquisável quando aberta.
         expect((await search("Epílogo")).groups[0]!.hits[0]!.ref).toMatchObject({ version: 2, part: 4 })
         expect((await search("Aldous", `&material=${material.id}&version=1`)).groups[0]!.hits[0]!.ref.version).toBe(1)
+    })
+
+    it("o mesmo trecho de áudio em outro instante não é pago de novo e aponta para o instante novo", async () => {
+        ai.transcribe.mockImplementation(async ({ audio }: { audio: Uint8Array }) => {
+            const said = `fala do ${Buffer.from(audio).toString()}`
+            return { ok: true, text: said, segments: [{ text: said, start: 5000, end: 7000 }], choice: {}, attempts: 1, durationMs: 1 }
+        })
+        const mp3 = (seed: number) => Buffer.concat([Buffer.from("ID3"), Buffer.alloc(200, seed)])
+        const { material } = await send("sessao.mp3", mp3(1))
+        await drain()
+        const instant = async (version: number) => (await search("trecho 20000", `&material=${material.id}&version=${version}`)).groups[0]!.hits[0]!.ref
+        expect(await instant(1)).toMatchObject({ part: 2, at: 25000 })
+        ai.intro = 20000
+        await send("sessao-completa.mp3", mp3(2), { replace: material.id })
+        await drain()
+        // Só a introdução é nova.
+        expect(ai.transcribe).toHaveBeenCalledTimes(3)
+        expect(await instant(2)).toMatchObject({ version: 2, part: 3, at: 45000 })
+        expect((await part(material.id, 3, 2)).lines).toEqual([expect.objectContaining({ start: 45000, end: 47000 })])
+        expect(await instant(1)).toMatchObject({ version: 1, part: 2, at: 25000 })
+    })
+
+    it("a versão que assume no meio da pesquisa não troca a referência", async () => {
+        const { material } = await send("livro.txt", "Aldous Varn governa a cidade.")
+        await drain()
+        await send("livro-v2.txt", "Um prefácio novo.\n\nAldous Varn governa a cidade.", { replace: material.id })
+        between.run = async () => {
+            between.run = null
+            await drain()
+        }
+        const { groups } = await search("Aldous")
+        expect((await detail(material.id)).current.version).toBe(2)
+        const { ref, match } = groups[0]!.hits[0]!
+        expect(ref).toMatchObject({ materialId: material.id, version: 1 })
+        expect((await part(material.id, ref.part, ref.version)).text.slice(ref.start, ref.end)).toBe(match)
     })
 
     it("a versão nova que falha mantém a atual", async () => {
@@ -526,6 +683,26 @@ describe("privacidade", () => {
         }
         expect(JSON.stringify(audit.mock.calls)).not.toContain("SEGREDO")
     })
+
+    it("quem perde o acesso não recebe nem o aviso que já estava agendado", async () => {
+        const sent = () => publish.mock.calls.filter(([, , payload]) => (payload as { campaignId: string }).campaignId === world.id).length
+        const twice = async () => {
+            await notifyMaterials(world.id, U.gm)
+            await notifyMaterials(world.id, U.gm)
+        }
+        await twice()
+        await vi.waitFor(() => expect(sent()).toBe(2), { timeout: 3000 })
+        await new Promise((done) => setTimeout(done, 1600))
+        await twice()
+        expect(sent()).toBe(3)
+        await MemberModel.updateOne({ campaignId: world.id, userId: U.gm }, { $set: { status: "left" } })
+        await new Promise((done) => setTimeout(done, 1700))
+        expect(sent()).toBe(3)
+        await MemberModel.updateOne({ campaignId: world.id, userId: U.gm }, { $set: { status: "joined" } })
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { ownerId: U.A } })
+        await notifyMaterials(world.id, U.gm)
+        expect(sent()).toBe(3)
+    }, 15000)
 
     it("campanha arquivada é só leitura", async () => {
         const { material } = await text("Notas", "Texto.")

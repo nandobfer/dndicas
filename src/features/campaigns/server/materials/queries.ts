@@ -1,6 +1,6 @@
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { loadMaterialReader, readerAvailability } from "@/features/ai/server/material-reader"
-import { loadSessionTranscription } from "@/features/ai/server/session-transcription"
+import { loadSessionTranscription, transcriptionAvailability } from "@/features/ai/server/session-transcription"
 import { FAILURE_LABELS, MATERIAL_LIMITS, MATERIAL_PRIORITIES, type MaterialPriority } from "../../materials/constants"
 import type { ConflictDto, ConflictSideDto, EstimateDto, MarkDto, MaterialDetailDto, MaterialDto, MaterialsDto, PartDto, PartSummaryDto, VersionDetailDto, VersionDto } from "../../materials/types"
 import { conflicts, marks, materials, parts, versions, type ConflictDoc, type ConflictSide, type MarkDoc, type MaterialDoc, type PartDoc, type VersionDoc } from "../../models/materials"
@@ -11,6 +11,7 @@ import { usedBytes } from "./uploads"
 const READING = "campaign-material-reading"
 const SPEECH = "campaign-material-transcription"
 const ORIGINS = [READING, SPEECH, "campaign-material-review"]
+const SPEECH_UNAVAILABLE = "A transcrição de áudios está desligada ou sem conexão. Peça a quem administra o Dndicas para conferir em Integrações › Agentes."
 type Cost = NonNullable<VersionDto["cost"]>
 
 async function costsOf(ids: string[]): Promise<Map<string, Cost>> {
@@ -32,6 +33,7 @@ export function versionDto(doc: VersionDoc, costs: ReadonlyMap<string, Cost>): V
         name: doc.name,
         size: doc.size,
         state: doc.state,
+        step: doc.state === "reading" ? doc.phase : null,
         failure: doc.failure ?? null,
         origin: doc.origin,
         address: doc.address ?? null,
@@ -40,6 +42,7 @@ export function versionDto(doc: VersionDoc, costs: ReadonlyMap<string, Cost>): V
         pending: doc.state === "waiting" ? doc.pending : null,
         cost: costs.get(doc._id) ?? null,
         skipped: doc.skipped,
+        skippedCounts: doc.skippedCounts ?? {},
         createdAt: iso(doc.createdAt),
         readAt: doc.readAt ? iso(doc.readAt) : null,
     }
@@ -73,12 +76,13 @@ const LISTED = { state: { $nin: ["uploading", "removing"] as VersionDoc["state"]
 
 export async function listMaterials(master: Master): Promise<MaterialsDto> {
     const { campaignId } = master
-    const [docs, all, bytes, { settings }, open] = await Promise.all([
+    const [docs, all, bytes, { settings }, open, speech] = await Promise.all([
         materials().find({ campaignId, movedTo: { $exists: false } }).sort({ createdAt: -1 }).toArray(),
         versions().find({ campaignId, material: { $exists: true }, ...LISTED }, { projection: { sketch: 0, outline: 0 } }).toArray(),
         usedBytes(campaignId),
         loadMaterialReader(),
         visibleConflicts(campaignId),
+        loadSessionTranscription().then((loaded) => transcriptionAvailability(loaded.settings.transcription)),
     ])
     const [costs, ai] = await Promise.all([costsOf(all.map((v) => v._id)), readerAvailability(settings)])
     const titles = new Map(docs.map((doc) => [doc._id, doc.title]))
@@ -88,7 +92,7 @@ export async function listMaterials(master: Master): Promise<MaterialsDto> {
         items: docs.flatMap((doc) => materialDto(doc, all.filter((v) => v.material === doc._id), titles, costs) ?? []),
         conflicts: open.filter((row) => !row.decision).length,
         usage: { bytes, limit: MATERIAL_LIMITS.campaignBytes },
-        ai: { available: ai.available, reason: ai.available ? null : FAILURE_LABELS.unavailable, automaticPages: settings.automaticPages, automaticMinutes: settings.automaticMinutes },
+        ai: { available: ai.available, reason: ai.available ? null : FAILURE_LABELS.unavailable, speech: { available: speech.available, reason: speech.available ? null : SPEECH_UNAVAILABLE }, automaticPages: settings.automaticPages, automaticMinutes: settings.automaticMinutes },
     }
 }
 
@@ -135,7 +139,7 @@ export async function readPart(master: Master, id: string, number: number, n: nu
     const { material, doc } = await versionOf(master, id, number)
     const [part, own] = await Promise.all([parts().findOne({ version: doc._id, n }), marks().find({ version: doc._id, part: n }).sort({ order: 1 }).toArray()])
     if (!part) throw materialMissing()
-    return { ...summaryDto(part), materialId: material._id, version: doc.version!, kind: part.kind, text: part.text, lines: part.lines ?? [], row: part.row ?? null, visual: part.visual ?? null, marks: own.map(markDto) }
+    return { ...summaryDto(part), materialId: material._id, version: doc.version!, kind: part.kind, text: part.text, aiFrom: part.aiFrom ?? null, cut: part.cut ?? 0, lines: part.lines ?? [], row: part.row ?? null, visual: part.visual ?? null, marks: own.map(markDto) }
 }
 
 /** Conflitos entre versões atuais: uma versão antiga não contradiz mais nada. */

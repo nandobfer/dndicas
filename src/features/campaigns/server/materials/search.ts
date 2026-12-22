@@ -10,7 +10,7 @@ import { currentVersions } from "./review"
 
 const PER_MATERIAL = 50
 const PARTS = 400
-type Found = Pick<PartDoc, "version" | "n" | "label" | "text" | "fold" | "method" | "lines">
+type Found = Pick<PartDoc, "version" | "n" | "label" | "text" | "fold" | "method" | "aiFrom" | "lines">
 
 /** Instante da fala em que o trecho começa: as linhas do áudio estão no texto, uma por linha. */
 export function instantOf(lines: PartDoc["lines"], start: number): number | undefined {
@@ -42,7 +42,7 @@ export async function searchMaterials(master: Master, input: z.infer<typeof sear
             .find({ version: { $in: versionIds }, ...filter }, { maxTimeMS: 15000 })
             .sort({ version: 1, n: 1 })
             .limit(PARTS + 1)
-            .project<Found>({ version: 1, n: 1, label: 1, text: 1, fold: 1, method: 1, lines: 1 })
+            .project<Found>({ version: 1, n: 1, label: 1, text: 1, fold: 1, method: 1, aiFrom: 1, lines: 1 })
             .toArray()
     const words = wordPatterns(input.q)
     let rows = await run({ fold: { $regex: phrasePattern(input.q) } })
@@ -50,29 +50,33 @@ export async function searchMaterials(master: Master, input: z.infer<typeof sear
     // Mapas e imagens são achados pela descrição.
     const pictures = await marks().find({ version: { $in: versionIds }, type: { $in: ["map", "image"] } }).sort({ version: 1, order: 1 }).limit(2000).toArray()
 
-    const numbers = new Map(docs.map((doc) => [doc._id, input.material && input.version ? input.version : doc.current]))
+    // Material e número vêm da própria versão que tem o trecho: a atual pode mudar, ou o material ser juntado, no meio da pesquisa.
+    const own = new Map((await versions().find({ _id: { $in: versionIds } }).project<{ _id: string; material: string; version: number; kind: MaterialKind }>({ material: 1, version: 1, kind: 1 }).toArray()).map((row) => [row._id, row]))
     const groups = new Map<string, SearchHitDto[]>()
     let more = rows.length > PARTS
     const add = (version: string, hit: Omit<SearchHitDto, "ref"> & { ref: Omit<MaterialRef, "materialId" | "version"> }) => {
         const materialId = scope.get(version)!
+        const source = own.get(version)
+        // Excluída durante a pesquisa.
+        if (!source) return
         const list = groups.get(materialId) ?? []
         if (list.length >= PER_MATERIAL) {
             more = true
             return
         }
-        groups.set(materialId, [...list, { ...hit, ref: { materialId, version: numbers.get(materialId)!, ...hit.ref } }])
+        groups.set(materialId, [...list, { ...hit, ref: { materialId: source.material, version: source.version, ...hit.ref } }])
     }
     for (const row of rows.slice(0, PARTS))
         for (const range of findMatches(row.text, input.q, PER_MATERIAL)) {
             const at = instantOf(row.lines, range.start)
-            add(row.version, { ref: { part: row.n, ...range, ...(at !== undefined ? { at } : {}) }, label: row.label, ...snippet(row.text, range), ai: !!row.method && row.method !== "native" })
+            add(row.version, { ref: { part: row.n, ...range, ...(at !== undefined ? { at } : {}) }, label: row.label, ...snippet(row.text, range), ai: !!row.method && row.method !== "native" && range.end > (row.aiFrom ?? 0) })
         }
     for (const mark of pictures as MarkDoc[]) {
         const range = findMatches(mark.title, input.q, 1)[0]
         if (range) add(mark.version, { ref: { part: mark.part }, label: mark.type === "map" ? "Mapa" : "Imagem", ...snippet(mark.title, range), ai: true })
     }
 
-    const kinds = new Map((await versions().find({ _id: { $in: versionIds } }).project<{ material: string; kind: MaterialKind }>({ material: 1, kind: 1 }).toArray()).map((row) => [row.material, row.kind]))
+    const kinds = new Map([...own].map(([id, row]) => [scope.get(id)!, row.kind]))
     let left: number = L.hits
     const ordered = docs
         .filter((doc) => groups.has(doc._id))

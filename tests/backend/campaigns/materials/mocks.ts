@@ -29,6 +29,10 @@ export const store = {
 export const ai = {
     settings: { ...defaults } as MaterialReaderSettings,
     available: true,
+    /** Transcrição, quando a situação dela é diferente da do Leitor. */
+    speech: null as boolean | null,
+    /** Introdução antes dos trechos, em ms: os mesmos clipes começam mais tarde. */
+    intro: 0,
     generate: vi.fn(),
     transcribe: vi.fn(),
     fetch: vi.fn(),
@@ -36,6 +40,8 @@ export const ai = {
 export const resetAi = () => {
     files.clear()
     ai.available = true
+    ai.speech = null
+    ai.intro = 0
     ai.settings = { ...defaults, attempts: 2, concurrency: 1, reader: { ...defaults.reader, enabled: true, provider: "openai", model: "visao" } }
 }
 export const readerModule = {
@@ -45,16 +51,16 @@ export const readerModule = {
 const transcription = { enabled: true, provider: "openai", model: "fala", modo: "transcription", fallbacks: [], timeoutSeconds: 60 } as unknown as SessionTranscriptionSettings["transcription"]
 export const speechModule = {
     loadSessionTranscription: async () => ({ settings: { transcription }, isDefault: false, updatedAt: null }),
-    transcriptionAvailability: async () => ({ available: ai.available, reason: null }),
+    transcriptionAvailability: async () => ({ available: ai.speech ?? ai.available, reason: null }),
 }
 export const stream = { generateAiText: ai.generate }
 export const speech = { transcribeAudio: ai.transcribe }
 /** O corte e a conversão são do ffmpeg; aqui o áudio tem dois trechos de 20 s. */
 export const audio = async (original: () => Promise<typeof import("@/features/campaigns/server/materials/audio")>) => ({
     ...(await original()),
-    openAudio: async (file: string) => ({ file, length: 40000 }),
-    planOf: async () => [0, 1].map((i) => ({ start: i * 20000, end: (i + 1) * 20000, own: { start: i * 20000, end: (i + 1) * 20000 }, forced: { start: false, end: false } })),
-    clipOf: async (_file: string, _dir: string, range: { start: number }) => Buffer.from(`trecho ${range.start}`),
+    openAudio: async (file: string) => ({ file, length: 40000 + ai.intro }),
+    planOf: async () => Array.from({ length: 2 + ai.intro / 20000 }, (_, i) => i).map((i) => ({ start: i * 20000, end: (i + 1) * 20000, own: { start: i * 20000, end: (i + 1) * 20000 }, forced: { start: false, end: false } })),
+    clipOf: async (_file: string, _dir: string, range: { start: number }) => Buffer.from(`trecho ${range.start - ai.intro}`),
 })
 
 export const vision = (over: Record<string, unknown> = {}) => JSON.stringify({ text: "", unreadable: false, headings: [], tables: [], description: "", map: false, ...over })

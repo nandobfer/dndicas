@@ -12,7 +12,7 @@ import { parts, versions, type PartDoc, type VersionDoc } from "../../models/mat
 import { mayRead } from "./access"
 import { clipOf, openAudio, rowsOf, spoken } from "./audio"
 import { downloadVersion } from "./files"
-import { alive, commit, countsOf, LostLease, partId, reuse, sha256, textFields, type Job } from "./job"
+import { alive, commit, countsOf, LostLease, partId, readBefore, reuse, sha256, textFields, visionHash, type Job } from "./job"
 import { pictureOf } from "./pictures"
 import { visionInstructions, visionPrompt } from "./prompts"
 import { createReader, type Reader } from "./readers/reader-pool"
@@ -173,7 +173,7 @@ async function failed(job: Job, part: PartDoc, code: MaterialFailure) {
 
 async function look(job: Job, part: PartDoc, picture: { data: Uint8Array; mediaType: string }) {
     const need = part.need as Extract<PartNeed, "ocr" | "vision">
-    const inputHash = sha256(need, picture.data)
+    const inputHash = visionHash(need, picture.data, part.text)
     const known = await reuse(job.version, inputHash)
     if (known) return store(job, part, known, ["need", "failure"])
     await clearance(job)
@@ -183,25 +183,35 @@ async function look(job: Job, part: PartDoc, picture: { data: Uint8Array; mediaT
     await store(job, part, { ...readingOf(job.version.kind, part, need, output), inputHash }, ["need", "failure"])
 }
 
-/** O texto do arquivo nunca é trocado pelo da IA; título e tabela só entram quando estão no texto. */
-export function readingOf(kind: VersionDoc["kind"], part: Pick<PartDoc, "text">, need: "ocr" | "vision", output: VisionOutput): Partial<PartDoc> {
+/**
+ * O texto do arquivo nunca é trocado pelo da IA: numa página mista, o que ela leu entra depois dele, a partir de `aiFrom`, sem
+ * as linhas repetidas. Título e tabela só entram quando estão no texto.
+ */
+export function readingOf(kind: VersionDoc["kind"], part: Pick<PartDoc, "text" | "headings" | "tables">, need: "ocr" | "vision", output: VisionOutput): Partial<PartDoc> {
     const description = cleanText(output.description).replace(/\n+/g, " ")
     const visual = description || output.map ? { visual: { description, map: output.map } } : {}
     if (need === "vision") return { state: "done", ...visual }
-    const text = cleanText(output.text) || part.text
+    const native = part.text
+    const own = new Set(foldText(native).split("\n"))
+    const read = native ? cleanText(cleanText(output.text).split("\n").filter((line) => !line || !own.has(foldText(line))).join("\n")) : cleanText(output.text)
+    // Nada além do que já estava no arquivo: a página continua sendo texto do arquivo.
+    if (native && !read) return { state: "done", ...visual }
+    const text = native ? `${native}\n\n${read}` : read
     const folded = foldText(text)
     const locate = (title: string) => {
         const clean = cleanText(title).replace(/\n+/g, " ")
         const start = clean ? folded.indexOf(foldText(clean)) : -1
         return start < 0 ? [] : [{ title: clean.slice(0, 160), start }]
     }
+    const added = <T extends { start: number }>(before: readonly T[], found: readonly T[]) => [...before, ...found.filter(({ start }) => !before.some((row) => row.start === start))]
     if (!text && !description) return { state: output.unreadable || kind === "image" ? "unreadable" : "done", method: "ocr" }
     return {
         state: output.unreadable && !text ? "unreadable" : "done",
         method: "ocr",
         ...textFields(text),
-        headings: output.headings.flatMap(locate).map((heading): Heading => ({ ...heading, level: 2 })),
-        tables: output.tables.flatMap(locate),
+        ...(native ? { aiFrom: native.length + 2 } : {}),
+        headings: added(part.headings, output.headings.flatMap(locate).map((heading): Heading => ({ ...heading, level: 2 }))),
+        tables: added(part.tables, output.tables.flatMap(locate)),
         ...visual,
     }
 }
@@ -210,8 +220,15 @@ async function transcribe(job: Job, part: PartDoc, file: string, cfg: SessionTra
     const range = part.range!
     const clip = await clipOf(file, job.dir, range)
     const inputHash = sha256("transcription", clip)
-    const known = await reuse(job.version, inputHash)
-    if (known) return store(job, part, known, ["need", "failure"])
+    // O mesmo trecho em outra versão poupa a chamada, mas os horários e as bordas são os desta.
+    const heard = (await readBefore(job.version, inputHash))?.heard ?? (await hear(job, part, clip, cfg))
+    const [previous, next] = await Promise.all([-1, 1].map((step) => parts().findOne({ _id: partId(part.version, part.n + step) })))
+    const { rows, timed } = rowsOf(range, heard, previous, next)
+    const { text, lines } = spoken(rows)
+    await store(job, part, { state: "done", method: "transcription", ...textFields(text), lines, timed, heard, inputHash }, ["need", "failure"])
+}
+
+async function hear(job: Job, part: PartDoc, clip: Uint8Array, cfg: SessionTranscriptionSettings["transcription"]): Promise<NonNullable<PartDoc["heard"]>> {
     await clearance(job)
     const { transcribeAudio } = await import("@/lib/ai/transcribe")
     const answer = await transcribeAudio({
@@ -228,8 +245,5 @@ async function transcribe(job: Job, part: PartDoc, file: string, cfg: SessionTra
         if (answer.code === "aborted") throw new LostLease()
         throw answer.code === "unavailable" ? new Stop("unavailable") : new ReaderError(answer.code)
     }
-    const [previous, next] = await Promise.all([-1, 1].map((step) => parts().findOne({ _id: partId(part.version, part.n + step) })))
-    const { rows, timed } = rowsOf(range, answer, previous, next)
-    const { text, lines } = spoken(rows)
-    await store(job, part, { state: "done", method: "transcription", ...textFields(text), lines, timed, inputHash }, ["need", "failure"])
+    return { text: answer.text, segments: answer.segments?.map(({ text, start, end }) => ({ text, start, end })) ?? null }
 }

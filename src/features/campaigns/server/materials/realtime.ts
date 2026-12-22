@@ -3,6 +3,7 @@ import { logger } from "@/lib/logger"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { publishToChannels } from "@/lib/pusher/channels"
 import { CAMPAIGN_EVENTS } from "../../constants"
+import { isMaster } from "./access"
 
 const EVERY = 1500
 const waiting = new Map<string, ReturnType<typeof setTimeout>>()
@@ -11,6 +12,8 @@ const sent = new Map<string, number>()
 async function publish(campaignId: string, ownerId: string) {
     sent.set(campaignId, Date.now())
     try {
+        // Conferido na hora do envio: o acesso pode ter mudado desde o pedido do aviso.
+        if (!(await isMaster(campaignId, ownerId))) return
         await publishToChannels([campaignsUserChannel(ownerId)], CAMPAIGN_EVENTS.materials, { campaignId })
     } catch {
         logger.warn({ campaignId }, "Falha ao avisar a mudança dos materiais da campanha")

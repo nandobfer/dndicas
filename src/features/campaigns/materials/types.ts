@@ -1,4 +1,4 @@
-import type { ArchiveRefusal, ConflictDecision, MarkType, MaterialCategory, MaterialChoice, MaterialFailure, MaterialKind, MaterialPriority, PartKind, PartMethod, PartNeed, PartState, VersionState } from "./constants"
+import type { ArchiveRefusal, ConflictDecision, MarkType, MaterialCategory, MaterialChoice, MaterialFailure, MaterialKind, MaterialPriority, PartKind, PartMethod, PartNeed, PartState, VersionState, VersionStep } from "./constants"
 
 /**
  * Referência estável a um ponto de um material (contrato para a P05). Sempre abre a versão citada; se houver outra mais
@@ -25,6 +25,8 @@ export interface VersionCounts {
     waiting: number
     /** Lidas por IA, entre as `done`. */
     ai: number
+    /** Caracteres que passaram do teto de uma página e não foram guardados. */
+    cut?: number
 }
 
 export interface VersionDto {
@@ -34,6 +36,8 @@ export interface VersionDto {
     name: string
     size: number
     state: VersionState
+    /** O que está sendo feito agora; nula fora da leitura. */
+    step: VersionStep | null
     failure: MaterialFailure | null
     origin: "upload" | "text" | "link" | "archive"
     /** Endereço do link, sem parâmetros. */
@@ -43,7 +47,10 @@ export interface VersionDto {
     pending: { pages: number; seconds: number } | null
     /** Gasto real; `usd` nulo quando o provedor não informa. */
     cost: { usd: number | null; calls: number } | null
+    /** Itens do compactado que ficaram de fora (os primeiros). */
     skipped: { path: string; reason: ArchiveRefusal }[]
+    /** Todos os que ficaram de fora, por motivo. */
+    skippedCounts: Partial<Record<ArchiveRefusal, number>>
     createdAt: string
     readAt: string | null
 }
@@ -73,7 +80,8 @@ export interface MaterialsDto {
     items: MaterialDto[]
     conflicts: number
     usage: { bytes: number; limit: number }
-    ai: { available: boolean; reason: string | null; automaticPages: number; automaticMinutes: number }
+    /** Páginas e imagens usam o Leitor de materiais; áudios (`speech`), a Transcrição de sessões. Um pode faltar sem o outro. */
+    ai: { available: boolean; reason: string | null; speech: { available: boolean; reason: string | null }; automaticPages: number; automaticMinutes: number }
 }
 
 export interface EstimateDto {
@@ -125,6 +133,10 @@ export interface PartDto extends PartSummaryDto {
     version: number
     kind: PartKind
     text: string
+    /** Página mista: posição em que termina o texto do arquivo e começa o que a IA leu na imagem. */
+    aiFrom: number | null
+    /** Caracteres da página que ficaram de fora. */
+    cut: number
     lines: { start: number; end: number; text: string }[]
     /** Primeira linha do bloco de uma planilha. */
     row: number | null

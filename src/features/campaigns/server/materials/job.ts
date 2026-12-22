@@ -47,22 +47,25 @@ export function alive(job: Job) {
 
 export async function countsOf(version: string): Promise<{ counts: VersionCounts; pending: { pages: number; seconds: number } }> {
     const rows = await parts()
-        .aggregate<{ _id: { state: PartDoc["state"]; method: PartDoc["method"] | null }; count: number; pages: number; ms: number }>([
+        .aggregate<{ _id: { state: PartDoc["state"]; method: PartDoc["method"] | null }; count: number; pages: number; ms: number; cut: number }>([
             { $match: { version } },
             {
                 $group: {
                     _id: { state: "$state", method: { $ifNull: ["$method", null] } },
                     count: { $sum: 1 },
                     pages: { $sum: { $cond: [{ $eq: ["$need", "transcription"] }, 0, 1] } },
+                    cut: { $sum: { $ifNull: ["$cut", 0] } },
                     ms: { $sum: { $subtract: [{ $ifNull: ["$range.end", 0] }, { $ifNull: ["$range.start", 0] }] } },
                 },
             },
         ])
         .toArray()
-    const sum = (test: (row: (typeof rows)[number]) => boolean, key: "count" | "pages" | "ms" = "count") => rows.filter(test).reduce((total, row) => total + row[key], 0)
+    const sum = (test: (row: (typeof rows)[number]) => boolean, key: "count" | "pages" | "ms" | "cut" = "count") => rows.filter(test).reduce((total, row) => total + row[key], 0)
     const waiting = (row: (typeof rows)[number]) => row._id.state === "pending"
+    const cut = sum(() => true, "cut")
     return {
         counts: {
+            ...(cut ? { cut } : {}),
             total: sum(() => true),
             done: sum((row) => row._id.state === "done"),
             unreadable: sum((row) => row._id.state === "unreadable"),
@@ -77,14 +80,21 @@ export async function countsOf(version: string): Promise<{ counts: VersionCounts
 /** Texto da parte com tudo que a pesquisa e a comparação usam. */
 export const textFields = (text: string) => ({ text, fold: foldText(text), names: properNames(text) })
 
-/** Leitura igual já feita em outra versão do mesmo material: copia o resultado, sem nova chamada paga. */
-export async function reuse(version: VersionDoc, inputHash: string): Promise<Partial<PartDoc> | null> {
+/** Pedido de leitura de uma página: o texto do arquivo entra porque o resultado o contém. */
+export const visionHash = (need: string, picture: Uint8Array, text: string) => sha256(need, picture, text)
+
+/** Leitura do mesmo conteúdo em outra versão do mesmo material. */
+export async function readBefore(version: VersionDoc, inputHash: string): Promise<PartDoc | null> {
     const siblings = await versions().find({ material: version.material, _id: { $ne: version._id } }).project<{ _id: string }>({ _id: 1 }).toArray()
     if (!siblings.length) return null
-    const same = await parts().findOne({ version: { $in: siblings.map((v) => v._id) }, inputHash, state: { $in: ["done", "unreadable"] } })
+    return parts().findOne({ version: { $in: siblings.map((v) => v._id) }, inputHash, state: { $in: ["done", "unreadable"] } })
+}
+/** Página ou imagem igual: copia o resultado, sem nova chamada paga. */
+export async function reuse(version: VersionDoc, inputHash: string): Promise<Partial<PartDoc> | null> {
+    const same = await readBefore(version, inputHash)
     if (!same) return null
-    const { text, fold, names, headings, tables, visual, lines, timed, state, method } = same
-    return { text, fold, names, headings, tables, state, inputHash, ...(method ? { method } : {}), ...(visual ? { visual } : {}), ...(lines ? { lines } : {}), ...(timed !== undefined ? { timed } : {}) }
+    const { text, fold, names, headings, tables, visual, state, method, aiFrom } = same
+    return { text, fold, names, headings, tables, state, inputHash, ...(method ? { method } : {}), ...(visual ? { visual } : {}), ...(aiFrom !== undefined ? { aiFrom } : {}) }
 }
 /** Há algo lido por IA nas outras versões? Sem isso, não compensa desenhar as páginas na leitura local. */
 export async function hasReusable(version: VersionDoc) {

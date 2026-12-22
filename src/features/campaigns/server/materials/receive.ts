@@ -6,7 +6,7 @@ import { uploadFile, uploadPath } from "@/lib/storage/s3"
 import { MATERIAL_LIMITS as L, type ArchiveRefusal, type MaterialFailure } from "../../materials/constants"
 import { detectFormat, incompatibleHint } from "../../materials/formats"
 import type { VersionDto } from "../../materials/types"
-import { versions } from "../../models/materials"
+import { versions, type VersionDoc } from "../../models/materials"
 import { downloadVersion, fingerprint } from "./files"
 import { alive, commit, sha256, type Job } from "./job"
 import { entriesOf, entryPath, isLink, openZip, streamOf } from "./readers/zip"
@@ -64,6 +64,7 @@ export async function receiveArchive(job: Job) {
     let added = 0
     let total = 0
     let index = 0
+    let halted = false
     try {
         for await (const entry of entriesOf(zip, L.batchFiles * 4)) {
             alive(job)
@@ -75,7 +76,8 @@ export async function receiveArchive(job: Job) {
                 continue
             }
             if (path.endsWith("/") || NOISE.test(path)) continue
-            if (isLink(entry)) refuse("link")
+            if (halted) refuse("unread")
+            else if (isLink(entry)) refuse("link")
             else if (entry.isEncrypted()) refuse("password")
             else if (added >= L.batchFiles) refuse("full")
             else {
@@ -84,14 +86,16 @@ export async function receiveArchive(job: Job) {
                 total += result.bytes
                 if (result.refused) refuse(result.refused)
                 else added++
-                // Expansão suspeita: o resto do arquivo não é lido.
-                if (result.refused === "ratio") break
+                // Expansão suspeita: o resto do arquivo não é aberto, só listado para o mestre saber o que faltou.
+                halted = result.refused === "ratio"
             }
         }
     } finally {
         zip.close()
     }
-    await commit(job, { state: "ready", total: added, counts: { total: added, done: added, unreadable: 0, failed: 0, waiting: 0, ai: 0 }, skipped: skipped.slice(0, 500), readAt: Date.now() }, undefined, ["failure"])
+    const skippedCounts: NonNullable<VersionDoc["skippedCounts"]> = {}
+    for (const { reason } of skipped) skippedCounts[reason] = (skippedCounts[reason] ?? 0) + 1
+    await commit(job, { state: "ready", skippedCounts, total: added, counts: { total: added, done: added, unreadable: 0, failed: 0, waiting: 0, ai: 0 }, skipped: skipped.slice(0, 500), readAt: Date.now() }, undefined, ["failure"])
 }
 
 async function receiveEntry(job: Job, zip: ZipFile, entry: Entry, path: string, source: string, budget: number): Promise<{ bytes: number; refused?: ArchiveRefusal }> {

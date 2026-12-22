@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { Parser } from "htmlparser2"
 import { MATERIAL_LIMITS } from "../../../materials/constants"
 import { decodeText } from "../../../materials/formats"
-import { cleanText } from "../../../materials/text"
+import { cleanText, splitText } from "../../../materials/text"
 import { inspectOffice } from "./zip"
 import { ReaderError, type ReadUnit } from "./types"
 
@@ -56,18 +56,13 @@ function* split(block: Block): Generator<Block> {
     const text = cleanText(block.text)
     if (!text && block.text.trim() === "") return
     if (block.type === "heading") {
-        const title = text.replace(/\n/g, " ")
+        // Um "título" do tamanho de uma página é texto com o estilo errado: só o começo dele abre a seção.
+        const [title, ...rest] = splitText(text.replace(/\n/g, " "), SECTION_CHARS)
         if (title) yield { ...block, text: title }
+        for (const piece of rest) yield { type: "text", text: piece }
         return
     }
-    let rest = text
-    while (rest.length > SECTION_CHARS) {
-        const cut = Math.max(rest.lastIndexOf("\n", SECTION_CHARS), rest.lastIndexOf(". ", SECTION_CHARS) + 1, 0) || rest.lastIndexOf(" ", SECTION_CHARS)
-        const at = cut > SECTION_CHARS / 2 ? cut : SECTION_CHARS
-        yield { ...block, text: rest.slice(0, at).trim() }
-        rest = rest.slice(at).trim()
-    }
-    if (rest) yield { ...block, text: rest }
+    for (const piece of splitText(text, SECTION_CHARS)) yield { ...block, text: piece }
 }
 
 const SKIP = new Set(["script", "style", "noscript", "template", "svg", "nav", "footer", "aside", "form", "iframe", "head", "button"])

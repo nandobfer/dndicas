@@ -35,7 +35,7 @@ const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const failure = (status: number, error = "falhou") => Object.assign(new Error(error), { isAxiosError: true, response: { status, data: { success: false, error } } })
 
 const version = (over: Partial<VersionDto> = {}): VersionDto => ({
-    id: ID(100), version: 1, kind: "pdf", name: "livro.pdf", size: 1000, state: "ready", failure: null, origin: "upload", address: null, counts: { total: 312, done: 308, unreadable: 4, failed: 0, waiting: 0, ai: 0 }, pending: null, cost: null, skipped: [], createdAt: "2026-12-01T12:00:00.000Z", readAt: null, ...over,
+    id: ID(100), version: 1, kind: "pdf", name: "livro.pdf", size: 1000, state: "ready", step: null, failure: null, origin: "upload", address: null, counts: { total: 312, done: 308, unreadable: 4, failed: 0, waiting: 0, ai: 0 }, pending: null, cost: null, skipped: [], skippedCounts: {}, createdAt: "2026-12-01T12:00:00.000Z", readAt: null, ...over,
 })
 const material = (over: Partial<MaterialDto> = {}): MaterialDto => ({
     id: ID(1), title: "Livro da Aventura", folder: "", kind: "pdf", category: "adventure", categoryBy: "suggested", priority: "normal", priorityBy: "suggested", revision: 3, current: version(), next: null, versions: 1, similar: null, updatedAt: "2026-12-01T12:00:00.000Z", ...over,
@@ -47,7 +47,7 @@ let parts: Record<string, PartDto>
 let search: SearchDto
 let conflicts: ConflictDto[]
 let fail: Record<string, Error>
-const part = (number: number, text: string, over: Partial<PartDto> = {}): PartDto => ({ part: number, label: `Página ${number}`, state: "done", method: "native", need: null, failure: null, at: null, materialId: ID(1), version: 1, kind: "page", text, lines: [], row: null, visual: null, marks: [], ...over })
+const part = (number: number, text: string, over: Partial<PartDto> = {}): PartDto => ({ part: number, label: `Página ${number}`, state: "done", method: "native", need: null, failure: null, at: null, materialId: ID(1), version: 1, kind: "page", text, aiFrom: null, cut: 0, lines: [], row: null, visual: null, marks: [], ...over })
 const versionDetail = (v: VersionDto, currentVersion: number, over: Partial<VersionDetailDto> = {}): VersionDetailDto => ({ materialId: ID(1), title: "Livro da Aventura", version: v, currentVersion, parts: [1, 2, 3].map((number) => ({ part: number, label: `Página ${number}`, state: "done", method: "native", need: null, failure: null, at: null })), marks: [], ...over })
 
 const base = () => `/campaigns/${campaign.id}/materials`
@@ -55,7 +55,7 @@ beforeEach(() => {
     vi.clearAllMocks()
     campaign = { id: `c${++n}`, me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
     window.history.replaceState(null, "", "/preparacao?area=materiais")
-    list = { campaignId: campaign.id, canEdit: true, items: [material()], conflicts: 0, usage: { bytes: 1024 * 1024, limit: 5 * 1024 ** 3 }, ai: { available: true, reason: null, automaticPages: 20, automaticMinutes: 30 } }
+    list = { campaignId: campaign.id, canEdit: true, items: [material()], conflicts: 0, usage: { bytes: 1024 * 1024, limit: 5 * 1024 ** 3 }, ai: { available: true, reason: null, speech: { available: true, reason: null }, automaticPages: 20, automaticMinutes: 30 } }
     detail = { ...material(), history: [version()], canEdit: true, movedTo: null }
     opened = { 1: versionDetail(version(), 1) }
     parts = { "1/1": part(1, "O barão Aldous governa."), "1/2": part(2, "A torre caiu."), "1/3": part(3, "Fim.") }
@@ -116,7 +116,7 @@ describe("lista", () => {
 
     it("progresso, falha com orientação e nova tentativa só quando adianta", async () => {
         list.items = [
-            material({ id: ID(1), title: "Lendo", current: version({ state: "reading", counts: { total: 200, done: 50, unreadable: 0, failed: 0, waiting: 0, ai: 0 } }) }),
+            material({ id: ID(1), title: "Lendo", current: version({ state: "reading", step: "ai", counts: { total: 200, done: 50, unreadable: 0, failed: 0, waiting: 0, ai: 0 } }) }),
             material({ id: ID(2), title: "Com senha", current: version({ state: "failed", failure: "password" }) }),
             material({ id: ID(3), title: "Em parte", current: version({ state: "partial", counts: { total: 10, done: 8, unreadable: 0, failed: 2, waiting: 0, ai: 3 } }) }),
         ]
@@ -148,6 +148,59 @@ describe("lista", () => {
         await show()
         await screen.findByText(/A leitura por IA está desligada/)
         expect(screen.queryByRole("button", { name: /com IA/ })).toBeNull()
+    })
+
+    it("cada serviço libera só o que ele lê: áudio com a transcrição, página com o Leitor", async () => {
+        const audio = version({ id: ID(100), kind: "audio", state: "waiting", counts: { total: 90, done: 0, unreadable: 0, failed: 0, waiting: 90, ai: 0 }, pending: { pages: 0, seconds: 2700 } })
+        const scan = version({ id: ID(101), state: "waiting", pending: { pages: 40, seconds: 0 } })
+        list.items = [material({ title: "Sessão", kind: "audio", current: audio }), material({ id: ID(2), title: "Livro", current: scan })]
+        list.ai = { ...list.ai, available: false, reason: "A leitura por IA está desligada." }
+        await show()
+        expect((await card("Livro")).queryByRole("button", { name: /com IA/ })).toBeNull()
+        fireEvent.click((await card("Sessão")).getByRole("button", { name: /45:00 de áudio com IA/ }))
+        const confirm = async () => {
+            const dialog = within(await screen.findByRole("alertdialog"))
+            await dialog.findByText(/não há como estimar o custo/)
+            fireEvent.click(dialog.getByRole("button", { name: "Ler com IA" }))
+        }
+        await confirm()
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith(`${base()}/read`, { versions: [audio.id] }))
+        http.post.mockClear()
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        // O botão do lote também leva só o que dá para ler.
+        fireEvent.click(await screen.findByRole("button", { name: "Ler com IA" }))
+        await confirm()
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith(`${base()}/read`, { versions: [audio.id] }))
+    })
+
+    it("sem a transcrição, o áudio espera com o motivo e a página segue", async () => {
+        list.items = [material({ title: "Sessão", kind: "audio", current: version({ kind: "audio", state: "waiting", pending: { pages: 0, seconds: 2700 } }) }), material({ id: ID(2), title: "Livro", current: version({ id: ID(101), state: "waiting", pending: { pages: 40, seconds: 0 } }) })]
+        list.ai = { ...list.ai, speech: { available: false, reason: "A transcrição de áudios está desligada." } }
+        await show()
+        await screen.findByText(/transcrição de áudios está desligada/)
+        expect((await card("Sessão")).queryByRole("button", { name: /com IA/ })).toBeNull()
+        expect((await card("Livro")).getByRole("button", { name: /com IA/ })).toBeTruthy()
+    })
+
+    it("com as mesmas contagens, mostra a etapa: ler e revisar são diferentes", async () => {
+        const counts = { total: 10, done: 10, unreadable: 0, failed: 0, waiting: 0, ai: 10 }
+        list.items = [material({ id: ID(1), title: "Lendo", current: version({ state: "reading", step: "ai", counts }) }), material({ id: ID(2), title: "Quase", current: version({ state: "reading", step: "finish", counts }) }), material({ id: ID(3), title: "Link", kind: "web", current: version({ kind: "web", state: "reading", step: "receive", counts: { ...counts, total: 0, done: 0, ai: 0 } }) })]
+        await show()
+        expect((await card("Lendo")).getByText("Lendo com IA")).toBeTruthy()
+        expect((await card("Quase")).getByText("Revisando")).toBeTruthy()
+        expect((await card("Link")).getByText("Recebendo o conteúdo")).toBeTruthy()
+    })
+
+    it("compactado: conta tudo o que ficou de fora, mesmo além da lista", async () => {
+        const archive = version({ kind: "archive", counts: { total: 1, done: 1, unreadable: 0, failed: 0, waiting: 0, ai: 0 }, skipped: [{ path: "bomba.txt", reason: "ratio" }, { path: "depois.txt", reason: "unread" }], skippedCounts: { ratio: 1, unread: 700 } })
+        list.items = [material({ title: "Pacote", kind: "archive", current: archive })]
+        detail = { ...material({ kind: "archive", current: archive }), history: [archive], canEdit: true, movedTo: null }
+        opened = { 1: versionDetail(archive, 1, { parts: [] }) }
+        await show()
+        expect((await card("Pacote")).getByText(/701 itens do compactado ficaram de fora\. 700 não foram examinados\./)).toBeTruthy()
+        fireEvent.click((await card("Pacote")).getByRole("button", { name: "Pacote" }))
+        await screen.findByText("depois.txt")
+        expect(screen.getByText(/E mais 699 itens.*\(700\)/)).toBeTruthy()
     })
 
     it("corrigir a prioridade manda só ela, com a revisão vista; o conflito mantém a janela aberta", async () => {
@@ -297,6 +350,34 @@ describe("abrir a fonte", () => {
         expect(screen.getByTestId("pdf-page")).toBeTruthy()
         expect(screen.getByText("<img src=x onerror=alert(1)> **Troll**")).toBeTruthy()
         expect(document.querySelector("img[src='x']")).toBeNull()
+    })
+
+    it("página mista separa o texto do arquivo do que a IA leu, e avisa o que passou do limite", async () => {
+        const native = "Legenda: Ismark Kolyanovich"
+        parts["1/2"] = part(2, `${native}\n\nA taverna está vazia.`, { method: "ocr", aiFrom: native.length + 2, cut: 1200 })
+        await show(`&material=${ID(1)}&local=2&termo=taverna`)
+        await screen.findByText("Parte lida por IA: confira nomes e números com o original.", { exact: false })
+        expect(screen.getByRole("heading", { name: "Texto do arquivo" }).nextElementSibling!.textContent).toContain("Ismark Kolyanovich")
+        const read = screen.getByRole("heading", { name: "Lido por IA" }).nextElementSibling!
+        expect([read.textContent, read.querySelector("mark")?.textContent]).toEqual(["A taverna está vazia.", "taverna"])
+        expect(screen.getByText(/1\.200 caracteres passaram do limite/)).toBeTruthy()
+    })
+
+    it("baixar o original leva a versão aberta; no cartão, a atual", async () => {
+        const next = version({ id: ID(101), version: 2 })
+        const both = material({ current: next, versions: 2 })
+        list.items = [both]
+        detail = { ...both, history: [next, version()], canEdit: true, movedTo: null }
+        opened = { 1: versionDetail(version(), 2), 2: versionDetail(next, 2) }
+        const href = async () => {
+            fireEvent.keyDown(await screen.findByRole("button", { name: "Opções de Livro da Aventura" }), { key: "Enter" })
+            return (await screen.findByRole("menuitem", { name: "Baixar original" })).getAttribute("href")
+        }
+        const { unmount } = await show(`&material=${ID(1)}&versao=1`)
+        expect(await href()).toBe(`/api${base()}/${ID(1)}/versions/1/file?download=1`)
+        unmount()
+        await show()
+        expect(await href()).toBe(`/api${base()}/${ID(1)}/versions/2/file?download=1`)
     })
 
     it("a referência antiga abre a versão citada, avisa e procura o trecho na atual", async () => {

@@ -12,6 +12,8 @@ export interface ReadUnit {
     /** Primeira linha do bloco, nas planilhas. */
     row?: number
     need?: PartNeed
+    /** Caracteres que passaram do teto da página. */
+    cut?: number
 }
 export interface Opened {
     total: number

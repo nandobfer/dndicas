@@ -6,11 +6,12 @@ import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, Gla
 import { ACTIVE_VERSIONS, FAILURE_LABELS, FINAL_FAILURES, MATERIAL_CATEGORY_LABELS, MATERIAL_KIND_LABELS, MATERIAL_PRIORITY_LABELS } from "../../../materials/constants"
 import type { MaterialDto, VersionDto } from "../../../materials/types"
 import { CardMenuTrigger } from "../CardMenuTrigger"
-import { countsText, KIND_ICON, pendingText, ProgressBar, StateChip } from "./materials-ui"
+import { countsText, KIND_ICON, pendingText, plural, ProgressBar, skippedTotal, StateChip } from "./materials-ui"
 
 export interface MaterialHandlers {
     editable: boolean
-    aiAvailable: boolean
+    /** O serviço que lê este tipo está no ar: áudio usa a transcrição; o resto, o Leitor de materiais. */
+    canRead: (version: Pick<VersionDto, "kind">) => boolean
     busy: boolean
     open: (id: string) => void
     edit: (material: MaterialDto) => void
@@ -25,7 +26,8 @@ export interface MaterialHandlers {
 /** Repetir adianta: houve falha e ela não é do próprio arquivo. */
 export const canRetry = ({ state, failure, counts }: VersionDto) => (state === "failed" && !(failure && FINAL_FAILURES.includes(failure))) || (state === "partial" && counts.failed > 0)
 
-export function MaterialMenu({ material, handlers, trigger }: { material: MaterialDto; handlers: MaterialHandlers; trigger: React.ReactNode }) {
+/** `version`: a que está aberta; sem ela, a atual. */
+export function MaterialMenu({ material, version = material.current.version, handlers, trigger }: { material: MaterialDto; version?: number; handlers: MaterialHandlers; trigger: React.ReactNode }) {
     const { editable, edit, replace, remove, fileUrl } = handlers
     return (
         <GlassDropdownMenu>
@@ -44,7 +46,7 @@ export function MaterialMenu({ material, handlers, trigger }: { material: Materi
                     </>
                 )}
                 <GlassDropdownMenuItem asChild>
-                    <a href={fileUrl(material.id, material.current.version)} download>
+                    <a href={fileUrl(material.id, version)} download>
                         <Download className="size-4" aria-hidden /> Baixar original
                     </a>
                 </GlassDropdownMenuItem>
@@ -64,16 +66,23 @@ export function VersionStatus({ material, version, handlers }: { material: Pick<
     const reading = ACTIVE_VERSIONS.includes(state)
     const { editable, busy } = handlers
     const text = countsText(version)
+    const skipped = skippedTotal(version)
+    const unread = version.skippedCounts.unread ?? 0
     return (
         <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-white/60">
-                <StateChip state={state} />
+                <StateChip version={version} />
                 {text && <span>{text}</span>}
             </div>
             {reading && counts.total > 0 && <ProgressBar value={Math.round(((counts.done + counts.unreadable + counts.failed) / counts.total) * 100)} label={`Leitura de ${material.title}`} />}
             {failure && !reading && <p className="text-xs text-amber-200">{FAILURE_LABELS[failure]}</p>}
-            {version.skipped.length > 0 && <p className="text-xs text-amber-200">{version.skipped.length === 1 ? "1 item do compactado ficou de fora." : `${version.skipped.length} itens do compactado ficaram de fora.`}</p>}
-            {editable && pending && handlers.aiAvailable && (
+            {skipped > 0 && (
+                <p className="text-xs text-amber-200">
+                    {skipped === 1 ? "1 item do compactado ficou de fora." : `${skipped.toLocaleString("pt-BR")} itens do compactado ficaram de fora.`}
+                    {unread > 0 && ` ${plural(unread, ["não foi examinado", "não foram examinados"])}.`}
+                </p>
+            )}
+            {editable && pending && handlers.canRead(version) && (
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => handlers.read([version.id])}>
                     <Sparkles aria-hidden /> Ler {pendingText(pending)} com IA
                 </Button>

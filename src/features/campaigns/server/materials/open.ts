@@ -3,7 +3,7 @@ import type { PartDoc } from "../../models/materials"
 import { materials, parts, versions } from "../../models/materials"
 import { downloadVersion } from "./files"
 import { audioLabel, openAudio, planOf } from "./audio"
-import { alive, commit, countsOf, hasReusable, partId, reuse, sha256, textFields, type Job } from "./job"
+import { alive, commit, countsOf, hasReusable, partId, reuse, textFields, visionHash, type Job } from "./job"
 import { inspectImage, pictureOf } from "./pictures"
 import { createReader, type Reader } from "./readers/reader-pool"
 import { ReaderError, type ReaderKind, type ReadUnit } from "./readers/types"
@@ -46,6 +46,7 @@ function draft(job: Job, n: number, unit: ReadUnit, failure?: MaterialFailure): 
         headings: unit.headings ?? [],
         tables: unit.tables ?? [],
         ...(unit.row !== undefined ? { row: unit.row } : {}),
+        ...(unit.cut ? { cut: unit.cut } : {}),
         // Com texto do arquivo e uma figura (`vision`), o texto já vale enquanto a descrição não chega.
         state: failure ? "failed" : unit.need ? "pending" : "done",
         ...(unit.need ? { need: unit.need } : {}),
@@ -118,7 +119,7 @@ async function readDocument(job: Job, file: string) {
 async function copyReading(job: Job, doc: PartDoc, file: string, reader: Reader) {
     try {
         const picture = await pictureOf(job.version, file, doc.n, reader)
-        const known = await reuse(job.version, sha256(doc.need!, picture.data))
+        const known = await reuse(job.version, visionHash(doc.need!, picture.data, doc.text))
         if (!known) return
         Object.assign(doc, known)
         delete doc.need

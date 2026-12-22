@@ -41,6 +41,10 @@ export const VERSION_STATE_LABELS: Record<VersionState, string> = {
     removing: "Excluindo",
 }
 
+/** Etapa de uma versão em leitura: receber (link ou compactado), abrir o arquivo, ler com IA e revisar. */
+export type VersionStep = "receive" | "open" | "ai" | "finish"
+export const VERSION_STEP_LABELS: Record<VersionStep, string> = { receive: "Recebendo o conteúdo", open: "Lendo o arquivo", ai: "Lendo com IA", finish: "Revisando" }
+
 export type PartKind = "page" | "section" | "sheet" | "image" | "audio"
 /** `unreadable`: a leitura terminou, mas a página não dá para ler. */
 export type PartState = "pending" | "done" | "failed" | "unreadable"
@@ -124,6 +128,7 @@ export const ARCHIVE_REFUSALS = {
     corrupted: "Corrompido",
     duplicate: "Já estava nos materiais",
     full: "Sem espaço na campanha",
+    unread: "Não examinado: a expansão suspeita parou a leitura",
 } as const
 export type ArchiveRefusal = keyof typeof ARCHIVE_REFUSALS
 

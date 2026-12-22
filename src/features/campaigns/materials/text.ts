@@ -1,5 +1,3 @@
-import { MATERIAL_LIMITS } from "./constants"
-
 const fold = new Map<string, string>()
 /**
  * Texto para a pesquisa: sem acentos e em minúsculas, com exatamente o mesmo comprimento do original. A posição de uma
@@ -24,7 +22,7 @@ export function foldText(text: string): string {
     return out
 }
 
-/** Texto como fica guardado: composto (NFC), sem caracteres de controle nem espaços repetidos. */
+/** Texto como fica guardado: composto (NFC), sem caracteres de controle nem espaços repetidos. Não corta nada. */
 export function cleanText(text: string): string {
     return text
         .normalize("NFC")
@@ -35,7 +33,21 @@ export function cleanText(text: string): string {
         .replace(/ ?\n ?/g, "\n")
         .replace(/\n{3,}/g, "\n\n")
         .trim()
-        .slice(0, MATERIAL_LIMITS.partChars)
+}
+
+/** Divide um texto longo em pedaços de até `max`, sem perder nada: na quebra de linha, no fim da frase ou entre palavras. */
+export function splitText(text: string, max: number): string[] {
+    const out: string[] = []
+    let from = 0
+    while (text.length - from > max) {
+        const view = text.slice(from, from + max + 1)
+        const cuts = [view.lastIndexOf("\n"), view.lastIndexOf(". ") + 1, view.lastIndexOf(" ")]
+        // Sem lugar bom na segunda metade, corta no limite, nunca no meio de um caractere duplo.
+        const at = cuts.find((cut) => cut > max / 2) ?? (/[\ud800-\udbff]/.test(view[max - 1]!) ? max - 1 : max)
+        out.push(view.slice(0, at).trim())
+        from += at
+    }
+    return [...out, text.slice(from).trim()].filter(Boolean)
 }
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")

@@ -52,7 +52,7 @@ export function MaterialsView({ campaign, navigation, active }: { campaign: Camp
     }
     const handlers: MaterialHandlers = {
         editable,
-        aiAvailable: Boolean(data?.ai.available),
+        canRead: ({ kind }) => Boolean(kind === "audio" ? data?.ai.speech.available : data?.ai.available),
         busy: actions.retry.isPending || actions.join.isPending || actions.patch.isPending,
         open: (material) => go({ material, version: null, place: null }),
         edit: (material) => setDialog({ type: "edit", material }),
@@ -113,7 +113,7 @@ function MaterialsList({
     const inFolder = folder !== null && folders.includes(folder) ? folder : null
     const shown = items.filter((item) => (!category || item.category === category) && (!status || inStatus(item, status)) && (!inFolder || item.folder === inFolder || item.folder.startsWith(`${inFolder}/`)))
     const searching = location.term.trim().length >= MATERIAL_LIMITS.queryMin
-    const waiting = items.flatMap(shownVersions).filter((version): version is VersionDto & { pending: NonNullable<VersionDto["pending"]> } => version.state === "waiting" && !!version.pending)
+    const waiting = items.flatMap(shownVersions).filter((version): version is VersionDto & { pending: NonNullable<VersionDto["pending"]> } => version.state === "waiting" && !!version.pending && handlers.canRead(version))
     const total = waiting.reduce((sum, { pending }) => ({ pages: sum.pages + pending.pages, seconds: sum.seconds + pending.seconds }), { pages: 0, seconds: 0 })
     const clear = () => {
         setCategory(null)
@@ -167,7 +167,12 @@ function MaterialsList({
                     <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {data.ai.reason} O texto que já está nos arquivos continua sendo lido.
                 </p>
             )}
-            {waiting.length > 0 && data?.ai.available && editable && (
+            {data?.ai.speech.reason && items.some(({ kind }) => kind === "audio") && (
+                <p className="flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-sm text-amber-100">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {data.ai.speech.reason}
+                </p>
+            )}
+            {waiting.length > 0 && editable && (
                 <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-3 text-sm text-white">
                     <Sparkles className="size-4 shrink-0 text-primary" aria-hidden />
                     <p className="min-w-0 flex-1 basis-56">

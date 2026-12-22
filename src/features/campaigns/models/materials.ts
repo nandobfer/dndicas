@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
-import type { ConflictDecision, MaterialCategory, MaterialChoice, MaterialFailure, MaterialKind, MaterialPriority, PartKind, PartMethod, PartNeed, PartState, VersionState } from "../materials/constants"
+import type { TranscriptionSegment } from "@/lib/ai/transcribe"
+import type { ArchiveRefusal, ConflictDecision, MaterialCategory, MaterialChoice, MaterialFailure, MaterialKind, MaterialPriority, PartKind, PartMethod, PartNeed, PartState, VersionState, VersionStep } from "../materials/constants"
 import type { Heading, OutlineItem } from "../materials/structure"
 import type { PlannedChunk } from "../recordings/transcript-chunking"
 import type { MarkDto, VersionCounts, VersionDto } from "../materials/types"
@@ -32,7 +33,7 @@ export type MaterialDoc = {
 }
 
 /** `receive`: buscar o link ou abrir o compactado; `open`: leitura local; `ai`: partes que pedem IA; `finish`: estrutura e avisos. */
-export type VersionPhase = "receive" | "open" | "ai" | "finish"
+export type VersionPhase = VersionStep
 export type VersionDoc = {
     _id: string
     instance: string
@@ -69,6 +70,8 @@ export type VersionDoc = {
     pending: { pages: number; seconds: number }
     outline?: OutlineItem[]
     skipped: VersionDto["skipped"]
+    /** Recusas do ZIP por motivo: conta também as que não couberam em `skipped`. */
+    skippedCounts?: Partial<Record<ArchiveRefusal, number>>
     /** Amostra das frases, para reconhecer outra versão do mesmo texto. */
     sketch?: number[]
     /** Classificação e comparação já feitas (cada uma é paga uma vez só). */
@@ -106,10 +109,16 @@ export type PartDoc = {
     range?: PlannedChunk
     /** O provedor marcou o horário de cada fala: usado para tirar a repetição nas bordas cortadas à força. */
     timed?: boolean
+    /** Resposta da transcrição, com horários relativos ao trecho: em outra versão, o mesmo trecho pode começar em outro instante. */
+    heard?: { text: string; segments: TranscriptionSegment[] | null }
     visual?: { description: string; map: boolean }
     state: PartState
     need?: PartNeed
     method?: PartMethod
+    /** Página mista: até aqui o texto é o do arquivo; daqui em diante, o que a IA leu na imagem. */
+    aiFrom?: number
+    /** Caracteres que passaram do teto da parte e ficaram de fora. */
+    cut?: number
     /** Conteúdo que gerou o resultado: igual em outra versão, o resultado é copiado sem nova chamada. */
     inputHash?: string
     failure?: MaterialFailure

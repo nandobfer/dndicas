@@ -103,6 +103,8 @@ export async function attachVersion(version: VersionDoc, title: string): Promise
             const saved = await versions().findOne({ _id: version._id })
             const material = saved?.material ? await materials().findOne({ _id: saved.material }) : null
             if (material) return { status: "queued", material, version: saved!.version! }
+            // Cancelado durante a conferência: a cópia feita aqui pode ter chegado depois da exclusão.
+            if (!saved?.material) await removeFiles(version).catch(() => undefined)
             throw materialMissing()
         }
         if ((error as { code?: unknown }).code === 11000 && version.hash) {
@@ -113,10 +115,13 @@ export async function attachVersion(version: VersionDoc, title: string): Promise
     }
 }
 
-/** Descarta uma reserva. O endereço de envio ainda vale por um tempo, então a limpeza final espera ele vencer. */
+/**
+ * Descarta uma reserva. O endereço de envio ainda vale por um tempo, então a limpeza final espera ele vencer. Se a confirmação
+ * chegou antes, o arquivo já é do material: nada é apagado.
+ */
 export async function discardVersion(version: VersionDoc) {
-    await versions().updateOne({ _id: version._id, state: "uploading" }, { $set: { state: "removing", next: version.createdAt + L.uploadSeconds * 1000, updatedAt: Date.now() }, $unset: { hash: 1, source: 1 } })
-    await removeFiles(version).catch(() => undefined)
+    const discarded = await versions().updateOne({ _id: version._id, state: "uploading" }, { $set: { state: "removing", next: version.createdAt + L.uploadSeconds * 1000, updatedAt: Date.now() }, $unset: { hash: 1, source: 1 } })
+    if (discarded.matchedCount) await removeFiles(version).catch(() => undefined)
 }
 
 export async function reserveUpload(master: Master, input: ReserveInput): Promise<UploadReservationDto> {

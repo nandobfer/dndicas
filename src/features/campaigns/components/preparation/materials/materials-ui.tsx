@@ -3,7 +3,7 @@
 import { Archive, AudioLines, BookOpen, FileText, Globe, Image as ImageIcon, NotebookText, Table2, type LucideIcon } from "lucide-react"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { rarityColors } from "@/lib/config/colors"
-import { ACTIVE_VERSIONS, VERSION_STATE_LABELS, type MaterialKind, type VersionState } from "../../../materials/constants"
+import { ACTIVE_VERSIONS, VERSION_STATE_LABELS, VERSION_STEP_LABELS, type MaterialKind, type VersionState } from "../../../materials/constants"
 import { clock } from "../../../materials/references"
 import type { VersionDto } from "../../../materials/types"
 
@@ -31,12 +31,13 @@ export const STATE_COLOR: Record<VersionState, string> = {
     failed: rarityColors.artifact,
     removing: rarityColors.common,
 }
-export const StateChip = ({ state }: { state: VersionState }) => <RarityChip color={STATE_COLOR[state]}>{VERSION_STATE_LABELS[state]}</RarityChip>
+/** Em leitura, diz a etapa: com todas as páginas lidas, ainda falta a revisão. */
+export const StateChip = ({ version: { state, step } }: { version: Pick<VersionDto, "state" | "step"> }) => <RarityChip color={STATE_COLOR[state]}>{step ? VERSION_STEP_LABELS[step] : VERSION_STATE_LABELS[state]}</RarityChip>
 
 /** "312 páginas · 4 ilegíveis · 3 com falha": o que foi lido, sem esconder o que não foi. */
 export function countsText({ kind, state, counts }: VersionDto): string {
     const unit = UNITS[kind]
-    if (ACTIVE_VERSIONS.includes(state)) return counts.total ? `${counts.done + counts.unreadable + counts.failed} de ${plural(counts.total, unit)}` : state === "queued" ? "Esperando a vez" : "Abrindo o arquivo"
+    if (ACTIVE_VERSIONS.includes(state)) return counts.total ? `${counts.done + counts.unreadable + counts.failed} de ${plural(counts.total, unit)}` : state === "queued" ? "Esperando a vez" : ""
     if (!counts.total) return ""
     return [
         plural(counts.done, unit),
@@ -44,6 +45,7 @@ export function countsText({ kind, state, counts }: VersionDto): string {
         counts.unreadable > 0 && `${counts.unreadable} sem leitura possível`,
         counts.failed > 0 && `${counts.failed} com falha`,
         counts.waiting > 0 && `${counts.waiting} sem ler`,
+        !!counts.cut && `${plural(counts.cut, ["caractere", "caracteres"])} além do limite da página`,
     ]
         .filter(Boolean)
         .join(" · ")
@@ -59,6 +61,9 @@ export function costText(usd: number | null): string {
     if (usd > 0 && usd < 0.01) return "menos de US$ 0,01"
     return usd.toLocaleString("pt-BR", { style: "currency", currency: "USD" })
 }
+
+/** Itens do compactado que ficaram de fora, inclusive os que não couberam na lista. */
+export const skippedTotal = ({ skipped, skippedCounts }: Pick<VersionDto, "skipped" | "skippedCounts">) => Math.max(skipped.length, Object.values(skippedCounts).reduce((sum, n) => sum + n, 0))
 
 export function ProgressBar({ value, label }: { value: number; label: string }) {
     return (

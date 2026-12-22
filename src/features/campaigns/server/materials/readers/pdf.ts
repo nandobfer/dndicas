@@ -93,9 +93,9 @@ export class PdfReader {
 
     private async page(page: PDFPageProxy, n: number): Promise<ReadUnit> {
         const items = (await page.getTextContent()).items.filter((item): item is typeof item & Item => "str" in item)
-        const { text, headings } = layout(items)
+        const { text, headings, cut } = layout(items)
         const printed = this.labels?.[n - 1]
-        const unit: ReadUnit = { kind: "page", label: `Página ${n}`, text, headings, ...(printed ? { printed } : {}) }
+        const unit: ReadUnit = { kind: "page", label: `Página ${n}`, text, headings, ...(cut ? { cut } : {}), ...(printed ? { printed } : {}) }
         if (text.length >= FIGURE_CHARS) return unit
         const { cover, paths } = await this.figures(page)
         const scanned = text.length < SCAN_CHARS && (cover >= SCAN_COVER || (paths >= DRAWING_PATHS && text.length < 40))
@@ -160,7 +160,7 @@ export class PdfReader {
 }
 
 /** Linhas na ordem do arquivo, com quebra quando a altura muda, e os títulos pelo tamanho da fonte. */
-function layout(items: readonly Item[]): { text: string; headings: Heading[] } {
+function layout(items: readonly Item[]): { text: string; headings: Heading[]; cut: number } {
     type Line = { text: string; size: number; y: number; end: number }
     const lines: Line[] = []
     let line: Line | null = null
@@ -203,5 +203,7 @@ function layout(items: readonly Item[]): { text: string; headings: Heading[] } {
         if (last && last.level === level && last.start + last.title.length + 1 === start) last.title = `${last.title} ${value}`.slice(0, 160)
         else headings.push({ title: value, level, start })
     }
-    return { text: text.slice(0, MATERIAL_LIMITS.partChars), headings: headings.slice(0, 20) }
+    // A página é indivisível: o que passa do teto fica de fora, e a tela mostra quanto.
+    const max = MATERIAL_LIMITS.partChars
+    return { text: text.slice(0, max), headings: headings.filter(({ start }) => start < max).slice(0, 20), cut: Math.max(0, text.length - max) }
 }

@@ -19,8 +19,10 @@ export function requireWritable(master: Master) {
 export const materialMissing = () => new DomainError(404, "Material não encontrado.", "MATERIAL_NOT_FOUND")
 export const stale = () => new DomainError(409, "O material mudou em outra janela. Recarregue e tente de novo.", "REVISION_CONFLICT")
 
-/** Conferência fora de uma requisição, antes de cada chamada paga: a campanha segue ativa e o mestre ainda pode jogar. */
-export async function mayRead(campaignId: string, userId: string): Promise<boolean> {
-    const campaign = await CampaignModel.findOne({ _id: campaignId, ownerId: userId, status: "active" }).select("_id").lean()
+/** Conferência fora de uma requisição: a pessoa ainda é dona da campanha, com vínculo ativo e permissão para jogar. */
+export async function isMaster(campaignId: string, userId: string, filter: { status?: "active" } = {}): Promise<boolean> {
+    const campaign = await CampaignModel.findOne({ _id: campaignId, ownerId: userId, ...filter }).select("_id").lean()
     return !!campaign && (await authorizedUsers(campaignId)).includes(userId)
 }
+/** Antes de cada chamada paga: além do acesso, a campanha segue ativa. */
+export const mayRead = (campaignId: string, userId: string) => isMaster(campaignId, userId, { status: "active" })
