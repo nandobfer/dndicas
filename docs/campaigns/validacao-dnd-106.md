@@ -54,9 +54,23 @@ node dev/campaign-maps/table.cjs --editor --no-video
 
 ## Limites
 
-A emulação usa o motor do Chromium. Ela **não** comprova Safari no iOS, sensação do toque nem desempenho. O teclado foi simulado encolhendo a área visível (`visualViewport`), e as áreas seguras vieram do protocolo do navegador: falta ver o teclado e o recorte de um aparelho. A suspensão foi simulada pelos eventos de visibilidade, sem o congelamento real do sistema. Na chamada, faltam microfone, câmera e rede móvel reais, e a troca de aplicativo durante a fala.
+A emulação usa o motor do Chromium. Ela **não** comprova Safari no iOS, sensação do toque nem desempenho. O teclado foi simulado encolhendo a área visível (`visualViewport`), e as áreas seguras vieram do protocolo do navegador: falta ver o teclado e o recorte de um aparelho. **O teclado virtual de um sistema real não foi validado.** A suspensão foi simulada pelos eventos de visibilidade, sem o congelamento real do sistema. Na chamada, faltam microfone, câmera e rede móvel reais, e a troca de aplicativo durante a fala.
 
 O menu abre se o dedo andar menos de 8 px em 500 ms. Com a CPU da página limitada em 6×, um arraste que começa muito devagar (1,5 px por passo) abriu o menu no lugar de mover; um começo de arraste de 13 px moveu a peça normalmente. Confira a sensação em um aparelho modesto antes de mudar `HOLD_MS`.
+
+### Tentativa em Android emulado
+
+Também em 22/12/2026, a mesa foi aberta em um **emulador**, não em um aparelho: Android 14 (imagem `sdk_gphone64_x86_64`), Chromium 162 e Gboard, com área de página de 411×732. Os toques foram enviados pelo sistema (`adb shell input`). O servidor não tem `/dev/kvm`, então o emulador rodou sem aceleração, e a mesa levou cerca de um minuto para abrir. O Chrome 113 da imagem fechava sozinho até em página vazia e foi trocado por um Chromium oficial mais novo.
+
+| Etapa | Observado |
+|---|---|
+| Abrir a mesa | Cabeçalho em uma linha, mapa, faixa de modo e dock visíveis, sem sobreposição com as barras do navegador ([captura](dnd-106/android-emulado-mesa.jpg)) |
+| Tocar na peça | O toque chegou como `touch` e selecionou a peça |
+| **Ações** → **Abrir ficha** | A ficha abriu, mas ainda aparecia translúcida minutos depois ([captura](dnd-106/android-emulado-ficha.jpg)) |
+| Tocar no campo de PV | **Não concluído.** O campo ficou fora da área visível e o roteiro parou por tempo |
+| Teclado, **Texto**, **Salvar texto** e posição da câmera | **Não exercitados.** O teclado não chegou a abrir |
+
+A causa da ficha translúcida e do campo fora da área não foi apurada: pode ser só a lentidão do emulador ou do roteiro. Confira as duas coisas no aparelho. Os dados 3D ficaram indisponíveis nesse navegador, e a mesa mostrou o aviso previsto.
 
 ## Roteiro em aparelhos (pendente)
 
@@ -66,7 +80,11 @@ Faça em um iPhone com Safari e em um Android com Chrome, com o mestre no deskto
 2. Faça pinça com Selecionar, Medir e Desenhar ativas. Nada pode ser selecionado, medido ou desenhado, e a página não pode ampliar.
 3. Selecione e arraste a sua peça. Repita e apoie o segundo dedo antes de soltar: a peça volta.
 4. Segure sobre a peça e, depois, arraste-a bem devagar. Ao segurar, o menu abre sem seleção de texto nem menu do sistema; no arraste, ele não pode atrapalhar.
-5. Use **Texto**. O campo e os botões ficam acima do teclado, e fechar o teclado não move o mapa.
+5. Teclado do aparelho. Antes de cada item, anote o zoom e a posição de uma peça na tela; guarde uma captura antes, com o teclado aberto e depois de fechá-lo.
+   - Abra a ficha pela peça: ela precisa ficar opaca. Role até **PV atuais**, toque e digite. O campo fica acima do teclado e o valor é salvo.
+   - Use **Texto** e digite. O campo e **Salvar texto** ficam acima do teclado.
+   - Feche só o teclado, reabra-o tocando no campo e toque em **Salvar texto** com ele aberto. O texto é gravado no primeiro toque.
+   - Nos dois casos, zoom e posição do mapa são os mesmos antes, durante e depois.
 6. Gire o aparelho com um item selecionado e no meio de um arraste. A seleção fica; o arraste é descartado.
 7. Bloqueie a tela por 30 s durante uma medida. Ao voltar, a mesa atualiza, a medida não reaparece e o mestre vê um só participante.
 8. Entre na chamada, segure o botão do microfone no dock e role um dado ao mesmo tempo.
