@@ -9,6 +9,8 @@ import type { ApiResponse } from "@/lib/types/api"
 import { useAuth } from "@/core/hooks/useAuth"
 import { OpexPanel } from "@/features/opex-agent/components/OpexPanel"
 import { OpexScopeValueProvider, type OpexChatCustomization, type OpexUiScope } from "@/features/opex-agent/components/OpexScopeProvider"
+import { useOpexRealtime } from "@/features/opex-agent/hooks/useOpexSessions"
+import { OpexUploadsProvider } from "@/features/opex-agent/hooks/useOpexUploads"
 import { opexTabsStorageKey } from "@/features/opex-agent/scope"
 import type { OpexStatusDto } from "@/features/opex-agent/types"
 import { JournalMarkdownLinks } from "./journal-ui"
@@ -66,13 +68,23 @@ export function CampaignOpexScopeProvider({ campaignId, children }: { campaignId
     return <OpexScopeValueProvider value={value}>{children}</OpexScopeValueProvider>
 }
 
+/** Fora do botão flutuante, a página monta o que o painel exige: a fila de arquivos e o tempo real das sessões. */
+function JournalAgentPanel() {
+    useOpexRealtime(true)
+    return (
+        <OpexUploadsProvider>
+            <OpexPanel maximized={false} />
+        </OpexUploadsProvider>
+    )
+}
+
 /** Aba "Consultar": o painel do Agente Opex embutido, com os links das respostas abrindo o diário. */
 export function JournalAgentTab({ campaignId }: { campaignId: string }) {
     return (
         <CampaignOpexScopeProvider campaignId={campaignId}>
             <JournalMarkdownLinks campaignId={campaignId}>
                 <section className="h-[min(640px,75dvh)] overflow-hidden rounded-xl border border-white/10" aria-label="Consultar o diário com o Agente Opex" data-testid="journal-agent">
-                    <OpexPanel maximized={false} />
+                    <JournalAgentPanel />
                 </section>
             </JournalMarkdownLinks>
         </CampaignOpexScopeProvider>
