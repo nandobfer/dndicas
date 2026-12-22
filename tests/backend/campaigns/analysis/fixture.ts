@@ -111,7 +111,7 @@ export function answerFor(prompt: string): string {
     if (stageOf(prompt) === "recap")
         return JSON.stringify({
             title: "A ponte e o portão",
-            summary: { text: "A ponte caiu e o portão se abriu.", refs: [...ref("ponte desabou"), ...ref("portão se abriu")] },
+            summary: [{ text: "A ponte caiu e o portão se abriu.", refs: [...ref("ponte desabou"), ...ref("portão se abriu")] }],
         })
     if (stageOf(prompt) === "points")
         return JSON.stringify({

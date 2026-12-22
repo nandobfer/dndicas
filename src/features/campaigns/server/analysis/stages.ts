@@ -9,7 +9,7 @@ import { analysisPrompt, digestPrompt, featsPrompt, highlightsPrompt, pointsProm
 
 /**
  * Etapas com IA (DND-103). Cada uma monta a entrada, valida a resposta e diz quais itens grava. O servidor decide a
- * natureza e a evidência: código citado que não existe é descartado, e `ocorreu` sem sustentação vira `intencao`.
+ * natureza e a evidência: código citado que não existe é descartado, e `ocorreu` que cita algo que não comprova vira `intencao`.
  */
 export type DigestEvent = Omit<DigestAnswer, "refs"> & { evidence: Evidence[] }
 export type RecapOutput = { title: string; summary: { text: string; evidence: Evidence[] } }
@@ -60,7 +60,9 @@ export async function digestStage({ r, facts }: StageInput, n: number): Promise<
         parse: (answer) =>
             parseDigest(answer)?.map(({ refs, nature, ...event }): DigestEvent => {
                 const cited = refs.flatMap((code) => known.get(code) ?? [])
-                return { ...event, nature: nature === "ocorreu" && !cited.some((c) => c.proves) ? "intencao" : nature, evidence: unique(cited.map((c) => c.evidence)) }
+                // Uma narração não confirma o que veio de outra fala: a citação mista rebaixa o item inteiro.
+                const proven = cited.length > 0 && cited.every((c) => c.proves)
+                return { ...event, nature: nature === "ocorreu" && !proven ? "intencao" : nature, evidence: unique(cited.map((c) => c.evidence)) }
             }) ?? null,
         drafts: () => null,
     }
@@ -84,7 +86,7 @@ export const resolve = (refs: string[], known: Map<string, Source>) => {
 }
 const alertsOf = (evidence: Evidence[]): Draft["alerts"] => (evidence.length ? [] : ["evidence"])
 
-/** Título e resumo: o modelo só recebe o que ocorreu, e o resumo que não cita nenhum fato é recusado. */
+/** Título e resumo: o modelo só recebe o que ocorreu. O parágrafo sem fato, ou que cita algo fora da lista, sai; sem nenhum, é recusado. */
 export function recapStage({ facts, events }: StageInput): AiStage | null {
     const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
     if (!list.length) return null
@@ -93,8 +95,9 @@ export function recapStage({ facts, events }: StageInput): AiStage | null {
         ids: [...known.values()].map((s) => s.evidence),
         parse: (answer): RecapOutput | null => {
             const value = parseRecap(answer)
-            const evidence = value ? resolve(value.summary.refs, known).evidence : []
-            return value && evidence.length ? { title: value.title, summary: { text: value.summary.text, evidence } } : null
+            const kept = value?.summary.filter(({ refs }) => refs.length > 0 && refs.every((code) => known.has(code))) ?? []
+            const { evidence } = resolve(kept.flatMap(({ refs }) => refs), known)
+            return value && evidence.length ? { title: value.title, summary: { text: kept.map(({ text }) => text).join("\n\n").slice(0, 6000), evidence } } : null
         },
         drafts: (output) => {
             const { title, summary } = output as RecapOutput

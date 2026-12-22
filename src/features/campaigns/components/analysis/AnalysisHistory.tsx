@@ -5,7 +5,7 @@ import { ErrorState } from "@/components/feedback/ErrorState"
 import { GlassCard } from "@/components/ui/glass-card"
 import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/components/ui/opex/skeleton"
-import type { AnalysisItem, AnalysisVersion, SessionAnalysis } from "../../analysis/types"
+import type { AnalysisItem, ItemCount, SessionAnalysis } from "../../analysis/types"
 import { useAnalysisVersion } from "../../hooks/useSessionAnalysis"
 import type { Campaign } from "../../types"
 import { WindowBox } from "../recordings/History"
@@ -19,8 +19,8 @@ const itemNames: Record<AnalysisItem["group"], [one: string, many: string]> = {
     highlight: ["destaque", "destaques"],
     wiki: ["proposta", "propostas"],
 }
-/** "2 itens do resumo, 1 feito": o que os jogadores recebiam numa versão. */
-export const versionContents = ({ items }: AnalysisVersion) =>
+/** "2 itens do resumo, 1 feito": os itens de uma versão por tipo. */
+export const versionContents = (items: ItemCount) =>
     (Object.keys(itemNames) as AnalysisItem["group"][]).flatMap((group) => (items[group] ? [`${items[group]} ${itemNames[group][items[group] === 1 ? 0 : 1]}`] : [])).join(", ")
 
 /** Versões publicadas (DND-103), da mais recente à mais antiga. Abrir uma antiga não a devolve aos jogadores. */
@@ -39,7 +39,7 @@ export function AnalysisHistory({ c, analysis: a }: { c: Campaign; analysis: Ses
                                     Versão {version.version}
                                     {version.live && " · no ar"} · {new Date(version.publishedAt).toLocaleString("pt-BR")}
                                 </p>
-                                <p className="text-xs text-muted-foreground">{versionContents(version)}</p>
+                                <p className="text-xs text-muted-foreground">{versionContents(version.items)}</p>
                             </div>
                             <Button size="sm" variant="outline" onClick={() => setOpen(version.version)}>
                                 Abrir versão {version.version}

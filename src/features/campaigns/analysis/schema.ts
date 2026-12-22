@@ -13,7 +13,7 @@ export type DigestAnswer = z.infer<typeof digestEvent>
 
 const recapKeys = Object.keys(recapSections).filter((key) => key !== "summary") as Exclude<RecapSection, "summary">[]
 const recapItem = z.object({ section: z.enum(recapKeys as [(typeof recapKeys)[number], ...(typeof recapKeys)[number][]]), nature, text: text(1200), refs })
-const recapHead = z.object({ title: text(140), summary: z.object({ text: text(6000), refs }) })
+const recapHead = z.object({ title: text(140), summary: z.array(z.object({ text: text(2000), refs })).min(1).max(20) })
 
 const analysisKeys = Object.keys(analysisSections) as [AnalysisSection, ...AnalysisSection[]]
 const analysisItem = z.object({ section: z.enum(analysisKeys), nature, about: text(140), text: text(1500), refs })

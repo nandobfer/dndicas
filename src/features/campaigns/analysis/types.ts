@@ -63,8 +63,9 @@ export type AnalysisStage = {
     /** Aguardando cota: quando tenta de novo sozinha. */
     next?: number
 }
-/** Versão publicada, no ar ou não: quantos itens de cada tipo os jogadores recebiam. */
-export type AnalysisVersion = { version: number; publishedAt: number; title: string; live: boolean; items: Partial<Record<AnalysisItem["group"], number>> }
+export type ItemCount = Partial<Record<AnalysisItem["group"], number>>
+/** Versão publicada: quantos itens de cada tipo foram para os jogadores e, na que está no ar, quantos algum deles ainda vê. */
+export type AnalysisVersion = { version: number; publishedAt: number; title: string; live: boolean; items: ItemCount; seen?: ItemCount }
 export type SessionAnalysis = {
     recordingId: string
     startedAt: number

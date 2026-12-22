@@ -210,7 +210,7 @@ describe("resumo sem sustentação", () => {
     it("o resumo que só cita um plano é recusado e não vira capítulo", async () => {
         mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
             // O plano nem chega ao modelo: `codeOf` não o acha e devolve um código inexistente.
-            if (stageOf(prompt) === "recap") return { text: JSON.stringify({ title: "Regicídio", summary: { text: "O grupo matou o duque.", refs: [codeOf(prompt, "matou o duque")] } }), usage, durationMs: 1 }
+            if (stageOf(prompt) === "recap") return { text: JSON.stringify({ title: "Regicídio", summary: [{ text: "O grupo matou o duque.", refs: [codeOf(prompt, "matou o duque")] }] }), usage, durationMs: 1 }
             return { text: answerFor(prompt), usage, durationMs: 1 }
         })
         await queueAnalysis(await seedSession(world))
@@ -221,6 +221,48 @@ describe("resumo sem sustentação", () => {
         expect(dto.items.some((i) => i.section === "summary" || i.proposal?.kind === "chapter")).toBe(false)
         expect(JSON.stringify(dto)).not.toMatch(/Regicídio|O grupo matou/)
         // O plano segue nos pontos, com o rótulo dele.
+        expect(dto.items.find((i) => i.section === "plan")).toMatchObject({ nature: "intencao" })
+    })
+})
+
+describe("narração e intenção no mesmo trecho", () => {
+    const digest = (events: (prompt: string) => object[]) =>
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+            if (stageOf(prompt) === "digest") return { text: JSON.stringify({ events: events(prompt) }), usage, durationMs: 1 }
+            if (stageOf(prompt) === "recap") {
+                // O modelo reconta tudo o que recebeu.
+                const rows = prompt.split("\n").filter((row) => /^E\d+ \| /.test(row))
+                return { text: JSON.stringify({ title: "Sessão", summary: rows.map((row) => ({ text: row.split("] ")[1], refs: [row.split(" | ")[0]] })) }), usage, durationMs: 1 }
+            }
+            if (stageOf(prompt) === "points") return { text: JSON.stringify({ items: [{ section: "decision", nature: "ocorreu", text: "O grupo matou o duque", refs: [codeOf(prompt, "matou o duque")] }] }), usage, durationMs: 1 }
+            return { text: answerFor(prompt), usage, durationMs: 1 }
+        })
+    const run = async () => {
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        return readAnalysis(world.campaignId, "a", "s1")
+    }
+    const facts = (dto: Awaited<ReturnType<typeof run>>) => JSON.stringify(dto.items.filter((i) => i.nature === "ocorreu"))
+    const bridge = (prompt: string) => ({ type: "event", nature: "ocorreu", text: "A ponte desabou", about: [], refs: [codeOf(prompt, "ponte desaba")] })
+
+    it("o acontecimento que junta as duas falas não entra no resumo nem no capítulo", async () => {
+        digest((prompt) => [bridge(prompt), { type: "event", nature: "ocorreu", text: "O portão se abriu e o grupo matou o duque", about: [], refs: [codeOf(prompt, "portão se abre"), codeOf(prompt, "mato o duque")] }])
+        const dto = await run()
+        for (const stage of ["recap", "highlights", "wiki"]) for (const [request] of calls(stage)) expect(request.prompt).not.toContain("matou o duque")
+        expect(dto.items.find((i) => i.section === "summary")).toMatchObject({ content: { text: "A ponte desabou" } })
+        expect(dto.items.find((i) => i.proposal?.kind === "chapter")!.proposal!.text).toBe("A ponte desabou")
+        expect(facts(dto)).not.toContain("matou o duque")
+        expect(dto.items.find((i) => i.section === "plan")).toMatchObject({ nature: "intencao", content: { text: "O grupo matou o duque" } })
+    })
+    it("separados na leitura, o fato entra e a intenção fica com o rótulo dela", async () => {
+        digest((prompt) => [
+            bridge(prompt),
+            { type: "event", nature: "ocorreu", text: "O portão se abriu", about: [], refs: [codeOf(prompt, "portão se abre")] },
+            { type: "decision", nature: "ocorreu", text: "O grupo matou o duque", about: [], refs: [codeOf(prompt, "mato o duque")] },
+        ])
+        const dto = await run()
+        expect(dto.items.find((i) => i.section === "summary")!.content.text).toBe("A ponte desabou\n\nO portão se abriu")
+        expect(facts(dto)).not.toContain("matou o duque")
         expect(dto.items.find((i) => i.section === "plan")).toMatchObject({ nature: "intencao" })
     })
 })

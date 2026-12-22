@@ -1,10 +1,10 @@
 import { deployment } from "@/lib/integrations/deployment"
 import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/session-analysis"
 import { ANALYSIS_PLAYER_MESSAGE, STAGE_ORDER, stageKindOf } from "../../analysis/constants"
-import type { AnalysisContent, AnalysisItem, AnalysisVersion, SessionAnalysis, SessionsOverview } from "../../analysis/types"
+import type { AnalysisContent, AnalysisItem, AnalysisVersion, ItemCount, SessionAnalysis, SessionsOverview } from "../../analysis/types"
 import { sessions } from "../../models/recordings"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
-import { missing, requireCampaignMember, requireCampaignOwner } from "../access"
+import { missing, requireCampaignMember, requireReadingOwner } from "../access"
 import { withoutJournalLinks } from "../journal/markdown"
 import { contentOf, evidenceOf, masterItem } from "./dto"
 import { sensitiveNames } from "./proposals"
@@ -93,14 +93,20 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
 }
 
 function versionDto(version: AnalysisVersionDoc, live: number): AnalysisVersion {
-    const count: AnalysisVersion["items"] = {}
-    for (const { group } of onAir(version).items) count[group] = (count[group] ?? 0) + 1
-    return { version: version.version, publishedAt: version.publishedAt, title: version.title, live: version.version === live, items: count }
+    const count = (list: AnalysisVersionDoc["items"]) => {
+        const total: ItemCount = {}
+        for (const { group } of list) total[group] = (total[group] ?? 0) + 1
+        return total
+    }
+    const shown = onAir(version).items
+    // Quem sai da campanha sai dos destinatários: o item sem nenhum já não aparece para ninguém.
+    const seen = shown.filter(({ visibility }) => visibility.mode !== "members" || visibility.memberIds.length > 0)
+    return { version: version.version, publishedAt: version.publishedAt, title: version.title, live: version.version === live, items: count(shown), ...(version.version === live ? { seen: count(seen) } : {}) }
 }
 
-/** Histórico (só o mestre): o que uma versão publicada mostrava, mesmo depois de substituída ou retirada do ar. */
+/** Histórico (só o mestre): o que uma versão publicada mostrava, mesmo depois de substituída, retirada do ar ou com a campanha arquivada. */
 export async function readVersion(id: string, user: string, rid: string, number: number): Promise<SessionAnalysis> {
-    const campaignId = String((await requireCampaignOwner(id, user))._id)
+    const campaignId = String((await requireReadingOwner(id, user))._id)
     const [r, version] = await Promise.all([sessions().findOne({ _id: rid, instance: deployment("livekit").instance, campaignId, open: false }), versions().findOne({ session: rid, campaignId, version: number })])
     if (!r || !version) throw missing()
     return { recordingId: rid, startedAt: r.startedAt, owner: true, status: "published", published: version.version, items: publishedItems({ campaignId, memberId: "", owner: true }, onAir(version), true) }

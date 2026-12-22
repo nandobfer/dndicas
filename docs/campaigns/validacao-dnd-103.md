@@ -24,7 +24,7 @@ Roteiro manual numa implantação com LiveKit, storage, transcrição e um prove
 | 7 | Aprove o resumo para o grupo e um item para um só jogador. Publique. | Cada jogador vê só o que lhe cabe, na página da análise e na aba "Sessões" do diário. |
 | 8 | Torne a gravação privada. | A análise publicada continua legível: o instante das evidências aparece, sem links para o áudio. |
 | 9 | No diário, aba Consultar, pergunte "o que aconteceu na última sessão?". | O agente responde com o publicado e cita a página da análise. |
-| 10 | Corrija o resumo, publique outra versão e abra a anterior em Revisão › Histórico de versões. Depois, despublique. | A resposta do passo 9 fica indisponível já na nova versão. O histórico mostra as duas ao mestre. A confirmação diz quantos itens saem do ar, e o jogador deixa de ver a análise. |
+| 10 | Corrija o resumo, publique outra versão e abra a anterior em Revisão › Histórico de versões. Depois, despublique. | A resposta do passo 9 fica indisponível já na nova versão. O histórico mostra as duas ao mestre. A confirmação diz quantos itens saem do ar, e o jogador deixa de ver a análise. Com a campanha arquivada, o mestre ainda abre as versões. |
 | 11 | Corrija uma fala e clique em reprocessar. | Aviso de análise desatualizada antes; depois, o que foi editado, aprovado ou rejeitado permanece. |
 | 12 | Use uma chave inválida e analise outra sessão. | "Pronta com falhas", com o código só para o mestre; os feitos objetivos aparecem. Com a chave corrigida, "Tentar de novo" refaz o que falhou e o que depende dele. |
 

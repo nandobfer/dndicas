@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } 
 import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { defaults } from "@/features/ai/session-analysis"
+import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { sessions } from "@/features/campaigns/models/recordings"
 import { analyses, items, stages, versions } from "@/features/campaigns/models/session-analysis"
@@ -290,6 +291,31 @@ describe("revisão e publicação", () => {
         expect((await read()).versions!.map((version) => version.live)).toEqual([false, false])
         await expect(readVersion(world.campaignId, "b", "s1", 1)).rejects.toMatchObject({ status: 403 })
         await expect(readVersion(world.campaignId, "a", "s1", 3)).rejects.toMatchObject({ status: 404 })
+    })
+
+    it("com a campanha arquivada, o mestre ainda abre as versões, e o jogador não", async () => {
+        await run()
+        const id = await approve()
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        await review({ kind: "edit", ...refOf((await read()).items.find((row) => row.id === id)!), content: { text: "Texto corrigido" } })
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        await CampaignModel.updateOne({ _id: world.campaignId }, { $set: { status: "archived" } })
+        expect((await read()).versions!.map((version) => version.version)).toEqual([2, 1])
+        expect((await readVersion(world.campaignId, "a", "s1", 1)).items).toMatchObject([{ content: { text: "A ponte caiu e o portão se abriu." }, evidence: [{ lineId: "l1" }, { lineId: "l4" }] }])
+        expect((await readVersion(world.campaignId, "a", "s1", 2)).items[0]!.content.text).toBe("Texto corrigido")
+        await expect(readVersion(world.campaignId, "b", "s1", 1)).rejects.toMatchObject({ status: 403 })
+        await expect(unpublishAnalysis(world.campaignId, "a", "s1", await command())).rejects.toMatchObject({ code: "ARCHIVED" })
+    })
+
+    it("sem o último destinatário, o item deixa de contar entre os que algum jogador vê", async () => {
+        await run()
+        await approve({ mode: "members", memberIds: [world.members.b] })
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        expect((await read()).versions).toMatchObject([{ live: true, items: { recap: 1 }, seen: { recap: 1 } }])
+        await removeMember(world.campaignId, "a", world.members.b)
+        const [version] = (await read()).versions!
+        expect(version).toMatchObject({ live: true, items: { recap: 1 } })
+        expect(version!.seen).toEqual({})
     })
 
     it("excluir o áudio não tira do ar a análise nem a transcrição que ela cita", async () => {

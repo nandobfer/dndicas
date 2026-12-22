@@ -128,7 +128,8 @@ function Publication({ analysis: a, editable, command }: { analysis: SessionAnal
     const pending = pendingCount(a.items.filter((item) => item.group !== "wiki"))
     const risky = shown.filter((item) => item.review!.alerts.length)
     const live = a.versions?.find((version) => version.live)
-    const leaving = Object.values(live?.items ?? {}).reduce((sum, count) => sum + count, 0)
+    const leaving = Object.values(live?.seen ?? {}).reduce((sum, count) => sum + count, 0)
+    const leaves = leaving ? `${leaving} ${leaving === 1 ? "item deixa" : "itens deixam"} de aparecer para os jogadores (${versionContents(live!.seen!)})` : "nenhum item dela aparece hoje para os jogadores"
     const busy = ACTIVE_ANALYSIS.includes(a.status as AnalysisStatus)
     return (
         <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -169,7 +170,7 @@ function Publication({ analysis: a, editable, command }: { analysis: SessionAnal
                 open={confirm === "unpublish"}
                 onOpenChange={(open) => !open && setConfirm(null)}
                 title="Despublicar a análise?"
-                description={`A versão ${a.published} sai do ar${live ? `: ${leaving} ${leaving === 1 ? "item deixa" : "itens deixam"} de aparecer para os jogadores (${versionContents(live)})` : ""}. O histórico de versões, o rascunho com as suas revisões e as entradas já publicadas no diário permanecem.`}
+                description={`A versão ${a.published} sai do ar${live ? `: ${leaves}` : ""}. O histórico de versões, o rascunho com as suas revisões e as entradas já publicadas no diário permanecem.`}
                 confirmLabel="Despublicar"
                 variant="destructive"
                 pending={command.pending}

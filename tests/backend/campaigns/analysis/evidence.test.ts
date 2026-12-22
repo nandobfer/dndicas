@@ -73,10 +73,12 @@ describe("natureza e evidência decididas no servidor", () => {
         const stage = recapStage(input([event("intencao", 1), event("ocorreu", 2), event("hipotese", 3)]))!
         expect(stage.prompt).toContain("evento 2")
         expect(stage.prompt).not.toMatch(/evento [13]/)
-        const answer = (refs: string[]) => stage.parse(JSON.stringify({ title: "t", summary: { text: "s", refs } }))
+        const answer = (...list: string[][]) => stage.parse(JSON.stringify({ title: "t", summary: list.map((refs, i) => ({ text: `p${i + 1}`, refs })) }))
         expect(answer([])).toBeNull()
         expect(answer(["E9"])).toBeNull()
-        expect(stage.drafts(answer(["E1", "E9"]))!.list).toMatchObject([{ section: "summary", nature: "ocorreu", evidence: [{ lineId: "l2" }], alerts: [] }])
+        expect(answer(["E1", "E9"])).toBeNull()
+        // Cada parágrafo precisa da própria evidência: a do vizinho não vale.
+        expect(stage.drafts(answer(["E1"], [], ["E1", "E9"], ["E1"]))!.list).toMatchObject([{ section: "summary", nature: "ocorreu", machine: { text: "p1\n\np4" }, evidence: [{ lineId: "l2" }], alerts: [] }])
         expect(recapStage(input([event("intencao", 1), event("hipotese", 2)]))).toBeNull()
     })
     it("conversa fora do jogo não chega às próximas etapas", () => {

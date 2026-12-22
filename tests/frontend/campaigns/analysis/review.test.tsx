@@ -176,7 +176,7 @@ describe("publicação da análise", () => {
         show([approved([], "master"), recap("2", { review: review({ status: "approved" }) })], {
             published: 2,
             versions: [
-                { version: 2, publishedAt: 2, title: "Sessão", live: true, items: { feat: 1 } },
+                { version: 2, publishedAt: 2, title: "Sessão", live: true, items: { recap: 1, feat: 1 }, seen: { feat: 1 } },
                 { version: 1, publishedAt: 1, title: "Sessão", live: false, items: { recap: 3, highlight: 2 } },
             ],
         })
@@ -186,6 +186,12 @@ describe("publicação da análise", () => {
         expect(dialog.getByText(/^A versão 2 sai do ar: 1 item deixa de aparecer para os jogadores \(1 feito\)\. O histórico de versões, o rascunho .* e as entradas já publicadas no diário permanecem\.$/)).toBeTruthy()
         fireEvent.click(dialog.getByRole("button", { name: "Despublicar" }))
         expect(state.command).toHaveBeenCalledWith("unpublish", 9, {}, expect.any(Function))
+    })
+
+    it("diz quando nenhum jogador vê mais o que está no ar", () => {
+        show([], { published: 1, versions: [{ version: 1, publishedAt: 1, title: "", live: true, items: { feat: 1 }, seen: {} }] })
+        fireEvent.click(screen.getByRole("button", { name: "Despublicar" }))
+        expect(within(screen.getByRole("alertdialog")).getByText(/^A versão 1 sai do ar: nenhum item dela aparece hoje para os jogadores\. O histórico/)).toBeTruthy()
     })
 
     it("abre uma versão anterior do histórico, sem comandos", () => {

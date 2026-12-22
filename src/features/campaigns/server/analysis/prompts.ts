@@ -60,7 +60,9 @@ export function digestPrompt(input: { facts: SessionFacts; startedAt: number; li
         "Extraia o que importa deste trecho da sessão: acontecimentos, decisões, descobertas, consequências, encontros, mistérios, ganchos, missões, personagens, relações e combates.",
         NATURE_RULES,
         "Os códigos R (rolagens) e M (momentos marcados) dão contexto, mas não provam o resultado de uma ação.",
-        'Em "refs", cite os códigos (L, F, R ou M) que sustentam cada item. Em "about", os nomes próprios envolvidos, como aparecem.',
+        "Cada item traz uma só afirmação. Se o mestre narra que a porta abriu e um jogador diz o que pretende fazer, são dois itens, cada um com a sua natureza.",
+        'Em "refs", cite os códigos (L, F, R ou M) que sustentam cada item. Num item "ocorreu", cite só as falas de "mestre (narração)" e os códigos F que confirmam a afirmação inteira: com qualquer outro código, ele vira intenção.',
+        'Em "about", os nomes próprios envolvidos, como aparecem.',
         DATA_RULE,
         "",
         block(
@@ -78,13 +80,14 @@ const EVENT_RULES = 'Cite em "refs" os códigos usados. Não misture no mesmo it
 export const recapPrompt = (facts: SessionFacts, events: Coded[]) =>
     [
         "Escreva a recapitulação da sessão a partir dos acontecimentos confirmados.",
-        "O resumo (até 5 parágrafos) conta em ordem o que ocorreu. Planos e suposições ficaram fora dos dados: não os deduza nem antecipe desfechos.",
+        'O resumo conta em ordem o que ocorreu, em até 5 parágrafos curtos, um por item de "summary", cada um com os códigos de tudo o que afirma. Parágrafo sem código, ou com código que não está nos dados, é descartado.',
+        "Planos e suposições ficaram fora dos dados: não os deduza nem antecipe desfechos.",
         EVENT_RULES,
         DATA_RULE,
         "",
         block(cast(facts), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
         "",
-        `${JSON_RULE} Formato: {"title":"…","summary":{"text":"…","refs":["E1"]}}.`,
+        `${JSON_RULE} Formato: {"title":"…","summary":[{"text":"…","refs":["E1"]}]}.`,
     ].join("\n")
 
 export const pointsPrompt = (facts: SessionFacts, events: Coded[]) =>

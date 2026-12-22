@@ -45,8 +45,10 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
 - A transcrição entra como dado, uma linha por registro, sem ferramentas, `masterNotes` nem fichas. A etapa `wiki` recebe
   também o texto atual das entradas do diário que a sessão citou, inclusive rascunhos: a resposta só vira proposta do mestre.
 - O papel de quem fala vem da atribuição (`roleOf`). Todo item tem natureza: `ocorreu`, `intencao`, `hipotese` ou `fora`. O
-  servidor rebaixa `ocorreu` sem narração do mestre nem fato da mesa.
-- O resumo (`recap`) recebe só o que `ocorreu` e é recusado se não citar nenhum fato; ele vira o capítulo proposto ao diário.
+  servidor só mantém `ocorreu` quando **todas** as citações são narração do mestre ou fato da mesa: um item que junta a
+  narração com a fala de um jogador é rebaixado inteiro. Por isso a leitura pede uma afirmação por item.
+- O resumo (`recap`) recebe só o que `ocorreu`, e cada parágrafo cita os seus fatos: sem citação, ou com código que não
+  existe, ele sai; sem nenhum, a resposta é recusada. O resumo vira o capítulo proposto ao diário.
   Planos, hipóteses e demais pontos saem de `points`, cada um com a sua natureza.
 - O modelo cita códigos curtos (`L12`), que o servidor converte em fala e instante; código inexistente é descartado e item sem
   evidência leva o alerta. Do NPC, a vida nunca sai em números.
@@ -81,8 +83,9 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
 - `unpublished` e `secret` avisam que o texto cita um NPC não publicado ou um apelido secreto. É aviso, não bloqueio.
 - Publicar grava outra versão com o aprovado; editar depois não muda o que está no ar. Trocar quem vê também só vale na
   próxima publicação. Para tirar do ar na hora, use Despublicar.
-- Histórico: o mestre abre qualquer versão publicada (`readVersion`), inclusive as retiradas do ar. O jogador só lê a que está
-  no ar.
+- Histórico: o mestre abre qualquer versão publicada (`readVersion`), inclusive as retiradas do ar e com a campanha
+  arquivada. O jogador só lê a que está no ar. `items` conta o que foi publicado; `seen`, na versão no ar, o que algum
+  jogador ainda vê (sem os itens que perderam o último destinatário), e é o número da confirmação de despublicar.
 - Links do diário colados num item saem como texto puro na versão publicada.
 
 ## API e avisos
