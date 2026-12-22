@@ -24,6 +24,8 @@ import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { MOVE_BLOCKED } from "../../barriers/blocked"
 import { commitRoll } from "../dice-rolls"
+import { canReadRoll } from "../dice-access"
+import { cancelCheck, checkViews, openCheck, type CheckChange } from "../checks"
 import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
@@ -751,6 +753,43 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         link.send(id, { type: "board", board: { ...header, items: batch } })
     }
+    /** Executa a entrega em cada conexão indicada depois de revalidar o acesso dela. */
+    async function deliverTo(wanted: (q: Peer, id: string) => boolean, send: (id: string, q: Peer) => void) {
+        await Promise.all(
+            [...peers].map(async ([peer, q]) => {
+                if (!valid(q) || !wanted(q, peer)) return
+                try {
+                    await verify(q)
+                } catch {
+                    return drop(peer)
+                }
+                if (!closed && peers.get(peer) === q && valid(q) && wanted(q, peer)) send(peer, q)
+            }),
+        )
+    }
+    /** Rolagem recém-gravada: só as conexões que podem lê-la recebem algo. Durante o "Ver como", o mestre vê só as públicas. */
+    async function announce(id: string, saved: Awaited<ReturnType<typeof commitRoll>>, operation?: string) {
+        const { entry, repeated } = saved
+        const reads = (q: Peer) => canReadRoll(saved, { memberId: q.member, owner: q.owner && !q.as })
+        await deliverTo(
+            (q, peer) => (peer === id && !!operation) || (!repeated && reads(q)),
+            (peer, q) => {
+                const allowed = reads(q)
+                if (!repeated && allowed) link.send(peer, { type: "dice-result", entry })
+                if (peer === id && operation) link.send(peer, { type: "dice-ack", operation, ...(allowed ? { entry } : {}) })
+            },
+        )
+    }
+    /** Estado do pedido para o mestre e os jogadores afetados. Cada um recebe a própria visão. */
+    async function informCheck({ campaignId, check, members }: CheckChange, id: string) {
+        const view = await checkViews(campaignId, { _id: check })
+        await deliverTo(
+            (q, peer) => !q.as && (peer === id || q.owner || members.includes(q.member)),
+            (peer, q) => {
+                for (const row of view({ memberId: q.member, owner: q.owner })) link.send(peer, { type: "check-state", check: row })
+            },
+        )
+    }
     async function handle(
         { type, id }: { type: string; id: string },
         m?: ReturnType<typeof packet.parse>,
@@ -788,6 +827,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (p.as && m.type !== "combat-watch") {
             if (m.type === "combat") link.send(id, { type: "combat-refused", operation: m.operation })
             if (m.type === "dice-roll" || m.type === "sheet-roll") link.send(id, { type: "dice-refused", operation: m.operation })
+            if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll")
+                link.send(id, { type: "check-refused", operation: m.operation })
             if (m.type === "command") link.send(id, { type: "refused", operation: m.operation })
             return discard?.()
         }
@@ -849,21 +890,28 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 else link.close()
                 return
             }
-            const { entry, repeated } = saved
-            if (kind === "sheet-roll") await distribute()
-            await Promise.all(
-                [...peers].map(async ([peer, q]) => {
-                    if (!valid(q) || (repeated && peer !== id)) return
-                    try {
-                        await verify(q)
-                    } catch {
-                        return drop(peer)
-                    }
-                    if (closed || peers.get(peer) !== q || !valid(q)) return
-                    if (!repeated) link.send(peer, { type: "dice-result", entry })
-                    if (peer === id) link.send(peer, { type: "dice-ack", operation, entry })
-                }),
-            )
+            // Fora da pública nada mudou para os demais: nenhum aviso acompanha a rolagem.
+            if (kind === "sheet-roll" && (saved.visibility ?? "public") === "public") await distribute()
+            await announce(id, saved, operation)
+            return
+        }
+        if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll") {
+            const { type: kind, ...input } = m
+            const { operation } = input
+            let change: CheckChange | undefined, saved: Awaited<ReturnType<typeof commitRoll>> | undefined
+            try {
+                await verify(p)
+                if (closed || !valid(p) || peers.get(id) !== p) return
+                if (kind === "check-roll") saved = await commitRoll(s, p.actor, input)
+                else change = await (kind === "check-open" ? openCheck : cancelCheck)(s, p.actor, input)
+            } catch (error) {
+                if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "check-refused", operation })
+                else link.close()
+                return
+            }
+            if (saved) await announce(id, saved)
+            await informCheck(change ?? { campaignId: s.id, check: (m as { check: string }).check, members: [p.member] }, id)
+            if (!closed && peers.get(id) === p && valid(p)) link.send(id, { type: "check-ack", operation })
             return
         }
         if (m.type === "command") {

@@ -1,0 +1,88 @@
+import { z } from "zod"
+import { DiceRollModeSchema } from "@/features/dice-roller/schemas"
+import type { DiceRollMode } from "@/features/dice-roller/types"
+import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
+import { abilities } from "../combat/rolls"
+import { answer, modifierPart, visibilities, type Entry, type Visibility } from "../dice/schema"
+
+export const MAX_TARGETS = 12
+/** Sobra espaço para as parcelas da própria ficha dentro do limite de uma rolagem. */
+export const MAX_CHECK_PARTS = 6
+export const MAX_REASON = 200
+const id = z.string().regex(/^[a-f\d]{24}$/)
+export const checkKinds = { skill: "Perícia", ability: "Atributo", save: "Salvaguarda" } as const
+export type CheckKind = keyof typeof checkKinds
+
+export const checkOpen = z
+    .strictObject({
+        operation: z.uuid(),
+        characters: z.array(id).min(1).max(MAX_TARGETS),
+        kind: z.enum(["skill", "ability", "save"]),
+        choice: z.string().max(80),
+        mode: DiceRollModeSchema,
+        modifierParts: z.array(modifierPart).max(MAX_CHECK_PARTS),
+        visibility: z.enum(visibilities),
+        /** Dificuldade. Fica só no pedido; o jogador a recebe apenas com `showDc`. */
+        dc: z.int().min(1).max(99).optional(),
+        showDc: z.boolean().optional(),
+        reason: z.string().trim().max(MAX_REASON).optional(),
+    })
+    .refine((c) => new Set(c.characters).size === c.characters.length)
+    .refine((c) => Object.hasOwn(c.kind === "skill" ? SKILL_ATTRIBUTE_MAP : abilities, c.choice))
+export const checkCancel = z.strictObject({
+    operation: z.uuid(),
+    check: id,
+    /** Operação do alvo. Ausente, cancela todos os pendentes do pedido. */
+    target: z.uuid().optional(),
+})
+export const checkRoll = answer
+export type CheckOpen = z.infer<typeof checkOpen>
+export type CheckCancel = z.infer<typeof checkCancel>
+export type CheckMessage =
+    | ({ type: "check-open" } & CheckOpen)
+    | ({ type: "check-cancel" } & CheckCancel)
+    | ({ type: "check-roll" } & z.infer<typeof checkRoll>)
+
+export type Part = z.infer<typeof modifierPart>
+export type CheckStatus = "pending" | "done" | "cancelled"
+export type CheckTargetView = {
+    /** UUID da resposta, criado pelo servidor: todas as abas do jogador respondem com ele. */
+    operation: string
+    memberId: string
+    name: string
+    status: CheckStatus
+    /** Só para quem pode ler a rolagem. No teste às cegas, o jogador não o recebe. */
+    result?: Entry
+    success?: boolean
+    /** Parcelas atuais do teste, só para o jogador que vai rolar. */
+    parts?: Part[]
+}
+export type CheckView = {
+    id: string
+    revision: number
+    createdAt: string
+    kind: CheckKind
+    choice: string
+    mode: DiceRollMode
+    modifierParts: Part[]
+    visibility: Visibility
+    reason?: string
+    /** Ausente quando não há dificuldade e também quando o jogador não pode saber dela. */
+    dc?: number
+    /** Só para o mestre: informa se o jogador vê a dificuldade. */
+    dcShown?: boolean
+    targets: CheckTargetView[]
+}
+export type CheckEvent = { type: "check-state"; check: CheckView } | { type: "check-ack" | "check-refused"; operation: string }
+
+export function checkTitle({ kind, choice }: Pick<CheckView, "kind" | "choice">) {
+    if (kind === "skill") return choice
+    const name = abilities[choice as keyof typeof abilities] ?? choice
+    return kind === "save" ? `Salvaguarda de ${name}` : `Teste de ${name}`
+}
+/** Eventos podem chegar fora de ordem em relação à consulta: vale sempre a maior revisão. */
+export function mergeChecks(prev: CheckView[], next: CheckView[]) {
+    const rows = new Map(prev.map((c) => [c.id, c]))
+    for (const row of next) if ((rows.get(row.id)?.revision ?? 0) <= row.revision) rows.set(row.id, row)
+    return [...rows.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}

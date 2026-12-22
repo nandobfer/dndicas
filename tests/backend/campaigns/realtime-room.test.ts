@@ -90,6 +90,8 @@ import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
 vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit }))
+const checks = vi.hoisted(() => ({ openCheck: vi.fn(), cancelCheck: vi.fn(), checkViews: vi.fn() }))
+vi.mock("@/features/campaigns/server/checks", () => checks)
 const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
 vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
 
@@ -748,6 +750,118 @@ it("entrega cada lançamento aos dois, confirma repetição só ao autor e não 
             "b",
         ])
     expect(encodeStateAsUpdate(doc)).toEqual(before)
+})
+const d20 = () => ({ type: "dice-roll", operation: crypto.randomUUID(), mode: "normal", terms: [{ dice: "d20", quantity: 1 }], modifierParts: [] })
+/** Mestre (1), jogador "p" (2), jogador "novo" (3) e a segunda aba de "p" (4). */
+async function fullTable() {
+    await joined()
+    await Promise.all([admit(scope, actor("novo"), 3, true), admit(scope, actor("p"), 4, true)])
+    for (const id of ["3", "4"]) receive({ id, type: "join", payload: "" })
+    for (const id of ["3", "4"]) await vi.waitFor(() => expect(send).toHaveBeenCalledWith(id, expect.objectContaining({ type: "roster" })))
+    await vi.waitFor(() => expect(send.mock.calls.filter(([, m]) => m.type === "roster" && m.members?.length === 4).length).toBeGreaterThanOrEqual(4))
+    send.mockClear()
+}
+const received = (type: string) => send.mock.calls.filter(([, m]) => m.type === type).map(([id]) => id)
+const answered = (operation: string) => vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ operation })))
+it.each([
+    ["secreta do mestre", "1", { visibility: "secret" }, ["1"]],
+    ["privada do mestre com p", "1", { visibility: "private", readers: ["p"] }, ["1", "2", "4"]],
+    ["privada de novo", "3", { visibility: "private", readers: ["novo"] }, ["1", "3"]],
+    ["pública", "2", { visibility: "public" }, ["1", "2", "3", "4"]],
+    ["de visibilidade desconhecida", "2", { visibility: "outra" }, ["1"]],
+])("entrega a rolagem %s só a quem pode ler; os demais recebem zero mensagens", async (_, author, access, readers) => {
+    await fullTable()
+    const before = encodeStateAsUpdate(doc)
+    commit.mockResolvedValueOnce({ entry: { result: { rollId: "a" } }, repeated: false, ...access })
+    const packet = d20()
+    message(author, packet)
+    await answered(packet.operation)
+    expect(received("dice-result").sort()).toEqual(readers)
+    expect(received("dice-ack")).toEqual([author])
+    expect([...new Set(send.mock.calls.map(([id]) => id))].sort()).toEqual([...new Set([...readers, author])].sort())
+    const ack = send.mock.calls.find(([, m]) => m.type === "dice-ack")![1]
+    expect("entry" in ack).toBe(readers.includes(author))
+    expect(encodeStateAsUpdate(doc)).toEqual(before)
+})
+it("não avisa os demais quando a rolagem de ficha não é pública", async () => {
+    await fullTable()
+    commit.mockResolvedValueOnce({ entry: { result: { rollId: "a" } }, repeated: false, visibility: "secret" })
+    const operation = crypto.randomUUID()
+    message("1", { type: "sheet-roll", operation, mode: "normal", roll: "ability", choice: "strength", revision: 1, key: `npc:${"a".repeat(24)}`, to: { visibility: "secret" } })
+    await answered(operation)
+    expect(new Set(send.mock.calls.map(([id]) => id))).toEqual(new Set(["1"]))
+})
+it("não entrega a rolagem privada a quem perde a permissão entre a gravação e a entrega", async () => {
+    await fullTable()
+    commit.mockImplementationOnce(async () => {
+        vi.mocked(requirePermissions).mockImplementation((access) => {
+            if (access.userId === "p") throw Error("revogado")
+        })
+        return { entry: { result: { rollId: "a" } }, repeated: false, visibility: "private", readers: ["p"] }
+    })
+    try {
+        const packet = { ...d20(), to: { visibility: "private", member: "a".repeat(24) } }
+        message("1", packet)
+        await answered(packet.operation)
+        expect(received("dice-result")).toEqual(["1"])
+        await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith("4"))
+    } finally {
+        vi.mocked(requirePermissions).mockReset()
+    }
+})
+it("durante o Ver como, o mestre recebe só as públicas e não rola nem pede testes", async () => {
+    await fullTable()
+    message("1", { type: "observe", member: "a".repeat(24) })
+    const check = "c".repeat(24),
+        refused = [crypto.randomUUID(), crypto.randomUUID()]
+    message("1", { type: "check-cancel", operation: refused[0], check })
+    message("1", { type: "check-roll", operation: refused[1], check })
+    for (const operation of refused) await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", { type: "check-refused", operation }))
+    expect(checks.cancelCheck).not.toHaveBeenCalled()
+    send.mockClear()
+    commit
+        .mockResolvedValueOnce({ entry: { result: { rollId: "privada" } }, repeated: false, visibility: "private", readers: ["p"] })
+        .mockResolvedValueOnce({ entry: { result: { rollId: "publica" } }, repeated: false, visibility: "public" })
+    const last = d20()
+    message("2", d20())
+    message("2", last)
+    await answered(last.operation)
+    const seen = send.mock.calls.filter(([id, m]) => id === "1" && m.type === "dice-result").map(([, m]) => m.entry.result.rollId)
+    expect(seen).toEqual(["publica"])
+})
+it("entrega cada pedido de teste só ao mestre e aos jogadores chamados, cada um com a própria visão", async () => {
+    await fullTable()
+    const check = "c".repeat(24)
+    const view = (reader: { memberId: string; owner: boolean }) => [{ id: check, for: reader.owner ? "mestre" : reader.memberId }]
+    checks.checkViews.mockResolvedValue(view)
+    const change = { campaignId: "table", check, members: ["p"] }
+    const states = () => send.mock.calls.filter(([, m]) => m.type === "check-state").map(([id, m]) => [id, m.check.for]).sort()
+    checks.openCheck.mockResolvedValueOnce(change)
+    const open = { type: "check-open", operation: crypto.randomUUID(), characters: ["d".repeat(24)], kind: "skill", choice: "Percepção", mode: "normal", modifierParts: [], visibility: "secret", dc: 15 }
+    message("1", open)
+    await answered(open.operation)
+    expect(states()).toEqual([["1", "mestre"], ["2", "p"], ["4", "p"]])
+    expect(received("check-ack")).toEqual(["1"])
+    expect(send.mock.calls.some(([id]) => id === "3")).toBe(false)
+    send.mockClear()
+    // Teste às cegas: quem rolou recebe a confirmação e nenhum resultado, em nenhuma das abas.
+    commit.mockResolvedValueOnce({ entry: { result: { rollId: "cega", total: 987 } }, repeated: false, visibility: "secret" })
+    const answer = { type: "check-roll", operation: crypto.randomUUID(), check }
+    message("2", answer)
+    await answered(answer.operation)
+    expect(received("dice-result")).toEqual(["1"])
+    expect(JSON.stringify(send.mock.calls.filter(([id]) => id !== "1"))).not.toContain("987")
+    expect(states()).toEqual([["1", "mestre"], ["2", "p"], ["4", "p"]])
+    expect(send.mock.calls.some(([id]) => id === "3")).toBe(false)
+})
+it("a recusa de um teste volta só ao remetente e não derruba a sala", async () => {
+    await fullTable()
+    const { DomainError } = await import("@/lib/api/route")
+    commit.mockRejectedValueOnce(new DomainError(409, "O pedido mudou."))
+    const operation = crypto.randomUUID()
+    message("2", { type: "check-roll", operation, check: "c".repeat(24) })
+    await answered(operation)
+    expect(send.mock.calls).toEqual([["2", { type: "check-refused", operation }]])
 })
 it("omite o resultado de quem perdeu o acesso durante o commit e rejeita pacotes adulterados", async () => {
     await joined()

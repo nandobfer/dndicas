@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { PatchSheetSchema } from "@/features/character-sheets/types/character-sheet.types"
 import { DiceRollModeSchema } from "@/features/dice-roller/schemas"
+import { destination } from "../dice/schema"
 
 import { MADDOX_CONDITION_LABELS as conditions } from "@/features/maddox/constants"
 export { conditions }
@@ -43,6 +44,7 @@ export const linked = z.strictObject({
     choice: z.string().max(80).optional(),
     group: z.enum(groups).optional(),
     encounter: z.string().max(40).optional(),
+    to: destination.optional(),
 })
 export type Linked = z.infer<typeof linked>
 export type Choice = Pick<Linked, "roll" | "choice" | "group">

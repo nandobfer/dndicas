@@ -1,7 +1,13 @@
 import { Schema, model, models, type Model } from "mongoose"
-import type { Entry } from "../dice/schema"
+import type { Entry, Visibility } from "../dice/schema"
 
-export type RecordRoll = Entry & {
+export type RecordRoll = Omit<Entry, "visibility" | "with"> & {
+    /** Ausente nos registros anteriores à DND-104, que são públicos. */
+    visibility?: Visibility
+    /** Vínculos que leem a rolagem privada, além do mestre. */
+    readers?: string[]
+    /** Pedido de teste respondido por esta rolagem. */
+    check?: string
     campaignId: string
     operation: string
     signature: string
@@ -30,6 +36,9 @@ const schema = new Schema<RecordRoll>(
         sequence: Number,
         sessionId: String,
         label:String,
+        visibility: String,
+        readers: { type: [String], default: undefined },
+        check: String,
         author: { memberId: String, name: String, primaryColor: String },
         result: Schema.Types.Mixed,
     },
