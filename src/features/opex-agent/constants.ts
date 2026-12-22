@@ -62,7 +62,7 @@ export const OPEX_TOOL_GROUP_LABELS: Record<OpexToolGroup, { label: string; desc
     integrations: { label: "Integrações", description: "Ler (sem segredos), configurar e testar integrações (só administradores)" },
     routines: { label: "Rotinas", description: "Crons do agendador interno (só administradores)" },
     "ai-settings": { label: "Agentes de IA", description: "Configuração dos agentes de IA do DnDicas (Gerador de imagens, Entender com IA, Importador 5etools) (só administradores)" },
-    "campaign-journal": { label: "Diário da campanha", description: "Consultar o diário, o estado atual, as análises de sessões publicadas e as transcrições de uma campanha (só na aba Consultar do diário, com o que a pessoa pode ver)" },
+    "campaign-journal": { label: "Diário da campanha", description: "Consultar o diário, o estado atual, as análises de sessões publicadas e as transcrições de uma campanha (só com a pessoa no lobby, na mesa ou no diário da campanha, e com o que ela pode ver)" },
 }
 
 /** Papel mínimo de cada grupo (o servidor também confere por ferramenta). Sem papel: vale para visitantes. */
@@ -87,11 +87,6 @@ export const OPEX_AUDIT_ENTITY = "AgenteOpex"
 export const OPEX_CONSUMPTION_ORIGIN = "opex-agent"
 export const OPEX_TITLE_CONSUMPTION_ORIGIN = "opex-title"
 export const OPEX_ANONYMOUS_CONSUMPTION_ORIGIN = "opex-anonymous-agent"
-/** Agente de consulta do diário de uma campanha (DND-102). */
-export const OPEX_CAMPAIGN_CONSUMPTION_ORIGIN = "opex-agent-campaign"
-
-/** Ferramentas do escopo de campanha (lista fechada): o grupo `campaign-journal` e a consulta ao catálogo. */
-export const OPEX_CAMPAIGN_CATALOG_TOOLS = ["search_catalog", "get_entity"] as const
 
 /** Visitantes anônimos: limites padrão (configuráveis na aba do agente). */
 export const OPEX_ANONYMOUS_TURNS_PER_HOUR_DEFAULT = 20
@@ -138,6 +133,9 @@ export const OPEX_SUGGESTIONS = [
     "Monte um resumo das minhas fichas",
     "Como uso o DnDicas no Owlbear Rodeo?",
 ] as const
+
+/** Sugestões do estado vazio com a pessoa numa campanha. */
+export const OPEX_CAMPAIGN_SUGGESTIONS = ["Quais missões estão ativas?", "Quem é o último NPC que conhecemos?", "Resuma o último capítulo.", "Como funciona a magia Bola de Fogo?"] as const
 
 /** Arquivos do chat: limites padrão (configuráveis) e tetos. */
 export const OPEX_FILES_PER_MESSAGE_DEFAULT = 10

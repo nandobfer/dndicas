@@ -17,7 +17,7 @@ import { createEntry, getEntry, publishEntry, updateEntry } from "@/features/cam
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { journalEntryInputSchema } from "@/features/campaigns/journal/schema"
 import { removeMember } from "@/features/campaigns/server/members"
-import type { OpexServerScope } from "@/features/opex-agent/server/scope"
+import { userOpexScope, type OpexServerScope } from "@/features/opex-agent/server/scope"
 import type { OpexToolContext } from "@/features/opex-agent/server/tools/define"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { OpexSession } from "@/lib/db/models/Opex"
@@ -389,7 +389,7 @@ describe("agente do diário", () => {
     }
     const contextOf = async (user: string): Promise<OpexToolContext> => {
         const { memberId, owner } = await loadViewer(world.campaignId, user)
-        return { sessionId: "x", actorId: user, scope: { kind: "user", actor: { id: user }, campaign: { id: world.campaignId, memberId, owner } } as unknown as OpexServerScope, journalRefs: emptyJournalRefs() }
+        return { sessionId: "x", actorId: user, scope: userOpexScope({ id: user, permissions: ["campaigns.play", "campaigns.journal.agent"] } as Parameters<typeof userOpexScope>[0], { id: world.campaignId, memberId, owner }), journalRefs: emptyJournalRefs() }
     }
     const use = async (name: string, input: Row, context: OpexToolContext) => {
         const tool = campaignJournalTools.find((item) => item.name === name)!
@@ -410,7 +410,7 @@ describe("agente do diário", () => {
             expect([...context.journalRefs!.analyses]).toEqual([analysisRef("s1", item)])
             expect(JSON.stringify([...context.journalRefs!.analyses])).not.toContain(hidden)
         }
-        await expect(use("list_campaign_sessions", {}, { ...(await contextOf("b")), scope: { kind: "user", actor: { id: "z" }, campaign: { id: world.campaignId } } as unknown as OpexServerScope })).rejects.toThrow("não tem mais acesso")
+        await expect(use("list_campaign_sessions", {}, { ...(await contextOf("b")), scope: userOpexScope({ id: "z", permissions: ["campaigns.play", "campaigns.journal.agent"] } as Parameters<typeof userOpexScope>[0], { id: world.campaignId, memberId: "z", owner: false }) })).rejects.toThrow("não tem mais acesso")
     })
 
     it("despublicar ou restringir redige a resposta que dependia da análise", async () => {
@@ -440,7 +440,7 @@ describe("agente do diário", () => {
         // A leitura da sessão não traz `modelMessages`, e a do histórico só traz ele.
         const message = { role: "assistant" as const, text: "SEGREDO", parts: [{ type: "text" as const, text: "SEGREDO" }], journalRefs }
         const stored = { role: "assistant" as const, modelMessages: '[{"role":"assistant","content":"SEGREDO"}]', journalRefs }
-        const session = (await OpexSession.create({ title: "SEGREDO", summary: "SEGREDO", userId: "b", campaignId: world.campaignId, journalRefs })).toObject()
+        const session = (await OpexSession.create({ title: "SEGREDO", summary: "SEGREDO", userId: "b", journalRefs })).toObject()
         const outputs = async () => JSON.stringify([await redactJournalMessages(scope, [message]), await redactJournalHistory(scope, [stored]), await redactJournalSessions(scope, [session])])
 
         // Publicar de novo sem mexer no texto mantém a resposta.

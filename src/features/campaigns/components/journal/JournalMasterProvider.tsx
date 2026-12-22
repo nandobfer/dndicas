@@ -123,7 +123,7 @@ export function JournalMasterProvider({ summary, initial, children }: { summary:
                 open={Boolean(unpublishing)}
                 onOpenChange={(open) => !open && setUnpublishing(null)}
                 title="Despublicar entrada?"
-                description={unpublishing ? `Os jogadores deixam de ver “${unpublishing.title}”, inclusive na busca e no agente de consulta. O rascunho continua com você.` : undefined}
+                description={unpublishing ? `Os jogadores deixam de ver “${unpublishing.title}”, inclusive na busca e no Agente Opex. O rascunho continua com você.` : undefined}
                 confirmLabel={conflict.conflict ? RELOAD_LABEL : "Despublicar"}
                 variant="destructive"
                 pending={actions.unpublishEntry.isPending || conflict.loading}

@@ -3,16 +3,16 @@
 import { motion } from "framer-motion"
 import { Bot, Sparkles } from "lucide-react"
 import { listContainer, listItem } from "@/components/motion/presets"
-import { OPEX_SUGGESTIONS } from "../../constants"
+import { OPEX_CAMPAIGN_SUGGESTIONS, OPEX_SUGGESTIONS } from "../../constants"
 import { useOpexScope } from "../OpexScopeProvider"
 
 /** Estado vazio do chat: o robô, o que o agente faz e sugestões para começar. */
 export function OpexEmptyChat({ onPick, disabled }: { onPick: (text: string) => void; disabled?: boolean }) {
-    const { role, chat } = useOpexScope()
+    const { role, campaignId } = useOpexScope()
     // Visitantes não têm fichas: a sugestão das fichas fica para quem está logado.
-    const suggestions = chat ? chat.suggestions : role === "anonymous" ? OPEX_SUGGESTIONS.filter((item) => !item.includes("fichas")) : OPEX_SUGGESTIONS
-    const description = chat
-        ? chat.description
+    const suggestions = campaignId ? OPEX_CAMPAIGN_SUGGESTIONS : role === "anonymous" ? OPEX_SUGGESTIONS.filter((item) => !item.includes("fichas")) : OPEX_SUGGESTIONS
+    const description = campaignId
+        ? "Consulto o diário desta campanha com o que você pode ver nele e nas sessões gravadas, citando as entradas, e continuo ajudando com regras, fichas e o resto do DnDicas."
         : role === "anonymous"
             ? "Respondo dúvidas sobre magias, classes, raças, itens, monstros e regras de D&D 5e e explico como usar o DnDicas. Entre na sua conta para eu também cuidar das suas fichas e NPCs."
             : role === "admin"

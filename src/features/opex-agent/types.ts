@@ -106,6 +106,8 @@ export interface OpexUsageDto {
 export type OpexMessageStatus = "complete" | "interrupted" | "error"
 
 export interface OpexMessageDto {
+    /** Campanha a que pertencem os links do diário citados na resposta. */
+    campaignId?: string | null
     id: string
     role: "user" | "assistant"
     /** `confirmation`: decisão do usuário sobre uma ação pendente (exibida como nota); `job`: prompt de um job agendado. */

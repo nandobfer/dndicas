@@ -41,9 +41,10 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
   título (`refreshSessionTitle(..., endUser)`) enviam o id do usuário logado ou, para o visitante, `anon:<id do cookie>`
   (`turnEndUser` em `server/runner.ts`, sobre `aiEndUser`). Ver [IA](./ai.md#provedor-customizado-corpo-da-requisição-e-usuário-final-dnd-80).
 
-- Agente do diário (DND-102): escopo de usuário com `campaign` e sessões com `campaignId`, isoladas das globais
-  (`sessionFilterOf`). Rotas próprias em `/api/campaigns/[id]/journal/agent/**`, lista fechada de ferramentas de leitura
-  e redação na retomada. Ver [Diário da campanha](./campaign-journal.md#agente-de-consulta).
+- Campanha aberta (DND-102): no lobby, na mesa e nas demais telas de `/campanhas/[id]`, o chat envia `campaignId` com cada
+  mensagem. `withCampaignContext` confere permissão e vínculo no servidor e põe `campaign` no escopo **daquele turno**; sem
+  acesso, a conversa segue comum. As conversas são as mesmas dentro e fora da campanha. Ver
+  [Diário da campanha](./campaign-journal.md#consulta-pelo-agente-opex).
 
 ## Ferramentas (`server/tools/*`)
 
@@ -59,7 +60,22 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
 | Memórias | `search_memories`, `get_memory`, `create_memory` (da lib `@engramind/client/ai`), `list_memory_categories`, `create_memory_category`: token do agente `dndicas/opex`; alcança `dndicas/opex/*` e os outros canais fixos em `manage` (citando o canal). Permissões `memories.view`/`memories.edit` |
 | Integrações e rotinas | `list/get/update/test_integration`, `list_routines`, `run_routine` (segredos nunca são lidos) |
 | Agentes de IA | `get/update_ai_feature_settings` (Gerador de imagens, Entender com IA, Importador 5etools) |
-| Diário da campanha | `search_campaign_journal`, `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` — só no escopo de campanha (`campaigns.journal.agent`), junto com `search_catalog`/`get_entity` |
+| Diário da campanha | `search_campaign_journal`, `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` — só com uma campanha aberta na tela e `campaigns.journal.agent` |
+
+### Ferramentas sob demanda
+
+Padrão da OPE-267 do Opex e da ZC-91 do Zaturno CRM, sobre `ai/dynamic-tools` da `@nandobfer/integracoes`:
+
+- Vão direto ao modelo os grupos do núcleo (`OPEX_CORE_GROUPS`: contexto, documentação, catálogo, arquivos e, com uma campanha
+  aberta, o diário) mais `ferramentas_buscar` e `ferramenta_executar`. As demais permitidas ficam no catálogo por domínio no
+  prompt: a busca devolve o esquema e a proxy executa pelo nome (`server/dynamic-tools.ts`).
+- O conjunto já chega filtrado por papel, permissões, ferramentas desligadas e campanha. Nome desconhecido ou proibido recebe
+  sempre `TOOL_UNAVAILABLE`; entrada inválida volta com os campos e o esquema.
+- A proxy usa o mesmo caminho da chamada direta (`tool-runtime.ts`): autorização, confirmação, auditoria e `redact` são os da
+  ferramenta real, que também é a que aparece no card.
+- Sem nada fora do núcleo (visitantes), vai tudo direto, sem as meta-ferramentas.
+- Integrações › Agentes › Agente Opex: `toolLoading` = "Sob demanda" (padrão) ou "Todas". Ferramenta nova fora do núcleo não
+  exige nada além do registro; descrição e rótulo claros são o que a busca usa.
 
 As entidades citadas usam a menção `<span data-type="mention" ...>` e aparecem como badges
 (`MentionContent`). Destrutivas e marcadas com `confirmByDefault` pedem Confirmar/Cancelar no chat.

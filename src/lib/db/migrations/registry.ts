@@ -7,6 +7,7 @@ import { dropLegacyClerkIndex } from "./drop-legacy-clerk-index"
 import { migratePerfix } from "./migrate-perfix"
 import { grantCampaignsPlay } from "./grant-campaigns-play"
 import { grantCampaignsJournalAgent } from "./grant-campaigns-journal-agent"
+import { opexJournalRefsCampaigns } from "./opex-journal-refs-campaigns"
 import { grantMaddoxPlay } from "./grant-maddox-play"
 import { grantMaddoxOpex } from "./grant-maddox-opex"
 import { grantMemories } from "./grant-memories"
@@ -42,6 +43,7 @@ registerMigrations(
     { name: "ensure-ai-usage-indexes", run: () => ensureAiUsageIndexes() },
     { name: "ensure-ai-consumption-indexes", run: () => ensureAiConsumptionIndexes() },
     { name: "ensure-opex-indexes", run: () => ensureOpexIndexes() },
+    { name: "opex-journal-refs-campaigns", run: () => opexJournalRefsCampaigns() },
     { name: "ensure-maddox-indexes", run: () => ensureMaddoxIndexes() },
     { name: "ensure-campaign-indexes", run: ensureCampaignIndexes },
     { name: "ensure-opex-feedback-indexes", run: () => ensureOpexFeedbackIndexes() },

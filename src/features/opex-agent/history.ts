@@ -85,11 +85,29 @@ export function withTurnContext(messages: readonly unknown[], context: string): 
     return messages.map((item, position) => (position === index ? { ...message, content } : item))
 }
 
-/** Troca a entrada das chamadas de ferramenta pela versão sem segredos. */
-export function redactToolCalls(messages: readonly unknown[], redact: (toolName: string, input: unknown) => unknown): unknown[] {
+/**
+ * Troca a entrada das chamadas de ferramenta pela versão sem segredos. `errorText` substitui o erro de uma chamada quando a
+ * mensagem original repete a entrada (`null` = mantém).
+ */
+export function redactToolCalls(
+    messages: readonly unknown[],
+    redact: (toolName: string, input: unknown) => unknown,
+    errorText: (toolName: string, toolCallId: string | undefined) => string | null = () => null,
+): unknown[] {
     return messages.map((message) => {
         if (!message || typeof message !== "object") return message
         const typed = message as { role?: string; content?: unknown }
+        if (typed.role === "tool" && Array.isArray(typed.content)) {
+            return {
+                ...typed,
+                content: typed.content.map((part: unknown) => {
+                    const result = part as { type?: string; toolName?: string; toolCallId?: string; output?: { type?: string } } | null
+                    if (result?.type !== "tool-result" || !result.toolName || !result.output?.type?.startsWith("error")) return part
+                    const text = errorText(result.toolName, result.toolCallId)
+                    return text === null ? part : { ...result, output: { type: "error-text", value: text } }
+                }),
+            }
+        }
         if (typed.role !== "assistant" || !Array.isArray(typed.content)) return message
         return {
             ...typed,

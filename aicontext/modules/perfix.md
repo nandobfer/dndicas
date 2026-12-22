@@ -175,7 +175,7 @@ para `null`/`""`), o filtro de status dos perfis usa `StatusChips` e a atribuiç
 Páginas protegidas usam `pageAccess(...keys)` (sem permissão → `/`) ou `pageAccessOr(destino, ...keys)`
 quando há um destino melhor: `/sheets` sem `sheets.view_all` manda para `/my-sheets`.
 
-**DND-102.** `campaigns.journal.agent` ("Consultar o diário com o Agente Opex", grupo Campanhas) libera a aba Consultar e as rotas `/api/campaigns/[id]/journal/agent/**`, sempre junto de `campaigns.play` e vínculo ativo. `grant-campaigns-journal-agent` concede uma vez a perfis com `campaigns.play` explícito (sem `*`), audita e grava `migration_marks`. Veja [Diário da campanha](campaign-journal.md).
+**DND-102.** `campaigns.journal.agent` ("Consultar o diário com o Agente Opex", grupo Campanhas) libera as ferramentas do diário no Agente Opex quando a pessoa está numa campanha, sempre junto de `campaigns.play` e vínculo ativo. `grant-campaigns-journal-agent` concede uma vez a perfis com `campaigns.play` explícito (sem `*`), audita e grava `migration_marks`. Veja [Diário da campanha](campaign-journal.md).
 
 **DND-103.** A [análise das sessões](campaign-session-analysis.md) não tem chave própria: `campaigns.play` com vínculo ativo lê o publicado, e só o dono da campanha revisa e publica. As ferramentas do agente seguem `campaigns.journal.agent`; a configuração do agente usa `integrations.ai.view`/`edit`.
 

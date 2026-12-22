@@ -1,19 +1,22 @@
 import type { OpexStreamLine } from "../types"
-import { abortTurn, liveJournalRefsOf, liveMessageOf, subscribeSession, type OpexJournalRefs } from "./hub"
+import { abortTurn, liveJournalRefsOf, liveMessageOf, subscribeSession } from "./hub"
+import type { OpexJournalRefs } from "./journal-refs"
 import { loadSession } from "./sessions"
 import type { OpexServerScope } from "./scope"
 
 const PING_MS = 15_000
 
 /**
- * Agente do diário (DND-102): nada sai sem conferir de novo o acesso do leitor e as fontes da resposta em andamento. As
+ * Diário da campanha (DND-102): nada sai sem conferir de novo as fontes da resposta em andamento. As
  * linhas esperam numa fila e cada conferência cobre tudo o que chegou até ali, então há no máximo uma por vez. Fonte
- * perdida: o cliente recebe um retrato vazio e o turno é interrompido. Acesso perdido: a conexão fecha.
+ * perdida: o cliente recebe um retrato vazio e o turno é interrompido. Usuário desativado: a conexão fecha.
  */
 function guardJournal(sessionId: string, scope: OpexServerScope, write: (line: OpexStreamLine) => void, close: () => void): (line: OpexStreamLine) => void {
     let queue: { line: OpexStreamLine; refs: OpexJournalRefs | null }[] = []
     let running = false
     let withheld = false
+    // Quem simula o usuário não vê o diário dele, mas também não interrompe a resposta.
+    const simulated = scope.kind === "user" && Boolean(scope.actor.realUserId) && scope.actor.realUserId !== scope.actor.id
     const pump = async () => {
         if (running) return
         running = true
@@ -26,7 +29,7 @@ function guardJournal(sessionId: string, scope: OpexServerScope, write: (line: O
                 const batch = end < 0 ? queue : queue.slice(0, end)
                 queue = end < 0 ? [] : queue.slice(end)
                 const access = await checkJournalDelivery(scope, refs)
-                if (access !== "ok" && refs && liveJournalRefsOf(sessionId) === refs) abortTurn(sessionId, JOURNAL_SOURCE_LOST)
+                if (access !== "ok" && !simulated && refs && liveJournalRefsOf(sessionId) === refs) abortTurn(sessionId, JOURNAL_SOURCE_LOST)
                 if (access === "denied") return close()
                 if (access === "lost") {
                     withheld = true
@@ -70,7 +73,7 @@ export async function openSessionStream(sessionId: string, signal: AbortSignal, 
                     open = false
                 }
             }
-            const send = scope.kind === "user" && scope.campaign ? guardJournal(sessionId, scope, write, () => cleanup()) : write
+            const send = scope.kind === "user" ? guardJournal(sessionId, scope, write, () => cleanup()) : write
             // Assina antes do retrato: nenhuma linha fica entre os dois.
             const unsubscribe = subscribeSession(sessionId, send)
             const live = liveMessageOf(sessionId)

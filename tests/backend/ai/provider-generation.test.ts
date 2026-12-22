@@ -57,7 +57,7 @@ vi.mock("@/features/opex-agent/server/sessions", () => ({
 vi.mock("@/features/opex-agent/server/files", () => ({ claimOpexFiles: vi.fn(async () => []), fileMarkers: () => [], resolveFileMarkers: async (messages: unknown) => messages }))
 vi.mock("@/features/opex-agent/server/titler", () => ({ refreshSessionTitle: vi.fn(async () => undefined) }))
 vi.mock("@/features/opex-agent/server/confirmations", () => ({ refreshConfirmations: async (parts: unknown) => parts, requestConfirmation: vi.fn() }))
-vi.mock("@/features/opex-agent/server/tool-runtime", () => ({ buildToolRuntime: () => ({ tools: {}, confirmations: new Map(), durations: new Map() }), stringifyForDisplay: String }))
+vi.mock("@/features/opex-agent/server/tool-runtime", () => ({ buildToolRuntime: () => ({ tools: {}, confirmations: new Map(), durations: new Map(), executed: new Set() }), stringifyForDisplay: String }))
 vi.mock("@/features/opex-agent/server/tools/registry", () => ({ opexToolMetas: () => [], enabledOpexTools: () => [], findOpexTool: () => undefined, toolPermittedFor: () => true }))
 vi.mock("@/features/opex-agent/server/scope", () => ({
     actorIdOf: () => "admin-1",
@@ -66,6 +66,8 @@ vi.mock("@/features/opex-agent/server/scope", () => ({
     loadActor: vi.fn(),
     sessionScopeOf: vi.fn(),
     userOpexScope: (actor: unknown) => ({ kind: "user", actor }),
+    reloadScopeActor: vi.fn(),
+    withCampaignContext: async (scope: unknown) => scope,
 }))
 vi.mock("@/features/opex-agent/server/rate-limit", () => ({ assertAnonymousTurnAllowed: vi.fn() }))
 vi.mock("@/features/opex-agent/app-docs", () => ({ appDocsInstructions: () => "" }))

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Bot, CalendarClock, Image as ImageIcon, NotebookPen, BookOpen, ScrollText } from "lucide-react"
+import { CalendarClock, Image as ImageIcon, NotebookPen, BookOpen, ScrollText } from "lucide-react"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import type { IntegrationTabDef } from "@/features/integrations/components/tabs/IntegrationTabs"
 import { JournalLayout } from "@/features/campaign-shared/journal/JournalLayout"
@@ -9,7 +9,6 @@ import { announceJournalHash } from "@/features/campaign-shared/journal/use-jour
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_NOTE_KINDS, type CampaignJournalTab, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalSummaryDto } from "../../journal/types"
 import { useCampaignJournalNavigation } from "./journal-navigation"
-import { JournalAgentTab } from "./JournalAgent"
 import { JournalEntryList, KIND_ICONS, StatusFilter } from "./JournalEntryList"
 import type { JournalEntryEditorStart } from "./JournalEntryEditor"
 import { JournalMasterProvider } from "./JournalMasterProvider"
@@ -55,11 +54,8 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
         { id: "itens", label: "Itens", icon: KIND_ICONS.item, badge: counts.item },
         { id: "anotacoes", label: "Anotações", icon: BookOpen, badge: counts.event + counts.relation + counts.reference },
         { id: "notas", label: summary.canEdit ? "Notas" : "Minhas notas", icon: NotebookPen, badge: counts.notes },
-        ...(summary.canUseAgent ? [{ id: "consultar" as const, label: "Consultar", icon: Bot }] : []),
     ]
-    // Aba "Consultar" sem a permissão (link antigo): cai na aba padrão.
-    const active = tab === "consultar" && !summary.canUseAgent ? "capitulos" : tab
-    const kind = KIND_TABS[active]
+    const kind = KIND_TABS[tab]
     const statusFilter: JournalEntryStatus | null = status === "todas" ? null : status
 
     return (
@@ -68,7 +64,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                 <JournalLayout
                     color={color}
                     tabs={tabs}
-                    tab={active}
+                    tab={tab}
                     onSelectTab={navigation.selectTab}
                     search={
                         <JournalSearch
@@ -90,17 +86,16 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                             <JournalEntryList key={kind} campaignId={campaignId} color={color} kinds={[kind]} status={statusFilter} createKind={kind} />
                         </div>
                     )}
-                    {active === "anotacoes" && (
+                    {tab === "anotacoes" && (
                         <div className="space-y-4">
                             <GlassSelector options={JOURNAL_NOTE_KINDS.map((value) => ({ value, label: JOURNAL_ENTRY_KIND_LABELS[value] }))} value={noteKind} onChange={(value) => navigation.selectNoteKind(value as typeof noteKind)} size="sm" layoutId="journal-note-kind" />
                             <JournalEntryList key={noteKind} campaignId={campaignId} color={color} kinds={[noteKind]} createKind={noteKind} />
                         </div>
                     )}
-                    {active === "sessoes" && <JournalSessions campaignId={campaignId} />}
-                    {active === "cronologia" && <JournalTimeline campaignId={campaignId} color={color} />}
-                    {active === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}
-                    {active === "notas" && <JournalNotes campaignId={campaignId} color={color} owner={summary.canEdit} />}
-                    {active === "consultar" && <JournalAgentTab campaignId={campaignId} />}
+                    {tab === "sessoes" && <JournalSessions campaignId={campaignId} />}
+                    {tab === "cronologia" && <JournalTimeline campaignId={campaignId} color={color} />}
+                    {tab === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}
+                    {tab === "notas" && <JournalNotes campaignId={campaignId} color={color} owner={summary.canEdit} />}
                 </JournalLayout>
             </JournalMarkdownLinks>
         </JournalMasterProvider>

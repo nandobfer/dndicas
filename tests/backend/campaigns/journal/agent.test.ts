@@ -7,7 +7,7 @@ import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-index
 import { foldAccents } from "@/features/campaign-shared/journal/search"
 import type { Actor } from "@/features/auth/server/actor"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, type JournalEntryKind } from "@/features/campaigns/journal/constants"
-import { userOpexScope, type OpexServerScope } from "@/features/opex-agent/server/scope"
+import { userOpexScope, withCampaignContext, type OpexServerScope } from "@/features/opex-agent/server/scope"
 import { enabledOpexTools } from "@/features/opex-agent/server/tools/registry"
 import { OpexToolError, type OpexToolContext } from "@/features/opex-agent/server/tools/define"
 import { createSession, getSessionDetail, listSessions } from "@/features/opex-agent/server/sessions"
@@ -77,14 +77,17 @@ async function run(name: string, input: unknown, context: OpexToolContext) {
     return (await tool(name).execute(tool(name).input.parse(input), context)) as Record<string, unknown>
 }
 
-describe("escopo e lista fechada de ferramentas", () => {
-    it("o escopo de campanha só recebe as ferramentas de consulta do diário e do catálogo", async () => {
-        const scope = await scopeFor(U.A)
-        const names = enabledOpexTools([], "user", scope).map((item) => item.name).sort()
-        expect(names).toEqual(["get_campaign_journal_entry", "get_campaign_session_analysis", "get_campaign_state", "get_entity", "list_campaign_journal", "list_campaign_sessions", "search_campaign_journal", "search_campaign_transcripts", "search_catalog"])
-        expect(enabledOpexTools([], "user", scope).every((item) => item.risk === "read")).toBe(true)
-        const global = enabledOpexTools([], "admin", userOpexScope({ ...actor(U.gm, ["*"]), role: "admin" })).map((item) => item.group)
-        expect(global).not.toContain("campaign-journal")
+describe("escopo e ferramentas do diário", () => {
+    it("só entram com uma campanha no escopo e a permissão, somadas às outras do usuário", async () => {
+        const inside = enabledOpexTools([], "user", await scopeFor(U.A))
+        const journal = inside.filter((item) => item.group === "campaign-journal")
+        expect(journal.map((item) => item.name).sort()).toEqual(["get_campaign_journal_entry", "get_campaign_session_analysis", "get_campaign_state", "list_campaign_journal", "list_campaign_sessions", "search_campaign_journal", "search_campaign_transcripts"])
+        expect(journal.every((item) => item.risk === "read")).toBe(true)
+        const outside = enabledOpexTools([], "user", userOpexScope(actor(U.A)))
+        expect(inside.filter((item) => item.group !== "campaign-journal").map((item) => item.name)).toEqual(outside.map((item) => item.name))
+        expect(outside.map((item) => item.group)).not.toContain("campaign-journal")
+        const admin = enabledOpexTools([], "admin", userOpexScope({ ...actor(U.gm, ["*"]), role: "admin" })).map((item) => item.group)
+        expect(admin).not.toContain("campaign-journal")
     })
 
     it("sem a permissão do agente = 403; sem vínculo com a campanha = 404", async () => {
@@ -93,13 +96,15 @@ describe("escopo e lista fechada de ferramentas", () => {
         expect(await scopeFor(U.gm)).toMatchObject({ campaign: { id, owner: true } })
     })
 
-    it("sessões do diário ficam presas ao usuário e à campanha", async () => {
-        const player = await scopeFor(U.A)
-        const created = await createSession(U.A, player)
-        expect((await listSessions(player)).map((row) => row.id)).toEqual([created.id])
-        expect(await listSessions(userOpexScope(actor(U.A)))).toEqual([])
-        expect(await listSessions(await scopeFor(U.A, other))).toEqual([])
-        await expect(getSessionDetail(created.id, userOpexScope(actor(U.A)))).rejects.toMatchObject({ status: 404 })
+    it("campanha informada pela tela: sem vínculo, sem permissão ou em simulação, o escopo segue sem ela", async () => {
+        expect(await withCampaignContext(userOpexScope(actor(U.A)), id)).toMatchObject({ campaign: { id, owner: false } })
+        for (const reader of [actor(U.out), actor(U.A, ["campaigns.play"]), { ...actor(U.A), realUserId: U.gm }]) expect(await withCampaignContext(userOpexScope(reader), id)).not.toHaveProperty("campaign")
+    })
+
+    it("a conversa é a mesma dentro e fora da campanha, e só do próprio usuário", async () => {
+        const created = await createSession(U.A, await scopeFor(U.A))
+        expect((await listSessions(userOpexScope(actor(U.A)))).map((row) => row.id)).toContain(created.id)
+        expect((await getSessionDetail(created.id, userOpexScope(actor(U.A)))).session.id).toBe(created.id)
         await expect(getSessionDetail(created.id, await scopeFor(U.B))).rejects.toMatchObject({ status: 404 })
     })
 })
@@ -171,11 +176,11 @@ describe("retomada da conversa", () => {
         const entry = await seed("Pista do mapa", { visibility: { mode: "members", memberIds: [a] } })
         const scope = await scopeFor(U.A)
         const session = await createSession(U.A, scope)
-        await OpexSession.updateOne({ _id: session.id }, { $set: { title: "Pista do mapa", journalRefs: { entries: [entry], notes: [], recordings: [] } } })
+        await OpexSession.updateOne({ _id: session.id }, { $set: { title: "Pista do mapa", journalRefs: { campaigns: [id], entries: [entry], notes: [], recordings: [] } } })
         const sessionId = new Types.ObjectId(session.id)
         await OpexMessage.create([
             { sessionId, seq: 1, role: "user", text: "Qual a pista?", modelMessages: "[]" },
-            { sessionId, seq: 2, role: "assistant", text: "A pista está no [mapa](#diario:npc:" + entry + ").", parts: [{ type: "text", text: "A pista…" }], modelMessages: JSON.stringify([{ role: "assistant", content: "A pista…" }]), journalRefs: { entries: [entry], notes: [], recordings: [] } },
+            { sessionId, seq: 2, role: "assistant", text: "A pista está no [mapa](#diario:npc:" + entry + ").", parts: [{ type: "text", text: "A pista…" }], modelMessages: JSON.stringify([{ role: "assistant", content: "A pista…" }]), journalRefs: { campaigns: [id], entries: [entry], notes: [], recordings: [] } },
         ])
         expect((await getSessionDetail(session.id, scope)).messages[1]!.text).toContain("A pista está")
 
@@ -192,7 +197,7 @@ describe("retomada da conversa", () => {
         const [first, second] = [await seed("Vila"), await seed("Porto")]
         const cited = emptyJournalRefs()
         const messages = [{ role: "assistant", content: [{ type: "text", text: `Vá ao [Porto](#diario:npc:${second} "Porto") ou à [Torre](#diario:npc:${new Types.ObjectId()} "Torre").` }] }]
-        const clean = await sanitizeJournalLinks(await scopeFor(U.A), [`[Vila](#diario:npc:${first})`, messages], cited)
+        const clean = await sanitizeJournalLinks(await scopeFor(U.A), id, [`[Vila](#diario:npc:${first})`, messages], cited)
         expect([...cited.entries].sort()).toEqual([first, second].sort())
         expect(clean(messages)[0]!.content[0]!.text).toBe(`Vá ao [Porto](#diario:npc:${second}) ou à Torre.`)
     })
@@ -202,7 +207,7 @@ describe("retomada da conversa", () => {
         const scope = await scopeFor(U.A)
         const invented = new Types.ObjectId().toString()
         const text = `Veja [Vila](#diario:location:${visible}) e [Torre](#diario:${invented}).`
-        const sanitize = await sanitizeJournalLinks(scope, [text])
+        const sanitize = await sanitizeJournalLinks(scope, id, [text])
         expect(sanitize(text)).toBe(`Veja [Vila](#diario:npc:${visible}) e Torre.`)
     })
 })

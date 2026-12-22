@@ -6,7 +6,6 @@ import { Bot, History, Maximize2, MessageSquarePlus, Minimize2, X } from "lucide
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/opex/tooltip"
 import { cn } from "@/lib/utils"
 import { useOpexView } from "../hooks/useOpexSettings"
-import { useOpexScope } from "./OpexScopeProvider"
 import { useOpexSessions } from "../hooks/useOpexSessions"
 import { OPEX_DRAFT_TAB, useOpexTabs } from "../hooks/useOpexTabs"
 import { OpexChat } from "./chat/OpexChat"
@@ -17,8 +16,7 @@ import { OpexSessionsPanel } from "./OpexSessionsPanel"
 interface OpexPanelProps {
     maximized: boolean
     onToggleMaximize?: () => void
-    /** Sem `onClose` (painel embutido numa página, como a aba Consultar do diário), não há botão de fechar. */
-    onClose?: () => void
+    onClose: () => void
     /** Sessão a ativar ao abrir (ex.: "Abrir sessão" de um job). */
     focusSessionId?: string | null
     onFocused?: () => void
@@ -28,7 +26,6 @@ interface OpexPanelProps {
 export function OpexPanel({ maximized, onToggleMaximize, onClose, focusSessionId, onFocused }: OpexPanelProps) {
     const sessions = useOpexSessions()
     const view = useOpexView()
-    const { chat } = useOpexScope()
     const { tabs, ready, open, close, activate, startDraft } = useOpexTabs(sessions.data)
     const [listOpen, setListOpen] = useState(false)
     const [handoff, setHandoff] = useState<{ sessionId: string; text: string } | null>(null)
@@ -50,7 +47,7 @@ export function OpexPanel({ maximized, onToggleMaximize, onClose, focusSessionId
                 </span>
                 <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-1.5 text-sm font-semibold leading-tight">
-                        {chat?.title ?? "Agente Opex"}
+                        Agente Opex
                     </p>
                     <AnimatePresence mode="wait" initial={false}>
                         <motion.p key={modelLabel ?? "none"} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="truncate text-[11px] text-muted-foreground">
@@ -75,11 +72,9 @@ export function OpexPanel({ maximized, onToggleMaximize, onClose, focusSessionId
                         {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                     </HeaderButton>
                 )}
-                {onClose && (
-                    <HeaderButton label="Fechar" onClick={onClose}>
-                        <X className="h-4 w-4" />
-                    </HeaderButton>
-                )}
+                <HeaderButton label="Fechar" onClick={onClose}>
+                    <X className="h-4 w-4" />
+                </HeaderButton>
             </header>
 
             <div className="border-b bg-muted/30 pt-1.5">

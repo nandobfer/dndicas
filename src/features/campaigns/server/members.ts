@@ -22,7 +22,7 @@ export async function setMyColor(id: string, userId: string, primaryColor: strin
     return { primaryColor }
 }
 
-/** Diário (DND-102): quem perde o vínculo tem a resposta em andamento do agente de consulta interrompida. */
+/** Diário (DND-102): quem perde o vínculo tem a resposta em andamento do Agente Opex naquela campanha interrompida. */
 async function abortJournalAgentTurns(campaignId: string, userId: string) {
     try {
         const [{ OpexSession }, { abortTurn }] = await Promise.all([import("@/lib/db/models/Opex"), import("@/features/opex-agent/server/hub")])

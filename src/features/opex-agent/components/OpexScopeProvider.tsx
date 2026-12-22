@@ -1,12 +1,16 @@
 "use client"
 
 import { createContext, useContext, useMemo, type ReactNode } from "react"
+import { usePathname } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import type { AxiosInstance } from "axios"
 import { api, unwrapApi } from "@/lib/api"
 import { opexChannel } from "@/lib/pusher/channel-names"
 import type { ApiResponse } from "@/lib/types/api"
 import { useAuth } from "@/core/hooks/useAuth"
+import { campaignIdOfPath } from "@/features/campaign-shared/layout"
+import { CAMPAIGNS_PLAY_PERMISSION } from "@/features/campaigns/constants"
+import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION } from "@/features/campaigns/journal/constants"
 import { OPEX_AI_TAB } from "../constants"
 import { opexTabsStorageKey, type OpexRole } from "../scope"
 import type { OpexStatusDto } from "../types"
@@ -32,18 +36,10 @@ export interface OpexUiScope {
     status: OpexStatusDto | undefined
     statusLoading: boolean
     /**
-     * Ajustes do chat para um escopo restrito (ex.: o agente de consulta do diário de uma campanha, DND-102): título,
-     * descrição e sugestões do estado vazio, texto do campo e se aceita arquivos. Sem `chat`, o painel é o de sempre.
+     * Campanha aberta na tela (lobby, mesa ou diário), se a pessoa pode consultar o diário pelo agente. Vai com cada
+     * mensagem e libera as ferramentas do diário naquele turno; o servidor confere o vínculo.
      */
-    chat?: OpexChatCustomization
-}
-
-export interface OpexChatCustomization {
-    title: string
-    description: string
-    suggestions: readonly string[]
-    placeholder: string
-    files: boolean
+    campaignId: string | null
 }
 
 export const OPEX_SETTINGS_PAGE_HREF = `/integracoes/ia?aba=${OPEX_AI_TAB}`
@@ -60,12 +56,15 @@ const DEFAULT_SCOPE: OpexUiScope = {
     settingsHref: null,
     status: undefined,
     statusLoading: true,
+    campaignId: null,
 }
 
 const OpexScopeContext = createContext<OpexUiScope>(DEFAULT_SCOPE)
 
 export function OpexScopeProvider({ children }: { children: ReactNode }) {
-    const { userId, isLoaded } = useAuth()
+    const { userId, isLoaded, can, isSimulating } = useAuth()
+    const openCampaignId = campaignIdOfPath(usePathname())
+    const campaignId = !isSimulating && can(CAMPAIGNS_PLAY_PERMISSION) && can(CAMPAIGNS_JOURNAL_AGENT_PERMISSION) ? openCampaignId : null
     const status = useQuery({
         queryKey: [...OPEX_STATUS_KEY, userId ?? "anonymous"],
         queryFn: async () => unwrapApi((await api.get<ApiResponse<OpexStatusDto>>("/opex/status")).data),
@@ -85,16 +84,12 @@ export function OpexScopeProvider({ children }: { children: ReactNode }) {
             settingsHref: data.role === "admin" ? OPEX_SETTINGS_PAGE_HREF : null,
             status: data,
             statusLoading: false,
+            campaignId,
         }
-    }, [status.data, status.isLoading, isLoaded])
+    }, [status.data, status.isLoading, isLoaded, campaignId])
     return <OpexScopeContext.Provider value={value}>{children}</OpexScopeContext.Provider>
 }
 
 export function useOpexScope(): OpexUiScope {
     return useContext(OpexScopeContext)
-}
-
-/** Escopo montado por outro módulo (rotas, cache, canal e chat próprios) para o mesmo painel do Agente Opex. */
-export function OpexScopeValueProvider({ value, children }: { value: OpexUiScope; children: ReactNode }) {
-    return <OpexScopeContext.Provider value={value}>{children}</OpexScopeContext.Provider>
 }

@@ -128,7 +128,6 @@ export interface JournalSummaryDto {
     color: string
     status: "active" | "archived"
     canEdit: boolean
-    canUseAgent: boolean
     myMemberId: string
     counts: Record<JournalEntryKind, number> & { notes: number; images: number }
     state: JournalStateDto
