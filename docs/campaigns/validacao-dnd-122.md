@@ -33,6 +33,7 @@ Roteiro para conferir na prévia, com o mestre em uma janela e um jogador em out
 5. Jogador: desfaça. Os dois voltam em uma única ação.
 6. Jogador: mova de novo. Mestre: desagrupe. Jogador: desfaça. O pedido é recusado e nada se move.
 7. Mestre: agrupe dois tokens ocultos, só um com luz, perto do personagem. Arraste pelo que não tem luz: o jogador vê a claridade acompanhar, sem ver os tokens.
+8. Jogador: arraste uma tocha e segure-a parada. Mestre: arraste um grupo oculto cuja luz tem intensidade zero ou não chega à tela do jogador. A prévia da tocha continua estável e, na aba de rede do jogador, os `terrain-preview` não aumentam de frequência.
 
 ## Régua
 

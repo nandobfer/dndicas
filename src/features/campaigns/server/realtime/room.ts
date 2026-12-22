@@ -33,14 +33,18 @@ import type { RoomScene } from "./vision-scene"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
+/** Intervalo mínimo para um gesto oculto renovar um recorte idêntico: acima da cadência de um gesto parado (500 ms) e abaixo da validade no cliente (1500 ms). */
+const LIGHT_RENEWAL = 800
 type Peer = {
     gesturesSeen?: Map<string, string>
-    dragging?: Map<string, { connection: string; session: string; moved: (Position & { lead?: Lead })[] }>
+    dragging?: Map<string, { connection: string; session: string; moved: (Position & { lead?: Lead })[]; hidden: boolean }>
     rendering?: boolean
     pendingLight?: () => Promise<void>
     lightEpoch?: number
-    /** O último recorte provisório enviado mudou algum pixel e ainda precisa ser desfeito. */
-    lit?: boolean
+    /** O último recorte provisório enviado, que mudou algum pixel e ainda precisa ser desfeito. */
+    lit?: { text: string; at: number }
+    /** Um gesto que o destinatário acompanha pediu a prévia: ela sai mesmo idêntica, para não expirar no cliente. */
+    renewLight?: boolean
     map?: { mapId: string; mapVersionId: string }
     visibleDrawings?: Drawing[]
     perspective?: Perspective
@@ -312,14 +316,15 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         p.lightEpoch = (p.lightEpoch ?? 0) + 1
         p.pendingLight = undefined
         const hadPreview = !!p.lit
-        p.lit = false
+        p.lit = undefined
+        p.renewLight = false
         p.dragging?.clear()
         return hadPreview
     }
     /** Só desfaz um recorte já enviado: um vazio avulso denunciaria o movimento de uma luz oculta sem efeito na tela. */
     function endLight(id: string, p: Peer) {
         if (!p.lit) return
-        p.lit = false
+        p.lit = undefined
         link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
     }
     function pruneLights(id: string, p: Peer) {
@@ -361,8 +366,11 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const visible = moved
             .map((move) => ({ ...move, lead: leads?.get(move.id) }))
             .filter((move) => view.movingLight({ ...move, sender: member }))
-        if (visible.length) active.set(member, { connection, session, moved: visible })
-        else if (!active.delete(member)) return
+        if (visible.length) {
+            const hidden = !visible.some((move) => view.followed({ ...move, sender: member }))
+            active.set(member, { connection, session, moved: visible, hidden })
+            if (!hidden) p.renewLight = true
+        } else if (!active.delete(member)) return
         renderLights(id, p, !visible.length)
     }
     function renderLights(id: string, p: Peer, invalidate = true) {
@@ -378,13 +386,20 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             queued = performance.now()
         p.pendingLight = async () => {
             if (pruneLights(id, p)) return
-            const lights = view.preview([...active].flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
-            if (!lights) return
             const measured = metrics()
             measured.queueMs = performance.now() - queued
+            const drags = [...active]
+            const crop = async (list: typeof drags) => {
+                const lights = view.preview(list.flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
+                return lights ? tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured) : {}
+            }
             let changes: Awaited<ReturnType<typeof tiles.preview>>
             try {
-                changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured)
+                // Um gesto oculto sem efeito próprio fica fora: a caixa dele mudaria a grade do recorte dos demais.
+                const effective: typeof drags = []
+                for (const drag of drags)
+                    if (drags.length === 1 || !drag[1].hidden || Object.keys(await crop([drag])).length) effective.push(drag)
+                changes = await crop(effective)
             } catch (error) {
                 // A prévia é descartável: sem ela, o gesto segue e a reconstrução ao soltar entrega a luz.
                 log.warn({ err: error }, "campaign.vision.light-failed")
@@ -395,10 +410,15 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (spatialWrites) return renderLights(id, p, false)
             if (pruneLights(id, p)) return
             const sending = performance.now()
-            const text = JSON.stringify(changes)
+            // Os blocos ficam prontos em qualquer ordem; ordenados, recortes iguais têm o mesmo texto.
+            const text = JSON.stringify(Object.fromEntries(Object.entries(changes).sort(([a], [b]) => (a < b ? -1 : 1))))
+            const renew = p.renewLight
+            p.renewLight = false
+            // Repetir o mesmo recorte a cada quadro de um gesto oculto denunciaria o movimento.
+            if (!renew && p.lit?.text === text && Date.now() - p.lit.at < LIGHT_RENEWAL) return
             if (!Object.keys(changes).length) endLight(id, p)
             else {
-                p.lit = true
+                p.lit = { text, at: Date.now() }
                 for (let i = 0; i < text.length; i += 32000)
                     link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
             }

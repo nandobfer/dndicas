@@ -92,11 +92,16 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             )
         }
         const hidden = (id: string) => byId.has(id) && !v.ids.has(id)
+        /** O destinatário acompanha o movimento desta luz, pelo próprio emissor ou por quem o conduz. */
+        const followed = ({ id, position, sender, lead }: LightMove) =>
+            follows(id, position, sender) || (!!lead && follows(lead.id, lead.position, sender))
         // Com emissor e condutor ocultos, só o efeito nos pixels já autorizados muda, como na soltura.
-        const movingLight = ({ id, position, sender, lead }: LightMove) =>
-            !!byId.get(id)?.light?.enabled &&
-            (follows(id, position, sender) ||
-                (!!lead && (follows(lead.id, lead.position, sender) || (hidden(id) && hidden(lead.id)))))
+        const movingLight = (move: LightMove) => {
+            const t = byId.get(move.id)
+            // Mesmo descarte de `lightFields`: fonte apagada não abre prévia.
+            if (!t?.light?.enabled || !t.light.intensity || t.missing) return false
+            return followed(move) || (!!move.lead && hidden(move.id) && hidden(move.lead.id))
+        }
         function preview(moves: LightMove[]) {
             const positions = new Map(moves.filter(movingLight).map((m) => [m.id, m.position]))
             if (!positions.size) return
@@ -120,6 +125,7 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             lights,
             preview,
             movingLight,
+            followed,
             /** Acompanhantes do grupo, inclusive os ocultos. Uso interno da sala: filtre por destinatário antes de enviar. */
             carried: (picked: Member[]) =>
                 followers(

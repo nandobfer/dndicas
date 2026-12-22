@@ -38,8 +38,11 @@ import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
 // "group": o token "b" fica oculto dos jogadores, no mesmo grupo de "a" e com luz própria.
 // "hidden": "a" e "b" ficam ocultos e agrupados, só "b" tem luz, e o jogador vê apenas o próprio token "c".
-let torches: false | "pair" | "dark" | "group" | "hidden" = false
-const grouped = () => (torches === "group" || torches === "hidden" ? "g" : undefined)
+// "both": como "hidden", mas "c" também leva uma tocha, que o jogador pode arrastar.
+let torches: false | "pair" | "dark" | "group" | "hidden" | "both" = false
+let hiddenIntensity = 1
+const secret = () => torches === "hidden" || torches === "both"
+const grouped = () => (torches === "group" || secret() ? "g" : undefined)
 let enemy = false
 const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
 const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
@@ -101,13 +104,13 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
             const view = projectScene(
                 torches
                     ? [
-                          ...(torches === "hidden" ? [{ ...t, id: "c".repeat(24) }] : []),
-                          { ...t, light: torches === "hidden" ? undefined : light, groupId: grouped() },
+                          ...(secret() ? [{ ...t, id: "c".repeat(24), light: torches === "both" ? light : undefined }] : []),
+                          { ...t, light: secret() ? undefined : light, groupId: grouped() },
                           {
                               ...t,
                               id: "b".repeat(24),
                               position: { x: 9, y: 10 },
-                              light: torches !== "dark" ? light : undefined,
+                              light: torches !== "dark" ? { ...light, intensity: secret() ? hiddenIntensity : 1 } : undefined,
                               groupId: grouped(),
                           },
                       ]
@@ -116,9 +119,9 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                     view: { ...t, color: "#ffffff", canMove: true, canFrame: true },
                     key: undefined,
                     asset: undefined,
-                    public: torches === "hidden" ? token.id.startsWith("c") : torches !== "group" || token.id === t.id,
+                    public: secret() ? token.id.startsWith("c") : torches !== "group" || token.id === t.id,
                     missing: false,
-                    responsible: token.id.startsWith(torches === "hidden" ? "c" : "a") ? "p" : "novo",
+                    responsible: token.id.startsWith(secret() ? "c" : "a") ? "p" : "novo",
                 }),
                 torches
                     ? { ...emptyGraph(), ambient: { ...daylight, shared: true, level: torches === "pair" ? "bright" : "dark" } }
@@ -132,7 +135,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                 vision: { empty: false, shared: false, ...(observe?.member ? { as: observe.member } : {}) },
                 items: [
                     {
-                        id: (torches === "hidden" && actor.id !== "gm" ? "c" : "a").repeat(24),
+                        id: (secret() && actor.id !== "gm" ? "c" : "a").repeat(24),
                         groupId: actor.id === "gm" ? grouped() : undefined,
                         position: moved ? { x: 21, y: 5 } : { x: 1, y: 2 },
                         canMove: true,
@@ -223,7 +226,7 @@ it('apresenta na conexão autorizada sem incluir material no documento ou avisar
  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('2',event));expect(send.mock.calls.filter(([,data])=>data.type==='media-present')).toEqual([['2',event]])
  expect(encodeStateAsUpdate(doc)).toEqual(before)
 })
-async function torchRoom(mode: "pair" | "dark" | "group" | "hidden") {
+async function torchRoom(mode: "pair" | "dark" | "group" | "hidden" | "both") {
     torches = mode
     await joined()
     await admit(scope, actor("novo"), 3, true)
@@ -244,7 +247,7 @@ async function torchRoom(mode: "pair" | "dark" | "group" | "hidden") {
                 action: "move",
                 free: true,
                 position: { x, y: 5 },
-                targets: [{ id: (id === "3" ? "b" : "a").repeat(24), revision: 1 }],
+                targets: [{ id: (id === "3" ? "b" : id === "2" && secret() ? "c" : "a").repeat(24), revision: 1 }],
             },
         })
     const latest = (peer = "2") => send.mock.calls.filter(([id, m]) => id === peer && m.type === "terrain-preview").at(-1)?.[1].chunk
@@ -387,6 +390,74 @@ it("não avisa o jogador quando a luz oculta se move sem mudar o que ele vê", a
         expect(send.mock.calls.filter(([id]) => id === "2")).toEqual([])
     } finally {
         preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
+    }
+})
+it.each(["apagada", "sem efeito na tela", "parada com efeito"])(
+    "não repete a prévia da tocha do jogador por causa de um grupo oculto com luz %s",
+    async (light) => {
+        // A luz oculta parte de x=9; quando ela não alcança a tela, o recorte só dela sai vazio.
+        const effect = light === "parada com efeito"
+        hiddenIntensity = light === "apagada" ? 0 : 1
+        preview.mockImplementation(async (_view, lights) => {
+            const origins = lights.map((l) => l.origin.x)
+            return (origins[0] === 1 && !effect ? {} : { origins }) as { origins: number[] }
+        })
+        let now = Date.now()
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+        const settle = () => new Promise((r) => setTimeout(r, 30))
+        try {
+            const { reserve, move } = await torchRoom("both")
+            const lights = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "terrain-preview").map(([, m]) => m.chunk)
+            const player = await reserve("2"),
+                master = await reserve("1")
+            move("2", player, 21, 1)
+            await vi.waitFor(() => expect(lights()).toHaveLength(1))
+            move("1", master, 31, 1)
+            await settle()
+            // Só um efeito real na tela justifica o recorte novo.
+            expect(lights()).toHaveLength(effect ? 2 : 1)
+            send.mockClear()
+            for (let i = 2; i < 6; i++) {
+                now += 50
+                move("1", master, effect ? 31 : 31 + i, i)
+                await settle()
+            }
+            expect(lights()).toEqual([])
+            // O gesto que o jogador acompanha continua renovando a prévia, mesmo parado.
+            now += 300
+            move("2", player, 21, 2)
+            await vi.waitFor(() => expect(lights()).toHaveLength(1))
+            // Encerrar o gesto oculto sem efeito também não avisa nada.
+            send.mockClear()
+            message("1", { type: "cancel", session: master, sequence: 6 })
+            await settle()
+            expect(lights()).toHaveLength(effect ? 1 : 0)
+        } finally {
+            clock.mockRestore()
+            hiddenIntensity = 1
+            preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
+        }
+    },
+)
+it("renova a luz de um grupo oculto parado antes de ela expirar no cliente", async () => {
+    let now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    try {
+        const { reserve, move } = await torchRoom("hidden")
+        const lights = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "terrain-preview")
+        const session = await reserve("1")
+        send.mockClear()
+        move("1", session, 21, 1)
+        await vi.waitFor(() => expect(lights()).toHaveLength(1))
+        now += 500
+        move("1", session, 21, 2)
+        await new Promise((r) => setTimeout(r, 30))
+        expect(lights()).toHaveLength(1)
+        now += 500
+        move("1", session, 21, 3)
+        await vi.waitFor(() => expect(lights()).toHaveLength(2))
+    } finally {
+        clock.mockRestore()
     }
 })
 it.each(["saída", "expiração", "nova sessão", "expiração durante observação", "expiração com recorte em curso"])(
