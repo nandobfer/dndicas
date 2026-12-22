@@ -20,6 +20,7 @@ import { tableStack } from "./table-history"
 import { TableOps } from "../models/table-operations"
 import { command, newToken, type Token, type Board } from "../tokens/schema"
 import { resolveTokenOrder } from "../tokens/geometry"
+import { shareGroups } from "../tokens/groups"
 import { visible } from "../tokens/permissions"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { invalid, forbidden, objectId } from "./preparation"
@@ -131,6 +132,7 @@ export async function tokenService(
             graph = draft ? (row.draft ?? row.live) : row.live
         const project = projectScene(list, access, graph, grid),
             vision = project(memberId, owner)
+        const sceneTokens = new Map(items)
         if (!owner) for (const id of items.keys()) if (!vision.ids.has(id)) items.delete(id)
         if (frame)
             return {
@@ -145,11 +147,11 @@ export async function tokenService(
             return { type: "image" as const, key }
         }
         if (gesture && cmd?.action === "move") {
-            const changes = executeCommand(cmd, items, access, owner, grid, revision)
+            const changes = executeCommand(cmd, items, access, owner, grid, revision, sceneTokens)
             if (!owner && req.headers.get("X-Cancel") !== "1")
                 checkMovement(
                     await loadBarriers(scope, session),
-                    changes,
+                    changes.filter((c) => !c.carried),
                     grid.size,
                     cmd.stamp,
                     intendedPath(changes, cmd.position, cmd.path),
@@ -199,7 +201,7 @@ export async function tokenService(
                 },
                 barriers: await readProjection({ ...scope, actor, realUserId, memberId, version: draft ? -1 : version }, owner, session),
                 sequence: revision,
-                items: [...items.values()].sort(resolveTokenOrder).map((t) => access(t).view),
+                items: shareGroups([...items.values()].sort(resolveTokenOrder).map((t) => access(t).view)),
                 version,
                 revision: scene.tokenRevision ?? 0,
                 conflicts,
@@ -234,7 +236,7 @@ export async function tokenService(
             }
             await TokenOps.updateMany(filter, { $set: { state: "done", changes: [] } }, { session })
         } else {
-            changes = executeCommand(cmd, items, access, owner, grid, sequence)
+            changes = executeCommand(cmd, items, access, owner, grid, sequence, sceneTokens)
             if (!changes.length) throw invalid()
             state = "undo"
             const stale = [...stack.stack.filter((o) => o.state === "redo"), ...stack.stack.filter((o) => o.state === "undo").slice(49)]
@@ -281,7 +283,7 @@ export async function tokenService(
             sceneRevision: scene.revision,
             moved:
                 cmd.action === "move"
-                    ? changes.flatMap(({ after }) => (after ? [{ id: after.id, position: after.position, revision: sequence }] : []))
+                    ? changes.flatMap(({ after }) => (after && items.has(after.id) ? [{ id: after.id, position: after.position, revision: sequence }] : []))
                     : undefined,
         }
     }

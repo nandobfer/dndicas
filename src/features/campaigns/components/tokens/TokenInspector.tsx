@@ -6,6 +6,7 @@ import { Field } from "@/components/ui/opex/field"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { references, layers, type View, type Command } from "../../tokens/schema"
 import { changes, draftErrors, savedLight, savedSight, type Patch } from "../../tokens/inspector-draft"
+import { leaders, membersOf } from "../../tokens/groups"
 import { LightSettings, SightSettings, useLightOutline, type PreviewOptions } from "../vision/TokenLightSettings"
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
 import { InspectorSection, SwitchRow } from "./InspectorSection"
@@ -23,6 +24,8 @@ const mixedHint = "Valores diferentes na seleção."
 
 type Props = {
     items: View[]
+    /** Todos os tokens da projeção, para mostrar com quem os escolhidos estão agrupados. */
+    scene?: View[]
     campaign?: import("../../types").Campaign
     unit?: "m" | "ft"
     responsible?: string
@@ -54,13 +57,14 @@ function Framing({ item, commit, disabled }: { item: View; commit: Props["commit
     )
 }
 
-function OwnerInspector({ campaign, unit = "m", responsible, preview, items, commit, remove }: Props) {
+function OwnerInspector({ campaign, unit = "m", responsible, preview, items, scene = items, commit, remove }: Props) {
     const t = items[0],
         targets = references(items),
         single = items.length === 1,
         pseudo = items.some((i) => i.kind === "pseudo"),
         npc = t.kind === "npc",
-        creature = npc || t.kind === "character"
+        creature = npc || t.kind === "character",
+        groups = leaders(items).flatMap((item) => (item.groupId ? [membersOf(scene, item)] : [])).filter((g) => g.length)
     // Um só rascunho para a janela inteira: "Aplicar" envia tudo num comando, que o desfazer recupera de uma vez.
     const [draft, update] = useState<Patch>({})
     const set = (patch: Patch) => update((old) => ({ ...old, ...patch }))
@@ -88,6 +92,11 @@ function OwnerInspector({ campaign, unit = "m", responsible, preview, items, com
 
     return (
         <div className="space-y-3">
+            {groups.map((members) => (
+                <p key={members[0].groupId} className="max-h-24 overflow-y-auto text-xs text-muted-foreground">
+                    Agrupados, movem-se juntos: {members.map((m) => m.name).join(", ")}
+                </p>
+            ))}
             {single && (
                 <InspectorSection title="Geral" Icon={Tag}>
                     <Field id="token-name" label="Nome" error={errors.name}>

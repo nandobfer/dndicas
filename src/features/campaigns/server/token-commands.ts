@@ -3,11 +3,15 @@ import { isDeepStrictEqual } from "node:util"
 import type { Grid } from "../maps/schema"
 import { newToken, point, type Command, type Token } from "../tokens/schema"
 import { normalizeFraming, resolveTokenOrder, snapTokenPosition, translateTokenGroup } from "../tokens/geometry"
+import { add } from "../maps/geometry"
+import { GROUP_LIMIT, canGroup, followers, joined, leaders, membersOf, withoutGroup } from "../tokens/groups"
+import { DomainError } from "@/lib/api/route"
 import { conflict } from "./token-scenes"
 import { forbidden, invalid } from "./preparation"
 import type { tokenAccess } from "./token-access"
 import type { Change } from "../models/tokens"
 const uuid = () => String(new Types.ObjectId())
+/** `items`: tokens que quem age pode usar como alvo. `scene`: todos os da cena, para o grupo levar os membros ocultos. */
 export function executeCommand(
     cmd: Command,
     items: Map<string, Token>,
@@ -15,6 +19,7 @@ export function executeCommand(
     owner: boolean,
     grid: Grid,
     revision: number,
+    scene = items,
 ): Change[] {
     const all = [...items.values()].sort(resolveTokenOrder)
     const order = 1 + Math.max(0, ...all.map((t) => t.order))
@@ -28,10 +33,17 @@ export function executeCommand(
     const update = (before: Token, patch: Partial<Omit<Token, "kind">>) => ({ id: before.id, before, after: { ...before, ...patch } })
     const t = selected[0]
     if (cmd.action === "move") {
-        if (selected.some((item) => !access(item).view.canMove)) throw forbidden()
-        return translateTokenGroup(selected, grid, cmd.position, cmd.free).map((after, i) =>
-            update(selected[i], { position: point.parse(after.position) }),
-        )
+        const picked = leaders(selected)
+        if (picked.some((item) => !access(item).view.canMove)) throw forbidden()
+        const moved = translateTokenGroup(picked, grid, cmd.position, cmd.free),
+            delta = add(moved[0].position, t.position, -1)
+        return [
+            ...moved.map((after, i) => update(picked[i], { position: point.parse(after.position) })),
+            ...followers(scene.values(), picked).map((item) => ({
+                ...update(item, { position: point.parse(add(item.position, delta)) }),
+                carried: true,
+            })),
+        ]
     }
     if (cmd.action === "frame") {
         if (!access(t).view.canFrame) throw forbidden()
@@ -72,18 +84,48 @@ export function executeCommand(
                     throw invalid()
                 return next
             })
-        case "delete":
-            return selected.map((before) => ({ id: before.id, before, after: null }))
-        case "duplicate":
+        case "group": {
+            const members = joined(all, selected)
+            if (!canGroup(selected)) throw invalid()
+            if (members.length > GROUP_LIMIT) throw new DomainError(400, `Um grupo pode ter até ${GROUP_LIMIT} tokens.`)
+            const groupId = uuid()
+            return members.map((item) => update(item, { groupId }))
+        }
+        case "ungroup":
+            return joined(all, selected).flatMap((before) =>
+                before.groupId ? [{ id: before.id, before, after: withoutGroup(before) }] : [],
+            )
+        case "delete": {
+            const rest = all.filter((item) => !selected.includes(item))
+            // Um grupo não existe com um só membro: o último sobrevivente sai dele na mesma operação.
+            const alone = rest.filter(
+                (item) => selected.some((s) => s.groupId && s.groupId === item.groupId) && !membersOf(rest, item).length,
+            )
+            return [
+                ...selected.map((before) => ({ id: before.id, before, after: null })),
+                ...alone.map((before) => ({ id: before.id, before, after: withoutGroup(before) })),
+            ]
+        }
+        case "duplicate": {
+            // Só o grupo copiado inteiro vira outro grupo; a cópia de uma parte fica solta.
+            const groups = new Map<string, string>()
+            for (const { groupId } of selected)
+                if (groupId && !groups.has(groupId)) {
+                    const members = membersOf(all, { id: "", groupId })
+                    if (members.length && members.every((item) => selected.includes(item))) groups.set(groupId, uuid())
+                }
             return selected.map((item, i) => {
                 if (access(item).missing) throw invalid()
+                const groupId = item.groupId && groups.get(item.groupId)
                 return inserted({
-                    ...item,
+                    ...withoutGroup(item),
+                    ...(groupId ? { groupId } : {}),
                     id: uuid(),
                     order: order + i,
                     position: { x: item.position.x + grid.size, y: item.position.y + grid.size },
                 })
             })
+        }
         case "order": {
             const group = all.filter((a) => a.layer === t.layer),
                 i = group.indexOf(t),
@@ -104,7 +146,12 @@ export function executeCommand(
 }
 export function authorizeChanges(changes: Change[], owner: boolean, access: Awaited<ReturnType<typeof tokenAccess>>) {
     if (owner) return
-    for (const { before, after } of changes) {
+    for (const { before, after, carried } of changes) {
+        if (before && after && carried) {
+            // O acompanhante pode estar oculto ou travado: só a posição muda.
+            if (!isDeepStrictEqual({ ...before, revision: after.revision, position: after.position }, after)) throw forbidden()
+            continue
+        }
         if (!before || !after || !access(before).public) throw forbidden()
         const { canFrame, canMove } = access(before).view
         const allowed = {

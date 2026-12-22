@@ -8,6 +8,7 @@ import { translateShape } from "../drawings/geometry"
 import { shapes, type Drawing } from "../drawings/schema"
 import { canEdit } from "../drawings/permissions"
 import { layers, references, type View, type Command } from "../tokens/schema"
+import { GROUP_LIMIT, canGroup, followers, joined, membersOf } from "../tokens/groups"
 import { titles } from "../components/tokens/TokenLayers"
 import { useCombatMenu } from "../components/combat/CombatProvider"
 import { candidates, drawingRef, matches, tokenRef } from "../table/editor/selection"
@@ -20,6 +21,7 @@ import type { TableTools } from "./useTableTools"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
 import type { Portal } from "../barriers/schema"
 import { useTableCommands } from "./useTableCommands"
+import { useRoom } from "../table/realtime/session"
 
 export function useTableEditor(
     c: Campaign,
@@ -59,6 +61,7 @@ export function useTableEditor(
         placeAt = useRef<Point | undefined>(undefined),
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
     const { owner, selection, select } = tools
+    const room = useRoom()
     useEffect(() => {
         copy(undefined)
         setMenu(undefined)
@@ -85,6 +88,7 @@ export function useTableEditor(
         ? drawings.items.filter((d) => pending("drawing", d)).map((d) => ({ ...d, shape: translateShape(d.shape, moving.delta!) }))
         : []
     const heldTokens = moving ? items.filter((t) => pending("token", t)) : []
+    const heldGroup = new Set([...heldTokens, ...followers(items, heldTokens)])
     const waiting = !!(heldDrawings.length || heldTokens.length)
     useEffect(() => {
         if (held && !waiting) hold(undefined)
@@ -99,7 +103,10 @@ export function useTableEditor(
         canEdit: allowed,
         preview: show,
         commit: (cmd) => {
-            if (cmd.action === "move") hold(cmd)
+            if (cmd.action === "move") {
+                hold(cmd)
+                room?.drop()
+            }
             mutation.mutate(cmd, { onError: () => hold(undefined) })
         },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),
@@ -225,6 +232,22 @@ export function useTableEditor(
             })
             if (editable && d.shape.text) options.push({ label: "Editar texto", run: () => actions.text(d) })
         }
+        if (owner && hits.length && t) {
+            const targets = references(tokens)
+            if (canGroup(tokens)) {
+                const reason = ds.length
+                    ? "Tire os desenhos da seleção para agrupar."
+                    : joined(items, tokens).length > GROUP_LIMIT
+                      ? `Um grupo pode ter até ${GROUP_LIMIT} tokens.`
+                      : undefined
+                options.push({
+                    label: "Agrupar",
+                    ...(reason ? { reason } : { run: () => actions.token({ action: "group", targets }) }),
+                })
+            }
+            if (tokens.some((x) => membersOf(items, x).length))
+                options.push({ label: "Desagrupar", run: () => actions.token({ action: "ungroup", targets }) })
+        }
         if (refs.length && !editable) options.push({ label: "Sem permissão para editar a seleção" })
     }
     useEffect(() => {
@@ -271,7 +294,7 @@ export function useTableEditor(
         confirm,
         ask,
         preview: moving ? heldDrawings : preview,
-        tokenItems: moving ? items.map((t) => (heldTokens.includes(t) ? { ...t, position: add(t.position, moving.delta!) } : t)) : items,
+        tokenItems: moving ? items.map((t) => (heldGroup.has(t) ? { ...t, position: add(t.position, moving.delta!) } : t)) : items,
         working: mutation.isPending || waiting,
         shortcut: (e: KeyboardEvent) => !blocked && !menu && !confirm && shortcut(common, e),
     }

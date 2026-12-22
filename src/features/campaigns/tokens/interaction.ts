@@ -13,8 +13,8 @@ import {
     tokenBounds,
     tokensInSelection,
     transformLabel,
-    translateTokenGroup,
 } from "./geometry"
+import { followers, leaders } from "./groups"
 import { newToken, references, type Command, type Origin, type Transform, type View } from "./schema"
 export type Actions = {
     draft?: boolean
@@ -55,14 +55,27 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         // Alças: Shift atual (ponteiro ou teclado), último ponto e prévia já enviada à sala.
         shift = false,
         last: Point | undefined,
-        streaming: Transform | undefined
-    const state: { local: View[]; destination: View[]; box?: [Point, Point]; hint?: { point: Point; text: string } } = {
+        streaming: Transform | undefined,
+        // Régua do arraste: Ctrl/⌘ atual e destino já encaixado do token arrastado.
+        measuring = false,
+        goal: Point | undefined
+    const state: {
+        local: View[]
+        destination: View[]
+        box?: [Point, Point]
+        hint?: { point: Point; text: string }
+        /** Origem e destino medidos só na tela de quem arrasta. */
+        ruler?: [Point, Point]
+    } = {
         local: [],
         destination: [],
     }
     const reset = () => {
         last = undefined
         streaming = undefined
+        measuring = false
+        goal = undefined
+        state.ruler = undefined
         state.hint = undefined
         blocked = false
         held = false
@@ -82,9 +95,26 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         paint()
     }
     const near = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y) * zoom() < 10
+    // Os tokens pegos e os demais membros visíveis dos grupos deles, com o mesmo deslocamento.
+    const carry = (delta: Point) =>
+        [...group, ...followers(read().items, group)].map((t) => ({ ...t, position: add(t.position, delta) }))
+    /** Parada na parede: o encaixe pode cair de volta na célula de origem, e aí vale o ponto aceito como está. */
+    function stopped(free: boolean) {
+        const t = group[0],
+            position = add(t.position, path[accepted - 1]),
+            end = snapTokenPosition(read().grid, position, t.size, free)
+        return sameDrop(t, read().grid, end, free) ? { position, end: position, raw: true } : { position, end, raw: false }
+    }
+    function ruler() {
+        const t = mixed ? (mixed.click ? undefined : mixed.group[0]) : mode === "move" && cmd ? group[0] : undefined
+        let end = goal
+        if (t && end && held)
+            end = mixed ? add(t.position, approved ?? { x: 0, y: 0 }) : accepted && cmd?.action === "move" ? stopped(cmd.free).end : t.position
+        state.ruler = measuring && t && end ? [t.position, end] : undefined
+    }
     // O jogador vê o token no cursor na hora; a sala só confirma ou corta o caminho.
     function place(delta: Point = { x: 0, y: 0 }) {
-        state.local = group.map((t) => ({ ...t, position: add(t.position, delta) }))
+        state.local = carry(delta)
         if (mixed && !mixed.click) mixed.approve(delta)
     }
     function follow() {
@@ -92,10 +122,13 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         if (mixed && !mixed.click && following.length) mixed.approve(add(following[0].position, group[0].position, -1))
     }
     function move(p: Point, e: PointerEvent) {
+        // O ponteiro corrige uma soltura de tecla perdida fora da janela.
+        measuring = e.ctrlKey || e.metaKey
         if (mixed) {
             if (!mixed.click) {
                 const intended = mixed.move(p, e.shiftKey, false, held)
                 if (mixed.full) return
+                goal = intended[0]?.position
                 if (stamp && !read().owner && intended.length) {
                     group = mixed.group
                     path = mixed.path
@@ -111,8 +144,19 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                         free: true,
                     }
                     read().send(cmd)
-                } else state.local = intended
+                } else {
+                    state.local = intended
+                    // Sem trajetória a validar, a sala só repassa a posição dos tokens; os desenhos esperam a soltura.
+                    if (intended.length) {
+                        cmd = { action: "move", position: intended[0].position, targets: references(mixed.group), free: true }
+                        read().send(cmd)
+                    } else if (cmd) {
+                        read().send(cmd, true)
+                        cmd = undefined
+                    }
+                }
             }
+            ruler()
             return paint()
         }
         const a = read(),
@@ -144,10 +188,11 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                     }
                     if (e.type !== "pointerup" || !blocked) path.push(add(position, t.position, -1))
                     if (e.type !== "pointerup") blocked = false
-                    following = translateTokenGroup(group, a.grid, position, true)
+                    following = carry(add(position, t.position, -1))
                     if (!held) state.local = following
-                } else state.local = translateTokenGroup(group, a.grid, position, true)
-                state.destination = translateTokenGroup(group, a.grid, position, free)
+                } else state.local = carry(add(position, t.position, -1))
+                goal = snapTokenPosition(a.grid, position, t.size, free)
+                state.destination = carry(add(goal, t.position, -1))
                 cmd = { action: "move", position, free, targets: references(group), ...(stamp ? { stamp, path: [...path] } : {}) }
                 if (e.type !== "pointerup") a.send({ ...cmd, free: true })
             }
@@ -157,6 +202,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 return transform(e.type === "pointerup")
             }
         }
+        ruler()
         paint()
     }
     // Tamanho e ângulo pelas alças: encaixe na grade e passos de 15°, livres com Shift.
@@ -193,6 +239,14 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             size.height === t.size.height &&
             (patch.rotation ?? t.rotation) === t.rotation
         )
+    }
+    /** O grupo do token pego mudou de fato, e não apenas porque um membro entrou ou saiu da visão de quem arrasta. */
+    function regrouped(t: View, current: View) {
+        if (t.groupId === current.groupId) return false
+        if (t.groupId && current.groupId) return true
+        if (current.groupId) return current.revision !== t.revision
+        const mates = state.local.filter((i) => i.groupId === t.groupId && i.id !== t.id)
+        return read().items.some((i) => mates.some((m) => m.id === i.id))
     }
     const tool: TableTool = {
         tokenAt(p) {
@@ -242,10 +296,12 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 a.select((inside ? a.selected.filter((t) => t.id !== hit.id) : [...a.selected, hit]).map((t) => t.id))
                 return true
             }
-            group = inside ? [hit, ...a.selected.filter((t) => t.id !== hit.id)] : [hit]
-            a.select(group.map((t) => t.id))
+            const chosen = inside ? [hit, ...a.selected.filter((t) => t.id !== hit.id)] : [hit]
+            a.select(chosen.map((t) => t.id))
+            // Um token por grupo: os demais membros só acompanham, mesmo travados.
+            group = leaders(chosen, (t) => t.canMove)
             if (group.every((t) => t.canMove)) mode = "move"
-            else if (group.length > 1) a.editor?.warn()
+            else if (chosen.length > 1) a.editor?.warn()
             return true
         },
         move,
@@ -271,11 +327,9 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             if (cmd?.action === "move" && (blocked || full)) {
                 if (blocked && !full && accepted && !a.blocked) {
                     const origin = group[0].position,
-                        position = add(origin, path[accepted - 1])
-                    const end = snapTokenPosition(a.grid, position, group[0].size, cmd.free)
+                        { position, end, raw } = stopped(cmd.free)
                     const truncated = { ...cmd, position, path: path.slice(0, accepted) }
-                    // O encaixe pode cair de volta na célula de origem: aí grava o ponto aceito como está, sem reencaixar.
-                    if (!sameDrop(group[0], a.grid, end, cmd.free)) a.commit(truncated, end)
+                    if (!raw) a.commit(truncated, end)
                     else if (position.x !== origin.x || position.y !== origin.y) a.commit({ ...truncated, free: true }, position)
                 }
                 a.send(cmd, true)
@@ -327,6 +381,13 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             shift = down
             transform()
         },
+        /** Ctrl ou ⌘ apertado ou solto no meio do arraste liga e desliga a régua, mesmo com o ponteiro parado. */
+        measure(down: boolean) {
+            if (!start || measuring === down) return
+            measuring = down
+            ruler()
+            paint()
+        },
         movement(delta?: Point, reported?: number, obstructed = !delta) {
             if (!start || (mode !== "move" && !mixed) || !stamp) return
             const count = reported ?? 0
@@ -352,6 +413,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                 if (!accepted) approved = undefined
             }
             if (held) place(approved)
+            ruler()
             paint()
         },
         obstructed: () => blocked,
@@ -360,29 +422,40 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             const stale =
                 (!!start && stamp !== read().stamp) ||
                 group.some((t) => {
-                const current = read().items.find((i) => i.id === t.id)
-                if (!current || current.canMove !== t.canMove) return true
-                // A confirmação de uma soltura anterior só troca a revisão: a captura segue se a forma usada no início não mudou.
-                const handle = mode === "resize" || mode === "rotate"
-                if (
-                    current.revision !== t.revision &&
-                    (mode === "move" || handle) &&
-                    current.position.x === t.position.x &&
-                    current.position.y === t.position.y &&
-                    (!handle ||
-                        (current.size.width === t.size.width &&
-                            current.size.height === t.size.height &&
-                            current.rotation === t.rotation &&
-                            // O recorte decide entre lado único e dois lados no redimensionamento.
-                            (mode !== "resize" || current.circle === t.circle)))
-                ) {
-                    group = group.map((i) => (i === t ? current : i))
-                    renewed = handle
-                } else if (current.revision !== t.revision) return true
-                return false
-            })
+                    const current = read().items.find((i) => i.id === t.id)
+                    if (!current || current.canMove !== t.canMove) return true
+                    if (mode !== "resize" && mode !== "rotate") {
+                        if (regrouped(t, current)) return true
+                        // Só a visão de um acompanhante mudou: o arraste segue com quem ainda aparece.
+                        if (t.groupId !== current.groupId && t.revision === current.revision)
+                            group = group.map((i) => (i === t ? current : i))
+                    }
+                    // A confirmação de uma soltura anterior só troca a revisão: a captura segue se a forma usada no início não mudou.
+                    const handle = mode === "resize" || mode === "rotate"
+                    if (
+                        current.revision !== t.revision &&
+                        (mode === "move" || handle) &&
+                        current.position.x === t.position.x &&
+                        current.position.y === t.position.y &&
+                        (!handle ||
+                            (current.size.width === t.size.width &&
+                                current.size.height === t.size.height &&
+                                current.rotation === t.rotation &&
+                                // O recorte decide entre lado único e dois lados no redimensionamento.
+                                (mode !== "resize" || current.circle === t.circle)))
+                    ) {
+                        group = group.map((i) => (i === t ? current : i))
+                        renewed = handle
+                    } else if (current.revision !== t.revision) return true
+                    return false
+                })
             // A prévia já enviada levava a revisão antiga, que a sala descarta: reenvia com a nova sem esperar o ponteiro.
             if (!stale && renewed && streaming) transform()
+            if (!stale && start && (mixed || mode === "move")) {
+                const present = (t: View) => read().items.some((i) => i.id === t.id)
+                state.local = state.local.filter(present)
+                state.destination = state.destination.filter(present)
+            }
             return stale
         },
     }

@@ -1,5 +1,5 @@
 import { edit } from "../../table/editor/schema"
-import { tileCache, type VisionMetrics } from "../vision-assets"
+import { tileCache, type PreviewRaster, type VisionMetrics } from "../vision-assets"
 import { loggerFor } from "@/lib/logger"
 import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
 import { fragments, memoryDelta } from "../../vision/reconciliation"
@@ -18,7 +18,8 @@ import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
 import { command } from "../../drawings/schema"
-import { add } from "../../maps/geometry"
+import { followers, leaders } from "../../tokens/groups"
+import { add, type Point } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { MOVE_BLOCKED } from "../../barriers/blocked"
@@ -32,12 +33,18 @@ import type { RoomScene } from "./vision-scene"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
+/** Intervalo mínimo para um gesto oculto renovar um recorte idêntico: acima da cadência de um gesto parado (500 ms) e abaixo da validade no cliente (1500 ms). */
+const LIGHT_RENEWAL = 800
 type Peer = {
     gesturesSeen?: Map<string, string>
-    dragging?: Map<string, { connection: string; session: string; moved: Position[] }>
+    dragging?: Map<string, { connection: string; session: string; moved: (Position & { lead?: Lead })[]; hidden: boolean }>
     rendering?: boolean
     pendingLight?: () => Promise<void>
     lightEpoch?: number
+    /** O último recorte provisório enviado, que mudou algum pixel e ainda precisa ser desfeito. */
+    lit?: { signature: string; text: string; at: number }
+    /** Um gesto que o destinatário acompanha pediu a prévia: ela sai mesmo idêntica, para não expirar no cliente. */
+    renewLight?: boolean
     map?: { mapId: string; mapVersionId: string }
     visibleDrawings?: Drawing[]
     perspective?: Perspective
@@ -68,6 +75,7 @@ type Peer = {
     checked: number
     revision: number
 }
+type Lead = { id: string; position: Point }
 type Position = Pick<View, "id" | "position" | "revision"> & Partial<Pick<View, "size" | "rotation">>
 function metrics(): VisionMetrics {
     return { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "process" }
@@ -253,7 +261,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const gesture = sender && gestures.current.get(sender.member)
             const finishing =
                 message?.type === "command" &&
-                message.kind === "tokens" &&
+                (message.kind === "tokens" || message.kind === "group") &&
                 ["move", "edit"].includes((message.cmd as { action?: string } | null)?.action ?? "") &&
                 gesture?.connection === event.id
                     ? gesture.session
@@ -307,9 +315,17 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function clearLight(p: Peer) {
         p.lightEpoch = (p.lightEpoch ?? 0) + 1
         p.pendingLight = undefined
-        const hadPreview = !!p.dragging?.size
+        const hadPreview = !!p.lit
+        p.lit = undefined
+        p.renewLight = false
         p.dragging?.clear()
         return hadPreview
+    }
+    /** Só desfaz um recorte já enviado: um vazio avulso denunciaria o movimento de uma luz oculta sem efeito na tela. */
+    function endLight(id: string, p: Peer) {
+        if (!p.lit) return
+        p.lit = undefined
+        link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
     }
     function pruneLights(id: string, p: Peer) {
         if (!p.dragging?.size) return false
@@ -333,15 +349,28 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (removed) renderLights(id, p)
         return removed
     }
-    function previewLight(id: string, p: Peer, member: string, connection: string, session: string, moved?: Position[]) {
+    function previewLight(
+        id: string,
+        p: Peer,
+        member: string,
+        connection: string,
+        session: string,
+        moved?: Position[],
+        leads?: Map<string, Lead>,
+    ) {
         const view = p.perspective
         if (!view) return
         pruneLights(id, p)
         if (!moved?.length) return
         const active = (p.dragging ??= new Map())
-        const visible = moved.filter((move) => view.movingLight({ ...move, sender: member }))
-        if (visible.length) active.set(member, { connection, session, moved: visible })
-        else if (!active.delete(member)) return
+        const visible = moved
+            .map((move) => ({ ...move, lead: leads?.get(move.id) }))
+            .filter((move) => view.movingLight({ ...move, sender: member }))
+        if (visible.length) {
+            const hidden = !visible.some((move) => view.followed({ ...move, sender: member }))
+            active.set(member, { connection, session, moved: visible, hidden })
+            if (!hidden) p.renewLight = true
+        } else if (!active.delete(member)) return
         renderLights(id, p, !visible.length)
     }
     function renderLights(id: string, p: Peer, invalidate = true) {
@@ -351,37 +380,75 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (invalidate) p.lightEpoch = (p.lightEpoch ?? 0) + 1
         if (!active.size) {
             p.pendingLight = undefined
-            link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
-            return
+            return endLight(id, p)
         }
         const epoch = p.lightEpoch,
             queued = performance.now()
         p.pendingLight = async () => {
             if (pruneLights(id, p)) return
-            const lights = view.preview([...active].flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
-            if (!lights) return
             const measured = metrics()
             measured.queueMs = performance.now() - queued
-            let changes: Awaited<ReturnType<typeof tiles.preview>>
+            const drags = [...active]
+            const compose = (list: typeof drags) =>
+                view.preview(list.flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender })))) ?? view.lights
+            // Só o recorte da composição candidata fica na memória, ainda sem compressão, para ser reaproveitado no envio.
+            let raster: PreviewRaster | undefined
+            const crop = (list: typeof drags, frame?: Perspective["lights"][]) =>
+                tiles.raster(view, compose(list), Object.keys(p.tiles ?? {}), measured, frame, raster)
+            const halted = () => {
+                if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return true
+                // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
+                if (spatialWrites) {
+                    renderLights(id, p, false)
+                    return true
+                }
+                return pruneLights(id, p)
+            }
+            // Repetir o mesmo recorte a cada quadro de um gesto oculto denunciaria o movimento.
+            const recent = () => !p.renewLight && !!p.lit && Date.now() - p.lit.at < LIGHT_RENEWAL
+            let effective = drags,
+                text: string
+            // Um gesto oculto que não muda a composição dos demais fica fora: a caixa dele mudaria a grade do recorte.
+            // Compare com e sem ele, e não o gesto sozinho: duas luzes sobrepostas só escurecem a área se ambas saírem.
+            // Função própria: no corpo do laço, o recorte descartado ficaria retido durante os próximos `await`.
+            const weigh = async (drag: (typeof drags)[number]) => {
+                const rest = effective.filter((other) => other !== drag)
+                const frame = [compose(effective), compose(rest)]
+                raster = await crop(effective, frame)
+                const without = await crop(rest, frame)
+                if (raster.signature !== without.signature) return
+                effective = rest
+                raster = without
+            }
             try {
-                changes = await tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured)
+                if (drags.length > 1) for (const drag of drags.filter(([, d]) => d.hidden)) await weigh(drag)
+                raster = await crop(effective)
+                if (halted()) return
+                // Pixels iguais aos do último envio: nada a comprimir, só a renovar se for a hora.
+                const same = p.lit?.signature === raster.signature ? p.lit : undefined
+                if (same && recent()) return
+                text = same?.text ?? JSON.stringify(await tiles.encode(raster, measured))
             } catch (error) {
                 // A prévia é descartável: sem ela, o gesto segue e a reconstrução ao soltar entrega a luz.
                 log.warn({ err: error }, "campaign.vision.light-failed")
                 return
             }
-            if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return
-            // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
-            if (spatialWrites) return renderLights(id, p, false)
-            if (pruneLights(id, p)) return
-            const sending = performance.now()
-            const text = JSON.stringify(changes)
-            for (let i = 0; i < text.length; i += 32000)
-                link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+            if (halted()) return
+            // A compressão pode igualar pixels quase idênticos.
+            if (p.lit?.text === text && recent()) return
+            const sending = performance.now(),
+                count = Object.keys(raster.parts).length
+            p.renewLight = false
+            if (!count) endLight(id, p)
+            else {
+                p.lit = { signature: raster.signature, text, at: Date.now() }
+                for (let i = 0; i < text.length; i += 32000)
+                    link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+            }
             log.info(
                 measurement({
                     ...measured,
-                    tiles: Object.keys(changes).length,
+                    tiles: count,
                     sendMs: performance.now() - sending,
                     bytes: Buffer.byteLength(text),
                 }),
@@ -913,6 +980,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!gestures.accept(p.member, id, m.session, m.sequence, m.type === "cancel" || pulse)) return
         const value = m.type === "frame" ? m.value : null
         let moved: Position[] | undefined
+        // Quem conduz cada acompanhante fica fora de `moved`, cujos itens são enviados aos observadores.
+        const leads = new Map<string, Lead>()
         if (value && "action" in value && value.action === "transform") {
             // Alças de tamanho e rotação: só o mestre, sobre a revisão atual; luz e colisão esperam a soltura.
             if (!p.owner || p.as) return
@@ -920,11 +989,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (!t) return
             moved = [{ id: t.id, revision: t.revision, position: value.position, size: value.size, rotation: value.rotation }]
         } else if (value && "action" in value) {
-            const group = value.targets.map((ref) =>
-                (p.spatial ?? p.board).items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision),
+            const { items } = p.spatial ?? p.board
+            const targets = value.targets.flatMap(
+                (ref) => items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision) ?? [],
             )
-            if (group.some((i) => !i)) return
-            const delta = add(value.position, group[0]!.position, -1)
+            if (targets.length !== value.targets.length) return
+            const group = leaders(targets)
+            const delta = add(value.position, group[0].position, -1)
             const gesture = gestures.current.get(p.member)!,
                 frame = m.type === "frame" ? m : undefined
             if (!p.owner && staleCut(gesture, frame?.cut)) return
@@ -938,14 +1009,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 const verdict = advance(
                     gesture,
                     { from: frame?.from ?? 0, sent: value.path ?? [], delta, context, cut: frame?.cut },
-                    (path, start) =>
-                        validPrefix(
-                            group.map((t) => t!),
-                            path,
-                            scale,
-                            solid,
-                            start,
-                        ),
+                    (path, start) => validPrefix(group, path, scale, solid, start),
                 )
                 if (!verdict) return
                 if (verdict.blocked) {
@@ -955,12 +1019,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: gesture.trail!.count })
             }
-            moved = group.map((i) => ({ id: i!.id, revision: i!.revision, position: add(i!.position, delta) }))
+            const place = (t: Position) => ({ id: t.id, revision: t.revision, position: add(t.position, delta) })
+            moved = group.map(place)
+            // O quadro do jogador não traz os membros ocultos: eles vêm da perspectiva, que só existe no servidor.
+            for (const lead of group)
+                for (const t of p.perspective ? p.perspective.carried([lead]) : followers(items, [lead])) {
+                    leads.set(t.id, place(lead))
+                    moved.push(place(t))
+                }
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
         const authorized = (q: Peer) => q.shown ?? { board: q.board, perspective: q.perspective }
         for (const [peer, q] of peers) {
             if (valid(q) && q.perspective && ((moved && value && "action" in value && value.action === "move") || !value))
-                previewLight(peer, q, p.member, id, m.session, moved)
+                previewLight(peer, q, p.member, id, m.session, moved, leads)
             if (!valid(q) || q.member === p.member) continue
             if (q.revalidating) {
                 // O encerramento de um gesto que este destinatário já vê espera a aprovação; o resto não sai.

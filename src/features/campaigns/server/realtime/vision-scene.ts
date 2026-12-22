@@ -5,6 +5,7 @@ import { Tokens } from "../../models/tokens"
 import type { Grid } from "../../maps/schema"
 import type { Board } from "../../tokens/schema"
 import { resolveTokenOrder } from "../../tokens/geometry"
+import { shareGroups } from "../../tokens/groups"
 import { missing } from "../access"
 import { readBarrierGeometry, projectBarriers, withReach, type Scope } from "../barrier-scenes"
 import { tokenAccess } from "../token-access"
@@ -36,7 +37,7 @@ export async function roomScene(scope: Scope, grid: Grid, version: number, seque
         const perspective = view(memberId, owner)
         // A preparação privada pendente é sinalizada só ao mestre (DND-117).
         const barriers = { ...projectBarriers(live, stamp, owner), ...(owner && pending ? { pending: true } : {}) }
-        const items = list.filter((t) => perspective.ids.has(t.id)).map((t) => access(t, { memberId, owner }).view)
+        const items = shareGroups(list.filter((t) => perspective.ids.has(t.id)).map((t) => access(t, { memberId, owner }).view))
         if (!owner) barriers.doors = withReach(barriers.doors.filter((d) => knownDoor(perspective, d)), live, items, grid.size)
         const board: Board = {
             version,

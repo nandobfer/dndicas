@@ -2,7 +2,8 @@ import { Schema, model, models, type Model } from "mongoose"
 import type { Token } from "../tokens/schema"
 type Scope = { campaignId: string; sceneId: string }
 export type Row = Scope & { id: string; live: Token | null; base?: Token | null; draft?: Token | null }
-export type Change = { id: string; before: Token | null; after: Token | null }
+/** `carried`: membro que só acompanhou o grupo; muda apenas de posição e fica fora da colisão e das permissões. */
+export type Change = { id: string; before: Token | null; after: Token | null; carried?: boolean }
 export type Operation = Scope & {
     actor: string
     draft: boolean

@@ -1,18 +1,24 @@
+import { createHash } from "node:crypto"
 import { isMainThread, parentPort, workerData } from "node:worker_threads"
 import sharp from "sharp"
 import { cropRaw, hydrate, previewRegion, type Prepared, type RasterImage, type RasterScene, type Rect } from "./vision-raster"
 
 /** Blocos da reconstrução em qualidade total. */
 export type TilesTask = { kind: "tiles"; image: string; scene: RasterScene; rects: Rect[]; prepared: (Prepared | undefined)[] }
-/** Prévia de luz de uma região, em resolução reduzida. */
+/** Prévia de luz de uma região, em resolução reduzida e sem compressão. */
 export type PreviewTask = { kind: "preview"; image: string; scene: RasterScene; next: RasterScene; rect: Rect; step: number }
-export type VisionTask = TilesTask | PreviewTask
+/** Compressão de uma região da prévia já rasterizada. */
+export type EncodeTask = { kind: "encode"; image: string; data: Uint8Array; width: number; height: number }
+export type VisionTask = TilesTask | PreviewTask | EncodeTask
 type Timing = { rasterMs: number; encodeMs: number }
 export type TilesResult = Timing & { kind: "tiles"; tiles: string[] }
-export type PreviewResult = Timing & { kind: "preview"; region: { r: Rect; d: string } | null; pixels: number }
-export type VisionResult = TilesResult | PreviewResult
+/** Pixels crus da região; `hash` identifica o conteúdo e `data` nulo é um retângulo escuro. */
+export type PreviewRegion = { r: Rect; width: number; height: number; hash: string; data: Uint8Array | null }
+export type PreviewResult = Timing & { kind: "preview"; region: PreviewRegion | null; pixels: number }
+export type EncodeResult = Timing & { kind: "encode"; d: string }
+export type VisionResult = TilesResult | PreviewResult | EncodeResult
 
-async function webp(data: Buffer, width: number, height: number, quality: number) {
+async function webp(data: Uint8Array, width: number, height: number, quality: number) {
     return (await sharp(data, { raw: { width, height, channels: 4 } }).webp({ quality, effort: 0 }).toBuffer()).toString("base64")
 }
 /** Executa uma tarefa de rasterização e compressão. Roda no worker ou, como reserva, no processo da sala. */
@@ -21,6 +27,10 @@ export async function runVisionTask(task: VisionTask, image: RasterImage): Promi
     const measure = <T>(field: keyof Timing, started: number, value: T) => {
         timing[field] += performance.now() - started
         return value
+    }
+    if (task.kind === "encode") {
+        const d = measure("encodeMs", performance.now(), await webp(task.data, task.width, task.height, 72))
+        return { kind: "encode", d, ...timing }
     }
     const view = hydrate(task.scene)
     if (task.kind === "tiles") {
@@ -36,9 +46,9 @@ export async function runVisionTask(task: VisionTask, image: RasterImage): Promi
     const region = measure("rasterMs", started, previewRegion(image, view, hydrate(task.next), task.rect, task.step))
     const pixels = Math.ceil(task.rect[2] / task.step) * Math.ceil(task.rect[3] / task.step)
     if (!region) return { kind: "preview", region: null, pixels, ...timing }
-    const encoding = performance.now()
-    const d = region.any ? measure("encodeMs", encoding, await webp(region.data, region.width, region.height, 72)) : ""
-    return { kind: "preview", region: { r: region.rect, d }, pixels, ...timing }
+    const { rect: r, any, data, width, height } = region
+    const hash = any ? createHash("sha256").update(data).digest("base64") : ""
+    return { kind: "preview", region: { r, width, height, hash, data: any ? data : null }, pixels, ...timing }
 }
 
 export type WorkerRequest =

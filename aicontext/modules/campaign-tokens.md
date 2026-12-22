@@ -48,6 +48,21 @@ Após 24 horas, cada novo upload verifica até cinco arquivos antigos. A limpeza
 
 `tokens/geometry.ts` usa coordenadas do mundo e as funções do mapa calibrado. A referência do grupo recebe o encaixe, os demais recebem o mesmo deslocamento. Shift ignora apenas o encaixe.
 
+### Grupos de tokens (DND-122)
+
+- **Dado:** `groupId` opcional em `live`/`draft`, sem coleção própria. Cópia da cena, publicação e histórico o tratam como qualquer campo do token. As regras puras ficam em `tokens/groups.ts` (`membersOf`, `joined`, `leaders`, `followers`, `canGroup`, `shareGroups`); um `groupId` sem par é ignorado.
+- **Comandos:** `group` (dois ou mais tokens) e `ungroup`, só do mestre. `group` reúne os escolhidos e todos os membros dos grupos deles sob um id novo, até `GROUP_LIMIT` (100). `ungroup` desfaz o grupo inteiro. Pedido sem efeito é recusado. Cada ação é uma entrada do histórico.
+- **Movimento:** o cliente manda em `targets` só os tokens pegos, um por grupo, com o arrastado primeiro. `executeCommand` acrescenta os demais membros a partir de todos os tokens da cena (`sceneTokens`), marcados com `carried: true` em `Change`. O acompanhante recebe o mesmo deslocamento e só muda de posição: não passa por colisão, `canMove`, visibilidade nem trava, e pode atravessar parede. Se a parede encurta o movimento do token pego, o corte vale para o grupo inteiro. Desfazer e refazer seguem a mesma regra, mas `reverse` recusa a operação inteira (409) se o acompanhante e quem o conduziu já não estão no mesmo `groupId`: sem o vínculo, `carried` não dispensa permissão.
+- **Privacidade:** o jogador só recebe `groupId` quando vê dois ou mais membros (`shareGroups`, em `server/tokens.ts` e em `roomScene`), porque um membro sozinho com grupo revelaria outro oculto. `moved` também omite quem ele não vê. Ao criar outra saída com tokens, aplique os dois filtros.
+- **Só o token escolhido:** tamanho, rotação, propriedades e enquadramento. Token travado não inicia o arraste, mas acompanha o grupo.
+- **Exclusão e cópia:** excluir tira o token do grupo e, se sobrar um, limpa o `groupId` dele na mesma operação. Duplicar ou colar o grupo inteiro cria outro grupo; parte dele cria tokens soltos.
+- **Cliente:** a prévia, `pendingBoard` e `PendingMoves` movem os membros visíveis juntos, e arrastes seguidos por membros diferentes do mesmo grupo esperam um pelo outro. O acompanhante que sai da visão deixa a prévia sem cancelar o gesto; mudança real no grupo do token pego cancela.
+- **Indicação (só mestre):** selecionar um membro contorna o grupo inteiro com tracejado (`drawGroupMember`), e **Propriedades** lista os nomes dos membros.
+
+### Régua durante o arraste (DND-122)
+
+Com Ctrl ou ⌘ apertado durante o arraste, `state.ruler` do `tokenTool` liga a origem do token arrastado ao destino já encaixado, ou ao ponto em que a parede o segurou. O desenho usa `drawVisual` com `kind: "measure"` e `initialOptions` (modo régua), a mesma conta da ferramenta Régua. A tecla vale com o ponteiro parado (`keydown`/`keyup` chamam `measure`) e a régua some ao soltar o token, cancelar ou a janela perder o foco. Nada é enviado à sala nem vira desenho. Ctrl/⌘ antes do clique continua alternando a seleção.
+
 ### Alças de tamanho e rotação (DND-120)
 
 - **Tamanho:** `resizeToken(t, p, grid, start, free)` devolve `{ size, position }` com o canto oposto parado. Com grade ligada e encaixe (`grid.enabled && grid.snap`) e sem Shift, cada lado passa por `snapTokenSide`: ½ abaixo de 0,75 e células inteiras de 1 a 100; o centro vai para `snapTokenPosition` do novo tamanho. Livre, o lado anda em passos de 0,1. Token redondo tem um único lado (o maior gravado mais o maior deslocamento local), mesmo que o inspetor o tenha deixado com medidas diferentes.
@@ -75,4 +90,4 @@ Se o upload terminar com a janela minimizada, a biblioteca guarda o resultado e 
 
 A câmera acompanha a cena e a revisão da imagem. Republicar reinicia os gestos. A preparação usa a revisão do mapa exibido em `If-Match`; se a consulta divergir, o mestre deve revisar a cena antes de editar os tokens, mantendo o rascunho local. Minimizar a preparação oculta e desativa os painéis de tokens, mantendo os campos e o enquadramento em edição até restaurar a janela.
 
-[Validação e laboratório](../../docs/campaigns/validacao-dnd-88.md).
+[Validação e laboratório](../../docs/campaigns/validacao-dnd-88.md) e [roteiro de grupos e régua](../../docs/campaigns/validacao-dnd-122.md).
