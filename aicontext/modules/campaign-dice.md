@@ -20,7 +20,7 @@ O seletor exibe as sete miniaturas do [motor](dice-roller.md) com a cor atual do
 
 ### Barra recolhida (DND-121)
 
-Recolhida, a barra some e o próprio `DiceRollerFab` aparece no `GlobalFabGroup`, na ordem escolhida pela pessoa. `TableDiceBar` registra a ação de expandir em `dice-roller/components/table-dice-fab.ts` (`registerTableDice`); enquanto houver registro, o FAB a chama em vez de abrir a janela do roller. Expandir ou desmontar a barra apaga o registro. Não crie outro botão de dados para a mesa.
+Recolhida, a barra some e o próprio `DiceRollerFab` aparece no `GlobalFabGroup`, na ordem escolhida pela pessoa. `TableDiceBar` registra `expand` e `shown` em `dice-roller/components/table-dice-fab.ts` (`registerTableDice`); enquanto houver registro, o FAB chama `expand` em vez de abrir a janela do roller. A barra cresce do centro do FAB e volta a ele, medido na hora, em qualquer ordem dos botões. O foco vai para **Recolher dados** ao expandir e para o FAB ao recolher. Expandir ou desmontar a barra apaga o registro. Não crie outro botão de dados para a mesa.
 
 A barra abre no canto inferior direito, acima dos botões flutuantes (`--dice-bottom`), crescendo a partir do canto. Rolagem pendente e erro com **Tentar novamente** continuam visíveis com a barra recolhida.
 

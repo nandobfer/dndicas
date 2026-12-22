@@ -30,7 +30,7 @@ Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para
 - **Ações imediatas:** ordem, duplicar, trocar imagem e enquadramento gravam na hora e ficam desabilitadas, com o motivo escrito, enquanto houver rascunho. **Remover** fica sempre disponível.
 - **Luz e Visão:** cada grupo tem interruptor próprio e predefinidos sempre visíveis (`vision/presets.ts`); escolher um predefinido liga o recurso. Os ajustes finos só aparecem com o recurso ligado. Visão existe apenas para personagem e NPC; seus predefinidos não mexem em compartilhamento nem em autorização.
 - **Unidades:** todo número usa `UnitField`, com a unidade ao lado (m ou ft da cena, graus, casas, px). A intensidade aparece em %.
-- **Contorno:** o alcance do rascunho aparece tracejado no mapa enquanto a janela está aberta.
+- **Contorno:** o alcance do rascunho aparece tracejado no mapa enquanto a janela está aberta, já com a rotação ainda não aplicada.
 - **Seleção múltipla:** só camada, visibilidade, trava, espelhar e ações. Valores diferentes ficam avisados e só mudam se forem tocados.
 - **Jogador:** vê apenas o enquadramento do próprio token.
 

@@ -31,12 +31,13 @@ O servidor conhece emissores privados e retorna ao jogador somente o efeito agre
 O mestre recebe o mapa original e compõe a luz no Canvas (ramo `graph` de `mountVision`, em `vision/renderer.ts`). A regra é a mesma do jogador: a luz **multiplica** o mapa, nunca soma cor por cima.
 
 - **Ordem:** o slot `vision` é pintado logo depois de `terrain`. Grade, desenhos, tokens, portas e seleção ficam acima da luz, sempre nítidos.
-- **Composição:** o piso e os gradientes vão para um Canvas auxiliar do tamanho da tela, aplicado uma vez por quadro com `multiply`. Luz plena branca sem fontes acesas pula essa etapa.
-- **Piso (`masterFloor`):** fora das luzes, cada canal vale ao menos `ownerFloor` (0,42). O mestre distingue claro, penumbra e escuridão sem perder o mapa de vista.
-- **Fontes (`lightStops`):** três paradas reproduzem `falloff`, a queda usada pelo jogador. `ambientBase` reduz o peso da luz quando já existe luz ambiente. Com uma luz no escuro, o centro tem a mesma cor do jogador; a borda se dissolve no piso. Luzes sobrepostas ficam próximas, não idênticas, porque o servidor do jogador calcula pixel a pixel.
-- **Contorno:** raio, abertura, direção, paredes e portas continuam vindo de `field().polygon()`.
+- **Mistura única:** `vision/light-channels.ts` (`lightChannels`) soma cores, pesos e maior potência de cada ponto. O recorte do jogador (`server/vision-raster.ts`) e a luz do mestre (`masterTile`) usam essa mesma função. Dentro da luz, com intensidade parcial, penumbra ou várias fontes em qualquer ordem, os dois veem a mesma cor.
+- **Piso (`masterFloor`):** fora das luzes, cada canal vale ao menos `ownerFloor` (0,42). O mestre distingue claro, penumbra e escuridão sem perder o mapa de vista. Onde a luz é mais fraca que o piso, só o que falta vem dele: ali o mestre vê mais claro que o jogador, sem anel escuro na borda.
+- **Composição:** a luz fica num Canvas do tamanho do mapa, em blocos de 256 px, aplicado uma vez por quadro com `multiply`. Só os blocos visíveis cujas luzes mudaram são recalculados. Sem fontes acesas, basta o piso; em luz plena branca, nada é pintado.
+- **Desempenho:** `budget` limita os pontos calculados por quadro. Uma luz grande em movimento sai em resolução menor e é refinada quando para.
+- **Contorno:** raio, abertura, direção, paredes e portas vêm de `field().raster()`, também usado no recorte do jogador.
 
-`vision/master-light.ts` tem só o cálculo puro. `tests/frontend/campaigns/master-lighting.test.ts` compara o resultado com `perception().sample()`; ao mudar a queda ou a mistura do jogador, mude as duas telas.
+`tests/frontend/campaigns/master-lighting.test.ts` compara o mestre com `perception().sample()` e fixa valores RGBA do recorte do jogador anteriores à DND-121. Não recalcule esses valores para fazer o teste passar.
 
 ## Transporte
 
