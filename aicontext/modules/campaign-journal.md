@@ -115,7 +115,8 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   campos alterados, a situação de arquivada e a contagem de mensagens. Nunca o título nem outro texto da conversa: quem tem
   `audit.view` pode não ter vínculo com a campanha, e a revogação de uma fonte não alcança a auditoria.
 - UI: `CampaignOpexScopeProvider` sobrescreve `apiBase`, `queryPrefix`, `tabsKey` e canal; o `OpexPanel` aparece embutido
-  na aba "Consultar". `endUser` = id do usuário; origem de consumo `opex-agent-campaign`.
+  na aba "Consultar". O painel embutido precisa do `OpexUploadsProvider` (mesmo sem aceitar arquivos) e do `useOpexRealtime`,
+  que no Agente Opex global vêm do `OpexFab`; aqui quem monta os dois é a própria aba. `endUser` = id do usuário; origem de consumo `opex-agent-campaign`.
 
 ## Testes
 
@@ -127,5 +128,6 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   ferramentas filtradas, revogação no meio da conversa, redação na retomada, links inventados e a migração do Perfix.
 - `tests/backend/campaigns/journal/agent-turn.test.ts`: turnos reais pela rota com o modelo simulado (herança de fontes,
   lista antes do detalhe, revogação com a geração pausada, perda do vínculo com o stream aberto, pista citada só por link, contagem revogada, renomeação durante a limpeza do título e auditoria gravada sem títulos).
+- `tests/frontend/campaigns/journal/journal-agent.test.tsx`: a aba "Consultar" com o painel real (sem mock) e o tempo real.
 - `tests/backend/campaigns/journal/links.test.ts` e `tests/frontend/campaigns/journal/journal.test.tsx` (janela, navegação
   local, agente embutido, editor do mestre com conflito, descarte e destinatários).
