@@ -2,7 +2,7 @@
 import { useState } from "react"
 import type { Editor } from "@tiptap/core"
 import { NodeSelection } from "@tiptap/pm/state"
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, configure, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../../test-utils"
 import { emptyDetails } from "@/features/campaigns/journal/details"
@@ -27,6 +27,9 @@ const { markdownToSlice, sliceToMarkdown } = await import("@/features/campaigns/
 const { useJournalMaster } = await import("@/features/campaigns/components/journal/journal-master")
 const { default: _editor } = await import("@/features/campaigns/components/journal/editor/VisualEditor")
 void _editor
+
+// No runner do CI as respostas simuladas já passaram do 1 s padrão das esperas.
+configure({ asyncUtilTimeout: 3000 })
 
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const fail = (status = 500) => Object.assign(new Error("falhou"), { response: { status, data: { success: false, error: "falhou" } } })
