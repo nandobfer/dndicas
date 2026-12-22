@@ -10,7 +10,7 @@ import { Characters, Npcs } from "../../models/preparation"
 import { sessions } from "../../models/recordings"
 import { JournalEntries, JournalVersions, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { hideAliases, mentions } from "../../journal/aliases"
-import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
+import { catalogKindOf, JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryPage, JournalVersionDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
@@ -18,6 +18,7 @@ import { cleanup } from "../covers"
 import { catalogNames } from "./catalog"
 import { entryDraftDto, entryDtos, searchText } from "./dto"
 import { notifyJournal } from "./realtime"
+import { subjectIds, subjectKey, subjectRef } from "./subjects"
 import { journalVisibilityFilter, kindField, loadViewer, recentSort, recordingFilter, type JournalViewer } from "./visibility"
 
 /** Entradas do diário (DND-102): rascunho do mestre, publicação, versões, restauração e exclusão lógica. */
@@ -54,14 +55,14 @@ function contentFrom(input: JournalEntryInput): JournalEntryContent {
 }
 
 type Subject = JournalEntryContent["subject"]
-const sameSubject = (a: Subject | undefined, b: Subject | undefined) => (a ? `${a.kind}:${a.id}` : null) === (b ? `${b.kind}:${b.id}` : null)
+const sameSubject = (a: Subject | undefined, b: Subject | undefined) => (a ? subjectKey(a) : null) === (b ? subjectKey(b) : null)
 
 /**
  * Uma ficha da mesa pertence a um só registro. Roda quando o vínculo muda e incrementa a revisão da campanha: duas gravações
  * simultâneas da mesma ficha colidem, e a segunda, refeita, encontra a primeira.
  */
 export async function claimSubject(viewer: Pick<JournalViewer, "campaignId">, subject: NonNullable<Subject>, selfId: string | null, session: ClientSession) {
-    const other = await JournalEntries.findOne({ campaignId: viewer.campaignId, deletedAt: null, "draft.subject.id": subject.id, "draft.subject.kind": subject.kind, ...(selfId ? { _id: { $ne: selfId } } : {}) })
+    const other = await JournalEntries.findOne({ campaignId: viewer.campaignId, deletedAt: null, "draft.subject.id": subjectIds([subject.id]), "draft.subject.kind": subject.kind, ...(selfId ? { _id: { $ne: selfId } } : {}) })
         .select({ "draft.title": 1 })
         .session(session)
         .lean<Pick<JournalEntryDoc, "_id" | "draft">>()
@@ -77,7 +78,7 @@ async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, 
     const selfId = before ? String(before._id) : null
     const relations = [...new Set(input.relations.map((relation) => relation.entryId))].filter((id) => id !== selfId)
     if (relations.length !== input.relations.filter((relation) => relation.entryId !== selfId).length) throw invalid("Há relações repetidas.")
-    const kept = new Set(before?.draft.relations.map((relation) => relation.entryId))
+    const kept = new Set(before?.draft.relations.map((relation) => relation.entryId.toLowerCase()))
     const added = relations.filter((id) => !kept.has(id))
     if (added.length && (await JournalEntries.countDocuments({ campaignId: viewer.campaignId, deletedAt: null, _id: { $in: added } }).session(session)) !== added.length) throw invalid("Uma relação aponta para uma entrada que não existe mais.")
     const assets = [...new Set(input.attachments)]
@@ -88,7 +89,7 @@ async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, 
         await claimSubject(viewer, input.subject, selfId, session)
     }
     const catalog = input.catalog
-    if (catalog && (catalog.kind !== before?.draft.catalog?.kind || catalog.id !== before.draft.catalog.id) && !(await catalogNames([catalog], session)).size) throw invalid("Esta origem não está mais no catálogo.")
+    if (catalog && (catalog.kind !== before?.draft.catalog?.kind || catalog.id !== before.draft.catalog.id.toLowerCase()) && !(await catalogNames([catalog], session)).size) throw invalid("Esta origem não está mais no catálogo.")
     const recordings = [...new Set(input.sources.map((source) => source.recordingId))]
     if (recordings.length && (await sessions().countDocuments({ ...recordingFilter(viewer), _id: { $in: recordings } }, { session })) !== recordings.length) throw invalid("Uma sessão gravada citada não está disponível.")
     const members = [...new Set(input.visibility.memberIds)]
@@ -264,8 +265,10 @@ export async function publishEntry(campaignId: string, userId: string, entryId: 
         const version = (last?.version ?? 0) + 1
         const publishedAt = new Date()
         await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...publicContent(doc.draft), kind: doc.kind, subject, version, publishedAt }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
-        // A versão é do mestre e serve para restaurar: guarda o rascunho completo, com os apelidos secretos.
-        await JournalVersions.create([{ campaignId: viewer.campaignId, entryId, version, snapshot: { ...doc.draft, kind: doc.kind }, visibility: doc.visibility, correction, publishedBy: userId, publishedAt }], { session })
+        // A versão é do mestre e serve para restaurar: guarda o rascunho com os apelidos secretos, mas sem a origem no catálogo.
+        const snapshot = { ...doc.draft, kind: doc.kind }
+        delete snapshot.catalog
+        await JournalVersions.create([{ campaignId: viewer.campaignId, entryId, version, snapshot, visibility: doc.visibility, correction, publishedBy: userId, publishedAt }], { session })
         return { viewer, doc, version }
     }).catch(async (error: unknown) => {
         if (subject?.portraitKey) await cleanup(subject.portraitKey)
@@ -323,9 +326,12 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         if (doc.revision !== revision) throw conflict()
         const snapshot = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId, version }).session(session).lean()
         if (!snapshot) throw missing()
-        const { kind, ...draft } = snapshot.snapshot
+        const { kind = doc.kind, ...content } = snapshot.snapshot
+        // A origem no catálogo não tem versões: fica a de hoje, se ainda combina com o tipo restaurado.
+        const catalog = doc.draft.catalog && catalogKindOf(kind) === doc.draft.catalog.kind ? doc.draft.catalog : null
+        const draft: JournalEntryContent = { ...content, subject: content.subject ? subjectRef(content.subject) : null, catalog }
         if (draft.subject && !sameSubject(draft.subject, doc.draft.subject)) await claimSubject(viewer, draft.subject, entryId, session)
-        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind: kind ?? doc.kind, draft, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind, draft, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return viewer
     })
     await audit(result, entryId, "RESTAURAR", "restaurar", { version })

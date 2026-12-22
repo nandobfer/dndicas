@@ -1,6 +1,6 @@
 import mongoose from "mongoose"
 import { describe, expect, it, vi } from "vitest"
-import { JournalEntries } from "@/features/campaigns/models/journal"
+import { JournalEntries, JournalVersions } from "@/features/campaigns/models/journal"
 import { WORLD_LIMITS } from "@/features/campaigns/world/constants"
 import { addEntry, addNpc, editEntry, journal, prep, publishEntry, read, record, recordTitles, setupWorld, world } from "./fixture"
 import { U } from "./mocks"
@@ -47,6 +47,17 @@ describe("um registro, duas portas", () => {
         await mongoose.connection.collection("monsters").deleteOne({ _id: monster.insertedId })
         await editEntry(npc.id, npc.revision, { catalog, body: "Outro texto." })
         expect((await record(npc.id)).catalog).toEqual({ ...catalog, name: null })
+    })
+
+    it("a origem fica fora das versões, e restaurar mantém a de hoje", async () => {
+        const { insertedIds } = await mongoose.connection.collection("monsters").insertMany([{ name: "Vampiro", status: "active" }, { name: "Lich", status: "active" }])
+        const [old, now] = [insertedIds[0], insertedIds[1]].map((id) => ({ kind: "monster", id: String(id) }))
+        const npc = await addEntry({ body: "Antes.", catalog: old })
+        const published = await publishEntry(npc.id, npc.revision)
+        expect((await JournalVersions.findOne({ entryId: npc.id }).lean())!.snapshot).not.toHaveProperty("catalog")
+        const edited = await editEntry(npc.id, published.revision, { body: "Depois.", catalog: now })
+        await read(journal(`entries/${npc.id}/versions/1/restore`, "POST", {}, { rev: edited.revision }))
+        expect(await record(npc.id)).toMatchObject({ entry: { body: "Antes." }, catalog: { ...now, name: "Lich" } })
     })
 })
 

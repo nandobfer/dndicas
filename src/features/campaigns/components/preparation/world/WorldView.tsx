@@ -192,7 +192,7 @@ function WorldList({ campaign, navigation, active }: { campaign: Campaign; navig
                     </Select>
                 </div>
             </div>
-            {editable && <WorldUnlinked campaignId={campaign.id} enabled={active} onLinked={(record) => go({ record })} />}
+            {editable && <WorldUnlinked campaign={campaign} enabled={active} onLinked={(record) => go({ record })} />}
             <PreparationState
                 status={state}
                 loading={<WorldGridSkeleton />}

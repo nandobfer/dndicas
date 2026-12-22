@@ -49,7 +49,7 @@ const zero = { character: 0, npc: 0, faction: 0, location: 0, item: 0, quest: 0,
 const master = { visibility: { mode: "master" as const, memberIds: [] }, published: false, dirty: true, version: 0, revision: 3, secretAliases: [] }
 
 const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
-    id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, publishedAt: null, master, ...over,
+    id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, sources: [], timeline: null, publishedAt: null, master, ...over,
 })
 const record = (over: Partial<WorldRecordDto> = {}): WorldRecordDto => ({ entry: entry(), imageUrl: null, catalog: null, sheet: null, sheetRemoved: false, removedRelations: [], duplicates: [], ...over })
 const faction = record({ entry: entry({ id: ID(2), kind: "faction", status: null, title: "Mão Negra", body: "Guilda secreta." }) })
@@ -59,6 +59,9 @@ let overview: PreparationOverviewDto
 let records: WorldRecordDto[]
 let detail: WorldRecordDetailDto
 let unlinked: WorldUnlinkedDto[]
+const goblins = (numbers: number[], over: Partial<WorldUnlinkedDto> = {}): WorldUnlinkedDto => ({
+    kind: "npc", name: "Goblin", origin: "monster", memberId: null, detail: "ND 1/4", matches: [], sheets: numbers.map((n) => ({ id: ID(50 + n), instanceNumber: n, portraitUrl: null, createdAt: null })), ...over,
+})
 let matches: WorldMatchDto[]
 let fail: Record<string, Error>
 
@@ -102,6 +105,7 @@ const { CampaignPreparation } = await import("@/features/campaigns/components/pr
 const { PreparationPage } = await import("@/features/campaigns/components/preparation/PreparationPage")
 const { useSessionPreparationNavigation, useUrlPreparationNavigation } = await import("@/features/campaigns/components/preparation/preparation-navigation")
 const { JournalEntryCard } = await import("@/features/campaigns/components/journal/JournalEntryCard")
+const { JournalStateAside } = await import("@/features/campaigns/components/journal/JournalStateAside")
 const { onOpenPreparation } = await import("@/features/campaigns/world/open-preparation")
 const { CampaignQuery } = await import("@/features/campaigns/components/call/CampaignCallProvider")
 
@@ -179,7 +183,49 @@ describe("retomar de onde parou", () => {
     })
 })
 
+describe("área atual com registro guardado", () => {
+    it.each([["a página recarregada", Paged], ["a janela reaberta", Windowed]])("%s fica na Visão geral, sem voltar ao registro", async (_name, View) => {
+        fireEvent.click(await openWorld(<View />))
+        await screen.findByText("Taverneiro gordo.")
+        fireEvent.click(tab("Visão geral"))
+        cleanup()
+        renderWithQueryClient(<View />)
+        expect(tab("Visão geral").getAttribute("aria-selected")).toBe("true")
+        // O registro continua guardado para quando o mestre voltar ao Mundo.
+        fireEvent.click(tab("Mundo"))
+        expect(await screen.findByText("Taverneiro gordo.")).toBeTruthy()
+    })
+})
+
 describe("visão geral", () => {
+    it("mostra o rascunho do mestre, e não a situação publicada, dizendo o que o grupo vê", async () => {
+        const published = { ...summary.state, scene: "O grupo está na taverna.", publishedAt: "2026-01-01T00:00:00.000Z" }
+        const draft = { ...summary.state.draft!, scene: "O grupo está no porto.", dirty: true }
+        summary = { ...summary, state: { ...published, draft } }
+        renderWithQueryClient(<Windowed />)
+        expect(await screen.findByText("O grupo está no porto.")).toBeTruthy()
+        expect(screen.queryByText("O grupo está na taverna.")).toBeNull()
+        expect(screen.getByText("Alterações não publicadas")).toBeTruthy()
+        cleanup()
+
+        summary = { ...summary, state: { ...published, scene: "", publishedAt: null, draft } }
+        renderWithQueryClient(<Windowed />)
+        expect(await screen.findByText("O grupo está no porto.")).toBeTruthy()
+        expect(screen.getByText("Só na preparação")).toBeTruthy()
+        cleanup()
+
+        summary = { ...summary, status: "archived", canEdit: false, state: { ...published, draft } }
+        renderWithQueryClient(<Windowed value={{ ...campaign, status: "archived" }} />)
+        expect(await screen.findByText("O grupo está no porto.")).toBeTruthy()
+        expect(screen.queryByRole("button", { name: /situação atual/ })).toBeNull()
+        cleanup()
+
+        // No diário continua a situação que o grupo lê.
+        renderWithQueryClient(<JournalStateAside summary={{ ...summary, state: { ...published, draft } }} color="#8b5cf6" />)
+        expect(screen.getByText("O grupo está na taverna.")).toBeTruthy()
+        expect(screen.queryByText("O grupo está no porto.")).toBeNull()
+    })
+
     it("mostra a situação, onde o grupo parou e leva à próxima ação", async () => {
         renderWithQueryClient(<Windowed />)
         expect(await screen.findByText("A ponte em chamas.")).toBeTruthy()
@@ -208,6 +254,14 @@ describe("visão geral", () => {
 })
 
 describe("mundo", () => {
+    it("o cartão resume as relações, com limite", async () => {
+        const relation = (n: number, title: string, label: string) => ({ entryId: ID(n), kind: "location" as const, title, label })
+        records = [record({ entry: entry({ relations: [relation(20, "Vallaki", "mora em"), relation(21, "Guarda do Barão", "serve a"), relation(22, "Izek", ""), relation(23, "Torre", ""), relation(24, "Ponte", "")] }) }), faction]
+        const card = await openWorld()
+        expect(card.textContent).toContain("mora em: Vallaki · serve a: Guarda do Barão · Izek · +2")
+        expect(screen.getByTestId(`world-card-${ID(2)}`).textContent).not.toContain("+")
+    })
+
     it("abre o registro, segue uma relação dentro da central e não navega para fora", async () => {
         detail = { ...record({ entry: entry({ relations: [{ entryId: ID(2), kind: "faction", title: "Mão Negra", label: "membro" }] }), removedRelations: [{ entryId: ID(8), label: "irmão" }] }), incoming: [] }
         fireEvent.click(await openWorld())
@@ -249,7 +303,7 @@ describe("mundo", () => {
 
     it("campanha arquivada é só consulta", async () => {
         summary = { ...summary, status: "archived" }
-        unlinked = [{ kind: "npc", name: "Goblin", sheets: [{ id: ID(51), instanceNumber: 1 }], matches: [] }]
+        unlinked = [goblins([1])]
         fireEvent.click(await openWorld(<Windowed value={{ ...campaign, status: "archived" }} />))
         await screen.findByText("Taverneiro gordo.")
         expect(screen.queryByRole("button", { name: /Novo registro|Editar|Publicar|Excluir|Adicionar/ })).toBeNull()
@@ -271,7 +325,7 @@ describe("fichas fora do mundo", () => {
     const match: WorldMatchDto = { id: ID(1), kind: "npc", title: "Goblin", excerpt: "Batedor.", revision: 3, linkable: true }
 
     it("com homônimo, pergunta antes: vincular usa o registro existente", async () => {
-        unlinked = [{ kind: "npc", name: "Goblin", sheets: [{ id: ID(51), instanceNumber: 1 }, { id: ID(52), instanceNumber: 2 }], matches: [match] }]
+        unlinked = [goblins([1, 2], { matches: [match] })]
         matches = [match]
         http.post.mockResolvedValue(ok({ id: ID(1) }))
         await openWorld()
@@ -281,6 +335,26 @@ describe("fichas fora do mundo", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Vincular a Goblin" }))
         await waitFor(() => expect(http.post).toHaveBeenCalledWith("/campaigns/c1/world/links", { subject: { kind: "npc", id: ID(51) }, entry: { id: ID(1), revision: 3 } }, { headers: { "X-Operation": expect.any(String) } }))
         expect(await screen.findByTestId("world-record")).toBeTruthy()
+    })
+
+    it("homônimos de origens diferentes são linhas distintas, e a escolhida é a vinculada", async () => {
+        const single = (n: number, createdAt: string, instanceNumber: number | null = null) => [{ id: ID(n), instanceNumber, portraitUrl: null, createdAt }]
+        const player = { kind: "character" as const, name: "Lia", origin: null, memberId: "m1", detail: "Bardo, nível 3" }
+        unlinked = [
+            goblins([], { name: "Izek", sheets: single(61, "2026-01-02T12:00:00.000Z", 1) }),
+            goblins([], { name: "Izek", origin: "custom", detail: "ND 3", sheets: single(62, "2026-01-03T12:00:00.000Z", 1) }),
+            goblins([], { ...player, sheets: single(63, "2026-01-04T12:00:00.000Z") }),
+            goblins([], { ...player, sheets: single(64, "2026-01-05T12:00:00.000Z") }),
+        ]
+        http.post.mockResolvedValue(ok({ id: ID(1) }))
+        await openWorld()
+        fireEvent.click(await screen.findByRole("button", { name: /Fichas fora do mundo/ }))
+        expect(screen.getByRole("button", { name: /Adicionar Izek \(NPC do catálogo de monstros · ND 1\/4/ })).toBeTruthy()
+        // Mesmo dono, classe e nível: a data de criação ainda as separa.
+        expect(screen.getByRole("button", { name: /Adicionar Lia \(Personagem de Ana · Bardo, nível 3 · criada em 04\/01\/26/ })).toBeTruthy()
+        expect(screen.getByRole("button", { name: /Adicionar Lia .*criada em 05\/01\/26/ })).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: /Adicionar Izek \(NPC criado na campanha · ND 3 · nº 1/ }))
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith("/campaigns/c1/world/links", { subject: { kind: "npc", id: ID(62) }, entry: null }, expect.anything()))
     })
 
     it("sem homônimo cria direto; a ficha já ligada abre o registro", async () => {

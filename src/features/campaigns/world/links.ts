@@ -35,7 +35,8 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
 
 export function preparationQuery(location: PreparationLocation): string {
     const params = new URLSearchParams()
-    if (location.area !== PREPARATION_DEFAULT_AREA) params.set("area", location.area)
+    // Registro sem área abre o Mundo: com um registro guardado, a área padrão precisa ir escrita.
+    if (location.area !== PREPARATION_DEFAULT_AREA || location.record) params.set("area", location.area)
     if (location.kind) params.set("tipo", location.kind)
     if (location.status) params.set("situacao", location.status)
     if (location.publication) params.set("publicacao", location.publication)

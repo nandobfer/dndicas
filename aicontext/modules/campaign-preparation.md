@@ -18,7 +18,8 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
 - Tipos do mundo (`WORLD_KINDS`): personagem, NPC, facção, local, item, missão, acontecimento, **pista** e **segredo**. Os dois
   últimos nascem "Só mestre", aparecem em Anotações no diário e o estado deles é a própria publicação. Ficam fora de
   `wikiGroups`: a análise das sessões não os propõe.
-- `draft.catalog` é privado. `publicContent` o remove da publicação e das versões, e só o rascunho do mestre o devolve. Todo
+- `draft.catalog` é privado. `publicContent` o remove da publicação, `publishEntry` o tira da versão e só o rascunho do mestre o
+  devolve; restaurar uma versão mantém a origem de hoje (ou nenhuma, se não combina com o tipo restaurado). Todo
   campo novo do rascunho que não for do jogador segue essa regra, com teste que inspeciona a resposta inteira.
 - `applyProposal` (análise) e a restauração de versões refazem o rascunho campo a campo: um campo privado novo precisa ser
   preservado ali.
@@ -28,15 +29,18 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
 - **Uma ficha, um registro.** Criar, editar, restaurar versão, aprovar proposta e `POST links` recusam um segundo vínculo com a
   mesma ficha: 409 `SUBJECT_LINKED` com o id do registro existente. A checagem é feita na transação que incrementa
   `campaign.revision`, para duas gravações simultâneas conflitarem. Não há índice único: duplicatas antigas continuam
-  editáveis e o card avisa.
+  editáveis e o card avisa. Comparar e procurar vínculos passa por `server/journal/subjects.ts`: o contrato grava ids em
+  minúsculas, mas registros antigos podem ter outra grafia.
 - **Homônimos** (nome ou apelido, sem acento) são mostrados e quem decide é o mestre: "Vincular a este" ou "É outra". Nada é
-  fundido, e fichas fora do mundo nunca viram registro sozinhas.
+  fundido, e fichas fora do mundo nunca viram registro sozinhas. Só instâncias da mesma origem são cópias; as demais ficam em
+  linhas separadas, distinguidas por origem, ND, dono, classe, nível, retrato e data de criação.
 - **Referência removida** que já estava no rascunho não impede salvar outra alteração; uma referência nova inválida é recusada.
   O mestre vê "Registro removido" ou "Ficha removida"; o jogador não vê nada.
 - **Renomear a ficha** muda o título do rascunho só quando os dois nomes eram iguais ("O Encapuzado" ligado à ficha do Duque
   não muda). Marca alterações pendentes e avisa só o mestre. Renomear o registro não muda a ficha: o nome dela aparece nos
   tokens e para quem a controla, então isso exige "Usar este nome na ficha", com confirmação.
-- **O jogador nunca recebe o nome nem o id da ficha** de um registro publicado, só o título publicado e o retrato.
+- **O jogador nunca recebe o vínculo com a ficha** de um registro publicado, nem sinal de que ele existe (`subject` é sempre
+  `null`): só o título publicado e o retrato (`portraitUrl`).
 - Nomes escritos à mão no texto não acompanham a mudança.
 
 ## Acesso
@@ -48,8 +52,8 @@ contagem, nome ou qualquer sinal do que está oculto; o botão e as áreas só e
 ## API (`/api/campaigns/[id]/world/[[...path]]` → `server/world/route.ts`)
 
 `GET overview`, `GET records` (`kind`, `status`, `publication`, `q`, `cursor`; com contagem por tipo), `GET records/:id`
-(relações nos dois sentidos, referências removidas e camadas), `GET unlinked` (fichas fora do mundo, cópias agrupadas por
-nome), `GET matches?name=` e `POST links` (`X-Operation`). Respostas `private, no-store`.
+(relações nos dois sentidos, referências removidas e camadas), `GET unlinked` (fichas fora do mundo, cópias da mesma
+origem agrupadas), `GET matches?name=` e `POST links` (`X-Operation`). Respostas `private, no-store`.
 
 - `overview`: cada bloco falha sozinho e aparece em `failed`; os demais continuam na tela.
 - Próxima ação (`world/next-action.ts`, módulo puro): vale a primeira regra que se aplica, nesta ordem: convidar, revisar a
@@ -67,7 +71,10 @@ nome), `GET matches?name=` e `POST links` (`X-Operation`). Respostas `private, n
   atender, o link navega.
 - `SheetWorldButton` ("Adicionar ao mundo" / "Ver no mundo") só monta dentro da central.
 - As consultas ficam sob a chave do diário (`campaignWorldKey`), então `campaigns.journal.changed` já as invalida. Mudanças de
-  ficha as invalidam em `useCampaignRealtime` e `usePreparation`.
+  ficha as invalidam em `useCampaignRealtime` e `usePreparation`. A visão geral também depende de cena, gravação e análise:
+  esses eventos e as mutações locais correspondentes invalidam `preparationOverviewKey`.
+- A situação atual da visão geral é o rascunho do mestre com o estado de publicação (`JournalStateAside` com `preparing`); no
+  diário o mesmo card mostra a versão publicada.
 
 ## Testes
 

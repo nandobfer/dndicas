@@ -2,6 +2,7 @@ import type { ClientSession } from "mongoose"
 import type { WikiRecord } from "../../analysis/matching"
 import { nameKey } from "../../journal/aliases"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
+import { subjectRef } from "../journal/subjects"
 import { loadCast } from "../recordings/transcription/attribution"
 
 /**
@@ -22,7 +23,7 @@ export async function loadRecords(campaignId: string, recording: string, session
     const linked = new Set<string>()
     const entries = docs.map((doc): WikiRecord => {
         const { draft } = doc
-        const subject = draft.subject ? { kind: draft.subject.kind, id: draft.subject.id } : null
+        const subject = draft.subject ? subjectRef(draft.subject) : null
         const person = subject && people.find((p) => p.kind === subject.kind && p.id === subject.id)
         if (subject) linked.add(`${subject.kind}:${subject.id}`)
         const aliases = (draft.aliases ?? []).map((alias) => ({ name: alias.name, secret: alias.secret }))

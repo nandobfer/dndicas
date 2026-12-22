@@ -39,7 +39,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
     aliases: [],
     relations: [{ entryId: ID(2), kind: "npc", title: "Bartolomeu", label: "aliado" }],
     attachments: [],
-    subject: null,
+    subject: null, portraitUrl: null,
     sources: [],
     timeline: null,
     publishedAt: "2026-12-01T10:00:00.000Z",

@@ -43,7 +43,7 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
     return (
         <JournalItemCard anchor={anchor} highlighted={highlighted} color={color} dimmed={Boolean(entry.master && !entry.master.published)} testId={`journal-entry-${entry.id}`}>
             <header className="flex flex-wrap items-start gap-2">
-                {entry.subject && <StaticMemberAvatar name={entry.subject.name} imageUrl={entry.subject.portraitUrl} color={color} className="size-10 shrink-0" />}
+                {(entry.subject || entry.portraitUrl) && <StaticMemberAvatar name={entry.subject?.name ?? entry.title} imageUrl={entry.portraitUrl} color={color} className="size-10 shrink-0" />}
                 <div className="min-w-0 flex-1 space-y-1">
                     <h3 className="flex flex-wrap items-center gap-2 break-words text-sm font-semibold text-white">
                         {entry.title}

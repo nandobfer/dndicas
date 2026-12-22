@@ -48,7 +48,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                         <NextStep campaign={campaign} data={data} navigation={navigation} />
                         <div className="grid items-start gap-4 lg:grid-cols-2">
                             <div className="min-w-0 space-y-4">
-                                {summary.data && <JournalStateAside summary={summary.data} color={summary.data.color} />}
+                                {summary.data && <JournalStateAside summary={summary.data} color={summary.data.color} preparing />}
                                 <Stopped campaignId={campaign.id} data={data} navigation={navigation} />
                             </div>
                             <div className="min-w-0 space-y-4">

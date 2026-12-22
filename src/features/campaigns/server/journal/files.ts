@@ -6,6 +6,7 @@ import { Characters, Npcs } from "../../models/preparation"
 import type { JournalSubjectOption } from "../../journal/types"
 import { missing } from "../access"
 import { findVisibleEntry } from "./entries"
+import { subjectKey } from "./subjects"
 import { contentOf, type JournalViewer } from "./visibility"
 
 /**
@@ -77,7 +78,7 @@ export async function subjects(viewer: JournalViewer): Promise<JournalSubjectOpt
         Characters.find({ campaignId: viewer.campaignId, active: true }).select({ "sheet.name": 1 }).limit(200).lean(),
         Npcs.find({ campaignId: viewer.campaignId, active: true }).select({ "statBlock.name": 1, instanceNumber: 1 }).limit(300).lean(),
     ])
-    const entries = new Map(linked.map((row) => [`${row.draft.subject!.kind}:${row.draft.subject!.id}`, { id: String(row._id), title: row.draft.title }]))
+    const entries = new Map(linked.map((row) => [subjectKey(row.draft.subject!), { id: String(row._id), title: row.draft.title }]))
     const entryOf = (kind: string, id: unknown) => entries.get(`${kind}:${String(id)}`) ?? null
     return [
         ...characters.map((row) => ({ kind: "character" as const, id: String(row._id), entry: entryOf("character", row._id), name: String((row.sheet as { name?: string } | undefined)?.name || "Personagem") })),

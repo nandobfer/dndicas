@@ -21,11 +21,8 @@ export interface JournalAttachmentDto {
 
 export interface JournalSubjectDto {
     kind: "character" | "npc"
-    /** Ficha vinculada: só para o mestre. */
-    id?: string
-    /** Nome da ficha para o mestre; título publicado para o jogador. */
+    id: string
     name: string
-    portraitUrl: string | null
 }
 
 export interface JournalSourceDto {
@@ -59,7 +56,10 @@ export interface JournalEntryDto {
     aliases: string[]
     relations: JournalRelationDto[]
     attachments: JournalAttachmentDto[]
+    /** Ficha vinculada: só para o mestre; o jogador recebe sempre `null`, sem sinal de que ela existe. */
     subject: JournalSubjectDto | null
+    /** Retrato da ficha para o mestre; para o jogador, a cópia feita na publicação. */
+    portraitUrl: string | null
     sources: JournalSourceDto[]
     timeline: { order: number; label: string } | null
     publishedAt: string | null

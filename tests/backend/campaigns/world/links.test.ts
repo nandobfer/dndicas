@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
-import { Npcs } from "@/features/campaigns/models/preparation"
+import { Characters, Npcs } from "@/features/campaigns/models/preparation"
 import type { WorldUnlinkedDto } from "@/features/campaigns/world/types"
 import { addCharacter, addEntry, addNpc, editEntry, journal, link, op, prep, publishEntry, read, record, setupWorld, world } from "./fixture"
 
@@ -31,6 +31,7 @@ describe("fichas da mesa no mundo", () => {
     it("agrupa as cópias e aponta o homônimo sem decidir por ele", async () => {
         await Promise.all([addNpc("Lobo"), addCharacter("Ezmerelda")])
         for (let i = 0; i < 2; i++) await addNpc("Lobo")
+        await Npcs.updateMany({ campaignId: world.id }, { $set: { sourceKind: "monster", sourceId: "d".repeat(24) } })
         const namesake = await addEntry({ title: "Ezmerelda", kind: "character" })
         const place = await addEntry({ kind: "location", title: "Lobo", body: "Uma **taverna**." })
         const groups = await unlinked()
@@ -45,6 +46,39 @@ describe("fichas da mesa no mundo", () => {
         expect((await record(namesake.id)).sheet).toMatchObject({ kind: "character", name: "Ezmerelda" })
         expect((await read(prep("matches?name=ezmerelda")))).toEqual([expect.objectContaining({ id: namesake.id, linkable: false })])
         expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(2)
+    })
+
+    it("NPCs homônimos de origens diferentes não são cópias, nem personagens com o mesmo nome", async () => {
+        const ids: string[] = []
+        for (let i = 0; i < 3; i++) ids.push((await addNpc("Izek")).id)
+        // A numeração recomeça em cada origem: as duas têm uma "cópia 1".
+        for (const [i, [source, instanceNumber]] of ([["d", 1], ["d", 2], ["e", 1]] as const).entries())
+            await Npcs.updateOne({ _id: ids[i] }, { $set: { sourceKind: "monster", sourceId: source.repeat(24), instanceNumber } })
+        const lias = [await addCharacter("Lia"), await addCharacter("Lia")].map((sheet) => sheet._id)
+        await Characters.updateOne({ _id: lias[1] }, { $set: { memberId: world.a } })
+        const groups = await unlinked()
+        const sheets = (kind: string) => groups.filter((group) => group.kind === kind).map((group) => group.sheets.map((sheet) => sheet.id))
+        expect(sheets("npc")).toEqual([[ids[0], ids[1]], [ids[2]]])
+        expect(sheets("character")).toEqual([[lias[0]], [lias[1]]])
+        expect(groups.find((group) => group.sheets[0]!.id === lias[1])).toMatchObject({ origin: null, memberId: world.a, sheets: [{ createdAt: expect.any(String) }] })
+    })
+
+    it("a grafia do id não abre um segundo vínculo, nem quando o vínculo antigo está em maiúsculas", async () => {
+        const npc = await addNpc("Izek")
+        const upper = npc.id.toUpperCase()
+        const first = await addEntry({ title: "Izek", subject: { kind: "npc", id: upper } })
+        expect((await JournalEntries.findById(first.id).lean())!.draft.subject!.id).toBe(npc.id)
+
+        await JournalEntries.updateOne({ _id: first.id }, { $set: { "draft.subject.id": upper } })
+        expect(await record(first.id)).toMatchObject({ sheet: { id: npc.id }, sheetRemoved: false, entry: { subject: { id: npc.id } } })
+        expect(await unlinked()).toEqual([])
+        expect((await read(journal("subjects"))).find((option: { id: string }) => option.id === npc.id).entry).toMatchObject({ id: first.id })
+        for (const id of [npc.id, upper]) {
+            expect(await read(link("npc", id), 409)).toMatchObject({ code: "SUBJECT_LINKED", details: { entryId: first.id } })
+            await read(addEntryRaw(id), 409)
+        }
+        await editEntry(first.id, first.revision, { title: "Izek", body: "Editado.", subject: { kind: "npc", id: npc.id } })
+        expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(1)
     })
 
     it("duas vinculações simultâneas da mesma ficha: uma vence e a outra recebe o registro existente", async () => {

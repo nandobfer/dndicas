@@ -10,6 +10,7 @@ import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/s
 import { JournalEntries, type JournalEntryDoc, type JournalSource } from "../../models/journal"
 import type { ItemDoc } from "../../models/session-analysis"
 import { missing } from "../access"
+import { subjectRef } from "../journal/subjects"
 import { createEntryIn, updateEntryIn } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { effective } from "./dto"
@@ -123,7 +124,7 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
         aliases: mergeAliases((draft?.aliases ?? []).map(({ name, secret }) => ({ name, secret })), content.aliases, title).slice(0, L.aliases),
         relations: merged.filter((relation, i) => merged.findIndex((other) => other.entryId === relation.entryId) === i).slice(0, L.relations),
         attachments: [...new Set([...(draft?.attachments ?? []), ...content.attachments])].slice(0, L.attachments),
-        subject: draft ? (draft.subject ? { kind: draft.subject.kind, id: draft.subject.id } : null) : (record?.subject ?? null),
+        subject: draft ? (draft.subject ? subjectRef(draft.subject) : null) : (record?.subject ?? null),
         catalog: draft?.catalog ? { kind: draft.catalog.kind, id: draft.catalog.id } : null,
         sources: uniqueSources([
             ...(draft?.sources ?? []).map((s) => ({ kind: "recording" as const, recordingId: s.recordingId, at: s.at ?? null, lineId: s.lineId ?? null })),

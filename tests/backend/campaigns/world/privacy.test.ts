@@ -2,6 +2,7 @@ import mongoose from "mongoose"
 import { describe, expect, it, vi } from "vitest"
 import { MemberModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
+import { Npcs } from "@/features/campaigns/models/preparation"
 import { addEntry, addNpc, journal, op, prep, publishEntry, read, setupWorld, world } from "./fixture"
 import { audit, publish, state, U } from "./mocks"
 
@@ -76,6 +77,23 @@ describe("revelação seletiva", () => {
         expect(text).toContain("O Encapuzado")
         expect(text).not.toMatch(new RegExp(`Varn|${duke.id}`))
         expect((await read(journal(`entries/${entry.id}`))).subject).toMatchObject({ id: duke.id, name: "Duque Varn" })
+    })
+
+    it("o vínculo não deixa sinal para o jogador: só o retrato, quando existe", async () => {
+        const [plain, drawn] = [await addNpc("Duque Varn"), await addNpc("Baronesa")]
+        await Npcs.updateOne({ _id: drawn.id }, { $set: { portraitKey: "npc/baronesa" } })
+        const visibility = { mode: "party", memberIds: [] }
+        // Uma pista sobre alguém com ficha; o vínculo pode existir em qualquer tipo de registro.
+        const free = await addEntry({ kind: "clue", title: "Um cartaz", visibility })
+        const hidden = await addEntry({ kind: "clue", title: "Pessoa encapuzada", subject: { kind: "npc", id: plain.id }, visibility })
+        const face = await addEntry({ title: "Rosto no espelho", subject: { kind: "npc", id: drawn.id }, visibility })
+        for (const entry of [free, hidden, face]) await publishEntry(entry.id, entry.revision)
+        const player = (id: string) => read(journal(`entries/${id}`, "GET", undefined, { as: U.A })) as Promise<Record<string, unknown>>
+        // A resposta de quem tem ficha é igual, campo a campo, à de quem não tem.
+        const varying = { id: "", title: "", publishedAt: "" }
+        expect({ ...(await player(hidden.id)), ...varying }).toEqual({ ...(await player(free.id)), ...varying })
+        expect(await player(face.id)).toMatchObject({ subject: null, portraitUrl: expect.stringContaining(face.id) })
+        expect(await seen(U.A)).not.toMatch(/Varn|Baronesa|"subject":\{/)
     })
 
     it("as notas pessoais dos jogadores não aparecem na central", async () => {

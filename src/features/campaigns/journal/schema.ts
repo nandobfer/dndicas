@@ -2,7 +2,8 @@ import { z } from "zod"
 import { nameKey } from "./aliases"
 import { JOURNAL_CATALOG_KINDS, JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS as L, JOURNAL_QUEST_STATUSES, JOURNAL_VISIBILITY_MODES, catalogKindOf, statusesOf } from "./constants"
 
-const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.")
+/** Sempre em minúsculas, como o banco devolve: ids são comparados como texto. */
+const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.").toLowerCase()
 const uuidLike = z.string().min(1).max(80)
 const text = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`)
 

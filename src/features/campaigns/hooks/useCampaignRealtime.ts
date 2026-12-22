@@ -12,6 +12,7 @@ import { campaignRoutes } from "../routes"
 import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
 import { campaignJournalKey } from "./useCampaignJournal"
+import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
     const [revokedId, setRevokedId] = useState<string>()
@@ -49,6 +50,10 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         const world = ({ campaignId }: { campaignId: string }) => {
             for (const section of ["world", "subjects"]) void client.invalidateQueries({ queryKey: [...campaignJournalKey(userId, campaignId), section] })
         }
+        const overviewEvents = [CAMPAIGN_EVENTS.table, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory, CAMPAIGN_EVENTS.analysis]
+        const overview = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: preparationOverviewKey(userId, campaignId) })
+        }
         const characters = invalidate("characters"),
             maps = invalidate("maps"),
             editor = invalidate("editor"),
@@ -73,6 +78,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.control, control)
         channel.bind(CAMPAIGN_EVENTS.journal, journal)
         channel.bind(CAMPAIGN_EVENTS.analysis, analysis)
+        overviewEvents.forEach((event) => channel.bind(event, overview))
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         const unbindTable = bindTable(channel, client, userId)
@@ -104,6 +110,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.recording, currentRecording)
             channel.unbind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
             channel.unbind(CAMPAIGN_EVENTS.recordingRevoked, revokeRecording)
+            overviewEvents.forEach((event) => channel.unbind(event, overview))
             events.forEach((event) => channel.unbind(event, refresh))
             channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
             channel.unbind(CAMPAIGN_EVENTS.characters, characters)

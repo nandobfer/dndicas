@@ -17,6 +17,9 @@ import { campaignJournalKey } from "./useCampaignJournal"
  */
 export const campaignWorldKey = (userId: string | null | undefined, campaignId: string) => [...campaignJournalKey(userId, campaignId), "world"] as const
 
+/** A visão geral junta cena, sessões e análise: quem muda um desses dados invalida também esta chave. */
+export const preparationOverviewKey = (userId: string | null | undefined, campaignId: string) => [...campaignWorldKey(userId, campaignId), "overview"] as const
+
 const path = (campaignId: string) => `/campaigns/${campaignId}/world`
 
 const MATCHES_DEBOUNCE_MS = 400
@@ -30,9 +33,9 @@ function useKey(campaignId: string) {
 export const lostAccess = (error: unknown) => [401, 403, 404].includes((error as { response?: { status?: number } } | null)?.response?.status ?? 0)
 
 export function usePreparationOverview(campaignId: string, enabled = true) {
-    const key = useKey(campaignId)
+    const { userId } = useAuth()
     return useQuery({
-        queryKey: [...key, "overview"],
+        queryKey: preparationOverviewKey(userId, campaignId),
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<PreparationOverviewDto>>(`${path(campaignId)}/overview`, { signal })).data),
         enabled,
         retry: false,

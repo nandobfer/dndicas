@@ -50,11 +50,17 @@ export interface WorldMatchDto {
     linkable: boolean
 }
 
-/** Fichas da mesa sem registro; as cópias de um mesmo nome vêm juntas. */
+/** Fichas da mesa sem registro. Só as cópias da mesma origem vêm juntas; homônimos ficam em grupos separados. */
 export interface WorldUnlinkedDto {
     kind: "character" | "npc"
     name: string
-    sheets: { id: string; instanceNumber: number | null }[]
+    /** De onde o NPC veio; nulo nos personagens. */
+    origin: "monster" | "userNpc" | "custom" | null
+    /** Dono do personagem; nulo nos NPCs. */
+    memberId: string | null
+    /** Classe e nível do personagem ou ND do NPC, para distinguir homônimos. */
+    detail: string
+    sheets: { id: string; instanceNumber: number | null; portraitUrl: string | null; createdAt: string | null }[]
     matches: WorldMatchDto[]
 }
 

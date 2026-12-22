@@ -1,4 +1,5 @@
 import mongoose, { type QueryFilter } from "mongoose"
+import { withBasePath } from "@/lib/base-path"
 import { foldAccents } from "@/features/campaign-shared/journal/search"
 import { nameScore } from "../../analysis/matching"
 import { catalogKindOf, type JournalCatalogKind } from "../../journal/constants"
@@ -12,6 +13,7 @@ import { catalogNames } from "../journal/catalog"
 import { entryDtos } from "../journal/dto"
 import { findVisibleEntry } from "../journal/entries"
 import { withoutJournalLinks } from "../journal/markdown"
+import { subjectIds, subjectKey } from "../journal/subjects"
 import type { JournalViewer } from "../journal/visibility"
 
 /** Registros do mundo para o mestre (DND-124). A rota confere a propriedade da campanha antes de chamar qualquer leitura. */
@@ -22,17 +24,37 @@ export const excerptOf = (body: string, max = 160) => withoutJournalLinks(body).
 
 interface Sheet extends WorldSheetDto {
     monster: string | null
+    /** Instâncias da mesma origem são cópias umas das outras; sem origem, a ficha é única. */
+    source: string | null
+    origin: WorldUnlinkedDto["origin"]
+    memberId: string | null
+    detail: string
+    portraitUrl: string | null
+    createdAt: string | null
 }
 
 async function loadSheets(campaignId: string, only?: { characters: string[]; npcs: string[] }): Promise<Sheet[]> {
     const filter = { campaignId, active: true }
+    const common = (row: { _id: unknown; portraitKey?: string | null; createdAt?: Date }, section: string) => ({
+        id: String(row._id),
+        portraitUrl: row.portraitKey ? withBasePath(`/api/campaigns/${campaignId}/${section}/${String(row._id)}/portrait`) : null,
+        createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
+    })
     const [characters, npcs] = await Promise.all([
-        only && !only.characters.length ? [] : Characters.find(only ? { ...filter, _id: { $in: only.characters } } : filter).select({ "sheet.name": 1, revision: 1 }).sort({ _id: 1 }).limit(WORLD_LIMITS.unlinked).lean(),
-        only && !only.npcs.length ? [] : Npcs.find(only ? { ...filter, _id: { $in: only.npcs } } : filter).select({ "statBlock.name": 1, revision: 1, instanceNumber: 1, sourceKind: 1, sourceId: 1 }).sort({ _id: 1 }).limit(WORLD_LIMITS.unlinked).lean(),
+        only && !only.characters.length ? [] : Characters.find(only ? { ...filter, _id: { $in: only.characters } } : filter).select({ "sheet.name": 1, "sheet.class": 1, "sheet.level": 1, memberId: 1, portraitKey: 1, createdAt: 1, revision: 1 }).sort({ _id: 1 }).limit(WORLD_LIMITS.unlinked).lean(),
+        only && !only.npcs.length ? [] : Npcs.find(only ? { ...filter, _id: { $in: only.npcs } } : filter).select({ "statBlock.name": 1, "statBlock.challengeRating": 1, portraitKey: 1, createdAt: 1, revision: 1, instanceNumber: 1, sourceKind: 1, sourceId: 1 }).sort({ _id: 1 }).limit(WORLD_LIMITS.unlinked).lean(),
     ])
     return [
-        ...characters.map((row) => ({ kind: "character" as const, id: String(row._id), name: String((row.sheet as { name?: string } | undefined)?.name || "Personagem"), revision: row.revision, instanceNumber: null, monster: null })),
-        ...npcs.map((row) => ({ kind: "npc" as const, id: String(row._id), name: String((row.statBlock as { name?: string } | undefined)?.name || "NPC"), revision: row.revision, instanceNumber: row.instanceNumber ?? null, monster: row.sourceKind === "monster" ? (row.sourceId ?? null) : null })),
+        ...characters.map((row): Sheet => {
+            const sheet = row.sheet as { name?: string; class?: string; level?: number } | undefined
+            const detail = [sheet?.class?.trim().slice(0, 60), sheet?.level ? `nível ${sheet.level}` : ""].filter(Boolean).join(", ")
+            return { ...common(row, "characters"), kind: "character", name: String(sheet?.name || "Personagem"), revision: row.revision, instanceNumber: null, monster: null, source: null, origin: null, memberId: row.memberId, detail }
+        }),
+        ...npcs.map((row): Sheet => {
+            const block = row.statBlock as { name?: string; challengeRating?: string } | undefined
+            const source = row.sourceId ? `${row.sourceKind}:${row.sourceId}` : null
+            return { ...common(row, "npcs"), kind: "npc", name: String(block?.name || "NPC"), revision: row.revision, instanceNumber: row.instanceNumber ?? null, monster: row.sourceKind === "monster" ? (row.sourceId ?? null) : null, source, origin: row.sourceKind, memberId: null, detail: block?.challengeRating ? `ND ${block.challengeRating}` : "" }
+        }),
     ]
 }
 
@@ -42,7 +64,7 @@ async function recordDtos(viewer: JournalViewer, docs: JournalEntryDoc[]): Promi
     const [entries, sheets, twins, existing] = await Promise.all([
         entryDtos(viewer, docs),
         loadSheets(viewer.campaignId, { characters: subjects.flatMap((s) => (s.kind === "character" ? [s.id] : [])), npcs: subjects.flatMap((s) => (s.kind === "npc" ? [s.id] : [])) }),
-        subjects.length ? JournalEntries.find({ ...base(viewer), "draft.subject.id": { $in: subjects.map((s) => s.id) } }).select({ "draft.subject": 1, "draft.title": 1 }).lean() : [],
+        subjects.length ? JournalEntries.find({ ...base(viewer), "draft.subject.id": subjectIds(subjects.map((s) => s.id)) }).select({ "draft.subject": 1, "draft.title": 1 }).lean() : [],
         relations.length ? JournalEntries.find({ ...base(viewer), _id: { $in: relations } }).distinct("_id") : [],
     ])
     const sheetOf = new Map(sheets.map((sheet) => [key(sheet.kind, sheet.id), sheet]))
@@ -51,24 +73,24 @@ async function recordDtos(viewer: JournalViewer, docs: JournalEntryDoc[]): Promi
     const originOf = (doc: JournalEntryDoc): { kind: JournalCatalogKind; id: string } | null => {
         if (doc.draft.catalog) return { kind: doc.draft.catalog.kind, id: doc.draft.catalog.id }
         const subject = doc.draft.subject
-        const monster = subject && sheetOf.get(key(subject.kind, subject.id))?.monster
+        const monster = subject && sheetOf.get(subjectKey(subject))?.monster
         return monster && catalogKindOf(doc.kind) === "monster" ? { kind: "monster", id: monster } : null
     }
     const names = await catalogNames(docs.flatMap((doc) => originOf(doc) ?? []))
     return docs.map((doc, i) => {
         const entry = entries[i]!
         const subject = doc.draft.subject
-        const found = subject ? sheetOf.get(key(subject.kind, subject.id)) : undefined
+        const found = subject ? sheetOf.get(subjectKey(subject)) : undefined
         const origin = originOf(doc)
         const image = entry.attachments.find((file) => file.mime.startsWith("image/"))
         return {
             entry,
-            imageUrl: entry.subject?.portraitUrl ?? image?.thumbnailUrl ?? image?.url ?? null,
+            imageUrl: entry.portraitUrl ?? image?.thumbnailUrl ?? image?.url ?? null,
             catalog: origin ? { ...origin, name: names.get(key(origin.kind, origin.id))?.name ?? null } : null,
             sheet: found ? { kind: found.kind, id: found.id, name: found.name, revision: found.revision, instanceNumber: found.instanceNumber } : null,
             sheetRemoved: Boolean(subject && !found),
             removedRelations: doc.draft.relations.flatMap((relation) => (alive.has(relation.entryId) ? [] : [{ entryId: relation.entryId, label: relation.label ?? "" }])),
-            duplicates: subject ? twins.flatMap((row) => (row.draft.subject?.kind === subject.kind && row.draft.subject.id === subject.id && String(row._id) !== entry.id ? [{ id: String(row._id), title: row.draft.title }] : [])) : [],
+            duplicates: subject ? twins.flatMap((row) => (row.draft.subject && subjectKey(row.draft.subject) === subjectKey(subject) && String(row._id) !== entry.id ? [{ id: String(row._id), title: row.draft.title }] : [])) : [],
         }
     })
 }
@@ -127,7 +149,7 @@ async function loadNames(viewer: JournalViewer, sheets: Sheet[]): Promise<Named[
         .limit(WORLD_LIMITS.names)
         .lean<JournalEntryDoc[]>()
     return docs.map(({ _id, kind, revision, draft }) => {
-        const sheet = draft.subject ? names.get(key(draft.subject.kind, draft.subject.id)) : undefined
+        const sheet = draft.subject ? names.get(subjectKey(draft.subject)) : undefined
         return { names: [draft.title, ...(draft.aliases ?? []).map((alias) => alias.name), ...(sheet ? [sheet] : [])], linked: Boolean(sheet), match: { id: String(_id), kind, title: draft.title, excerpt: excerptOf(draft.body, 120), revision } }
     })
 }
@@ -144,18 +166,21 @@ export async function findMatches(viewer: JournalViewer, name: string): Promise<
     return matching(await loadNames(viewer, await loadSheets(viewer.campaignId)), name)
 }
 
-/** Fichas da mesa fora do mundo. Cinco cópias de "Goblin" aparecem como um grupo; nada é criado sozinho. */
+/**
+ * Fichas da mesa fora do mundo. Cinco cópias do mesmo Goblin aparecem como um grupo; homônimos de origens diferentes são
+ * indivíduos distintos e ficam separados. Nada é criado sozinho.
+ */
 export async function listUnlinked(viewer: JournalViewer): Promise<WorldUnlinkedDto[]> {
     const [sheets, linked] = await Promise.all([loadSheets(viewer.campaignId), JournalEntries.find({ ...base(viewer), "draft.subject": { $ne: null } }).select({ "draft.subject": 1 }).lean()])
-    const taken = new Set(linked.map((row) => key(row.draft.subject!.kind, row.draft.subject!.id)))
+    const taken = new Set(linked.map((row) => subjectKey(row.draft.subject!)))
     const free = sheets.filter((sheet) => !taken.has(key(sheet.kind, sheet.id)))
     if (!free.length) return []
     const names = await loadNames(viewer, sheets)
     const groups = new Map<string, WorldUnlinkedDto>()
     for (const sheet of free) {
-        const id = key(sheet.kind, nameKey(sheet.name))
-        const group = groups.get(id) ?? { kind: sheet.kind, name: sheet.name, sheets: [], matches: matching(names, sheet.name) }
-        group.sheets.push({ id: sheet.id, instanceNumber: sheet.instanceNumber })
+        const id = sheet.source ? `${sheet.source}:${nameKey(sheet.name)}` : key(sheet.kind, sheet.id)
+        const group = groups.get(id) ?? { kind: sheet.kind, name: sheet.name, origin: sheet.origin, memberId: sheet.memberId, detail: sheet.detail, sheets: [], matches: matching(names, sheet.name) }
+        group.sheets.push({ id: sheet.id, instanceNumber: sheet.instanceNumber, portraitUrl: sheet.portraitUrl, createdAt: sheet.createdAt })
         groups.set(id, group)
     }
     return [...groups.values()]

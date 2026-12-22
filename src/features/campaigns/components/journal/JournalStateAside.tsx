@@ -16,12 +16,23 @@ import type { JournalSummaryDto } from "../../journal/types"
 import { isJournalConflict, toastJournalConflict, useCampaignJournalActions } from "../../hooks/useCampaignJournal"
 import { CampaignJournalTargetLink } from "./journal-navigation"
 
-/** Situação atual publicada (um único estado para o grupo) e as missões ativas; o mestre edita o rascunho e publica. */
-export function JournalStateAside({ summary, color }: { summary: JournalSummaryDto; color: string }) {
+/**
+ * Situação atual publicada (um único estado para o grupo) e as missões ativas; o mestre edita o rascunho e publica.
+ * Com `preparing`, o card mostra o rascunho do mestre e diz se o grupo já o vê.
+ */
+export function JournalStateAside({ summary, color, preparing = false }: { summary: JournalSummaryDto; color: string; preparing?: boolean }) {
     const itemVariants = useStateItemVariants()
     const [editing, setEditing] = useState(false)
     const actions = useCampaignJournalActions(summary.campaignId)
     const draft = summary.canEdit ? summary.state.draft : undefined
+    // Vale também na campanha arquivada, em que o rascunho é só consulta.
+    const working = preparing ? summary.state.draft : undefined
+    const published = hasStateFields(summary.state)
+    const badge = working ? (
+        <RarityChip color={!published ? rarityColors.common : working.dirty ? rarityColors.legendary : rarityColors.uncommon}>{!published ? "Só na preparação" : working.dirty ? "Alterações não publicadas" : "Publicado"}</RarityChip>
+    ) : draft?.dirty ? (
+        <RarityChip color={rarityColors.legendary}>Rascunho não publicado</RarityChip>
+    ) : undefined
     const quests = summary.activeQuests.length > 0 && (
         <motion.div variants={itemVariants} className="space-y-1.5 border-t border-white/10 pt-3" data-testid="journal-active-quests">
             <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-white/50">
@@ -41,16 +52,18 @@ export function JournalStateAside({ summary, color }: { summary: JournalSummaryD
     return (
         <>
             <StateCard
-                state={summary.state}
+                state={working ?? summary.state}
                 color={color}
                 emptyText={
-                    draft && hasStateFields(draft)
-                        ? "O rascunho está salvo, mas o grupo ainda não o vê. Publique quando estiver pronto."
-                        : summary.canEdit
-                          ? "Nada publicado ainda. Escreva a cena, o local e a decisão aguardada para o grupo."
-                          : "O mestre ainda não publicou a situação atual da campanha."
+                    working && published
+                        ? "O rascunho está vazio, mas o grupo ainda vê a situação publicada."
+                        : draft && hasStateFields(draft)
+                          ? "O rascunho está salvo, mas o grupo ainda não o vê. Publique quando estiver pronto."
+                          : summary.canEdit
+                            ? "Nada publicado ainda. Escreva a cena, o local e a decisão aguardada para o grupo."
+                            : "O mestre ainda não publicou a situação atual da campanha."
                 }
-                badge={draft?.dirty ? <RarityChip color={rarityColors.legendary}>Rascunho não publicado</RarityChip> : undefined}
+                badge={badge}
                 extra={quests || undefined}
                 collapsible
                 headerActions={

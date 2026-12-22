@@ -10,6 +10,7 @@ import { missing } from "../access"
 import { claimSubject, conflict, createEntryIn, entryCreated, ownerTransaction } from "../journal/entries"
 import { searchText } from "../journal/dto"
 import { notifyJournal } from "../journal/realtime"
+import { subjectIds, subjectKey } from "../journal/subjects"
 
 /** Vínculo entre o registro do mundo e a ficha da mesa (DND-124). Uma ficha pertence a um só registro. */
 
@@ -35,7 +36,7 @@ export async function linkRecord({ campaignId, userId }: Author, entryId: string
     const doc = await JournalEntries.findOne({ campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
     if (!doc) throw missing()
     const current = doc.draft.subject
-    if (current?.kind === subject.kind && current.id === subject.id) return false
+    if (current && subjectKey(current) === subjectKey(subject)) return false
     if (revision !== null && doc.revision !== revision) throw conflict()
     if (doc.kind !== "character" && doc.kind !== "npc") throw new DomainError(400, "Só personagens e NPCs têm ficha.", "INVALID_REFERENCE")
     if (current && (await sheetName(campaignId, current, session)) !== null) throw new DomainError(409, "Este registro já tem uma ficha na mesa.", "RECORD_LINKED")
@@ -52,7 +53,7 @@ export async function linkRecord({ campaignId, userId }: Author, entryId: string
 export async function renameRecords({ campaignId, userId }: Author, subject: Subject, before: string, after: string, session: ClientSession) {
     const [from, to] = [before, after].map((name) => name.trim().slice(0, JOURNAL_LIMITS.title).trim()) as [string, string]
     if (!from || !to || from === to) return []
-    const docs = await JournalEntries.find({ campaignId, deletedAt: null, "draft.subject.id": subject.id, "draft.subject.kind": subject.kind, "draft.title": from }).session(session).lean<JournalEntryDoc[]>()
+    const docs = await JournalEntries.find({ campaignId, deletedAt: null, "draft.subject.id": subjectIds([subject.id]), "draft.subject.kind": subject.kind, "draft.title": from }).session(session).lean<JournalEntryDoc[]>()
     for (const doc of docs) {
         const search = searchText({ ...doc.draft, title: to })
         await JournalEntries.updateOne({ _id: doc._id }, { $set: { "draft.title": to, "draft.search": search, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })

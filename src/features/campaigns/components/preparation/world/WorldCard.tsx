@@ -1,6 +1,6 @@
 "use client"
 
-import { FileUser, Library, TriangleAlert } from "lucide-react"
+import { FileUser, Library, Link2, TriangleAlert } from "lucide-react"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { rarityColors } from "@/lib/config/colors"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../../journal/constants"
@@ -8,6 +8,8 @@ import type { WorldRecordDto } from "../../../world/types"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
 import { EntryStatusChip } from "../../journal/journal-ui"
 import { PreparationThumbnail } from "../PreparationThumbnail"
+
+const RELATIONS_SHOWN = 3
 
 /** Resumo de um registro na lista; o cartão inteiro abre o registro. */
 export function WorldCard({ record, onOpen }: { record: WorldRecordDto; onOpen: () => void }) {
@@ -63,6 +65,18 @@ export function WorldCard({ record, onOpen }: { record: WorldRecordDto; onOpen: 
                     <span className="flex items-center gap-1 text-xs text-white/60">
                         <Library className="size-3 shrink-0" aria-hidden />
                         <span className="truncate">Catálogo: {catalog.name}</span>
+                    </span>
+                )}
+                {entry.relations.length > 0 && (
+                    <span className="flex items-start gap-1 text-xs text-white/60">
+                        <Link2 className="mt-0.5 size-3 shrink-0" aria-hidden />
+                        <span className="line-clamp-2 min-w-0 break-words">
+                            {entry.relations
+                                .slice(0, RELATIONS_SHOWN)
+                                .map((relation) => (relation.label ? `${relation.label}: ${relation.title}` : relation.title))
+                                .join(" · ")}
+                            {entry.relations.length > RELATIONS_SHOWN && ` · +${entry.relations.length - RELATIONS_SHOWN}`}
+                        </span>
                     </span>
                 )}
                 {warning && (
