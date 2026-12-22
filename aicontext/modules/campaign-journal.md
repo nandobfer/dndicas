@@ -111,6 +111,9 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - Na retomada, mensagem que depende de fonte perdida vira "Conteúdo
   indisponível: seu acesso a esta fonte mudou." na tela e no histórico do modelo; links inventados viram texto puro antes
   de gravar. Ressalva: texto do modelo que não veio de ferramenta não é rastreável.
+- Auditoria das conversas (`AgenteOpex`): criar, renomear, arquivar e excluir gravam só o id da sessão e da campanha, os
+  campos alterados, a situação de arquivada e a contagem de mensagens. Nunca o título nem outro texto da conversa: quem tem
+  `audit.view` pode não ter vínculo com a campanha, e a revogação de uma fonte não alcança a auditoria.
 - UI: `CampaignOpexScopeProvider` sobrescreve `apiBase`, `queryPrefix`, `tabsKey` e canal; o `OpexPanel` aparece embutido
   na aba "Consultar". `endUser` = id do usuário; origem de consumo `opex-agent-campaign`.
 
@@ -123,6 +126,6 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - `tests/backend/campaigns/journal/agent.test.ts`: lista fechada de ferramentas, 403/404 do escopo, sessões isoladas,
   ferramentas filtradas, revogação no meio da conversa, redação na retomada, links inventados e a migração do Perfix.
 - `tests/backend/campaigns/journal/agent-turn.test.ts`: turnos reais pela rota com o modelo simulado (herança de fontes,
-  lista antes do detalhe, revogação com a geração pausada, perda do vínculo com o stream aberto, pista citada só por link, contagem revogada e renomeação durante a limpeza do título).
+  lista antes do detalhe, revogação com a geração pausada, perda do vínculo com o stream aberto, pista citada só por link, contagem revogada, renomeação durante a limpeza do título e auditoria gravada sem títulos).
 - `tests/backend/campaigns/journal/links.test.ts` e `tests/frontend/campaigns/journal/journal.test.tsx` (janela, navegação
   local, agente embutido, editor do mestre com conflito, descarte e destinatários).

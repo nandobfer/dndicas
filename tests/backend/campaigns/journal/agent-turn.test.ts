@@ -23,7 +23,8 @@ vi.mock("@/lib/ai/stream", () => ({
 }))
 vi.mock("@/lib/ai/consumption", () => ({ recordAiConsumption: vi.fn(async () => undefined) }))
 vi.mock("@/features/ai/server/memory-block", () => ({ memoryBlock: vi.fn(async () => "") }))
-vi.mock("@/lib/db", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/db")>()), dbConnect: vi.fn(), recordAudit: vi.fn() }))
+vi.mock("@/lib/db", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/db")>()), dbConnect: vi.fn() }))
+vi.mock("@/core/database/db", () => ({ default: vi.fn() }))
 vi.mock("@/features/opex-agent/server/hub", async (importOriginal) => {
     const hub = await importOriginal<typeof import("@/features/opex-agent/server/hub")>()
     return {
@@ -38,6 +39,7 @@ vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
 vi.mock("@/features/opex-agent/server/titler", () => ({ refreshSessionTitle: m.title }))
 vi.mock("@/features/auth/server/actor", () => ({
     requirePermissionActor: async () => ({ id: U.A, name: "Ana", role: "user", permissions: PERMISSIONS }),
+    denyUnlessPermission: async () => null,
 }))
 vi.mock("@/features/opex-agent/server/scope", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/features/opex-agent/server/scope")>()),
@@ -51,7 +53,10 @@ vi.mock("@/features/opex-agent/server/settings", async (importOriginal) => ({
     opexAvailability: vi.fn(async () => ({ available: true, reason: null })),
 }))
 
+import { GET as readAuditLog } from "@/app/api/audit-logs/[id]/route"
 import { journalAgentRoute } from "@/features/campaigns/server/journal/agent-route"
+import { createSession, deleteSession, updateSession } from "@/features/opex-agent/server/sessions"
+import AuditLog from "@/features/perfix/server/audit"
 
 type Tools = Record<string, { execute: (input: unknown, options: unknown) => Promise<unknown> }>
 interface TurnOptions {
@@ -292,4 +297,41 @@ describe("revogação de fonte na conversa", () => {
         expect(text).not.toContain("Resposta final.")
         await settled(session, 2)
     }, 30000)
+})
+
+describe("auditoria das conversas", () => {
+    /** O que a API de auditoria devolve sobre a sessão, na ordem em que foi gravado. */
+    async function audited(session: string) {
+        const logs = await AuditLog.find({ documentId: session }).sort({ _id: 1 }).lean<{ _id: unknown }[]>()
+        return Promise.all(logs.map(async ({ _id }) => (await (await readAuditLog(new NextRequest("http://localhost/api/audit-logs/x"), { params: Promise.resolve({ id: String(_id) }) })).json()).data))
+    }
+
+    it("criar, arquivar, renomear e excluir pela rota não gravam o título, automático ou manual", async () => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { entries: [clue], notes: [], recordings: [] } } })
+        await data(call(`sessions/${session}`, "PATCH", { archived: true }))
+        await data(call(`sessions/${session}`, "PATCH", { title: "Segredo do poço" }))
+        await data(call(`sessions/${session}`, "DELETE"))
+
+        const logs = await audited(session)
+        expect(logs.map((log) => [log.action, log.details])).toEqual([
+            ["CRIAR", { depois: { campanha: id } }],
+            ["ATUALIZAR", { antes: { campanha: id, arquivada: false }, depois: { campanha: id, arquivada: true, campos: ["archived"] } }],
+            ["ATUALIZAR", { antes: { campanha: id, arquivada: true }, depois: { campanha: id, arquivada: true, campos: ["title"] } }],
+            ["EXCLUIR", { antes: { campanha: id, mensagens: 0 } }],
+        ])
+        expect(JSON.stringify(logs)).not.toMatch(/poço|titulo/i)
+    })
+
+    it("a conversa do Agente Opex fora de campanha segue auditada com o título", async () => {
+        const scope = { kind: "user", actor: { id: U.A, name: "Ana", role: "user", permissions: PERMISSIONS } } as unknown as Parameters<typeof createSession>[1]
+        const { id: session } = await createSession(U.A, scope)
+        await updateSession(session, { title: "Regras de magia" }, U.A, scope)
+        await deleteSession(session, U.A, scope)
+        expect((await audited(session)).map((log) => log.details)).toEqual([
+            { depois: { titulo: expect.any(String) } },
+            { antes: { titulo: expect.any(String), arquivada: false }, depois: { titulo: "Regras de magia", arquivada: false } },
+            { antes: { titulo: "Regras de magia", mensagens: 0 } },
+        ])
+    })
 })

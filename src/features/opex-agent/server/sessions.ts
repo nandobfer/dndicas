@@ -133,6 +133,14 @@ export async function getSessionDetail(id: string, scope: OpexServerScope): Prom
     return { session: toSessionDto(session), messages: messages.map(toMessageDto) }
 }
 
+/**
+ * O título na auditoria. Conversa do diário (DND-102): fica de fora, porque pode derivar de fonte privada e quem lê a
+ * auditoria (`audit.view`) não precisa ter vínculo com a campanha; vai só o id da campanha.
+ */
+function auditTitle(doc: Pick<IOpexSession, "title" | "campaignId">): Record<string, unknown> {
+    return doc.campaignId ? { campanha: String(doc.campaignId) } : { titulo: doc.title }
+}
+
 /** Validade da sessão de visitante a partir de agora (renovada a cada turno). */
 export async function anonymousExpiry(now = new Date()): Promise<Date> {
     const { loadOpexSettings } = await import("./settings")
@@ -151,7 +159,7 @@ export async function createSession(actorId: string, scope: OpexServerScope): Pr
         campaignId: scope.kind === "user" ? (scope.campaign?.id ?? null) : null,
         expiresAt: scope.kind === "anonymous" ? await anonymousExpiry() : null,
     })
-    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: doc._id.toString(), acao: AcaoAuditoria.CRIAR, depois: { titulo: doc.title } })
+    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: doc._id.toString(), acao: AcaoAuditoria.CRIAR, depois: auditTitle(doc) })
     await publishSessionUpdated(doc._id.toString())
     return toSessionDto(doc.toObject() as SessionDoc)
 }
@@ -168,8 +176,8 @@ export async function updateSession(id: string, input: { title?: string; archive
         entidade: OPEX_AUDIT_ENTITY,
         entidadeId: id,
         acao: AcaoAuditoria.ATUALIZAR,
-        antes: { titulo: before.title, arquivada: before.archived },
-        depois: { titulo: doc.title, arquivada: doc.archived },
+        antes: { ...auditTitle(before), arquivada: before.archived },
+        depois: { ...auditTitle(doc), arquivada: doc.archived, ...(doc.campaignId ? { campos: Object.keys(input) } : {}) },
     })
     await publishSessionUpdated(id)
     const [visible] = await visibleSessions([doc], scope)
@@ -208,6 +216,6 @@ export async function deleteSession(id: string, actorId: string, scope: OpexServ
     const session = await loadSession(id, scope)
     // Arquivos primeiro (objetos no storage + metadados), depois o resto da sessão.
     await purgeSession(session._id)
-    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: id, acao: AcaoAuditoria.EXCLUIR, antes: { titulo: session.title, mensagens: session.messageCount } })
+    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: id, acao: AcaoAuditoria.EXCLUIR, antes: { ...auditTitle(session), mensagens: session.messageCount } })
     await publishSessionDeleted(session, id)
 }
