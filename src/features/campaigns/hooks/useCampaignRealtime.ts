@@ -51,7 +51,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         const world = ({ campaignId }: { campaignId: string }) => {
             for (const section of ["world", "subjects"]) void client.invalidateQueries({ queryKey: [...campaignJournalKey(userId, campaignId), section] })
         }
-        const overviewEvents = [CAMPAIGN_EVENTS.table, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory, CAMPAIGN_EVENTS.analysis, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.materials]
+        const overviewEvents = [CAMPAIGN_EVENTS.table, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory, CAMPAIGN_EVENTS.analysis, CAMPAIGN_EVENTS.plan]
         const overview = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: preparationOverviewKey(userId, campaignId) })
         }

@@ -125,11 +125,10 @@ const openWorld = async (ui: ReactElement = <Windowed />) => {
 }
 
 describe("áreas da central", () => {
-    it("o mestre recebe Visão geral, Linha do tempo e Mundo antes das áreas de sempre, sem áreas que ainda não existem", async () => {
+    it("o mestre recebe Visão geral, Linha do tempo, Mundo e Materiais antes das áreas de sempre, sem áreas que ainda não existem", async () => {
         renderWithQueryClient(<Windowed />)
-        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Mundo", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
+        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Mundo", "Materiais", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
         expect(await screen.findByText("Registre alguém do seu mundo")).toBeTruthy()
-        expect(screen.queryByText(/Materiais/)).toBeNull()
     })
 
     it("sem navegação (lobby e combate) continuam as cinco abas e nada do mundo é consultado", () => {

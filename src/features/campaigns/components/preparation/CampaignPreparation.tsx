@@ -1,7 +1,7 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { Compass, Globe2, Layers, Route, Users, Shield, Map as MapIcon } from "lucide-react"
+import { Compass, FileStack, Globe2, Layers, Route, Users, Shield, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
@@ -17,15 +17,19 @@ import { PreparationOverview } from "./overview/PreparationOverview"
 import { PreparationLinks } from "./world/PreparationLinks"
 import { WorldView } from "./world/WorldView"
 import { TimelineSkeleton } from "./timeline/TimelineSkeleton"
+import { MaterialsSkeleton } from "./materials/MaterialsSkeletons"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
 
 const Timeline = lazy(() => import("./timeline/TimelineView").then((m) => ({ default: m.TimelineView })))
 
+const Materials = lazy(() => import("./materials/MaterialsView").then((m) => ({ default: m.MaterialsView })))
+
 const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     "visao-geral": "overview",
     "linha-do-tempo": "timeline",
     mundo: "world",
+    materiais: "materials",
     personagens: "characters",
     npcs: "npcs",
     mapas: "maps",
@@ -39,7 +43,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo" e "Mundo", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Mundo" e "Materiais", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -91,6 +95,7 @@ export function CampaignPreparation({
                                       { id: "overview" as const, label: "Visão geral", icon: Compass },
                                       { id: "timeline" as const, label: "Linha do tempo", icon: Route },
                                       { id: "world" as const, label: "Mundo", icon: Globe2 },
+                                      { id: "materials" as const, label: "Materiais", icon: FileStack },
                                   ]
                                 : []),
                             { id: "characters", label: "Personagens", icon: Users },
@@ -124,6 +129,13 @@ export function CampaignPreparation({
                 {central && mounted("world") && (
                     <PreparationPanel scope={scope} id="world" active={tab === "world"}>
                         <WorldView campaign={campaign} navigation={central} active={tab === "world"} />
+                    </PreparationPanel>
+                )}
+                {central && mounted("materials") && (
+                    <PreparationPanel scope={scope} id="materials" active={tab === "materials"}>
+                        <Suspense fallback={<MaterialsSkeleton />}>
+                            <Materials campaign={campaign} navigation={central} active={tab === "materials"} />
+                        </Suspense>
                     </PreparationPanel>
                 )}
                 {mounted("characters") && (
