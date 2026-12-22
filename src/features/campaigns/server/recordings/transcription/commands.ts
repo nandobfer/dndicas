@@ -1,4 +1,4 @@
-import mongoose from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
@@ -6,6 +6,7 @@ import { logger } from "@/lib/logger"
 import { deployment } from "@/lib/integrations/deployment"
 import { sessions, transcripts, tracks, chunks, lines, edits, people, events, type EditDoc, type LineDoc, type Recording } from "../../../models/recordings"
 import { NARRATION_LABEL, UNKNOWN_CHARACTER_LABEL, normalizeSearch, type CharacterRef } from "../../../recordings/transcript-types"
+import { analyses } from "../../../models/session-analysis"
 import { requireCampaignOwner, missing } from "../../access"
 import { notify } from "../realtime"
 import { loadCast, type Cast } from "./attribution"
@@ -146,6 +147,9 @@ export async function retryTranscript(id: string, user: string, rid: string, inp
 
 type Change = EditDoc["changes"][number]
 
+/** A análise já iniciada (DND-103) fica desatualizada; reprocessar é decisão do mestre. */
+const outdateAnalysis = (rid: string, session: ClientSession) => analyses().updateOne({ _id: rid, status: { $ne: "disabled" } }, { $set: { stale: true }, $inc: { revision: 1 } }, { session })
+
 /** Correção de uma linha: texto, falante e personagem, com histórico. */
 export async function editLine(id: string, user: string, rid: string, lineId: string, input: z.infer<typeof lineCommand>) {
     const campaignId = String((await requireCampaignOwner(id, user))._id)
@@ -192,6 +196,7 @@ export async function editLine(id: string, user: string, rid: string, lineId: st
         if (!saved.modifiedCount) throw conflict()
         await edits().insertOne({ _id: `${key}:${lineId}`, operation: key, session: rid, line: lineId, actor: user, at: Date.now(), revision, kind: "edit", changes }, { session })
         await transcripts().updateOne({ _id: rid }, { $inc: { revision: 1 } }, { session })
+        await outdateAnalysis(rid, session)
         return { revision, changes }
     })
     if (result.changes.length) {
@@ -250,7 +255,10 @@ export async function attributeLines(id: string, user: string, rid: string, inpu
             )
             out.push({ id: line._id, revision })
         }
-        if (out.length) await transcripts().updateOne({ _id: rid }, { $inc: { revision: 1 } }, { session })
+        if (out.length) {
+            await transcripts().updateOne({ _id: rid }, { $inc: { revision: 1 } }, { session })
+            await outdateAnalysis(rid, session)
+        }
         return out
     })
     if (result.length) {

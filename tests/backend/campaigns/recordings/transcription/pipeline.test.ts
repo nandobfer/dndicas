@@ -467,8 +467,9 @@ describe("correções, permissões e avisos", () => {
 
     it("avisa o público certo só com campanha e revisão", async () => {
         await ready()
-        for (const [channels, , payload] of mock.notify.mock.calls) {
-            expect(Object.keys(payload).sort()).toEqual(["campaignId", "revision"])
+        for (const [channels, event, payload] of mock.notify.mock.calls) {
+            // O fim da transcrição também avisa a análise (DND-103), só com ids.
+            expect(Object.keys(payload).sort()).toEqual(event === "campaigns.analysis.changed" ? ["campaignId", "recordingId"] : ["campaignId", "revision"])
             expect(channels.length).toBeGreaterThan(0)
         }
         mock.notify.mockClear()

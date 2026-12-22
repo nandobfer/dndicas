@@ -272,6 +272,9 @@ export async function recoverRecordings() {
     await import("./transcription/worker")
         .then((m) => m.recoverTranscripts())
         .catch(() => logger.warn("Retomada da transcrição pendente."))
+    await import("../analysis/worker")
+        .then((m) => m.recoverAnalyses())
+        .catch(() => logger.warn("Retomada da análise pendente."))
 }
 export async function refreshCampaign(campaignId: string) {
     if (mongoose.connection.readyState !== 1) return

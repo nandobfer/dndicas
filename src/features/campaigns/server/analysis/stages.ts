@@ -1,0 +1,181 @@
+import { natureLabels, type Nature } from "../../analysis/constants"
+import { parseAnalysis, parseDigest, parseFeats, parseRecap, type DigestAnswer } from "../../analysis/schema"
+import { windowsOf } from "../../analysis/windows"
+import { lines, type LineDoc, type Recording } from "../../models/recordings"
+import type { Evidence, ItemDoc } from "../../models/session-analysis"
+import { describeCombat, usable, type SessionFacts } from "./facts"
+import type { Draft } from "./items"
+import { analysisPrompt, digestPrompt, featsPrompt, recapPrompt, roleOf, type Coded } from "./prompts"
+
+/**
+ * Etapas com IA (DND-103). Cada uma monta a entrada, valida a resposta e diz quais itens grava. O servidor decide a
+ * natureza e a evidência: código citado que não existe é descartado, e `ocorreu` sem sustentação vira `intencao`.
+ */
+export type DigestEvent = Omit<DigestAnswer, "refs"> & { evidence: Evidence[] }
+export type StageInput = { r: Recording; facts: SessionFacts; events: DigestEvent[] }
+export type AiStage = {
+    prompt: string
+    /** Ids por trás dos códigos: entram no hash da entrada junto com o texto. */
+    ids: unknown
+    parse: (answer: string) => unknown | null
+    drafts: (output: unknown) => { group: ItemDoc["group"]; list: Draft[] } | null
+}
+
+export const sessionWindows = async (session: string) => {
+    const all = await lines().find({ session }).sort({ at: 1, _id: 1 }).toArray()
+    // O corte vem antes do filtro de falas úteis: uma correção não muda a divisão das janelas.
+    return windowsOf(all, (line: LineDoc) => line.machine.text.length + 40)
+}
+
+const unique = (evidence: Evidence[]) => [...new Map(evidence.map((e) => [e.lineId ?? `@${e.at}`, e])).values()].sort((a, b) => a.at - b.at).slice(0, 20)
+
+export async function digestStage({ r, facts }: StageInput, n: number): Promise<AiStage | null> {
+    const windows = await sessionWindows(r._id)
+    const window = windows[n]
+    if (!window) return null
+    const from = n ? window[0]!.at : r.startedAt
+    const to = windows[n + 1]?.[0]?.at ?? r.endedAt + 1
+    const inside = <T extends { at: number }>(list: T[]) => list.filter((row) => row.at >= from && row.at < to)
+    const coded = window.filter(usable).map((line, i) => ({ code: `L${i + 1}`, line, role: roleOf(line, facts) }))
+    if (!coded.length) return null
+    const combat = inside(facts.combat).flatMap((fact) => {
+        const text = describeCombat(fact)
+        return text ? [{ at: fact.at, text }] : []
+    })
+    const table = [
+        ...combat.map((row, i) => ({ ...row, code: `F${i + 1}` })),
+        ...inside(facts.rolls).map((roll, i) => ({ at: roll.at, code: `R${i + 1}`, text: `${roll.actor} rolou ${roll.dice} dado(s)${roll.label ? ` (${roll.label})` : ""}: total ${roll.total}${roll.natural === 20 ? ", 20 natural" : roll.natural === 1 ? ", 1 natural" : ""}` })),
+        ...inside(facts.markers).map((mark, i) => ({ at: mark.at, code: `M${i + 1}`, text: `Momento marcado pelo mestre: ${mark.title}` })),
+    ].sort((a, b) => a.at - b.at)
+    const known = new Map<string, { evidence: Evidence; proves: boolean }>([
+        ...coded.map(({ code, line, role }) => [code, { evidence: { lineId: line._id, at: line.at }, proves: role.narration }] as const),
+        ...table.map(({ code, at }) => [code, { evidence: { lineId: null, at }, proves: code.startsWith("F") }] as const),
+    ])
+    return {
+        prompt: digestPrompt({ facts, startedAt: r.startedAt, lines: coded, table }),
+        ids: coded.map(({ line }) => line._id),
+        parse: (answer) =>
+            parseDigest(answer)?.map(({ refs, nature, ...event }): DigestEvent => {
+                const cited = refs.flatMap((code) => known.get(code) ?? [])
+                return { ...event, nature: nature === "ocorreu" && !cited.some((c) => c.proves) ? "intencao" : nature, evidence: unique(cited.map((c) => c.evidence)) }
+            }) ?? null,
+        drafts: () => null,
+    }
+}
+
+type Source = { nature: Nature; evidence: Evidence[] }
+const coded = (events: DigestEvent[]) => {
+    const useful = events.filter((event) => event.nature !== "fora")
+    const list: Coded[] = useful.map((event, i) => ({ code: `E${i + 1}`, text: `[${event.type}, ${natureLabels[event.nature]}] ${event.text}${event.about.length ? ` (${event.about.join(", ")})` : ""}` }))
+    return { list, known: new Map<string, Source>(useful.map((event, i) => [`E${i + 1}`, event])) }
+}
+/** Só é fato o item cujas fontes são todas fatos: uma intenção citada junto rebaixa o conjunto. */
+function settleNature(claimed: Nature, sources: Source[]): Nature {
+    if (claimed !== "ocorreu") return claimed
+    if (sources.length && sources.every((s) => s.nature === "ocorreu")) return "ocorreu"
+    return sources.length && sources.every((s) => s.nature === "hipotese") ? "hipotese" : "intencao"
+}
+const resolve = (refs: string[], known: Map<string, Source>) => {
+    const sources = refs.flatMap((code) => known.get(code) ?? [])
+    return { sources, evidence: unique(sources.flatMap((s) => s.evidence)) }
+}
+const alertsOf = (evidence: Evidence[]): Draft["alerts"] => (evidence.length ? [] : ["evidence"])
+
+export function recapStage({ facts, events }: StageInput): AiStage | null {
+    const { list, known } = coded(events)
+    if (!list.length) return null
+    type Output = { title: string; summary: { text: string; evidence: Evidence[] }; items: { section: string; nature: Nature; text: string; evidence: Evidence[] }[] }
+    return {
+        prompt: recapPrompt(facts, list),
+        ids: [...known.values()].map((s) => s.evidence),
+        parse: (answer): Output | null => {
+            const value = parseRecap(answer)
+            if (!value) return null
+            return {
+                title: value.title,
+                summary: { text: value.summary.text, evidence: resolve(value.summary.refs, known).evidence },
+                items: value.items.flatMap((item) => {
+                    const { sources, evidence } = resolve(item.refs, known)
+                    const nature = settleNature(item.nature, sources)
+                    if (nature === "fora") return []
+                    // O que não ocorreu nunca aparece como decisão, descoberta ou consequência consumada.
+                    const section = nature === "intencao" ? "plan" : nature === "hipotese" && !["mystery", "hook"].includes(item.section) ? "mystery" : item.section
+                    return [{ section, nature, text: item.text, evidence }]
+                }),
+            }
+        },
+        drafts: (output) => {
+            const value = output as Output
+            return {
+                group: "recap",
+                list: [
+                    { section: "summary", identity: "summary", machine: { title: value.title, text: value.summary.text }, evidence: value.summary.evidence, alerts: alertsOf(value.summary.evidence) },
+                    ...value.items.map(({ section, nature, text, evidence }): Draft => ({ section, nature, machine: { text }, evidence, alerts: alertsOf(evidence) })),
+                ],
+            }
+        },
+    }
+}
+
+export function analysisStage({ facts, events }: StageInput): AiStage | null {
+    const { list, known } = coded(events)
+    if (!list.length) return null
+    const table = facts.combat.flatMap((fact) => {
+        const text = describeCombat(fact)
+        return text ? [{ text, evidence: [{ lineId: null, at: fact.at }] }] : []
+    })
+    table.forEach((row, i) => known.set(`F${i + 1}`, { nature: "ocorreu", evidence: row.evidence }))
+    type Output = { section: string; nature: Nature; about: string; text: string; evidence: Evidence[] }[]
+    return {
+        prompt: analysisPrompt(
+            facts,
+            list,
+            table.map((row, i) => ({ code: `F${i + 1}`, text: row.text })),
+        ),
+        ids: [...known.values()].map((s) => s.evidence),
+        parse: (answer): Output | null =>
+            parseAnalysis(answer)?.flatMap(({ refs, ...item }) => {
+                const { sources, evidence } = resolve(refs, known)
+                const nature = settleNature(item.nature, sources)
+                return nature === "fora" ? [] : [{ ...item, nature, evidence }]
+            }) ?? null,
+        drafts: (output) => ({
+            group: "analysis",
+            list: (output as Output).map(({ section, nature, about, text, evidence }) => ({ section, nature, machine: { about, text }, evidence, alerts: alertsOf(evidence) })),
+        }),
+    }
+}
+
+/** Feitos narrativos: exigem evidência de algo que ocorreu; sem ela, a sugestão é descartada. */
+export function featsStage({ facts, events }: StageInput): AiStage | null {
+    const { list, known } = coded(events)
+    const players = facts.people.filter((p) => !p.owner)
+    if (!list.length || !players.length) return null
+    type Output = { member: { id: string; name: string }; title: string; reason: string; evidence: Evidence[] }[]
+    return {
+        prompt: featsPrompt(
+            facts,
+            players.map((p, i) => ({ code: `P${i + 1}`, text: p.name })),
+            list,
+        ),
+        ids: [players.map((p) => p.id), [...known.values()].map((s) => s.evidence)],
+        parse: (answer): Output | null => {
+            const count = new Map<string, number>()
+            return (
+                parseFeats(answer)?.flatMap((feat) => {
+                    const player = players[Number(/^P(\d+)$/.exec(feat.player)?.[1]) - 1]
+                    const { sources, evidence } = resolve(feat.refs, known)
+                    if (!player || !evidence.length || settleNature("ocorreu", sources) !== "ocorreu") return []
+                    const used = count.get(player.id) ?? 0
+                    if (used >= 2) return []
+                    count.set(player.id, used + 1)
+                    return [{ member: { id: player.id, name: player.name }, title: feat.title, reason: feat.reason, evidence }]
+                }) ?? null
+            )
+        },
+        drafts: (output) => ({
+            group: "feat",
+            list: (output as Output).map(({ member, title, reason, evidence }) => ({ section: "narrative", nature: "ocorreu", machine: { title, reason, members: [member] }, evidence, alerts: [] })),
+        }),
+    }
+}

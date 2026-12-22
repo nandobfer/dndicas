@@ -47,7 +47,8 @@ export type StageDoc = {
     updatedAt: number
 }
 
-export type Evidence = { lineId: string; at: number }
+/** Sem `lineId`, a evidência é um fato da mesa (rolagem ou combate) naquele instante. */
+export type Evidence = { lineId: string | null; at: number }
 export type ItemVisibility = { mode: JournalVisibilityMode; memberIds: string[] }
 export type ItemDoc = {
     _id: string
@@ -55,6 +56,8 @@ export type ItemDoc = {
     campaignId: string
     group: "recap" | "analysis" | "feat" | "highlight" | "wiki"
     section: string
+    /** Etapa que gerou o item. */
+    stage: string
     /** Identidade estável na sessão: impede duplicar em novas tentativas. */
     fingerprint: string
     order: number

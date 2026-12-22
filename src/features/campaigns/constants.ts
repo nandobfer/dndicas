@@ -5,6 +5,7 @@ export const CAMPAIGN_EVENTS = {
     media:'campaigns.media.changed', generation:'campaigns.media.generation.changed', shared:'campaigns.media.shared', mediaRevoked:'campaigns.media.revoked',
     drawings:'campaigns.drawings.changed',
     journal: 'campaigns.journal.changed',
+    analysis: 'campaigns.analysis.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',

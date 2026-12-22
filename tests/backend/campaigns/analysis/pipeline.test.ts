@@ -1,0 +1,248 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import mongoose from "mongoose"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import { defaults } from "@/features/ai/session-analysis"
+import { indexes, lines, sessions, transcripts } from "@/features/campaigns/models/recordings"
+import { analyses, analysisIndexes, items, stages } from "@/features/campaigns/models/session-analysis"
+import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
+import { holdAnalysisWorker, queueAnalysis, recoverAnalyses, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
+import { reprocessAnalysis, retryAnalysis, startAnalysis } from "@/features/campaigns/server/analysis/commands"
+import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
+import { editLine } from "@/features/campaigns/server/recordings/transcription/commands"
+import { WINDOW_CHARS } from "@/features/campaigns/analysis/windows"
+import { T0, answerFor, line, narration, op, resetWorld, seedSession, stageOf, type World } from "./fixture"
+
+const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}), settings: { current: null as unknown } }))
+vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
+vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: mock.notify }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["a", "b", "c"] }))
+vi.mock("@/features/campaigns/server/dto", () => ({ userLabels: async () => new Map() }))
+vi.mock("@/lib/ai/stream", () => ({ generateAiText: mock.generate }))
+vi.mock("@/features/ai/server/session-analysis", () => ({
+    loadSessionAnalysis: async () => ({ settings: mock.settings.current, isDefault: false, updatedAt: null }),
+    analysisAvailability: async (s: typeof defaults) => ({ available: s.analysis.enabled, reason: null }),
+}))
+
+let repl: MongoMemoryReplSet
+let world: World
+const settings = (over: Partial<typeof defaults> = {}, enabled = true) => ({ ...defaults, attempts: 2, ...over, analysis: { ...defaults.analysis, enabled, provider: "openai" as const, model: "m" } })
+const calls = (stage: string) => mock.generate.mock.calls.filter(([request]) => stageOf(request.prompt) === stage)
+const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15, costUsd: 0.01 }
+async function drain(times = 4) {
+    for (let i = 0; i < times; i++) {
+        await sweepAnalyses({ schedule: false })
+        await stages().updateMany({}, { $set: { next: 0 } })
+        await analyses().updateMany({}, { $set: { next: 0 } })
+    }
+}
+const analysis = async () => (await analyses().findOne({ _id: "s1" }))!
+const command = async () => ({ operation: op(), revision: (await analysis()).revision })
+
+beforeAll(async () => {
+    holdAnalysisWorker(true)
+    repl = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    await mongoose.connect(repl.getUri())
+    await indexes()
+    await analysisIndexes()
+}, 180000)
+afterAll(async () => {
+    await mongoose.disconnect()
+    await repl?.stop()
+})
+beforeEach(async () => {
+    vi.clearAllMocks()
+    mock.settings.current = settings()
+    mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => ({ text: answerFor(prompt), usage, durationMs: 1 }))
+    world = await resetWorld()
+})
+
+describe("fila e gatilho", () => {
+    it("roda as etapas em ordem depois da transcrição e termina pronta para revisão", async () => {
+        await queueAnalysis(await seedSession(world))
+        expect((await transcripts().findOne({ _id: "s1" }))!.analyze).toBeUndefined()
+        await drain()
+        expect(mock.generate.mock.calls.map(([request]) => stageOf(request.prompt)).at(0)).toBe("digest")
+        expect(mock.generate).toHaveBeenCalledTimes(4)
+        const dto = await readAnalysis(world.campaignId, "a", "s1")
+        expect(dto).toMatchObject({ status: "review", owner: true, stale: false, incomplete: false })
+        expect(dto.stages!.map((s) => [s.key, s.state])).toEqual([
+            ["facts", "done"],
+            ["digest:0", "done"],
+            ["recap", "done"],
+            ["analysis", "done"],
+            ["feats", "done"],
+        ])
+        expect(dto.stages![1]).toMatchObject({ model: "m", usage: { input: 10, output: 5, cost: 0.01 } })
+        // Consumo na origem própria, em nome do dono, e sem ficha nem nota do mestre no texto enviado.
+        expect(mock.generate.mock.calls[0]![0]).toMatchObject({ endUser: "a", consumption: { origin: "campaign-session-analysis", subject: "s1" } })
+        expect(JSON.stringify(mock.generate.mock.calls)).not.toContain("SEGREDO")
+        // O andamento avisa só o mestre, só com ids.
+        for (const [channels, , payload] of mock.notify.mock.calls) {
+            expect(channels).toHaveLength(1)
+            expect(Object.keys(payload).sort()).toEqual(["campaignId", "recordingId"])
+        }
+    })
+
+    it("recupera a pendência gravada quando a fila não chegou a ser criada", async () => {
+        await seedSession(world)
+        await recoverAnalyses()
+        await drain()
+        expect((await analysis()).status).toBe("review")
+        expect(mock.generate).toHaveBeenCalledTimes(4)
+    })
+
+    it("com o início manual, espera o mestre; a operação repetida não reinicia", async () => {
+        mock.settings.current = settings({ automatic: false })
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        expect((await analysis()).status).toBe("disabled")
+        expect(mock.generate).not.toHaveBeenCalled()
+        const input = await command()
+        const first = await startAnalysis(world.campaignId, "a", "s1", input)
+        expect(await startAnalysis(world.campaignId, "a", "s1", input)).toEqual(first)
+        await drain()
+        expect((await analysis()).status).toBe("review")
+        await expect(startAnalysis(world.campaignId, "b", "s1", await command())).rejects.toMatchObject({ status: 403 })
+    })
+
+    it("sem transcrição, entrega os dados da mesa e os feitos objetivos sem chamar a IA", async () => {
+        await seedSession(world, { transcript: { status: "failed", analyze: undefined }, lines: [line(1, world.members.b, "   ")] })
+        await lines().deleteMany({})
+        await DiceRolls.collection.insertOne({
+            campaignId: world.campaignId,
+            operation: op(),
+            rollId: "r1",
+            memberId: world.members.b,
+            sequence: 1,
+            createdAt: new Date(T0 + 5000),
+            author: { memberId: world.members.b, name: "Garrick", primaryColor: "#fff" },
+            result: { terms: [{ dice: "d20", quantity: 1, results: [20] }], total: 25 },
+        } as never)
+        await startAnalysis(world.campaignId, "a", "s1", { operation: op(), revision: 0 })
+        await drain()
+        const dto = await readAnalysis(world.campaignId, "a", "s1")
+        expect(mock.generate).not.toHaveBeenCalled()
+        expect(dto).toMatchObject({ status: "review", incomplete: true })
+        expect(dto.items.find((i) => i.content.key === "criticals")).toMatchObject({ group: "feat", section: "objective", content: { value: 1, members: [{ name: "Bia" }] } })
+    })
+})
+
+describe("falhas e retomada", () => {
+    it("falha de uma etapa não derruba as outras, e a nova tentativa só refaz a que falhou", async () => {
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+            if (stageOf(prompt) === "recap") throw new Error("chave sk-SEGREDO recusada")
+            return { text: answerFor(prompt), usage, durationMs: 1 }
+        })
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        const dto = await readAnalysis(world.campaignId, "a", "s1")
+        expect(dto.status).toBe("partial")
+        expect(dto.stages!.find((s) => s.key === "recap")).toMatchObject({ state: "failed", code: "provider", retrying: false, attempts: 2 })
+        expect(JSON.stringify(dto)).not.toContain("SEGREDO")
+        expect(dto.items.some((i) => i.group === "analysis")).toBe(true)
+        expect(calls("recap")).toHaveLength(2)
+
+        mock.generate.mockClear()
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => ({ text: answerFor(prompt), usage, durationMs: 1 }))
+        await retryAnalysis(world.campaignId, "a", "s1", { ...(await command()), stage: "recap" })
+        await drain()
+        expect(mock.generate).toHaveBeenCalledTimes(1)
+        expect((await analysis()).status).toBe("review")
+    })
+
+    it("resposta fora do formato conta como inválida e é repetida", async () => {
+        let first = true
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+            const broken = first
+            first = false
+            return { text: broken ? "não sei" : answerFor(prompt), usage, durationMs: 1 }
+        })
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        expect(calls("digest")).toHaveLength(2)
+        expect((await analysis()).status).toBe("review")
+    })
+
+    it("retoma depois de uma queda sem repetir o que concluiu", async () => {
+        await queueAnalysis(await seedSession(world))
+        // Queda no meio da recapitulação: outro processo assume a posse e a resposta atrasada é descartada.
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+            if (stageOf(prompt) === "recap") await analyses().updateOne({ _id: "s1" }, { $set: { claim: "outro", until: Date.now() - 1 } })
+            return { text: answerFor(prompt), usage, durationMs: 1 }
+        })
+        await sweepAnalyses({ schedule: false })
+        expect((await stages().findOne({ _id: "s1:digest:0" }))!.state).toBe("done")
+        const states = (await stages().find({ session: "s1", key: "recap" }).toArray()).map((s) => s.state)
+        expect(states).toEqual(["pending"])
+        expect(await items().countDocuments({ group: "recap" })).toBe(0)
+
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => ({ text: answerFor(prompt), usage, durationMs: 1 }))
+        await drain()
+        expect(calls("digest")).toHaveLength(1)
+        expect(await items().countDocuments({ group: "recap", section: "summary" })).toBe(1)
+        expect((await analysis()).status).toBe("review")
+    })
+
+    it("com o agente desligado, a etapa fica indisponível sem gastar tentativas", async () => {
+        await queueAnalysis(await seedSession(world))
+        mock.settings.current = settings({}, false)
+        await drain()
+        expect(mock.generate).not.toHaveBeenCalled()
+        expect((await stages().findOne({ _id: "s1:digest:0" }))!.code).toBe("unavailable")
+        expect((await stages().findOne({ _id: "s1:recap" }))!.code).toBe("dependency")
+        expect((await analysis()).status).toBe("partial")
+    })
+})
+
+describe("reprocessamento", () => {
+    it("corrigir uma fala marca como desatualizada e refaz só a janela dela", async () => {
+        const { a, b } = world.members
+        const filler = "x".repeat(WINDOW_CHARS - 200)
+        await queueAnalysis(
+            await seedSession(world, { lines: [line(1, a, `A ponte desaba atrás de vocês. ${filler}`, narration), line(2, b, "Amanhã eu mato o duque."), line(3, a, `O portão se abre. ${filler}`, narration)] }),
+        )
+        await drain()
+        expect(calls("digest")).toHaveLength(2)
+        const summary = (await items().findOne({ group: "recap", section: "summary" }))!
+        const plan = (await items().findOne({ group: "recap", section: "plan" }))!
+        await items().updateOne({ _id: summary._id }, { $set: { edit: { text: "Versão do mestre" } } })
+        await items().updateOne({ _id: plan._id }, { $set: { status: "rejected" } })
+
+        await editLine(world.campaignId, "a", "s1", "l3", { operation: op(), revision: 1, text: "O portão se abre com um estrondo." })
+        expect(await analysis()).toMatchObject({ stale: true, status: "review" })
+        mock.generate.mockClear()
+        await reprocessAnalysis(world.campaignId, "a", "s1", await command())
+        await drain()
+        expect(calls("digest")).toHaveLength(1)
+        expect(calls("digest")[0]![0].prompt).toContain("estrondo")
+        expect(await analysis()).toMatchObject({ status: "review", generation: 2 })
+        expect((await analysis()).stale).toBeUndefined()
+        // A edição e a rejeição do mestre continuam, sem itens repetidos.
+        expect(await items().findOne({ _id: summary._id })).toMatchObject({ edit: { text: "Versão do mestre" } })
+        expect(await items().find({ group: "recap", section: "plan" }).toArray()).toMatchObject([{ _id: plan._id, status: "rejected" }])
+    })
+
+    it("reprocessar sem mudança não chama a IA", async () => {
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        const before = await items().find({}).sort({ _id: 1 }).toArray()
+        mock.generate.mockClear()
+        await reprocessAnalysis(world.campaignId, "a", "s1", await command())
+        await drain()
+        expect(mock.generate).not.toHaveBeenCalled()
+        expect(await items().find({}).sort({ _id: 1 }).toArray()).toEqual(before)
+    })
+})
+
+describe("quem lê", () => {
+    it("o rascunho nunca chega ao jogador e a sessão privada não é revelada", async () => {
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        await expect(readAnalysis(world.campaignId, "b", "s1")).rejects.toMatchObject({ status: 404 })
+        await sessions().updateOne({ _id: "s1" }, { $set: { visibility: "campaign" } })
+        const dto = await readAnalysis(world.campaignId, "b", "s1")
+        expect(dto).toMatchObject({ status: "none", items: [] })
+        expect(dto).not.toHaveProperty("stages")
+        expect(dto).not.toHaveProperty("revision")
+    })
+})
