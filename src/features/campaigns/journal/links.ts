@@ -44,11 +44,21 @@ export function journalHref(campaignId: string, target?: CampaignJournalTarget):
  */
 export const ENTRY_LINK_PREFIX = "#diario:"
 export const NOTE_LINK_PREFIX = "#diario-nota:"
+/** Imagem do diário dentro do texto (DND-125): `![legenda](#diario-imagem:<id do asset>)`. */
+export const IMAGE_LINK_PREFIX = "#diario-imagem:"
 
 export const entryLink = (kind: JournalEntryKind, id: string) => `${ENTRY_LINK_PREFIX}${kind}:${id}`
 export const noteLink = (id: string) => `${NOTE_LINK_PREFIX}${id}`
+export const imageLink = (id: string) => `${IMAGE_LINK_PREFIX}${id}`
 
 const OBJECT_ID = /^[a-f0-9]{24}$/
+
+/** Asset de uma imagem do diário no texto (ou `null`). */
+export function parseJournalImage(href: string | null | undefined): string | null {
+    const value = href?.toLowerCase() ?? ""
+    const id = value.startsWith(IMAGE_LINK_PREFIX) ? value.slice(IMAGE_LINK_PREFIX.length) : ""
+    return OBJECT_ID.test(id) ? id : null
+}
 
 /** Alvo de um link interno do diário (ou `null` se não for um). Aceita `#diario:<id>` sem o tipo (o servidor completa). */
 export function parseJournalLink(href: string | null | undefined): { entryId: string; kind: JournalEntryKind | null } | { noteId: string } | null {
