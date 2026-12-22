@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import { renderHook } from "@testing-library/react"
-import { STALE_AFTER, TableSession } from "@/features/campaigns/table/realtime/session"
+import { REVALIDATE_WITHIN, STALE_AFTER, TableSession } from "@/features/campaigns/table/realtime/session"
 import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
 import { TableContext } from "@/features/campaigns/table/realtime/session"
 import { createElement } from "react"
@@ -10,20 +10,23 @@ import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import type { Control } from "@/features/campaigns/components/maps/MapViewport"
 
-const net = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), sockets: [] as { onClose: () => void; destroy: () => void; sent: { type: string }[] }[] }))
+const net = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), answer: true, sockets: [] as { onClose: () => void; destroy: () => void; sent: { type: string }[] }[] }))
 vi.mock("@/lib/api", () => ({ api: { post: net.post, get: net.get } }))
 vi.mock("@hocuspocus/provider", () => ({
     HocuspocusProvider: class {
         sent: { type: string }[] = []
         destroy = vi.fn()
         onClose: () => void
+        reply: (data: object) => void
         constructor(options: { onClose: () => void; onStateless: (m: { payload: string }) => void }) {
             this.onClose = options.onClose
+            this.reply = (data) => options.onStateless({ payload: JSON.stringify(data) })
             net.sockets.push(this)
             options.onStateless({ payload: JSON.stringify({ type: "roster", members: [{ id: "x", member: "m" }], diceSince: 0 }) })
         }
         sendStateless(data: string) {
             this.sent.push(JSON.parse(data))
+            if (net.answer && this.sent.at(-1)!.type === "combat-watch") this.reply({ type: "combat-state", snapshot: { actors: [] } })
         }
     },
 }))
@@ -36,6 +39,7 @@ beforeEach(() => {
     vi.useFakeTimers()
     hidden = false
     net.sockets.length = 0
+    net.answer = true
     net.post.mockReset().mockResolvedValue({ data: { data: { url: "ws://mesa", name: "n", token: "t" } } })
     vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden)
 })
@@ -68,7 +72,8 @@ it("ocultar encerra o gesto e apaga o cursor; voltar logo mantém a mesma conex�
     const before = sent.length
     vi.advanceTimersByTime(STALE_AFTER - 1)
     show(false)
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN * 2)
+    expect(sent.slice(before)).toContainEqual({ type: "combat-watch" })
     expect(sent.slice(before).filter((m) => ["frame", "reserve"].includes(m.type))).toEqual([])
     expect(net.sockets).toHaveLength(1)
     expect(net.post).toHaveBeenCalledOnce()
@@ -87,12 +92,44 @@ it("depois de 15 s oculta no aparelho de toque, renova o acesso com uma única c
     expect(net.post).toHaveBeenCalledTimes(2)
     stop()
 })
-it("no computador, a aba em segundo plano mantém a conexão", async () => {
+it.each([true, false])("volta curta sem resposta da sala refaz a admissão uma vez (toque: %s)", async (coarse) => {
+    const { room, stop } = await connected(coarse)
+    net.answer = false
+    show(true)
+    vi.advanceTimersByTime(10000)
+    show(false)
+    await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN - 1)
+    expect(net.sockets).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(() => expect(net.sockets).toHaveLength(2))
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(net.sockets).toHaveLength(2)
+    expect(net.sockets[0].destroy).toHaveBeenCalledOnce()
+    expect(net.post).toHaveBeenCalledTimes(2)
+    expect(room.ready).toBe(true)
+    stop()
+})
+it("esconder de novo antes da resposta não derruba a conexão em segundo plano", async () => {
+    const { stop } = await connected(false)
+    net.answer = false
+    show(true)
+    show(false)
+    show(true)
+    await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN * 2)
+    expect(net.sockets).toHaveLength(1)
+    net.answer = true
+    show(false)
+    await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN * 2)
+    expect(net.sockets).toHaveLength(1)
+    stop()
+})
+it("no computador, a aba em segundo plano confere a cena e mantém a conexão", async () => {
     const { stop } = await connected(false)
     show(true)
     vi.advanceTimersByTime(STALE_AFTER * 4)
     show(false)
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN * 2)
+    expect(net.sockets[0].sent).toContainEqual({ type: "combat-watch" })
     expect(net.sockets).toHaveLength(1)
     stop()
 })

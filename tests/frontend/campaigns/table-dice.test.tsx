@@ -44,7 +44,7 @@ function Table() {
         </DiceContext.Provider>
     )
 }
-function setup() {
+function setup(expand = true) {
     const client = new QueryClient()
     room = new TableSession(c, "s", 1, client, vi.fn())
     room.send = send
@@ -54,7 +54,7 @@ function setup() {
             <Table />
         </QueryClientProvider>,
     )
-    click("Expandir dados")
+    if (expand) click("Expandir dados")
     return view
 }
 beforeEach(() => {
@@ -64,6 +64,29 @@ beforeEach(() => {
 afterEach(() => {
     cleanup()
     vi.useRealTimers()
+})
+it.each([
+    ["celular", "(max-width: 767.98px), (max-height: 499.98px)", true],
+    ["tablet", "(pointer: coarse)", true],
+    ["computador", "", false],
+])("%s: o resultado da rolagem fica numa camada acima das janelas só onde a ficha encobre o mapa", (_, format, above) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === format, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    try {
+        const { container } = setup(false),
+            rolled = entry(1)
+        act(() => room.dice?.({ type: "dice-result", entry: rolled }))
+        const card = document.querySelector<HTMLElement>(`[data-launch="${rolled.result.rollId}"]`)!
+        const layer = card.closest("[data-table-results]")
+        expect(!!layer).toBe(above)
+        expect(container.contains(card)).toBe(!above)
+        // A ordem de pintura e a posição só se medem no navegador (roteiro --touch): janelas usam no máximo z-49.
+        if (layer) expect([...layer.classList]).toEqual(expect.arrayContaining(["fixed", "z-50", "pointer-events-none"]))
+        act(() => events.settled(rolled.result, undefined as never, [] as never))
+        expect(card.querySelector("b")).toHaveTextContent(String(rolled.result.total))
+    } finally {
+        cleanup()
+        vi.unstubAllGlobals()
+    }
 })
 it("retira os controles de dados ao entrar em Ver como", () => {
     const client = new QueryClient()

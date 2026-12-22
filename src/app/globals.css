@@ -422,6 +422,11 @@ html[data-table-keyboard]:not([data-table-compact]) [data-glass-window] { max-he
 /* Vídeos entre o cabeçalho e a faixa de modo, sem cobrir o zoom. */
 html[data-table-compact] [data-call-overlay] { left: .5rem; right: 4rem; bottom: calc(var(--table-dock) + var(--table-mode) + .5rem); }
 html[data-table-compact=side] [data-call-overlay] { left: calc(var(--table-dock) + .5rem); bottom: calc(var(--table-mode) + .5rem); }
+/* Resultado das rolagens: acima das janelas, abaixo do título delas, para a ficha não encobrir a própria rolagem. */
+[data-table-results] { top: calc(var(--safe-top) + 8rem); right: var(--safe-right); bottom: var(--safe-bottom); left: var(--safe-left); }
+html[data-table-compact] [data-table-results] {
+  top: calc(var(--safe-top) + 3.5rem); right: var(--safe-right); bottom: var(--table-below); left: var(--table-aside);
+}
 /* Os botões globais sobem acima do dock e dão lugar a painel aberto ou ao teclado. */
 html[data-table-compact] .safe-floating { right: calc(.5rem + var(--safe-right)); bottom: calc(var(--table-below) + var(--table-mode) + .5rem); }
 html[data-table-compact]:is([data-table-panel], [data-table-keyboard]) .safe-floating { display: none; }

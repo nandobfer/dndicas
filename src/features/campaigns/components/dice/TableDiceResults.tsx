@@ -1,17 +1,17 @@
 import { ChevronDown, ChevronUp } from "lucide-react"
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/opex/button"
 import type { Entry } from "../../dice/schema"
 import { TableDiceResultCard } from "./TableDiceResultCard"
 
-type Props = { rows: Entry[]; error: string; rolling: string[]; reduced: boolean; secrecy?: (entry: Entry) => string | undefined }
+type Props = { stage: RefObject<HTMLElement | null>; rows: Entry[]; error: string; rolling: string[]; reduced: boolean; secrecy?: (entry: Entry) => string | undefined }
 
 function containsPoint(element: Element, { clientX, clientY }: WheelEvent) {
     const { left, right, top, bottom } = element.getBoundingClientRect()
     return clientX >= left && clientX < right && clientY >= top && clientY < bottom
 }
 
-export function TableDiceResults({ rows, error, rolling, reduced, secrecy }: Props) {
+export function TableDiceResults({ stage, rows, error, rolling, reduced, secrecy }: Props) {
     const strip = useRef<HTMLDivElement>(null)
     const content = useRef<HTMLDivElement>(null)
     const [overflow, setOverflow] = useState(false)
@@ -31,7 +31,7 @@ export function TableDiceResults({ rows, error, rolling, reduced, secrecy }: Pro
         if (!overflow) return
         const viewport = strip.current!
         const cards = content.current!
-        const map = viewport.closest('[data-map-overlay="dice"]')?.parentElement
+        const map = stage.current?.closest('[data-map-overlay="dice"]')?.parentElement
         if (!map) return
 
         // O canvas continua recebendo o arraste. Intercepte só a roda sobre cartões visíveis, antes do zoom.
@@ -46,7 +46,7 @@ export function TableDiceResults({ rows, error, rolling, reduced, secrecy }: Pro
         }
         map.addEventListener("wheel", onWheel, { capture: true, passive: false })
         return () => map.removeEventListener("wheel", onWheel, true)
-    }, [overflow])
+    }, [overflow, stage])
 
     function scrollPage(direction: number) {
         const viewport = strip.current!

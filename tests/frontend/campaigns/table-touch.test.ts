@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent } from "@testing-library/react"
 import { attachMap } from "@/features/campaigns/maps/interaction"
+import { handles } from "@/features/campaigns/maps/geometry"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { tokenTool } from "@/features/campaigns/tokens/interaction"
 import { newToken, type Command } from "@/features/campaigns/tokens/schema"
@@ -24,7 +25,7 @@ afterEach(() => {
     document.body.replaceChildren()
 })
 /** Mesa publicada: câmera em 1:1 sem deslocamento, então a tela e o mundo coincidem no começo. */
-function mount() {
+function mount(tool: "move" | "align" = "move", commit = vi.fn(), grid = initialGrid) {
     const canvas = document.createElement("canvas")
     document.body.append(canvas)
     canvas.tabIndex = 0
@@ -49,10 +50,10 @@ function mount() {
         canvas,
         { width: 2000, height: 2000 },
         new Image(),
-        initialGrid,
-        "move",
+        grid,
+        tool,
         { current: { x: 0, y: 0, zoom: 1 } },
-        vi.fn(),
+        commit,
         vi.fn(),
         vi.fn(),
     )
@@ -482,4 +483,26 @@ describe("rascunhos ponto a ponto", () => {
         brush.finger.up(150, 100)
         expect(submit).not.toHaveBeenCalled()
     })
+})
+
+it("no ajuste de grade, levantar a palma não confirma: só a caneta que começou o arraste", () => {
+    const commit = vi.fn(),
+        grid = { ...initialGrid, enabled: true }
+    const { finger, pen } = mount("align", commit, grid)
+    const [{ at: grip }] = handles(grid, { width: 2000, height: 2000 }, { x: 0, y: 0, zoom: 1 })
+    pen.down(grip.x, grip.y, 5)
+    pen.move(grip.x + 12, grip.y + 12, 5)
+    finger.down(300, 300, 9)
+    finger.up(300, 300, 9)
+    expect(commit).not.toHaveBeenCalled()
+    pen.move(grip.x + 30, grip.y + 30, 5)
+    pen.up(grip.x + 30, grip.y + 30, 5)
+    expect(commit).toHaveBeenCalledOnce()
+    // O ajuste seguiu até a soltura da caneta, sem parar no ponto em que a palma saiu.
+    const alone = vi.fn(),
+        other = mount("align", alone, grid)
+    other.pen.down(grip.x, grip.y, 5)
+    other.pen.move(grip.x + 30, grip.y + 30, 5)
+    other.pen.up(grip.x + 30, grip.y + 30, 5)
+    expect(commit.mock.calls).toEqual(alone.mock.calls)
 })

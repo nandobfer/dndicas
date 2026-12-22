@@ -21,6 +21,8 @@ import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
 /** Tempo com a página oculta, em ms, a partir do qual o aparelho de toque renova a conexão ao voltar. */
 export const STALE_AFTER = 15000
+/** Prazo da sala para confirmar o acesso e a cena na volta. Sem resposta, a conexão é refeita. */
+export const REVALIDATE_WITHIN = 5000
 export class UnconfirmedOperation extends Error {}
 
 export async function postWithRecovery(kind: string, send: () => Promise<DrawingResult>, lookup: () => Promise<DrawingResult | undefined>) {
@@ -325,6 +327,7 @@ export class TableSession {
             return
         }
         if (m.type.startsWith("combat-")) {
+            if (m.type === "combat-state") this.alive?.()
             if (this.ready) this.combat?.(m as unknown as import("../../combat/schema").CombatEvent)
             return
         }
@@ -720,6 +723,22 @@ export class TableSession {
         this.visual?.()
         this.paint?.()
     }
+    private alive?: () => void
+    /**
+     * Confirma com a sala, e não só com o soquete, que esta conexão ainda vale. `combat-watch` já existe no protocolo:
+     * a sala confere o acesso e a cena antes de responder, e responde sempre a quem pediu.
+     */
+    private revalidate(renew: () => void) {
+        const timer = setTimeout(() => {
+            this.alive = undefined
+            renew()
+        }, REVALIDATE_WITHIN)
+        this.alive = () => {
+            clearTimeout(timer)
+            this.alive = undefined
+        }
+        this.send({ type: "combat-watch" })
+    }
     connect(cursor: boolean) {
         let stopped = false,
             // Entre uma queda e a próxima tentativa.
@@ -738,6 +757,7 @@ export class TableSession {
                 done = true
                 abort.abort()
                 clearTimeout(timer)
+                this.alive?.()
                 cleanup()
                 if (this.ready && !stopped) {
                     // Uma revogação pode chegar sem aviso Pusher. Confira o acesso
@@ -811,7 +831,14 @@ export class TableSession {
         const leave = () => {
             if (hiddenAt !== undefined) return
             hiddenAt = Date.now()
+            this.alive?.()
             this.suspend()
+        }
+        const resume = () => {
+            if (!waiting) return
+            clearTimeout(timer)
+            attempt = 0
+            void open()
         }
         const back = () => {
             if (hiddenAt === undefined) return
@@ -821,10 +848,18 @@ export class TableSession {
             // Celular e tablet congelam a página e a conexão pode cair sem aviso. No computador ela segue viva em
             // segundo plano, e renovar à toa limparia a seleção e o texto em edição.
             if (away >= STALE_AFTER && window.matchMedia?.("(pointer: coarse)").matches) dispose()
-            if (!waiting) return
-            clearTimeout(timer)
-            attempt = 0
-            void open()
+            if (!waiting) {
+                // Em qualquer aparelho e por qualquer tempo fora. Se a sala confirma, seleção e câmera ficam; sem resposta, nova admissão.
+                if (this.ready) {
+                    const renew = dispose
+                    this.revalidate(() => {
+                        renew()
+                        resume()
+                    })
+                }
+                return
+            }
+            resume()
         }
         const abort = new AbortController(),
             { signal } = abort

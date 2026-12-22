@@ -372,6 +372,8 @@ export function attachMap(
         (e) => {
             if (pen === e.pointerId) pen = undefined
             if (deferred(e)) return touchUp(e)
+            // Só solta quem começou: a palma ignorada no contato não confirma o ajuste que a caneta ainda faz.
+            if (!pointers.has(e.pointerId)) return
             pointers.delete(e.pointerId)
             if (tools.dispatch(event(e), screenToWorld(frame.camera, point(e)))) {
                 pointers.delete(e.pointerId)
