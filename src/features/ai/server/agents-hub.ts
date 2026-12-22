@@ -6,15 +6,16 @@ import type { TesterContext } from "@nandobfer/integracoes/server"
  * modelo escolhidos, provedor configurado e conectado), mais o Redator de termos do módulo Termos.
  */
 async function agentChecks(): Promise<readonly AiAgentCheck[]> {
-    const [settings, maddox, opex, termos, sessions, analyses] = await Promise.all([
+    const [settings, maddox, opex, termos, sessions, analyses, readers] = await Promise.all([
         import("./settings"),
         import("@/features/maddox/server/settings"),
         import("@/features/opex-agent/server/settings"),
         import("@nandobfer/integracoes/termos/server"),
         import("./session-transcription"),
         import("./session-analysis"),
+        import("./material-reader"),
     ])
-    const [image, understanding, entityImport, maddoxSettings, opexSettings, transcription, analysis] = await Promise.all([
+    const [image, understanding, entityImport, maddoxSettings, opexSettings, transcription, analysis, materials] = await Promise.all([
         settings.loadImageGeneratorSettings(),
         settings.loadEntityUnderstandingSettings(),
         settings.loadEntityImportSettings(),
@@ -22,6 +23,7 @@ async function agentChecks(): Promise<readonly AiAgentCheck[]> {
         opex.loadOpexSettings(),
         sessions.loadSessionTranscription(),
         analyses.loadSessionAnalysis(),
+        readers.loadMaterialReader(),
     ])
     const own: AiAgentCheck[] = [
         { label: "Gerador de imagens", enabled: image.settings.enabled, availability: await settings.availabilityOfImageGenerator(image.settings) },
@@ -35,6 +37,7 @@ async function agentChecks(): Promise<readonly AiAgentCheck[]> {
             availability: await sessions.transcriptionAvailability(transcription.settings.transcription),
         },
         { label: "Análise de sessões", enabled: analysis.settings.analysis.enabled, availability: await analyses.analysisAvailability(analysis.settings) },
+        { label: "Leitor de materiais", enabled: materials.settings.reader.enabled, availability: await readers.readerAvailability(materials.settings) },
     ]
     return [...own, ...(await termos.termosAiAgentChecks()())]
 }

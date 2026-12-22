@@ -60,6 +60,10 @@ type SessionAnalysisSettings = import("../session-analysis").SessionAnalysisSett
 type SessionAnalysisDto = { settings: SessionAnalysisSettings; isDefault: boolean; availability: import("../types").AiFeatureAvailability }
 /** Agente "Análise de sessões" (DND-103). */
 export const sessionAnalysisHooks = featureHooks<SessionAnalysisSettings, SessionAnalysisDto>("session-analysis", "Análise de sessões")
+type MaterialReaderSettings = import("../material-reader").MaterialReaderSettings
+type MaterialReaderDto = { settings: MaterialReaderSettings; isDefault: boolean; availability: import("../types").AiFeatureAvailability }
+/** Agente "Leitor de materiais" (DND-127). */
+export const materialReaderHooks = featureHooks<MaterialReaderSettings, MaterialReaderDto>("material-reader", "Leitor de materiais")
 export const useImageGeneratorSettings = imageGenerator.useSettings
 export const useSaveImageGeneratorSettings = imageGenerator.useSave
 
