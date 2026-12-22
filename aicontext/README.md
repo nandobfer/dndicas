@@ -4,6 +4,8 @@
 
 - [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução, retenção e transcrição por participante (DND-101).
 
+- [Análise das sessões](modules/campaign-session-analysis.md): resumo, análise, feitos, ilustrações, propostas para o diário, revisão e publicação (DND-103).
+
 - [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.
 
 - [Combate de campanhas humanas](modules/campaign-combat.md): fichas na mesa, iniciativa, indicadores, permissões e confirmação dos comandos.

@@ -32,7 +32,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   `draft` (cópia de trabalho do mestre), `publication` (snapshot lido pelos jogadores, com `version`/`publishedAt`),
   `visibility {mode: party|members|master, memberIds}`, `revision`, `dirty`, `deletedAt` (exclusão lógica), `operation`
   (idempotência). O conteúdo tem `status`, `title`, `body` (Markdown), `tags`, `relations`, `attachments` (ids da Biblioteca
-  da campanha), `subject` (personagem/NPC), `sources` (`{kind: "recording", recordingId, at, lineId}` — extensível para
+  da campanha), `subject` (personagem/NPC), `aliases` (`{name, secret}`; o secreto sai da lista, da busca e do texto ao publicar, DND-103), `sources` (`{kind: "recording", recordingId, at, lineId}` — extensível para
   conquistas no futuro), `timeline` e `search` (texto sem acento).
   A publicação guarda o próprio `kind` e uma cópia do nome e do retrato do vínculo: mudar o tipo no rascunho ou o NPC na
   preparação só chega ao jogador ao publicar de novo.
@@ -79,7 +79,7 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   (`CampaignPage`) e no cabeçalho da mesa (`CampaignTable`). A janela navega em estado local e volta à aba padrão ao fechar.
 - Abas (`CAMPAIGN_JOURNAL_TABS`, primeira = padrão; `parseJournalTab` cai no padrão para valor desconhecido): Capítulos,
   Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, Anotações (evento/relação/referência), Minhas
-  notas (Notas para o mestre) e Consultar. Situação atual e missões ativas no painel lateral.
+  notas (Notas para o mestre), Sessões (análises publicadas, feitos e ganchos, DND-103) e Consultar. Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. Publicar,
   publicar correção, despublicar, versões (restaurar no rascunho) e excluir. Conflito (409) nessas confirmações mantém o
@@ -95,7 +95,8 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   usuário ativo, `campaigns.play`, `campaigns.journal.agent` e vínculo em cada chamada, em cada ferramenta e nos follow-ups.
   Perder o vínculo interrompe o turno em andamento (`removeMember`).
 - Lista fechada de ferramentas `read` (`server/journal/agent-tools.ts`): `search_campaign_journal`,
-  `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` e, do catálogo,
+  `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts`, `list_campaign_sessions`, `get_campaign_session_analysis` (só o publicado, ver
+  [Análise das sessões](campaign-session-analysis.md)) e, do catálogo,
   `search_catalog`/`get_entity`. Nenhuma ferramenta administrativa, de memória, job ou arquivo; o `campaignId` vem sempre do
   escopo. O mestre também vê rascunhos (marcados como tal).
 - Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos

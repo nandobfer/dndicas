@@ -177,4 +177,6 @@ quando há um destino melhor: `/sheets` sem `sheets.view_all` manda para `/my-sh
 
 **DND-102.** `campaigns.journal.agent` ("Consultar o diário com o Agente Opex", grupo Campanhas) libera a aba Consultar e as rotas `/api/campaigns/[id]/journal/agent/**`, sempre junto de `campaigns.play` e vínculo ativo. `grant-campaigns-journal-agent` concede uma vez a perfis com `campaigns.play` explícito (sem `*`), audita e grava `migration_marks`. Veja [Diário da campanha](campaign-journal.md).
 
+**DND-103.** A [análise das sessões](campaign-session-analysis.md) não tem chave própria: `campaigns.play` com vínculo ativo lê o publicado, e só o dono da campanha revisa e publica. As ferramentas do agente seguem `campaigns.journal.agent`; a configuração do agente usa `integrations.ai.view`/`edit`.
+
 **DND-84.** `grant-campaigns-play` roda depois de `grant-maddox-play`. Em transação, concede a chave apenas a perfis com `maddox.play` explícita, sem `*` nem `campaigns.play`, incrementa a versão, audita os ids alterados e registra `migration_marks`. As concessões são independentes depois disso. O curinga não confere vínculo nem propriedade. Veja [Campanhas](campaigns.md).
