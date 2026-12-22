@@ -98,9 +98,12 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` e, do catálogo,
   `search_catalog`/`get_entity`. Nenhuma ferramenta administrativa, de memória, job ou arquivo; o `campaignId` vem sempre do
   escopo. O mestre também vê rascunhos (marcados como tal).
+- Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos
+  links do corpo, o item que sustenta `haMais` e cada entrada ou nota contada (`visibleSources`). Ferramenta nova segue a
+  mesma regra. Consequência: despublicar, restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.
 - `journalRefs` em cada resposta (`agent-refs.ts`) soma as fontes das ferramentas às herdadas do histórico e do resumo
   enviados ao modelo; título automático e resumo da sessão guardam as suas e voltam ao padrão, já na lista, quando uma se
-  perde. O stream e o retrato conferem acesso e fontes antes de cada entrega: fonte perdida esvazia a resposta e interrompe
+  perde (gravação condicionada aos metadados lidos: uma renomeação simultânea prevalece). O stream e o retrato conferem acesso e fontes antes de cada entrega: fonte perdida esvazia a resposta e interrompe
   o turno; acesso perdido fecha a conexão. O que já foi entregue antes da revogação não tem como ser recolhido.
 - Na retomada, mensagem que depende de fonte perdida vira "Conteúdo
   indisponível: seu acesso a esta fonte mudou." na tela e no histórico do modelo; links inventados viram texto puro antes
@@ -117,6 +120,6 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - `tests/backend/campaigns/journal/agent.test.ts`: lista fechada de ferramentas, 403/404 do escopo, sessões isoladas,
   ferramentas filtradas, revogação no meio da conversa, redação na retomada, links inventados e a migração do Perfix.
 - `tests/backend/campaigns/journal/agent-turn.test.ts`: turnos reais pela rota com o modelo simulado (herança de fontes,
-  lista antes do detalhe, revogação com a geração pausada, perda do vínculo com o stream aberto).
+  lista antes do detalhe, revogação com a geração pausada, perda do vínculo com o stream aberto, pista citada só por link, contagem revogada e renomeação durante a limpeza do título).
 - `tests/backend/campaigns/journal/links.test.ts` e `tests/frontend/campaigns/journal/journal.test.tsx` (janela, navegação
   local, agente embutido, editor do mestre com conflito, descarte e destinatários).

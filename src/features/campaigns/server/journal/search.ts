@@ -89,6 +89,15 @@ export async function gallery(viewer: JournalViewer): Promise<JournalGalleryItem
     })
 }
 
+/** Ids de tudo o que o leitor vê: quem devolve contagens a partir daqui sabe exatamente de quais fontes elas dependem. */
+export async function visibleSources(viewer: JournalViewer): Promise<{ entries: { id: string; kind: JournalEntryKind }[]; notes: string[] }> {
+    const [entries, notes] = await Promise.all([
+        JournalEntries.find(journalVisibilityFilter(viewer)).select({ kind: 1, "publication.kind": 1 }).lean(),
+        JournalNotes.find(noteVisibilityFilter(viewer)).select({ _id: 1 }).lean(),
+    ])
+    return { entries: entries.map((row) => ({ id: String(row._id), kind: kindOf(row, viewer) })), notes: notes.map((row) => String(row._id)) }
+}
+
 export async function summary(viewer: JournalViewer, canUseAgent: boolean): Promise<JournalSummaryDto> {
     const filter = journalVisibilityFilter(viewer)
     const statusPath = viewer.owner ? "draft.status" : "publication.status"

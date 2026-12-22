@@ -84,14 +84,14 @@ async function data(response: Promise<Response>) {
     return json.data
 }
 
-/** Um turno do modelo simulado: opcionalmente lê a pista, espera o portão e responde. */
-function model(options: { read?: boolean; text: string; gate?: Promise<void> }) {
+/** Um turno do modelo simulado: opcionalmente lê a pista (ou chama outra ferramenta), espera o portão e responde. */
+function model(options: { read?: boolean | { toolName: string; input: unknown }; text: string; gate?: Promise<void> }) {
     m.streamText.mockImplementationOnce(({ tools, abortSignal }: TurnOptions) => ({
         fullStream: (async function* () {
             if (options.read) {
-                const call = { toolCallId: "t1", toolName: "get_campaign_journal_entry", input: { id: clue } }
+                const call = { toolCallId: "t1", ...(options.read === true ? { toolName: "get_campaign_journal_entry", input: { id: clue } } : options.read) }
                 yield { type: "tool-call", ...call }
-                const output = await tools.get_campaign_journal_entry!.execute(call.input, { toolCallId: "t1", messages: [], abortSignal })
+                const output = await tools[call.toolName]!.execute(call.input, { toolCallId: "t1", messages: [], abortSignal })
                 yield { type: "tool-result", ...call, output }
             }
             yield { type: "text-delta", text: "Lendo. " }
@@ -112,6 +112,20 @@ const settled = (sessionId: string, count: number) =>
         expect(await OpexMessage.countDocuments({ sessionId: new mongoose.Types.ObjectId(sessionId) })).toBe(count)
         expect((await OpexSession.findById(sessionId).lean())!.status).not.toBe("running")
     }, 8000)
+
+/** Uma conexão de stream aberta, com tudo o que já chegou nela. */
+async function listen(session: string, signal: AbortSignal) {
+    const reader = (await call(`sessions/${session}/stream`, "GET", undefined, signal)).body!.getReader()
+    const seen = { text: "" }
+    const done = (async () => {
+        for (;;) {
+            const chunk = await reader.read()
+            if (chunk.done) return
+            seen.text += new TextDecoder().decode(chunk.value)
+        }
+    })()
+    return { seen, done }
+}
 
 describe("revogação de fonte na conversa", () => {
     it("a reformulação sem nova consulta herda a fonte: some da conversa, da lista e do histórico do modelo", async () => {
@@ -149,24 +163,12 @@ describe("revogação de fonte na conversa", () => {
         model({ read: true, text: "O punhal está no fundo do poço.", gate: new Promise<void>((resolve) => (release = resolve)) })
         await ask(session, "Qual a pista?")
         const abort = new AbortController()
-        const read = async (signal: AbortSignal) => {
-            const reader = (await call(`sessions/${session}/stream`, "GET", undefined, signal)).body!.getReader()
-            const seen = { text: "" }
-            const done = (async () => {
-                for (;;) {
-                    const chunk = await reader.read()
-                    if (chunk.done) return
-                    seen.text += new TextDecoder().decode(chunk.value)
-                }
-            })()
-            return { seen, done }
-        }
-        const first = await read(abort.signal)
+        const first = await listen(session, abort.signal)
         await vi.waitFor(() => expect(first.seen.text).toContain("Lendo."), 8000)
 
         await revoke()
         // Quem reconecta depois da revogação não recebe o retrato com o resultado da ferramenta.
-        const second = await read(abort.signal)
+        const second = await listen(session, abort.signal)
         await vi.waitFor(() => expect(second.seen.text).toContain("snapshot"), 8000)
         expect(second.seen.text).not.toMatch(/poço|Lendo/)
         release()
@@ -179,6 +181,63 @@ describe("revogação de fonte na conversa", () => {
         expect(detail.messages[1]).toMatchObject({ status: "interrupted", text: JOURNAL_REDACTED_TEXT })
         expect(JSON.stringify(detail)).not.toMatch(/poço/i)
     }, 30000)
+
+    it("pista citada só por link no corpo de um capítulo público: revogada, some da conversa e do turno seguinte", async () => {
+        const link = `[a pista](#diario:reference:${clue})`
+        const content = { status: null, title: "Capítulo 1", body: `O grupo achou ${link}.`, tags: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, search: "capitulo 1" }
+        const chapter = await JournalEntries.create({ campaignId: id, kind: "chapter", draft: content, publication: { ...content, kind: "chapter", version: 1, publishedAt: new Date() }, visibility: { mode: "party", memberIds: [] }, createdBy: U.gm, updatedBy: U.gm, operation: crypto.randomUUID() })
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        model({ read: { toolName: "get_campaign_journal_entry", input: { id: String(chapter._id) } }, text: `Veja ${link}.` })
+        await ask(session, "O que houve?")
+        await settled(session, 2)
+        expect((await data(call(`sessions/${session}`))).messages[1].text).toContain(link)
+
+        await revoke()
+        const detail = await data(call(`sessions/${session}`))
+        expect(detail.messages[1].text).toBe(JOURNAL_REDACTED_TEXT)
+        expect(JSON.stringify(detail)).not.toContain(clue)
+        model({ text: "Certo." })
+        await ask(session, "Reformule.")
+        await settled(session, 4)
+        const sent = JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)
+        expect(sent).toContain(JOURNAL_REDACTED_TEXT)
+        expect(sent).not.toContain(clue)
+    }, 30000)
+
+    it("contagem que dependia de entrada revogada não segue na conexão já aberta", async () => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        let release = () => {}
+        model({ read: { toolName: "list_campaign_journal", input: {} }, text: "Você conhece uma referência.", gate: new Promise<void>((resolve) => (release = resolve)) })
+        await ask(session, "Quantas referências conheço?")
+        const abort = new AbortController()
+        const stream = await listen(session, abort.signal)
+        await vi.waitFor(() => expect(stream.seen.text).toContain("Lendo."), 8000)
+        expect(stream.seen.text).not.toContain("Pista rubra")
+
+        await revoke()
+        release()
+        await settled(session, 2)
+        await vi.waitFor(() => expect(stream.seen.text).toContain("turn-end"), 8000)
+        expect(stream.seen.text).not.toContain("Você conhece")
+        abort.abort()
+        await stream.done
+        expect((await data(call(`sessions/${session}`))).messages[1].text).toBe(JOURNAL_REDACTED_TEXT)
+    }, 30000)
+
+    it("renomear durante a limpeza de um título automático preserva o título manual", async () => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { entries: [clue], notes: [], recordings: [] } } })
+        await revoke()
+        // A listagem já leu a sessão; a outra aba renomeia logo antes de a limpeza ser gravada.
+        const original = OpexSession.updateOne.bind(OpexSession)
+        const spy = vi.spyOn(OpexSession, "updateOne").mockImplementationOnce(((...args: Parameters<typeof original>) =>
+            OpexSession.findByIdAndUpdate(session, { $set: { title: "Minhas pistas", titleSource: "manual" } }).then(() => original(...args))) as never)
+        const list = await data(call("sessions"))
+        expect(spy).toHaveBeenCalledTimes(2)
+        spy.mockRestore()
+        expect(list[0]).toMatchObject({ title: "Minhas pistas", titleSource: "manual", summary: "" })
+        expect(await OpexSession.findById(session).lean()).toMatchObject({ title: "Minhas pistas", titleSource: "manual", summary: "", journalRefs: null })
+    })
 
     it("perder o vínculo fecha o stream aberto antes da próxima linha", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id

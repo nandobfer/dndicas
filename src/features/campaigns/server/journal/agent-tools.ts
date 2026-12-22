@@ -4,20 +4,20 @@ import { excerptAround } from "@/features/campaign-shared/journal/search"
 import { lines, sessions, transcripts } from "../../models/recordings"
 import { normalizeSearch } from "../../recordings/transcript-types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../journal/constants"
-import { entryLink, noteLink } from "../../journal/links"
-import type { JournalEntryDto } from "../../journal/types"
+import { entryLink, noteLink, withoutJournalLinks } from "../../journal/links"
+import type { JournalEntryDto, JournalStateDto } from "../../journal/types"
 import { effectiveText } from "../recordings/transcription/queries"
 import { journalViewerOf } from "./agent-refs"
-import { recordingLink } from "./dto"
+import { linkTargets, recordingLink } from "./dto"
 import { getEntry, listEntries } from "./entries"
-import { searchJournal, summary } from "./search"
+import { searchJournal, summary, visibleSources } from "./search"
 import { readState } from "./state"
 import { recordingFilter } from "./visibility"
 
 /**
  * Ferramentas do agente de consulta do diário (DND-102): somente leitura, sempre com o leitor revalidado e o `campaignId`
- * do contexto (nunca da entrada). Cada resultado traz o `link` que o modelo deve citar e registra os ids em
- * `context.journalRefs` para a redação na retomada.
+ * do contexto (nunca da entrada). Cada resultado traz o `link` que o modelo deve citar e registra em `context.journalRefs`
+ * tudo de que depende (itens, destinos dos links do corpo e o que entrou em contagens), para a redação na retomada.
  */
 
 const common = { group: "campaign-journal" as const, risk: "read" as const, minRole: "user" as const, permission: CAMPAIGNS_JOURNAL_AGENT_PERMISSION }
@@ -52,14 +52,16 @@ const searchTool = defineTool({
     input: z.strictObject({ consulta: z.string().trim().min(JOURNAL_LIMITS.queryMin).max(JOURNAL_LIMITS.queryMax).describe("Termo ou frase a buscar") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
-        const result = await searchJournal(viewer, input.consulta, JOURNAL_LIMITS.searchGroup)
+        // Um item além do limite: `haMais` depende dele, então ele também entra nas referências.
+        const limit = JOURNAL_LIMITS.searchGroup
+        const result = await searchJournal(viewer, input.consulta, limit + 1)
         result.entries.items.forEach((item) => note(context, "entries", item.id))
         result.notes.items.forEach((item) => note(context, "notes", item.id))
         return {
-            entradas: result.entries.items.map((item) => ({ ...entrySummary({ ...item, master: undefined }), trecho: item.excerpt, ...(item.draft ? { rascunho: true } : {}) })),
-            notas: result.notes.items.map((item) => ({ id: item.id, titulo: item.title, trecho: item.excerpt, link: noteLink(item.id), ...(item.shared ? { compartilhadaComOMestre: true } : {}) })),
+            entradas: result.entries.items.slice(0, limit).map((item) => ({ ...entrySummary({ ...item, master: undefined }), trecho: item.excerpt, ...(item.draft ? { rascunho: true } : {}) })),
+            notas: result.notes.items.slice(0, limit).map((item) => ({ id: item.id, titulo: item.title, trecho: item.excerpt, link: noteLink(item.id), ...(item.shared ? { compartilhadaComOMestre: true } : {}) })),
             estadoAtual: result.state?.excerpt ?? null,
-            haMais: result.entries.hasMore || result.notes.hasMore,
+            haMais: result.entries.items.length > limit || result.notes.items.length > limit,
         }
     },
 })
@@ -77,6 +79,10 @@ const getTool = defineTool({
         })
         note(context, "entries", entry.id)
         entry.relations.forEach((relation) => note(context, "entries", relation.entryId))
+        // O corpo já vem só com os links visíveis ao leitor: o modelo pode citar qualquer um deles.
+        const links = linkTargets(entry.body)
+        links.entries.forEach((target) => note(context, "entries", target))
+        links.notes.forEach((target) => note(context, "notes", target))
         entry.sources.forEach((source) => note(context, "recordings", source.recordingId))
         return {
             ...entrySummary(entry),
@@ -99,19 +105,30 @@ const listTool = defineTool({
     input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation ou reference") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
-        const overview = await summary(viewer, true)
-        const contagens = Object.fromEntries(JOURNAL_ENTRY_KINDS.map((kind) => [JOURNAL_ENTRY_KIND_LABELS[kind], overview.counts[kind]]))
+        // As contagens saem dos próprios ids registrados: perder qualquer entrada ou nota contada invalida a resposta.
+        const [overview, sources] = await Promise.all([summary(viewer, true), visibleSources(viewer)])
+        sources.entries.forEach((entry) => note(context, "entries", entry.id))
+        sources.notes.forEach((id) => note(context, "notes", id))
+        const contagens = Object.fromEntries(JOURNAL_ENTRY_KINDS.map((kind) => [JOURNAL_ENTRY_KIND_LABELS[kind], sources.entries.filter((entry) => entry.kind === kind).length]))
         const page = input.tipo ? await listEntries(viewer, { kinds: [input.tipo] }) : null
         page?.items.forEach((item) => note(context, "entries", item.id))
         overview.activeQuests.forEach((quest) => note(context, "entries", quest.id))
         return {
             campanha: overview.name,
             contagens,
-            notasPessoais: overview.counts.notes,
+            notasPessoais: sources.notes.length,
             missoesAtivas: overview.activeQuests.map((quest) => ({ titulo: quest.title, link: entryLink("quest", quest.id) })),
             ...(page ? { entradas: page.items.map(entrySummary), haMais: Boolean(page.next) } : {}),
         }
     },
+})
+
+/** Campos da situação sem o destino dos links internos: o alvo pode ser invisível ao leitor. */
+const stateFields = (state: Pick<JournalStateDto, "scene" | "location" | "situation" | "pendingDecision">) => ({
+    cena: withoutJournalLinks(state.scene),
+    local: withoutJournalLinks(state.location),
+    situacao: withoutJournalLinks(state.situation),
+    decisaoAguardada: withoutJournalLinks(state.pendingDecision),
 })
 
 const stateTool = defineTool({
@@ -124,12 +141,9 @@ const stateTool = defineTool({
         const viewer = await viewerOf(context)
         const state = await readState(viewer)
         return {
-            cena: state.scene,
-            local: state.location,
-            situacao: state.situation,
-            decisaoAguardada: state.pendingDecision,
+            ...stateFields(state),
             publicadaEm: state.publishedAt,
-            ...(state.draft?.dirty ? { rascunhoDoMestre: { cena: state.draft.scene, local: state.draft.location, situacao: state.draft.situation, decisaoAguardada: state.draft.pendingDecision } } : {}),
+            ...(state.draft?.dirty ? { rascunhoDoMestre: stateFields(state.draft) } : {}),
         }
     },
 })

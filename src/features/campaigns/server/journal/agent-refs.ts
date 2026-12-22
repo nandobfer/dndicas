@@ -77,17 +77,32 @@ export async function redactJournalHistory(scope: OpexServerScope, stored: Pick<
     })
 }
 
-/** Título automático e resumo que dependem de fonte perdida voltam ao padrão, no banco e na resposta (o título manual fica). */
+const CLEAN_ATTEMPTS = 3
+
+/**
+ * Título automático e resumo que dependem de fonte perdida voltam ao padrão, no banco e na resposta (o título manual fica).
+ * A gravação só vale sobre os metadados lidos: se outra aba renomeou ou o título foi refeito nesse meio-tempo, a sessão é
+ * relida e reavaliada.
+ */
 export async function redactJournalSessions<S extends IOpexSession & { _id: Types.ObjectId }>(scope: OpexServerScope, sessions: S[]): Promise<S[]> {
-    const lost = await lostRefs(await journalViewerOf(scope), sessions.map((session) => session.journalRefs))
-    return Promise.all(
-        sessions.map(async (session, index) => {
-            if (!lost[index]) return session
-            const clean = { ...(session.titleSource === "manual" ? {} : { title: OPEX_DEFAULT_TITLE }), summary: "", journalRefs: null }
-            await OpexSession.updateOne({ _id: session._id }, { $set: clean })
-            return { ...session, ...clean }
-        }),
-    )
+    const viewer = await journalViewerOf(scope)
+    const lost = await lostRefs(viewer, sessions.map((session) => session.journalRefs))
+    return Promise.all(sessions.map((session, index) => (lost[index] ? cleanSession(viewer, session) : session)))
+}
+
+async function cleanSession<S extends IOpexSession & { _id: Types.ObjectId }>(viewer: JournalViewer, session: S): Promise<S> {
+    let current = session
+    for (let attempt = 1; ; attempt++) {
+        const clean = { ...(current.titleSource === "manual" ? {} : { title: OPEX_DEFAULT_TITLE }), summary: "", journalRefs: null }
+        const { title, titleSource, summary, journalRefs } = current
+        const saved = await OpexSession.updateOne({ _id: current._id, title, titleSource, summary, journalRefs }, { $set: clean })
+        // Sem conseguir gravar (disputa seguida), a resposta sai limpa e a próxima leitura tenta de novo.
+        if (saved.matchedCount || attempt === CLEAN_ATTEMPTS) return { ...current, ...clean }
+        const fresh = await OpexSession.findById(current._id).lean<S>()
+        if (!fresh) return { ...current, ...clean }
+        if (!(await lostRefs(viewer, [fresh.journalRefs]))[0]) return fresh
+        current = fresh
+    }
 }
 
 /**

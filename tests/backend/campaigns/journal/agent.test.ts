@@ -6,7 +6,7 @@ import { JournalEntries, JournalStates } from "@/features/campaigns/models/journ
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { foldAccents } from "@/features/campaign-shared/journal/search"
 import type { Actor } from "@/features/auth/server/actor"
-import type { JournalEntryKind } from "@/features/campaigns/journal/constants"
+import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, type JournalEntryKind } from "@/features/campaigns/journal/constants"
 import { userOpexScope, type OpexServerScope } from "@/features/opex-agent/server/scope"
 import { enabledOpexTools } from "@/features/opex-agent/server/tools/registry"
 import { OpexToolError, type OpexToolContext } from "@/features/opex-agent/server/tools/define"
@@ -137,6 +137,26 @@ describe("ferramentas de consulta", () => {
         expect(JSON.stringify(player)).not.toContain("Emboscada")
         const list = await run("list_campaign_journal", { tipo: "npc" }, contextFor(await scopeFor(U.A)))
         expect(list.entradas).toEqual([])
+    })
+
+    it("contagens, `haMais` e links do corpo registram as fontes de que dependem", async () => {
+        const ids = []
+        for (let index = 0; index <= JOURNAL_LIMITS.searchGroup; index++) ids.push(await seed(`Goblin ${index}`))
+        const hidden = await seed("Goblin oculto", { visibility: { mode: "master", memberIds: [] } })
+        const search = contextFor(await scopeFor(U.A))
+        const found = await run("search_campaign_journal", { consulta: "goblin" }, search)
+        expect(found.entradas).toHaveLength(JOURNAL_LIMITS.searchGroup)
+        expect(found.haMais).toBe(true)
+        expect(search.journalRefs!.entries.size).toBe(ids.length)
+        const list = contextFor(await scopeFor(U.A))
+        expect((await run("list_campaign_journal", {}, list)).contagens).toMatchObject({ [JOURNAL_ENTRY_KIND_LABELS.npc]: ids.length })
+        expect([...list.journalRefs!.entries].sort()).toEqual([...ids].sort())
+        const chapter = await seed("Capítulo", { kind: "chapter", body: `Veja [um](#diario:npc:${ids[0]}) e [outro](#diario:npc:${hidden}).` })
+        const read = contextFor(await scopeFor(U.A))
+        await run("get_campaign_journal_entry", { id: chapter }, read)
+        expect([...read.journalRefs!.entries].sort()).toEqual([chapter, ids[0]!].sort())
+        await JournalStates.create({ campaignId: id, draft: { scene: "", location: "", situation: "", pendingDecision: "" }, publication: { scene: `No [covil](#diario:npc:${hidden})`, location: "", situation: "", pendingDecision: "", publishedAt: new Date() }, revision: 1, dirty: false, updatedBy: U.gm })
+        expect((await run("get_campaign_state", {}, contextFor(await scopeFor(U.A)))).cena).toBe("No covil")
     })
 
     it("perdeu o vínculo no meio da conversa: a ferramenta recusa", async () => {
