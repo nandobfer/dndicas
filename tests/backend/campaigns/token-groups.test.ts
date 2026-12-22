@@ -219,6 +219,24 @@ it("o jogador leva o membro oculto sem receber nada dele, com um único desfazer
     // O alvo continua sendo só o que o jogador vê e controla.
     expect((await call({ ...move, targets: refs((await tokens()).Segredo) })).status).toBe(409)
 })
+it.each(["desfazer", "refazer"])("não deixa o jogador %s um movimento depois que o mestre desagrupa", async (action) => {
+    await hiddenPair()
+    m.actor = "p"
+    await ok({ action: "move", targets: references((await read()).items), position: { x: 105, y: 35 }, free: true })
+    if (action === "refazer") await ok({ action: "undo", operation: (await read()).undo })
+    const placed = await xs()
+    m.actor = "gm"
+    await ok({ action: "ungroup", targets: refs((await tokens()).Segredo) })
+    m.actor = "p"
+    const board = await read()
+    const cmd = action === "desfazer" ? { action: "undo", operation: board.undo } : { action: "redo", operation: board.redo }
+    expect(cmd.operation).toBeTruthy()
+    const r = await call(cmd)
+    expect(r.status).toBe(409)
+    expect(await r.text()).not.toContain((await tokens()).Segredo.id)
+    // Recusa inteira: nem o personagem do jogador nem o ex-acompanhante mudam.
+    expect(await xs()).toEqual(placed)
+})
 it("não entrega o membro oculto na gravação ao vivo nem na prévia do caminho HTTP", async () => {
     const t = await hiddenPair()
     m.actor = "p"

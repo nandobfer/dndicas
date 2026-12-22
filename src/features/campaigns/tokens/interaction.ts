@@ -144,7 +144,17 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
                         free: true,
                     }
                     read().send(cmd)
-                } else state.local = intended
+                } else {
+                    state.local = intended
+                    // Sem trajetória a validar, a sala só repassa a posição dos tokens; os desenhos esperam a soltura.
+                    if (intended.length) {
+                        cmd = { action: "move", position: intended[0].position, targets: references(mixed.group), free: true }
+                        read().send(cmd)
+                    } else if (cmd) {
+                        read().send(cmd, true)
+                        cmd = undefined
+                    }
+                }
             }
             ruler()
             return paint()

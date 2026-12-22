@@ -4,7 +4,9 @@ import { act, renderHook } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { expect, it, vi } from "vitest"
 import { newShape } from "@/features/campaigns/drawings/geometry"
+import type { Control } from "@/features/campaigns/components/maps/MapViewport"
 import { useTableEditor } from "@/features/campaigns/hooks/useTableEditor"
+import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
 import { useTableTools } from "@/features/campaigns/hooks/useTableTools"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { beginSelection, type Editor } from "@/features/campaigns/table/editor/interaction"
@@ -13,8 +15,10 @@ import { PendingMoves } from "@/features/campaigns/table/realtime/pending"
 import { TableContext, TableSession } from "@/features/campaigns/table/realtime/session"
 import { canGroup, followers, leaders, membersOf, shareGroups } from "@/features/campaigns/tokens/groups"
 import { tokenTool } from "@/features/campaigns/tokens/interaction"
+import * as renderer from "@/features/campaigns/tokens/renderer"
 import { newToken, type Board, type View } from "@/features/campaigns/tokens/schema"
 import type { Campaign } from "@/features/campaigns/types"
+vi.mock("@/features/campaigns/tokens/renderer", { spy: true })
 const token = (id: string, x: number, patch: Partial<View> = {}) =>
     ({
         ...newToken({ kind: "image", assetId: "x", name: id }, id, 1, { x, y: 35 }, 1),
@@ -130,6 +134,85 @@ it("arrasta o grupo junto de um desenho e manda um alvo por grupo", () => {
     expect(moved.map((t) => [t.id, t.position.x])).toEqual([["b", 205], ["a", 135]])
     selection.move({ x: 205, y: 35 }, true, true)
     expect(commit.mock.calls[0][0].targets.map((r: { id: string }) => r.id)).toEqual(["b", "d"])
+})
+it("mostra aos outros os tokens da seleção mista do mestre antes da soltura", () => {
+    const items = grouped()
+    const drawing = { id: "d", revision: 1, author: "m", shape: newShape("line", [{ x: 0, y: 200 }, { x: 50, y: 200 }])! }
+    const commit = vi.fn()
+    const editor = {
+        items: [drawing],
+        refs: [tokenRef(items[0]), drawingRef(drawing)],
+        snap: "center",
+        busy: false,
+        select: vi.fn(),
+        edit: vi.fn(),
+        commit,
+        canEdit: () => true,
+        warn: vi.fn(),
+        preview: vi.fn(),
+    } as unknown as Editor
+    const { tool, a } = setup(items, [items[0]], { editor })
+    tool.start({ x: 35, y: 35 }, event("pointerdown"))
+    tool.move({ x: 135, y: 35 }, event("pointermove", { shiftKey: true }))
+    expect(a.send).toHaveBeenLastCalledWith({ action: "move", position: { x: 135, y: 35 }, targets: [{ id: "a", revision: 1 }], free: true })
+    expect(commit).not.toHaveBeenCalled()
+    tool.finish({ x: 135, y: 35 }, event("pointerup", { shiftKey: true }))
+    expect(commit).toHaveBeenCalledOnce()
+    expect(a.send).toHaveBeenLastCalledWith(expect.anything(), true)
+})
+it("entrega à sala o comando da seleção mista antes de encerrar o gesto", async () => {
+    const client = new QueryClient()
+    const c = { id: "c", me: { id: "m", userId: "u" }, accessVersion: 1 } as Campaign
+    const room = new TableSession(c, "s", 1, client, vi.fn())
+    room.ready = true
+    const sent = vi.spyOn(room, "send").mockImplementation(() => {})
+    const types = () => sent.mock.calls.map(([m]) => (m as { type: string }).type)
+    type Args = Parameters<typeof useTableEditor>
+    const { result } = renderHook(
+        () => useTableEditor(c, 1, initialGrid, null as Args[3], useTableTools(true, "#fff"), grouped(), { items: [] } as unknown as Args[6], false, {} as Args[8]),
+        {
+            wrapper: ({ children }: { children: ReactNode }) =>
+                createElement(QueryClientProvider, { client }, createElement(TableContext.Provider, { value: room }, children)),
+        },
+    )
+    room.update({ action: "move", targets: [{ id: "a", revision: 1 }], position: { x: 135, y: 35 }, free: true })
+    room.gesture!.session = "g"
+    sent.mockClear()
+    await act(async () => {
+        result.current.editor.commit({ action: "move", targets: [{ type: "token", id: "a", revision: 1 }], delta: { x: 100, y: 0 } })
+        room.end()
+        await vi.waitFor(() => expect(types()).toContain("cancel"))
+    })
+    expect(types()).toEqual(["command", "cancel"])
+    // Fora da soltura mista, o encerramento sai na hora.
+    room.update({ action: "move", targets: [{ id: "a", revision: 1 }], position: { x: 135, y: 35 }, free: true })
+    room.gesture!.session = "h"
+    room.end()
+    expect(sent).toHaveBeenLastCalledWith(expect.objectContaining({ type: "cancel", session: "h" }))
+    room.disconnect()
+})
+it.each([true, false])("contorna o grupo inteiro ao selecionar um membro, só para o mestre (%s)", (owner) => {
+    const layers = new Map<string, (ctx: CanvasRenderingContext2D, f: object) => void>()
+    const control = {
+        invalidate: vi.fn(),
+        cancel: vi.fn(),
+        camera: () => ({ zoom: 1 }),
+        element: () => document.createElement("div"),
+        addTool: () => () => {},
+        register: (slot: string, draw: (ctx: CanvasRenderingContext2D, f: object) => void) => {
+            if (!layers.has(slot)) layers.set(slot, draw)
+            return () => {}
+        },
+    } as unknown as Control
+    const items = grouped()
+    const { a } = setup(items, [items[0]], { owner })
+    const outlined = vi.spyOn(renderer, "drawGroupMember").mockImplementation(() => {})
+    vi.spyOn(renderer, "drawSelection").mockImplementation(() => {})
+    const hook = renderHook(() => useTokenInteraction(control, a, []))
+    layers.get("selection")!({ save() {}, restore() {}, setLineDash() {} } as unknown as CanvasRenderingContext2D, { camera: { zoom: 1 }, grid: initialGrid })
+    expect(outlined.mock.calls.map(([, t]) => t.id)).toEqual(owner ? ["a", "b"] : [])
+    hook.unmount()
+    vi.restoreAllMocks()
 })
 it("segura o grupo no destino e encadeia o arraste seguinte por outro membro", async () => {
     const board = { items: grouped(), version: 1, revision: 1, conflicts: [] } as unknown as Board

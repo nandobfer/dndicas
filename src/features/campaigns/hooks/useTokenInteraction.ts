@@ -3,8 +3,9 @@ import { toast } from "sonner"
 import type { Control } from "../components/maps/MapViewport"
 import { tokenTool, type Actions } from "../tokens/interaction"
 import { imagePool } from "../tokens/animation"
-import { drawGestureHint, drawSelection, drawToken, inView } from "../tokens/renderer"
+import { drawGestureHint, drawGroupMember, drawSelection, drawToken, inView } from "../tokens/renderer"
 import { projected } from "../tokens/reconciliation"
+import { membersOf } from "../tokens/groups"
 import type { Preview } from "../server/token-realtime"
 import { useRoom, interpolate } from "../table/realtime/session"
 import { visible } from "../tokens/permissions"
@@ -62,7 +63,11 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             ctx.setLineDash([5 / f.camera.zoom, 4 / f.camera.zoom])
             for (const t of state.destination) drawSelection(ctx, t, f, false)
             ctx.restore()
-            for (const t of items())
+            const shown = items()
+            if (owner)
+                for (const t of new Set(shown.filter((t) => selected.some((s) => s.id === t.id)).flatMap((t) => membersOf(shown, t))))
+                    drawGroupMember(ctx, t, f)
+            for (const t of shown)
                 if (selected.some((s) => s.id === t.id))
                     drawSelection(ctx, t, f, owner && (editor?.refs.length ?? selected.length) === 1 && !t.locked)
             if (state.ruler)

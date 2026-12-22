@@ -815,6 +815,7 @@ function Session({
                                             responsible={campaign.members.find((m) => m.id === t.responsible)?.name}
                                             key={targets.map((a) => a.id + a.revision).join()}
                                             items={selected}
+                                            scene={items}
                                             owner={owner}
                                             commit={(cmd) => {
                                                 if (!draft && cmd.action === "duplicate") {

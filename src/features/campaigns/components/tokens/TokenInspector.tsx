@@ -3,6 +3,7 @@ import { TokenLightSettings } from "../vision/TokenLightSettings"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { references, layers, type View, type Command } from "../../tokens/schema"
+import { leaders, membersOf } from "../../tokens/groups"
 import { titles } from "./TokenLayers"
 import { TokenFramingEditor } from "./TokenFramingEditor"
 import { ImageSourcePicker } from "../media/ImageSourcePicker"
@@ -12,11 +13,14 @@ export function TokenInspector({
     responsible,
     preview,
     items,
+    scene = items,
     owner,
     commit,
     remove,
 }: {
     items: View[]
+    /** Todos os tokens da projeção, para mostrar com quem os escolhidos estão agrupados. */
+    scene?: View[]
     campaign?: import("../../types").Campaign
     unit?: "m" | "ft"
     responsible?: string
@@ -28,7 +32,8 @@ export function TokenInspector({
     const t = items[0],
         targets = references(items),
         target = targets[0],
-        single = items.length === 1
+        single = items.length === 1,
+        groups = leaders(items).flatMap((item) => (item.groupId ? [membersOf(scene, item)] : [])).filter((g) => g.length)
     const [name, rename] = useState(t.name),
         [size, resize] = useState(t.size),
         [rotation, rotate] = useState(t.rotation),
@@ -38,6 +43,11 @@ export function TokenInspector({
         <div className="space-y-3">
             {owner && (
                 <>
+                    {groups.map((members) => (
+                        <p key={members[0].groupId} className="max-h-24 overflow-y-auto">
+                            Agrupados, movem-se juntos: {members.map((m) => m.name).join(", ")}
+                        </p>
+                    ))}
                     {single && (
                         <>
                             <label>

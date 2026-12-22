@@ -160,9 +160,9 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
         room.ready = true
         room.bindCanvas(vi.fn())
         let revision = 0
-        const publish = (barriers: Board["barriers"]) => {
+        const publish = (barriers: Board["barriers"], items: Board["items"] = [lia()]) => {
             revision++
-            const board: Board = { version: 1, revision, conflicts: [], items: [lia()], vision: { shared: true, empty: false, tiles: {} }, barriers }
+            const board: Board = { version: 1, revision, conflicts: [], items, vision: { shared: true, empty: false, tiles: {} }, barriers }
             for (const m of fragments({ board, revision, removed: [], replace: true }, revision))
                 act(() => room.receive(m as unknown as Parameters<TableSession["receive"]>[0]))
         }
@@ -202,6 +202,24 @@ describe("menu de contexto da porta na mesa publicada (DND-119)", () => {
             const item = await screen.findByRole("menuitem", { name: /Abrir/ })
             expect(item).toHaveAttribute("aria-disabled", "true")
             expect(item.textContent).toContain("Nenhum personagem perto da porta")
+            view.unmount()
+        } finally {
+            env.context.mockRestore()
+            env.room.disconnect()
+            env.client.clear()
+        }
+    })
+    it("mostra em Propriedades com quem o token está agrupado (DND-122)", async () => {
+        const env = mount("owner")
+        try {
+            const tocha = { ...lia(), id: "b".repeat(24), name: "Tocha", position: { x: 300, y: 0 } }
+            env.publish(undefined, [{ ...lia(), groupId: "g" }, { ...tocha, groupId: "g" }])
+            const { view, right } = show(env)
+            right()
+            fireEvent.click(await screen.findByRole("menuitem", { name: "Propriedades" }))
+            expect(await screen.findByText("Agrupados, movem-se juntos: Lia, Tocha")).toBeTruthy()
+            env.publish(undefined, [lia(), tocha].map((t) => ({ ...t, revision: 2 })))
+            await waitFor(() => expect(screen.queryByText(/Agrupados/)).toBeNull())
             view.unmount()
         } finally {
             env.context.mockRestore()

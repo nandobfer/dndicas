@@ -91,9 +91,12 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
                 (v.sees(position) || (sender === member && access(t, { memberId: member, owner: false }).view.canMove))
             )
         }
+        const hidden = (id: string) => byId.has(id) && !v.ids.has(id)
+        // Com emissor e condutor ocultos, só o efeito nos pixels já autorizados muda, como na soltura.
         const movingLight = ({ id, position, sender, lead }: LightMove) =>
             !!byId.get(id)?.light?.enabled &&
-            (follows(id, position, sender) || (!!lead && follows(lead.id, lead.position, sender)))
+            (follows(id, position, sender) ||
+                (!!lead && (follows(lead.id, lead.position, sender) || (hidden(id) && hidden(lead.id)))))
         function preview(moves: LightMove[]) {
             const positions = new Map(moves.filter(movingLight).map((m) => [m.id, m.position]))
             if (!positions.size) return

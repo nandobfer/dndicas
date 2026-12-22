@@ -21,6 +21,7 @@ import type { TableTools } from "./useTableTools"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
 import type { Portal } from "../barriers/schema"
 import { useTableCommands } from "./useTableCommands"
+import { useRoom } from "../table/realtime/session"
 
 export function useTableEditor(
     c: Campaign,
@@ -60,6 +61,7 @@ export function useTableEditor(
         placeAt = useRef<Point | undefined>(undefined),
         [paste, copy] = useState<ReturnType<typeof copySelection>>()
     const { owner, selection, select } = tools
+    const room = useRoom()
     useEffect(() => {
         copy(undefined)
         setMenu(undefined)
@@ -101,7 +103,10 @@ export function useTableEditor(
         canEdit: allowed,
         preview: show,
         commit: (cmd) => {
-            if (cmd.action === "move") hold(cmd)
+            if (cmd.action === "move") {
+                hold(cmd)
+                room?.drop()
+            }
             mutation.mutate(cmd, { onError: () => hold(undefined) })
         },
         edit: (d, shape) => drawings.commit({ action: "edit", id: d.id, revision: d.revision, shape }),

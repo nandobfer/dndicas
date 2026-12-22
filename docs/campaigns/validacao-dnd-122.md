@@ -6,7 +6,8 @@ Roteiro para conferir na prévia, com o mestre em uma janela e um jogador em out
 
 - `tests/backend/campaigns/token-groups.test.ts`: agrupar, fundir, desagrupar, permissões, membro oculto, parede, trava, exclusão, cópia, preparação e publicação.
 - `tests/backend/campaigns/realtime-room.test.ts`: prévia do grupo na sala, com a luz do membro oculto.
-- `tests/frontend/campaigns/token-groups.test.ts`: menu, prévia, seleção mista e movimentos seguidos.
+- `tests/frontend/campaigns/token-groups.test.ts`: menu, contorno do grupo, prévia, seleção mista e movimentos seguidos.
+- `tests/frontend/campaigns/token-workspace.test.tsx`: membros do grupo em **Propriedades**.
 - `tests/frontend/campaigns/token-drag-ruler.test.ts`: régua com Ctrl e ⌘.
 
 ## Grupos
@@ -20,6 +21,8 @@ Roteiro para conferir na prévia, com o mestre em uma janela e um jogador em out
 7. Copie e cole o grupo inteiro: a cópia anda junta e separada do original. Copie só um membro: a cópia fica solta.
 8. Exclua membros até sobrar um: ele não mostra mais **Desagrupar**.
 9. Recarregue a página e troque de cena e volte: o grupo continua.
+10. Mestre: selecione só um membro. O grupo inteiro ganha contorno tracejado, e **Propriedades** lista os membros. O jogador não vê nenhum dos dois.
+11. Mestre: selecione um membro e um desenho e arraste pelo token. Na janela do jogador, os membros visíveis andam durante o arraste e não voltam à origem ao soltar; o desenho muda na soltura.
 
 ## Membro oculto com luz
 
@@ -28,6 +31,8 @@ Roteiro para conferir na prévia, com o mestre em uma janela e um jogador em out
 3. Jogador: confira nas mensagens do WebSocket que o id do token oculto não aparece.
 4. Jogador: encoste em uma parede. O grupo inteiro para com o personagem.
 5. Jogador: desfaça. Os dois voltam em uma única ação.
+6. Jogador: mova de novo. Mestre: desagrupe. Jogador: desfaça. O pedido é recusado e nada se move.
+7. Mestre: agrupe dois tokens ocultos, só um com luz, perto do personagem. Arraste pelo que não tem luz: o jogador vê a claridade acompanhar, sem ver os tokens.
 
 ## Régua
 

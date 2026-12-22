@@ -39,6 +39,8 @@ type Peer = {
     rendering?: boolean
     pendingLight?: () => Promise<void>
     lightEpoch?: number
+    /** O último recorte provisório enviado mudou algum pixel e ainda precisa ser desfeito. */
+    lit?: boolean
     map?: { mapId: string; mapVersionId: string }
     visibleDrawings?: Drawing[]
     perspective?: Perspective
@@ -255,7 +257,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const gesture = sender && gestures.current.get(sender.member)
             const finishing =
                 message?.type === "command" &&
-                message.kind === "tokens" &&
+                (message.kind === "tokens" || message.kind === "group") &&
                 ["move", "edit"].includes((message.cmd as { action?: string } | null)?.action ?? "") &&
                 gesture?.connection === event.id
                     ? gesture.session
@@ -309,9 +311,16 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function clearLight(p: Peer) {
         p.lightEpoch = (p.lightEpoch ?? 0) + 1
         p.pendingLight = undefined
-        const hadPreview = !!p.dragging?.size
+        const hadPreview = !!p.lit
+        p.lit = false
         p.dragging?.clear()
         return hadPreview
+    }
+    /** Só desfaz um recorte já enviado: um vazio avulso denunciaria o movimento de uma luz oculta sem efeito na tela. */
+    function endLight(id: string, p: Peer) {
+        if (!p.lit) return
+        p.lit = false
+        link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
     }
     function pruneLights(id: string, p: Peer) {
         if (!p.dragging?.size) return false
@@ -363,8 +372,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (invalidate) p.lightEpoch = (p.lightEpoch ?? 0) + 1
         if (!active.size) {
             p.pendingLight = undefined
-            link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
-            return
+            return endLight(id, p)
         }
         const epoch = p.lightEpoch,
             queued = performance.now()
@@ -388,8 +396,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (pruneLights(id, p)) return
             const sending = performance.now()
             const text = JSON.stringify(changes)
-            for (let i = 0; i < text.length; i += 32000)
-                link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+            if (!Object.keys(changes).length) endLight(id, p)
+            else {
+                p.lit = true
+                for (let i = 0; i < text.length; i += 32000)
+                    link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+            }
             log.info(
                 measurement({
                     ...measured,

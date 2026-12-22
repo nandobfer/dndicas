@@ -229,7 +229,24 @@ export class TableSession {
     end() {
         const g = this.gesture
         this.gesture = undefined
-        if (g?.session) this.send({ type: "cancel", session: g.session, sequence: ++g.seq })
+        if (!g?.session) return
+        const cancel = { type: "cancel", session: g.session, sequence: ++g.seq }
+        if (this.dropping) this.dropping.cancel = cancel
+        else this.send(cancel)
+    }
+    private dropping?: { cancel?: object }
+    /**
+     * A soltura da seleção mista grava por uma mutação, que só envia o comando depois de o gesto terminar.
+     * A sala mantém o quadro até a gravação apenas se receber o comando antes do encerramento.
+     */
+    drop() {
+        this.dropping ??= {}
+        setTimeout(() => this.releaseDrop())
+    }
+    private releaseDrop() {
+        const cancel = this.dropping?.cancel
+        this.dropping = undefined
+        if (cancel) this.send(cancel)
     }
     tick() {
         const g = this.gesture,
@@ -592,6 +609,7 @@ export class TableSession {
                     resolve(r)
                 })
                 this.send(data)
+                if (kind === "group") this.releaseDrop()
             })
             if (result) return result
             if (result === false) throw new MoveBlocked()

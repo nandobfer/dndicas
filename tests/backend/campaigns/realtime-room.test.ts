@@ -37,7 +37,9 @@ import { newToken } from "@/features/campaigns/tokens/schema"
 import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
 // "group": o token "b" fica oculto dos jogadores, no mesmo grupo de "a" e com luz própria.
-let torches: false | "pair" | "dark" | "group" = false
+// "hidden": "a" e "b" ficam ocultos e agrupados, só "b" tem luz, e o jogador vê apenas o próprio token "c".
+let torches: false | "pair" | "dark" | "group" | "hidden" = false
+const grouped = () => (torches === "group" || torches === "hidden" ? "g" : undefined)
 let enemy = false
 const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
 const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
@@ -99,13 +101,14 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
             const view = projectScene(
                 torches
                     ? [
-                          { ...t, light, groupId: torches === "group" ? "g" : undefined },
+                          ...(torches === "hidden" ? [{ ...t, id: "c".repeat(24) }] : []),
+                          { ...t, light: torches === "hidden" ? undefined : light, groupId: grouped() },
                           {
                               ...t,
                               id: "b".repeat(24),
                               position: { x: 9, y: 10 },
                               light: torches !== "dark" ? light : undefined,
-                              groupId: torches === "group" ? "g" : undefined,
+                              groupId: grouped(),
                           },
                       ]
                     : [t],
@@ -113,9 +116,9 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                     view: { ...t, color: "#ffffff", canMove: true, canFrame: true },
                     key: undefined,
                     asset: undefined,
-                    public: torches !== "group" || token.id === t.id,
+                    public: torches === "hidden" ? token.id.startsWith("c") : torches !== "group" || token.id === t.id,
                     missing: false,
-                    responsible: token.id === t.id ? "p" : "novo",
+                    responsible: token.id.startsWith(torches === "hidden" ? "c" : "a") ? "p" : "novo",
                 }),
                 torches
                     ? { ...emptyGraph(), ambient: { ...daylight, shared: true, level: torches === "pair" ? "bright" : "dark" } }
@@ -129,7 +132,8 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                 vision: { empty: false, shared: false, ...(observe?.member ? { as: observe.member } : {}) },
                 items: [
                     {
-                        id: "a".repeat(24),
+                        id: (torches === "hidden" && actor.id !== "gm" ? "c" : "a").repeat(24),
+                        groupId: actor.id === "gm" ? grouped() : undefined,
                         position: moved ? { x: 21, y: 5 } : { x: 1, y: 2 },
                         canMove: true,
                         revision: moved ? 2 : 1,
@@ -137,8 +141,8 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                         size: { width: 1, height: 1 },
                         circle: true,
                     },
-                    ...(actor.id === "gm" || (torches && torches !== "group") || (enemy && !moved) || (reveal && moved)
-                        ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1 }]
+                    ...(actor.id === "gm" || (torches && !grouped()) || (enemy && !moved) || (reveal && moved)
+                        ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1, groupId: actor.id === "gm" ? grouped() : undefined }]
                         : []),
                 ],
                 barriers: geometry ? projectBarriers(geometry, "opaque", actor.id === "gm") : undefined,
@@ -219,7 +223,7 @@ it('apresenta na conexão autorizada sem incluir material no documento ou avisar
  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('2',event));expect(send.mock.calls.filter(([,data])=>data.type==='media-present')).toEqual([['2',event]])
  expect(encodeStateAsUpdate(doc)).toEqual(before)
 })
-async function torchRoom(mode: "pair" | "dark" | "group") {
+async function torchRoom(mode: "pair" | "dark" | "group" | "hidden") {
     torches = mode
     await joined()
     await admit(scope, actor("novo"), 3, true)
@@ -246,7 +250,8 @@ async function torchRoom(mode: "pair" | "dark" | "group") {
     const latest = (peer = "2") => send.mock.calls.filter(([id, m]) => id === peer && m.type === "terrain-preview").at(-1)?.[1].chunk
     return { reserve, move, latest }
 }
-it.each([false, true])("encerra a prévia de luz junto com o quadro do movimento (cancelamento=%s)", async (cancel) => {
+it.each([false, true, "seleção mista"])("encerra a prévia de luz junto com o quadro do movimento (cancelamento=%s)", async (end) => {
+    const cancel = end === true
     const { reserve, move, latest } = await torchRoom("pair")
     const session = await reserve("2")
     move("2", session, 21, 1)
@@ -256,9 +261,10 @@ it.each([false, true])("encerra a prévia de luz junto com o quadro do movimento
     if (!cancel)
         message("2", {
             type: "command",
-            kind: "tokens",
             operation,
-            cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] },
+            ...(end
+                ? { kind: "group", cmd: { action: "move", delta: { x: 20, y: 3 }, targets: [{ type: "token", id: "a".repeat(24), revision: 1 }] } }
+                : { kind: "tokens", cmd: { action: "move", free: true, position: { x: 21, y: 5 }, targets: [{ id: "a".repeat(24), revision: 1 }] } }),
         })
     message("2", { type: "cancel", session, sequence: 2 })
     if (cancel) {
@@ -354,6 +360,34 @@ it("leva o membro oculto do grupo na prévia: o mestre vê o token, os jogadores
     const players = JSON.stringify(send.mock.calls.filter(([id]) => id !== "1"))
     expect(players).not.toContain("b".repeat(24))
     expect(players).not.toContain("lead")
+})
+it("atualiza a luz de um grupo todo oculto sem mandar nada dos tokens", async () => {
+    const { reserve, move, latest } = await torchRoom("hidden")
+    const session = await reserve("1")
+    send.mockClear()
+    move("1", session, 21, 1)
+    await vi.waitFor(() => expect(latest()).toBe('{"origins":[29]}'))
+    const sent = send.mock.calls.filter(([id]) => id === "2").map(([, m]) => m)
+    expect(sent.map((m) => m.type)).toEqual(["terrain-preview"])
+    expect(JSON.stringify(sent)).not.toMatch(/a{24}|b{24}|lead/)
+    message("1", { type: "cancel", session, sequence: 2 })
+    await vi.waitFor(() => expect(latest()).toBe("{}"))
+})
+it("não avisa o jogador quando a luz oculta se move sem mudar o que ele vê", async () => {
+    const { reserve, move } = await torchRoom("hidden")
+    const session = await reserve("1")
+    send.mockClear()
+    preview.mockClear()
+    preview.mockResolvedValue({} as never)
+    try {
+        move("1", session, 21, 1)
+        await vi.waitFor(() => expect(preview).toHaveBeenCalled())
+        message("1", { type: "cancel", session, sequence: 2 })
+        await new Promise((r) => setTimeout(r, 50))
+        expect(send.mock.calls.filter(([id]) => id === "2")).toEqual([])
+    } finally {
+        preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
+    }
 })
 it.each(["saída", "expiração", "nova sessão", "expiração durante observação", "expiração com recorte em curso"])(
     "remove só a tocha provisória que perdeu o gesto por %s",
