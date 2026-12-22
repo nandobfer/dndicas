@@ -3,14 +3,21 @@ import type { View } from "../tokens/schema"
 import type { Action } from "../table/editor/commands"
 import { at, diff, length } from "./geometry"
 import { doorCandidates } from "./doors"
+import { TOUCH_REACH } from "../table/touch"
 import type { DraftCommand, Graph, Portal, Projection } from "./schema"
 
 /** Raio do ícone da porta em pixels de tela, o mesmo do clique e do menu de contexto. */
 export const DOOR_ICON_RADIUS = 13
 
 /** Porta cujo ícone está sob o ponteiro. */
-export function doorAt(doors: Portal[], p: Point, zoom: number) {
-    return doors.find((d) => length(diff(at(d, 0.5), p)) * zoom <= DOOR_ICON_RADIUS)
+export function doorAt(doors: Portal[], p: Point, zoom: number, radius = DOOR_ICON_RADIUS) {
+    const away = (d: Portal) => length(diff(at(d, 0.5), p)) * zoom
+    return doors.filter((d) => away(d) <= radius).sort((a, b) => (radius > DOOR_ICON_RADIUS ? away(a) - away(b) : 0))[0]
+}
+
+/** Porta sob o dedo: o ícone exato vence; a área maior nunca toma o toque de um token. */
+export function touchDoor(doors: Portal[], p: Point, zoom: number, occupied?: (p: Point) => boolean) {
+    return doorAt(doors, p, zoom) ?? (occupied?.(p) ? undefined : doorAt(doors, p, zoom, TOUCH_REACH))
 }
 
 export type DoorChange = "open" | "close" | "lock" | "unlock" | "secret"

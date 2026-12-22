@@ -2,7 +2,7 @@ import type { Drawing } from "../../drawings/schema"
 import type { View } from "../../tokens/schema"
 import type { Grid } from "../../maps/schema"
 import type { Point } from "../../maps/geometry"
-import { hitTestToken, resolveTokenOrder, tokensInSelection } from "../../tokens/geometry"
+import { hitTestToken, resolveTokenOrder, tokensInSelection, touchToken } from "../../tokens/geometry"
 import { hitMeasurement, hitTestShape, shapeBounds, shapeWorldPoints } from "../../drawings/geometry"
 import { evaluateMeasurement, measurementPolygons } from "../../tools/measurements"
 import type { Ref } from "./schema"
@@ -13,7 +13,8 @@ export function selectHit(current: Ref[], hit: Ref, toggle: boolean) {
     const inside = current.some((r) => matches(r, hit))
     return toggle ? (inside ? current.filter((r) => !matches(r, hit)) : [...current, hit]) : inside ? current : [hit]
 }
-export function candidates(tokens: View[], drawings: Drawing[], grid: Grid, p: Point, zoom: number) {
+/** `reach`: alcance do dedo, em pixels de tela. O acerto exato sempre vem antes. */
+export function candidates(tokens: View[], drawings: Drawing[], grid: Grid, p: Point, zoom: number, reach?: number) {
     const hits = tokens
             .filter((t) => hitTestToken([t], p, grid.size))
             .sort(resolveTokenOrder)
@@ -28,6 +29,12 @@ export function candidates(tokens: View[], drawings: Drawing[], grid: Grid, p: P
             ? hitMeasurement(s, p, grid, tolerance + s.stroke / 2, true)
             : hitTestShape({ ...s, fill: false }, p, tolerance)
         ;(outline ? hits : areas).push(drawingRef(d))
+    }
+    if (reach && !hits.length) {
+        const token = touchToken(tokens, p, grid.size, reach / zoom),
+            drawing = [...drawings].reverse().find((d) => hitTestShape(d.shape, p, reach / zoom, grid))
+        if (token) hits.push(tokenRef(token))
+        else if (!areas.length && drawing) hits.push(drawingRef(drawing))
     }
     return hits.concat(areas)
 }

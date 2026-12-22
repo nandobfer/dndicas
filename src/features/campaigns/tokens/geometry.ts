@@ -21,6 +21,15 @@ export function hitTestToken<T extends Shape>(items: T[], p: Point, s: number) {
             return t.circle ? x * x + y * y <= 1 : Math.max(Math.abs(x), Math.abs(y)) <= 1
         })
 }
+/** Token sob o dedo: o acerto exato vence; token menor que o alvo mínimo ganha a área que falta. */
+export function touchToken<T extends Shape>(items: T[], p: Point, s: number, reach: number) {
+    const exact = hitTestToken(items, p, s)
+    if (exact) return exact
+    const center = (t: T) => Math.hypot(t.position.x - p.x, t.position.y - p.y)
+    return items
+        .filter((t) => Math.max(t.size.width, t.size.height) * s < 2 * reach && center(t) <= reach)
+        .sort((a, b) => center(a) - center(b))[0]
+}
 export function tokensInSelection<T extends Shape>(items: T[], a: Point, b: Point, s: number) {
     return items.filter((t) => {
         const { min, max } = tokenBounds(t, s)

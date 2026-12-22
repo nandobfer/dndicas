@@ -1,28 +1,37 @@
 import type { Point } from "../maps/geometry"
+import type { ToolEvent } from "./touch"
 export interface TableTool {
     priority?: boolean
+    /** Tempo, em ms, que o dedo parado espera antes de começar o arraste. Sem ele, só o movimento começa. */
+    dwell?(): number | undefined
     releaseDrag?(point: Point): boolean
     tokenAt?(point: Point): boolean
-    start(point: Point, event: PointerEvent): boolean
-    move(point: Point, event: PointerEvent): void
-    finish(point: Point, event: PointerEvent): void
-    hover?(point: Point, event: PointerEvent): void
+    start(point: Point, event: ToolEvent): boolean
+    move(point: Point, event: ToolEvent): void
+    finish(point: Point, event: ToolEvent): void
+    hover?(point: Point, event: ToolEvent): void
     cancel(): void
+    /** Segundo dedo no meio do gesto: descarta só o trecho em curso. Sem ele, vale `cancel`. */
+    pause?(): void
+    /** Interrupção do aparelho (página oculta, giro, cancelamento do sistema): descarta também o rascunho feito no toque. */
+    interrupt?(): void
     key?(event: KeyboardEvent): boolean
 }
 export function toolScope() {
     let active: TableTool | undefined, pointer: number | undefined
-    let down: { point: Point; event: PointerEvent } | undefined
+    let down: { point: Point; event: ToolEvent } | undefined
     const tools = new Set<TableTool>()
-    function cancel() {
+    const ranked = () => [...tools].sort((a, b) => Number(!!b.priority) - Number(!!a.priority))
+    function release(leave: (tool: TableTool) => void) {
         if (pointer === undefined) return false
         pointer = undefined
         down = undefined
         const current = active
         active = undefined
-        current?.cancel()
+        if (current) leave(current)
         return true
     }
+    const cancel = () => release((tool) => tool.cancel())
     function remove(tool: TableTool) {
         if (active === tool && pointer !== undefined) cancel()
         if (active === tool) active = undefined
@@ -36,6 +45,13 @@ export function toolScope() {
     return {
         cancel,
         clear,
+        active: () => pointer !== undefined,
+        pause: () => release((tool) => (tool.pause ? tool.pause() : tool.cancel())),
+        interrupt() {
+            cancel()
+            for (const tool of tools) tool.interrupt?.()
+        },
+        dwell: () => ranked().reduce<number | undefined>((ms, tool) => ms ?? tool.dwell?.(), undefined),
         /** Substitui o conjunto de ferramentas (contrato histórico de uma única ferramenta ativa). */
         register(tool: TableTool) {
             clear()
@@ -52,7 +68,7 @@ export function toolScope() {
                 if (tool.key?.(e)) return true
             return false
         },
-        dispatch(e: PointerEvent, p: Point) {
+        dispatch(e: ToolEvent, p: Point) {
             if (pointer !== undefined) {
                 if (pointer === e.pointerId) {
                     if (down && active?.releaseDrag?.(p)) {
@@ -77,7 +93,7 @@ export function toolScope() {
                 return false
             }
             if (e.type === "pointerdown") {
-                for (const tool of [...tools].sort((a, b) => Number(!!b.priority) - Number(!!a.priority)))
+                for (const tool of ranked())
                     if (tool.start(p, e)) {
                         active = tool
                         down = tool.releaseDrag ? { point: p, event: e } : undefined
