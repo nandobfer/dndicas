@@ -12,7 +12,7 @@ Em `/campanhas`, clique no mapa para focar o Canvas. V seleciona qualquer objeto
 
 H move a câmera, P aponta, R mede, D desenha (1 a 8 escolhem o traço ou forma), T insere texto e N cria nota. C chama atenção para o mestre. F e Backspace controlam os vértices. **Manter como desenho** começa desligado; ao criar, a seleção volta a V. Abra o inspetor para ajustar estilo, tamanho, rotação e parâmetros da área. Centro, Arestas e Livre são locais. Shift suspende o encaixe. A atração para cruzamentos usa 8 px de tela e no máximo ¼ de célula. O traço livre preserva suas amostras.
 
-Ctrl/Cmd + C, V e D copiam, colam e duplicam. A cópia guarda referências e centro em memória durante a publicação. Colar usa o cursor ou centro da vista; repetições no mesmo ponto avançam uma célula. Delete pede confirmação. Ctrl/Cmd + Z desfaz; Ctrl/Cmd + Shift + Z ou Ctrl + Y refaz. Câmera, seleção, cursores, medições temporárias e prévias ficam fora da pilha.
+Ctrl/Cmd + C, V e D copiam, colam e duplicam. A cópia guarda referências e centro em memória durante a publicação. Colar usa o cursor ou centro da vista; repetições no mesmo ponto avançam uma célula. Delete, o menu de contexto e a janela de propriedades excluem tokens na hora, num só comando `delete` que um desfazer restaura (DND-121). Se houver desenho na seleção, a confirmação continua. Ctrl/Cmd + Z desfaz; Ctrl/Cmd + Shift + Z ou Ctrl + Y refaz. Câmera, seleção, cursores, medições temporárias e prévias ficam fora da pilha.
 
 ## Contratos e privacidade
 

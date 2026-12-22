@@ -26,6 +26,18 @@ Na mesa publicada (DND-113), `TableSession` mantém a perspectiva apresentada du
 
 O servidor conhece emissores privados e retorna ao jogador somente o efeito agregado. `server/vision-assets.ts` decodifica a imagem com orientação correta e zera os canais fora da área visível antes da compressão. O HTTP revalida o vínculo e a revisão após a leitura. O Canvas do jogador usa fragmentos WebP de 256 px enviados pela sala; o mestre mantém o original. A máscara cobre inclusive ferramentas e seleção. A T14 cuidará de memória de exploração.
 
+### Luz na tela do mestre (DND-121)
+
+O mestre recebe o mapa original e compõe a luz no Canvas (ramo `graph` de `mountVision`, em `vision/renderer.ts`). A regra é a mesma do jogador: a luz **multiplica** o mapa, nunca soma cor por cima.
+
+- **Ordem:** o slot `vision` é pintado logo depois de `terrain`. Grade, desenhos, tokens, portas e seleção ficam acima da luz, sempre nítidos.
+- **Composição:** o piso e os gradientes vão para um Canvas auxiliar do tamanho da tela, aplicado uma vez por quadro com `multiply`. Luz plena branca sem fontes acesas pula essa etapa.
+- **Piso (`masterFloor`):** fora das luzes, cada canal vale ao menos `ownerFloor` (0,42). O mestre distingue claro, penumbra e escuridão sem perder o mapa de vista.
+- **Fontes (`lightStops`):** três paradas reproduzem `falloff`, a queda usada pelo jogador. `ambientBase` reduz o peso da luz quando já existe luz ambiente. Com uma luz no escuro, o centro tem a mesma cor do jogador; a borda se dissolve no piso. Luzes sobrepostas ficam próximas, não idênticas, porque o servidor do jogador calcula pixel a pixel.
+- **Contorno:** raio, abertura, direção, paredes e portas continuam vindo de `field().polygon()`.
+
+`vision/master-light.ts` tem só o cálculo puro. `tests/frontend/campaigns/master-lighting.test.ts` compara o resultado com `perception().sample()`; ao mudar a queda ou a mistura do jogador, mude as duas telas.
+
 ## Transporte
 
 `server/realtime/vision-scene.ts` lê uma cena comum na transação de cada mudança espacial. Após o commit, a sala projeta o quadro e o combate para cada destinatário e revalida o acesso. As chaves dos recortes incluem apenas observadores, emissores e segmentos relevantes, além da luz ambiente efetiva. Desenhos isolados reutilizam a perspectiva confirmada. O campo `document` é opcional: sua ausência preserva o conjunto anterior; qualquer alteração do conjunto visível entrega um documento Yjs independente, inclusive para esvaziá-lo. `vision/reconciliation.ts` reúne os fragmentos antes da aplicação.

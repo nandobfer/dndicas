@@ -663,6 +663,8 @@ breadcrumb no header.
 - Botões ocultos não ocupam espaço e os demais mantêm a ordem salva entre si (`moveFab`): a **Busca** não
   aparece no Início, **Dados** não aparece no Owlbear (SDK disponível ou catálogo embutido) e o **Agente Opex**
   some quando não está liberado (`useOpexFabEnabled`). Um botão que reaparece volta à posição salva.
+- Na mesa de campanha, **Dados** só aparece com a barra de dados recolhida e, nesse caso, expande a barra em vez
+  de abrir o roller (`table-dice-fab.ts`, DND-121; regras em `modules/campaign-dice.md`).
 
 ### Janelas glass (`GlassWindow` + `WindowProvider`, DND-68)
 
