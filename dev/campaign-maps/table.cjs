@@ -17,9 +17,11 @@ const battlemaps = process.argv.includes('--battlemaps') && require('./table-bat
 const barriers = process.argv.includes("--barriers")||vision||!!battlemaps
 const media = process.argv.includes("--media")
 const sound = process.argv.includes("--sound") && require("./table-sound.cjs")
-const editor = sound || media || process.argv.includes("--editor") || dice || combat || checks || barriers
+// --touch: mestre no desktop, jogador no celular e jogadora no tablet, com toques reais do Chromium.
+const touch = process.argv.includes("--touch") && require("./table-touch.cjs")
+const editor = touch || sound || media || process.argv.includes("--editor") || dice || combat || checks || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = touch?'docs/campaigns/dnd-106':sound?'docs/campaigns/dnd-105':checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -118,7 +120,7 @@ const lab = {
             }
             res.setHeader("Content-Type", "text/html; charset=utf-8")
             res.end(
-                `<style>${css}</style><body class="dark bg-slate-950 text-white"><header style="height:64px"></header><main class="p-4 lg:p-6"></main><script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.userId === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
+                `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>${css}</style><script>document.documentElement.className="dark"</script><body class="bg-slate-950 text-white"><header style="height:${touch || process.argv.includes("--editor") ? 0 : 64}px"></header>${touch ? '<div class="safe-frame relative min-h-dvh w-full overflow-clip">' : ""}<main class="p-4 lg:p-6"></main>${touch ? "</div>" : ""}<script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.userId === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
             )
             return true
         }
@@ -153,7 +155,8 @@ const lab = {
         const sceneId = section === "scenes" && ["tokens", "barriers"].includes(parts[1]) ? parts[0] : undefined
         const handler =
             battlemaps && section==='battlemaps'?app.battlemapRoute:
-            sound && section === 'sound' ? app.soundRoute :
+            live && section === 'sound' ? app.soundRoute :
+            touch?.media && section === 'call' ? (req.method === 'POST' ? app.callAdmit : app.callRoster) :
             media && !section ? app.detail : media && section === 'media' ? app.mediaRoute :
             section==='table'&&parts[0]==='checks'?app.checksRoute:
             section==='table'&&parts[0]==='exploration'?app.explorationRoute:
@@ -218,7 +221,11 @@ if (live) {
     lab.exports += `;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`
     lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0,authOptions={}"
 }
-if (sound) lab.exports += `;export {soundRoute} from '@/features/campaigns/server/sound/route'`
+if (live) lab.exports += `;export {soundRoute} from '@/features/campaigns/server/sound/route'`
+if (touch?.media) {
+    lab.exports += `;export {GET as callRoster,POST as callAdmit} from '@/app/api/campaigns/[id]/call/access/route'`
+    Object.assign(lab.fixtures, touch.media.fixtures)
+}
 if (media) {
     global.labSharp = sharp
     lab.exports += `;export {mediaRoute} from '@/features/campaigns/server/media/route';export {GET as detail} from '@/app/api/campaigns/[id]/route'`
@@ -248,7 +255,7 @@ async function main() {
         "@/lib/pusher/client": `const events=new EventSource('/events'+location.search),listeners=new Map();events.onmessage=e=>{const {event,data}=JSON.parse(e.data);listeners.get(event)?.(data)};const c={bind:(k,v)=>listeners.set(k,v),unbind:k=>listeners.delete(k)};export const isPusherClientAvailable=()=>true,acquireChannel=name=>name.startsWith('presence-')?{bind:(k,v)=>{if(k==='pusher:subscription_succeeded')queueMicrotask(v)},unbind(){}}:c,releaseChannel=()=>{},getPusherClient=()=>({connection:c})`,
     }
     fixtures['@/lib/pusher/client']+=';export function resetPusherClient(){}'
-    if (barriers || checks || sound) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
+    if (!media) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
     fixtures['@/features/rules/components/entity-renderers']+=';export const ENTITY_RENDERERS={}'
     if(combat || media){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
     const js = await build({
@@ -291,7 +298,7 @@ async function main() {
     const local = await require("./preview.cjs").preview(css, lab)
     let browser
     try {
-        browser = await chromium.launch()
+        browser = await chromium.launch({ args: touch?.media?.args })
         fs.mkdirSync(out, { recursive: true })
         const base = local.origin + "/api/campaigns/" + local.id,
             route = local.origin + "/campanhas/" + local.id + "?mesa=1"
@@ -306,6 +313,7 @@ async function main() {
                         { width: 1920, height: 1080 },
                         { width: 980, height: 720 },
                     ][i],
+                    ...touch?.contexts?.[i],
                 })
                 const p = await context.newPage()
                 await p.context().addCookies([{ name: "account", value, url: local.origin }])
@@ -498,6 +506,7 @@ async function main() {
         await shot(p, "vazia")
     } finally {
         live?.stop()
+        touch?.media?.stop()
         await browser?.close()
         await local.close()
     }

@@ -12,6 +12,9 @@ import { graph, type DraftCommand, type Graph, type Portal, type Projection } fr
 import { removeElement, validateBarrierGraph } from "../../barriers/graph"
 import { doorCandidates } from "../../barriers/doors"
 import { doorOperators } from "../../barriers/door-menu"
+import { hitTestToken } from "../../tokens/geometry"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import type { Draft } from "../../table/touch"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 
@@ -35,6 +38,7 @@ export function BarrierTools({
     geometryOnly = false,
     draft = false,
     working = false,
+    onDraft,
 }: {
     control: Control
     view: Projection
@@ -54,7 +58,10 @@ export function BarrierTools({
     draft?: boolean
     /** Um comando das barreiras aguarda o servidor. */
     working?: boolean
+    /** Parede traçada no toque, para a faixa de modo. Passe uma função estável. */
+    onDraft?: (draft: Draft | undefined) => void
 }) {
+    const { touch } = useTableLayout()
     const [mode, change] = useState<Mode>("Selecionar"),
         [id, select] = useState(""),
         [pending, ask] = useState<{ graph: Graph; description: string; stamp: string }>(),
@@ -128,6 +135,7 @@ export function BarrierTools({
             else change("Selecionar")
         },
         error: (message) => toast.error(message),
+        occupied: (p) => !!hitTestToken(items, p, grid.size),
     }
     const latest = useRef(inputs)
     useLayoutEffect(() => {
@@ -140,6 +148,7 @@ export function BarrierTools({
             () => latest.current,
             () => control.camera().zoom,
             control.invalidate,
+            onDraft,
         )
         const unregister = control.addTool({ ...editor.tool, priority: true }),
             off = control.register("selection", (ctx, f) => {
@@ -160,7 +169,7 @@ export function BarrierTools({
             unregister()
             off()
         }
-    }, [control, mode, active, available, stamp])
+    }, [control, mode, active, available, stamp, onDraft])
     if (choice)
         return (
             <div className={panel}>
@@ -177,7 +186,7 @@ export function BarrierTools({
         )
     if (!active || !g) return null
     return (
-        <div className={panel} aria-label="Editor de paredes">
+        <div className={panel} aria-label="Editor de paredes" data-table-panel-of={draft ? undefined : "options"}>
             <div className="flex items-center justify-between">
                 <strong>Paredes e portas</strong>
                 <Button size="sm" variant="ghost" onClick={exit}>
@@ -204,12 +213,16 @@ export function BarrierTools({
             </div>
             <p className="text-xs text-slate-300">
                 {mode === "Parede"
-                    ? "Clique para traçar. Enter conclui, Backspace volta um ponto e Esc cancela. Shift libera o encaixe."
+                    ? touch
+                        ? "Toque para traçar e use Concluir na faixa de modo. Livre suspende o encaixe. Dois dedos movem o mapa."
+                        : "Clique para traçar. Enter conclui, Backspace volta um ponto e Esc cancela. Shift libera o encaixe."
                     : mode === "Porta"
                       ? "Arraste sobre uma parede para definir o vão."
                       : mode === "Selecionar"
-                        ? "Arraste segmentos e vértices. Clique no ícone para operar a porta ou dê dois cliques para excluir."
-                        : `Clique na parede para ${mode.toLowerCase()}.`}
+                        ? touch
+                            ? "Arraste segmentos e vértices. Toque no ícone para operar a porta. Para apagar, use Excluir."
+                            : "Arraste segmentos e vértices. Clique no ícone para operar a porta ou dê dois cliques para excluir."
+                        : `${touch ? "Toque" : "Clique"} na parede para ${mode.toLowerCase()}.`}
             </p>
             {!geometryOnly && <label className="flex items-center gap-2">
                 <Checkbox disabled={disabled} checked={g.enabled} onCheckedChange={(v) => save({ ...g, enabled: v === true })} />

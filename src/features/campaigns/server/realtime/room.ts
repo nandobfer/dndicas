@@ -159,7 +159,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     const peers = new Map<string, Peer>(),
         gestures = new Gestures()
     const watching = new Map<string, string>()
-    async function distribute(only?: string, scene?: RoomScene) {
+    async function distribute(only?: string, scene?: RoomScene, requestId?: string) {
         let project: Awaited<ReturnType<typeof roomProjection>> | undefined
         for (const [id, last] of watching) {
             const q = peers.get(id)
@@ -189,7 +189,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 batch.push(a)
                 size += bytes
             }
-            link.send(id, { type: "combat-state", snapshot: { ...view, actors: batch } })
+            link.send(id, { type: "combat-state", snapshot: { ...view, actors: batch }, ...(requestId ? { requestId } : {}) })
         }
     }
     function refresh(id: string) {
@@ -939,7 +939,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (m.type === "combat-watch") {
             await verify(p)
             watching.set(id, "")
-            await distribute(id)
+            await distribute(id, undefined, m.requestId)
             return
         }
         if (m.type === "combat") {

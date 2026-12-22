@@ -1,5 +1,6 @@
 import { add, rotate, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
+import { onHandle, type Intent } from "../table/touch"
 import { evaluateMeasurement, measurementPolygons } from "../tools/measurements"
 import { defaults, shape as shapeSchema, type Drawing, type Shape } from "./schema"
 
@@ -115,6 +116,17 @@ export function resizeAnchor(shape: Shape, point: Point, tolerance: number, grid
     const corners = [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }]
     const i = corners.findIndex((q) => Math.hypot(q.x - point.x, q.y - point.y) <= tolerance)
     return i < 0 ? undefined : corners[(i + 2) % 4]
+}
+/** Canto sob o dedo no arraste. O toque curto nunca redimensiona. */
+export function touchAnchor(shape: Shape, p: Point, zoom: number, intent: Intent, grid?: Grid) {
+    if (intent !== "drag") return
+    const { min, max } = shapeBounds(shape, grid),
+        center = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }
+    const corners = [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }]
+    const nearest = corners
+        .map((corner, i) => ({ corner, opposite: corners[(i + 2) % 4], at: Math.hypot(corner.x - p.x, corner.y - p.y) }))
+        .sort((a, b) => a.at - b.at)[0]
+    return onHandle(nearest.corner, center, p, zoom) ? nearest.opposite : undefined
 }
 function dimensions({ options: o }: Shape, k: number) {
     return o ? { options: { ...o, range: o.range * k, width: o.mode === "beam" ? o.width * k : o.width } } : {}

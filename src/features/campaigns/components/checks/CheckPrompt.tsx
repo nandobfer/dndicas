@@ -46,7 +46,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
     return (
         <section
             aria-label="Testes pedidos pelo mestre"
-            className="pointer-events-auto absolute bottom-[calc(var(--dice-space,4rem)_+_0.5rem)] left-[var(--toolbar-space,4rem)] z-20 flex max-h-[min(24rem,45%)] w-80 max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_0.5rem)] flex-col overflow-hidden rounded-2xl border border-amber-300/50 bg-slate-950/90 text-sm text-white shadow-xl backdrop-blur-xl xl:bottom-4"
+            className="pointer-events-auto [html[data-table-compact]_&]:max-w-[calc(100%_-_4.5rem)] absolute bottom-[calc(var(--dice-space,4rem)_+_0.5rem)] left-[var(--toolbar-space,4rem)] z-20 flex max-h-[min(24rem,45%)] w-80 max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_0.5rem)] flex-col overflow-hidden rounded-2xl border border-amber-300/50 bg-slate-950/90 text-sm text-white shadow-xl backdrop-blur-xl xl:bottom-4"
         >
             <button
                 type="button"

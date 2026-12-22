@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Compass, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
+import { ArrowLeft, Compass, Ellipsis, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
-import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { campaignHeight } from "@/features/campaign-shared/layout"
 import type { Campaign } from "../../types"
 import type { Table } from "../../scenes/schema"
 import { campaignRoutes } from "../../routes"
-import { presenceLabel, type useCampaignPresence } from "../../hooks/useCampaignRealtime"
+import type { useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { useCampaignResource } from "../../hooks/useCampaignTable"
 import type { PreparationLocation } from "../../world/links"
 import { onTokenPlacing } from "../../tokens/place-token"
@@ -23,6 +22,11 @@ import { CampaignJournalButton } from "../journal/JournalWindow"
 import { TableCallControls } from "../call/CallControls"
 import { TableCallOverlay } from "../call/TableCallOverlay"
 import { RecordingPanel } from '../recordings/RecordingPanel'
+import { useTableShell } from "../../hooks/useTableShell"
+import { closeDock, toggleDock, useDock } from "../../table/dock"
+import { TableDock } from "./TableDock"
+import { TableParticipants } from "./TableParticipants"
+import { TableQuality } from "./TableQuality"
 import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
 
 export default function CampaignTable({
@@ -61,72 +65,84 @@ export default function CampaignTable({
     const [history, showHistory] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
+    const { compact, side } = useTableShell(),
+        more = useDock().panel === "more"
+    const reconnecting = room && !room.ready && (
+        <span role="status" className="shrink-0 text-xs text-amber-400">
+            {compact ? "Reconectando…" : "Reconectando à mesa…"}
+        </span>
+    )
     return (
         <section data-campaign-table className={`relative flex min-h-80 flex-col gap-2 ${campaignHeight}`}>
-            <header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">
+            <header data-table-header className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-black/20 p-2 backdrop-blur-xl">
                 <Button asChild variant="ghost" size="sm">
-                    <Link href={campaignRoutes.detail(campaign.id)}>
+                    <Link data-touch-link href={campaignRoutes.detail(campaign.id)} aria-label={compact ? "Voltar ao lobby" : undefined}>
                         <ArrowLeft />
-                        Voltar ao lobby
+                        {!compact && "Voltar ao lobby"}
                     </Link>
                 </Button>
                 <div className="mr-auto min-w-0">
-                    <p className="truncate text-xs text-muted-foreground">{campaign.name}</p>
-                    <h1 className="truncate font-semibold">Na mesa: {scene?.name ?? "—"}</h1>
+                    {!compact && <p className="truncate text-xs text-muted-foreground">{campaign.name}</p>}
+                    <h1 className="truncate font-semibold max-md:text-sm">
+                        {!compact && "Na mesa: "}
+                        {scene?.name ?? (compact ? "Na mesa" : "—")}
+                    </h1>
                 </div>
-                <div aria-label="Participantes" className="flex max-w-full gap-2 overflow-auto">
-                    {campaign.members.map((m) => (
-                        <div key={m.id} className="flex shrink-0 items-center gap-1 text-xs">
-                            <StaticMemberAvatar name={m.name} color={m.primaryColor} imageUrl={m.avatarUrl} className="size-8" />
-                            <div>
-                                <p style={{ color: m.primaryColor }}>{m.name}</p>
-                                {room?.ready && Array.from(room.members.values()).includes(m.id)
-                                    ? "Na mesa"
-                                    : presenceLabel(room?.ready && presence ? { ...presence, table: [] } : presence, m.userId)}
-                            </div>
-                        </div>
-                    ))}
-                </div>
+                {compact && reconnecting}
+                <TableParticipants campaign={campaign} room={room} presence={presence} compact={compact} />
                 <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
-                    <TableCallControls />
-                    {!table.lost && <CampaignSound campaign={campaign} room={room} paused={disconnected} />}
-                    <RecordingPanel compact />
-                    {room && (
-                        <>
-                            {!room.ready && (
-                                <span role="status" className="text-xs text-amber-400">
-                                    Reconectando à mesa…
-                                </span>
-                            )}
-                            <Button size="sm" variant="ghost" onClick={() => hide(!hidden)}>
-                                {hidden ? <Eye /> : <EyeOff />}
-                                {hidden ? "Mostrar cursores" : "Ocultar cursores"}
-                            </Button>
-                            {owner && (
-                                <Button size="sm" variant="ghost" onClick={() => toggle(!publish)}>
-                                    {publish ? <MousePointer2Off /> : <MousePointer2 />}
-                                    {publish ? "Ocultar meu cursor" : "Compartilhar meu cursor"}
+                    {compact && (
+                        <Button size="sm" variant={more ? "default" : "ghost"} aria-label="Mais opções da mesa" aria-expanded={more} onClick={() => toggleDock("more")}>
+                            <Ellipsis />
+                        </Button>
+                    )}
+                    <div data-table-panel-of="call" className="contents">
+                        <TableCallControls />
+                    </div>
+                    {/* Em tela pequena é o painel Mais: escolher uma ação fecha o painel e mostra a janela dela. */}
+                    <div
+                        data-table-panel-of="more"
+                        className="contents"
+                        onClick={(e) => {
+                            if (e.target instanceof Element && e.target.closest("button:not([aria-haspopup=menu]), [role=menuitem]")) closeDock("more")
+                        }}
+                    >
+                        {!table.lost && <CampaignSound campaign={campaign} room={room} paused={disconnected} />}
+                        <RecordingPanel compact />
+                        {room && (
+                            <>
+                                {!compact && reconnecting}
+                                <Button size="sm" variant="ghost" onClick={() => hide(!hidden)}>
+                                    {hidden ? <Eye /> : <EyeOff />}
+                                    {hidden ? "Mostrar cursores" : "Ocultar cursores"}
                                 </Button>
-                            )}
-                        </>
-                    )}
-                    {owner && (
-                        <>
-                            <Button size="sm" variant="outline" onClick={() => prepare("central")} disabled={!table.data} aria-haspopup="dialog">
-                                <Compass />
-                                Preparação
-                            </Button>
-                            <Button size="sm" onClick={() => prepare("scenes", { area: "cenas" })} disabled={!table.data}>
-                                <Layers />
-                                Cenas
-                            </Button>
-                        </>
-                    )}
-                    {!table.lost && <MediaWindow campaign={campaign} presence={presence} room={room} place={!!scene && !disconnected} />}
-                    {!table.lost && <CampaignJournalButton campaignId={campaign.id} data-testid="table-journal-button" />}
-                    <div id="campaign-combat-controls" className="empty:hidden" />
-                    <div id="campaign-history-controls" className="empty:hidden">
-                        {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
+                                {owner && (
+                                    <Button size="sm" variant="ghost" onClick={() => toggle(!publish)}>
+                                        {publish ? <MousePointer2Off /> : <MousePointer2 />}
+                                        {publish ? "Ocultar meu cursor" : "Compartilhar meu cursor"}
+                                    </Button>
+                                )}
+                            </>
+                        )}
+                        {owner && (
+                            <>
+                                <Button size="sm" variant="outline" onClick={() => prepare("central")} disabled={!table.data} aria-haspopup="dialog">
+                                    <Compass />
+                                    Preparação
+                                </Button>
+                                <Button size="sm" onClick={() => prepare("scenes", { area: "cenas" })} disabled={!table.data}>
+                                    <Layers />
+                                    Cenas
+                                </Button>
+                            </>
+                        )}
+                        {!table.lost && <MediaWindow campaign={campaign} presence={presence} room={room} place={!!scene && !disconnected} />}
+                        {!table.lost && <CampaignJournalButton campaignId={campaign.id} data-testid="table-journal-button" />}
+                        <div id="campaign-combat-controls" className="empty:hidden" />
+                        <div id="campaign-history-controls" className="empty:hidden">
+                            {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}
+                        </div>
+                        <TableQuality />
                     </div>
                 </div>
             </header>
@@ -183,6 +199,7 @@ export default function CampaignTable({
                     <CampaignPreparation campaign={campaign} paused={disconnected} start={panel === "central" ? undefined : panel} presence={presence} navigation={navigation} />
                 </PreparationWindow>
             )}
+            {compact && <TableDock side={side} />}
         </section>
     )
 }

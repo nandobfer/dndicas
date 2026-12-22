@@ -24,6 +24,8 @@ O diário e o mundo também colocam tokens (DND-125): "Colocar na mesa" no menu 
 
 Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no menu de contexto), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete exclui na hora (desde a DND-121, na mesa e na preparação), Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
 
+No toque, arrastar só move o token já selecionado. Tokens pequenos têm área mínima de 44 px na tela para o dedo, e segurar abre o menu. Veja [toque](campaign-tools.md#toque-dnd-106).
+
 ### Janela de propriedades (DND-121)
 
 `TokenInspector` reúne tudo num só rascunho, com grupos `InspectorSection`: Geral, Imagem, Tamanho e rotação, Camada e ordem, Visibilidade e trava, Luz, Visão e Ações.

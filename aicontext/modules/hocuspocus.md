@@ -10,7 +10,7 @@ Desde a DND-96, a [perspectiva](campaign-vision.md) chega em lotes privados `per
 
 A [exploração](campaign-exploration.md) envia apenas o manifesto privado e suas diferenças em `perspective`. `cover` antecipa o bloqueio de apresentação de lotes sensíveis e `replace` identifica a troca de perspectiva. O cliente recupera os pixels lembrados por HTTP autenticado.
 
-O cliente assina [combate](campaign-combat.md) com `combat-watch` a cada admissão. A fila da sala recebe `combat` e `sheet-roll`, envia `combat-part`/`combat-state` por destinatário e confirma só ao autor. Escritas externas usam `server/combat-refresh.ts` para entrar na mesma fila.
+O cliente assina [combate](campaign-combat.md) com `combat-watch` a cada admissão. O `requestId` opcional desse pedido volta só no `combat-state` que o responde. A fila da sala recebe `combat` e `sheet-roll`, envia `combat-part`/`combat-state` por destinatário e confirma só ao autor. Escritas externas usam `server/combat-refresh.ts` para entrar na mesma fila.
 
 [Dados da mesa](campaign-dice.md): `dice-roll` segue pela fila serial; `dice-result`, `dice-ack` e `dice-refused` são mensagens stateless dirigidas, assim como `check-state`, `check-ack` e `check-refused` dos [pedidos de teste](campaign-checks.md). A recuperação consulta o MongoDB por HTTP. Yjs e Awareness não contêm rolagens.
 

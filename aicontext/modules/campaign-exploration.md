@@ -15,4 +15,6 @@
 
 `GET /api/campaigns/[id]/table/exploration?version=…` devolve o manifesto. Para recortes, inclua `scope`, `keys` (até 16 origens `x:y` separadas por vírgula) e `scale` (1, 2 ou 4). Apenas o dono informa `as` com um vínculo ativo de jogador. A autorização é revista após a composição. Os bytes derivam da imagem estática com RGBA zerado fora da máscara antes da redução e do WebP. A camada do Canvas pinta sobre a cobertura opaca com `source-atop`, preservando a visão atual e ocultando entidades fora dela. Nenhuma decisão de acesso usa as lembranças.
 
+Na névoa manual, o toque (DND-106) usa o arraste do dedo no pincel e no retângulo, e vértices com **Concluir** no polígono. O segundo dedo vira pinça: descarta o traço ou o retângulo sem enviar comando e guarda os vértices já postos.
+
 Para validar, consulte o [laboratório](../../docs/campaigns/validacao-dnd-97.md) e os testes `exploration*` e `fog-tools` das campanhas. Use somente replica set descartável nos testes de escrita.

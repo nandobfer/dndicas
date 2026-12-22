@@ -4,6 +4,7 @@ import { CloudFog } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { useTableLayout } from "../../hooks/useTableLayout"
 import { useCampaignExploration, type FogProps } from "../../hooks/useCampaignExploration"
 import type { FogShape } from "../../exploration/schema"
 import { ResetExplorationDialog } from "./ResetExplorationDialog"
@@ -11,6 +12,7 @@ import { ResetExplorationDialog } from "./ResetExplorationDialog"
 export function FogTools(props: FogProps) {
     const { room, board } = props,
         ambient = board.vision?.ambient
+    const { touch } = useTableLayout()
     const [open, show] = useState(false),
         [kind, choose] = useState<FogShape["kind"]>("brush"),
         [hide, setHide] = useState(false),
@@ -59,6 +61,7 @@ export function FogTools(props: FogProps) {
                 createPortal(
                     <section
                         aria-label="Editar névoa"
+                        data-table-tool-panel
                         className="fixed left-16 top-16 z-[1000] max-h-[calc(100dvh-6rem)] w-[min(22rem,calc(100vw-5rem))] space-y-3 overflow-auto rounded-2xl border border-white/20 bg-background/95 p-4 text-sm text-foreground shadow-xl backdrop-blur-xl"
                         onClick={(e) => e.stopPropagation()}
                     >
@@ -107,7 +110,7 @@ export function FogTools(props: FogProps) {
                                 )}
                                 {kind === "polygon" && <Button onClick={finish}>Concluir polígono</Button>}
                                 <p className="text-xs text-muted-foreground">
-                                    Esc cancela. Arraste com espaço para mover o mapa. A visão atual prevalece.
+                                    {touch ? "Dois dedos movem o mapa." : "Esc cancela. Arraste com espaço para mover o mapa."} A visão atual prevalece.
                                 </p>
                             </>
                         )}

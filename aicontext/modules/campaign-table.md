@@ -32,6 +32,21 @@ O `TokenWorkspace` envolve o `SceneViewport` tanto na preparação de uma cena s
 
 `/campanhas/[id]?mesa=1` usa `campaigns.play`, identidade efetiva e membro `joined`. O lobby continua consultável quando arquivado. O mestre é o membro `owner` correspondente a `ownerId`. Não há nova permissão, sessão de partida ou dependência do Maddox.
 
+## Celular, tablet e toque (DND-106)
+
+Os gestos estão em [ferramentas](campaign-tools.md#toque-dnd-106). Aqui fica a tela.
+
+- **Formato:** compacto abaixo de 768 px de largura ou 500 px de altura. `useTableLayout` informa `compact`, `side` (deitado, dock na lateral), `touch` (último contato com o dedo) e `large` (alvos de 44 px; não volta atrás na visita). `COMPACT_QUERY` repete as medidas do bloco "mesa" de `globals.css`: mude os dois juntos. Só classes mudam. Não monte outra árvore para o celular: girar o aparelho perderia seleção, câmera e gesto.
+- **`useTableShell`** (só em `CampaignTable`) publica na raiz do documento os atributos `data-table-*` que o CSS lê e os limpa ao sair da mesa.
+- **Dock** (`TableDock`, estado em `table/dock.ts`): Ferramentas, Fichas, Combate, Dados e Chamada, com um painel por vez. `offerDock` anuncia o que existe nesta mesa; o que não foi anunciado não ganha botão. `sheets` e `fight` são as janelas do `CombatProvider`; os demais abrem acima do dock. Painel novo entra em `DockPanel` e usa `data-table-panel`.
+- **Medidas:** `--table-dock`, `--table-below` e `--table-side` guardam o espaço do dock. Elemento fixo novo sobre o mapa usa essas variáveis e `--safe-*`, nunca um número próprio. Os FABs globais sobem acima do dock e somem com painel ou teclado aberto.
+- **Cabeçalho compacto:** voltar, cena, participantes (nome, cor e presença) e **Mais**, que mostra os mesmos controles do desktop. Mantenha os nós `campaign-combat-controls` e `campaign-history-controls`, que recebem portais.
+- **Faixa de modo** (`TableModeBar`): ferramenta ativa, **Livre**, **Múltipla** e só as ações do momento. Aparece no compacto e no toque.
+- **Teclado virtual:** `useKeyboardInset` publica `--keyboard`. O editor de texto e as janelas sobem; o mapa não muda de tamanho, para a câmera não saltar.
+- **Qualidade** (`table/quality.ts`): Automática, Alta, Média ou Baixa, salva só no aparelho. Muda a densidade do canvas, os desfoques e a animação dos dados. Nunca use o nível para câmera, acerto, encaixe, visão ou comandos.
+
+[Validação e roteiro em aparelhos](../../docs/campaigns/validacao-dnd-106.md)
+
 ## Preparação e publicação
 
 O cabeçalho do mestre tem **Preparação** ([central](campaign-preparation.md), volta onde parou) e **Cenas** (a mesma janela, direto em Cenas). Se a janela já está aberta ou minimizada, os botões a trazem de volta sem remontar (`attention` no `PreparationWindow`).

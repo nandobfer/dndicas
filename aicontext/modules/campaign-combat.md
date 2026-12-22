@@ -36,7 +36,7 @@ O bloco de monstro aceita expressões com tipo de dano, inclusive somas do catá
 
 **Rolar pendentes** vincula a fila ao encontro atual. Antes de cada lançamento, o painel confere se o combatente ainda está na ordem com iniciativa pendente. Encerrar ou trocar o encontro descarta o restante do lote, inclusive quando falta a confirmação de uma rolagem.
 
-`GET /api/campaigns/[id]/table/combat` entrega a visão individual sem cache. `combat-watch` solicita o estado na sala; partes anteriores a `combat-state` pertencem à mesma entrega serial. `sequence` usa a revisão da campanha para descartar respostas antigas. Alterações privadas não disparam a entrega se a projeção permanece igual. O Canvas lê o mapa de indicadores em memória.
+`GET /api/campaigns/[id]/table/combat` entrega a visão individual sem cache. `combat-watch` solicita o estado na sala e, com `requestId`, recebe o mesmo identificador na resposta (atualizações espontâneas vêm sem ele); partes anteriores a `combat-state` pertencem à mesma entrega serial. `sequence` usa a revisão da campanha para descartar respostas antigas. Alterações privadas não disparam a entrega se a projeção permanece igual. O Canvas lê o mapa de indicadores em memória.
 
 `combat` carrega UUID, revisão do alvo e comando estrito. A transação disputa a revisão da campanha e grava a alteração e `campaign_combat_operations` juntos. Uma assinatura divergente gera conflito. Após confirmação há auditoria e aviso do lobby. Na perda de ACK, `useCampaignCombat` consulta `GET .../combat/operations/[operationId]` antes de reenviar. A revisão do encontro é independente da revisão de PV. O editor serializa o autosave, rejeita resposta obsoleta e preserva rascunho em conflito.
 

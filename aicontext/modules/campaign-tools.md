@@ -18,6 +18,29 @@ A barra vertical (`TableToolbar`) não rola (DND-121). `useToolbarGrid` mede a a
 
 O mapa não mostra mais a dica “Roda: zoom · Espaço + arrastar: mover”. `MapViewport` só exibe dicas próprias da ferramenta (alinhamento e encaixe). Para saber se o mapa carregou, em roteiros de navegador, use `canvas[aria-label="Mapa"][aria-busy="false"]`.
 
+## Toque (DND-106)
+
+Mouse e caneta seguem o caminho direto. As regras abaixo valem só para `pointerType: "touch"`, e as medidas ficam em `table/touch.ts`.
+
+| Gesto | Efeito |
+|---|---|
+| Tocar em token ou desenho | Seleciona. No vazio, limpa a seleção |
+| Arrastar item já selecionado | Move |
+| Arrastar o vazio ou item não selecionado | Move a câmera |
+| Dois dedos | Move e amplia o mapa em qualquer ferramenta, sem acioná-la |
+| Segurar 500 ms em Selecionar ou Mover câmera | Menu de contexto; **Ações** na faixa de modo abre o mesmo menu |
+| Apontar | Tocar dá ping; segurar e arrastar aponta ao vivo |
+| Medir e desenhar | Arrastar. Trajetória, polígono e parede vão ponto a ponto até **Concluir** |
+
+- **O primeiro toque não age.** `attachMap` espera 8 px de movimento, a soltura ou, para quem declara `dwell`, 120 ms. O segundo dedo nesse intervalo vira pinça sem reservar gesto nem limpar seleção.
+- **`ToolEvent`:** as ferramentas recebem `intent: "tap" | "drag"` no toque, sem `intent` no mouse. **Livre** e **Múltipla** chegam como `shiftKey` e `ctrlKey`: a ferramenta não precisa saber de onde veio.
+- **Ferramenta nova** que faz algo no toque simples tem de tratar `intent: "tap"`; se cria pontos, expõe um `Draft` para os botões da faixa. Todo atalho novo precisa de um botão equivalente.
+- **Solta quem começou:** `pointerup` de um ponteiro que `attachMap` não registrou é ignorado. A palma apoiada com a caneta em uso não confirma o ajuste da caneta.
+- **`pause()`** é o segundo dedo: descarta só o trecho em curso e guarda os pontos já postos do rascunho.
+- **`interrupt()`** encerra o gesto sem gravar e conserva câmera e seleção. É chamado em `pointercancel`, perda de captura, página oculta, `pagehide` e mudança de tamanho durante o toque. O rascunho feito no toque também é descartado.
+- **Alcance do dedo:** `TOUCH_REACH` (22 px) em alças, desenhos e portas. A alça só vence quando está mais perto do dedo do que o centro do item.
+- **Tempo real:** o toque não publica cursor e apaga uma vez o que o mouse deixou. Ao ocultar a página, `TableSession` encerra o gesto e limpa os marcadores. Na volta, reconecta na hora se a sala caiu. Em aparelho de toque, renova a conexão se a ausência chegou a 15 s (`STALE_AFTER`), pelo mesmo fluxo que revalida acesso e cena; no computador não renova, para não limpar seleção e texto em edição. Nas demais voltas, em qualquer aparelho, a sala tem 5 s (`REVALIDATE_WITHIN`) para responder a um `combat-watch` com `requestId`, que confere acesso e cena. Só o `combat-state` com o mesmo `requestId` confirma: uma atualização de combate pendente desde antes da volta é aplicada, mas não cancela o prazo. Com a confirmação, nada muda na tela; sem ela, a conexão é refeita. Não há mensagem nova no protocolo, só esse campo opcional.
+
 ## Coordenadas e medidas
 
 Compartilhe pontos do mundo. `createProjector` converte o evento bruto para a vista e aplica a câmera. `measurePath` acumula as diagonais entre trechos, inclusive com rotação; sem grade a distância é euclidiana. As áreas usam escala calibrada, cone inicial de 60°, círculo com raio e diâmetro, linha com largura e quadrado por lado. Arredonde apenas os rótulos em m ou ft.

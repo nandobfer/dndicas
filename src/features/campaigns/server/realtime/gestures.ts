@@ -23,7 +23,8 @@ export const packet = z.discriminatedUnion("type", [
     }),
     request.extend({ type: z.literal("combat") }),
     linked.extend({ type: z.literal("sheet-roll") }),
-    z.strictObject({ type: z.literal("combat-watch") }),
+    /** `requestId` volta só na resposta a este pedido: distingue a confirmação de uma atualização espontânea. */
+    z.strictObject({ type: z.literal("combat-watch"), requestId: z.uuid().optional() }),
     z.strictObject({ type: z.literal("dice-roll"), ...intent.shape }),
     z.strictObject({ type: z.literal("check-open"), ...checkOpen.shape }),
     z.strictObject({ type: z.literal("check-cancel"), ...checkCancel.shape }),

@@ -87,7 +87,7 @@ export function CallParticipant({ person, small, children }: { person: Person; s
                 )}
             </div>
             <div
-                className={`absolute inset-x-0 bottom-0 flex items-center gap-1 px-1 text-xs ${small ? "h-full pl-8 [&>button]:ml-12" : "bg-gradient-to-t from-black/95 pt-4 pb-1"}`}
+                className={`absolute inset-x-0 bottom-0 flex items-center gap-1 px-1 text-xs ${small ? "h-full pl-8 [&>button]:ml-12 [html[data-table-large]_&>button]:ml-11" : "bg-gradient-to-t from-black/95 pt-4 pb-1"}`}
             >
                 {children && member.role === "owner" && <Crown aria-label="Mestre" className="size-3 shrink-0 text-amber-300" />}
                 <span

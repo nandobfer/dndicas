@@ -2,6 +2,7 @@ import { SnapOptions, type SnapProps } from "./SnapOptions"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Checkbox } from "@/core/ui/checkbox"
+import { useTableLayout } from "../../hooks/useTableLayout"
 import type { Grid } from "../../maps/schema"
 import type { Options } from "../../tools/schema"
 import { measureModes, measureTitles, type MeasureMode } from "../../tools/measurements"
@@ -22,6 +23,7 @@ export function MeasurementOptions({
     pinned?: boolean
     onPin?: (value: boolean) => void
 }) {
+    const { touch } = useTableLayout()
     const unit = unitShort(grid),
         reachPresets = grid.unit === "m" ? [3, 6, 9] : [10, 20, 30],
         widthPresets = grid.unit === "m" ? [1, 2, 3] : [5, 10, 15],
@@ -33,6 +35,7 @@ export function MeasurementOptions({
     return (
         <section
             aria-label="Opções de medição"
+            data-table-panel-of="options"
             className="pointer-events-auto absolute left-[var(--toolbar-space,4rem)] top-2 z-20 max-h-[calc(100%-2rem)] w-80 overflow-auto max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_2rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
         >
             {snap && <SnapOptions {...snap} />}
@@ -55,7 +58,9 @@ export function MeasurementOptions({
                     Manter como desenho
                 </label>
             )}
-            {options.mode === "path" && <p>F adiciona um ponto · Backspace remove o último</p>}
+            {options.mode === "path" && (
+                <p>{touch ? "Toque ou arraste até cada ponto e use Concluir" : "F adiciona um ponto · Backspace remove o último"}</p>
+            )}
             {options.mode === "cone" && (
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="text-muted-foreground">Abertura</span>

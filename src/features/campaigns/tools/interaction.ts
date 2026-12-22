@@ -4,12 +4,14 @@ import { shapeWorldPoints } from "../drawings/geometry"
 import { snapToGrid, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { TableTool } from "../table/extensions"
+import { DWELL_MS, TOUCH_REACH, type Draft, type ToolEvent } from "../table/touch"
 import type { Drawing, Shape } from "../drawings/schema"
 import {
     drawKinds,
     newShape,
     normalizeSquare,
     resizeAnchor,
+    touchAnchor,
     transformDrag,
     simplifyStroke,
     hitTestDrawing,
@@ -64,6 +66,12 @@ type State = {
     editItem?: Drawing
     original?: Shape
     anchor?: Point
+    /** Caminho ou polígono feito no toque: continua entre um toque e outro até Concluir. */
+    draft?: boolean
+    /** O último ponto ainda acompanha o dedo. */
+    floating?: boolean
+    /** Rascunho aberto pelo gesto em curso. */
+    fresh?: boolean
 }
 const measureVisual = (points: Point[], options: Options, style?: ShapeStyle): Visual => ({
     kind: "measure",
@@ -81,12 +89,98 @@ function buildShape(kind: DrawKind, points: Point[], style: ShapeStyle): Shape |
     )
 }
 
-export function createToolInteraction(read: () => ToolActions) {
+export function createToolInteraction(read: () => ToolActions, onDraft?: (draft: Draft | undefined) => void) {
     let state: State | undefined
     let seeded = false
     const reset = () => {
+        const drafting = state?.draft
         state = undefined
         seeded = false
+        if (drafting) onDraft?.(undefined)
+    }
+    const pathLike = (a: ToolActions) =>
+        (a.mode === "measure" && a.options.mode === "path") || (a.mode === "draw" && a.drawKind === "polygon")
+    const aim = (a: ToolActions, p: Point, free: boolean) =>
+        a.mode === "draw" || a.snap ? snap(a, p, free) : snapMeasurePoint(a.grid, p, free, a.options.snap)
+    /** Um ponto só ainda não é traço: a prévia repete o ponto, como o primeiro clique do mouse. */
+    const traced = (points: Point[]) => (points.length === 1 ? [points[0], points[0]] : points)
+    function showDraft(a: ToolActions, first = false) {
+        if (!state?.draft) return
+        if (state.kind === "draw") updateDraw(a)
+        else {
+            const visual = measureVisual(traced(state.points), a.options, a.pinned ? a.style : undefined)
+            if (first) a.begin(visual)
+            else a.update(visual)
+        }
+        const fixed = state.points.length - Number(!!state.floating)
+        onDraft?.({
+            points: fixed,
+            floating: !!state.floating,
+            ready: fixed >= (state.kind === "draw" ? 3 : 2),
+            add: addPoint,
+            undo,
+            finish: conclude,
+            cancel: () => tool.cancel(),
+        })
+    }
+    const limit = () => (state?.kind === "draw" ? 1024 : 128)
+    /** Fixa a ponta que acompanha o dedo ou o mouse e abre a próxima. */
+    function addPoint() {
+        if (!state || state.points.length >= limit() || (state.draft && !state.floating)) return false
+        const a = read()
+        state.points.push({ ...state.points[state.points.length - 1] })
+        if (state.draft) showDraft(a)
+        else if (state.kind === "draw") updateDraw(a)
+        else a.update(measureVisual(state.points, a.options, a.pinned ? a.style : undefined))
+        return true
+    }
+    function undo() {
+        if (!state?.draft) return
+        if (state.points.length - Number(!!state.floating) <= 1) return tool.cancel()
+        state.points.splice(state.floating ? -2 : -1, 1)
+        showDraft(read())
+    }
+    function conclude() {
+        const a = read()
+        if (!state?.draft || a.blocked) return
+        // A ponta sob o dedo só vira ponto ao soltar.
+        const points = state.floating ? state.points.slice(0, -1) : state.points
+        if (state.kind === "measure") {
+            const fixed = a.pinned && points.length > 1 && newShape("measure", points, { ...a.style, rotation: 0, options: a.options })
+            if (fixed) a.commit(fixed)
+        } else if (points.length > 2) {
+            const shape = buildShape("polygon", points, a.style)
+            if (shape) a.commit(shape)
+        }
+        a.end()
+        reset()
+    }
+    function draftStart(a: ToolActions, p: Point, e: ToolEvent) {
+        const q = aim(a, p, e.shiftKey)
+        if (seeded && state) {
+            // "Medir daqui" já deixou o primeiro ponto.
+            seeded = false
+            state.draft = true
+            state.points = [state.start]
+        }
+        const first = !state
+        state ??= {
+            kind: a.mode === "draw" ? "draw" : "measure",
+            start: q,
+            last: q,
+            downAt: 0,
+            moved: false,
+            points: [q],
+            draft: true,
+            fresh: true,
+            ...(a.mode === "draw" ? { drawKind: a.drawKind } : {}),
+        }
+        if ((!first || e.intent === "drag") && state.points.length < limit()) {
+            state.points.push(q)
+            state.floating = true
+        }
+        showDraft(a, first)
+        return true
     }
     const snap = (a: ToolActions, p: Point, free: boolean) =>
         a.snap ? snapPoint(a.grid, p, a.snap, a.zoom(), free) : snapToGrid(a.grid, p, free)
@@ -97,7 +191,7 @@ export function createToolInteraction(read: () => ToolActions) {
             state.drawKind === "pen"
                 ? simplifyStroke(state.points, 1.5)
                 : state.drawKind === "polygon"
-                  ? state.points
+                  ? traced(state.points)
                   : state.points.slice(0, 2)
         return buildShape(state.drawKind, points, style)
     }
@@ -110,9 +204,16 @@ export function createToolInteraction(read: () => ToolActions) {
         } else a.update({ kind: "preview", shape })
     }
     const tool: TableTool = {
+        // Apontar ao vivo começa com o dedo parado; os demais modos esperam o arraste.
+        dwell: () => (read().mode === "pointer" ? DWELL_MS : undefined),
         start(p, e) {
             const a = read()
             if (a.blocked) return false
+            if (e.intent && pathLike(a)) return draftStart(a, p, e)
+            if (state?.draft) tool.cancel()
+            if (e.intent === "drag" && ["text", "note", "focus"].includes(a.mode)) return false
+            // Um toque curto não mede nem desenha; ele também não pode passar para outra ferramenta.
+            if (e.intent === "tap" && !seeded && ["measure", "draw"].includes(a.mode)) return true
             if (seeded && state) {
                 seeded = false
                 tool.move(p, e)
@@ -175,8 +276,21 @@ export function createToolInteraction(read: () => ToolActions) {
             if (a.mode === "edit") {
                 const zoom = a.zoom(),
                     selected = a.drawings.find((d) => d.id === a.selectedId),
-                    anchor = selected && a.canEdit(selected) ? resizeAnchor(selected.shape, p, 7 / zoom, a.grid) : undefined,
-                    hit = anchor ? selected : hitTestDrawing(a.drawings, p, 8 / Math.max(0.001, zoom), a.grid)
+                    anchor =
+                        selected && a.canEdit(selected)
+                            ? e.intent
+                                ? touchAnchor(selected.shape, p, zoom, e.intent, a.grid)
+                                : resizeAnchor(selected.shape, p, 7 / zoom, a.grid)
+                            : undefined,
+                    reach = 8 / Math.max(0.001, zoom),
+                    // O dedo só arrasta o desenho já selecionado; no toque curto, o alcance cresce se nada foi acertado.
+                    hit = anchor
+                        ? selected
+                        : e.intent === "drag"
+                          ? selected && hitTestDrawing([selected], p, reach, a.grid)
+                          : (hitTestDrawing(a.drawings, p, reach, a.grid) ??
+                            (e.intent && hitTestDrawing(a.drawings, p, TOUCH_REACH / Math.max(0.001, zoom), a.grid)))
+                if (e.intent === "drag" && !hit) return false
                 a.selectDrawing(hit?.id ?? null)
                 state = {
                     kind: "edit",
@@ -209,6 +323,11 @@ export function createToolInteraction(read: () => ToolActions) {
             const a = read()
             if (!state) return
             const free = e.shiftKey
+            if (state.draft) {
+                if (!state.floating) return
+                state.points[state.points.length - 1] = aim(a, p, free)
+                return showDraft(a)
+            }
             state.last = p
             if (distance(p, state.start) * Math.max(0.001, a.zoom()) > 3) state.moved = true
             if (state.kind === "pointer") {
@@ -253,8 +372,14 @@ export function createToolInteraction(read: () => ToolActions) {
             if (a.blocked) return tool.cancel()
             tool.move(p, e)
             const s = state
+            if (s.draft) {
+                const [previous, end] = s.points.slice(-2)
+                if (s.floating && distance(previous, end) * a.zoom() < 1) s.points.pop()
+                s.floating = s.fresh = false
+                return showDraft(a)
+            }
             if (s.kind === "pointer") {
-                const quick = !s.moved && performance.now() - s.downAt < 350
+                const quick = e.intent ? e.intent === "tap" : !s.moved && performance.now() - s.downAt < 350
                 a.end(quick ? { kind: "ping", at: s.start } : undefined)
             } else if (s.kind === "measure") {
                 const fixed = a.pinned && newShape("measure", s.points, { ...a.style, rotation: 0, options: a.options })
@@ -288,6 +413,15 @@ export function createToolInteraction(read: () => ToolActions) {
             if (state.kind === "edit" && state.editItem) a.editPreview(state.editItem.id, null)
             reset()
         },
+        pause() {
+            if (!state?.draft || state.fresh) return tool.cancel()
+            if (state.floating) state.points.pop()
+            state.floating = false
+            showDraft(read())
+        },
+        interrupt() {
+            if (state?.draft) tool.cancel()
+        },
         key(e) {
             const a = read()
             if (e.key === "Escape") {
@@ -303,14 +437,11 @@ export function createToolInteraction(read: () => ToolActions) {
                 return false
             }
             if (!state) return false
-            if (e.code === "KeyF" && state.kind === "measure" && a.options.mode === "path" && state.points.length < 128) {
-                state.points.push({ ...state.points[state.points.length - 1] })
-                a.update(measureVisual(state.points, a.options, a.pinned ? a.style : undefined))
-                return true
-            }
-            if (e.code === "KeyF" && state.kind === "draw" && state.drawKind === "polygon" && state.points.length < 1024) {
-                state.points.push({ ...state.points[state.points.length - 1] })
-                updateDraw(a)
+            const joined = state.kind === "measure" ? a.options.mode === "path" : state.drawKind === "polygon"
+            if (e.code === "KeyF" && joined && addPoint()) return true
+            if (state.draft && ["Backspace", "Enter"].includes(e.key)) {
+                if (e.key === "Enter") conclude()
+                else undo()
                 return true
             }
             if (e.key === "Backspace") {
@@ -333,10 +464,10 @@ export function createToolInteraction(read: () => ToolActions) {
         reset,
         seed(p: Point) {
             tool.cancel()
-            seeded = tool.start(p, { shiftKey: false } as PointerEvent)
+            seeded = tool.start(p, { shiftKey: false } as ToolEvent)
         },
         shift(p: Point, shiftKey: boolean) {
-            if (state) tool.move(p, { shiftKey } as PointerEvent)
+            if (state) tool.move(p, { shiftKey } as ToolEvent)
         },
     }
 }

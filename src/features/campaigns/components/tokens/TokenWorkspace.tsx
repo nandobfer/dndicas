@@ -7,7 +7,7 @@ import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
-import { doorActions, doorAt } from "../../barriers/door-menu"
+import { doorActions, doorAt, touchDoor } from "../../barriers/door-menu"
 import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
@@ -30,8 +30,13 @@ import type { Campaign } from "../../types"
 import { useCampaignTokens } from "../../hooks/useCampaignTokens"
 import { useTokenInteraction } from "../../hooks/useTokenInteraction"
 import { origin, references, type Origin, type Command } from "../../tokens/schema"
-import { hitTestToken } from "../../tokens/geometry"
+import { hitTestToken, touchToken } from "../../tokens/geometry"
+import { TOUCH_REACH } from "../../table/touch"
 import { TokenToolbar, type Panel } from "./TokenToolbar"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import { useQuality } from "../../table/quality"
+import { closeDock, isWindow, useDock } from "../../table/dock"
+import { TableModeBar } from "../table/TableModeBar"
 import { TableToolbar } from "../tools/TableToolbar"
 import { MeasurementOptions } from "../tools/MeasurementOptions"
 import { DrawingOptions } from "../tools/DrawingOptions"
@@ -116,6 +121,15 @@ function Session({
             initial: string
         } | null>(null)
     const visible = useContext(PreparationVisible)
+    const { compact, large } = useTableLayout(),
+        docked = useDock().panel,
+        { effects } = useQuality()
+    useEffect(() => control?.density?.(effects.density), [control, effects.density])
+    // Fichas e Combate ocupam o mesmo lugar do painel do token em tela pequena: abrir um tira o outro da frente.
+    useEffect(() => {
+        if (panel) closeDock("sheets", "fight")
+    }, [panel])
+    const covered = compact && isWindow(docked)
     const [editingWalls, setWalls] = useState(false)
     const barriers = useCampaignBarriers(campaign, map.id, draft, publication, saved)
     const {
@@ -180,7 +194,10 @@ function Session({
         doors:
             data?.barriers && !(draft && editingWalls)
                 ? {
-                      at: (p, zoom) => doorAt(data.barriers!.doors, p, zoom),
+                      at: (p, zoom, touch) =>
+                          touch
+                              ? touchDoor(data.barriers!.doors, p, zoom, (at) => !!hitTestToken(items, at, map.grid.size))
+                              : doorAt(data.barriers!.doors, p, zoom),
                       options: (id) => {
                           const view = data.barriers!,
                               door = view.doors.find((d) => d.id === id)
@@ -361,6 +378,25 @@ function Session({
     useLayoutEffect(() => {
         if (revision !== undefined) room?.renderedTokens(revision)
     }, [room, revision])
+    /** Menu do botão direito e do toque longo na preparação: abre o painel do token sob o ponto. */
+    function inspectAt(p: Point | undefined, touch = false) {
+        const hit = p && (touch ? touchToken(items, p, map.grid.size, TOUCH_REACH / control!.camera().zoom) : hitTestToken(items, p, map.grid.size))
+        if (!hit || !(owner || hit.canFrame)) return false
+        select([hit.id])
+        open("inspect")
+        return true
+    }
+    // Toque longo: o mesmo caminho do botão direito, só em Selecionar e Mover câmera.
+    const hold = useRef<(client: Point) => boolean>(() => false)
+    useLayoutEffect(() => {
+        hold.current = (client) => {
+            if (placing || !control) return false
+            if (editingWalls) return !draft && table.openMenu(client, "doors", true)
+            if (draft) return inspectAt(control.toWorldClient(client.x, client.y), true)
+            return ["select", "pan"].includes(tools.mode) && table.openMenu(client, undefined, true)
+        }
+    })
+    useLayoutEffect(() => control?.onHold?.((client) => hold.current(client)), [control])
     function world(e: MouseEvent) {
         if (!control) return
         return control.toWorldClient(e.clientX, e.clientY)
@@ -375,7 +411,7 @@ function Session({
                 : t?.name
     const wallButton = owner && data?.barriers?.graph && (
         <>
-            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} />}
+            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
             <VisionTools
                 board={data}
                 campaign={campaign}
@@ -477,13 +513,7 @@ function Session({
                     }
                     return
                 }
-                const p = world(e),
-                    hit = p && hitTestToken(items, p, map.grid.size)
-                if (hit && (owner || hit.canFrame)) {
-                    e.preventDefault()
-                    select([hit.id])
-                    open("inspect")
-                }
+                if (inspectAt(world(e))) e.preventDefault()
             }}
         >
             {!draft && table.menu && (
@@ -556,10 +586,11 @@ function Session({
                     redo={top?.redo}
                     items={items}
                     selection={selected}
+                    onDraft={tools.setTouchDraft}
                 />
             )}
             {draft && outdated && (
-                <Button className="absolute bottom-8 left-[var(--toolbar-space,4rem)]" onClick={reload}>
+                <Button className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={reload}>
                     Cena alterada · Revisar sem perder rascunho
                 </Button>
             )}
@@ -688,7 +719,7 @@ function Session({
                         />
                     )}
                     {drawings.failed && (
-                        <div role="alert" className="absolute bottom-12 left-2 z-30 rounded-lg bg-slate-950 p-2 text-white">
+                        <div role="alert" className="absolute bottom-[calc(var(--table-mode,0px)_+_3rem)] left-2 z-30 rounded-lg bg-slate-950 p-2 text-white">
                             Alteração não confirmada.
                             <Button disabled={drawings.blocked} onClick={drawings.retry}>
                                 Tentar novamente
@@ -697,6 +728,18 @@ function Session({
                         </div>
                     )}
                 </>
+            )}
+            {(compact || large) && control && !watch && (!draft || editingWalls) && (
+                <TableModeBar
+                    tools={tools}
+                    walls={editingWalls}
+                    compact={compact}
+                    draft={draft}
+                    grid={map.grid.enabled}
+                    selected={tools.selection.length}
+                    disabled={blocked || moving}
+                    actions={draft ? undefined : table.openActions}
+                />
             )}
             {!draft && drawingConfirm && (
                 <ConfirmDialog
@@ -736,12 +779,12 @@ function Session({
                 />
             )}
             {placing && (
-                <Button className="absolute bottom-8 left-[var(--toolbar-space,4rem)]" onClick={escape}>
+                <Button className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={escape}>
                     Posicionar {placing.name} · Cancelar
                 </Button>
             )}
             {!!notices.length && (
-                <div className="pointer-events-none absolute inset-x-16 bottom-2 z-10 flex flex-col items-center gap-1 text-center text-xs text-amber-300">
+                <div className="pointer-events-none absolute inset-x-16 bottom-[calc(var(--table-mode,0px)_+_0.5rem)] z-10 flex flex-col items-center gap-1 text-center text-xs text-amber-300">
                     {notices.map((notice) => (
                         <span key={notice} role="status" className="max-w-80 rounded-lg bg-black/80 px-3 py-1.5">
                             {notice}
@@ -752,7 +795,7 @@ function Session({
             {data?.conflicts.length ? (
                 <Button
                     variant="destructive"
-                    className="absolute bottom-8 left-[var(--toolbar-space,4rem)]"
+                    className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]"
                     onClick={() =>
                         ask({
                             action: "discard",
@@ -771,13 +814,15 @@ function Session({
                 data &&
                 createPortal(
                     <div
-                        hidden={!visible || mini}
-                        inert={!visible || mini}
+                        data-touch-targets
+                        hidden={!visible || mini || covered}
+                        inert={!visible || mini || covered}
                         className="safe-window-layer pointer-events-none fixed inset-0 z-[49]"
                         onContextMenu={(e) => e.stopPropagation()}
                     >
                         <GlassWindow
                             id="tokens"
+                            docked={compact}
                             title={title}
                             onFocus={() => {}}
                             onClose={escape}
@@ -850,7 +895,7 @@ function Session({
                     document.body,
                 )}
             {mini && (
-                <Button className="absolute bottom-8 left-[var(--toolbar-space,4rem)]" onClick={() => minimize(false)}>
+                <Button className="absolute bottom-[calc(var(--table-mode,0px)_+_2rem)] left-[var(--toolbar-space,4rem)]" onClick={() => minimize(false)}>
                     Restaurar · {title}
                 </Button>
             )}

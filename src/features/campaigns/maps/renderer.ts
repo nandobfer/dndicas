@@ -21,6 +21,8 @@ export type Frame = {
     selected: boolean
     view: Dimensions
     map: Dimensions
+    /** Teto da resolução interna (qualidade gráfica). Não participa de nenhuma coordenada. */
+    density?: number
 }
 // A luz do mestre (`vision`) altera só o mapa: grade, tokens e marcações ficam por cima dela.
 const order = ["terrain", "vision", "objects", "tokens", "tools", "selection", "mask", "self"] as const
@@ -144,7 +146,7 @@ export function createRenderer(canvas: HTMLCanvasElement): Renderer {
         },
         draw(frame) {
             const { camera: c, map: m, view: v } = frame,
-                d = Math.min(devicePixelRatio || 1, Math.sqrt(16000000 / (v.width * v.height)))
+                d = Math.min(devicePixelRatio || 1, frame.density ?? Infinity, Math.sqrt(16000000 / (v.width * v.height)))
             const w = Math.round(v.width * d),
                 h = Math.round(v.height * d)
             if (canvas.width !== w || canvas.height !== h) {

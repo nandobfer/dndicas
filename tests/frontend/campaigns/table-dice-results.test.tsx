@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { createRef } from "react"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 import { TableDiceResults } from "@/features/campaigns/components/dice/TableDiceResults"
@@ -7,7 +8,7 @@ import type { DiceRollMode, DiceRollResponse } from "@/features/dice-roller/type
 
 function card(result: DiceRollResponse, reduced = false) {
     const row = { sequence: 1, author: { name: "Lia", primaryColor: "#60a5fa", memberId: "m" }, result }
-    return <TableDiceResults rows={[row]} error="" rolling={[]} reduced={reduced} />
+    return <TableDiceResults stage={{ current: null }} rows={[row]} error="" rolling={[]} reduced={reduced} />
 }
 
 const success = "Sucesso crítico",
@@ -64,11 +65,13 @@ it("libera os gestos fora do total e só recorta o halo durante transbordamento 
             result: rollDice({ terms: [{ dice: "d20", quantity: 1 }], mode: "advantage" }, { randomInt: () => value }),
         }))
         const zoom = vi.fn()
+        const stage = createRef<HTMLDivElement>()
         const map = (entries: typeof rows, rolling: string[]) => (
             <div>
                 <canvas aria-label="Mapa" onWheel={zoom} />
                 <div data-map-overlay="dice">
-                    <TableDiceResults rows={entries} rolling={rolling} error="" reduced={false} />
+                    <div ref={stage} />
+                    <TableDiceResults stage={stage} rows={entries} rolling={rolling} error="" reduced={false} />
                 </div>
             </div>
         )

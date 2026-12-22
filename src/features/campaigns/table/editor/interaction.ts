@@ -1,5 +1,5 @@
 import type { Drawing, Shape } from "../../drawings/schema"
-import { resizeAnchor, transformDrag, translateShape } from "../../drawings/geometry"
+import { resizeAnchor, touchAnchor, transformDrag, translateShape } from "../../drawings/geometry"
 import { add, type Point } from "../../maps/geometry"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
@@ -7,7 +7,8 @@ import { sameDrop } from "../../tokens/geometry"
 import { followers, leaders } from "../../tokens/groups"
 import type { Group, Ref } from "./schema"
 import { snapPoint, type Snap } from "../../tools/snapping"
-import { candidates, selectHit } from "./selection"
+import { TOUCH_REACH, type Intent } from "../touch"
+import { candidates, matches, selectHit } from "./selection"
 import { groupOffset } from "./geometry"
 export type Editor = {
     items: Drawing[]
@@ -30,14 +31,19 @@ export function beginSelection(
     toggle: boolean,
     stamp?: string,
     owner = false,
+    intent?: Intent,
 ) {
     const path: Point[] = []
     const { refs, items, canEdit } = editor
     const selected = refs.length === 1 && refs[0].type === "drawing" ? items.find((d) => d.id === refs[0].id) : undefined
-    const anchor = selected && canEdit(selected) ? resizeAnchor(selected.shape, start, 7 / zoom, grid) : undefined
-    const hit = candidates(tokens, items, grid, start, zoom)[0]
+    const corner = (d: Drawing) =>
+        intent ? touchAnchor(d.shape, start, zoom, intent, grid) : resizeAnchor(d.shape, start, 7 / zoom, grid)
+    const anchor = selected && canEdit(selected) ? corner(selected) : undefined
+    const under = candidates(tokens, items, grid, start, zoom, intent && TOUCH_REACH)
+    // O dedo só arrasta o que já está selecionado, mesmo com outro item por cima.
+    const hit = intent === "drag" ? under.find((c) => refs.some((r) => matches(r, c))) : under[0]
     if (!anchor && !hit) return
-    const targets = anchor ? refs : selectHit(refs, hit, toggle)
+    const targets = anchor || !hit ? refs : selectHit(refs, hit, toggle)
     if (toggle && !anchor) {
         editor.select(targets)
         return { click: true } as const

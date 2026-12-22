@@ -20,6 +20,7 @@ import type { Editor } from "../table/editor/interaction"
 import type { TableTools } from "./useTableTools"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
 import type { Portal } from "../barriers/schema"
+import { TOUCH_REACH } from "../table/touch"
 import { useTableCommands } from "./useTableCommands"
 import { useRoom } from "../table/realtime/session"
 
@@ -44,7 +45,7 @@ export function useTableEditor(
         focus: (p: Point) => void
         /** Portas da projeção atual: alvo do menu de contexto, com prioridade sobre tokens e desenhos (DND-119). */
         doors?: {
-            at: (p: Point, zoom: number) => Portal | undefined
+            at: (p: Point, zoom: number, touch?: boolean) => Portal | undefined
             /** Ações da porta no estado atual; `undefined` quando ela saiu da projeção. */
             options: (id: string) => Action[] | undefined
         }
@@ -267,24 +268,40 @@ export function useTableEditor(
     function context(e: MouseEvent, only?: "doors") {
         if (!control || e.target !== control.element()) return
         e.preventDefault()
-        if (blocked) return
-        const at = control.toWorldClient(e.clientX, e.clientY),
-            point = { x: e.clientX, y: e.clientY },
-            door = actions.doors?.at(at, control.camera().zoom)
+        openMenu({ x: e.clientX, y: e.clientY }, only)
+    }
+    /** Menu do botão direito e do toque longo, na posição da tela. Devolve se abriu. */
+    function openMenu(point: Point, only?: "doors", touch = false) {
+        if (!control || blocked) return false
+        const at = control.toWorldClient(point.x, point.y),
+            zoom = control.camera().zoom,
+            door = touch ? actions.doors?.at(at, zoom, true) : actions.doors?.at(at, zoom)
         if (only === "doors") {
             if (door) setMenu({ at, hits: [], door: door.id, point })
-            return
+            return !!door
         }
         control.cancel()
         tools.setMode("select")
-        if (door) return setMenu({ at, hits: [], door: door.id, point })
-        const hits = candidates(items, drawings.items, grid, at, control.camera().zoom)
-        if (!hits.some((hit) => refs.some((r) => matches(r, hit)))) select(hits.slice(0, 1))
-        setMenu({ at, hits, point })
+        if (door) setMenu({ at, hits: [], door: door.id, point })
+        else {
+            const hits = candidates(items, drawings.items, grid, at, zoom, touch ? TOUCH_REACH : undefined)
+            if (!hits.some((hit) => refs.some((r) => matches(r, hit)))) select(hits.slice(0, 1))
+            setMenu({ at, hits, point })
+        }
+        return true
+    }
+    /** Botão Ações: o mesmo menu para a seleção atual ou, sem ela, para o centro do mapa visível. */
+    function openActions(point: Point) {
+        if (!control || blocked) return
+        const b = control.element().getBoundingClientRect()
+        control.cancel()
+        setMenu({ at: control.toWorldClient(b.left + b.width / 2, b.top + b.height / 2), hits: refs.slice(0, 1), point })
     }
     return {
         editor,
         context,
+        openMenu,
+        openActions,
         menu,
         options,
         common,

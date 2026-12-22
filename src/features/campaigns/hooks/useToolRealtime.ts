@@ -590,6 +590,8 @@ export function useToolRealtime({
         const timers = new Map<string, ReturnType<typeof setTimeout>>()
         room.cancelCapture = () => {
             controlRef.current?.cancel()
+            // O rascunho do toque fica sem dedo na tela entre um ponto e outro: `cancel` não o alcança.
+            controlRef.current?.interrupt?.()
             controlRef.current?.discardFocus?.()
             clearTimeout(localTimer.current)
             setLocal(null)

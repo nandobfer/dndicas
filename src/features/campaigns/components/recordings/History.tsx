@@ -5,18 +5,22 @@ import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
 import type { Campaign } from "../../types"
 import { campaignRoutes } from "../../routes"
+import { useCompactWindows } from "../../hooks/useTableShell"
 import { useRecordings } from "../../hooks/useRecordings"
 import { clock, labels, media, type Summary } from "../../recordings/types"
 export function WindowBox({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+    const docked = useCompactWindows()
     return createPortal(
         <div
-            className="pointer-events-none fixed inset-0 z-[52]"
+            data-touch-targets
+            className={`pointer-events-none fixed inset-0 z-[52] ${docked ? "safe-window-layer" : ""}`}
             onKeyDown={(e) => {
                 e.stopPropagation()
                 if (e.key === "Escape") close()
             }}
         >
             <GlassWindow
+                docked={docked}
                 id={"sessions-" + title}
                 title={title}
                 onClose={close}

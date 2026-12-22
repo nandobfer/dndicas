@@ -17,6 +17,7 @@ import { createRenderer, type Frame, type Tool, type Renderer } from "./renderer
 import type { Dimensions, Grid } from "./schema"
 import { toolScope } from "../table/extensions"
 import { GESTURE_TTL } from "../table/gestures"
+import { dragged, HOLD_MS, pan as panCamera, pinchOf, type Intent, type Modifiers, type ToolEvent } from "../table/touch"
 type Drag = {
     start: Point
     camera: Camera
@@ -60,6 +61,13 @@ export function attachMap(
         lost = false,
         capturing = false,
         pendingCenter: { at: Point; expires: number } | undefined
+    // Gesto do dedo. `wait`: tocou e ainda não decidiu; `idle`: ignorado até soltar (depois da pinça, do menu ou de um cancelamento).
+    let touch: { phase: "wait" | "tool" | "pan" | "pinch" | "idle"; id: number; start: Point; world: Point; camera: Camera } | undefined,
+        timers: ReturnType<typeof setTimeout>[] = [],
+        held: number | undefined,
+        pen: number | undefined,
+        modifiers: Modifiers = { free: false, multiple: false },
+        hold: ((client: Point) => boolean) | undefined
     const pointers = new Map<number, Point>(),
         abort = new AbortController(),
         signal = abort.signal
@@ -115,6 +123,10 @@ export function attachMap(
     const observer = new ResizeObserver(() => {
         // Uma janela minimizada mede 0×0. Preserve o último quadro até restaurar.
         if (!visible()) return
+        const next = size()
+        // Giro ou mudança de tamanho no meio do toque: os pontos guardados valem só para a medida anterior.
+        const turned = next.width > next.height !== frame.view.width > frame.view.height
+        if ((next.width !== frame.view.width || next.height !== frame.view.height) && (touch || turned)) interrupt()
         const old = center()
         frame.view = size()
         frame.camera = needsFit ? fitToViewport(frame.view, map) : { ...frame.camera, ...add(frame.camera, add(center(), old, -1)) }
@@ -132,12 +144,130 @@ export function attachMap(
     }
     function pinch() {
         const [a, b] = pointers.values()
-        return {
-            start: add(a, add(b, a, -1), 0.5),
-            span: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        return pinchOf(a, b)
+    }
+    const scaled = (camera: Camera, from: ReturnType<typeof pinch>, to: ReturnType<typeof pinch>) => {
+        const z = zoomAtPoint(camera, from.start, (camera.zoom * to.span) / from.span)
+        return { ...z, ...add(z, add(to.start, from.start, -1)) }
+    }
+    const event = (e: PointerEvent, type = e.type, intent?: Intent): ToolEvent =>
+        !intent && !modifiers.free && !modifiers.multiple
+            ? e
+            : {
+                  type,
+                  pointerId: e.pointerId,
+                  shiftKey: e.shiftKey || modifiers.free,
+                  ctrlKey: e.ctrlKey || modifiers.multiple,
+                  metaKey: e.metaKey,
+                  ...(intent ? { intent } : {}),
+              }
+    function settle() {
+        timers.forEach(clearTimeout)
+        timers = []
+    }
+    /** Encerra sem gravar e mantém a câmera que está na tela. Não é soltura: nada é confirmado. */
+    function interrupt() {
+        settle()
+        tools.interrupt()
+        if (drag) frame.grid = drag.grid
+        drag = undefined
+        touch = undefined
+        held = undefined
+        capturing = false
+        const ids = [...pointers.keys()]
+        pointers.clear()
+        for (const id of ids) if (canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id)
+        applyPendingCenter()
+        paint()
+    }
+    function begin(e: PointerEvent, intent: Intent) {
+        if (!touch) return
+        settle()
+        touch.camera = frame.camera
+        if (tools.dispatch(event(e, "pointerdown", intent), touch.world)) {
+            touch.phase = "tool"
+            capturing = true
+        } else touch.phase = intent === "drag" ? "pan" : "idle"
+    }
+    const writing = () => pen !== undefined && pointers.has(pen)
+    // Só a mesa (`move`) decide entre toque e arraste; o ajuste de grade do mapa mantém o caminho direto.
+    const deferred = (e: PointerEvent) => e.pointerType === "touch" && (frame.tool === "move" || !!touch)
+    function touchDown(e: PointerEvent) {
+        // Com a caneta na tela, o toque novo é a palma da mão.
+        if (e.pointerType !== "touch" || writing() || held !== undefined || pointers.size >= 2) return
+        canvas.focus({ preventScroll: true })
+        canvas.setPointerCapture(e.pointerId)
+        const start = point(e)
+        pointers.set(e.pointerId, start)
+        frame.pointer = start
+        if (pointers.size === 2) {
+            settle()
+            tools.pause()
+            capturing = false
+            touch = { ...touch!, phase: "pinch", camera: frame.camera }
+            drag = { ...pinch(), camera: frame.camera, grid: frame.grid }
+            return
         }
+        touch = { phase: "wait", id: e.pointerId, start, world: screenToWorld(frame.camera, start), camera: frame.camera }
+        const dwell = tools.dwell()
+        if (dwell !== undefined) timers.push(setTimeout(() => begin(e, "drag"), dwell))
+        else if (hold && tools.hold())
+            timers.push(
+                setTimeout(() => {
+                    if (touch?.phase !== "wait" || !hold?.({ x: e.clientX, y: e.clientY })) return
+                    // O dedo segue capturado até soltar: a soltura não pode acionar o menu que abriu embaixo dele.
+                    settle()
+                    touch.phase = "idle"
+                    held = e.pointerId
+                }, HOLD_MS),
+            )
+        paint()
+    }
+    function touchMove(e: PointerEvent) {
+        if (!touch || !pointers.has(e.pointerId)) return
+        const p = point(e)
+        pointers.set(e.pointerId, p)
+        frame.pointer = p
+        if (touch.phase === "wait" && dragged(touch.start, p)) begin(e, "drag")
+        if (touch.phase === "tool") {
+            if (tools.active()) tools.dispatch(event(e, "pointermove", "drag"), screenToWorld(frame.camera, p))
+            // Cancelada por fora (permissão, cena, Esc): o dedo não recomeça nada até soltar.
+            else touch.phase = "idle"
+        } else if (touch.phase === "pan") frame.camera = panCamera(touch.camera, touch.start, p)
+        else if (touch.phase === "pinch" && drag?.span && pointers.size === 2)
+            frame.camera = scaled(drag.camera, { start: drag.start, span: drag.span }, pinch())
+        else return
+        paint()
+    }
+    function touchUp(e: PointerEvent) {
+        if (!touch || !pointers.has(e.pointerId)) return
+        const p = point(e),
+            tap = touch.phase === "wait"
+        if (tap) begin(e, "tap")
+        pointers.delete(e.pointerId)
+        if (held === e.pointerId) held = undefined
+        if (touch.phase === "tool" && tools.active())
+            tools.dispatch(event(e, "pointerup", tap ? "tap" : "drag"), tap ? touch.world : screenToWorld(frame.camera, p))
+        drag = undefined
+        capturing = false
+        if (pointers.size) touch.phase = "idle"
+        else {
+            settle()
+            touch = undefined
+        }
+        applyPendingCenter()
+        paint()
+        // O clique sintético do navegador é suprimido no `touchend`. Quem fecha ao clicar fora continua recebendo um.
+        if (tap) canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }))
     }
     function cancel() {
+        if (touch) {
+            // No toque só a ferramenta para; a câmera que o dedo já moveu fica onde está.
+            if (!tools.cancel()) return false
+            touch.phase = "idle"
+            capturing = false
+            return true
+        }
         for (const id of pointers.keys()) if (canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id)
         if (tools.cancel()) {
             pointers.clear()
@@ -166,11 +296,17 @@ export function attachMap(
     canvas.addEventListener(
         "pointerdown",
         (e) => {
+            if (deferred(e) || (e.pointerType === "touch" && writing())) return touchDown(e)
+            if (touch) {
+                if (e.pointerType !== "pen") return
+                interrupt()
+            }
             if (e.button > 1 || pointers.size >= 2) return
+            if (e.pointerType === "pen") pen = e.pointerId
             canvas.focus({ preventScroll: true })
             canvas.setPointerCapture(e.pointerId)
             const start = point(e)
-            if (!space && e.button === 0 && !drag && !pointers.size && tools.dispatch(e, screenToWorld(frame.camera, start))) {
+            if (!space && e.button === 0 && !drag && !pointers.size && tools.dispatch(event(e), screenToWorld(frame.camera, start))) {
                 capturing = true
                 pointers.set(e.pointerId, start)
                 return
@@ -198,8 +334,9 @@ export function attachMap(
     canvas.addEventListener(
         "pointermove",
         (e) => {
+            if (deferred(e)) return touchMove(e)
             const p = point(e)
-            if (tools.dispatch(e, screenToWorld(frame.camera, p))) {
+            if (tools.dispatch(event(e), screenToWorld(frame.camera, p))) {
                 if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p)
                 return
             }
@@ -214,9 +351,7 @@ export function attachMap(
                 if (drag) {
                     const { camera, start, handle, span } = drag
                     if (span && pointers.size === 2) {
-                        const pair = pinch(),
-                            z = zoomAtPoint(camera, start, (camera.zoom * pair.span) / span)
-                        frame.camera = { ...z, ...add(z, add(pair.start, start, -1)) }
+                        frame.camera = scaled(camera, { start, span }, pinch())
                     } else if (handle) {
                         const factor = e.ctrlKey || e.metaKey ? 0.1 : 1
                         frame.grid = calibrateFromAnchors(
@@ -225,7 +360,7 @@ export function attachMap(
                             { x: (p.x - start.x) * factor, y: (p.y - start.y) * factor },
                             camera,
                         )
-                    } else frame.camera = { ...camera, ...add(camera, add(p, start, -1)) }
+                    } else frame.camera = panCamera(camera, start, p)
                 }
             }
             paint()
@@ -235,8 +370,12 @@ export function attachMap(
     canvas.addEventListener(
         "pointerup",
         (e) => {
+            if (pen === e.pointerId) pen = undefined
+            if (deferred(e)) return touchUp(e)
+            // Só solta quem começou: a palma ignorada no contato não confirma o ajuste que a caneta ainda faz.
+            if (!pointers.has(e.pointerId)) return
             pointers.delete(e.pointerId)
-            if (tools.dispatch(e, screenToWorld(frame.camera, point(e)))) {
+            if (tools.dispatch(event(e), screenToWorld(frame.camera, point(e)))) {
                 pointers.delete(e.pointerId)
                 capturing = false
                 applyPendingCenter()
@@ -252,10 +391,33 @@ export function attachMap(
     )
     canvas.addEventListener(
         "pointercancel",
-        () => {
+        (e) => {
+            if (pen === e.pointerId) pen = undefined
+            if (e.pointerType === "touch") {
+                if (pointers.has(e.pointerId)) interrupt()
+                return
+            }
             cancel()
             pointers.clear()
             capturing = false
+        },
+        { signal },
+    )
+    // Sem o clique de compatibilidade, o que abriu embaixo do dedo não é acionado pela mesma soltura.
+    canvas.addEventListener(
+        "touchend",
+        (e) => {
+            if (frame.tool === "move" && e.cancelable) e.preventDefault()
+        },
+        { signal, passive: false },
+    )
+    // O navegador abre o próprio menu no toque longo; aqui quem decide é a espera do gesto.
+    canvas.addEventListener(
+        "contextmenu",
+        (e) => {
+            if (!touch && (e as PointerEvent).pointerType !== "touch") return
+            e.preventDefault()
+            e.stopImmediatePropagation()
         },
         { signal },
     )
@@ -281,7 +443,9 @@ export function attachMap(
     canvas.addEventListener(
         "lostpointercapture",
         (e) => {
-            if (pointers.has(e.pointerId)) cancel()
+            if (!pointers.has(e.pointerId)) return
+            if (e.pointerType === "touch") interrupt()
+            else cancel()
         },
         { signal },
     )
@@ -290,6 +454,8 @@ export function attachMap(
         "blur",
         () => {
             space = frame.free = false
+            // O menu do toque longo leva o foco com o dedo ainda na tela: a captura precisa durar até soltar.
+            if (touch) return
             cancel()
             pointers.clear()
         },
@@ -300,12 +466,18 @@ export function attachMap(
         "blur",
         () => {
             space = frame.free = false
+            if (touch) return interrupt()
             cancel()
             pointers.clear()
             paint()
         },
         { signal },
     )
+    const suspend = () => {
+        if (document.hidden || touch) interrupt()
+    }
+    document.addEventListener("visibilitychange", suspend, { signal })
+    window.addEventListener("pagehide", interrupt, { signal })
     canvas.addEventListener(
         "contextlost",
         (e) => {
@@ -367,6 +539,24 @@ export function attachMap(
             paint()
         },
         cancel,
+        /** Encerra o gesto e os rascunhos do toque sem gravar, mantendo a câmera. */
+        interrupt,
+        /** Botões Livre e Múltipla, para quem não tem Shift nem Ctrl. */
+        modifiers(value: Modifiers) {
+            modifiers = value
+        },
+        /** Toque longo. Devolva `false` para o dedo seguir como toque ou arraste. */
+        onHold(callback: (client: Point) => boolean) {
+            hold = callback
+            return () => {
+                if (hold === callback) hold = undefined
+            }
+        },
+        /** Limite de pixels por pixel de CSS do desenho. Câmera, acerto e encaixe não mudam. */
+        density(limit?: number) {
+            frame.density = limit
+            paint()
+        },
         update(g: Grid, t: Tool) {
             cancel()
             frame.grid = g
@@ -374,6 +564,7 @@ export function attachMap(
             paint()
         },
         destroy() {
+            settle()
             tools.clear()
             abort.abort()
             observer.disconnect()

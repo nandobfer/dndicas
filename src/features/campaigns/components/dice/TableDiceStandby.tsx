@@ -35,8 +35,9 @@ export function TableDiceStandby({ d }: { d: TableDice }) {
                     </button>
                     <button
                         aria-label={`Remover ${die}`}
+                        data-small-target
                         disabled={d.submitting}
-                        className="absolute top-0 right-0 grid size-7 max-h-[50%] max-w-[50%] place-items-center rounded-full border border-white/25 bg-slate-950/85 text-white transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                        className="absolute top-0 right-0 grid size-7 max-h-[50%] max-w-[50%] place-items-center before:absolute before:-inset-2 before:content-[''] [@media(hover:hover)]:before:hidden rounded-full border border-white/25 bg-slate-950/85 text-white transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                         onClick={() => d.changeDice(d.draft.dice.filter((u) => u.id !== id))}
                     >
                         <X size={14} />

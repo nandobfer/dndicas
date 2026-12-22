@@ -3,6 +3,7 @@ import { marquee } from "../table/editor/selection"
 import { add, type Point } from "../maps/geometry"
 import type { Grid } from "../maps/schema"
 import type { TableTool } from "../table/extensions"
+import { onHandle, TOUCH_REACH, type ToolEvent } from "../table/touch"
 import {
     hitTestToken,
     resizeHandle,
@@ -12,6 +13,7 @@ import {
     snapTokenPosition,
     tokenBounds,
     tokensInSelection,
+    touchToken,
     transformLabel,
 } from "./geometry"
 import { followers, leaders } from "./groups"
@@ -121,7 +123,7 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
         state.local = following
         if (mixed && !mixed.click && following.length) mixed.approve(add(following[0].position, group[0].position, -1))
     }
-    function move(p: Point, e: PointerEvent) {
+    function move(p: Point, e: ToolEvent) {
         // O ponteiro corrige uma soltura de tecla perdida fora da janela.
         measuring = e.ctrlKey || e.metaKey
         if (mixed) {
@@ -274,25 +276,41 @@ export function tokenTool(read: () => Actions, paint: () => void, zoom: () => nu
             if (a.owner && a.selected.length === 1 && !first.locked && (!a.editor || a.editor.refs.length === 1)) {
                 const { min } = tokenBounds(first, s),
                     max = resizeHandle(first, s)
-                if (near(max, p) || near({ x: first.position.x, y: min.y - 18 / zoom() }, p)) {
+                // No toque, a alça só vale no arraste e perde para o centro do token.
+                const grab = (handle: Point) =>
+                        e.intent ? e.intent === "drag" && onHandle(handle, first.position, p, zoom()) : near(handle, p),
+                    resizing = grab(max)
+                if (resizing || grab({ x: first.position.x, y: min.y - 18 / zoom() })) {
                     group = [first]
-                    mode = near(max, p) ? "resize" : "rotate"
+                    mode = resizing ? "resize" : "rotate"
                     shift = e.shiftKey
                     return true
                 }
             }
+            const drag = e.intent === "drag",
+                multiple = e.ctrlKey || e.metaKey
             if (a.editor) {
-                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), e.ctrlKey || e.metaKey, stamp, a.owner)
+                mixed = beginSelection(a.editor, a.items, a.grid, p, zoom(), multiple && !drag, stamp, a.owner, e.intent)
                 if (mixed) return true
             }
-            const hit = hitTestToken(a.items, p, s)
+            const reach = TOUCH_REACH / zoom()
+            const hit = drag
+                ? touchToken(a.selected, p, s, reach)
+                : e.intent
+                  ? touchToken(a.items, p, s, reach)
+                  : hitTestToken(a.items, p, s)
+            // Um dedo fora do que está selecionado move a câmera; com Múltipla, abre a caixa de seleção.
+            if (!hit && drag && !multiple) {
+                start = undefined
+                return false
+            }
             if (!hit) {
                 mode = "box"
                 a.select([])
                 return true
             }
             const inside = a.selected.some((t) => t.id === hit.id)
-            if (e.ctrlKey || e.metaKey) {
+            if (multiple && !drag) {
                 a.select((inside ? a.selected.filter((t) => t.id !== hit.id) : [...a.selected, hit]).map((t) => t.id))
                 return true
             }

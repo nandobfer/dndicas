@@ -19,6 +19,10 @@ import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
+/** Tempo com a página oculta, em ms, a partir do qual o aparelho de toque renova a conexão ao voltar. */
+export const STALE_AFTER = 15000
+/** Prazo da sala para confirmar o acesso e a cena na volta. Sem resposta, a conexão é refeita. */
+export const REVALIDATE_WITHIN = 5000
 export class UnconfirmedOperation extends Error {}
 
 export async function postWithRecovery(kind: string, send: () => Promise<DrawingResult>, lookup: () => Promise<DrawingResult | undefined>) {
@@ -323,6 +327,7 @@ export class TableSession {
             return
         }
         if (m.type.startsWith("combat-")) {
+            if (m.type === "combat-state" && "requestId" in m && m.requestId && m.requestId === this.checking?.requestId) this.checking.stop()
             if (this.ready) this.combat?.(m as unknown as import("../../combat/schema").CombatEvent)
             return
         }
@@ -709,12 +714,47 @@ export class TableSession {
         for (const fn of this.pending.values()) fn(undefined)
         for (const fn of [...this.soundPending.values()]) fn()
     }
+    /** Página oculta: o gesto termina sem gravar, o cursor sai da tela dos outros e nada antigo fica para a volta. */
+    private suspend() {
+        this.cancelCapture?.()
+        this.end()
+        if (this.ready) this.send({ type: "cursor", point: null })
+        this.cursors.clear()
+        this.visual?.()
+        this.paint?.()
+    }
+    private checking?: { requestId: string; stop: () => void }
+    /**
+     * Confirma com a sala, e não só com o soquete, que esta conexão ainda vale. `combat-watch` já existe no protocolo:
+     * a sala confere o acesso e a cena antes de responder, e responde sempre a quem pediu. Só a resposta com o
+     * `requestId` desta checagem vale: uma atualização de combate pendente desde antes da volta não confirma nada.
+     */
+    private revalidate(renew: () => void) {
+        this.checking?.stop()
+        const requestId = crypto.randomUUID()
+        const timer = setTimeout(() => {
+            this.checking = undefined
+            renew()
+        }, REVALIDATE_WITHIN)
+        this.checking = {
+            requestId,
+            stop: () => {
+                clearTimeout(timer)
+                this.checking = undefined
+            },
+        }
+        this.send({ type: "combat-watch", requestId })
+    }
     connect(cursor: boolean) {
         let stopped = false,
+            // Entre uma queda e a próxima tentativa.
+            waiting = false,
+            hiddenAt: number | undefined,
             attempt = 0,
             dispose = () => {},
             timer: ReturnType<typeof setTimeout>
         const open = async () => {
+            waiting = false
             const abort = new AbortController()
             let done = false,
                 cleanup = () => {}
@@ -723,6 +763,7 @@ export class TableSession {
                 done = true
                 abort.abort()
                 clearTimeout(timer)
+                this.checking?.stop()
                 cleanup()
                 if (this.ready && !stopped) {
                     // Uma revogação pode chegar sem aviso Pusher. Confira o acesso
@@ -734,6 +775,7 @@ export class TableSession {
                 this.disconnect()
                 if (!stopped) {
                     this.changed()
+                    waiting = true
                     timer = setTimeout(open, Math.min(30000, 1000 * 2 ** attempt++))
                 }
             }
@@ -792,10 +834,51 @@ export class TableSession {
                 close()
             }
         }
+        const leave = () => {
+            if (hiddenAt !== undefined) return
+            hiddenAt = Date.now()
+            this.checking?.stop()
+            this.suspend()
+        }
+        const resume = () => {
+            if (!waiting) return
+            clearTimeout(timer)
+            attempt = 0
+            void open()
+        }
+        const back = () => {
+            if (hiddenAt === undefined) return
+            const away = Date.now() - hiddenAt
+            hiddenAt = undefined
+            this.tick()
+            // Celular e tablet congelam a página e a conexão pode cair sem aviso. No computador ela segue viva em
+            // segundo plano, e renovar à toa limparia a seleção e o texto em edição.
+            if (away >= STALE_AFTER && window.matchMedia?.("(pointer: coarse)").matches) dispose()
+            if (!waiting) {
+                // Em qualquer aparelho e por qualquer tempo fora. Se a sala confirma, seleção e câmera ficam; sem resposta, nova admissão.
+                if (this.ready) {
+                    const renew = dispose
+                    this.revalidate(() => {
+                        renew()
+                        resume()
+                    })
+                }
+                return
+            }
+            resume()
+        }
+        const abort = new AbortController(),
+            { signal } = abort
+        if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", () => (document.hidden ? leave() : back()), { signal })
+            window.addEventListener("pagehide", leave, { signal })
+            window.addEventListener("pageshow", back, { signal })
+        }
         const tick = setInterval(() => this.tick(), 25)
         void open()
         return () => {
             stopped = true
+            abort.abort()
             clearTimeout(timer)
             clearInterval(tick)
             dispose()
