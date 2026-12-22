@@ -26,6 +26,8 @@ Na mesa publicada, abra **Fichas** para consultar um personagem ou NPC e lançar
 
 Na mesa publicada, escolha dados na barra inferior, ajuste as parcelas em **± Mod.** e clique nos dados centrais ou em **Jogar**. Com um único d20, escolha vantagem ou desvantagem. O cartão mostra o modo durante a jogada e destaca o crítico quando o dado para. Abra o [histórico compartilhado da campanha](aicontext/modules/campaign-dice.md) pelo relógio da barra ou por **Histórico de rolagens** no topo, inclusive com a barra recolhida ou sem cena publicada.
 
+Na mesa de campanhas humanas, o mestre abre **Som** para tocar música, ambiente e efeitos para todos. Cada participante ajusta o próprio volume em **Só para você**. [Acervo, envio e importação](aicontext/modules/campaign-sound.md).
+
 Na mesa publicada, use **V** para selecionar tokens e desenhos juntos. Clique com o botão direito para escolher entre objetos sobrepostos. Em **Medir (R)**, marque **Manter como desenho** para guardar a área. [Atalhos e histórico da mesa](aicontext/modules/campaign-table-editor.md).
 
 Na mesa de campanhas humanas, arraste pelo ponto em que pegou o token. O contorno indica o destino; segure Shift para soltar sem encaixe. Use **Ocultar cursores** para limpar a visão local. O mestre começa com o próprio cursor oculto. A colaboração depende da [configuração do Hocuspocus compartilhado](docs/campaigns/hocuspocus.md).

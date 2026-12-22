@@ -1,5 +1,6 @@
 import { useContext, useState } from "react"
 import { Headphones, Volume2, VolumeX, X } from "lucide-react"
+import { cn } from "@/core/utils"
 import { Button } from "@/components/ui/opex/button"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import type { Campaign } from "../../types"
@@ -83,13 +84,20 @@ export function SoundPanel({ campaign, sound }: { campaign: Campaign; sound: Cam
                     </Button>
                 </p>
             )}
-            <section aria-label={owner ? "Volume da mesa" : "Tocando na mesa"} className="grid gap-2">
+            {/* O mestre percorre o acervo com os dois canais à mão; em telas baixas eles rolam junto para sobrar lista. */}
+            <section
+                aria-label={owner ? "Volume da mesa" : "Tocando na mesa"}
+                className={cn(
+                    "grid gap-2",
+                    owner && "z-10 -mx-3 rounded-b-xl bg-background px-3 py-2 [@media(min-height:640px)]:sticky [@media(min-height:640px)]:-top-4",
+                )}
+            >
                 <h3 className="text-sm font-semibold">{owner ? "Volume da mesa · todos ouvem" : "Tocando na mesa"}</h3>
                 {channels.map((name) => (
                     <ChannelControls key={name} name={name} sound={sound} owner={owner} />
                 ))}
             </section>
-            <PersonalVolume value={sound.personal} change={sound.adjust} />
+            <PersonalVolume value={sound.personal} change={sound.adjust} folded={owner} />
             {owner && (
                 <>
                     <OptionTabs aria-label="Biblioteca de som" options={tabs} value={tab} onChange={setTab} />

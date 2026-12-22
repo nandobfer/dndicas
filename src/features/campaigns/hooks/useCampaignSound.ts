@@ -16,6 +16,13 @@ const TICK = 2000
 const SPEECH_HOLD = 700
 const LOST = "Não foi possível confirmar com a mesa. Tente novamente."
 
+function listen(room: TableSession, listener: NonNullable<TableSession["sound"]>) {
+    room.sound = listener
+    return () => {
+        room.sound = undefined
+    }
+}
+
 export function useCampaignSound(campaign: Campaign, room: TableSession | null | undefined, paused: boolean, speaking: boolean) {
     const base = `/campaigns/${campaign.id}/sound`
     const [state, setState] = useState<SyncedSound>(),
@@ -115,13 +122,10 @@ export function useCampaignSound(campaign: Campaign, room: TableSession | null |
     useEffect(() => {
         session.current = room
         if (!room) return
-        room.sound = (event) => {
+        return listen(room, (event) => {
             if (event.type === "sound-state") receive(event.state)
             else void engine.current?.effect(event.effect)
-        }
-        return () => {
-            room.sound = undefined
-        }
+        })
     }, [room, receive])
 
     useEffect(() => {

@@ -72,6 +72,13 @@ describe("janela de som", () => {
         expect((button("Tocar Ambiente") as HTMLButtonElement).disabled).toBe(true)
         fireEvent.keyDown(screen.getByRole("slider", { name: "Volume da mesa: Ambiente" }), { key: "Home" })
         expect(state.command).toHaveBeenLastCalledWith({ action: "volume", channel: "ambiente", volume: 0 })
+        // Os ajustes pessoais do mestre começam recolhidos e não comandam a mesa.
+        expect(button("Ajustar só para você").getAttribute("aria-expanded")).toBe("false")
+        fireEvent.click(button("Ajustar só para você"))
+        const sent = vi.mocked(state.command).mock.calls.length
+        fireEvent.click(button("Silenciar Música só para você"))
+        expect(state.adjust).toHaveBeenCalledOnce()
+        expect(state.command).toHaveBeenCalledTimes(sent)
     })
     it("busca, filtra, limpa e toca uma faixa do acervo", async () => {
         const state = show("owner")
@@ -81,6 +88,8 @@ describe("janela de som", () => {
         const [first] = screen.getAllByRole("button", { name: /^Tocar .+ em Música$/ })
         fireEvent.click(first!)
         expect(state.command).toHaveBeenCalledWith({ action: "play", channel: "musica", trackId: expect.stringMatching(/^dnd-/) })
+        // O SearchInput devolve o valor confirmado ao campo num efeito: digitar no mesmo instante seria sobrescrito.
+        await act(async () => {})
         fireEvent.change(screen.getByLabelText("Buscar no acervo"), { target: { value: "nada assim" } })
         fireEvent.click(await screen.findByRole("button", { name: "Limpar filtros" }))
         await waitFor(() => expect(screen.getByText("27 faixas")).toBeTruthy())
@@ -151,7 +160,7 @@ describe("comandos do som", () => {
     })
     it("sem resposta da sala, repete por HTTP com o mesmo UUID", async () => {
         http.post.mockResolvedValue({ data: { data: { state: view(1) } } })
-        const soundCommand = vi.fn(async (_: SoundRequest) => undefined)
+        const soundCommand = vi.fn<TableSession["soundCommand"]>(async () => undefined)
         const { result } = mount({ ready: true, soundCommand } as unknown as TableSession)
         await act(() => result.current.command({ action: "stop", channel: "musica" }))
         expect(http.post).toHaveBeenCalledWith("/campaigns/c/sound/commands", soundCommand.mock.calls[0]![0])

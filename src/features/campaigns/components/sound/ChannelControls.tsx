@@ -38,7 +38,7 @@ export function ChannelControls({ name, sound, owner }: { name: Channel; sound: 
     const title = !view.trackId ? "Nenhuma faixa" : (view.title ?? (owner ? "Faixa da campanha" : "Faixa escolhida pelo mestre"))
     const local = view.status === "parado" || sound.heard.elsewhere ? undefined : hearingLabels[hearing]
     return (
-        <section aria-label={`Canal ${label}`} className="grid gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+        <section aria-label={`Canal ${label}`} className="grid gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
             <div className="flex items-start gap-2">
                 <Icon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
                 <div className="min-w-0 flex-1">
@@ -54,7 +54,7 @@ export function ChannelControls({ name, sound, owner }: { name: Channel; sound: 
                                 · {clock(positionAt(view, now))} / {clock(view.durationMs)}
                             </span>
                         )}
-                        {view.trackId && view.loop && " · em repetição"}
+                        {!owner && view.trackId && view.loop && " · em repetição"}
                     </p>
                 </div>
                 {owner && (
