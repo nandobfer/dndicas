@@ -63,6 +63,11 @@ describe('publicação do Dndicas', () => {
         expect(result.stderr.match(/curl /g)).toHaveLength(30);
     });
 
+    it('não leva o cache de build para a imagem final', () => {
+        const dockerfile = readFileSync('Dockerfile', 'utf8');
+        expect(dockerfile).toMatch(/^RUN pnpm run build && rm -rf \.next\/cache$/m);
+    });
+
     it('faz o deploy no runner do servidor, sem SSH, e só promove latest depois dele', () => {
         const workflow = readFileSync('.github/workflows/ci-cd.yml', 'utf8');
         const [build, rest] = workflow.split('\n  deploy:\n');

@@ -45,7 +45,8 @@ ENV MONGODB_URI="mongodb://localhost:27017/dummy"
 ENV AUTH_SECRET="auth_secret_placeholder"
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN pnpm run build
+# O cache do Turbopack (~2,3 GB) só serve a um próximo build e iria inteiro para a imagem final.
+RUN pnpm run build && rm -rf .next/cache
 
 # Stage 3: Runner
 FROM node:22-alpine AS runner
