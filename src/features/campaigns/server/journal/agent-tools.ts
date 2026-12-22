@@ -7,12 +7,12 @@ import { campaignRoutes } from "../../routes"
 import { lines, sessions, transcripts } from "../../models/recordings"
 import { normalizeSearch } from "../../recordings/transcript-types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../journal/constants"
-import { revealedBlockIds } from "../../journal/blocks"
 import { entryLink, noteLink } from "../../journal/links"
 import type { JournalEntryDto, JournalStateDto } from "../../journal/types"
+import type { JournalEntryDoc } from "../../models/journal"
 import { publishedSessions, type PublishedSession } from "../analysis/queries"
 import { effectiveText } from "../recordings/transcription/queries"
-import { analysisRef, blockRef, journalViewerOf } from "./agent-refs"
+import { analysisRef, blockRefs, journalViewerOf } from "./agent-refs"
 import { linkTargets, recordingLink } from "./dto"
 import { getEntry, listEntries } from "./entries"
 import { searchJournal, summary, visibleSources } from "./search"
@@ -40,9 +40,9 @@ async function viewerOf(context: OpexToolContext) {
 }
 
 const note = (context: OpexToolContext, kind: "entries" | "notes" | "recordings" | "analyses", id: string) => context.journalRefs?.[kind].add(id)
-/** Blocos revelados do texto que o jogador recebeu: a resposta vale enquanto eles continuarem à vista. O mestre lê o rascunho inteiro. */
-const noteBlocks = (context: OpexToolContext, viewer: JournalViewer, entryId: string, body: string) => {
-    if (!viewer.owner) revealedBlockIds(body).forEach((blockId) => context.journalRefs?.blocks.add(blockRef(entryId, blockId)))
+/** Blocos revelados do texto que o jogador recebeu: a resposta vale enquanto eles continuarem à vista com o mesmo conteúdo. O mestre lê o rascunho inteiro. */
+const noteBlocks = (context: OpexToolContext, viewer: JournalViewer, doc: JournalEntryDoc) => {
+    if (!viewer.owner) blockRefs(doc).forEach((ref) => context.journalRefs?.blocks.add(ref))
 }
 
 function entrySummary(entry: Pick<JournalEntryDto, "id" | "kind" | "title" | "status" | "master">) {
@@ -67,7 +67,7 @@ const searchTool = defineTool({
         const viewer = await viewerOf(context)
         // Um item além do limite: `haMais` depende dele, então ele também entra nas referências.
         const limit = JOURNAL_LIMITS.searchGroup
-        const result = await searchJournal(viewer, input.consulta, limit + 1, (entryId, body) => noteBlocks(context, viewer, entryId, body))
+        const result = await searchJournal(viewer, input.consulta, limit + 1, (doc) => noteBlocks(context, viewer, doc))
         result.entries.items.forEach((item) => note(context, "entries", item.id))
         result.notes.items.forEach((item) => note(context, "notes", item.id))
         return {
@@ -87,11 +87,10 @@ const getTool = defineTool({
     input: z.strictObject({ id: z.string().regex(/^[a-f0-9]{24}$/i, "Id inválido.") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
-        const entry = await getEntry(viewer, input.id.toLowerCase()).catch(() => {
+        const entry = await getEntry(viewer, input.id.toLowerCase(), (doc) => noteBlocks(context, viewer, doc)).catch(() => {
             throw new OpexToolError("Entrada não encontrada no diário da campanha.")
         })
         note(context, "entries", entry.id)
-        noteBlocks(context, viewer, entry.id, entry.body)
         entry.relations.forEach((relation) => note(context, "entries", relation.entryId))
         // O corpo já vem só com os links visíveis ao leitor: o modelo pode citar qualquer um deles.
         const links = linkTargets(entry.body)

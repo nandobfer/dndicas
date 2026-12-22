@@ -16,7 +16,7 @@ const NONE: never[] = []
 
 /** Entradas citadas que já não existiam ao abrir o texto. */
 function missingIn(text: string, mentions: readonly JournalMentionDto[]) {
-    if (!text.includes("#diario:")) return new Set<string>()
+    if (!text.includes("[")) return new Set<string>()
     const known = new Set(mentions.map((mention) => mention.id))
     return new Set(
         nodesOf(parseMarkdown(text)).flatMap((node) => {

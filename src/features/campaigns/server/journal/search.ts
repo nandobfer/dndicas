@@ -24,8 +24,8 @@ async function readableBodies(viewer: JournalViewer, docs: JournalEntryDoc[]): P
 /** O campo `search` já está sem acentos: o termo também. */
 export const searchPattern = (query: string) => escapeRegex(foldAccents(query.trim()))
 
-/** `onEntry` recebe o texto de cada entrada devolvida: quem guarda o resultado registra de que trechos ele depende. */
-export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup, onEntry?: (entryId: string, body: string) => void): Promise<JournalSearchDto> {
+/** `onEntry` recebe o documento de cada entrada devolvida: quem guarda o resultado registra de que trechos ele depende. */
+export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup, onEntry?: (doc: JournalEntryDoc) => void): Promise<JournalSearchDto> {
     const pattern = searchPattern(query)
     const field = viewer.owner ? "draft.search" : "publication.search"
     const [entries, notes, state] = await Promise.all([
@@ -47,7 +47,7 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
         // O índice é o da publicação: se o termo só estava num rótulo que hoje é secreto, a entrada não pode aparecer.
         return content && (viewer.owner || searchText({ ...content, body }).includes(term)) ? [{ doc, content, body }] : []
     })
-    hits.slice(0, limit).forEach(({ doc, body }) => onEntry?.(String(doc._id), body))
+    hits.slice(0, limit).forEach(({ doc }) => onEntry?.(doc))
     const stateSource = viewer.owner && stateFields.draft ? stateFields.draft : stateFields
     const stateText = [stateSource.scene, stateSource.location, stateSource.situation, stateSource.pendingDecision].map(withoutJournalLinks).join("\n")
     return {
@@ -82,7 +82,7 @@ const imageFilter = { status: "ready", mime: { $regex: "^image/" } }
 
 export async function gallery(viewer: JournalViewer): Promise<JournalGalleryItem[]> {
     const root = viewer.owner ? "draft" : "publication"
-    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), $and: [{ $or: [{ [`${root}.attachments.0`]: { $exists: true } }, { [`${root}.body`]: { $regex: "#diario-imagem:" } }] }] })
+    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), $and: [{ $or: [{ [`${root}.attachments.0`]: { $exists: true } }, { [`${root}.body`]: { $regex: "!\\[" } }] }] })
         .sort(recentSort(viewer))
         .limit(200)
         .lean<JournalEntryDoc[]>()

@@ -85,6 +85,7 @@ O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módu
   recusa a publicação (400 `HIDDEN_BLOCK`) se sobrar um marcador. Toda leitura nova do texto publicado parte de `publication`,
   nunca de `draft` nem de `sealed`. Imagem que só aparece em bloco oculto sai dos anexos, da galeria e da rota de arquivos.
   Definições (`[x]: …`, notas de rodapé) que o texto visível não cita saem junto, e definição sem uso não conta como imagem.
+  Destinos e marcadores são decididos pelo que o parser leu, nunca por busca literal no Markdown: escapes e entidades também valem.
 - **Revelar e ocultar** mudam só o bloco na publicação; as outras edições do rascunho esperam "Publicar correção". Tarefa
   marcada na leitura muda só o rascunho. Tudo com `If-Match`.
 - **Apelido secreto** usado como rótulo vira o título publicado do alvo. Se for o apelido da própria entrada, o link cai junto.
@@ -157,8 +158,9 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts`, `list_campaign_sessions` e
   `get_campaign_session_analysis` (só o publicado, ver [Análise das sessões](campaign-session-analysis.md)). O `campaignId` vem sempre do escopo, nunca do
   modelo. O mestre também vê rascunhos (marcados como tal).
-- `journalRefs.blocks` (`<entrada>/<bloco>`) guarda os blocos revelados que o jogador recebeu: ocultar de novo redige as respostas
-  que os leram e interrompe o turno em andamento, mesmo com a entrada publicada.
+- `journalRefs.blocks` (`<entrada>/<bloco>/<hash do conteúdo>`) guarda os blocos revelados que o jogador recebeu: ocultar de novo, ou
+  publicar outro texto no mesmo bloco, redige as respostas que os leram e interrompe o turno em andamento, mesmo com a entrada
+  publicada. O hash (`revealedBlocks`) inclui as definições e notas de rodapé que o bloco cita e sai do mesmo documento da resposta.
 - Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos
   links do corpo, o item que sustenta `haMais` e cada entrada ou nota contada (`visibleSources`). Ferramenta nova segue a
   mesma regra. Consequência: despublicar, restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.

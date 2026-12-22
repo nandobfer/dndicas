@@ -148,9 +148,12 @@ export async function findVisibleEntry(viewer: JournalViewer, entryId: string) {
     return doc
 }
 
-export async function getEntry(viewer: JournalViewer, entryId: string) {
-    const [dto] = await entryDtos(viewer, [await findVisibleEntry(viewer, entryId)])
+/** `onEntry` recebe o documento de onde a resposta saiu, como em `searchJournal`. */
+export async function getEntry(viewer: JournalViewer, entryId: string, onEntry?: (doc: JournalEntryDoc) => void) {
+    const doc = await findVisibleEntry(viewer, entryId)
+    const [dto] = await entryDtos(viewer, [doc])
     if (!dto) throw missing()
+    onEntry?.(doc)
     return dto
 }
 

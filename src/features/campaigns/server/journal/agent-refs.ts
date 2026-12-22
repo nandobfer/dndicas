@@ -5,7 +5,7 @@ import { reloadScopeActor, userOpexScope, type OpexServerScope } from "@/feature
 import { DomainError } from "@/lib/api/route"
 import { OpexSession, type IOpexJournalRefs, type IOpexMessage, type IOpexSession } from "@/lib/db/models/Opex"
 import type { AnalysisItem } from "../../analysis/types"
-import { revealedBlockIds } from "../../journal/blocks"
+import { revealedBlocks } from "../../journal/blocks"
 import { JournalEntries, JournalNotes, type JournalEntryDoc } from "../../models/journal"
 import { hashOf } from "../analysis/items"
 import { journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
@@ -69,9 +69,10 @@ async function visibleAnalyses(viewer: JournalViewer, refs: string[]): Promise<S
 /** O id do item se repete entre versões; o hash prende a referência ao conteúdo que o modelo leu. */
 export const analysisRef = (recordingId: string, { id, section, nature, content }: AnalysisItem) => `${recordingId}/${id}/${hashOf(section, nature ?? null, content)}`
 
-export const blockRef = (entryId: string, blockId: string) => `${entryId}/${blockId}`
+/** Blocos revelados da publicação. O código se repete quando o mestre troca o texto do bloco; o hash prende a referência ao que foi lido. */
+export const blockRefs = (doc: Pick<JournalEntryDoc, "_id" | "publication">) => revealedBlocks(doc.publication?.body ?? "").map(({ id, content }) => `${String(doc._id)}/${id}/${hashOf(content)}`)
 
-/** Blocos que o leitor ainda vê: ocultar de novo tira o trecho da publicação, mas a entrada continua publicada. */
+/** Blocos que o leitor ainda vê como foram entregues: ocultar de novo ou publicar outro texto os tira daqui, com a entrada ainda publicada. */
 async function visibleBlocks(viewer: JournalViewer, refs: string[]): Promise<string[]> {
     if (!refs.length) return []
     const ids = [...new Set(refs.map((ref) => ref.split("/")[0]!))]
@@ -82,7 +83,7 @@ async function visibleBlocks(viewer: JournalViewer, refs: string[]): Promise<str
         const seen = new Set(rows.map((row) => String(row._id)))
         return refs.filter((ref) => seen.has(ref.split("/")[0]!))
     }
-    return rows.flatMap((row) => revealedBlockIds(row.publication?.body ?? "").map((blockId) => blockRef(String(row._id), blockId)))
+    return rows.flatMap(blockRefs)
 }
 
 /** Quais listas de fontes têm algo que o leitor não vê mais (`true` = redigir). */

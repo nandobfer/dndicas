@@ -172,23 +172,35 @@ export function withoutHiddenBlocks(source: string): string {
 }
 
 /** Sobrou um marcador privado que a remoção não reconheceu: o texto não pode ir para os jogadores. */
-export const hasHiddenMarker = (source: string) => source.includes("!") && (HIDDEN_ANYWHERE.test(source.replace(/\\/g, "")) || HIDDEN_ANYWHERE.test(textOf(parseMarkdown(source))))
+export const hasHiddenMarker = (source: string) => /[!&]/.test(source) && (HIDDEN_ANYWHERE.test(source.replace(/\\/g, "")) || HIDDEN_ANYWHERE.test(textOf(parseMarkdown(source))))
 
 const REVEAL_MARK = /^\[!(revelar|revelado)(?::([a-z0-9]{4,32}))?\]/i
 
-function revealables(source: string) {
-    return nodesOf(parseMarkdown(source)).flatMap((node) => {
-        const match = node.type === "blockquote" ? REVEAL_MARK.exec(leadOf(node, source)) : null
+/** Fim, no texto original, dos `length` primeiros caracteres lidos a partir de `start`: escape e entidade valem um só. */
+function sourceEnd(source: string, start: number, length: number) {
+    const char = /\\[!-/:-@[-`{-~]|&[^;\s]{1,32};|[\s\S]/y
+    char.lastIndex = start
+    for (let index = 0; index < length; index++) char.exec(source)
+    return char.lastIndex
+}
+
+function revealables(source: string, root = source.includes(">") ? parseMarkdown(source) : null) {
+    return (root ? nodesOf(root) : []).flatMap((node) => {
         const start = node.children?.[0]?.position?.start.offset
-        return match && start !== undefined ? [{ start, end: start + match[0].length, id: match[2]?.toLowerCase() ?? null, revealed: match[1]!.toLowerCase() === "revelado" }] : []
+        if (node.type !== "blockquote" || start === undefined) return []
+        // O marcador vale como a tela o lê, mesmo escrito com escapes ou entidades.
+        const literal = REVEAL_MARK.exec(leadOf(node, source))
+        const match = literal ?? REVEAL_MARK.exec(textOf(node.children![0]!))
+        return match ? [{ node, start, end: literal ? start + match[0].length : sourceEnd(source, start, match[0].length), id: match[2]?.toLowerCase() ?? null, revealed: match[1]!.toLowerCase() === "revelado" }] : []
     })
 }
+
+export const hasRevealable = (source: string) => revealables(source).length > 0
 
 export const newBlockId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 8)
 
 /** Todo bloco revelável tem um código próprio; cópias coladas recebem outro, para revelar só um deles. */
 export function withBlockIds(source: string, nextId: () => string = newBlockId): string {
-    if (!/\[!revela/i.test(source)) return source
     const seen = new Set<string>()
     return edited(
         source,
@@ -204,8 +216,31 @@ export function withBlockIds(source: string, nextId: () => string = newBlockId):
     )
 }
 
-/** Códigos dos blocos revelados que estão no texto. */
-export const revealedBlockIds = (source: string): string[] => (/\[!revelado/i.test(source) ? [...new Set(revealables(source).flatMap((block) => (block.revealed && block.id ? [block.id] : [])))] : [])
+/**
+ * Blocos revelados do texto e o conteúdo de cada um, para saber se ainda é o mesmo. Conta o que o bloco mostra: definições e notas
+ * de rodapé que ele cita entram; outro bloco revelado dentro dele é conferido à parte.
+ */
+export function revealedBlocks(source: string): { id: string; content: string }[] {
+    const root = parseMarkdown(source)
+    const blocks = revealables(source, root).flatMap(({ node, id, revealed }) => (revealed && id ? [{ node, id }] : []))
+    if (!blocks.length) return []
+    const inner = new Set(blocks.map((block) => block.node))
+    const definitions = new Map<string, MdNode>()
+    for (const node of nodesOf(root)) {
+        const key = `${DEFINITIONS[node.type]}:${node.identifier}`
+        if (DEFINITIONS[node.type] && !definitions.has(key)) definitions.set(key, node)
+    }
+    return blocks.map(({ node: block, id }) => {
+        const cited = new Set<string>()
+        const shown = ({ position: _position, data: _data, children, ...node }: MdNode): unknown => {
+            const key = `${REFERENCES[node.type]}:${node.identifier}`
+            const definition = REFERENCES[node.type] && !cited.has(key) ? definitions.get(key) : undefined
+            if (definition) cited.add(key)
+            return { ...node, children: children?.filter((child) => !inner.has(child)).map(shown), definition: definition && shown(definition) }
+        }
+        return { id, content: JSON.stringify(shown(block)) }
+    })
+}
 
 /** Muda só o marcador do bloco pedido; `null` = o bloco não está neste texto. */
 export function setBlockRevealed(source: string, blockId: string, revealed: boolean): string | null {
@@ -228,15 +263,27 @@ export function setTaskChecked(source: string, index: number, checked: boolean):
 
 /** Imagens do diário que aparecem no texto (`#diario-imagem:<id>`), sem repetir. Definição que nenhuma imagem usa não conta. */
 export function bodyImages(source: string): string[] {
-    if (!source.includes("#diario-imagem")) return []
+    if (!source.includes("![")) return []
     const nodes = nodesOf(parseMarkdown(source))
     const definitions = new Map<string | undefined, string | undefined>()
     for (const node of nodes) if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url)
     return [...new Set(nodes.flatMap((node) => parseJournalImage(node.type === "image" ? node.url : node.type === "imageReference" ? definitions.get(node.identifier) : null) ?? []))]
 }
 
-/** Todo arquivo que o texto cita de algum jeito, apareça ou não. */
-export const citedImages = (source: string): string[] => [...new Set([...source.matchAll(/#diario-imagem:([a-f0-9]{24})/gi)].map((match) => match[1]!.toLowerCase()))]
+function unescaped(url: string) {
+    try {
+        return decodeURIComponent(url)
+    } catch {
+        return url
+    }
+}
+
+/** Confere se o texto cita um arquivo de algum jeito, apareça ou não: no texto cru e nos destinos já lidos (escapes, entidades e `%`). */
+export function citesAsset(source: string): (assetId: string) => boolean {
+    const urls = nodesOf(parseMarkdown(source)).flatMap(({ url }) => (url ? [url, unescaped(url)] : []))
+    const text = [source, ...urls].join("\n").toLowerCase()
+    return (assetId) => text.includes(assetId.toLowerCase())
+}
 
 /** Plugin do `react-markdown`: entrega o bloco lido e o número de cada tarefa aos componentes da tela. */
 export function remarkJournalBlocks() {

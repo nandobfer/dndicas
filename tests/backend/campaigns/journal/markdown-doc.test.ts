@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core"
 import { describe, expect, it } from "vitest"
-import { bodyImages, hasHiddenMarker, setBlockRevealed, setTaskChecked, withBlockIds, withoutHiddenBlocks } from "@/features/campaigns/journal/blocks"
+import { bodyImages, hasHiddenMarker, revealedBlocks, setBlockRevealed, setTaskChecked, withBlockIds, withoutHiddenBlocks } from "@/features/campaigns/journal/blocks"
 import { blockToMarkdown, docToMarkdown, markdownToDoc } from "@/features/campaigns/journal/markdown-doc"
 
 const ID = "0123456789abcdef01234567"
@@ -117,6 +117,7 @@ describe("blocos privados e reveláveis no texto", () => {
         expect(hasHiddenMarker("```\n> [!segredo] x\n```")).toBe(true)
         expect(hasHiddenMarker("Texto &#91;!revelar:ab] x")).toBe(true)
         expect(hasHiddenMarker("\\[!segredo] x")).toBe(true)
+        expect(hasHiddenMarker("Texto [&#33;segredo] x")).toBe(true)
     })
 
     it("revela e oculta só o bloco pedido", () => {
@@ -142,5 +143,29 @@ describe("blocos privados e reveláveis no texto", () => {
 
     it("lista as imagens citadas", () => {
         expect(bodyImages(`![a](#diario-imagem:${ID}) ![b](#diario-imagem:${ID}) ![c](https://x.com/a.png)`)).toEqual([ID])
+    })
+})
+
+describe("blocos revelados", () => {
+    it.each(["> &#91;!revelado:ab12cd34&#93; Carta\n> texto", "> \\[!revelado:ab12cd34\\] Carta\n> texto"])("marcador escrito com escape ou entidade vale como o literal: %s", (text) => {
+        expect(revealedBlocks(text).map((block) => block.id)).toEqual(["ab12cd34"])
+        expect(withBlockIds(text)).toBe(text)
+        expect(setBlockRevealed(text, "ab12cd34", false)).toBe("> [!revelar:ab12cd34] Carta\n> texto")
+    })
+
+    it("o conteúdo muda com o texto, o destino e o que o bloco cita, e só com isso", () => {
+        const of = (text: string, id = "ab12cd34") => revealedBlocks(text).find((block) => block.id === id)!.content
+        const note = "\n\n[^n]: O duque.\n\n[m]: #diario:npc:0123456789abcdef01234567"
+        const base = `Antes.\n\n> [!revelado:ab12cd34] Carta\n> Veja [ali][m].[^n]${note}`
+        expect(of(base.replace("Antes.", "Outro parágrafo."))).toBe(of(base))
+        for (const [from, to] of [["Veja", "Leia"], ["Carta", "Bilhete"], ["O duque", "O conde"], ["#diario:npc:0", "#diario:npc:1"]]) expect(of(base.replace(from!, to!))).not.toBe(of(base))
+
+        const nested = (inner: string) => `> [!revelado:ab12cd34] Fora\n> um\n>\n> > [!revelado:ef56ab78] Dentro\n> > ${inner}`
+        expect(of(nested("dois"))).toBe(of(nested("três")))
+        expect(of(nested("dois"), "ef56ab78")).not.toBe(of(nested("três"), "ef56ab78"))
+    })
+
+    it("nota de rodapé que cita a si mesma não trava", () => {
+        expect(revealedBlocks("> [!revelado:ab12cd34] A\n> x[^n]\n\n[^n]: volta[^n]")).toHaveLength(1)
     })
 })

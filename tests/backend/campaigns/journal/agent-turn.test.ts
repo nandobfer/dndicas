@@ -345,6 +345,31 @@ describe("bloco ocultado de novo", () => {
         expect(JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)).not.toMatch(/poço/i)
     }, 30000)
 
+    it.each([
+        ["abrindo a entrada", () => ({ toolName: "get_campaign_journal_entry", input: { id: crypt } })],
+        ["pela busca", () => ({ toolName: "search_campaign_journal", input: { consulta: "punhal" } })],
+    ])("publicar outro texto no mesmo bloco não devolve a resposta lida %s; o mesmo texto devolve", async (_how, tool) => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        model({ read: tool(), text: "O punhal está no poço." })
+        await ask(session, "O que diz a carta?")
+        await settled(session, 2)
+        const answer = async () => (await data(call(`sessions/${session}`))).messages[1].text as string
+        const publish = (body: string) => JournalEntries.updateOne({ _id: crypt }, { $set: { "publication.body": body } })
+
+        await hide()
+        expect(await answer()).toBe(JOURNAL_REDACTED_TEXT)
+        // Outra parte da entrada mudou, mas o bloco voltou igual.
+        await publish(revealed.replace("A cripta.", "A cripta fria."))
+        expect(await answer()).toContain("poço")
+
+        await publish(revealed.replace("O punhal está no poço.", "O punhal sumiu."))
+        expect(await answer()).toBe(JOURNAL_REDACTED_TEXT)
+        model({ text: "Certo." })
+        await ask(session, "Reformule.")
+        await settled(session, 4)
+        expect(JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)).not.toMatch(/poço/i)
+    }, 30000)
+
     it("o turno em andamento é interrompido, e quem reconecta não recebe o trecho", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
         let release = () => {}

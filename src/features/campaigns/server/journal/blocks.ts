@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { HIDDEN_ALIAS, hideAliases, mentions } from "../../journal/aliases"
-import { citedImages, hasHiddenMarker, setBlockRevealed, setTaskChecked, withoutHiddenBlocks, withoutUnusedDefinitions } from "../../journal/blocks"
+import { citesAsset, hasHiddenMarker, hasRevealable, setBlockRevealed, setTaskChecked, withoutHiddenBlocks, withoutUnusedDefinitions } from "../../journal/blocks"
 import type { JournalBlockAction } from "../../journal/schema"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalSealed } from "../../models/journal"
 import { missing } from "../access"
@@ -35,13 +35,13 @@ export const maskLabels = (text: string, secretsOf: Map<string, string[]>) =>
 
 /** Anexos sem as imagens que só aparecem em blocos ocultos (o texto visível já vem sem as definições que ele não usa). */
 export function publicAttachments(attachments: string[], body: string, visible: string): string[] {
-    const shown = new Set(citedImages(visible))
-    const hidden = new Set(citedImages(withoutUnusedDefinitions(body)).filter((id) => !shown.has(id)))
-    return attachments.filter((id) => !hidden.has(id))
+    const cited = citesAsset(withoutUnusedDefinitions(body))
+    const shown = citesAsset(visible)
+    return attachments.filter((id) => shown(id) || !cited(id))
 }
 
 export const secretNames = (content: Pick<JournalEntryContent, "aliases">) => (content.aliases ?? []).flatMap((alias) => (alias.secret ? [alias.name] : []))
-export const sealedOf = (draft: JournalEntryContent): JournalSealed | null => (/\[!revela/i.test(draft.body) ? { body: draft.body, secrets: secretNames(draft), attachments: [...draft.attachments] } : null)
+export const sealedOf = (draft: JournalEntryContent): JournalSealed | null => (hasRevealable(draft.body) ? { body: draft.body, secrets: secretNames(draft), attachments: [...draft.attachments] } : null)
 
 /** Revela, oculta de novo ou marca uma tarefa no texto salvo, sem abrir o editor. */
 export async function changeBlock(campaignId: string, userId: string, entryId: string, revision: number, action: JournalBlockAction) {

@@ -56,6 +56,9 @@ describe("blocos privados e reveláveis", () => {
     it.each([
         ["solta no fim do texto", (id: string) => `[mapa]: #diario-imagem:${id} "Mapa do cofre"`],
         ["dentro de uma nota de rodapé que só o bloco cita", (id: string) => `[^n]: Atrás do cofre. ![x](#diario-imagem:${id})\n\n[mapa]: #diario-imagem:${id}`],
+        ["com o destino em entidade", (id: string) => `[mapa]: #diario-imagem&#58;${id} "Mapa do cofre"`],
+        ["com o prefixo e o código em entidades", (id: string) => `[mapa]: &#35;diario&#45;imagem&colon;&#x${id.charCodeAt(0).toString(16)};${id.slice(1)}`],
+        ["com o destino escapado", (id: string) => `[mapa]: #diario\\-imagem\\:${id}`],
     ])("imagem de bloco oculto com a definição %s não chega ao jogador", async (_form, tail) => {
         const hidden = await image("Mapa do cofre")
         const entry = await published({ kind: "location", title: "Cripta", body: `A cripta.\n\n> [!segredo] O duque\n> ![Cofre][mapa] Veja.[^n]\n\n${tail(hidden)}`, attachments: [hidden] })
@@ -83,6 +86,14 @@ describe("blocos privados e reveláveis", () => {
         const open = await image("Fachada")
         const entry = await published({ kind: "location", title: "Cripta", body: `![Fachada][f]\n\n[f]: #diario-imagem:${open}` })
         expect((await seen(entry.id)).images.map((file) => file.id)).toEqual([open])
+        expect((await journal(`entries/${entry.id}/attachments/${open}`, "GET", undefined, { as: U.A })).status).toBe(200)
+    })
+
+    it("imagem com o destino em entidade no texto visível aparece na leitura, na galeria e no arquivo", async () => {
+        const open = await image("Fachada")
+        const entry = await published({ kind: "location", title: "Cripta", body: `![Fachada](#diario-imagem&#58;${open})` })
+        expect((await seen(entry.id)).images.map((file) => file.id)).toEqual([open])
+        expect(((await read(journal("gallery", "GET", undefined, { as: U.A }))) as { id: string }[]).map((item) => item.id)).toEqual([`${entry.id}-${open}`])
         expect((await journal(`entries/${entry.id}/attachments/${open}`, "GET", undefined, { as: U.A })).status).toBe(200)
     })
 
@@ -238,6 +249,20 @@ describe("menções", () => {
         const kept = (await editEntry(created.id, created.revision, { kind: "chapter", title: "Um", body: `${created.body} Fim.` })) as JournalEntryDraftDto
         expect(kept.removedLinks).toBeUndefined()
         expect(kept.body).toBe(`${created.body} Fim.`)
+    })
+
+    it.each([
+        ["entidade", "#mention&#58;Magia&#58;"],
+        ["entidade no começo", "&num;mention:Magia:"],
+        ["escape", "#mention\\:Magia\\:"],
+    ])("menção colada com o destino em %s também é conferida", async (_form, prefix) => {
+        await Spell.collection.deleteMany({ name: "Luz" })
+        const light = String((await Spell.collection.insertOne({ name: "Luz", status: "active" } as never)).insertedId)
+        const gone = "0123456789abcdef01234567"
+        const body = `[Bola de Fogo](${prefix}${light}) / [Fantasma](${prefix}${gone}) / [Outra][m]\n\n[m]: ${prefix}${gone}`
+        const created = (await addEntry({ kind: "chapter", title: "Um", body })) as unknown as JournalEntryDraftDto
+        expect(created.body).toMatch(/^\[Luz\]\(#mention:Magia:[a-f0-9]{24}\) \/ Fantasma \/ Outra/)
+        expect(created.removedLinks).toEqual(["Fantasma", "Outra"])
     })
 
     it("imagem do texto tem de estar na biblioteca desta campanha", async () => {
