@@ -3,6 +3,7 @@ import { CombatFacts, type CombatFactKind, type HpSource } from "../../models/co
 import { DiceRolls } from "../../models/dice-rolls"
 import { events, lines, people, type LineDoc, type Recording } from "../../models/recordings"
 import { objectiveFeatsOf, within, type RollFact, type Span } from "../../analysis/feats"
+import { publicRolls } from "../dice-access"
 import { loadCast } from "../recordings/transcription/attribution"
 import type { Draft } from "./items"
 
@@ -45,7 +46,8 @@ export async function loadFacts(r: Recording): Promise<SessionFacts> {
     const [members, marks, rolls, combat, spoken, cast] = await Promise.all([
         people().find({ session: r._id }).toArray(),
         events().find({ session: r._id, kind: "markers" }).sort({ at: 1 }).toArray(),
-        DiceRolls.find({ campaignId: r.campaignId, createdAt: range }).sort({ createdAt: 1 }).lean(),
+        // O material da análise é publicado aos jogadores: rolagem secreta ou privada não entra nem na versão do mestre.
+        DiceRolls.find({ campaignId: r.campaignId, createdAt: range, ...publicRolls }).sort({ createdAt: 1 }).lean(),
         CombatFacts.find({ campaignId: r.campaignId, at: range }).sort({ at: 1, _id: 1 }).lean(),
         lines().find({ session: r._id }).toArray(),
         loadCast(r.campaignId, r._id),

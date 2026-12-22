@@ -8,14 +8,17 @@ const { chromium } = require("playwright"),
 const tokens = process.argv.includes("--tokens") ? require("./tokens.cjs") : null
 const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
 const dice = process.argv.includes('--dice')
+// --checks: revoga e devolve a permissão de uma conta durante o ensaio, no HTTP e na sala.
+const guard = `import {DomainError} from "@/lib/api/route";const allow=id=>{if(global.labRevoked?.has(id))throw new DomainError(403,"Acesso negado.")};`
 const combat=process.argv.includes('--combat')
+const checks=process.argv.includes('--checks')
 const vision=process.argv.includes('--vision')
 const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
 const barriers = process.argv.includes("--barriers")||vision||!!battlemaps
 const media = process.argv.includes("--media")
-const editor = media || process.argv.includes("--editor") || dice || combat || barriers
+const editor = media || process.argv.includes("--editor") || dice || combat || checks || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -52,11 +55,11 @@ global.notify = (channels, event, data) => {
 const lab = {
     countRolls: dice,
     fixtures: {
-        "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:global.actorScope.getStore(),realUserId:global.actorScope.getStore()})`,
+        "@/features/auth/server/actor": guard+`export const requirePermissionActor=async()=>{const id=global.actorScope.getStore();allow(id);return {id,realUserId:id}};export const getActor=requirePermissionActor`,
         "@/features/users/models/user": `export const User={find:()=>({select:()=>({lean:()=>['u','p','q'].map((_id,i)=>({_id,name:['Lia','Rui','Ada'][i],roles:['r']}))})})}`,
-        "@/features/perfix/server/access": `export const roleRows=async()=>[{id:'r',ativo:true,permissoes:['campaigns.play']}]; export const resolveAccess=async id=>({userId:id,realUserId:id,viewAsHeader:'none'}), requireAccess=()=>resolveAccess(global.actorScope.getStore()), requirePermissions=()=>{}`,
-        "@/lib/pusher/channels": `export const publishToChannels=global.notify`,
-        "@/lib/pusher/server": `export const pusher={},getRawPusherServer=()=>({get:global.broker})`,
+        "@/features/perfix/server/access": guard+`export const roleRows=async()=>[{id:'r',ativo:true,permissoes:['campaigns.play']}]; export const resolveAccess=async id=>({userId:id,realUserId:id,viewAsHeader:'none'}), requireAccess=()=>resolveAccess(global.actorScope.getStore()), requirePermissions=a=>allow(a.userId)`,
+        "@/lib/pusher/channels": `export const publishToChannels=global.notify,publishAppEvent=async()=>{}`,
+        "@/lib/pusher/server": `export const pusher={},getRawPusherServer=()=>({get:global.broker}),isPusherServerConfigured=()=>true`,
         "@/lib/db": `export const AcaoAuditoria={};export async function dbConnect(){};export async function recordAudit(){}`,
         "@/lib/pusher/public-config": `export async function getPusherPublicConfig(){return null}`,
     },
@@ -149,6 +152,7 @@ const lab = {
         const handler =
             battlemaps && section==='battlemaps'?app.battlemapRoute:
             media && !section ? app.detail : media && section === 'media' ? app.mediaRoute :
+            section==='table'&&parts[0]==='checks'?app.checksRoute:
             section==='table'&&parts[0]==='exploration'?app.explorationRoute:
             sceneId && parts[1] === "barriers" ? app.barrierRoute :
             section==='table'&&parts[0]==='combat'?(parts.splice(0,2),app.combatRoute):
@@ -206,9 +210,10 @@ if (editor)
     lab.exports += `;export {commands} from '@/features/campaigns/server/table-commands';export {GET as operations} from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'`
 if (live) {
     lab.exports += `;export * from '@/features/campaigns/server/dice-rolls'`
+    lab.exports += `;export {checksRoute} from '@/features/campaigns/server/checks'`
     lab.live = true
     lab.exports += `;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`
-    lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0"
+    lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0,authOptions={}"
 }
 if (media) {
     global.labSharp = sharp
@@ -230,7 +235,7 @@ async function main() {
     ).css
     const fixtures = {
         '@/core/hooks/useAuth':`export const useAuth=()=>({userId:campaign.me.userId,isSignedIn:true,isLoaded:true})`,
-        "next/navigation": `export const useRouter=()=>({replace:()=>document.body.innerText='Acesso revogado'})`,
+        "next/navigation": `export const useRouter=()=>({replace:()=>document.body.innerText='Acesso revogado'});const query=new URLSearchParams(location.search);export const usePathname=()=>location.pathname;export const useSearchParams=()=>query`,
         "next/link": 'export default "a"',
         "@/features/rules/components/entity-renderers": "export function renderEntity(){}",
         "./CampaignCharacters": "export function CampaignCharacters(){}",
@@ -239,7 +244,7 @@ async function main() {
         "@/lib/pusher/client": `const events=new EventSource('/events'+location.search),listeners=new Map();events.onmessage=e=>{const {event,data}=JSON.parse(e.data);listeners.get(event)?.(data)};const c={bind:(k,v)=>listeners.set(k,v),unbind:k=>listeners.delete(k)};export const isPusherClientAvailable=()=>true,acquireChannel=name=>name.startsWith('presence-')?{bind:(k,v)=>{if(k==='pusher:subscription_succeeded')queueMicrotask(v)},unbind(){}}:c,releaseChannel=()=>{},getPusherClient=()=>({connection:c})`,
     }
     fixtures['@/lib/pusher/client']+=';export function resetPusherClient(){}'
-    if (barriers) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
+    if (barriers || checks) fixtures['../../hooks/useCampaigns'] = fixtures['../hooks/useCampaigns']
     fixtures['@/features/rules/components/entity-renderers']+=';export const ENTITY_RENDERERS={}'
     if(combat || media){delete fixtures['./CampaignCharacters'];delete fixtures['./CampaignNpcs']}
     const js = await build({
@@ -341,7 +346,13 @@ async function main() {
             v = await command("/maps/" + map.id, { grid: map.grid }, 1, 0, "PATCH")
         const a = await command("/scenes", { name: "Entrada", mapId: map.id, mapVersionId: v.versionId })
         await command("/scenes/" + a.id + "/activate", {})
-        if (live) return await live.run({ pages, route, base, out, command, scene: a.id, mapId:map.id,mapVersionId:v.versionId })
+        if (live)
+            try {
+                return await live.run({ pages, route, base, out, command, scene: a.id, mapId:map.id,mapVersionId:v.versionId })
+            } catch (error) {
+                if (process.env.LAB_FAILURES) await Promise.all(pages.map((page, i) => page.screenshot({ path: `${process.env.LAB_FAILURES}/falha-${i}.png` }).catch(() => {})))
+                throw error
+            }
         if (tools) return await tools.run({ pages, route, base, out, command, scene: a.id, map })
         if (tokens) return await tokens.run({ pages, route, base, out, command, scene: a.id })
         const shot = async (page, name) => {

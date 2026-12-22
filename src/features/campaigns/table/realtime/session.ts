@@ -139,6 +139,7 @@ export class TableSession {
     movement?: (delta?: Point, count?: number, obstructed?: boolean) => void
     dice?: (event: DiceEvent) => void
     combat?: (event: import("../../combat/schema").CombatEvent) => void
+    checks?: (event: import("../../checks/schema").CheckEvent) => void
     indicators = new Map<string, import("../../combat/schema").ActorView>()
     admission = 0
     diceSince = 0
@@ -299,6 +300,10 @@ export class TableSession {
         if(m.type==='media-present'){if(this.ready&&!this.observing&&'presentationId' in m)this.media?.(m);return}
         if (m.type.startsWith("combat-")) {
             if (this.ready) this.combat?.(m as unknown as import("../../combat/schema").CombatEvent)
+            return
+        }
+        if (m.type.startsWith("check-")) {
+            if (this.ready) this.checks?.(m as unknown as import("../../checks/schema").CheckEvent)
             return
         }
         if (m.type === "dice-result" || m.type === "dice-ack" || m.type === "dice-refused") {

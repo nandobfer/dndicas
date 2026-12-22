@@ -24,8 +24,12 @@ type Props = {
     disabled: boolean
     rollsDisabled?: boolean
     prepare: () => void
+    /** Combatentes que podem ser rolados agora: os públicos e, em segredo, qualquer um para o mestre. */
+    rollable?: (row: ActorView) => boolean
+    /** Destino da iniciativa no texto do botão. */
+    suffix?: (row: ActorView) => string
 }
-export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled, rollsDisabled, prepare }: Props) {
+export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled, rollsDisabled, prepare, rollable = (a) => a.public, suffix }: Props) {
     const [tab, select] = useState<"character" | "npc">("character"),
         [search, filter] = useState(""),
         [ending, confirm] = useState(false)
@@ -114,9 +118,9 @@ export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled
                         <Button size="sm" variant="ghost" onClick={() => open(a)}>
                             {a.kind === "character" ? "Abrir ficha" : "Abrir NPC"}
                         </Button>
-                        {a.public && (
+                        {rollable(a) && (
                             <Button size="sm" variant="secondary" disabled={disabled || rollsDisabled} onClick={() => roll([a])}>
-                                Rolar iniciativa
+                                Rolar iniciativa{suffix?.(a)}
                             </Button>
                         )}
                         {owner && !ended && (

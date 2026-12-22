@@ -23,6 +23,7 @@ import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { SceneViewport } from "../maps/SceneViewport"
 import { DiceProvider, TableDiceOverlay } from "../dice/TableDiceOverlay"
 import { CombatProvider } from "../combat/CombatProvider"
+import { CheckPrompt, CheckProvider } from "../checks/CheckPrompt"
 import type { Control } from "../maps/MapViewport"
 import type { Preview } from "../../scenes/schema"
 import type { Campaign } from "../../types"
@@ -73,7 +74,9 @@ export function TokenWorkspace(props: Omit<Parameters<typeof Session>[0], "camer
     const { campaign, publication } = props
     return (
         <DiceProvider key={`${campaign.id}:${campaign.me.id}:${campaign.accessVersion}:${publication}`} campaign={campaign}>
-            <CombatProvider campaign={campaign}>{session}</CombatProvider>
+            <CheckProvider campaign={campaign}>
+                <CombatProvider campaign={campaign}>{session}</CombatProvider>
+            </CheckProvider>
         </DiceProvider>
     )
 }
@@ -510,7 +513,14 @@ function Session({
                 map={owner || draft ? map : { ...map, image: blankMap }}
                 onControl={attach}
                 retained={camera}
-                dice={!draft && <TableDiceOverlay />}
+                dice={
+                    !draft && (
+                        <>
+                            <TableDiceOverlay />
+                            <CheckPrompt campaign={campaign} />
+                        </>
+                    )
+                }
             />
             {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !data?.vision?.tiles)))) && (
                 <div className="absolute inset-0 z-20 bg-black" />

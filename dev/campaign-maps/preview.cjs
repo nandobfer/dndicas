@@ -35,11 +35,11 @@ exports.preview = async function (css, table) {
             "@/features/auth/server/actor": `export const requirePermissionActor=async()=>({id:'u'})`,
             "@/lib/db": `export async function dbConnect(){};export async function recordAudit(){}`,
             "@/lib/pusher/channels": `export async function publishToChannels(){}`,
-            "@/lib/integrations/debug": `export const integrationDebug=()=>({step(){},request(){},success(){},error(){}})`,
+            "@/lib/integrations/debug": `export const integrationDebug=()=>({step(){},request(){},success(){},error(){}}),debugFetch=()=>fetch`,
             "@/lib/integrations/config": `export const getIntegration=async()=>({version:'local',values:{endpoint:'http://127.0.0.1:${port}',bucket:'mapas',region:'us-east-1',accessKey:'S3RVER',secretKey:'S3RVER'}})`,
         }
         if(table)Object.assign(fixtures,table.fixtures)
-        if(table?.live)fixtures['@/lib/integrations/config']+=';export const getIntegrationConfig=()=>global.labHocusConfig()'
+        if(table?.live)fixtures['@/lib/integrations/config']+=';export const getIntegrationConfig=()=>global.labHocusConfig(),getInternalBaseUrl=async()=>"http://127.0.0.1"'
         const outfile = join(dir, "routes.cjs")
         await build({
             stdin: {
@@ -59,10 +59,15 @@ exports.preview = async function (css, table) {
                                 'globalThis.labDraws++; const randomInt = options.randomInt'),
                             loader: 'ts',
                         }))
+                        // Hocuspocus próprio do laboratório, sem tocar no serviço compartilhado da porta 3011.
+                        if (process.env.LAB_HOCUS_PORT) b.onLoad({ filter: /\/hocuspocus\/server\/environment\.ts$/ }, ({ path }) => ({
+                            contents: require('node:fs').readFileSync(path, 'utf8').replace('127\\.0\\.0\\.1:3011', '127\\.0\\.0\\.1:' + Number(process.env.LAB_HOCUS_PORT)),
+                            loader: 'ts',
+                        }))
                         b.onResolve({ filter: /^@\// }, (a) =>
                             Object.hasOwn(fixtures, a.path) ? { namespace: "local", path: a.path } : undefined,
                         )
-                        b.onLoad({ filter: /.*/, namespace: "local" }, (a) => ({ contents: fixtures[a.path] }))
+                        b.onLoad({ filter: /.*/, namespace: "local" }, (a) => ({ contents: fixtures[a.path], resolveDir: process.cwd() }))
                     },
                 },
             ],

@@ -6,6 +6,8 @@ import type { DiceRollMode } from "@/features/dice-roller/types"
 import { singleD20, MAX_PARTS } from "../../dice/composition"
 import type { TableDice } from "../../hooks/useCampaignDice"
 import { TableDiceModifiers } from "./TableDiceModifiers"
+import { RollDestination } from "./RollDestination"
+import { destinationColors } from "../../dice/destination"
 
 export function TableDiceComposition({ d, open, editing }: { d: TableDice; open: (i: number) => void; editing: boolean }) {
     const sum = d.modifierParts.reduce((s, p) => s + p.value, 0)
@@ -32,6 +34,7 @@ export function TableDiceComposition({ d, open, editing }: { d: TableDice; open:
                 />
             )}
             {!!d.modifierParts.length && <TableDiceModifiers d={d} open={open} />}
+            <RollDestination d={d} />
             <div className="flex flex-wrap items-center justify-center gap-1">
                 <motion.strong
                     key={formula}
@@ -55,9 +58,13 @@ export function TableDiceComposition({ d, open, editing }: { d: TableDice; open:
                 <Button variant="ghost" size="sm" className="px-2" onClick={d.clear}>
                     Limpar
                 </Button>
-                <Button disabled={!d.enabled || editing} className="rounded-xl px-3 font-semibold" onClick={d.launch}>
+                <Button
+                    disabled={!d.enabled || editing || !!d.destination.blocked}
+                    className={`max-w-full rounded-xl px-3 font-semibold ${destinationColors[d.to.visibility].button}`}
+                    onClick={d.launch}
+                >
                     <Dices />
-                    Jogar
+                    <span className="truncate">Jogar{d.destination.suffix}</span>
                 </Button>
             </div>
             {full && <small>Você pode adicionar até 12 modificadores.</small>}

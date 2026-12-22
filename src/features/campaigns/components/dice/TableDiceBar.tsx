@@ -8,9 +8,10 @@ import { TableDicePicker } from "./TableDicePicker"
 import { TableDiceComposition } from "./TableDiceComposition"
 import { TableDiceModifierEditor } from "./TableDiceModifierEditor"
 import { TableDiceStandby } from "./TableDiceStandby"
+import { destinationColors } from "../../dice/destination"
 
 const panel =
-    "pointer-events-auto max-w-full overflow-y-auto overscroll-contain rounded-2xl border border-white/20 bg-slate-950/75 p-1.5 shadow-xl backdrop-blur-xl"
+    "pointer-events-auto max-w-full overflow-y-auto overscroll-contain rounded-2xl border bg-slate-950/75 p-1.5 shadow-xl backdrop-blur-xl"
 
 type Props = { d: TableDice; active: boolean; history: boolean; toggleHistory: () => void }
 
@@ -69,6 +70,7 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
         open(null)
     }, [d.draft, fold, history])
     const parts = d.draft.parts
+    const tone = destinationColors[d.to.visibility].panel
     const status = (d.pending || d.error) && (
         <div role="status" className="px-2 text-xs text-amber-200">
             {d.error || "Aguardando confirmação da rolagem…"}
@@ -120,7 +122,8 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
                                 <motion.div
                                     layout="size"
                                     transition={{ duration: 0.2 }}
-                                    className={panel}
+                                    className={`${panel} ${tone}`}
+                                    data-destination={d.to.visibility}
                                     onKeyDown={(e) => {
                                         if (e.key === "Escape") open(null)
                                     }}
@@ -158,7 +161,7 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
                         )}
                     </AnimatePresence>
                     {/* No celular, sobe para não cobrir o botão de dados, que volta ao topo da coluna. */}
-                    {fold && status && <div className={`${panel} max-sm:mb-16`}>{status}</div>}
+                    {fold && status && <div className={`${panel} ${tone} max-sm:mb-16`}>{status}</div>}
                 </div>
             </div>
         </div>
