@@ -1,6 +1,6 @@
 /** Diário das campanhas com mestre humano (DND-102): tipos de entrada, situações, abas e limites. */
 
-export const JOURNAL_ENTRY_KINDS = ["chapter", "event", "character", "npc", "location", "faction", "quest", "item", "relation", "reference", "clue", "secret"] as const
+export const JOURNAL_ENTRY_KINDS = ["chapter", "event", "character", "npc", "location", "faction", "quest", "item", "relation", "reference", "clue", "secret", "encounter"] as const
 export type JournalEntryKind = (typeof JOURNAL_ENTRY_KINDS)[number]
 
 export const JOURNAL_ENTRY_KIND_LABELS: Record<JournalEntryKind, string> = {
@@ -16,7 +16,11 @@ export const JOURNAL_ENTRY_KIND_LABELS: Record<JournalEntryKind, string> = {
     reference: "Referência",
     clue: "Pista",
     secret: "Segredo",
+    encounter: "Encontro",
 }
+
+/** Tipos que a análise das sessões propõe: o encontro é preparado pelo mestre, nunca pela IA. */
+export const JOURNAL_PROPOSAL_KINDS = JOURNAL_ENTRY_KINDS.filter((kind): kind is Exclude<JournalEntryKind, "encounter"> => kind !== "encounter")
 
 /** Situação: missões e personagens/NPCs; os demais tipos não usam. */
 export const JOURNAL_QUEST_STATUSES = ["active", "done", "failed", "abandoned"] as const
@@ -74,10 +78,11 @@ export const JOURNAL_KIND_TAB: Record<JournalEntryKind, CampaignJournalTab> = {
     reference: "anotacoes",
     clue: "anotacoes",
     secret: "anotacoes",
+    encounter: "anotacoes",
 }
 
-/** Tipos listados na aba Anotações (acontecimentos, relações, referências, pistas e segredos). */
-export const JOURNAL_NOTE_KINDS = ["event", "relation", "reference", "clue", "secret"] as const satisfies readonly JournalEntryKind[]
+/** Tipos listados na aba Anotações (acontecimentos, relações, referências, pistas, segredos e encontros). */
+export const JOURNAL_NOTE_KINDS = ["event", "relation", "reference", "clue", "secret", "encounter"] as const satisfies readonly JournalEntryKind[]
 export type JournalNoteKind = (typeof JOURNAL_NOTE_KINDS)[number]
 
 export const JOURNAL_LIMITS = {
@@ -99,6 +104,7 @@ export const JOURNAL_LIMITS = {
     noteBody: 10000,
     page: 30,
     searchGroup: 8,
+    mentions: 8,
     queryMin: 2,
     queryMax: 100,
 } as const

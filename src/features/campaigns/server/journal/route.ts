@@ -4,12 +4,15 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
-import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
-import { journalEntryInputSchema, journalNoteInputSchema, journalPublishSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
+import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
+import { journalBlockSchema, journalEntryInputSchema, journalNoteInputSchema, journalPublishSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
 import { missing } from "../access"
+import { changeBlock } from "./blocks"
 import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, publishEntry, restoreVersion, unpublishEntry, updateEntry } from "./entries"
 import { attachmentFile, portraitFile, subjects } from "./files"
+import { searchMentions } from "./mentions"
 import { createNote, deleteNote, listNotes, updateNote } from "./notes"
+import { entryPreview } from "./preview"
 import { gallery, searchJournal, summary, timeline } from "./search"
 import { publishState, readState, saveStateDraft } from "./state"
 import { loadViewer } from "./visibility"
@@ -39,6 +42,7 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
     const viewer = await loadViewer(params.id, account.id)
     const campaignId = viewer.campaignId
     const query = req.nextUrl.searchParams
+    const kinds = () => (query.get("kind") ?? "").split(",").filter(Boolean).map((kind) => kindSchema.parse(kind))
     const operation = () => z.uuid().parse(req.headers.get("X-Operation"))
     const revision = () => z.coerce.number().int().nonnegative().parse(req.headers.get("If-Match"))
     const body = async () => (await req.json().catch(() => null)) ?? {}
@@ -50,6 +54,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "timeline" && !second && method === "GET") return reply(await timeline(viewer))
         if (first === "gallery" && !second && method === "GET") return reply(await gallery(viewer))
         if (first === "subjects" && !second && method === "GET") return reply(await subjects(viewer))
+        // O `@` do editor (DND-125): vazio traz as mais recentes.
+        if (first === "mentions" && !second && method === "GET") return reply(await searchMentions(viewer, (query.get("q") ?? "").slice(0, JOURNAL_LIMITS.queryMax), kinds()))
         if (first === "search" && !second && method === "GET") {
             const q = journalQuerySchema.safeParse(query.get("q") ?? "")
             if (!q.success) throw new DomainError(400, q.error.issues[0]?.message ?? "Busca inválida.")
@@ -70,9 +76,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
         if (first === "entries") {
             if (!second) {
                 if (method === "GET") {
-                    const kinds = (query.get("kind") ?? "").split(",").filter(Boolean).map((kind) => kindSchema.parse(kind))
                     const status = query.get("status") ? statusSchema.parse(query.get("status")) : null
-                    return reply(await listEntries(viewer, { kinds, status, cursor: query.get("cursor") }))
+                    return reply(await listEntries(viewer, { kinds: kinds(), status, cursor: query.get("cursor") }))
                 }
                 if (method === "POST") return reply(await createEntry(campaignId, account.id, operation(), journalEntryInputSchema.parse(await body())), 201)
                 throw missing()
@@ -84,6 +89,8 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
                 throw missing()
             }
             if (third === "draft" && !fourth && method === "GET") return reply(await getEntryDraft(viewer, second))
+            if (third === "preview" && !fourth && method === "GET") return reply(await entryPreview(viewer, second))
+            if (third === "blocks" && !fourth && method === "POST") return reply(await changeBlock(campaignId, account.id, second, revision(), journalBlockSchema.parse(await body())))
             if (third === "publish" && !fourth && method === "POST") return reply(await publishEntry(campaignId, account.id, second, revision(), journalPublishSchema.parse(await body()).correction))
             if (third === "unpublish" && !fourth && method === "POST") return reply(await unpublishEntry(campaignId, account.id, second, revision()))
             if (third === "versions" && !fourth && method === "GET") return reply(await listVersions(viewer, second))

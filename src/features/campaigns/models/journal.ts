@@ -1,5 +1,6 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { JournalAlias } from "../journal/aliases"
+import type { JournalDetails } from "../journal/details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 
 /**
@@ -29,8 +30,22 @@ export interface JournalEntryContent {
     catalog?: { kind: JournalCatalogKind; id: string } | null
     sources: JournalSource[]
     timeline: { order: number; label: string } | null
+    /** Detalhes por tipo (DND-125). Na publicação, só os campos que o mestre compartilhou. */
+    details?: JournalDetails | null
+    /** Entradas citadas no texto, nas relações e nos detalhes (DND-125). */
+    refs?: string[]
+    /** Arquivos dos anexos e das imagens do texto: candidatos à galeria, que confere quais são imagens da campanha (DND-125). */
+    images?: string[]
     /** Título, corpo, tags e apelidos sem acentos, para a busca. */
     search: string
+}
+
+/** Só do mestre: o texto publicado com os blocos ainda ocultos. "Revelar" parte dele, sem levar outras edições do rascunho. */
+export interface JournalSealed {
+    body: string
+    /** Apelidos secretos no momento da publicação. */
+    secrets: string[]
+    attachments: string[]
 }
 
 export interface JournalPublication extends JournalEntryContent {
@@ -38,6 +53,7 @@ export interface JournalPublication extends JournalEntryContent {
     kind: JournalEntryKind
     version: number
     publishedAt: Date
+    sealed?: JournalSealed | null
 }
 
 export interface JournalEntryDoc {
@@ -69,6 +85,10 @@ const content = {
     subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String }, default: null },
     sources: { type: [{ _id: false, kind: String, recordingId: String, at: Number, lineId: String }], default: [] },
     timeline: { type: { _id: false, order: Number, label: String }, default: null },
+    details: { type: Schema.Types.Mixed, default: null },
+    // Sem valor padrão: a migração `journal-entry-refs` preenche o que falta.
+    refs: { type: [String], default: undefined },
+    images: { type: [String], default: undefined },
     search: { type: String, default: "" },
 }
 
@@ -77,7 +97,7 @@ const entry = new Schema<JournalEntryDoc>(
         campaignId: { type: String, required: true },
         kind: { type: String, required: true },
         draft: { type: new Schema({ ...content, catalog: { type: { _id: false, kind: String, id: String }, default: null } }, { _id: false }), required: true },
-        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date }, { _id: false }), default: null },
+        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date, sealed: { type: Schema.Types.Mixed, default: null } }, { _id: false }), default: null },
         visibility: { type: new Schema({ mode: { type: String, required: true }, memberIds: { type: [String], default: [] } }, { _id: false }), required: true },
         revision: { type: Number, default: 1 },
         dirty: { type: Boolean, default: true },
@@ -93,6 +113,10 @@ entry.index({ campaignId: 1, "publication.kind": 1, deletedAt: 1, "publication.p
 entry.index({ campaignId: 1, "visibility.memberIds": 1 })
 entry.index({ campaignId: 1, "draft.subject.id": 1 })
 entry.index({ campaignId: 1, "draft.relations.entryId": 1 })
+entry.index({ campaignId: 1, "draft.refs": 1 })
+entry.index({ campaignId: 1, "publication.refs": 1 })
+entry.index({ campaignId: 1, "draft.images": 1 })
+entry.index({ campaignId: 1, "publication.images": 1 })
 entry.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
 
 export interface JournalVersionDoc {

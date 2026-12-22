@@ -10,6 +10,7 @@ import { campaignRoutes } from "../../routes"
 import { presenceLabel, type useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { useCampaignResource } from "../../hooks/useCampaignTable"
 import type { PreparationLocation } from "../../world/links"
+import { onTokenPlacing } from "../../tokens/place-token"
 import { onOpenPreparation } from "../../world/open-preparation"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
 import { useSessionPreparationNavigation } from "../preparation/preparation-navigation"
@@ -56,6 +57,7 @@ export default function CampaignTable({
             return true
         })
     }, [owner, campaign.id, go])
+    useEffect(() => onTokenPlacing(campaign.id, () => open(undefined)), [campaign.id])
     const [history, showHistory] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)

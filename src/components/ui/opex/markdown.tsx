@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useRef, type ComponentProps, type ReactNode } from "react"
-import ReactMarkdown, { type Components } from "react-markdown"
+import ReactMarkdown, { type Components, type Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { LINE_CODE_PROP, LINE_END_PROP, LINE_PROP, rehypeLogicalLines } from "@/lib/markdown/rehype-logical-lines"
 import { cn } from "@/lib/utils"
@@ -33,6 +33,8 @@ function rest<P extends { node?: unknown }>(props: P): Omit<P, "node"> {
     return others
 }
 
+type PluggableList = NonNullable<Options["remarkPlugins"]>
+
 const components: Components = {
     h1: (props) => <h3 className="mb-2 mt-4 text-base font-semibold text-md-heading first:mt-0" {...rest(props)} />,
     h2: (props) => <h4 className="mb-2 mt-4 text-sm font-semibold text-md-heading first:mt-0" {...rest(props)} />,
@@ -62,12 +64,12 @@ const components: Components = {
 
 function MarkdownAnchor(props: ComponentProps<"a"> & { node?: unknown }) {
     const resolver = useMarkdownLinkResolver()
-    // Menção de entidade do catálogo (`#mention:Tipo:id`, ver `features/opex-agent/mentions.ts`): vira o badge do DnDicas.
-    const mention = parseMentionHref(props.href)
-    if (mention) return <MentionBadge id={mention.id} type={mention.type} label={textOf(props.children)} />
     // Link interno resolvido pelo provedor (`MarkdownLinkContext`), ex.: entradas do diário da campanha.
     const internal = resolver && props.href ? resolver.render(props.href, props.children) : null
     if (internal) return <>{internal}</>
+    // Menção de entidade do catálogo (`#mention:Tipo:id`, ver `features/opex-agent/mentions.ts`): vira o badge do DnDicas.
+    const mention = parseMentionHref(props.href)
+    if (mention) return <MentionBadge id={mention.id} type={mention.type} label={textOf(props.children)} />
     return <a className="text-primary underline underline-offset-2 hover:text-primary/80" target="_blank" rel="noreferrer noopener" {...rest(props)} />
 }
 
@@ -95,6 +97,9 @@ const lineComponents: Components = {
 const REHYPE_LINES = [rehypeLogicalLines]
 
 interface MarkdownProps {
+    /** Extensão opcional: elementos e plugins de quem tem uma gramática própria (ex.: os blocos do diário). */
+    components?: Components
+    remarkPlugins?: PluggableList
     children: string
     className?: string
     /**
@@ -104,22 +109,26 @@ interface MarkdownProps {
     lineAction?: MarkdownLineAction | null
 }
 
-export function Markdown({ children, className, lineAction }: MarkdownProps) {
+const REMARK = [remarkGfm]
+
+export function Markdown({ children, className, lineAction, components: extra, remarkPlugins }: MarkdownProps) {
     const inherited = useInheritedLineAction()
     const action = lineAction === undefined ? inherited : lineAction
     const render = useMemo(() => (action ? { action, source: children } : null), [action, children])
+    const plugins = useMemo<PluggableList>(() => (remarkPlugins ? [...REMARK, ...remarkPlugins] : REMARK), [remarkPlugins])
+    const elements = useMemo(() => (extra ? { ...(render ? lineComponents : components), ...extra } : render ? lineComponents : components), [extra, render])
     const rootRef = useRef<HTMLDivElement>(null)
     return (
         <div ref={rootRef} className={cn("break-words text-sm text-foreground/90", className)}>
             {render ? (
                 <LineRenderContext.Provider value={render}>
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={REHYPE_LINES} components={lineComponents}>
+                    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={REHYPE_LINES} components={elements}>
                         {children}
                     </ReactMarkdown>
                     <MarkdownSelectionLayer rootRef={rootRef} action={render.action} source={children} />
                 </LineRenderContext.Provider>
             ) : (
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+                <ReactMarkdown remarkPlugins={plugins} components={elements}>
                     {children}
                 </ReactMarkdown>
             )}

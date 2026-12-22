@@ -1,6 +1,8 @@
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
+import { JOURNAL_BLOCK_KINDS, textOf } from "../../journal/blocks"
+import { parseMentionHref } from "@/features/opex-agent/mentions"
 import { parseJournalLink } from "../../journal/links"
 
 /**
@@ -13,6 +15,7 @@ export type JournalLinkTarget = NonNullable<ReturnType<typeof parseJournalLink>>
 
 interface MdNode {
     type: string
+    value?: string
     url?: string
     alt?: string | null
     identifier?: string
@@ -54,7 +57,22 @@ export function journalLinkTargets(text: string): JournalLinkTarget[] {
     return [...nodes.map(urlOf), ...(text.match(RAW_TARGET) ?? [])].flatMap((url) => targetOf(url) ?? [])
 }
 
-type Resolve = (target: JournalLinkTarget) => string | null
+/** Destino do link, `null` para deixar só o texto, ou o rótulo que entra no lugar do atual. */
+type Resolve = (target: JournalLinkTarget, label: string) => string | null | { label: string; href: string | null }
+
+const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, "\\$&").replace(/\s+/g, " ")
+
+function applied(text: string, edits: { start: number; end: number; value: string }[]) {
+    let out = ""
+    let last = 0
+    for (const edit of edits.sort((a, b) => a.start - b.start || b.end - a.end)) {
+        // Dentro de um trecho já trocado.
+        if (edit.start < last) continue
+        out += text.slice(last, edit.start) + edit.value
+        last = edit.end
+    }
+    return out + text.slice(last)
+}
 
 function rewriteOnce(text: string, resolve: Resolve): string {
     const { nodes, urlOf } = nodesOf(text)
@@ -65,7 +83,13 @@ function rewriteOnce(text: string, resolve: Resolve): string {
         const end = node.position?.end.offset
         if (target === undefined || start === undefined || end === undefined) continue
         if (node.type === "link" || node.type === "linkReference") {
-            const href = target && resolve(target)
+            const found = target && resolve(target, textOf(node))
+            if (found && typeof found === "object") {
+                const label = escapeLabel(found.label)
+                edits.push({ start, end, value: found.href ? `[${label}](${found.href})` : label })
+                continue
+            }
+            const href = found
             const labelEnd = node.children?.at(-1)?.position?.end.offset ?? start + 1
             edits.push({ start, end: start + 1, value: href ? "[" : "" }, { start: labelEnd, end, value: href ? `](${href})` : "" })
         } else {
@@ -73,15 +97,10 @@ function rewriteOnce(text: string, resolve: Resolve): string {
             edits.push({ start, end, value: node.type === "definition" ? "" : (node.alt ?? "") })
         }
     }
-    let out = ""
-    let last = 0
-    for (const edit of edits.sort((a, b) => a.start - b.start)) {
-        out += text.slice(last, edit.start) + edit.value
-        last = edit.end
-    }
-    return (out + text.slice(last)).replace(RAW_TARGET, (raw) => {
+    return applied(text, edits).replace(RAW_TARGET, (raw) => {
         const target = targetOf(raw)
-        return target && resolve(target) ? raw : ""
+        const found = target && resolve(target, "")
+        return found && (typeof found === "string" || found.href) ? raw : ""
     })
 }
 
@@ -96,5 +115,59 @@ export function rewriteJournalLinks(text: string, resolve: Resolve): string {
     return text
 }
 
-/** Texto para busca e trechos: links internos viram só o rótulo e nenhum destino (`#diario…`) sobra. */
-export const withoutJournalLinks = (text: string) => rewriteJournalLinks(text, () => null).replace(/#diario(?:-nota)?:[a-z0-9:]*/gi, "")
+export interface CatalogRef {
+    type: string
+    id: string
+}
+
+/** Entidades do catálogo citadas no texto (`#mention:Tipo:id`), com a mesma leitura da tela. */
+export function catalogRefs(text: string): CatalogRef[] {
+    const { nodes, urlOf } = nodesOf(text)
+    return nodes.flatMap((node) => (node.type === "link" || node.type === "linkReference" ? (parseMentionHref(urlOf(node)) ?? []) : []))
+}
+
+/** Confere cada menção do catálogo: `null` deixa só o texto; um rótulo diferente do atual entra no lugar dele. */
+export function rewriteCatalogRefs(text: string, resolve: (ref: CatalogRef, label: string) => string | null): string {
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+        const { nodes, urlOf } = nodesOf(text)
+        const edits = nodes.flatMap((node) => {
+            const href = urlOf(node)
+            const ref = node.type === "link" || node.type === "linkReference" ? parseMentionHref(href) : null
+            const start = node.position?.start.offset
+            const end = node.position?.end.offset
+            if (!ref || start === undefined || end === undefined) return []
+            const label = textOf(node)
+            const next = resolve(ref, label)
+            if (next === label) return []
+            return [{ start, end, value: next === null ? escapeLabel(label) : `[${escapeLabel(next)}](${href})` }]
+        })
+        if (!edits.length) break
+        text = applied(text, edits)
+    }
+    return text
+}
+
+/** Tira o link (da campanha, do catálogo ou externo) e deixa o texto quando o rótulo atende à condição. */
+export function unlinkLabels(text: string, matches: (label: string) => boolean): string {
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+        const edits = nodesOf(text).nodes.flatMap((node) => {
+            const start = node.position?.start.offset
+            const end = node.position?.end.offset
+            if ((node.type !== "link" && node.type !== "linkReference") || start === undefined || end === undefined || !matches(textOf(node))) return []
+            const first = node.children?.[0]?.position?.start.offset ?? end
+            return [{ start, end: first, value: "" }, { start: node.children?.at(-1)?.position?.end.offset ?? end, end, value: "" }]
+        })
+        if (!edits.length) break
+        text = applied(text, edits)
+    }
+    return text
+}
+
+const BLOCK_MARKER = new RegExp(`\\[!(?:${JOURNAL_BLOCK_KINDS.join("|")})(?::[a-z0-9]+)?\\][ \\t]*`, "gi")
+
+/** Texto para busca e trechos: links internos e imagens viram só o rótulo, sem destinos (`#diario…`) nem marcadores de bloco. */
+export const withoutJournalLinks = (text: string) =>
+    rewriteJournalLinks(text, () => null)
+        .replace(/!\[([^\]]*)\]\(#diario-imagem:[^)]*\)/gi, "$1")
+        .replace(/#diario(?:-nota|-imagem)?:[a-z0-9:]*/gi, "")
+        .replace(BLOCK_MARKER, "")

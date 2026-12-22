@@ -314,6 +314,85 @@ describe("revogação de fonte na conversa", () => {
     }, 30000)
 })
 
+describe("bloco ocultado de novo", () => {
+    const revealed = "A cripta.\n\n> [!revelado:ab12cd34] A carta\n> O punhal está no poço."
+    const content = (body: string) => ({ status: null, title: "Cripta", body, tags: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, search: "cripta\na cripta. a carta o punhal esta no poco." })
+    let crypt: string
+    beforeEach(async () => {
+        const doc = await JournalEntries.create({ campaignId: id, kind: "location", draft: content(revealed), publication: { ...content(revealed), kind: "location", version: 1, publishedAt: new Date() }, visibility: { mode: "party", memberIds: [] }, createdBy: U.gm, updatedBy: U.gm, operation: crypto.randomUUID() })
+        crypt = String(doc._id)
+    })
+    /** A entrada continua publicada, só sem o bloco. */
+    const hide = () => JournalEntries.updateOne({ _id: crypt }, { $set: { "publication.body": "A cripta.", "publication.search": "cripta\na cripta." } })
+
+    it.each([
+        ["abrindo a entrada", () => ({ toolName: "get_campaign_journal_entry", input: { id: crypt } })],
+        ["pela busca", () => ({ toolName: "search_campaign_journal", input: { consulta: "punhal" } })],
+    ])("a resposta lida %s some da conversa e do histórico do modelo", async (_how, tool) => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        model({ read: tool(), text: "O punhal está no poço." })
+        await ask(session, "O que diz a carta?")
+        await settled(session, 2)
+        expect((await data(call(`sessions/${session}`))).messages[1].text).toContain("poço")
+
+        await hide()
+        const detail = await data(call(`sessions/${session}`))
+        expect(detail.messages[1].text).toBe(JOURNAL_REDACTED_TEXT)
+        expect(JSON.stringify(detail)).not.toMatch(/poço/i)
+        model({ text: "Certo." })
+        await ask(session, "Reformule.")
+        await settled(session, 4)
+        expect(JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)).not.toMatch(/poço/i)
+    }, 30000)
+
+    it.each([
+        ["abrindo a entrada", () => ({ toolName: "get_campaign_journal_entry", input: { id: crypt } })],
+        ["pela busca", () => ({ toolName: "search_campaign_journal", input: { consulta: "punhal" } })],
+    ])("publicar outro texto no mesmo bloco não devolve a resposta lida %s; o mesmo texto devolve", async (_how, tool) => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        model({ read: tool(), text: "O punhal está no poço." })
+        await ask(session, "O que diz a carta?")
+        await settled(session, 2)
+        const answer = async () => (await data(call(`sessions/${session}`))).messages[1].text as string
+        const publish = (body: string) => JournalEntries.updateOne({ _id: crypt }, { $set: { "publication.body": body } })
+
+        await hide()
+        expect(await answer()).toBe(JOURNAL_REDACTED_TEXT)
+        // Outra parte da entrada mudou, mas o bloco voltou igual.
+        await publish(revealed.replace("A cripta.", "A cripta fria."))
+        expect(await answer()).toContain("poço")
+
+        await publish(revealed.replace("O punhal está no poço.", "O punhal sumiu."))
+        expect(await answer()).toBe(JOURNAL_REDACTED_TEXT)
+        model({ text: "Certo." })
+        await ask(session, "Reformule.")
+        await settled(session, 4)
+        expect(JSON.stringify((m.streamText.mock.lastCall![0] as TurnOptions).messages)).not.toMatch(/poço/i)
+    }, 30000)
+
+    it("o turno em andamento é interrompido, e quem reconecta não recebe o trecho", async () => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        let release = () => {}
+        model({ read: { toolName: "get_campaign_journal_entry", input: { id: crypt } }, text: "O punhal está no poço.", gate: new Promise<void>((resolve) => (release = resolve)) })
+        await ask(session, "O que diz a carta?")
+        const abort = new AbortController()
+        const stream = await listen(session, abort.signal)
+        await vi.waitFor(() => expect(stream.seen.text).toContain("Lendo."), 8000)
+        const before = stream.seen.text.length
+        await hide()
+        const second = await listen(session, abort.signal)
+        await vi.waitFor(() => expect(second.seen.text).toContain("snapshot"), 8000)
+        expect(second.seen.text).not.toMatch(/poço|Lendo/)
+        release()
+        await settled(session, 2)
+        await vi.waitFor(() => expect(stream.seen.text).toContain("turn-end"), 8000)
+        expect(stream.seen.text.slice(before)).not.toMatch(/poço/)
+        abort.abort()
+        await Promise.all([stream.done, second.done])
+        expect((await data(call(`sessions/${session}`))).messages[1]).toMatchObject({ status: "interrupted", text: JOURNAL_REDACTED_TEXT })
+    }, 30000)
+})
+
 describe("ferramentas do diário conforme a tela", () => {
     const lastTurn = () => m.streamText.mock.lastCall![0] as TurnOptions & { instructions: unknown }
     const names = () => Object.keys(lastTurn().tools)

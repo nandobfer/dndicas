@@ -7,6 +7,7 @@ import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { JournalWindowFrame, JournalWindowShell } from "@/features/campaign-shared/journal/JournalWindowShell"
 import type { CampaignJournalTarget } from "../../journal/links"
 import { onOpenCampaignJournal } from "../../journal/open-journal"
+import { onTokenPlacing } from "../../tokens/place-token"
 import { onOpenPreparation } from "../../world/open-preparation"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
 import { CampaignJournalNavigationProvider, useLocalCampaignJournalNavigation } from "./journal-navigation"
@@ -40,6 +41,7 @@ export function CampaignJournalButton({ campaignId, "data-testid": testId = "cam
             }),
         [campaignId],
     )
+    useEffect(() => onTokenPlacing(campaignId, () => setOpen(false)), [campaignId])
     const openAtStart = () => {
         setTarget(null)
         setOpen(true)

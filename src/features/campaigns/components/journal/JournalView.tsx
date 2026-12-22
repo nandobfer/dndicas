@@ -17,7 +17,6 @@ import { JournalSearch } from "./JournalSearch"
 import { JournalSessions } from "./JournalSessions"
 import { JournalStateAside } from "./JournalStateAside"
 import { JournalGallery, JournalTimeline } from "./JournalTimeline"
-import { JournalMarkdownLinks } from "./journal-ui"
 
 /** Abas de um único tipo de entrada. */
 const KIND_TABS: Partial<Record<CampaignJournalTab, JournalEntryKind>> = {
@@ -60,7 +59,6 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
 
     return (
         <JournalMasterProvider summary={summary} initial={start}>
-            <JournalMarkdownLinks campaignId={campaignId}>
                 <JournalLayout
                     color={color}
                     tabs={tabs}
@@ -97,7 +95,6 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                     {tab === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}
                     {tab === "notas" && <JournalNotes campaignId={campaignId} color={color} owner={summary.canEdit} />}
                 </JournalLayout>
-            </JournalMarkdownLinks>
         </JournalMasterProvider>
     )
 }

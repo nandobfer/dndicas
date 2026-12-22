@@ -22,8 +22,8 @@ const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const conflict = () => Object.assign(new Error("conflito"), { response: { status: 409, data: { success: false, error: "Esta entrada mudou." } } })
 const ID = (n: number) => n.toString(16).padStart(24, "0")
 
-const counts = { chapter: 1, character: 0, npc: 1, location: 0, faction: 0, quest: 0, item: 0, event: 0, relation: 0, reference: 0, clue: 0, secret: 0, notes: 0, images: 0 }
-const state = { scene: "A ponte em chamas.", location: "Ponte", situation: "", pendingDecision: "", publishedAt: "2026-12-01T10:00:00.000Z" }
+const counts = { chapter: 1, character: 0, npc: 1, location: 0, faction: 0, quest: 0, item: 0, event: 0, relation: 0, reference: 0, clue: 0, secret: 0, encounter: 0, notes: 0, images: 0 }
+const state = { scene: "A ponte em chamas.", location: "Ponte", situation: "", pendingDecision: "", mentions: [], publishedAt: "2026-12-01T10:00:00.000Z" }
 
 function summaryOf(over: Partial<JournalSummaryDto> = {}): JournalSummaryDto {
     return { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: false, myMemberId: "m2", counts, state, activeQuests: [], ...over }
@@ -39,7 +39,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
     aliases: [],
     relations: [{ entryId: ID(2), kind: "npc", title: "Bartolomeu", label: "aliado" }],
     attachments: [],
-    subject: null, portraitUrl: null,
+    subject: null, portraitUrl: null, mentions: [{ id: ID(2), kind: "npc", title: "Bartolomeu", status: "alive", portraitUrl: null }], images: [], details: null,
     sources: [],
     timeline: null,
     publishedAt: "2026-12-01T10:00:00.000Z",
@@ -47,7 +47,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
 })
 
 const npc = entry({ id: ID(2), kind: "npc", title: "Bartolomeu", body: "Taverneiro gordo.", relations: [] })
-const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, visibility: { mode: "party", memberIds: [] }, revision: 4 }
+const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "party", memberIds: [] }, revision: 4 }
 
 let summary: JournalSummaryDto
 let entries: (kinds: string) => JournalEntryDto[]
@@ -93,7 +93,7 @@ describe("diário na janela", () => {
 
     it("links internos navegam dentro da janela, sem mudar a URL da página", async () => {
         const dialog = await openWindow()
-        fireEvent.click(within(dialog).getByRole("link", { name: "Bartolomeu" }))
+        fireEvent.click(within(dialog).getByRole("link", { name: "NPC Bartolomeu" }))
         await within(dialog).findByText("Taverneiro gordo.")
         expect(within(dialog).getByRole("tab", { name: /NPCs/ }).getAttribute("aria-selected")).toBe("true")
         expect(nav.push).not.toHaveBeenCalled()
@@ -167,7 +167,7 @@ describe("links do diário nas respostas do Agente Opex", () => {
 describe("mestre", () => {
     beforeEach(() => {
         summary = summaryOf({ canEdit: true, members: [{ memberId: "m2", name: "Ana" }, { memberId: "m3", name: "Bia" }] })
-        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: true, version: 1, revision: 4, secretAliases: [] } })] : [])
+        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: true, version: 1, revision: 4, secretAliases: [], unseen: [] } })] : [])
     })
 
     it("vê as ações e o rascunho pendente de publicação", async () => {
@@ -229,7 +229,7 @@ describe("mestre", () => {
     })
 
     it("conflito ao publicar mantém o diálogo e a nota, carrega a revisão atual e só então confirma de novo", async () => {
-        const master = { visibility: { mode: "party" as const, memberIds: [] }, published: true, dirty: true, version: 1, revision: 7, secretAliases: [] }
+        const master = { visibility: { mode: "party" as const, memberIds: [] }, published: true, dirty: true, version: 1, revision: 7, secretAliases: [], unseen: [] }
         const base = http.get.getMockImplementation()!
         http.get.mockImplementation(async (url: string, config?: unknown) => (url === `/campaigns/c1/journal/entries/${ID(1)}` ? ok(entry({ master })) : base(url, config)))
         http.post.mockRejectedValueOnce(conflict()).mockResolvedValueOnce(ok(draft))

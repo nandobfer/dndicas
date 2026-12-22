@@ -11,7 +11,8 @@ import { loadCast } from "../recordings/transcription/attribution"
  */
 export async function loadRecords(campaignId: string, recording: string, session: ClientSession | null = null): Promise<WikiRecord[]> {
     const [docs, cast] = await Promise.all([
-        JournalEntries.find({ campaignId, deletedAt: null })
+        // O encontro é preparado pelo mestre: a análise não o propõe nem o usa como destino.
+        JournalEntries.find({ campaignId, deletedAt: null, kind: { $ne: "encounter" } })
             .select({ kind: 1, draft: 1, "publication.version": 1, revision: 1, dirty: 1, visibility: 1 })
             .sort({ updatedAt: -1 })
             .limit(2000)

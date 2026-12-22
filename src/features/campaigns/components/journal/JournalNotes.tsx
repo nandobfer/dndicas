@@ -6,11 +6,10 @@ import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Input } from "@/components/ui/opex/input"
 import { Label } from "@/components/ui/opex/label"
-import { Textarea } from "@/components/ui/opex/textarea"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Checkbox } from "@/core/ui/checkbox"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
-import { JournalItemCard, JournalListState, JournalText, LoadMore, SeekNotice } from "@/features/campaign-shared/journal/JournalLists"
+import { JournalItemCard, JournalListState, LoadMore, SeekNotice } from "@/features/campaign-shared/journal/JournalLists"
 import { useScrollToAnchor, useSeekAnchor } from "@/features/campaign-shared/journal/use-journal-hash-target"
 import { apiErrorMessage } from "@/lib/api"
 import { rarityColors } from "@/lib/config/colors"
@@ -19,7 +18,10 @@ import { journalAnchor } from "../../journal/links"
 import type { JournalNoteDto } from "../../journal/types"
 import { isJournalConflict, toastJournalConflict, useCampaignJournalActions, useCampaignJournalNotes } from "../../hooks/useCampaignJournal"
 import { CampaignJournalTargetLink, useCampaignJournalAnchor } from "./journal-navigation"
+import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
+import { StackedDetails } from "./entity/entity-context"
 import { EntryPicker, type PickedEntry } from "./EntryPicker"
+import { JournalBody } from "./JournalBody"
 
 /** Minhas notas: pessoais, com a opção de compartilhar com o mestre; o mestre também lê as compartilhadas (só leitura). */
 export function JournalNotes({ campaignId, color, owner }: { campaignId: string; color: string; owner: boolean }) {
@@ -64,7 +66,9 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
                                         {note.shared && note.author && <RarityChip color={rarityColors.rare}>De {note.author}</RarityChip>}
                                         {!note.shared && note.sharedWithMaster && <RarityChip color={rarityColors.uncommon}>Compartilhada com o mestre</RarityChip>}
                                     </header>
-                                    <JournalText>{note.body}</JournalText>
+                                    <JournalBody campaignId={campaignId} mentions={note.mentions} catalogImages={note.catalogImages}>
+                                        {note.body}
+                                    </JournalBody>
                                     {note.entry && (
                                         <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: note.entry.id, kind: note.entry.kind }} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
                                             <Link2 className="h-3 w-3" aria-hidden /> {note.entry.title} ({JOURNAL_ENTRY_KIND_LABELS[note.entry.kind]})
@@ -87,7 +91,11 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
                     <LoadMore hasMore={Boolean(notes.hasNextPage)} loading={notes.isFetchingNextPage} onLoad={() => void notes.fetchNextPage()} />
                 </>
             )}
-            {editing && <NoteEditor key={editing === "new" ? "new" : editing.id} campaignId={campaignId} note={editing === "new" ? null : editing} owner={owner} onClose={() => setEditing(null)} />}
+            {editing && (
+                <StackedDetails editing>
+                    <NoteEditor key={editing === "new" ? "new" : editing.id} campaignId={campaignId} note={editing === "new" ? null : editing} owner={owner} onClose={() => setEditing(null)} />
+                </StackedDetails>
+            )}
             <ConfirmDialog
                 open={Boolean(removing)}
                 onOpenChange={(open) => !open && setRemoving(null)}
@@ -121,7 +129,7 @@ function NoteEditor({ campaignId, note, owner, onClose }: { campaignId: string; 
     }
     return (
         <GlassModal open onOpenChange={(open) => !open && close()}>
-            <GlassModalContent size="lg" data-testid="journal-note-editor">
+            <GlassModalContent size="lg" className="max-h-[90dvh] overflow-auto" data-testid="journal-note-editor">
                 <GlassModalTitle>{note ? "Editar nota" : "Nova nota"}</GlassModalTitle>
                 <GlassModalDescription>Notas pessoais sobre a campanha.</GlassModalDescription>
                 <div className="mt-4 space-y-3">
@@ -129,10 +137,7 @@ function NoteEditor({ campaignId, note, owner, onClose }: { campaignId: string; 
                         <Label htmlFor="journal-note-title">Título</Label>
                         <Input id="journal-note-title" value={title} maxLength={JOURNAL_LIMITS.noteTitle} onChange={(event) => setTitle(event.target.value)} />
                     </div>
-                    <div className="space-y-1">
-                        <Label htmlFor="journal-note-body">Texto</Label>
-                        <Textarea id="journal-note-body" rows={6} value={body} maxLength={JOURNAL_LIMITS.noteBody} onChange={(event) => setBody(event.target.value)} />
-                    </div>
+                    <JournalMarkdownEditor campaignId={campaignId} id="journal-note-body" label="Texto" value={body} maxLength={JOURNAL_LIMITS.noteBody} mentions={note?.mentions} catalogImages={note?.catalogImages} onChange={setBody} />
                     <div className="space-y-1">
                         <Label>Entrada ligada (opcional)</Label>
                         <EntryPicker campaignId={campaignId} value={entry} onChange={setEntry} />
@@ -153,7 +158,7 @@ function NoteEditor({ campaignId, note, owner, onClose }: { campaignId: string; 
                     <Button variant="ghost" onClick={close} disabled={pending}>
                         Cancelar
                     </Button>
-                    <Button onClick={save} disabled={pending || !title.trim()}>
+                    <Button onClick={save} disabled={pending || !title.trim() || body.length > JOURNAL_LIMITS.noteBody}>
                         Salvar nota
                     </Button>
                 </GlassModalFooter>

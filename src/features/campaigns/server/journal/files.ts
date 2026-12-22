@@ -5,6 +5,7 @@ import { JournalEntries } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import type { JournalSubjectOption } from "../../journal/types"
 import { missing } from "../access"
+import { assetsOf } from "./dto"
 import { findVisibleEntry } from "./entries"
 import { subjectKey } from "./subjects"
 import { contentOf, type JournalViewer } from "./visibility"
@@ -19,7 +20,7 @@ const fileHeaders = (type: string) => ({ "Content-Type": type, "Cache-Control": 
 async function attachmentOf(viewer: JournalViewer, entryId: string, assetId: string) {
     const doc = await findVisibleEntry(viewer, entryId)
     const content = contentOf(doc, viewer)
-    if (!content?.attachments.includes(assetId) || !mongoose.isObjectIdOrHexString(assetId)) throw missing()
+    if (!content || !assetsOf(content).includes(assetId) || !mongoose.isObjectIdOrHexString(assetId)) throw missing()
     const asset = await Assets.findOne({ _id: assetId, campaignId: viewer.campaignId, status: "ready" }).lean()
     if (!asset) throw missing()
     return asset

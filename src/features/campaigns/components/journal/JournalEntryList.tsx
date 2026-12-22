@@ -1,31 +1,19 @@
 "use client"
 
-import { BookMarked, BookOpen, Gem, KeyRound, MapPin, Plus, ScrollText, Search, Shield, UserRound, Users, type LucideIcon } from "lucide-react"
+import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { JournalListState, LoadMore, SeekNotice } from "@/features/campaign-shared/journal/JournalLists"
 import { useScrollToAnchor, useSeekAnchor } from "@/features/campaign-shared/journal/use-journal-hash-target"
 import { apiErrorMessage } from "@/lib/api"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_STATUS_LABELS, statusesOf, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
+import { KIND_ICONS } from "../../journal/entity-visuals"
 import { journalAnchor } from "../../journal/links"
 import { useCampaignJournalEntries } from "../../hooks/useCampaignJournal"
 import { useCampaignJournalAnchor, type JournalStatusFilter } from "./journal-navigation"
 import { JournalEntryCard, useJournalMaster } from "./JournalEntryCard"
 
-export const KIND_ICONS: Record<JournalEntryKind, LucideIcon> = {
-    chapter: BookMarked,
-    event: BookOpen,
-    character: Users,
-    npc: UserRound,
-    location: MapPin,
-    faction: Shield,
-    quest: ScrollText,
-    item: Gem,
-    relation: BookOpen,
-    reference: BookOpen,
-    clue: Search,
-    secret: KeyRound,
-}
+export { KIND_ICONS }
 
 const EMPTY_TEXTS: Record<JournalEntryKind, string> = {
     chapter: "Nenhum capítulo publicado ainda: o mestre registra aqui o resumo de cada sessão.",
@@ -40,6 +28,7 @@ const EMPTY_TEXTS: Record<JournalEntryKind, string> = {
     reference: "Nenhuma referência anotada ainda.",
     clue: "Nenhuma pista revelada ainda.",
     secret: "Nenhum segredo revelado ainda.",
+    encounter: "Nenhum encontro anotado ainda.",
 }
 
 export function StatusFilter({ kind, value, onChange }: { kind: JournalEntryKind; value: JournalStatusFilter; onChange: (value: JournalStatusFilter) => void }) {

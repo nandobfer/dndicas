@@ -37,6 +37,10 @@ interface MentionBadgeProps {
     type?: string
     className?: string
     delayDuration?: number
+    /** Fora da ordem do Tab dentro dos editores, onde a menção é parte do texto. */
+    focusable?: boolean
+    icon?: React.ReactNode
+    imageUrl?: string | null
 }
 
 export function MentionContent({
@@ -330,21 +334,56 @@ export function MentionContent({
     return <span className={cn("inline align-middle", className)}>{contents}</span>
 }
 
-export function MentionBadge({ id, label, type = "Regra", className, delayDuration = 400 }: MentionBadgeProps) {
-    const getStyles = (t: string) => {
-        const typeKey = (t in entityColors ? t : "Regra") as keyof typeof entityColors
-        return entityColors[typeKey]?.mention || entityColors.Regra.mention
-    }
+const PLAIN_LABEL = /<[^>]+>/g
 
+interface MentionChipProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, "children"> {
+    label: string
+    type: string
+    /** Classe de cor; por padrão, a do tipo no catálogo. */
+    tone?: string
+    icon?: React.ReactNode
+    imageUrl?: string | null
+    /** Alvo apagado ou que o leitor não vê mais. */
+    muted?: boolean
+    /** Alvo que segue existindo, mas saiu de cena (morto, missão encerrada). */
+    faded?: boolean
+    delayDuration?: number
+}
+
+/** Aparência do badge, sem comportamento: o gatilho dos tooltips do catálogo e da campanha. */
+export const MentionChip = React.forwardRef<HTMLSpanElement, MentionChipProps>(function MentionChip({ label, type, tone, icon, imageUrl, muted = false, faded = false, delayDuration = 400, className, ...props }, ref) {
+    const key = (type in entityColors ? type : "Regra") as keyof typeof entityColors
+    return (
+        <span
+            ref={ref}
+            {...props}
+            className={cn(
+                "mention inline-flex max-w-full items-center gap-1.5 px-1.5 py-0.5 rounded-md font-bold text-[12px] border transition-all cursor-help outline-none focus-visible:ring-2 focus-visible:ring-primary/60 motion-reduce:transition-none",
+                tone ?? entityColors[key].mention,
+                faded && "opacity-70 saturate-50",
+                muted && "cursor-default border-dashed border-white/20 bg-white/5 text-white/50 line-through decoration-white/30",
+                className,
+            )}
+        >
+            {imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={imageUrl} alt="" loading="lazy" draggable={false} className="size-4 shrink-0 rounded-full object-cover" />
+            ) : (
+                icon
+            )}
+            <span className="opacity-40 text-[9px] uppercase font-bold tracking-tight border-r border-current/20 pr-1 shrink-0">{type}</span>
+            <span className={icon || imageUrl ? "min-w-0 truncate" : "whitespace-nowrap"}>
+                <MentionContent html={label} delayDuration={delayDuration} />
+            </span>
+        </span>
+    )
+})
+
+export function MentionBadge({ id, label, type = "Regra", className, delayDuration = 400, focusable = true, icon, imageUrl }: MentionBadgeProps) {
     return (
         <span className={cn("inline-flex relative group/mention mx-0.5 align-middle", className)}>
-            <EntityPreviewTooltip entityId={id} entityType={type} delayDuration={delayDuration}>
-                <span className={cn("mention inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md font-bold text-[12px] border transition-all cursor-help", getStyles(type))}>
-                    <span className="opacity-40 text-[9px] uppercase font-bold tracking-tight border-r border-current/20 pr-1 shrink-0">{type}</span>
-                    <span className="whitespace-nowrap">
-                        <MentionContent html={label} delayDuration={delayDuration} />
-                    </span>
-                </span>
+            <EntityPreviewTooltip entityId={id} entityType={type} delayDuration={delayDuration} label={label.replace(PLAIN_LABEL, "")}>
+                <MentionChip label={label} type={type} icon={icon} imageUrl={imageUrl} delayDuration={delayDuration} role="button" tabIndex={focusable ? 0 : -1} />
             </EntityPreviewTooltip>
         </span>
     )
