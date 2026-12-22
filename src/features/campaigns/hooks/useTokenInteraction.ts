@@ -8,6 +8,8 @@ import { projected } from "../tokens/reconciliation"
 import type { Preview } from "../server/token-realtime"
 import { useRoom, interpolate } from "../table/realtime/session"
 import { visible } from "../tokens/permissions"
+import { drawVisual } from "../tools/renderer"
+import { initialOptions } from "../tools/measurements"
 export function useTokenInteraction(control: Control | null, actions: Actions, frames: Preview[]) {
     const connected = useRoom(),
         room = actions.draft ? null : connected
@@ -63,6 +65,13 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             for (const t of items())
                 if (selected.some((s) => s.id === t.id))
                     drawSelection(ctx, t, f, owner && (editor?.refs.length ?? selected.length) === 1 && !t.locked)
+            if (state.ruler)
+                drawVisual(
+                    ctx,
+                    f,
+                    { memberId: "", at: 0, visual: { kind: "measure", points: state.ruler, options: initialOptions } },
+                    { memberId: "", name: "", color: room?.campaign.me.primaryColor ?? "#38bdf8" },
+                )
             if (state.hint) drawGestureHint(ctx, state.hint, f)
             if (state.box) {
                 const [a, b] = state.box
@@ -74,9 +83,13 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         })
         const modifier = (e: KeyboardEvent) => {
             if (e.key === "Shift") tool.shift(e.type === "keydown")
+            if (e.key === "Control" || e.key === "Meta") tool.measure(e.ctrlKey || e.metaKey)
         }
+        // Sem foco, a janela não recebe a soltura da tecla.
+        const blur = () => tool.measure(false)
         window.addEventListener("keydown", modifier)
         window.addEventListener("keyup", modifier)
+        window.addEventListener("blur", blur)
         const pointer = (e: PointerEvent) => {
             if (!room) return
             const a = latest.current.actions
@@ -131,6 +144,7 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
             }
             window.removeEventListener("keydown", modifier)
             window.removeEventListener("keyup", modifier)
+            window.removeEventListener("blur", blur)
             active.current = null
             positions.current = null
             remove()

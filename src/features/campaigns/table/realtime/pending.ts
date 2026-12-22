@@ -1,10 +1,21 @@
 import type { Command, Board } from "../../tokens/schema"
 import { pendingBoard, type TransformEdit } from "../../tokens/reconciliation"
+import { followers } from "../../tokens/groups"
 /** Movimento ou edição das alças (tamanho, ângulo e posição de um token). */
 type Move = Extract<Command, { action: "move" }> | TransformEdit
-type Entry = { cmd: Move; operation: string; started: boolean; destination?: Board["items"][number]["position"]; expected?: Board["items"] }
+/** `ids`: tokens que a entrada altera; no movimento, os alvos e os demais membros visíveis dos grupos deles. */
+type Entry = {
+    cmd: Move
+    ids: string[]
+    operation: string
+    started: boolean
+    destination?: Board["items"][number]["position"]
+    expected?: Board["items"]
+}
 
-/** Uma dependência existe apenas entre movimentos que compartilham pelo menos um alvo. */
+const isTarget = (cmd: Move, id: string) => cmd.targets.some((t) => t.id === id)
+
+/** Uma dependência existe apenas entre movimentos que alteram pelo menos um token em comum. */
 export class PendingMoves {
     entries: Entry[] = []
     constructor(
@@ -21,7 +32,12 @@ export class PendingMoves {
             if (entry.started && entry.expected && board) {
                 for (const expected of entry.expected) {
                     const current = board.items.find((t) => t.id === expected.id)
-                    if (current?.canMove && current.revision > expected.revision && sameShape(expected, current))
+                    if (
+                        current &&
+                        (current.canMove || !isTarget(entry.cmd, current.id)) &&
+                        current.revision > expected.revision &&
+                        sameShape(expected, current)
+                    )
                         applied.set(current.id, current.revision)
                 }
             }
@@ -37,16 +53,20 @@ export class PendingMoves {
         return board
     }
     push(cmd: Move, destination?: Board["items"][number]["position"], source?: Board) {
-        const expected = pendingBoard(source, cmd, destination)?.items.filter((t) => cmd.targets.some((r) => r.id === t.id))
-        this.entries.push({ cmd, destination, expected, operation: crypto.randomUUID(), started: false })
+        const targets = cmd.targets.map((t) => t.id)
+        const picked = source?.items.filter((t) => targets.includes(t.id)) ?? []
+        const carried = cmd.action === "move" ? followers(source?.items ?? [], picked).map((t) => t.id) : []
+        const ids = [...targets, ...carried]
+        const expected = pendingBoard(source, cmd, destination)?.items.filter((t) => ids.includes(t.id))
+        this.entries.push({ cmd, ids, destination, expected, operation: crypto.randomUUID(), started: false })
         this.changed()
         this.drain()
     }
     private drain() {
         const busy = new Set<string>()
         for (const e of this.entries) {
-            const blocked = e.cmd.targets.some((t) => busy.has(t.id))
-            for (const ref of e.cmd.targets) busy.add(ref.id)
+            const blocked = e.ids.some((id) => busy.has(id))
+            for (const id of e.ids) busy.add(id)
             if (!blocked && !e.started) {
                 e.started = true
                 void this.commit(e)
@@ -54,7 +74,7 @@ export class PendingMoves {
         }
     }
     private async commit(entry: Entry) {
-        const ids = new Set(entry.cmd.targets.map((t) => t.id))
+        const ids = new Set(entry.ids)
         try {
             const { revision } = await this.send(entry.cmd, entry.operation)
             if (this.confirmed && entry.expected) {
@@ -63,17 +83,19 @@ export class PendingMoves {
                     (entry.cmd.action === "move" && (entry.cmd.stamp ?? "") !== (board.barriers?.stamp ?? "")) ||
                     entry.expected.some((t) => {
                         const current = board.items.find((i) => i.id === t.id)
+                        // O acompanhante pode estar travado ou ter saído da visão; quem foi pego precisa continuar controlável.
+                        if (!isTarget(entry.cmd, t.id)) return !!current && (current.revision !== revision || !sameShape(t, current))
                         return !current?.canMove || current.revision !== revision || !sameShape(t, current)
                     })
-                if (adjusted && this.entries.some((e) => !e.started && e.cmd.targets.some((t) => ids.has(t.id))))
+                if (adjusted && this.entries.some((e) => !e.started && e.ids.some((id) => ids.has(id))))
                     throw Error("O destino anterior mudou.")
             }
             for (const e of this.entries)
                 if (!e.started) e.cmd = { ...e.cmd, targets: e.cmd.targets.map((t) => (ids.has(t.id) ? { ...t, revision } : t)) }
         } catch (error) {
             this.entries = this.entries.filter((e) => {
-                if (e.started || !e.cmd.targets.some((t) => ids.has(t.id))) return true
-                for (const t of e.cmd.targets) ids.add(t.id)
+                if (e.started || !e.ids.some((id) => ids.has(id))) return true
+                for (const id of e.ids) ids.add(id)
                 return false
             })
             this.failed(error, entry.cmd)

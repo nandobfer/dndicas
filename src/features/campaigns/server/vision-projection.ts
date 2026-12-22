@@ -14,6 +14,7 @@ import { shapeWorldPoints, shapeBounds } from "../drawings/geometry"
 import type { Shape } from "../drawings/schema"
 import type { Visual } from "../tools/schema"
 import type { Point } from "../maps/geometry"
+import { followers, type Member } from "../tokens/groups"
 export function visibleShape(view: Perspective, shape: Shape) {
     if (!view.path(shape.points) || !view.path(shapeWorldPoints(shape))) return false
     if (shape.kind === "circle" || shape.kind === "ellipse" || shape.kind === "measure" || shape.fill) {
@@ -27,7 +28,8 @@ export function visibleVisual(view: Perspective, value: Visual) {
 }
 export type Perspective = ReturnType<ReturnType<typeof projectScene>>
 type Previous = { dependencies: string; computed: ReturnType<typeof perception> }
-type LightMove = { id: string; position: Point; sender?: string }
+/** `lead`: token pego que conduz este acompanhante do grupo; a luz de um membro oculto segue quem o destinatário acompanha. */
+type LightMove = { id: string; position: Point; sender?: string; lead?: { id: string; position: Point } }
 export function knownDoor(view: Perspective, d: Portal) {
     return view.sees({ x: (d.a.x + d.b.x) / 2, y: (d.a.y + d.b.y) / 2 })
 }
@@ -81,14 +83,17 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             [...v.observers, ...lights].map((o) => o.blockers(o.origin.x - o.radius, o.origin.y - o.radius, 2 * o.radius)),
         )
         const scopeKey = JSON.stringify([v.base, v.tone, v.observers, lights, geometryKey])
-        const movingLight = ({ id, position, sender }: LightMove) => {
+        const follows = (id: string, position: Point, sender?: string) => {
             const t = byId.get(id)
             return (
-                !!t?.light?.enabled &&
+                !!t &&
                 v.ids.has(id) &&
                 (v.sees(position) || (sender === member && access(t, { memberId: member, owner: false }).view.canMove))
             )
         }
+        const movingLight = ({ id, position, sender, lead }: LightMove) =>
+            !!byId.get(id)?.light?.enabled &&
+            (follows(id, position, sender) || (!!lead && follows(lead.id, lead.position, sender)))
         function preview(moves: LightMove[]) {
             const positions = new Map(moves.filter(movingLight).map((m) => [m.id, m.position]))
             if (!positions.size) return
@@ -112,6 +117,12 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
             lights,
             preview,
             movingLight,
+            /** Acompanhantes do grupo, inclusive os ocultos. Uso interno da sala: filtre por destinatário antes de enviar. */
+            carried: (picked: Member[]) =>
+                followers(
+                    sources,
+                    picked.flatMap((t) => byId.get(t.id) ?? []),
+                ).map(({ id, revision, position }) => ({ id, revision, position })),
             scopeKey,
             grid,
             ambient,

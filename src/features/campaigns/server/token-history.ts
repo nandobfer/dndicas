@@ -9,13 +9,14 @@ export async function history(filter: Filter, session: ClientSession) {
         .session(session)
     return { undo: stack.find((o) => o.state === "undo"), redo: stack.findLast((o) => o.state === "redo"), stack }
 }
-export function reverse(changes: Change[], undo: boolean, current: Map<string, Token>) {
+/** `scene`: todos os tokens da cena, para reverter também os acompanhantes que quem age não vê. */
+export function reverse(changes: Change[], undo: boolean, current: Map<string, Token>, scene = current): Change[] {
     return changes.map((c) => {
         const base = undo ? c.after : c.before,
             next = undo ? c.before : c.after,
-            before = current.get(c.id) ?? null
+            before = (c.carried ? scene : current).get(c.id) ?? null
         const merged = mergeFields(base, next, before)
         if (merged.conflict) throw conflict()
-        return { id: c.id, before, after: merged.value }
+        return { id: c.id, before, after: merged.value, ...(c.carried ? { carried: true } : {}) }
     })
 }

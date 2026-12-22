@@ -127,20 +127,19 @@ export async function commitTable(
                 const entry = reversing ? stack[cmd.action] : undefined
                 if (reversing && entry?.operation !== cmd.operation) throw conflict()
                 const deltas = entry ? await Changes.find({ campaignId, operation: entry.operation }).session(session).lean() : []
+                // `sceneTokens` só serve para expandir e desfazer grupos com membros que o jogador não vê.
                 const tokens = new Map<string, Token>(),
+                    sceneTokens = new Map<string, Token>(),
                     drawings = new Map<string, Drawing>()
                 const needTokens = entry
                     ? deltas.some((d) => d.token)
                     : kind === "tokens" || (kind === "group" && cmd.targets.some((t) => t.type === "token"))
                 if (needTokens)
-                    for (const row of await Tokens.find({
-                        ...scope,
-                        ...(!owner ? { "live.hidden": false, "live.layer": { $ne: "master" }, "live.kind": { $ne: "pseudo" } } : {}),
-                    })
-                        .select("live")
-                        .session(session)
-                        .lean())
-                        if (row.live) tokens.set(row.live.id, row.live)
+                    for (const { live: t } of await Tokens.find(scope).select("live").session(session).lean()) {
+                        if (!t) continue
+                        sceneTokens.set(t.id, t)
+                        if (owner || visible(t)) tokens.set(t.id, t)
+                    }
                 if (entry ? deltas.some((d) => d.drawing) : kind === "group" || kind === "drawings")
                     for (const { _id, author, authorName, shape, revision } of await Drawings.find(scope).session(session).lean())
                         drawings.set(String(_id), { id: String(_id), author, ...(authorName ? { authorName } : {}), shape, revision })
@@ -150,7 +149,7 @@ export async function commitTable(
                     const list = [...tokens.values()]
                     if (kind === "tokens" && cmd.action === "create") list.push(newToken(cmd.origin, "", 1, cmd.position, 1))
                     if(kind==='tokens'&&cmd.action==='replaceImage')list.push(newToken({kind:'image',name:'Imagem',assetId:cmd.assetId},'',1,{x:0,y:0},1))
-                    for (const d of deltas) if (d.token) for (const t of [d.token.before, d.token.after]) if (t) list.push(t)
+                    for (const d of deltas) if (d.token && !d.token.carried) for (const t of [d.token.before, d.token.after]) if (t) list.push(t)
                     const access = await tokenAccess(campaignId, memberId, owner, list, session, "", version)
                     if (vision) for (const t of list) if (!vision.ids.has(t.id)) tokens.delete(t.id)
                     if (entry)
@@ -158,8 +157,9 @@ export async function commitTable(
                             deltas.flatMap((d) => (d.token ? [d.token] : [])),
                             cmd.action === "undo",
                             tokens,
+                            sceneTokens,
                         )
-                    else if (kind === "tokens") tc = executeCommand(cmd, tokens, access, owner, grid, sequence)
+                    else if (kind === "tokens") tc = executeCommand(cmd, tokens, access, owner, grid, sequence, sceneTokens)
                     else if (kind === "group") {
                         const targets = cmd.targets.filter((t) => t.type === "token"),
                             anchor = tokens.get(targets[0].id)
@@ -173,19 +173,20 @@ export async function commitTable(
                             owner,
                             grid,
                             sequence,
+                            sceneTokens,
                         )
                         if (cmd.action === "paste")
                             tc.forEach((c, i) => {
                                 if (c.after) c.after.position = add(tokens.get(targets[i].id)!.position, cmd.delta!)
                             })
                     }
-                    if (entry && tc.some((c) => c.before?.locked && c.after && !same(c.before.position, c.after.position)))
+                    if (entry && tc.some((c) => !c.carried && c.before?.locked && c.after && !same(c.before.position, c.after.position)))
                         throw forbidden()
                     authorizeChanges(tc, owner, access)
                     for (const c of tc)
                         if (c.after) {
                             point.parse(c.after.position)
-                            if (entry && access(c.after).missing) throw conflict()
+                            if (entry && !c.carried && access(c.after).missing) throw conflict()
                         }
                 }
                 let path = entry
@@ -199,14 +200,15 @@ export async function commitTable(
                 // Deslocamento do grupo encurtado pela colisão, aplicado também aos desenhos da seleção mista.
                 let shortened: Point | undefined
                 if (!owner && tc.length && (entry || cmd.action === "move")) {
-                    const row = await loadBarriers(scope, session)
+                    const row = await loadBarriers(scope, session),
+                        picked = tc.filter((c) => !c.carried)
                     try {
-                        checkMovement(row, tc, grid.size, stamp, path, cmd.action === "undo")
+                        checkMovement(row, picked, grid.size, stamp, path, cmd.action === "undo")
                     } catch (error) {
                         // A soltura contra a parede grava o grupo inteiro no último ponto válido do caminho.
                         const cut =
                             !entry && stamp && cmd.action === "move" && error instanceof DomainError && error.code === MOVE_BLOCKED
-                                ? blockedPrefix(row, tc, grid.size, path)
+                                ? blockedPrefix(row, picked, grid.size, path)
                                 : undefined
                         if (!cut || (!cut.delta.x && !cut.delta.y)) throw error
                         for (const c of tc) if (c.before && c.after) c.after = { ...c.after, position: add(c.before.position, cut.delta) }
@@ -214,7 +216,7 @@ export async function commitTable(
                         if (tc.some((c) => c.after && !point.safeParse(c.after.position).success)) throw error
                         path = cut.path
                         shortened = cut.delta
-                        checkMovement(row, tc, grid.size, stamp, path)
+                        checkMovement(row, picked, grid.size, stamp, path)
                     }
                 }
                 const delta = deltas.find((d) => d.barrier)?.barrier
@@ -405,6 +407,8 @@ export async function commitTable(
                     ownerId: campaign.ownerId,
                     barriers: !!bc || kind === "exploration",
                     acting,
+                    // Posições de membros ocultos do grupo não saem na resposta ao jogador.
+                    shown: owner ? undefined : new Set(tokens.keys()),
                     tc,
                     dc,
                     sceneId,
@@ -459,7 +463,9 @@ export async function commitTable(
     if (!live && dc.length) synced = (await notify(campaignId)) && synced
     const moved =
         cmd.action === "move"
-            ? tc.flatMap(({ after: t }) => (t ? [{ id: t.id, revision: t.revision, position: t.position }] : []))
+            ? tc.flatMap(({ after: t }) =>
+                  t && (!result.shown || result.shown.has(t.id)) ? [{ id: t.id, revision: t.revision, position: t.position }] : [],
+              )
             : undefined
     return ok(
         {

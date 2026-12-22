@@ -18,7 +18,8 @@ import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
 import { command } from "../../drawings/schema"
-import { add } from "../../maps/geometry"
+import { followers, leaders } from "../../tokens/groups"
+import { add, type Point } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { MOVE_BLOCKED } from "../../barriers/blocked"
@@ -34,7 +35,7 @@ type Identity = { id: string; realUserId: string; viewAs: string; expires: numbe
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
 type Peer = {
     gesturesSeen?: Map<string, string>
-    dragging?: Map<string, { connection: string; session: string; moved: Position[] }>
+    dragging?: Map<string, { connection: string; session: string; moved: (Position & { lead?: Lead })[] }>
     rendering?: boolean
     pendingLight?: () => Promise<void>
     lightEpoch?: number
@@ -68,6 +69,7 @@ type Peer = {
     checked: number
     revision: number
 }
+type Lead = { id: string; position: Point }
 type Position = Pick<View, "id" | "position" | "revision"> & Partial<Pick<View, "size" | "rotation">>
 function metrics(): VisionMetrics {
     return { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "process" }
@@ -333,13 +335,23 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (removed) renderLights(id, p)
         return removed
     }
-    function previewLight(id: string, p: Peer, member: string, connection: string, session: string, moved?: Position[]) {
+    function previewLight(
+        id: string,
+        p: Peer,
+        member: string,
+        connection: string,
+        session: string,
+        moved?: Position[],
+        leads?: Map<string, Lead>,
+    ) {
         const view = p.perspective
         if (!view) return
         pruneLights(id, p)
         if (!moved?.length) return
         const active = (p.dragging ??= new Map())
-        const visible = moved.filter((move) => view.movingLight({ ...move, sender: member }))
+        const visible = moved
+            .map((move) => ({ ...move, lead: leads?.get(move.id) }))
+            .filter((move) => view.movingLight({ ...move, sender: member }))
         if (visible.length) active.set(member, { connection, session, moved: visible })
         else if (!active.delete(member)) return
         renderLights(id, p, !visible.length)
@@ -913,6 +925,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (!gestures.accept(p.member, id, m.session, m.sequence, m.type === "cancel" || pulse)) return
         const value = m.type === "frame" ? m.value : null
         let moved: Position[] | undefined
+        // Quem conduz cada acompanhante fica fora de `moved`, cujos itens são enviados aos observadores.
+        const leads = new Map<string, Lead>()
         if (value && "action" in value && value.action === "transform") {
             // Alças de tamanho e rotação: só o mestre, sobre a revisão atual; luz e colisão esperam a soltura.
             if (!p.owner || p.as) return
@@ -920,11 +934,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (!t) return
             moved = [{ id: t.id, revision: t.revision, position: value.position, size: value.size, rotation: value.rotation }]
         } else if (value && "action" in value) {
-            const group = value.targets.map((ref) =>
-                (p.spatial ?? p.board).items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision),
+            const { items } = p.spatial ?? p.board
+            const targets = value.targets.flatMap(
+                (ref) => items.find((i) => i.id === ref.id && i.canMove && i.revision === ref.revision) ?? [],
             )
-            if (group.some((i) => !i)) return
-            const delta = add(value.position, group[0]!.position, -1)
+            if (targets.length !== value.targets.length) return
+            const group = leaders(targets)
+            const delta = add(value.position, group[0].position, -1)
             const gesture = gestures.current.get(p.member)!,
                 frame = m.type === "frame" ? m : undefined
             if (!p.owner && staleCut(gesture, frame?.cut)) return
@@ -938,14 +954,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 const verdict = advance(
                     gesture,
                     { from: frame?.from ?? 0, sent: value.path ?? [], delta, context, cut: frame?.cut },
-                    (path, start) =>
-                        validPrefix(
-                            group.map((t) => t!),
-                            path,
-                            scale,
-                            solid,
-                            start,
-                        ),
+                    (path, start) => validPrefix(group, path, scale, solid, start),
                 )
                 if (!verdict) return
                 if (verdict.blocked) {
@@ -955,12 +964,19 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 }
                 link.send(id, { type: "allowed", session: m.session, sequence: m.sequence, delta, count: gesture.trail!.count })
             }
-            moved = group.map((i) => ({ id: i!.id, revision: i!.revision, position: add(i!.position, delta) }))
+            const place = (t: Position) => ({ id: t.id, revision: t.revision, position: add(t.position, delta) })
+            moved = group.map(place)
+            // O quadro do jogador não traz os membros ocultos: eles vêm da perspectiva, que só existe no servidor.
+            for (const lead of group)
+                for (const t of p.perspective ? p.perspective.carried([lead]) : followers(items, [lead])) {
+                    leads.set(t.id, place(lead))
+                    moved.push(place(t))
+                }
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
         const authorized = (q: Peer) => q.shown ?? { board: q.board, perspective: q.perspective }
         for (const [peer, q] of peers) {
             if (valid(q) && q.perspective && ((moved && value && "action" in value && value.action === "move") || !value))
-                previewLight(peer, q, p.member, id, m.session, moved)
+                previewLight(peer, q, p.member, id, m.session, moved, leads)
             if (!valid(q) || q.member === p.member) continue
             if (q.revalidating) {
                 // O encerramento de um gesto que este destinatário já vê espera a aprovação; o resto não sai.

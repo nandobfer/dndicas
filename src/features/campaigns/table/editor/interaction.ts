@@ -4,6 +4,7 @@ import { add, type Point } from "../../maps/geometry"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 import { sameDrop } from "../../tokens/geometry"
+import { followers, leaders } from "../../tokens/groups"
 import type { Group, Ref } from "./schema"
 import { snapPoint, type Snap } from "../../tools/snapping"
 import { candidates, selectHit } from "./selection"
@@ -44,7 +45,16 @@ export function beginSelection(
     const drawings = items.filter((d) => targets.some((r) => r.type === "drawing" && d.id === r.id))
     if (!drawings.length) return
     editor.select(targets)
-    const group = tokens.filter((t) => targets.some((r) => r.type === "token" && t.id === r.id))
+    const chosen = tokens.filter((t) => targets.some((r) => r.type === "token" && t.id === r.id))
+    // O membro sob o ponteiro conduz o próprio grupo: encaixe e colisão valem para ele.
+    // Sem ele (arraste pelo desenho), um membro travado não pode conduzir no lugar de um livre.
+    const dragged = chosen.filter((t) => t.groupId && hit?.type === "token" && t.id === hit.id)
+    const group = leaders(
+        [...dragged, ...chosen.filter((t) => !dragged.includes(t)).sort((a, b) => Number(b.canMove) - Number(a.canMove))],
+        (t) => t.canMove,
+    )
+    const carried = followers(tokens, group)
+    const picked = targets.filter((r) => r.type === "drawing" || group.some((t) => t.id === r.id))
     const reference = drawings.find((d) => hit?.type === "drawing" && d.id === hit.id) ?? drawings[0]
     let warned = false,
         full = false,
@@ -99,11 +109,11 @@ export function beginSelection(
             }
             if (finish) {
                 if ((delta.x || delta.y) && (!group.length || !sameDrop(group[0], grid, add(group[0].position, delta), free))) {
-                    const cmd = { action: "move" as const, targets, delta, ...(path.length ? { stamp, path } : {}) }
+                    const cmd = { action: "move" as const, targets: picked, delta, ...(path.length ? { stamp, path } : {}) }
                     editor.commit(cmd)
                 }
             } else if (!hold) preview(delta)
-            return group.map((t) => ({ ...t, position: add(t.position, delta) }))
+            return [...group, ...carried].map((t) => ({ ...t, position: add(t.position, delta) }))
         },
     } as const
 }

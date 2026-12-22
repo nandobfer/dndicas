@@ -36,7 +36,8 @@ import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
 import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
-let torches: false | "pair" | "dark" = false
+// "group": o token "b" fica oculto dos jogadores, no mesmo grupo de "a" e com luz própria.
+let torches: false | "pair" | "dark" | "group" = false
 let enemy = false
 const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
 const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
@@ -98,20 +99,26 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
             const view = projectScene(
                 torches
                     ? [
-                          { ...t, light },
-                          { ...t, id: "b".repeat(24), position: { x: 9, y: 10 }, light: torches === "pair" ? light : undefined },
+                          { ...t, light, groupId: torches === "group" ? "g" : undefined },
+                          {
+                              ...t,
+                              id: "b".repeat(24),
+                              position: { x: 9, y: 10 },
+                              light: torches !== "dark" ? light : undefined,
+                              groupId: torches === "group" ? "g" : undefined,
+                          },
                       ]
                     : [t],
                 (token) => ({
                     view: { ...t, color: "#ffffff", canMove: true, canFrame: true },
                     key: undefined,
                     asset: undefined,
-                    public: true,
+                    public: torches !== "group" || token.id === t.id,
                     missing: false,
                     responsible: token.id === t.id ? "p" : "novo",
                 }),
                 torches
-                    ? { ...emptyGraph(), ambient: { ...daylight, shared: true, level: torches === "dark" ? "dark" : "bright" } }
+                    ? { ...emptyGraph(), ambient: { ...daylight, shared: true, level: torches === "pair" ? "bright" : "dark" } }
                     : (geometry ?? emptyGraph()),
                 initialGrid,
             )(torches ? actor.id : "p")
@@ -130,7 +137,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                         size: { width: 1, height: 1 },
                         circle: true,
                     },
-                    ...(actor.id === "gm" || torches || (enemy && !moved) || (reveal && moved)
+                    ...(actor.id === "gm" || (torches && torches !== "group") || (enemy && !moved) || (reveal && moved)
                         ? [{ id: "b".repeat(24), position: { x: 9, y: 10 }, canMove: true, revision: 1 }]
                         : []),
                 ],
@@ -212,7 +219,7 @@ it('apresenta na conexão autorizada sem incluir material no documento ou avisar
  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('2',event));expect(send.mock.calls.filter(([,data])=>data.type==='media-present')).toEqual([['2',event]])
  expect(encodeStateAsUpdate(doc)).toEqual(before)
 })
-async function torchRoom(mode: "pair" | "dark") {
+async function torchRoom(mode: "pair" | "dark" | "group") {
     torches = mode
     await joined()
     await admit(scope, actor("novo"), 3, true)
@@ -326,6 +333,27 @@ it("entrega ao autor a prévia da única tocha no escuro e interrompe a prévia 
     await vi.waitFor(() => expect(latest()).toBe('{"origins":[200]}'))
     expect(latest("3")).toBe("{}")
     expect(send.mock.calls.filter(([id]) => id === "3").some(([, m]) => m.items?.length)).toBe(false)
+})
+it("leva o membro oculto do grupo na prévia: o mestre vê o token, os jogadores só a luz dele", async () => {
+    const { reserve, move, latest } = await torchRoom("group")
+    const session = await reserve("2")
+    send.mockClear()
+    move("2", session, 21, 1)
+    await vi.waitFor(() => expect(latest()).toBe('{"origins":[21,29]}'))
+    await vi.waitFor(() => expect(latest("3")).toBe('{"origins":[21,29]}'))
+    const items = (peer: string) => send.mock.calls.filter(([id, m]) => id === peer && m.type === "frame").at(-1)?.[1].items
+    expect(items("1")).toEqual([
+        expect.objectContaining({ id: "a".repeat(24), position: { x: 21, y: 5 } }),
+        expect.objectContaining({ id: "b".repeat(24), position: { x: 29, y: 13 } }),
+    ])
+    expect(items("3")).toHaveLength(1)
+    // Quem não acompanha mais o token arrastado também perde a prévia da luz do membro oculto.
+    move("2", session, 200, 2)
+    await vi.waitFor(() => expect(latest()).toBe('{"origins":[200,208]}'))
+    expect(latest("3")).toBe("{}")
+    const players = JSON.stringify(send.mock.calls.filter(([id]) => id !== "1"))
+    expect(players).not.toContain("b".repeat(24))
+    expect(players).not.toContain("lead")
 })
 it.each(["saída", "expiração", "nova sessão", "expiração durante observação", "expiração com recorte em curso"])(
     "remove só a tocha provisória que perdeu o gesto por %s",

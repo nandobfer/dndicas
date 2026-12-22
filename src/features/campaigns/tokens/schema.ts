@@ -36,6 +36,8 @@ export type Shape = z.infer<typeof props> & {
     position: z.infer<typeof point>
     order: number
     revision: number
+    /** Grupo que se move junto; o jogador só o recebe quando vê dois ou mais membros. */
+    groupId?: string
     framing: z.infer<typeof framing>
     kind: Origin["kind"]
 }
@@ -88,7 +90,7 @@ export const command = z.discriminatedUnion("action", [
     edit,
     z.strictObject({ action: z.literal("replaceImage"), target: ref, assetId: objectId, framing: framing.optional() }),
     z.strictObject({ action: z.literal("frame"), target: ref, framing }),
-    z.strictObject({ action: z.enum(["delete", "duplicate", "discard"]), targets }),
+    z.strictObject({ action: z.enum(["delete", "duplicate", "discard", "group", "ungroup"]), targets }),
     z.strictObject({ action: z.literal("order"), target: ref, direction: z.enum(["front", "back", "up", "down"]) }),
     z.strictObject({ action: z.enum(["undo", "redo"]), operation: z.uuid(), stamp: trajectory.stamp }),
 ])
