@@ -32,6 +32,8 @@ O `TokenWorkspace` envolve o `SceneViewport` tanto na preparação de uma cena s
 
 ## Preparação e publicação
 
+O cabeçalho do mestre tem **Preparação** ([central](campaign-preparation.md), volta onde parou) e **Cenas** (a mesma janela, direto em Cenas). Se a janela já está aberta ou minimizada, os botões a trazem de volta sem remontar (`attention` no `PreparationWindow`).
+
 Se as revisões divergirem, `active` traz nome da cena, nome e versão do mapa e miniatura da publicação em separado dos itens em preparação. O editor registra a confirmação de descarte na janela pai durante toda a montagem, inclusive minimizado. Mantenha estáveis as referências de `initialPosition` para preservar a posição após arraste.
 
 `GET /api/campaigns/[id]/scenes` devolve a biblioteca privada, versão da mesa e referência da ativa. `GET /scenes/:sceneId` detalha a preparação. POST na coleção e PATCH no item recebem `{name,mapId,mapVersionId}`. Uma associação nova exige a versão vigente de mapa ativo, calibrado e com arquivo pronto. `POST /:sceneId/duplicate` preserva a versão fixada, inclusive de recurso arquivado. `POST /:sceneId/activate` publica a revisão selecionada. DELETE no item também limpa a publicação se ativa.

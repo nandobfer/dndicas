@@ -1,7 +1,7 @@
 # Módulo: Diário da campanha (DND-102)
 
 Diário vivo e wiki editável das campanhas com mestre humano (`/campanhas`), mais a consulta pelo Agente Opex. O Diário Maddox
-continua em `src/features/maddox`; as peças sem regra de negócio dos dois ficam em `src/features/campaign-shared/journal/`.
+continua em `src/features/maddox`; a [preparação do mestre](campaign-preparation.md) usa estas mesmas entradas como registros do mundo; as peças sem regra de negócio dos dois ficam em `src/features/campaign-shared/journal/`.
 
 ## Peças comuns (`campaign-shared/journal`)
 
@@ -28,12 +28,14 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
 
 ## Modelo (`models/journal.ts`)
 
-- `campaign_journal_entries`: `kind` (chapter, character, npc, location, faction, quest, item, event, relation, reference),
+- `campaign_journal_entries`: `kind` (chapter, character, npc, location, faction, quest, item, event, relation, reference, clue, secret),
   `draft` (cópia de trabalho do mestre), `publication` (snapshot lido pelos jogadores, com `version`/`publishedAt`),
   `visibility {mode: party|members|master, memberIds}`, `revision`, `dirty`, `deletedAt` (exclusão lógica), `operation`
   (idempotência). O conteúdo tem `status`, `title`, `body` (Markdown), `tags`, `relations`, `attachments` (ids da Biblioteca
   da campanha), `subject` (personagem/NPC), `aliases` (`{name, secret}`; o secreto sai da lista, da busca e do texto ao publicar, DND-103), `sources` (`{kind: "recording", recordingId, at, lineId}` — extensível para
   conquistas no futuro), `timeline` e `search` (texto sem acento).
+  `draft.catalog` (origem no catálogo, DND-124) é privado: nunca entra em `publication` nem nas versões. Cada ficha se vincula
+  a uma única entrada (409 `SUBJECT_LINKED`).
   A publicação guarda o próprio `kind` e uma cópia do nome e do retrato do vínculo: mudar o tipo no rascunho ou o NPC na
   preparação só chega ao jogador ao publicar de novo.
 - `campaign_journal_entry_versions`: um registro por publicação, com `correction` (nota da correção). A numeração segue o
@@ -78,7 +80,7 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - Página `/campanhas/[id]/diario` (`JournalPage.tsx`, URL compartilhável) e janela de vidro (`JournalWindow.tsx`) no lobby
   (`CampaignPage`) e no cabeçalho da mesa (`CampaignTable`). A janela navega em estado local e volta à aba padrão ao fechar.
 - Abas (`CAMPAIGN_JOURNAL_TABS`, primeira = padrão; `parseJournalTab` cai no padrão para valor desconhecido): Capítulos,
-  Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, Anotações (evento/relação/referência), Minhas
+  Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, Anotações (evento/relação/referência/pista/segredo), Minhas
   notas (Notas para o mestre), Sessões (análises publicadas, feitos e ganchos, DND-103). Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. Publicar,

@@ -1,0 +1,74 @@
+# Módulo: Preparação da campanha (DND-124)
+
+Central do mestre nas campanhas com mestre humano: visão geral, mundo da campanha e as áreas de Personagens, NPCs, Mapas,
+Cenas e Biblioteca num lugar só. Editor rico, planejamento de sessão e importação são etapas seguintes; uma área só entra em
+`PREPARATION_AREAS` quando funcionar.
+
+## Uma identidade, três camadas
+
+O registro do mundo **é** a entrada do [diário](campaign-journal.md) (`campaign_journal_entries`, `_id` = identidade). Não há
+coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam em `server/journal/entries.ts`.
+
+| Camada | Onde fica |
+|---|---|
+| Catálogo (o modelo) | `draft.catalog` (`{kind: "monster" \| "item", id}`), ou a origem da ficha vinculada |
+| Indivíduo da campanha | a entrada do diário |
+| Ficha jogável | personagem ou NPC da mesa, em `draft.subject` |
+
+- Tipos do mundo (`WORLD_KINDS`): personagem, NPC, facção, local, item, missão, acontecimento, **pista** e **segredo**. Os dois
+  últimos nascem "Só mestre", aparecem em Anotações no diário e o estado deles é a própria publicação. Ficam fora de
+  `wikiGroups`: a análise das sessões não os propõe.
+- `draft.catalog` é privado. `publicContent` o remove da publicação e das versões, e só o rascunho do mestre o devolve. Todo
+  campo novo do rascunho que não for do jogador segue essa regra, com teste que inspeciona a resposta inteira.
+- `applyProposal` (análise) e a restauração de versões refazem o rascunho campo a campo: um campo privado novo precisa ser
+  preservado ali.
+
+## Vínculos e nomes
+
+- **Uma ficha, um registro.** Criar, editar, restaurar versão, aprovar proposta e `POST links` recusam um segundo vínculo com a
+  mesma ficha: 409 `SUBJECT_LINKED` com o id do registro existente. A checagem é feita na transação que incrementa
+  `campaign.revision`, para duas gravações simultâneas conflitarem. Não há índice único: duplicatas antigas continuam
+  editáveis e o card avisa.
+- **Homônimos** (nome ou apelido, sem acento) são mostrados e quem decide é o mestre: "Vincular a este" ou "É outra". Nada é
+  fundido, e fichas fora do mundo nunca viram registro sozinhas.
+- **Referência removida** que já estava no rascunho não impede salvar outra alteração; uma referência nova inválida é recusada.
+  O mestre vê "Registro removido" ou "Ficha removida"; o jogador não vê nada.
+- **Renomear a ficha** muda o título do rascunho só quando os dois nomes eram iguais ("O Encapuzado" ligado à ficha do Duque
+  não muda). Marca alterações pendentes e avisa só o mestre. Renomear o registro não muda a ficha: o nome dela aparece nos
+  tokens e para quem a controla, então isso exige "Usar este nome na ficha", com confirmação.
+- Nomes escritos à mão no texto não acompanham a mudança.
+
+## Acesso
+
+Sem chave nova no Perfix: `campaigns.play` + vínculo ativo + propriedade da campanha, validados no servidor em toda chamada.
+O curinga `*` não dá poder de mestre, e simulação de usuário recebe 404. Campanha arquivada é só consulta. Jogador não recebe
+contagem, nome ou qualquer sinal do que está oculto; o botão e as áreas só existem para o dono.
+
+## API (`/api/campaigns/[id]/world/[[...path]]` → `server/world/route.ts`)
+
+`GET overview`, `GET records` (`kind`, `status`, `publication`, `q`, `cursor`; com contagem por tipo), `GET records/:id`
+(relações nos dois sentidos, referências removidas e camadas), `GET unlinked` (fichas fora do mundo, cópias agrupadas por
+nome), `GET matches?name=` e `POST links` (`X-Operation`). Respostas `private, no-store`.
+
+- `overview`: cada bloco falha sozinho e aparece em `failed`; os demais continuam na tela.
+- Próxima ação (`world/next-action.ts`, módulo puro): vale a primeira regra que se aplica, nesta ordem: convidar, revisar a
+  última análise, atualizar a situação, publicar pendências, criar cena, criar registro, entrar na mesa.
+
+## Tela (`components/preparation/`)
+
+- Página `/campanhas/[id]/preparacao` (`PreparationPage`, posição na URL) e a mesma central em janela na mesa
+  (`CampaignTable`, posição em `sessionStorage` por usuário e campanha). Os dois entregam `navigation` ao
+  `CampaignPreparation`; sem ela (lobby e combate) ficam as cinco abas de sempre, sem consulta ao mundo.
+- Área ou registro novo cria passo no histórico do navegador; busca e filtro, não. Na janela nada tira o mestre do jogo: o que
+  mora em outra página abre em outra aba do navegador.
+- `world/PreparationLinks.tsx` traduz os links do diário: tipos do mundo abrem na central, os demais no diário.
+- "Abrir na preparação" no card do diário usa `world/open-preparation.ts`: a mesa ou a página atendem; sem ninguém para
+  atender, o link navega.
+- `SheetWorldButton` ("Adicionar ao mundo" / "Ver no mundo") só monta dentro da central.
+- As consultas ficam sob a chave do diário (`campaignWorldKey`), então `campaigns.journal.changed` já as invalida. Mudanças de
+  ficha as invalidam em `useCampaignRealtime` e `usePreparation`.
+
+## Testes
+
+`tests/backend/campaigns/world/` (registros, vínculos, nomes, sigilo e visão geral) e
+`tests/frontend/campaigns/world/world.test.tsx` (áreas, retomada, estados, homônimo, conflito e atalhos do mestre).
