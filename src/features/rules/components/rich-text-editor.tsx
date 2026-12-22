@@ -291,7 +291,7 @@ const MentionNode = (props: any) => {
 
     return (
         <NodeViewWrapper className="inline-block">
-            <MentionBadge id={id} label={label} type={type} />
+            <MentionBadge id={id} label={label} type={type} focusable={false} />
         </NodeViewWrapper>
     )
 }

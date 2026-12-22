@@ -7,7 +7,8 @@ import { cn } from "@/core/utils"
 import { entityColors } from "@/lib/config/colors"
 import { Reference } from "../types/rules.types"
 import { EntityTitleLink, MentionContent } from "./mention-badge"
-import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent } from "@/components/ui/glass-popover"
+import { EntityPopover } from "./entity-popover"
+import { getEntityHref } from "../utils/entity-navigation"
 import { FeatPreview } from "@/features/feats/components/feat-preview"
 import type { Feat } from "@/features/feats/types/feats.types"
 import { SpellPreview } from "@/features/spells/components/spell-preview"
@@ -286,10 +287,15 @@ export const RacePreviewWithActions = ({ race, showStatus = true }: { race: Race
 interface EntityPreviewTooltipProps {
     entityId: string
     entityType: string
-    children: React.ReactNode
+    children: React.ReactElement
     side?: "top" | "right" | "bottom" | "left"
     delayDuration?: number
+    /** Nome da entidade, para abrir a página dela no limite de tooltips aninhados. */
+    label?: string
 }
+
+/** Quem abre os detalhes do catálogo sem sair da tela (ex.: o editor do diário). Sem provedor, o clique abre o tooltip. */
+export const CatalogDetailsContext = React.createContext<((entity: { id: string; type: string; label: string }) => void) | null>(null)
 
 const getEntityPreviewEndpoint = (entityId: string, entityType: string) => {
     if (entityType === "Regra") {
@@ -359,6 +365,7 @@ const useEntityPreviewData = ({ entityId, entityType, enabled }: { entityId: str
     const cacheRef = React.useRef(new Map<string, unknown>())
     const [data, setData] = React.useState<unknown>(null)
     const [loading, setLoading] = React.useState(false)
+    const [failed, setFailed] = React.useState(false)
     const [reloadVersion, setReloadVersion] = React.useState(0)
     const cacheKey = React.useMemo(() => buildEntityPreviewCacheKey(entityId, entityType), [entityId, entityType])
 
@@ -389,6 +396,7 @@ const useEntityPreviewData = ({ entityId, entityType, enabled }: { entityId: str
 
         let cancelled = false
         setData(null)
+        setFailed(false)
         setLoading(true)
 
         const run = async () => {
@@ -397,6 +405,8 @@ const useEntityPreviewData = ({ entityId, entityType, enabled }: { entityId: str
                 if (!response.ok) {
                     if (!cancelled) {
                         setData(null)
+                        // 404 é "não existe mais"; o resto dá para tentar de novo.
+                        setFailed(response.status !== 404)
                     }
                     return
                 }
@@ -414,6 +424,7 @@ const useEntityPreviewData = ({ entityId, entityType, enabled }: { entityId: str
                 console.error("Failed to fetch entity preview:", error)
                 if (!cancelled) {
                     setData(null)
+                    setFailed(true)
                 }
             } finally {
                 if (!cancelled) {
@@ -429,7 +440,7 @@ const useEntityPreviewData = ({ entityId, entityType, enabled }: { entityId: str
         }
     }, [cacheKey, enabled, entityId, entityType, reloadVersion])
 
-    return { data, loading, invalidate }
+    return { data, loading, failed, invalidate }
 }
 
 interface EntityPreviewPanelProps {
@@ -438,14 +449,47 @@ interface EntityPreviewPanelProps {
     enabled?: boolean
 }
 
+/** Mesmo formato das prévias do catálogo: ícone e nome, situação, texto e fonte. */
+const EntityPreviewSkeleton = () => (
+    <div className="w-[360px] max-w-full space-y-4 animate-pulse motion-reduce:animate-none" role="status">
+        <span className="sr-only">Carregando detalhes...</span>
+        <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-2">
+                <div className="size-8 rounded-lg bg-white/10" />
+                <div className="space-y-1.5">
+                    <div className="h-3.5 w-32 rounded bg-white/10" />
+                    <div className="h-2 w-20 rounded bg-white/5" />
+                </div>
+            </div>
+            <div className="h-5 w-12 rounded-full bg-white/10" />
+        </div>
+        <div className="space-y-2 border-l border-white/10 py-1 pl-4">
+            <div className="h-2.5 rounded bg-white/5" />
+            <div className="h-2.5 w-11/12 rounded bg-white/5" />
+            <div className="h-2.5 w-2/3 rounded bg-white/5" />
+        </div>
+        <div className="h-2.5 w-24 rounded bg-white/5" />
+    </div>
+)
+
 export const EntityPreviewPanel = ({ entityId, entityType, enabled = true }: EntityPreviewPanelProps) => {
     const isAdmin = useAuth().can("catalog.edit")
     const [generationOpen, setGenerationOpen] = React.useState(false)
-    const { data, loading, invalidate } = useEntityPreviewData({ entityId, entityType, enabled })
+    const { data, loading, failed, invalidate } = useEntityPreviewData({ entityId, entityType, enabled })
     const canGenerateAI = isAdmin && (entityType === "Magia" || entityType === "Talento" || entityType === "Monstro")
 
     const content = React.useMemo(() => {
-        if (loading) return <div className="p-4 text-xs text-white/40 animate-pulse text-center w-[200px]">Carregando detalhes...</div>
+        if (loading) return <EntityPreviewSkeleton />
+        if (failed) {
+            return (
+                <div className="w-[240px] max-w-full space-y-2 p-2 text-center text-xs text-white/60" role="alert">
+                    <p>Não foi possível carregar os detalhes.</p>
+                    <button type="button" onClick={invalidate} className="rounded-lg border border-white/10 px-3 py-1.5 text-white/80 transition-colors hover:bg-white/10 hover:text-white">
+                        Tentar de novo
+                    </button>
+                </div>
+            )
+        }
         if (!data) return <div className="p-4 text-xs text-white/40 text-center w-[200px]">Sem informações disponíveis</div>
 
         const generateAIButton = canGenerateAI ? (
@@ -512,7 +556,7 @@ export const EntityPreviewPanel = ({ entityId, entityType, enabled = true }: Ent
                 )
             }
         }
-    }, [canGenerateAI, data, entityId, entityType, loading])
+    }, [canGenerateAI, data, entityId, entityType, failed, invalidate, loading])
 
     return (
         <>
@@ -548,49 +592,18 @@ export const EntityPreviewPanel = ({ entityId, entityType, enabled = true }: Ent
     )
 }
 
-export const EntityPreviewTooltip = ({ entityId, entityType, children, side = "top", delayDuration = 300 }: EntityPreviewTooltipProps) => {
-    const [open, setOpen] = React.useState(false)
-    const timeoutRef = React.useRef<NodeJS.Timeout | null>(null)
-
-    const handleMouseEnter = () => {
-        if (timeoutRef.current) clearTimeout(timeoutRef.current)
-        timeoutRef.current = setTimeout(() => {
-            setOpen(true)
-        }, delayDuration)
-    }
-
-    const handleMouseLeave = () => {
-        if (timeoutRef.current) clearTimeout(timeoutRef.current)
-        timeoutRef.current = setTimeout(() => {
-            setOpen(false)
-        }, 300)
-    }
-
-    React.useEffect(() => () => {
-        if (timeoutRef.current) {
-            clearTimeout(timeoutRef.current)
-        }
-    }, [])
-
+export const EntityPreviewTooltip = ({ entityId, entityType, children, side = "top", delayDuration = 300, label }: EntityPreviewTooltipProps) => {
+    const openDetails = React.useContext(CatalogDetailsContext)
     return (
-        <>
-            <GlassPopover open={open} onOpenChange={setOpen}>
-                <GlassPopoverTrigger asChild onMouseEnter={handleMouseEnter} onMouseLeave={handleMouseLeave}>
-                    {children}
-                </GlassPopoverTrigger>
-                <GlassPopoverContent
-                    data-mention-interaction-surface="entity-preview"
-                    side={side}
-                    className="w-[calc(100vw-2rem)] sm:w-auto max-w-[95vw] sm:max-w-xl md:max-w-2xl max-h-[85vh] sm:max-h-[400px] overflow-y-auto glass-scrollbar pointer-events-auto"
-                    onMouseEnter={handleMouseEnter}
-                    onMouseLeave={handleMouseLeave}
-                    onOpenAutoFocus={(e) => e.preventDefault()}
-                    onWheel={(e) => e.stopPropagation()}
-                    style={{ isolation: "isolate" }}
-                >
-                    <EntityPreviewPanel entityId={entityId} entityType={entityType} enabled={open} />
-                </GlassPopoverContent>
-            </GlassPopover>
-        </>
+        <EntityPopover
+            entityKey={buildEntityPreviewCacheKey(entityId, entityType)}
+            side={side}
+            delayDuration={delayDuration}
+            onOpen={openDetails ? () => openDetails({ id: entityId, type: entityType, label: label ?? "" }) : undefined}
+            onLimit={() => label && window.open(getEntityHref(entityType, label), "_blank", "noopener")}
+            content={({ open }) => <EntityPreviewPanel entityId={entityId} entityType={entityType} enabled={open} />}
+        >
+            {children}
+        </EntityPopover>
     )
 }
