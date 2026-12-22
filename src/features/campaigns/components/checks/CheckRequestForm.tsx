@@ -135,7 +135,7 @@ export function CheckRequestForm({
                     <SelectTrigger aria-label={checkKinds[kind]}>
                         <SelectValue />
                     </SelectTrigger>
-                    <SelectContent className="max-h-72">
+                    <SelectContent>
                         {choices[kind].map(([value, label]) => (
                             <SelectItem key={value} value={value}>
                                 {label}
