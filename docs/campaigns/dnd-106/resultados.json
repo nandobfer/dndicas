@@ -40,6 +40,11 @@
       "outside": [],
       "scroll": 0
     },
+    "celular · chamada com vídeo": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
     "celular deitado": {
       "small": [],
       "outside": [],
@@ -91,6 +96,64 @@
     []
   ],
   "cone": "12.09 m · 60°",
+  "midia": {
+    "recebido": {
+      "mestre": {
+        "energia": 1.251123117658788,
+        "quadros": 95
+      },
+      "celular": {
+        "energia": 1.3896574600149267,
+        "quadros": 88
+      }
+    },
+    "segureParaFalar": {
+      "solto": 0.00010656181120083374,
+      "segurando": 0.8066287024803491
+    },
+    "httpNoArraste": [
+      [],
+      [],
+      []
+    ],
+    "ficha": {
+      "total": "22",
+      "naFrente": true,
+      "sobreAFicha": true
+    },
+    "teclado": {
+      "campoDaFicha": true,
+      "editorDeTexto": true,
+      "salvarTexto": true,
+      "cameraParada": true
+    }
+  },
+  "areasSeguras": {
+    "emPe": {
+      "topo": 47,
+      "esquerda": 4,
+      "direita": 4,
+      "base": 38
+    },
+    "deitado": {
+      "topo": 0,
+      "esquerda": 51,
+      "direita": 51,
+      "base": 25
+    },
+    "janelaEmPe": {
+      "topo": 55,
+      "base": 98,
+      "sobraNoTopo": 55,
+      "sobraNaBase": 8
+    },
+    "janelaDeitado": {
+      "topo": 8,
+      "base": 29,
+      "sobraNoTopo": 8,
+      "sobraNaBase": 8
+    }
+  },
   "qualidade": {
     "antes": {
       "zoom": 0.24516119062900543,
@@ -136,6 +199,10 @@
       }
     }
   },
+  "voltaRapida": {
+    "reconexoes": 0,
+    "selecaoMantida": true
+  },
   "presenca": [
     "L",
     "",
@@ -154,8 +221,8 @@
     "Na mesa"
   ],
   "conexoes": [
-    1,
     2,
+    3,
     1
   ]
 }

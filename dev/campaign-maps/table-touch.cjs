@@ -3,6 +3,8 @@ const assert = require("node:assert/strict"),
     fs = require("node:fs")
 const phone = { width: 390, height: 844 },
     tablet = { width: 820, height: 1180 }
+/** Só com LAB_LIVEKIT: sem ele, o roteiro segue sem a parte da chamada com mídia. */
+const media = (exports.media = process.env.LAB_LIVEKIT && require("./table-touch-media.cjs"))
 exports.contexts = [
     {},
     { viewport: phone, hasTouch: true, isMobile: true, deviceScaleFactor: 3 },
@@ -13,6 +15,8 @@ let second
 exports.seed = async (app, campaignId) => {
     const ada = await app.MemberModel.findOne({ campaignId, userId: "q" }),
         hero = await app.Characters.findOne({ campaignId }).select("-_id").lean()
+    // A ficha de Rui precisa de dono e nível para o servidor aceitar a rolagem feita por ela.
+    await app.Characters.collection.updateOne({ campaignId }, { $set: { "sheet.slug": "lia", "sheet.userId": "p", "sheet.level": 1, "sheet.wisdom": 16, "sheet.hpMax": 25, "sheet.hpCurrent": 15 } })
     const row = { ...hero, memberId: String(ada._id), operation: crypto.randomUUID() }
     second = String((await app.Characters.collection.insertOne(row)).insertedId)
 }
@@ -66,6 +70,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
         2,
     )
     await command(`/scenes/${scene}/activate`, {}, 3, 1)
+    await media?.start()
     const [gm, rui, ada] = pages,
         results = {}
     fs.mkdirSync(out, { recursive: true })
@@ -74,6 +79,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await Promise.all(
         pages.map(async (page, i) => {
             page.setDefaultTimeout(9000)
+            if (media) await page.addInitScript(media.init)
             await page.addInitScript(() => {
                 window.labCursors = []
                 window.labMarks = []
@@ -98,7 +104,8 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             })
             page.on("request", (r) => {
                 const path = new URL(r.url()).pathname
-                if (path.startsWith("/api/") && !/\/(presence|table)$/.test(path)) http[i].push(`${r.method()} ${path.split("/").slice(4).join("/")}`)
+                // Fora as consultas periódicas, que correm com ou sem gesto: presença, publicação e aviso de gravação.
+                if (path.startsWith("/api/") && !/\/(presence|table|recordings\/current)$/.test(path)) http[i].push(`${r.method()} ${path.split("/").slice(4).join("/")}`)
             })
             page.on("websocket", () => sockets[i]++)
             await page.goto(route)
@@ -202,7 +209,7 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await finger.up()
     await until(async () => (await token()).position.x !== origin.x, "token movido pelo dedo")
     assert.deepEqual(results.httpNoArraste, [[], [], []])
-    const moved = (await token()).position
+    let moved = (await token()).position
 
     // 4. O sistema interrompe o toque: nada é gravado.
     const hold = await screen(rui, moved),
@@ -307,6 +314,13 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await shot(rui, "celular-resultado")
     await button(rui, "Dados").tap()
 
+    // Chamada com mídia, rolagem pela ficha e teclado: mestre no desktop e jogador no celular.
+    if (media) {
+        const rows = async () => (await (await rui.request.get(base + "/table/rolls")).json()).data.items
+        await media.run({ gm, rui, finger, button, screen, token, until, rest, shot, fits, results, http, base, rolls: rows })
+        moved = (await token()).position
+    }
+
     // 9. Celular deitado e celular pequeno, sem recarregar.
     const links = sockets[1]
     await finger.tap(await screen(rui, moved))
@@ -327,6 +341,56 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await fits(rui, "celular pequeno · ferramentas")
     await button(rui, "Ferramentas").tap()
     await fits(rui, "celular pequeno")
+    await rui.setViewportSize(phone)
+    await rest(400)
+
+    // Recorte e barra do sistema, com as medidas de um iPhone: nada essencial fica embaixo deles.
+    const device = await rui.context().newCDPSession(rui)
+    const insets = async (value) => {
+        await device.send("Emulation.setSafeAreaInsetsOverride", { insets: value })
+        await rest(400)
+    }
+    const edges = () =>
+        rui.evaluate(() => {
+            const seen = [...document.querySelectorAll("[data-campaign-table] button, [data-campaign-table] a")]
+                .filter((b) => b.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && b.getBoundingClientRect().width)
+                .map((b) => b.getBoundingClientRect())
+            return {
+                topo: Math.round(Math.min(...seen.map((r) => r.top))),
+                esquerda: Math.round(Math.min(...seen.map((r) => r.left))),
+                direita: Math.round(innerWidth - Math.max(...seen.map((r) => r.right))),
+                base: Math.round(innerHeight - Math.max(...seen.map((r) => r.bottom))),
+            }
+        })
+    await insets({ top: 47, bottom: 34 })
+    await shot(rui, "celular-areas-seguras")
+    const upright = await edges()
+    await rui.setViewportSize({ width: 844, height: 390 })
+    await insets({ left: 47, right: 47, bottom: 21 })
+    await shot(rui, "celular-deitado-areas-seguras")
+    const lying = await edges()
+    // Janela aberta: entre o recorte e o dock, sem faixa perdida.
+    const framed = () =>
+        rui.evaluate(() => {
+            const w = document.querySelector("[data-glass-window]").getBoundingClientRect(),
+                layer = document.querySelector(".safe-window-layer").getBoundingClientRect()
+            return { topo: Math.round(w.top), base: Math.round(innerHeight - w.bottom), sobraNoTopo: Math.round(w.top - layer.top), sobraNaBase: Math.round(layer.bottom - w.bottom) }
+        })
+    await button(rui, "Fichas").tap()
+    await rest(700)
+    const lyingWindow = await framed()
+    await shot(rui, "celular-deitado-janela-areas-seguras")
+    await rui.setViewportSize(phone)
+    await insets({ top: 47, bottom: 34 })
+    await rest(500)
+    const uprightWindow = await framed()
+    await shot(rui, "celular-janela-areas-seguras")
+    await button(rui, "Fichas").tap()
+    results.areasSeguras = { emPe: upright, deitado: lying, janelaEmPe: uprightWindow, janelaDeitado: lyingWindow }
+    console.log(JSON.stringify(results.areasSeguras))
+    assert(upright.topo >= 47 && upright.base >= 34, "áreas seguras em pé")
+    assert(lying.esquerda >= 47 && lying.direita >= 47 && lying.base >= 21, "áreas seguras deitado")
+    await insets({})
     await rui.setViewportSize(phone)
     await rest(400)
 
@@ -399,6 +463,15 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
             Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (v ? "visible" : "hidden") })
             document.dispatchEvent(new Event("visibilitychange"))
         }, on)
+    // Saída curta: a sala de verdade confirma o acesso, e por isso não há reconexão depois do prazo de 5 s.
+    const links2 = sockets[2],
+        chosen = await selected(ada)
+    await visible(ada, false)
+    await rest(1000)
+    await visible(ada, true)
+    await rest(6500)
+    results.voltaRapida = { reconexoes: sockets[2] - links2, selecaoMantida: (await selected(ada)) === chosen && chosen.includes("1") }
+    assert.deepEqual(results.voltaRapida, { reconexoes: 0, selecaoMantida: true })
     const last = (await token()).revision,
         grip = await screen(rui, moved)
     await finger.down(grip)

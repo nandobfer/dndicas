@@ -35,10 +35,11 @@ Mouse e caneta seguem o caminho direto. As regras abaixo valem só para `pointer
 - **O primeiro toque não age.** `attachMap` espera 8 px de movimento, a soltura ou, para quem declara `dwell`, 120 ms. O segundo dedo nesse intervalo vira pinça sem reservar gesto nem limpar seleção.
 - **`ToolEvent`:** as ferramentas recebem `intent: "tap" | "drag"` no toque, sem `intent` no mouse. **Livre** e **Múltipla** chegam como `shiftKey` e `ctrlKey`: a ferramenta não precisa saber de onde veio.
 - **Ferramenta nova** que faz algo no toque simples tem de tratar `intent: "tap"`; se cria pontos, expõe um `Draft` para os botões da faixa. Todo atalho novo precisa de um botão equivalente.
+- **Solta quem começou:** `pointerup` de um ponteiro que `attachMap` não registrou é ignorado. A palma apoiada com a caneta em uso não confirma o ajuste da caneta.
 - **`pause()`** é o segundo dedo: descarta só o trecho em curso e guarda os pontos já postos do rascunho.
 - **`interrupt()`** encerra o gesto sem gravar e conserva câmera e seleção. É chamado em `pointercancel`, perda de captura, página oculta, `pagehide` e mudança de tamanho durante o toque. O rascunho feito no toque também é descartado.
 - **Alcance do dedo:** `TOUCH_REACH` (22 px) em alças, desenhos e portas. A alça só vence quando está mais perto do dedo do que o centro do item.
-- **Tempo real:** o toque não publica cursor e apaga uma vez o que o mouse deixou. Ao ocultar a página, `TableSession` encerra o gesto e limpa os marcadores. Na volta, reconecta na hora se a sala caiu. Em aparelho de toque, renova a conexão se a ausência chegou a 15 s (`STALE_AFTER`), pelo mesmo fluxo que revalida acesso e cena; no computador não renova, para não limpar seleção e texto em edição. Não há mensagem nova no protocolo.
+- **Tempo real:** o toque não publica cursor e apaga uma vez o que o mouse deixou. Ao ocultar a página, `TableSession` encerra o gesto e limpa os marcadores. Na volta, reconecta na hora se a sala caiu. Em aparelho de toque, renova a conexão se a ausência chegou a 15 s (`STALE_AFTER`), pelo mesmo fluxo que revalida acesso e cena; no computador não renova, para não limpar seleção e texto em edição. Nas demais voltas, em qualquer aparelho, a sala tem 5 s (`REVALIDATE_WITHIN`) para responder a um `combat-watch`, que confere acesso e cena: com resposta, nada muda na tela; sem ela, a conexão é refeita. Não há mensagem nova no protocolo.
 
 ## Coordenadas e medidas
 

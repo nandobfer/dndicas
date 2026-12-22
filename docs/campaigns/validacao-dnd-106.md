@@ -4,6 +4,8 @@
 
 Em 22/12/2026, três contextos Chromium independentes abriram a mesma mesa: mestre no desktop com mouse, Rui no celular e Ada no tablet. O toque foi enviado pelo protocolo do navegador (CDP), com um e dois dedos, e percorre o mesmo caminho de eventos de um dedo real no Chromium. O banco e o armazenamento são descartáveis; identidade, Perfix, auditoria e Pusher são simulados. As conexões reais passaram por um Hocuspocus próprio do laboratório em loopback.
 
+A chamada usou um LiveKit de verdade, também próprio e em loopback, com o microfone e a câmera sintéticos do Chromium. A rota, o vínculo com a campanha e a emissão do ingresso são os da aplicação; a sessão do usuário e o endereço do serviço são do laboratório.
+
 | Cenário | Tela | Resultado |
 |---|---|---|
 | Pinça com Selecionar ativa | 390×844 | Zoom de 0,22 para 0,52, sem mexer na seleção nem na peça |
@@ -17,17 +19,25 @@ Em 22/12/2026, três contextos Chromium independentes abriram a mesma mesa: mest
 | Qualidade Automática → Baixa | 390×844 | Densidade do canvas de 3 para 1; câmera idêntica (mesmo zoom, x e y) |
 | Celular pequeno e deitado | 360×640 e 844×390 | Dock embaixo ou na lateral, sem rolagem da página |
 | Girar com seleção ativa | 820×1180 → 1180×820 | Seleção e zoom mantidos, mapa recentrado; o arraste seguinte cai na casa certa |
+| Chamada com mídia | 1366×768 + 390×844 | Mestre e jogador recebem som e vídeo um do outro; os dois vídeos andam nas duas telas |
+| Segurar o microfone no dock | 390×844 | O mestre só recebe a fala enquanto o dedo está no botão (energia de som 0,8 contra 0,0001 solto) |
+| Mover a peça durante a chamada | 390×844 | Move, com **zero** HTTP nos três participantes durante os quadros |
+| Rolar Percepção pela ficha | 390×844 | A ficha continua aberta e o total aparece na frente dela |
+| Teclado aberto (simulado, 336 px) | 390×844 | Campo da ficha, editor de texto e **Salvar texto** ficam acima do teclado; o texto é gravado e a câmera não se move |
+| Áreas seguras de 47/34 px em pé e 47/47/21 px deitado | 390×844 e 844×390 | Nenhum controle da mesa sob o recorte ou a barra do sistema; a janela fica a 8 px do dock |
+| Sair por 1 s e voltar | 820×1180 | A sala confirma o acesso; nenhuma reconexão e a seleção continua |
 | Esconder e reabrir a página | 390×844 | O gesto termina sem gravar e cada participante aparece uma só vez |
 | Mouse e atalhos | 1366×768 e 1920×1080 | Sem dock nem faixa de modo; arraste, menu e atalhos como antes |
 
-Em 14 combinações de tela e painel, a auditoria não encontrou controle da mesa menor que 44 px, controle fora da tela nem rolagem da página. [Números completos](dnd-106/resultados.json).
+Em cada combinação de tela e painel, a auditoria não encontrou controle da mesa menor que 44 px, controle fora da tela nem rolagem da página. [Números completos](dnd-106/resultados.json).
 
 O roteiro do editor da DND-109 (`--editor`) também passou inteiro, com zero HTTP no arraste. Ele precisou de ajustes no próprio roteiro: seletor do canvas do mapa, cabeçalho falso retirado e, na etapa estreita, abrir **Ferramentas** no dock.
 
 | Tela | Capturas |
 |---|---|
 | Celular em pé | [Mesa](dnd-106/celular-mesa.jpg) · [Seleção](dnd-106/celular-selecao.jpg) · [Menu](dnd-106/celular-toque-longo.jpg) · [Trajetória](dnd-106/celular-trajetoria.jpg) · [Cone](dnd-106/celular-cone.jpg) |
-| Painéis | [Ferramentas](dnd-106/celular-ferramentas.jpg) · [Fichas](dnd-106/celular-fichas.jpg) · [Combate](dnd-106/celular-combate.jpg) · [Dados](dnd-106/celular-dados.jpg) · [Chamada](dnd-106/celular-chamada.jpg) · [Mais](dnd-106/celular-mais.jpg) |
+| Painéis | [Ferramentas](dnd-106/celular-ferramentas.jpg) · [Fichas](dnd-106/celular-fichas.jpg) · [Combate](dnd-106/celular-combate.jpg) · [Dados](dnd-106/celular-dados.jpg) · [Chamada](dnd-106/celular-chamada.jpg) · [Chamada com vídeo](dnd-106/celular-chamada-ativa.jpg) · [Segure para falar](dnd-106/celular-segure-para-falar.jpg) · [Rolagem pela ficha](dnd-106/celular-rolagem-ficha.jpg) · [Mais](dnd-106/celular-mais.jpg) |
+| Teclado e áreas seguras | [Ficha com teclado](dnd-106/celular-teclado-ficha.jpg) · [Texto com teclado](dnd-106/celular-teclado-texto.jpg) · [Em pé](dnd-106/celular-areas-seguras.jpg) · [Deitado](dnd-106/celular-deitado-areas-seguras.jpg) · [Janela em pé](dnd-106/celular-janela-areas-seguras.jpg) · [Janela deitada](dnd-106/celular-deitado-janela-areas-seguras.jpg) |
 | Celular deitado e pequeno | [Deitado](dnd-106/celular-deitado.jpg) · [Pequeno](dnd-106/celular-pequeno-ferramentas.jpg) |
 | Tablet | [Em pé](dnd-106/tablet-em-pe.jpg) · [Deitado](dnd-106/tablet-deitado.jpg) |
 | Mestre | [Durante o arraste](dnd-106/mestre-durante-arraste.jpg) · [Apontamento](dnd-106/mestre-apontamento.jpg) · [Cone](dnd-106/mestre-cone.jpg) |
@@ -35,16 +45,16 @@ O roteiro do editor da DND-109 (`--editor`) também passou inteiro, com zero HTT
 
 ## Reprodução
 
-Use as dependências de navegador e S3rver do [laboratório de mapas](benchmark-dnd-86.md) e um Hocuspocus com namespace de prévia, como na [DND-110](validacao-dnd-110.md). `LAB_HOCUS_FILE` aponta para o arquivo privado com a chave e `LAB_HOCUS_PORT` escolhe a porta (3011 se ausente).
+Use as dependências de navegador e S3rver do [laboratório de mapas](benchmark-dnd-86.md) e um Hocuspocus com namespace de prévia, como na [DND-110](validacao-dnd-110.md). `LAB_HOCUS_FILE` aponta para o arquivo privado com a chave e `LAB_HOCUS_PORT` escolhe a porta (3011 se ausente). `LAB_LIVEKIT` aponta para o binário `livekit-server`, que o roteiro inicia e encerra nas portas 7980 a 7982; sem ele, a parte da chamada, da ficha e do teclado é pulada.
 
 ```sh
-node dev/campaign-maps/table.cjs --touch --no-video
+LAB_LIVEKIT=/caminho/livekit-server node dev/campaign-maps/table.cjs --touch --no-video
 node dev/campaign-maps/table.cjs --editor --no-video
 ```
 
 ## Limites
 
-A emulação usa o motor do Chromium. Ela **não** comprova Safari no iOS, teclado virtual real, áreas seguras de um aparelho com recorte, sensação do toque nem desempenho. Teclado e áreas seguras têm só testes de unidade. A suspensão foi simulada pelos eventos de visibilidade, sem o congelamento real do sistema. Áudio, vídeo e microfone da chamada também ficaram fora.
+A emulação usa o motor do Chromium. Ela **não** comprova Safari no iOS, sensação do toque nem desempenho. O teclado foi simulado encolhendo a área visível (`visualViewport`), e as áreas seguras vieram do protocolo do navegador: falta ver o teclado e o recorte de um aparelho. A suspensão foi simulada pelos eventos de visibilidade, sem o congelamento real do sistema. Na chamada, faltam microfone, câmera e rede móvel reais, e a troca de aplicativo durante a fala.
 
 O menu abre se o dedo andar menos de 8 px em 500 ms. Com a CPU da página limitada em 6×, um arraste que começa muito devagar (1,5 px por passo) abriu o menu no lugar de mover; um começo de arraste de 13 px moveu a peça normalmente. Confira a sensação em um aparelho modesto antes de mudar `HOLD_MS`.
 

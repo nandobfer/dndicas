@@ -120,7 +120,7 @@ const lab = {
             }
             res.setHeader("Content-Type", "text/html; charset=utf-8")
             res.end(
-                `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>${css}</style><script>document.documentElement.className="dark"</script><body class="bg-slate-950 text-white"><header style="height:${touch || process.argv.includes("--editor") ? 0 : 64}px"></header><main class="p-4 lg:p-6"></main><script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.userId === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
+                `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>${css}</style><script>document.documentElement.className="dark"</script><body class="bg-slate-950 text-white"><header style="height:${touch || process.argv.includes("--editor") ? 0 : 64}px"></header>${touch ? '<div class="safe-frame relative min-h-dvh w-full overflow-clip">' : ""}<main class="p-4 lg:p-6"></main>${touch ? "</div>" : ""}<script>window.campaign=${JSON.stringify({ id, me: members.find((m) => m.userId === user), members, name: "A torre de sal", ownerName: "Lia", status: "active", accessVersion: 1 })}</script><script src="/lab.js"></script>`,
             )
             return true
         }
@@ -156,6 +156,7 @@ const lab = {
         const handler =
             battlemaps && section==='battlemaps'?app.battlemapRoute:
             live && section === 'sound' ? app.soundRoute :
+            touch?.media && section === 'call' ? (req.method === 'POST' ? app.callAdmit : app.callRoster) :
             media && !section ? app.detail : media && section === 'media' ? app.mediaRoute :
             section==='table'&&parts[0]==='checks'?app.checksRoute:
             section==='table'&&parts[0]==='exploration'?app.explorationRoute:
@@ -221,6 +222,10 @@ if (live) {
     lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0,authOptions={}"
 }
 if (live) lab.exports += `;export {soundRoute} from '@/features/campaigns/server/sound/route'`
+if (touch?.media) {
+    lab.exports += `;export {GET as callRoster,POST as callAdmit} from '@/app/api/campaigns/[id]/call/access/route'`
+    Object.assign(lab.fixtures, touch.media.fixtures)
+}
 if (media) {
     global.labSharp = sharp
     lab.exports += `;export {mediaRoute} from '@/features/campaigns/server/media/route';export {GET as detail} from '@/app/api/campaigns/[id]/route'`
@@ -293,7 +298,7 @@ async function main() {
     const local = await require("./preview.cjs").preview(css, lab)
     let browser
     try {
-        browser = await chromium.launch()
+        browser = await chromium.launch({ args: touch?.media?.args })
         fs.mkdirSync(out, { recursive: true })
         const base = local.origin + "/api/campaigns/" + local.id,
             route = local.origin + "/campanhas/" + local.id + "?mesa=1"
@@ -501,6 +506,7 @@ async function main() {
         await shot(p, "vazia")
     } finally {
         live?.stop()
+        touch?.media?.stop()
         await browser?.close()
         await local.close()
     }

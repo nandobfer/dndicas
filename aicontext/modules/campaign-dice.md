@@ -26,7 +26,7 @@ Recolhida, a barra some e o próprio `DiceRollerFab` aparece no `GlobalFabGroup`
 
 A barra abre no canto inferior direito, acima dos botões flutuantes (`--dice-bottom`), crescendo a partir do canto. Rolagem pendente e erro com **Tentar novamente** continuam visíveis com a barra recolhida.
 
-Em tela compacta (DND-106), **Dados** no dock da mesa abre e fecha a mesma barra, sem outro botão. A [qualidade gráfica](campaign-table.md#celular-tablet-e-toque-dnd-106) Baixa usa a apresentação numérica direta, como em movimento reduzido: a rolagem e o resultado não mudam.
+Em tela compacta (DND-106), **Dados** no dock da mesa abre e fecha a mesma barra, sem outro botão. A [qualidade gráfica](campaign-table.md#celular-tablet-e-toque-dnd-106) Baixa usa a apresentação numérica direta, como em movimento reduzido: a rolagem e o resultado não mudam. Em tela compacta e em tablet, os cartões de resultado saem do mapa para a camada `[data-table-results]` (`globals.css`), acima das janelas e sem capturar o toque, para que a rolagem feita pela ficha apareça sem fechá-la.
 
 `useTableDicePreview` mede a região livre e sincroniza somente o palco local. A barra usa as máscaras mesmo sem WebGL. O palco local também pode usar essas máscaras em caso de falha. O palco oficial recebe `surface.roll` com a cor histórica, independente da câmera do mapa. `settled` libera a conta e inicia a retirada individual após 5 s. Falha de WebGL ou preferência de movimento reduzido permitem apresentação numérica direta. O histórico abre sem pausar o palco e cada total usa `DiceResultTooltip`. Veja o [ensaio visual](../../docs/campaigns/validacao-dnd-91.md).
 
