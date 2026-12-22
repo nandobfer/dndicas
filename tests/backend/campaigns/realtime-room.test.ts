@@ -89,7 +89,8 @@ import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
-vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit }))
+const lastSequence = vi.hoisted(() => vi.fn(async (_: string, __: { memberId: string; owner: boolean }) => 1))
+vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit, lastSequence }))
 const checks = vi.hoisted(() => ({ openCheck: vi.fn(), cancelCheck: vi.fn(), checkViews: vi.fn() }))
 vi.mock("@/features/campaigns/server/checks", () => checks)
 const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
@@ -782,6 +783,18 @@ it.each([
     const ack = send.mock.calls.find(([, m]) => m.type === "dice-ack")![1]
     expect("entry" in ack).toBe(readers.includes(author))
     expect(encodeStateAsUpdate(doc)).toEqual(before)
+})
+it("a reentrada informa só a última rolagem que a pessoa pode ler", async () => {
+    lastSequence.mockImplementation(async (_, { owner }) => (owner ? 900 : 300))
+    try {
+        await Promise.all([admit(scope, actor("gm"), 1, false), admit(scope, actor("p"), 2, true)])
+        for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("2", expect.objectContaining({ type: "roster", diceSince: 300 })))
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "roster", diceSince: 900 })))
+        expect(send.mock.calls.some(([id, m]) => id === "2" && m.diceSince === 900)).toBe(false)
+    } finally {
+        lastSequence.mockImplementation(async () => 1)
+    }
 })
 it("não avisa os demais quando a rolagem de ficha não é pública", async () => {
     await fullTable()

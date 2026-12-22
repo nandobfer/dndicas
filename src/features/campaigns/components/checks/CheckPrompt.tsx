@@ -20,8 +20,8 @@ export function CheckProvider({ campaign, children }: { campaign: Campaign; chil
 export function CheckPrompt({ campaign }: { campaign: Campaign }) {
     const checks = useContext(ChecksContext)
     const [folded, fold] = useState(false),
-        [seen, see] = useState<string[]>([]),
-        [closed, close] = useState<string[]>([])
+        [seen, see] = useState<string[]>([])
+    const { closed, close } = useClosedChecks(campaign)
     const rows = campaign.me.role === "owner" ? [] : (checks?.items ?? []).flatMap((check) => check.targets.map((target) => ({ check, target })))
     const pending = rows.filter((r) => r.target.status === "pending")
     const open = pending.map((r) => r.target.operation).join()
@@ -29,10 +29,13 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
         if (!open) return
         see((prev) => [...new Set([...prev, ...open.split(",")])])
     }, [open])
-    // O desfecho só aparece para quem acompanhou o pedido. Ao entrar de novo, os encerrados ficam no histórico.
-    const shown = rows.filter(
-        ({ target: { operation, status } }) => status === "pending" || (seen.includes(operation) && !closed.includes(operation)),
-    )
+    // O desfecho só aparece para quem acompanhou o pedido. Ao entrar de novo, os encerrados ficam no histórico,
+    // menos o teste às cegas: o jogador não o vê no histórico, então a confirmação fica aqui até ser fechada.
+    const shown = rows.filter(({ check, target: { operation, status } }) => {
+        if (status === "pending") return true
+        const blind = check.visibility === "secret" && status === "done"
+        return (blind || seen.includes(operation)) && !closed.includes(operation)
+    })
     if (!checks || !shown.length) return null
     return (
         <section
@@ -63,7 +66,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
                                     busy={checks.busy.includes(target.operation)}
                                     disabled={!checks.live}
                                     roll={() => void checks.roll(check.id, target.operation)}
-                                    close={() => close((prev) => [...prev, target.operation])}
+                                    close={() => close(target.operation)}
                                 />
                             </motion.div>
                         ))}
@@ -72,6 +75,29 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
             )}
         </section>
     )
+}
+
+/** Confirmações fechadas neste navegador, para não voltarem ao recarregar. */
+function useClosedChecks(c: Campaign) {
+    const key = `campaign-checks-closed:${c.me.userId}:${c.id}`
+    const [closed, set] = useState<string[]>(() => {
+        try {
+            const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+            return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []
+        } catch {
+            return []
+        }
+    })
+    function close(operation: string) {
+        const next = [...closed, operation].slice(-200)
+        set(next)
+        try {
+            localStorage.setItem(key, JSON.stringify(next))
+        } catch {
+            // Sem armazenamento, vale só até recarregar.
+        }
+    }
+    return { closed, close }
 }
 
 type CardProps = { check: CheckView; target: CheckTargetView; busy: boolean; disabled: boolean; roll: () => void; close: () => void }

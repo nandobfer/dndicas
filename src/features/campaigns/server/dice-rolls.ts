@@ -12,7 +12,7 @@ import { DiceRolls, type RecordRoll } from "../models/dice-rolls"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { resolveActing } from "./acting"
 import { publicRoll } from "./dice-dto"
-import { canReadRoll, readableRolls, resolveDestination } from "./dice-access"
+import { canReadRoll, readableRolls, resolveDestination, type RollReader } from "./dice-access"
 import { privateHeaders } from "./table"
 
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
@@ -48,9 +48,6 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
                     return saveOf(old, true)
                 }
                 if (readWinner) throw conflict()
-                // Disputar a escrita antes de sortear. O perdedor relê a operação no retry do Mongo.
-                const sequence = ++campaign.revision
-                await campaign.save({ session, timestamps: false })
                 const owner = campaign.ownerId === actor.id && member.role === "owner"
                 const test =
                     "check" in parsed
@@ -59,6 +56,13 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
                 const access =
                     test?.access ??
                     (await resolveDestination(campaignId, { memberId: who.memberId, owner }, "to" in parsed ? parsed.to : undefined, session))
+                // Disputar a escrita antes de sortear. O perdedor relê a operação no retry do Mongo.
+                // A ordem segue o relógio, e não um contador: o intervalo entre duas rolagens públicas não conta as restritas.
+                const sequence = Math.max(Date.now(), (campaign.rollSequence ?? 0) + 1)
+                campaign.rollSequence = sequence
+                // A revisão da mesa chega a todos (quadro e combate): só a rolagem pública pode avançá-la.
+                if (access.visibility === "public") campaign.revision++
+                await campaign.save({ session, timestamps: false })
                 const origin =
                     "key" in parsed
                         ? await (
@@ -132,6 +136,15 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
 /** `visibility` e `readers` acompanham o resultado para a sala decidir cada entrega. */
 function saveOf(row: RecordRoll, repeated: boolean) {
     return { entry: publicRoll(row), repeated, visibility: row.visibility ?? "public", readers: row.readers }
+}
+
+/** Corte da entrada na sala: a última rolagem que a própria pessoa pode ler, para não revelar uma restrita mais recente. */
+export async function lastSequence(campaignId: string, who: RollReader) {
+    const row = await DiceRolls.findOne({ campaignId, ...readableRolls(who) })
+        .sort({ sequence: -1 })
+        .select("sequence")
+        .lean()
+    return row?.sequence ?? 0
 }
 
 async function reader(id: string) {

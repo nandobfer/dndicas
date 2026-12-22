@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { CheckModifierChips } from "@/features/campaign-shared/components/check-modifiers"
 import { checkParts, modeLabels } from "../../checks/presentation"
-import { checkTitle, type CheckView } from "../../checks/schema"
+import { checkTitle, type CheckStatus, type CheckView } from "../../checks/schema"
 import { playersOf } from "../../dice/destination"
 import type { ActorView } from "../../combat/schema"
 import type { TableChecks } from "../../hooks/useCampaignChecks"
@@ -14,12 +14,22 @@ import { CheckOutcome } from "./CheckOutcome"
 import { CheckRequestForm } from "./CheckRequestForm"
 
 export const pendingTargets = (items: CheckView[]) => items.reduce((n, c) => n + c.targets.filter((t) => t.status === "pending").length, 0)
+/** O que o cancelamento em lote encerra e o que ele preserva. */
+function closingSummary(check?: CheckView) {
+    const count = (status: CheckStatus) => check?.targets.filter((t) => t.status === status).length ?? 0
+    const pending = count("pending"),
+        done = count("done")
+    const kept = done === 0 ? "Ninguém respondeu ainda." : done === 1 ? "1 resultado já enviado será mantido." : `${done} resultados já enviados serão mantidos.`
+    return `${pending === 1 ? "1 teste pendente será cancelado" : `${pending} testes pendentes serão cancelados`}. ${kept}`
+}
 const states = { pending: "Aguardando", done: "Respondido", cancelled: "Cancelado" }
 
 /** Painel do mestre: novo pedido e o andamento de cada jogador. */
 export function CheckPanel({ campaign, checks, actors }: { campaign: Campaign; checks: TableChecks; actors: ActorView[] }) {
     const rolling = useContext(DiceContext)?.rolling ?? []
-    const [closing, ask] = useState<CheckView>()
+    const [asked, ask] = useState<string>()
+    // As contagens acompanham respostas que cheguem com a confirmação aberta.
+    const closing = checks.items.find((c) => c.id === asked)
     const players = new Map(playersOf(campaign).map((m) => [m.id, m.name]))
     const candidates = actors.flatMap((a) => {
         const player = a.kind === "character" && a.key ? players.get(a.member ?? "") : undefined
@@ -56,7 +66,7 @@ export function CheckPanel({ campaign, checks, actors }: { campaign: Campaign; c
                                 )}
                                 <CheckModifierChips parts={checkParts(check.modifierParts)} />
                                 {open > 1 && (
-                                    <Button size="sm" variant="ghost" className="ml-auto" disabled={!checks.live} onClick={() => ask(check)}>
+                                    <Button size="sm" variant="ghost" className="ml-auto" disabled={!checks.live} onClick={() => ask(check.id)}>
                                         Cancelar pendentes
                                     </Button>
                                 )}
@@ -98,7 +108,7 @@ export function CheckPanel({ campaign, checks, actors }: { campaign: Campaign; c
                     if (!open) ask(undefined)
                 }}
                 title="Cancelar os testes pendentes?"
-                description="Quem já respondeu mantém o resultado."
+                description={closingSummary(closing)}
                 confirmLabel="Cancelar pendentes"
                 onConfirm={() => {
                     if (closing) void checks.cancel(closing.id)

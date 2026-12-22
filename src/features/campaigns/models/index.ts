@@ -15,6 +15,8 @@ const campaign = new Schema(
         accessVersion: { type: Number, default: 1 },
         table: tableSchema,
         revision: { type: Number, default: 0 },
+        /** Última ordem usada em uma rolagem. Interno: contaria aos jogadores que houve rolagens restritas. */
+        rollSequence: Number,
     },
     { timestamps: true, collection: "campaigns" },
 )

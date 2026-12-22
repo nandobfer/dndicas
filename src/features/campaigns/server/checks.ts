@@ -4,7 +4,7 @@ import { requirePermissionActor } from "@/features/auth/server/actor"
 import { recordAudit } from "@/lib/db"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
-import { checkCancel, checkOpen, type CheckView } from "../checks/schema"
+import { checkCancel, checkOpen, knownChecks, MAX_KNOWN, type CheckView } from "../checks/schema"
 import { compose } from "../combat/rolls"
 import { intent, type Answer } from "../dice/schema"
 import { MemberModel } from "../models"
@@ -59,7 +59,7 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
             const old = await CheckRequests.findOne({ campaignId, operation }).session(session).lean()
             if (old) {
                 if (old.signature !== signature) throw conflict()
-                return { campaignId, check: String(old._id), members: old.targets.map((t) => t.memberId), repeated: true }
+                return { campaignId, check: String(old._id), members: old.targets.map((t) => t.memberId), repeated: true, expired: 0 }
             }
             const chars = await Characters.find({ campaignId, _id: { $in: characters }, active: true })
                 .select("memberId sheet.name")
@@ -68,7 +68,10 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
             const members = [...new Set(chars.map((c) => c.memberId))]
             const joined = await MemberModel.countDocuments({ campaignId, _id: { $in: members }, status: "joined", role: "player" }).session(session)
             if (chars.length !== characters.length || joined !== members.length) throw invalid()
-            if ((await CheckRequests.countDocuments({ campaignId, "targets.status": "pending" }).session(session)) >= MAX_OPEN)
+            const waiting = { campaignId, "targets.status": "pending" as const }
+            let expired = 0
+            if ((await CheckRequests.countDocuments(waiting).session(session)) >= MAX_OPEN) expired = await expireOrphans(campaignId, session)
+            if ((await CheckRequests.countDocuments(waiting).session(session)) >= MAX_OPEN)
                 throw new DomainError(409, "Há testes demais em aberto. Cancele os que não serão respondidos.")
             const row = await new CheckRequests({
                 ...fields,
@@ -91,13 +94,14 @@ export async function openCheck(scope: Scope, actor: Actor, input: unknown): Pro
                     }
                 }),
             } satisfies RecordCheck).save({ session })
-            return { campaignId, check: String(row._id), members, repeated: false }
+            return { campaignId, check: String(row._id), members, repeated: false, expired }
         })
-    const { repeated, ...change } = await transact().catch((error) => {
+    const { repeated, expired, ...change } = await transact().catch((error) => {
         // Outra sala gravou a mesma operação primeiro: a segunda leitura encontra o pedido.
         if (error?.code === 11000) return transact()
         throw error
     })
+    if (expired) await audit(actor, change.check, "ATUALIZAR", { campaignId: change.campaignId, operation, action: "expire", targets: expired })
     if (!repeated)
         await audit(actor, change.check, "CRIAR", {
             campaignId: change.campaignId,
@@ -128,6 +132,36 @@ export async function cancelCheck(scope: Scope, actor: Actor, input: unknown): P
     if (change.members.length)
         await audit(actor, check, "ATUALIZAR", { campaignId: change.campaignId, operation, action: "cancel", targets: change.members.length })
     return change
+}
+
+type Target = RecordCheck["targets"][number]
+/** Ficha de cada alvo pendente. Sem ela, o jogador saiu ou a ficha foi desativada ou trocou de responsável: ninguém mais pode responder. */
+async function sheetsOf(campaignId: string, targets: Target[], session: ClientSession | null = null) {
+    const open = targets.filter((t) => t.status === "pending")
+    const members = await MemberModel.find({ campaignId, _id: { $in: open.map((t) => t.memberId) }, status: "joined" })
+        .select("_id")
+        .session(session)
+        .lean()
+    const chars = await Characters.find({ campaignId, _id: { $in: open.map((t) => t.characterId) }, active: true })
+        .session(session)
+        .lean()
+    const joined = new Set(members.map((m) => String(m._id)))
+    return (t: Target) => chars.find((c) => String(c._id) === t.characterId && c.memberId === t.memberId && joined.has(t.memberId))
+}
+/** Grava o cancelamento que a leitura já mostra: sem isso, alvos que ninguém pode responder ocupariam o limite de pedidos. */
+async function expireOrphans(campaignId: string, session: ClientSession) {
+    const rows = await CheckRequests.find({ campaignId, "targets.status": "pending" }).session(session)
+    const sheetOf = await sheetsOf(campaignId, rows.flatMap((r) => r.targets), session)
+    let expired = 0
+    for (const row of rows) {
+        const orphans = row.targets.filter((t) => t.status === "pending" && !sheetOf(t))
+        if (!orphans.length) continue
+        for (const t of orphans) Object.assign(t, { status: "cancelled", closedAt: new Date() })
+        row.revision++
+        await row.save({ session })
+        expired += orphans.length
+    }
+    return expired
 }
 
 /** Fórmula da ficha atual somada às parcelas do pedido. */
@@ -169,16 +203,10 @@ export async function checkViews(campaignId: string, filter: QueryFilter<RecordC
         .limit(limit)
         .lean()
     const targets = rows.flatMap((r) => r.targets)
-    const open = targets.filter((t) => t.status === "pending")
-    const [members, chars, rolls] = await Promise.all([
-        MemberModel.find({ campaignId, _id: { $in: open.map((t) => t.memberId) }, status: "joined" })
-            .select("_id")
-            .lean(),
-        Characters.find({ campaignId, _id: { $in: open.map((t) => t.characterId) }, active: true }).lean(),
+    const [sheetOf, rolls] = await Promise.all([
+        sheetsOf(campaignId, targets),
         DiceRolls.find({ campaignId, operation: { $in: targets.filter((t) => t.status === "done").map((t) => t.operation) } }).lean(),
     ])
-    const joined = new Set(members.map((m) => String(m._id)))
-    const sheets = new Map(chars.map((c) => [String(c._id), c]))
     const results = new Map(rolls.map((r) => [r.operation, r]))
     return (reader: RollReader): CheckView[] =>
         rows.flatMap((row) => {
@@ -187,9 +215,8 @@ export async function checkViews(campaignId: string, filter: QueryFilter<RecordC
             if (!mine.length) return []
             const dc = owner || row.showDc ? row.dc : undefined
             const views = mine.map((t) => {
-                const char = sheets.get(t.characterId)
-                // O jogador saiu, a ficha foi desativada ou trocou de responsável: ninguém mais pode responder.
-                const orphan = t.status === "pending" && (!joined.has(t.memberId) || char?.memberId !== t.memberId)
+                const char = t.status === "pending" ? sheetOf(t) : undefined
+                const orphan = t.status === "pending" && !char
                 const roll = results.get(t.operation)
                 const result = roll && canReadRoll(roll, reader) ? publicRoll(roll) : undefined
                 return {
@@ -199,7 +226,7 @@ export async function checkViews(campaignId: string, filter: QueryFilter<RecordC
                     status: orphan ? ("cancelled" as const) : t.status,
                     ...(result ? { result } : {}),
                     ...(result && dc != null ? { success: result.result.total >= dc } : {}),
-                    ...(!owner && !orphan && t.status === "pending" && char ? { parts: preview(row, t, char) } : {}),
+                    ...(!owner && char ? { parts: preview(row, t, char) } : {}),
                 }
             })
             return [
@@ -238,16 +265,23 @@ async function reader(id: string) {
         owner: campaign.ownerId === actor.id && member.role === "owner",
     }
 }
-/** Pedidos em aberto e os mais recentes, para a entrada na mesa e a reconexão. */
-export const checksRoute = withRoute<{ id: string }>(async ({ params }) => {
+/**
+ * Pedidos em aberto e os mais recentes, para a entrada na mesa e a reconexão. `known` traz os que a tela ainda mostra em aberto:
+ * o desfecho deles volta mesmo fora dos recentes.
+ */
+export const checksRoute = withRoute<{ id: string }>(async ({ params, req }) => {
+    const known = knownChecks.safeParse(new URL(req.url).searchParams.get("known") ?? undefined)
+    if (!known.success) throw invalid()
     const who = await reader(params.id)
     const { campaignId, memberId, owner } = who
-    const [open, recent] = await Promise.all([
+    const mine = owner ? {} : { "targets.memberId": memberId }
+    const [open, recent, followed] = await Promise.all([
         checkViews(campaignId, { targets: { $elemMatch: { status: "pending", ...(owner ? {} : { memberId }) } } }),
-        checkViews(campaignId, owner ? {} : { "targets.memberId": memberId }, RECENT),
+        checkViews(campaignId, mine, RECENT),
+        checkViews(campaignId, { ...mine, _id: { $in: known.data } }, MAX_KNOWN),
     ])
     const current = await reader(params.id)
     if (current.memberId !== memberId || current.owner !== owner) throw missing()
-    const items = new Map([...recent(who), ...open(who)].map((c) => [c.id, c]))
+    const items = new Map([...followed(who), ...recent(who), ...open(who)].map((c) => [c.id, c]))
     return ok({ items: [...items.values()] }, { headers: privateHeaders })
 })

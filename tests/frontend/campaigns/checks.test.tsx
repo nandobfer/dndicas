@@ -91,6 +91,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup()
     vi.useRealTimers()
+    localStorage.clear()
 })
 
 describe("jogador", () => {
@@ -128,6 +129,35 @@ describe("jogador", () => {
         click(/Mostrar testes/)
         event({ type: "check-state", check: check({ revision: 2, targets: [target({ status: "cancelled" })] }) })
         expect(screen.getByText("Teste cancelado.")).toBeTruthy()
+    })
+    it("às cegas já respondido: a confirmação volta ao recarregar, sem resultado, até ser fechada", async () => {
+        const blind = check({ visibility: "secret", revision: 2, targets: [target({ status: "done" })] })
+        items([blind])
+        setup("player")
+        const card = await screen.findByRole("article", { name: "Percepção de Aria" })
+        expect(within(card).getByText("Resultado enviado ao mestre.")).toBeTruthy()
+        expect(card.textContent).not.toMatch(/CD|Sucesso|Falha|\d/)
+        click("Fechar Percepção")
+        await waitFor(() => expect(screen.queryByRole("article")).toBeNull())
+        cleanup()
+        setup("player")
+        await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+        await act(async () => {})
+        expect(screen.queryByRole("article")).toBeNull()
+    })
+    it("ao reconectar, pergunta pelos pedidos em aberto e remove o que deixou de existir para o jogador", async () => {
+        const other = check({ id: hex("e"), choice: "Furtividade", targets: [target({ operation: "22222222-2222-4222-8222-222222222222" })] })
+        items([check(), other])
+        const update = setup("player")
+        await screen.findByRole("article", { name: "Percepção de Aria" })
+        expect(vi.mocked(api.get).mock.calls[0][1]).toMatchObject({ params: {} })
+        items([check({ revision: 2, targets: [target({ status: "cancelled" })] })])
+        room.admission++
+        update()
+        expect(await screen.findByText("Teste cancelado.")).toBeTruthy()
+        expect(vi.mocked(api.get).mock.lastCall![1]).toMatchObject({ params: { known: [hex("c"), hex("e")].join() } })
+        await waitFor(() => expect(screen.queryByRole("article", { name: /Furtividade/ })).toBeNull())
+        expect(screen.queryByRole("button", { name: /^Rolar/ })).toBeNull()
     })
     it("reenvia a mesma operação depois de reconectar", async () => {
         items([check()])
@@ -208,6 +238,7 @@ describe("mestre", () => {
         expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "check-cancel", check: hex("c"), target: op("2") }))
         click("Cancelar pendentes")
         const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"))
+        expect(within(dialog).getByText("2 testes pendentes serão cancelados. 1 resultado já enviado será mantido.")).toBeTruthy()
         fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar pendentes" }))
         expect(send.mock.lastCall![0]).not.toHaveProperty("target")
     })

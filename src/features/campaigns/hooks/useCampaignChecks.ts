@@ -2,7 +2,7 @@ import { createContext, useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
-import { checkOpen, mergeChecks, type CheckMessage, type CheckOpen, type CheckView } from "../checks/schema"
+import { checkOpen, isOpen, MAX_KNOWN, mergeChecks, type CheckMessage, type CheckOpen, type CheckView } from "../checks/schema"
 import type { TableSession } from "../table/realtime/session"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
@@ -21,6 +21,10 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
     const [items, set] = useState<CheckView[]>([]),
         [failed, fail] = useState(false),
         [attempt, again] = useState(0)
+    const latest = useRef(items)
+    useEffect(() => {
+        latest.current = items
+    })
     const waiting = useRef(new Map<string, Waiting>())
     const [busy, mark] = useState<string[]>([])
     const live = !!room?.ready && !room.observing && !room.switching
@@ -52,9 +56,15 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         let timer: ReturnType<typeof setTimeout> | undefined
         async function load() {
             try {
-                const { data } = await api.get(base, { signal: abort.signal })
+                // O desfecho pode ter ocorrido durante a queda, e a consulta comum só traz os abertos e os mais recentes.
+                const known = latest.current.filter(isOpen).map((c) => c.id)
+                const params = known.length ? { known: known.slice(0, MAX_KNOWN).join() } : {}
+                const { data } = await api.get(base, { params, signal: abort.signal })
                 if (abort.signal.aborted) return
-                set((prev) => mergeChecks(prev, data.data.items))
+                const found: CheckView[] = data.data.items
+                // Todo pedido aberto volta na resposta: o que faltou já não está aberto nem é legível para esta pessoa.
+                const gone = new Set(known.filter((id) => !found.some((c) => c.id === id)))
+                set((prev) => mergeChecks(prev.filter((c) => !gone.has(c.id)), found))
                 fail(false)
             } catch (error) {
                 if (abort.signal.aborted) return

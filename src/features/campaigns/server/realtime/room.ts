@@ -23,7 +23,7 @@ import { add, type Point } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { MOVE_BLOCKED } from "../../barriers/blocked"
-import { commitRoll } from "../dice-rolls"
+import { commitRoll, lastSequence } from "../dice-rolls"
 import { canReadRoll } from "../dice-access"
 import { cancelCheck, checkViews, openCheck, type CheckChange } from "../checks"
 import { resolveActing } from "../acting"
@@ -75,7 +75,8 @@ type Peer = {
     /** Encerramentos de gestos já exibidos que chegaram durante a revalidação, entregues ao aprová-la. */
     heldEnds?: Map<string, { session: string; sequence: number }>
     checked: number
-    revision: number
+    /** Ordem da última rolagem legível na entrada: as anteriores não são animadas. */
+    diceSince: number
 }
 type Lead = { id: string; position: Point }
 type Position = Pick<View, "id" | "position" | "revision"> & Partial<Pick<View, "size" | "rotation">>
@@ -101,6 +102,7 @@ async function check(s: Scope, a: Identity) {
     )
         throw missing()
     return {
+        campaignId: String(campaign._id),
         member: String(member._id),
         owner: campaign.ownerId === a.id && member.role === "owner",
         revision: campaign.revision,
@@ -486,7 +488,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const members = Array.from(peers)
             .filter(([, p]) => valid(p))
             .map(([id, p]) => ({ id, member: p.member }))
-        for (const { id } of members) link.send(id, { type: "roster", members, diceSince: peers.get(id)!.revision })
+        for (const { id } of members) link.send(id, { type: "roster", members, diceSince: peers.get(id)!.diceSince })
     }
     function drop(id: string) {
         watching.delete(id)
@@ -509,7 +511,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const current = await check(s, p.actor)
         if (current.member !== p.member || current.owner !== p.owner) throw missing()
         p.checked = Date.now()
-        return current.revision
+        return current
     }
     function prepareFinish(id: string, m: Extract<ReturnType<typeof packet.parse>, { type: "command" }>) {
         const p = peers.get(id)
@@ -607,7 +609,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             peers.get(id) !== p ||
             !fresh(p) ||
             ((!p.owner || p.as) && !p.perspective) ||
-            (board.sequence !== undefined && current !== board.sequence)
+            (board.sequence !== undefined && current.revision !== board.sequence)
         ) {
             p.active = false
             p.heldEnds = undefined
@@ -628,7 +630,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
         const measured = metrics()
         const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map, measured) : {}
-        const sequence = await verify(p)
+        const { revision: sequence } = await verify(p)
         if (
             closed ||
             peers.get(id) !== p ||
@@ -802,7 +804,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (type === "join") {
             try {
                 // A entrada e os lançamentos passam pela mesma fila. Congele o corte no join, não na emissão do token.
-                p.revision = await verify(p)
+                const { campaignId } = await verify(p)
+                p.diceSince = await lastSequence(campaignId, { memberId: p.member, owner: p.owner })
                 await rebuild(id, p)
                 p.active = true
                 roster()
@@ -1149,7 +1152,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             link.revoke(g.id)
             throw missing()
         }
-        peers.set(g.id, { ...current, cursor, generation: 0, actor: a, board, active: false, checked: Date.now(), until: g.until })
+        peers.set(g.id, { ...current, cursor, diceSince: 0, generation: 0, actor: a, board, active: false, checked: Date.now(), until: g.until })
         return g
     }
 }

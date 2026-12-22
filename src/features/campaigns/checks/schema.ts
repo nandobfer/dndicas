@@ -36,6 +36,13 @@ export const checkCancel = z.strictObject({
     target: z.uuid().optional(),
 })
 export const checkRoll = answer
+/** Pedidos que a tela ainda mostra em aberto, reenviados na reconexão para receber o desfecho. */
+export const MAX_KNOWN = 100
+export const knownChecks = z
+    .string()
+    .transform((list) => list.split(","))
+    .pipe(z.array(id).max(MAX_KNOWN))
+    .default([])
 export type CheckOpen = z.infer<typeof checkOpen>
 export type CheckCancel = z.infer<typeof checkCancel>
 export type CheckMessage =
@@ -80,6 +87,7 @@ export function checkTitle({ kind, choice }: Pick<CheckView, "kind" | "choice">)
     const name = abilities[choice as keyof typeof abilities] ?? choice
     return kind === "save" ? `Salvaguarda de ${name}` : `Teste de ${name}`
 }
+export const isOpen = (check: CheckView) => check.targets.some((t) => t.status === "pending")
 /** Eventos podem chegar fora de ordem em relação à consulta: vale sempre a maior revisão. */
 export function mergeChecks(prev: CheckView[], next: CheckView[]) {
     const rows = new Map(prev.map((c) => [c.id, c]))

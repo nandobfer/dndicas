@@ -48,9 +48,9 @@ const request = (extra: object = {}) => ({
 })
 const gm = who("gm")
 const open = async (extra: object = {}) => (await openCheck(t.scope, gm, request(extra))).check
-async function list(user: string): Promise<CheckView[]> {
+async function list(user: string, search = ""): Promise<CheckView[]> {
     m.actor.mockResolvedValue(who(user))
-    const res = await checksRoute(new NextRequest("http://localhost/checks"), { params: Promise.resolve({ id: t.scope.id }) })
+    const res = await checksRoute(new NextRequest("http://localhost/checks" + search), { params: Promise.resolve({ id: t.scope.id }) })
     return (await res.json()).data?.items
 }
 const answerOf = async (user: string, check: string) => ({ operation: (await list(user)).find((c) => c.id === check)!.targets[0].operation, check })
@@ -108,6 +108,33 @@ describe("abrir", () => {
         await MemberModel.updateOne({ _id: t.members.bia }, { status: "removed" })
         await expect(openCheck(t.scope, gm, request())).rejects.toMatchObject({ status: 400 })
         expect(await CheckRequests.countDocuments({ campaignId: t.scope.id })).toBe(0)
+    })
+})
+describe("limite e reconexão", () => {
+    it("alvos que ninguém pode responder não ocupam o limite; os que ainda podem, sim", async () => {
+        const first = await open({ characters: [t.heroes.bia] })
+        for (let i = 1; i < 60; i++) await open({ characters: [t.heroes.bia] })
+        const next = () => open({ characters: [t.heroes.ana] })
+        await expect(next()).rejects.toMatchObject({ status: 409 })
+        await Characters.updateOne({ _id: t.heroes.bia }, { active: false })
+        const added = await next()
+        expect(await CheckRequests.countDocuments({ campaignId: t.scope.id, "targets.status": "pending" })).toBe(1)
+        expect((await list("gm"))[0]).toMatchObject({ id: added, targets: [{ status: "pending" }] })
+        // A ficha reativada não reabre o que já foi encerrado.
+        await Characters.updateOne({ _id: t.heroes.bia }, { active: true })
+        expect((await list("gm", `?known=${first}`)).find((c) => c.id === first)!.targets[0].status).toBe("cancelled")
+        expect(m.audit.mock.calls.filter(([a]) => a.depois.action === "expire").map(([a]) => a.depois.targets)).toEqual([60])
+    })
+    it("devolve o desfecho de um pedido conhecido que saiu dos recentes, só a quem pode lê-lo", async () => {
+        const old = await open({ characters: [t.heroes.ana] })
+        await cancelCheck(t.scope, gm, { operation: uuid(), check: old })
+        for (let i = 0; i < 21; i++) await cancelCheck(t.scope, gm, { operation: uuid(), check: await open({ characters: [t.heroes.ana] }) })
+        expect((await list("ana")).map((c) => c.id)).not.toContain(old)
+        const mine = (await list("ana", `?known=${old}`)).find((c) => c.id === old)!
+        expect(mine).toMatchObject({ revision: 2, targets: [{ status: "cancelled" }] })
+        expect(JSON.stringify(mine)).not.toMatch(leak)
+        expect(await list("bia", `?known=${old}`)).toEqual([])
+        for (const bad of ["x", "", Array(101).fill(old).join()]) expect(await list("ana", `?known=${bad}`)).toBeUndefined()
     })
 })
 describe("responder", () => {

@@ -3,8 +3,8 @@ import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { NextRequest } from "next/server"
 import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
-import { MemberModel } from "@/features/campaigns/models"
-import { commitRoll, historyRoute, lookupRoute } from "@/features/campaigns/server/dice-rolls"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { commitRoll, historyRoute, lastSequence, lookupRoute } from "@/features/campaigns/server/dice-rolls"
 import { canReadRoll, publicRolls, readableRolls } from "@/features/campaigns/server/dice-access"
 import { commitCombat } from "@/features/campaigns/server/combat"
 import { snapshot } from "@/features/campaigns/server/combat-dto"
@@ -71,6 +71,48 @@ describe("quem lê cada rolagem", () => {
             expect(page.more).toBe(false)
         }
         expect((await history("gm")).more).toBe(true)
+    })
+    it("rolagens restritas entre duas públicas não mudam nenhum número que o jogador recebe", async () => {
+        const now = vi.spyOn(Date, "now")
+        const start = 1_900_000_000_000
+        const bia = { memberId: t.members.bia, owner: false }
+        const revision = async () => (await CampaignModel.findById(t.scope.id).lean())!.revision
+        /** Duas públicas no mesmo intervalo de relógio, com ou sem restritas no meio. */
+        async function between(at: number, restricted: object[]) {
+            now.mockReturnValue(at)
+            await commitRoll(t.scope, who("ana"), roll())
+            const before = [await revision(), await lastSequence(t.scope.id, bia), await history("bia")]
+            now.mockReturnValue(at + 500)
+            for (const to of restricted) await commitRoll(t.scope, who("gm"), roll({ to }))
+            // Quadro, combate, corte da reconexão e histórico continuam iguais para Bia.
+            expect([await revision(), await lastSequence(t.scope.id, bia), await history("bia")]).toEqual(before)
+            now.mockReturnValue(at + 1000)
+            const { entry } = await commitRoll(t.scope, who("ana"), roll())
+            const [last, first] = (await history("bia")).items
+            expect(last).toEqual(entry)
+            return { step: last.sequence - first.sequence, revision: (await revision()) - (before[0] as number) }
+        }
+        try {
+            const secrets = [secret.to, secret.to, { visibility: "private", member: t.members.ana }]
+            const quiet = await between(start, [])
+            expect(await between(start + 10_000, secrets)).toEqual(quiet)
+            expect(await lastSequence(t.scope.id, { memberId: t.members.gm, owner: true })).toBe(await lastSequence(t.scope.id, bia))
+        } finally {
+            now.mockRestore()
+        }
+    })
+    it("a ordem continua crescente no mesmo instante e depois das sequências antigas", async () => {
+        const now = vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000)
+        try {
+            const old = await commitRoll(t.scope, who("ana"), roll())
+            await DiceRolls.collection.updateOne({ rollId: old.entry.result.rollId }, { $set: { sequence: 7 } })
+            const saved = await Promise.all([1, 2, 3].map(() => commitRoll(t.scope, who("ana"), roll())))
+            const order = saved.map((s) => s.entry.sequence)
+            expect(new Set(order).size).toBe(3)
+            expect(ids(await history("gm")).at(-1)).toBe(old.entry.result.rollId)
+        } finally {
+            now.mockRestore()
+        }
     })
     it("registro antigo é público e valor desconhecido é negado, na consulta e ao vivo", async () => {
         const { entry } = await commitRoll(t.scope, who("ana"), roll())
