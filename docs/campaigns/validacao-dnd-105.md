@@ -43,7 +43,10 @@ As diferenças são entre os três navegadores na mesma máquina, com margem de 
 
 ## Importação
 
-`pnpm sound:import` em simulação leu os 27 arquivos, conferiu os SHA-256 e consultou o storage configurado no `.env`: 27 ausentes, nada gravado. O envio com `--apply` depende de autorização.
+Em 22/12/2026, com autorização do dono, `pnpm sound:import --apply` enviou as 27 faixas ao bucket `dndicas`. Uma nova simulação releu os objetos: 27 íntegras, 0 ausentes, 0 divergentes.
+
+- **Destino:** endpoint, bucket e região do `.env` do repositório são iguais aos da integração **Storage S3** no banco que ele usa e às variáveis do contêiner de produção. O banco de produção é outro e não foi consultado: se a integração tiver sido alterada nele, o acervo precisa ser importado também no destino dela.
+- **Leitura pelo app:** num teste temporário, com a rota e o cliente de storage reais e um banco em memória, um jogador de uma campanha nova baixou as 27 faixas por `GET /sound/files/[id]` (86.693.719 bytes), todas com o SHA-256 do índice. Quem não é da campanha recebeu 404.
 
 ## Reprodução
 
@@ -60,4 +63,4 @@ Requer `ffprobe` no PATH, além das dependências do [laboratório de mapas](ben
 - O corte de rede do Playwright não encerra um WebSocket nem um SSE já abertos. O roteiro fecha a conexão antes do corte e descarta os avisos durante a queda. A volta da assinatura do Pusher foi coberta por teste automatizado.
 - Safari, iOS, Firefox e aparelhos físicos não foram testados. O celular é um Chromium em tela estreita.
 - A emenda da repetição em MP3 não foi avaliada de ouvido.
-- Storage, Pusher e proxy de produção não foram exercitados.
+- Pusher e proxy de produção não foram exercitados. A reprodução no navegador usou os mesmos MP3 num storage local; no storage real, foi conferida a leitura pela rota.
