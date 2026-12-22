@@ -1,5 +1,5 @@
 import { edit } from "../../table/editor/schema"
-import { tileCache, type VisionMetrics } from "../vision-assets"
+import { tileCache, type PreviewRaster, type VisionMetrics } from "../vision-assets"
 import { loggerFor } from "@/lib/logger"
 import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
 import { fragments, memoryDelta } from "../../vision/reconciliation"
@@ -42,7 +42,7 @@ type Peer = {
     pendingLight?: () => Promise<void>
     lightEpoch?: number
     /** O último recorte provisório enviado, que mudou algum pixel e ainda precisa ser desfeito. */
-    lit?: { text: string; at: number }
+    lit?: { signature: string; text: string; at: number }
     /** Um gesto que o destinatário acompanha pediu a prévia: ela sai mesmo idêntica, para não expirar no cliente. */
     renewLight?: boolean
     map?: { mapId: string; mapVersionId: string }
@@ -391,12 +391,25 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const drags = [...active]
             const compose = (list: typeof drags) =>
                 view.preview(list.flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender })))) ?? view.lights
-            const crop = (list: typeof drags, frame?: Perspective["lights"][]) =>
-                tiles.preview(view, compose(list), Object.keys(p.tiles ?? {}), measured, frame)
-            // Os blocos ficam prontos em qualquer ordem; ordenados, recortes iguais têm o mesmo texto.
-            const serialize = (parts: Awaited<ReturnType<typeof crop>>) =>
-                JSON.stringify(Object.fromEntries(Object.entries(parts).sort(([a], [b]) => (a < b ? -1 : 1))))
-            let changes: Awaited<ReturnType<typeof tiles.preview>>
+            // Recortes desta atualização, ainda sem compressão: a composição escolhida reaproveita o que já foi comparado.
+            const known: PreviewRaster[] = []
+            const crop = async (list: typeof drags, frame?: Perspective["lights"][]) => {
+                const raster = await tiles.raster(view, compose(list), Object.keys(p.tiles ?? {}), measured, frame, known)
+                known.push(raster)
+                return raster
+            }
+            const halted = () => {
+                if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return true
+                // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
+                if (spatialWrites) {
+                    renderLights(id, p, false)
+                    return true
+                }
+                return pruneLights(id, p)
+            }
+            // Repetir o mesmo recorte a cada quadro de um gesto oculto denunciaria o movimento.
+            const recent = () => !p.renewLight && !!p.lit && Date.now() - p.lit.at < LIGHT_RENEWAL
+            let raster: PreviewRaster, text: string
             try {
                 // Um gesto oculto que não muda a composição dos demais fica fora: a caixa dele mudaria a grade do recorte.
                 // Compare com e sem ele, e não o gesto sozinho: duas luzes sobrepostas só escurecem a área se ambas saírem.
@@ -404,34 +417,35 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 for (const drag of drags.length > 1 ? drags.filter(([, d]) => d.hidden) : []) {
                     const rest = effective.filter((other) => other !== drag)
                     const frame = [compose(effective), compose(rest)]
-                    if (serialize(await crop(effective, frame)) === serialize(await crop(rest, frame))) effective = rest
+                    if ((await crop(effective, frame)).signature === (await crop(rest, frame)).signature) effective = rest
                 }
-                changes = effective.length ? await crop(effective) : {}
+                raster = await crop(effective)
+                if (halted()) return
+                // Pixels iguais aos do último envio: nada a comprimir, só a renovar se for a hora.
+                const same = p.lit?.signature === raster.signature ? p.lit : undefined
+                if (same && recent()) return
+                text = same?.text ?? JSON.stringify(await tiles.encode(raster, measured))
             } catch (error) {
                 // A prévia é descartável: sem ela, o gesto segue e a reconstrução ao soltar entrega a luz.
                 log.warn({ err: error }, "campaign.vision.light-failed")
                 return
             }
-            if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return
-            // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
-            if (spatialWrites) return renderLights(id, p, false)
-            if (pruneLights(id, p)) return
-            const sending = performance.now()
-            const text = serialize(changes)
-            const renew = p.renewLight
+            if (halted()) return
+            // A compressão pode igualar pixels quase idênticos.
+            if (p.lit?.text === text && recent()) return
+            const sending = performance.now(),
+                count = Object.keys(raster.parts).length
             p.renewLight = false
-            // Repetir o mesmo recorte a cada quadro de um gesto oculto denunciaria o movimento.
-            if (!renew && p.lit?.text === text && Date.now() - p.lit.at < LIGHT_RENEWAL) return
-            if (!Object.keys(changes).length) endLight(id, p)
+            if (!count) endLight(id, p)
             else {
-                p.lit = { text, at: Date.now() }
+                p.lit = { signature: raster.signature, text, at: Date.now() }
                 for (let i = 0; i < text.length; i += 32000)
                     link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
             }
             log.info(
                 measurement({
                     ...measured,
-                    tiles: Object.keys(changes).length,
+                    tiles: count,
                     sendMs: performance.now() - sending,
                     bytes: Buffer.byteLength(text),
                 }),

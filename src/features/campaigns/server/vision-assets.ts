@@ -4,7 +4,7 @@ import { readAsset } from "./map-assets"
 import { snapshot } from "./maps"
 import { cropRaw, previewStep, rasterVisibility as rasterize, sceneOf, type Prepared, type Rect } from "./vision-raster"
 import { visionPool } from "./vision-pool"
-import type { PreviewResult, TilesResult } from "./vision-worker"
+import type { EncodeResult, PreviewRegion, PreviewResult, TilesResult } from "./vision-worker"
 
 export async function pixels(key: string, check?: () => Promise<void>) {
     const stream = await readAsset(key)
@@ -36,6 +36,8 @@ export type VisionMetrics = {
 }
 /** Bloco da prévia de luz: retângulo `r` no mapa e a imagem reduzida (`""` = retângulo escuro). */
 export type PreviewPart = { r: Rect; d: string }
+/** Prévia ainda sem compressão. `signature` igual = mesmos pixels nos mesmos retângulos. */
+export type PreviewRaster = { lights: string; grid: string; signature: string; parts: Record<string, PreviewRegion> }
 export async function protectedImage(image: Image, view: Perspective) {
     const { width, height } = image.info
     const data = Buffer.alloc(width * height * 4)
@@ -106,20 +108,22 @@ export function changedLights(before: Perspective["lights"], after: Perspective[
  * Prévia de luz durante o gesto: só a região das luzes que mudaram, em resolução reduzida, recortada
  * aos pontos alterados. Blocos sem mudança ficam de fora; os pontos fora do recorte confirmado nunca aparecem.
  * `frame`: composições que definem a área e a grade; com o mesmo `frame`, recortes de luzes diferentes são comparáveis.
+ * `known`: recortes já prontos da mesma perspectiva; com luzes, área e grade iguais, o pronto é devolvido.
  */
-export async function previewTiles(
+export async function rasterPreview(
     image: Image,
     view: Perspective,
     lights: Perspective["lights"],
     keys: string[],
     metrics?: VisionMetrics,
     frame: Perspective["lights"][] = [lights],
-) {
+    known: PreviewRaster[] = [],
+): Promise<PreviewRaster> {
     const next = { ...view, lights },
         framed = frame.map((lights) => ({ ...view, lights })),
-        changes: Record<string, PreviewPart> = {},
+        empty: PreviewRaster = { lights: JSON.stringify(lights), grid: "", signature: "[]", parts: {} },
         boxes = frame.flatMap((lights) => changedLights(view.lights, lights) ?? [])
-    if (!boxes.length) return changes
+    if (!boxes.length) return empty
     const box = {
         left: Math.min(...boxes.map((b) => b.left)),
         top: Math.min(...boxes.map((b) => b.top)),
@@ -137,27 +141,53 @@ export async function previewTiles(
             bottom = Math.min(y + 256, image.info.height, box.bottom)
         if (right > left && bottom > top) regions.push([key, [left, top, right - left, bottom - top]])
     }
-    if (!regions.length) return changes
+    if (!regions.length) return empty
     const step = previewStep(regions.reduce((n, [, r]) => n + r[2] * r[3], 0)),
-        pool = visionPool(),
+        grid = JSON.stringify([step, regions]),
+        ready = known.find((r) => r.grid === grid && r.lights === empty.lights)
+    if (metrics) metrics.step = step
+    if (ready) return ready
+    const pool = visionPool(),
         id = pool.register(image),
         scene = sceneOf(view),
         nextScene = sceneOf(next)
-    if (metrics) metrics.step = step
-    await Promise.all(
+    const rendered = await Promise.all(
         regions.map(async ([key, rect]) => {
             const run = await pool.run<PreviewResult>({ kind: "preview", image: id, scene, next: nextScene, rect, step }, "preview")
             if (metrics) {
                 metrics.rasterMs += run.result.rasterMs
-                metrics.encodeMs += run.result.encodeMs
                 metrics.queueMs += run.queueMs
                 metrics.pixels += run.result.pixels
                 metrics.mode = run.mode
             }
-            if (run.result.region) changes[key] = run.result.region
+            return [key, run.result.region] as const
         }),
     )
-    return changes
+    const parts = rendered.flatMap(([key, region]) => (region ? [[key, region] as const] : []))
+    return {
+        ...empty,
+        grid,
+        signature: JSON.stringify(parts.map(([key, { r, width, height, hash }]) => [key, r, width, height, hash])),
+        parts: Object.fromEntries(parts),
+    }
+}
+/** Comprime a prévia escolhida para envio. */
+export async function encodePreview(image: Image, raster: PreviewRaster, metrics?: VisionMetrics): Promise<Record<string, PreviewPart>> {
+    const pool = visionPool(),
+        id = pool.register(image)
+    return Object.fromEntries(
+        await Promise.all(
+            Object.entries(raster.parts).map(async ([key, { r, width, height, data }]) => {
+                if (!data) return [key, { r, d: "" }] as const
+                const run = await pool.run<EncodeResult>({ kind: "encode", image: id, data, width, height }, "preview")
+                if (metrics) {
+                    metrics.encodeMs += run.result.encodeMs
+                    metrics.queueMs += run.queueMs
+                }
+                return [key, { r, d: run.result.d }] as const
+            }),
+        ),
+    )
 }
 /** Blocos por tarefa da reconstrução: um mapa grande não monopoliza um worker. */
 const TILES_PER_TASK = 8
@@ -257,15 +287,20 @@ export function tileCache(campaignId: string) {
         return tiles
     }
     return Object.assign(get, {
-        async preview(
+        async raster(
             view: Perspective,
             lights: Perspective["lights"],
             keys: string[],
             metrics?: VisionMetrics,
             frame?: Perspective["lights"][],
-        ) {
+            known?: PreviewRaster[],
+        ): Promise<PreviewRaster> {
+            if (!source || disposed) return { lights: "", grid: "", signature: "[]", parts: {} }
+            return rasterPreview(await source, view, lights, keys, metrics, frame, known)
+        },
+        async encode(raster: PreviewRaster, metrics?: VisionMetrics) {
             if (!source || disposed) return {}
-            return previewTiles(await source, view, lights, keys, metrics, frame)
+            return encodePreview(await source, raster, metrics)
         },
         /** Libera o snapshot dos workers e os caches no fechamento da sala. */
         dispose() {

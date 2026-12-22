@@ -34,7 +34,8 @@ import { daylight } from "@/features/campaigns/vision/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
-import type { previewTiles } from "@/features/campaigns/server/vision-assets"
+import type { encodePreview, rasterPreview } from "@/features/campaigns/server/vision-assets"
+import { visionPool } from "@/features/campaigns/server/vision-pool"
 import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
 // "group": o token "b" fica oculto dos jogadores, no mesmo grupo de "a" e com luz própria.
@@ -42,17 +43,46 @@ const reading = vi.fn(async () => {})
 // "both": como "hidden", mas "c" também leva uma tocha, que o jogador pode arrastar.
 let torches: false | "pair" | "dark" | "group" | "hidden" | "both" = false
 let hiddenIntensity = 1
+let hiddenReach = 2
 // A luz de "b" começa no mesmo ponto da tocha de "c".
 let overlapped = false
+let playerView: Perspective | undefined
 const secret = () => torches === "hidden" || torches === "both"
 const grouped = () => (torches === "group" || secret() ? "g" : undefined)
 let enemy = false
 type Lights = Perspective["lights"]
 const preview = vi.fn(async (_view: Perspective, lights: Lights, ..._: unknown[]): Promise<object> => ({ origins: lights.map((l) => l.origin.x) }))
 const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
+// Recorte simulado: o próprio conteúdo é a assinatura. O recorte real já traz a sua.
+const raster = async (...args: Parameters<typeof preview>) => {
+    const parts = await preview(...args)
+    return "signature" in parts ? parts : { signature: JSON.stringify(parts), parts }
+}
+const encode = vi.fn(async (raster: { parts: object }): Promise<object> => raster.parts)
 vi.mock("@/features/campaigns/server/vision-assets", () => ({
-    tileCache: () => Object.assign((...args: unknown[]) => rasterize(...args), { preview, dispose() {} }),
+    tileCache: () =>
+        Object.assign((...args: unknown[]) => rasterize(...args), {
+            raster: (...args: Parameters<typeof preview>) => raster(...args),
+            encode: (raster: { parts: object }) => encode(raster),
+            dispose() {},
+        }),
 }))
+/** Recorte e compressão reais para o jogador, com o único bloco do mapa; os demais não recebem prévia. */
+async function realTiles() {
+    const assets: { rasterPreview: typeof rasterPreview; encodePreview: typeof encodePreview } = await vi.importActual(
+        "@/features/campaigns/server/vision-assets",
+    )
+    const image = { data: Buffer.alloc(256 * 256 * 3, 255), info: { width: 256, height: 256, channels: 3 } }
+    preview.mockImplementation((view, lights, _keys, _metrics, frame, known) => {
+        const keys = view === playerView ? ["0:0"] : []
+        return assets.rasterPreview(image as never, view, lights, keys, undefined, frame as Lights[] | undefined, known as never)
+    })
+    encode.mockImplementation((raster) => assets.encodePreview(image as never, raster as never))
+    return () => {
+        preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
+        encode.mockImplementation(async (raster) => raster.parts)
+    }
+}
 import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
@@ -114,7 +144,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                               ...t,
                               id: "b".repeat(24),
                               position: overlapped ? { x: 1, y: 2 } : { x: 9, y: 10 },
-                              light: torches !== "dark" ? { ...light, intensity: secret() ? hiddenIntensity : 1 } : undefined,
+                              light: torches !== "dark" ? { ...light, bright: hiddenReach, dim: hiddenReach / 2, intensity: secret() ? hiddenIntensity : 1 } : undefined,
                               groupId: grouped(),
                           },
                       ]
@@ -132,6 +162,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                     : (geometry ?? emptyGraph()),
                 initialGrid,
             )(torches ? actor.id : "p")
+            if (actor.id === "p") playerView = view
             observe.receive(view, { mapId: "m", mapVersionId: "v" })
         }
         return Response.json({
@@ -444,12 +475,7 @@ it.each(["apagada", "sem efeito na tela", "parada com efeito"])(
     },
 )
 it.each(["jogador", "mestre"])("escurece a área quando a tocha e a luz oculta sobrepostas saem juntas, com o %s por último", async (last) => {
-    const assets: { previewTiles: typeof previewTiles } = await vi.importActual("@/features/campaigns/server/vision-assets")
-    const image = { data: Buffer.alloc(256 * 256 * 3, 255), info: { width: 256, height: 256, channels: 3 } }
-    // Recorte real, com o único bloco do mapa.
-    preview.mockImplementation((view, lights, _keys, _metrics, frame) =>
-        assets.previewTiles(image as never, view, lights, ["0:0"], undefined, frame as Lights[] | undefined),
-    )
+    const restore = await realTiles()
     overlapped = true
     try {
         const { reserve, move } = await torchRoom("both")
@@ -472,7 +498,49 @@ it.each(["jogador", "mestre"])("escurece a área quando a tocha e a luz oculta s
         expect(parts()[0].r.slice(0, 2)).toEqual([0, 0])
     } finally {
         overlapped = false
-        preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
+        restore()
+    }
+})
+it("compara os recortes sem comprimir e reaproveita o escolhido quando a luz oculta não tem efeito", async () => {
+    const restore = await realTiles()
+    const run = vi.spyOn(visionPool(), "run")
+    // Acesa, mas fraca demais para mudar algum pixel, e sempre dentro do alcance da tocha.
+    overlapped = true
+    hiddenReach = 0.25
+    hiddenIntensity = 1e-9
+    try {
+        const { reserve, move } = await torchRoom("both")
+        const lights = () => send.mock.calls.filter(([id, m]) => id === "2" && m.type === "terrain-preview")
+        const kinds = () => run.mock.calls.map(([task]) => task.kind)
+        const settle = () => new Promise((r) => setTimeout(r, 100))
+        const player = await reserve("2"),
+            master = await reserve("1")
+        run.mockClear()
+        move("2", player, 61, 1)
+        await vi.waitFor(() => expect(lights()).toHaveLength(1))
+        expect(kinds()).toEqual(["preview", "encode"])
+        run.mockClear()
+        move("1", master, 31, 1)
+        await settle()
+        // Nada muda para o jogador: um recorte por composição comparada, sem terceiro recorte nem compressão.
+        expect(kinds()).toEqual(["preview", "preview"])
+        expect(lights()).toHaveLength(1)
+        run.mockClear()
+        move("2", player, 71, 2)
+        await vi.waitFor(() => expect(lights()).toHaveLength(2))
+        expect(kinds()).toEqual(["preview", "preview", "encode"])
+        run.mockClear()
+        // Tocha parada: a renovação reenvia o recorte já comprimido.
+        move("2", player, 71, 3)
+        await vi.waitFor(() => expect(lights()).toHaveLength(3))
+        expect(kinds()).not.toContain("encode")
+        expect(lights()[2][1].chunk).toBe(lights()[1][1].chunk)
+    } finally {
+        overlapped = false
+        hiddenIntensity = 1
+        hiddenReach = 2
+        run.mockRestore()
+        restore()
     }
 })
 it("renova a luz de um grupo oculto parado antes de ela expirar no cliente", async () => {
