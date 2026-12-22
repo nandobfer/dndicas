@@ -184,9 +184,10 @@ export function connectCommands(content: PlanContent, { from, to, label = "" }: 
     const tree = planTree(content)
     const target = tree.byId.get(to)
     const link = (source: string, text = ""): PlanCommand => ({ type: "connect", path: { id: newId(), from: source, to, label: text } })
-    // Voltar a um ponto anterior não muda a ordem de ninguém.
-    if (!target || tree.positionOf(from) > tree.positionOf(to)) return [link(from, label)]
+    if (!target) return [link(from, label)]
     const siblings = tree.childrenOf(target.parentId)
+    // Só um irmão anterior, ou algo dentro dele, toma o lugar da ordem. Voltar ou chegar de outro lugar não muda de onde o destino vem.
+    if (!forwardSources(siblings, [{ id: "", from, to, label, choice: false }], tree).has(to)) return [link(from, label)]
     const routes = planRoutes(content)
     const sources = siblingSources(siblings, routes, tree).get(to) ?? []
     const line = [from, ...tree.ancestorsOf(from).map((node) => node.id)]

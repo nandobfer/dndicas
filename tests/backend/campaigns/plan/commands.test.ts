@@ -180,6 +180,18 @@ describe("ações compostas", () => {
         expect(connectCommands(before, { from: P("c"), to: P("b") }, newId)).toHaveLength(1)
     })
 
+    it("ligar a partir de outro capítulo grava só o caminho pedido, e a cena continua livre para mudar de lugar", () => {
+        const base = plan(add("um", "chapter"), add("dois", "chapter"), add("um-s", "session", "um"), add("dois-s", "session", "dois"), add("dois-c", "scene", "dois"))
+        const choice = add("um-m", "milestone", "um", { milestone: { conditions: [], choices: [{ id: P("ir"), text: "Ir", entryIds: [], targetId: P("dois-c") }], consequences: [] } })
+        for (const before of [base, applyPlan(base, [choice])]) {
+            const after = applyPlan(before, connectCommands(before, { from: P("um-s"), to: P("dois-c") }, newId))
+            expect(after.paths.map((path) => [path.from, path.to])).toEqual([[P("um-s"), P("dois-c")]])
+            const tree = planTree(after)
+            expect(siblingSources(tree.childrenOf(P("dois")), planRoutes(after), tree).get(P("dois-c"))).toEqual([P("dois-s")])
+            expect(node(applyPlan(after, [move("dois-c", "dois-s")]), "dois-c").parentId).toBe(P("dois-s"))
+        }
+    })
+
     it("uma rota que volta ao destino não faz ele perder de onde vinha", () => {
         const before = plan(add("x", "chapter"), add("a", "chapter"), add("b", "chapter"), add("c", "chapter"), add("c1", "milestone", "c", { milestone: { conditions: [], choices: [{ id: P("volta"), text: "Voltar", entryIds: [], targetId: P("b") }], consequences: [] } }), connect("c", "b"))
         const sources = (content: PlanContent) => siblingSources(planTree(content).childrenOf(null), planRoutes(content), planTree(content)).get(P("b"))
