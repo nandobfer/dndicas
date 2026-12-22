@@ -125,6 +125,12 @@ export function useTableEditor(
             )
                 control?.focus()
         })
+    /** Tokens saem na hora, num só comando que o desfazer recupera. Desenhos na seleção ainda pedem confirmação. */
+    function remove() {
+        const cmd: Group = { action: "delete", targets: refs }
+        if (ds.length) ask(cmd)
+        else if (!blocked) mutation.mutate(cmd)
+    }
     const common = commands(
         editable ? () => copy(() => copySelection(refs, groupCenter(tokens, ds, grid), grid.size)) : undefined,
         paste && control
@@ -135,7 +141,7 @@ export function useTableEditor(
               }
             : undefined,
         editable ? () => mutation.mutate({ action: "duplicate", targets: refs }) : undefined,
-        editable ? () => ask({ action: "delete", targets: refs }) : undefined,
+        editable ? remove : undefined,
         actions.undo,
         actions.redo,
     )

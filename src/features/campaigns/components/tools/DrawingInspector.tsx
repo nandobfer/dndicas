@@ -54,7 +54,7 @@ export function DrawingInspector({
     return (
         <section
             aria-label="Desenhos da cena"
-            className="pointer-events-auto absolute left-16 top-2 z-20 max-h-[calc(100%-2rem)] w-[min(320px,calc(100%-7rem))] space-y-2 overflow-auto rounded-xl border border-white/15 bg-slate-950/90 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
+            className="pointer-events-auto absolute left-[var(--toolbar-space,4rem)] top-2 z-20 max-h-[calc(100%-2rem)] w-[min(320px,calc(100%_-_var(--toolbar-space,4rem)_-_3rem))] space-y-2 overflow-auto rounded-xl border border-white/15 bg-slate-950/90 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
         >
             <div className="flex items-center justify-between gap-2">
                 <h2 className="font-semibold">Desenhos e anotações</h2>

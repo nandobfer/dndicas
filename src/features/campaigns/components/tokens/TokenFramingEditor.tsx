@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
+import { Slider } from "@/components/ui/opex/slider"
 import { framedImage, normalizeFraming } from "../../tokens/geometry"
 import { rotate, add } from "../../maps/geometry"
 import { initialFrame, type View } from "../../tokens/schema"
@@ -7,10 +8,12 @@ export function TokenFramingEditor({
     item,
     save,
     label,
+    disabled,
 }: {
     item: Pick<View, "image" | "name" | "rotation" | "flipX" | "framing" | "circle" | "color" | "size">
     save: (frame: View["framing"]) => void
     label?: string
+    disabled?: boolean
 }) {
     const [frame, set] = useState(item.framing),
         drag = useRef<{ x: number; y: number } | null>(null)
@@ -31,6 +34,7 @@ export function TokenFramingEditor({
                     transform: `rotate(${item.rotation}deg)`,
                 }}
                 onPointerDown={(e) => {
+                    if (disabled) return
                     e.currentTarget.setPointerCapture(e.pointerId)
                     drag.current = add(rotate({ x: e.clientX, y: e.clientY }, -item.rotation), rect, -1)
                 }}
@@ -64,22 +68,25 @@ export function TokenFramingEditor({
                     }}
                 />
             </div>
-            <label>
-                Escala{" "}
-                <input
-                    className="w-full accent-primary"
-                    type="range"
+            <div className="space-y-1">
+                <span className="flex justify-between text-xs font-semibold">
+                    Escala <span className="tabular-nums text-muted-foreground">{Math.round(frame.scale * 100)}%</span>
+                </span>
+                <Slider
+                    aria-label="Escala"
                     min={1}
                     max={10}
                     step={0.05}
                     value={frame.scale}
-                    onChange={(e) => set(normalizeFraming({ ...frame, scale: +e.target.value }))}
+                    disabled={disabled}
+                    formatValue={(scale) => `${Math.round(scale * 100)}%`}
+                    onChange={(scale) => set(normalizeFraming({ ...frame, scale }))}
                 />
-            </label>
-            <Button variant="ghost" onClick={() => set(initialFrame)}>
+            </div>
+            <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => set(initialFrame)}>
                 Restaurar enquadramento
             </Button>
-            <Button type="button" onClick={() => save(frame)}>
+            <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={() => save(frame)}>
                 {label ?? "Salvar enquadramento"}
             </Button>
         </div>

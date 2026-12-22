@@ -122,15 +122,13 @@ export function MapViewport({
                         "Carregando mapa…"
                     )}
                 </div>
-            ) : (
+            ) : tool === "align" || tool === "snap" ? (
                 <div className="pointer-events-none absolute inset-x-2 bottom-1 mx-auto w-fit rounded-lg bg-black/70 px-3 py-1 text-center text-xs text-white/90">
                     {tool === "align"
                         ? "Laranja: origem · Azul: 4 células · Verde: ajuste distante · Roxo: girar · Ctrl/⌘: precisão"
-                        : tool === "snap"
-                          ? "Segure Shift para mover livremente"
-                          : "Roda: zoom · Espaço + arrastar: mover"}
+                        : "Segure Shift para mover livremente"}
                 </div>
-            )}
+            ) : null}
         </div>
     )
 }

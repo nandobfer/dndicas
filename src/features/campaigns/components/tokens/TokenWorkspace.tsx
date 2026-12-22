@@ -288,7 +288,7 @@ function Session({
         window.addEventListener('campaign-place',start);return()=>window.removeEventListener('campaign-place',start)
     })
     function remove() {
-        ask({ action: "delete", targets })
+        submit({ action: "delete", targets })
     }
     function submit(cmd: Command) {
         commit(cmd)
@@ -424,6 +424,15 @@ function Session({
         </>
     )
     const top = draft && editingWalls ? data?.barriers : data
+    const notices: string[] = []
+    if (!draft && control && !watch && (realtime.offline || drawings.error))
+        notices.push(
+            realtime.offline
+                ? "Ferramentas em tempo real indisponíveis. Verifique a conexão e tente novamente."
+                : "Desenhos indisponíveis agora. Tente novamente em instantes.",
+        )
+    if (error || (tokenRealtime.offline && !realtime.offline))
+        notices.push(error ? "Tokens indisponíveis. Reconectando…" : "Sincronização lenta. Aguardando atualização.")
     return (
         <div
             className="relative flex min-h-48 min-w-0 flex-1"
@@ -512,7 +521,7 @@ function Session({
                 </Button>
             )}
             {data?.vision?.empty && (
-                <p className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 rounded-xl bg-black/80 p-3 text-white">
+                <p className="pointer-events-none absolute bottom-20 left-1/2 -translate-x-1/2 rounded-xl bg-black/80 p-3 text-white">
                     {Object.keys(data.vision.memory?.parts ?? {}).length
                         ? "Sem visão atual. Você vê apenas as áreas lembradas."
                         : "Sem visão. Peça ao mestre para configurar uma criatura para você."}
@@ -539,7 +548,7 @@ function Session({
                 />
             )}
             {draft && outdated && (
-                <Button className="absolute bottom-8 left-16" onClick={reload}>
+                <Button className="absolute bottom-8 left-[var(--toolbar-space,4rem)]" onClick={reload}>
                     Cena alterada · Revisar sem perder rascunho
                 </Button>
             )}
@@ -676,16 +685,6 @@ function Session({
                             <Button onClick={drawings.discard}>Descartar</Button>
                         </div>
                     )}
-                    {(realtime.offline || drawings.error) && (
-                        <span
-                            role="status"
-                            className="pointer-events-none absolute bottom-8 right-2 max-w-[min(320px,60%)] rounded bg-black/80 p-2 text-right text-xs text-amber-300"
-                        >
-                            {realtime.offline
-                                ? "Ferramentas em tempo real indisponíveis. Verifique a conexão e tente novamente."
-                                : "Desenhos indisponíveis agora. Tente novamente em instantes."}
-                        </span>
-                    )}
                 </>
             )}
             {!draft && drawingConfirm && (
@@ -726,22 +725,23 @@ function Session({
                 />
             )}
             {placing && (
-                <Button className="absolute bottom-8 left-16" onClick={escape}>
+                <Button className="absolute bottom-8 left-[var(--toolbar-space,4rem)]" onClick={escape}>
                     Posicionar {placing.name} · Cancelar
                 </Button>
             )}
-            {(error || (tokenRealtime.offline && !realtime.offline)) && (
-                <span
-                    role="status"
-                    className="pointer-events-none absolute bottom-8 right-2 rounded bg-black/80 p-2 text-xs text-amber-300"
-                >
-                    {error ? "Tokens indisponíveis. Reconectando…" : "Sincronização lenta. Aguardando atualização."}
-                </span>
+            {!!notices.length && (
+                <div className="pointer-events-none absolute inset-x-16 bottom-2 z-10 flex flex-col items-center gap-1 text-center text-xs text-amber-300">
+                    {notices.map((notice) => (
+                        <span key={notice} role="status" className="max-w-80 rounded-lg bg-black/80 px-3 py-1.5">
+                            {notice}
+                        </span>
+                    ))}
+                </div>
             )}
             {data?.conflicts.length ? (
                 <Button
                     variant="destructive"
-                    className="absolute bottom-8 left-16"
+                    className="absolute bottom-8 left-[var(--toolbar-space,4rem)]"
                     onClick={() =>
                         ask({
                             action: "discard",
@@ -823,7 +823,12 @@ function Session({
                                                     table.focus()
                                                 } else submit(cmd)
                                             }}
-                                            remove={draft ? remove : () => table.common[3].run?.()}
+                                            remove={() => {
+                                                if (draft) return remove()
+                                                open(undefined)
+                                                table.common[3].run?.()
+                                                table.focus()
+                                            }}
                                         />
                                     )
                                 )}
@@ -833,7 +838,7 @@ function Session({
                     document.body,
                 )}
             {mini && (
-                <Button className="absolute bottom-8 left-16" onClick={() => minimize(false)}>
+                <Button className="absolute bottom-8 left-[var(--toolbar-space,4rem)]" onClick={() => minimize(false)}>
                     Restaurar · {title}
                 </Button>
             )}
@@ -841,7 +846,7 @@ function Session({
                 <ConfirmDialog
                     open
                     onOpenChange={() => ask(undefined)}
-                    title={confirm.action === "delete" ? "Remover seleção da cena?" : "Descartar as alterações conflitantes da preparação?"}
+                    title="Descartar as alterações conflitantes da preparação?"
                     variant="destructive"
                     confirmLabel="Confirmar"
                     onConfirm={() => {

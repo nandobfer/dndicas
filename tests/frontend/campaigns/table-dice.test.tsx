@@ -7,11 +7,13 @@ import { TableContext, TableSession } from "@/features/campaigns/table/realtime/
 import { DiceProvider, TableDiceOverlay } from "@/features/campaigns/components/dice/TableDiceOverlay"
 import type { Campaign } from "@/features/campaigns/types"
 import type { SurfaceEvents } from "@/features/dice-roller/visual/dice-surface"
+import { DiceRollerFab } from "@/features/dice-roller/components/dice-roller-fab"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { DICE_TYPES } from "@/features/dice-roller/types"
 import { api } from "@/lib/api"
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
 vi.mock('@/features/dice-roller/visual/preview-surface',()=>({mountPreview:()=>({update:vi.fn(),dispose:vi.fn()})}))
+vi.mock("@/features/dice-roller/components/dice-roll-context", () => ({ useDiceRoller: () => ({ openManual: vi.fn() }) }))
 let events: SurfaceEvents
 const surface = vi.hoisted(() => ({ roll: vi.fn(), dispose: vi.fn() }))
 vi.mock("@/features/dice-roller/visual/shared-surface", () => ({
@@ -38,6 +40,7 @@ function Table() {
         <DiceContext.Provider value={dice}>
             <div id="campaign-history-controls" />
             <TableDiceOverlay />
+            <DiceRollerFab />
         </DiceContext.Provider>
     )
 }
@@ -132,7 +135,7 @@ it("compartilha histórico, composição e registros mesmo com a barra recolhida
     expect(screen.getByRole("complementary")).toHaveTextContent("Força +3")
     fireEvent.keyDown(screen.getByRole("complementary"), { key: "Escape" })
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull())
-    click("Dados")
+    click("Expandir dados")
     expect(screen.getByLabelText("Remover d20")).toBeTruthy()
     click("Histórico de dados")
     expect(screen.getByRole("button", { name: "Histórico de rolagens" })).toHaveAttribute("aria-expanded", "true")
@@ -238,6 +241,10 @@ it("só reenvia a mesma composição quando a operação está comprovadamente a
     setup()
     click("Adicionar d8")
     click("Jogar")
+    click("Recolher dados")
+    await act(() => vi.advanceTimersByTimeAsync(300))
+    expect(screen.queryByLabelText("Adicionar d8")).toBeNull()
+    expect(screen.getByText(/Aguardando confirmação/)).toBeTruthy()
     let offline = true
     vi.mocked(api.get).mockImplementation(async (url) => {
         if (!url.endsWith("/rolls") && offline) throw Error("queda")

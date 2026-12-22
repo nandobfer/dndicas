@@ -4,6 +4,7 @@ import { createPortal } from "react-dom"
 import * as React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GlobalFabGroup } from "@/features/dice-roller/components/global-fab-group"
+import { registerTableDice } from "@/features/dice-roller/components/table-dice-fab"
 import { FAB_ORDER_STORAGE_KEY } from "@/features/dice-roller/components/fab-order"
 import { OWLBEAR_CATALOG_EMBED_STORAGE_KEY } from "@/features/owlbear/hooks/use-is-owlbear-catalog-embed"
 
@@ -113,6 +114,20 @@ describe("GlobalFabGroup", () => {
     it("esconde o Agente Opex quando ele não está liberado", async () => {
         opexEnabled.value = false
         expect(await renderedOrder()).toEqual(["dice", "search"])
+    })
+
+    it("na mesa de campanha, mostra Dados só enquanto a barra está recolhida", async () => {
+        const HIDDEN = "[body:has([data-campaign-table])_&]:hidden"
+        await renderedOrder()
+        const slot = screen.getByRole("button", { name: "Dice FAB" }).closest("[data-fab-id]")!
+        expect(slot).toHaveClass(HIDDEN)
+        let release = () => {}
+        act(() => {
+            release = registerTableDice(vi.fn())
+        })
+        expect(slot).not.toHaveClass(HIDDEN)
+        act(() => release())
+        expect(slot).toHaveClass(HIDDEN)
     })
 
     it("um clique simples abre o botão normalmente", async () => {

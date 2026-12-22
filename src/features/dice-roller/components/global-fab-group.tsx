@@ -7,6 +7,7 @@ import { SortableContext, rectSortingStrategy, useSortable } from "@dnd-kit/sort
 import { CSS } from "@dnd-kit/utilities"
 import { cn } from "@/core/utils"
 import { DiceRollerFab } from "./dice-roller-fab"
+import { useTableDiceExpand } from "./table-dice-fab"
 import { GlobalSearchFAB } from "@/components/ui/global-search-fab"
 import { OpexFab, useOpexFabEnabled } from "@/features/opex-agent/components/OpexFab"
 import { useIsOwlbearAvailable } from "@/features/owlbear/hooks/use-is-owlbear-available"
@@ -32,13 +33,15 @@ export function onlyFromOwnDom(listeners: DndListeners | undefined): DndListener
 }
 
 function SortableFab({ id, disabled, children, suppressClick }: { id: FabId; disabled: boolean; children: React.ReactNode; suppressClick: React.RefObject<boolean> }) {
+    // Na mesa de campanha, o botão de dados só aparece com a barra de dados recolhida.
+    const tableDice = !!useTableDiceExpand()
     const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled })
     return (
         <div
             ref={setNodeRef}
             data-fab-id={id}
             style={{ transform: CSS.Translate.toString(transform), transition }}
-            className={cn("relative touch-manipulation", id === "dice" && "[body:has([data-campaign-table])_&]:hidden", isDragging && "z-10 cursor-grabbing opacity-80")}
+            className={cn("relative touch-manipulation", id === "dice" && !tableDice && "[body:has([data-campaign-table])_&]:hidden", isDragging && "z-10 cursor-grabbing opacity-80")}
             // O clique que encerra um arraste não deve abrir o botão.
             onClickCapture={(event) => {
                 if (!suppressClick.current) return

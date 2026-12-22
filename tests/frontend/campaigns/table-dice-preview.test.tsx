@@ -1,9 +1,9 @@
 /** @vitest-environment happy-dom */
 import { it, expect, afterEach } from "vitest"
-import { screen, cleanup, fireEvent } from "@testing-library/react"
-import { click, mount, update } from "./dice-fixture"
+import { screen, cleanup, fireEvent, waitFor } from "@testing-library/react"
+import { click, mount, update, view, openManual } from "./dice-fixture"
 afterEach(cleanup)
-it("preserva as identidades ao remover o dado do meio e oferece a mesma ação sem WebGL", () => {
+it("preserva as identidades ao remover o dado do meio e oferece a mesma ação sem WebGL", async () => {
     const send = mount()
     expect(screen.queryByText("Jogar")).toBeNull()
     expect(screen.getAllByLabelText(/^Adicionar d/)).toHaveLength(7)
@@ -16,7 +16,8 @@ it("preserva as identidades ao remover o dado do meio e oferece a mesma ação s
     expect(screen.getByText(/Usando miniaturas/)).toBeTruthy()
     expect(document.querySelector('[style*="d6-body.png"]')).toBeTruthy()
     click("Recolher dados")
-    click("Dados")
+    await waitFor(() => expect(screen.queryByLabelText("Adicionar d6")).toBeNull())
+    click("Expandir dados")
     expect(ids()).toEqual([a, c])
     expect(send).not.toHaveBeenCalled()
     fireEvent.click(screen.getAllByLabelText("Jogar dados · d6")[0])
@@ -42,4 +43,14 @@ it("envia à prévia as faces físicas da vantagem e do percentil na cor local",
     )
     click("Limpar")
     expect(screen.queryByText("Jogar")).toBeNull()
+})
+it("ao desmontar recolhida, devolve o botão global de dados à janela de rolagem", () => {
+    mount()
+    expect(screen.queryByRole("button", { name: "Expandir dados" })).toBeNull()
+    click("Recolher dados")
+    expect(screen.getByRole("button", { name: "Expandir dados" })).toBeTruthy()
+    view.hide()
+    expect(screen.queryByRole("button", { name: "Expandir dados" })).toBeNull()
+    click("Abrir rolagem de dados")
+    expect(openManual).toHaveBeenCalledOnce()
 })

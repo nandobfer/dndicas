@@ -324,6 +324,18 @@ it("limpa apenas imagens sem referência na cena ou no histórico reversível", 
     expect(await collectOrphans(id, "gm")).toBe(true)
     expect(m.remove).toHaveBeenCalledExactlyOnceWith("livre")
 })
+it("exclui dois tokens de uma vez e um único desfazer restaura ambos", async () => {
+    await call(add())
+    await call(add())
+    const before = (await read()).items
+    expect(before).toHaveLength(2)
+    const targets = references(before).map((ref) => ({ ...ref, type: "token" }))
+    expect((await publishEdit("group", { action: "delete", targets })).status).toBe(200)
+    const gone = await read()
+    expect(gone.items).toHaveLength(0)
+    expect((await call({ action: "undo", operation: gone.undo })).status).toBe(200)
+    expect((await read()).items.map((t) => t.id).sort()).toEqual(before.map((t) => t.id).sort())
+})
 async function read(draft = false): Promise<Board> {
     const r = await call(undefined, { draft })
     expect(r.status).toBe(200)

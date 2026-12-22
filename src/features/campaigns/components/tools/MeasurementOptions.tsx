@@ -33,7 +33,7 @@ export function MeasurementOptions({
     return (
         <section
             aria-label="Opções de medição"
-            className="pointer-events-auto absolute left-16 top-2 z-20 max-h-[calc(100%-2rem)] w-80 overflow-auto max-w-[calc(100%-6rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
+            className="pointer-events-auto absolute left-[var(--toolbar-space,4rem)] top-2 z-20 max-h-[calc(100%-2rem)] w-80 overflow-auto max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_2rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
         >
             {snap && <SnapOptions {...snap} />}
             <div role="group" aria-label="Tipo de medição" className="flex flex-wrap gap-1">

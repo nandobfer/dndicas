@@ -59,6 +59,27 @@ function setupEditor(stamp?: string, doors?: NonNullable<Parameters<typeof useTa
     )
     return { ...h, canvas, room, command, toWorldClient, token, drawing }
 }
+it("exclui só tokens na hora, num único comando, e confirma quando há desenho na seleção", async () => {
+    const { result, command, token, drawing } = setupEditor()
+    const del = () => act(() => void result.current.shortcut(new KeyboardEvent("keydown", { code: "Delete", key: "Delete" })))
+    act(() => result.current.editor.select([tokenRef(token), drawingRef(drawing)]))
+    del()
+    expect(result.current.confirm?.targets).toHaveLength(2)
+    expect(command).not.toHaveBeenCalled()
+    act(() => result.current.ask(undefined))
+    act(() => result.current.editor.select([tokenRef(token)]))
+    act(() => void result.current.shortcut(new KeyboardEvent("keydown", { code: "Backspace", key: "Backspace" })))
+    expect(command).not.toHaveBeenCalled()
+    del()
+    expect(result.current.confirm).toBeUndefined()
+    await waitFor(() =>
+        expect(command).toHaveBeenCalledExactlyOnceWith(
+            "group",
+            expect.objectContaining({ action: "delete", targets: [tokenRef(token)] }),
+            expect.any(String),
+        ),
+    )
+})
 it("projeta o cursor parado com a câmera atual ao colar", async () => {
     const { result, canvas, command, toWorldClient, drawing } = setupEditor()
     act(() => result.current.editor.select([drawingRef(drawing)]))

@@ -2,8 +2,11 @@ import { MousePointer2, Hand, Undo2, Redo2, Plus, Shapes, MapPin, Ruler, Pencil,
 import { Button } from "@/components/ui/opex/button"
 import { type Panel } from "../tokens/TokenToolbar"
 import type { ToolMode } from "../../tools/shortcuts"
+import { useToolbarGrid } from "../../hooks/useToolbarGrid"
 import type { TableTools } from "../../hooks/useTableTools"
 
+/** Linha acima do primeiro botão de cada grupo; não ocupa célula da grade. */
+const group = "relative before:absolute before:inset-x-1.5 before:-top-[3px] before:h-px before:bg-white/20"
 const strip = (label: string) => label.replace(/ \(.*\)$/, "")
 export function TableToolbar({
     extra,
@@ -48,13 +51,16 @@ export function TableToolbar({
             ownerOnly: true,
         },
     ]
+    const { ref, rows } = useToolbarGrid()
     return (
         <div
             role="toolbar"
             aria-label="Ferramentas da mesa"
             aria-orientation="vertical"
+            ref={ref}
+            style={{ gridTemplateRows: `repeat(${rows}, 2.25rem)` }}
             onClick={() => focus?.()}
-            className="absolute left-2 top-2 z-20 flex max-h-[calc(100%-1rem)] flex-col items-center gap-1 overflow-y-auto rounded-2xl border border-white/15 bg-slate-950/80 p-1.5 text-white shadow-xl backdrop-blur-xl [scrollbar-width:thin] [&>button]:size-9 [&>button]:shrink-0 [&>button]:rounded-xl [&>button]:p-0"
+            className="absolute left-2 top-2 z-20 grid grid-flow-col gap-1 rounded-2xl border border-white/15 bg-slate-950/80 p-1.5 text-white shadow-xl backdrop-blur-xl [&>button]:size-9 [&>button]:shrink-0 [&>button]:rounded-xl [&>button]:p-0"
         >
             {items
                 .filter((item) => !item.ownerOnly || tools.owner)
@@ -64,7 +70,7 @@ export function TableToolbar({
                     return (
                         <Button
                             key={target}
-                            className={target === "pointer" ? "mt-1 border-t border-white/20" : ""}
+                            className={target === "pointer" ? group : ""}
                             size="sm"
                             variant={active ? "default" : "ghost"}
                             title={label}
@@ -82,9 +88,9 @@ export function TableToolbar({
                     )
                 })}
             {extra}
-            <span className="my-0.5 h-px w-7 shrink-0 bg-white/20" />
             {tools.owner && (
                 <Button
+                    className={group}
                     variant="ghost"
                     title="Adicionar token"
                     aria-label="Adicionar token"
@@ -94,11 +100,24 @@ export function TableToolbar({
                     <Plus />
                 </Button>
             )}
-            <Button variant="ghost" title="Camadas" aria-label="Camadas" disabled={disabled} onClick={() => open("layers")}>
+            <Button
+                className={tools.owner ? "" : group}
+                variant="ghost"
+                title="Camadas"
+                aria-label="Camadas"
+                disabled={disabled}
+                onClick={() => open("layers")}
+            >
                 <Layers />
             </Button>
-            <span className="my-0.5 h-px w-7 shrink-0 bg-white/20" />
-            <Button variant="ghost" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" disabled={disabled || !undo} onClick={undo}>
+            <Button
+                className={group}
+                variant="ghost"
+                title="Desfazer (Ctrl+Z)"
+                aria-label="Desfazer"
+                disabled={disabled || !undo}
+                onClick={undo}
+            >
                 <Undo2 />
             </Button>
             <Button variant="ghost" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer" disabled={disabled || !redo} onClick={redo}>
