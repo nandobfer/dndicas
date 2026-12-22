@@ -121,6 +121,8 @@ export type PartDoc = {
     cut?: number
     /** Continuação de uma linha de planilha dividida: tantos caracteres do começo repetem o fim da parte anterior. */
     overlap?: number
+    /** Aba e número da linha dividida: iguais em todos os pedaços dela, e só neles. */
+    line?: string
     /** Conteúdo que gerou o resultado: igual em outra versão, o resultado é copiado sem nova chamada. */
     inputHash?: string
     failure?: MaterialFailure

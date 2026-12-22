@@ -227,6 +227,12 @@ describe("recebimento", () => {
         expect(await inside("Rahadin Ireena")).toEqual([[2, "Ireena"], [3, "Rahadin"]])
         // Em linhas diferentes, não.
         expect(await hitsOf("nota Rahadin")).toEqual([])
+        // Nem na linha de mesmo número de outra aba.
+        await send("abas.xlsx", xlsx([[`Argynvost ${filling(64000)}`]], [[`Vladimir ${filling(64000)}`]], [["Kasimir"]]))
+        await drain()
+        expect((await search("Vladimir")).groups[0]!.hits).toHaveLength(1)
+        expect(await hitsOf("Argynvost Vladimir")).toEqual([])
+        expect(await hitsOf("Vladimir Kasimir")).toEqual([])
     })
 
     it("a página que passa do teto diz quanto ficou de fora", async () => {

@@ -16,6 +16,8 @@ export interface ReadUnit {
     cut?: number
     /** Caracteres do começo que repetem o fim da parte anterior. */
     overlap?: number
+    /** Aba e número da linha de planilha dividida: iguais em todos os pedaços dela. */
+    line?: string
 }
 export interface Opened {
     total: number

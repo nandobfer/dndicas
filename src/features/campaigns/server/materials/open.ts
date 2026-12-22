@@ -47,6 +47,7 @@ function draft(job: Job, n: number, unit: ReadUnit, failure?: MaterialFailure): 
         tables: unit.tables ?? [],
         ...(unit.row !== undefined ? { row: unit.row } : {}),
         ...(unit.cut ? { cut: unit.cut } : {}),
+        ...(unit.line ? { line: unit.line } : {}),
         ...(unit.overlap ? { overlap: unit.overlap } : {}),
         // Com texto do arquivo e uma figura (`vision`), o texto já vale enquanto a descrição não chega.
         state: failure ? "failed" : unit.need ? "pending" : "done",

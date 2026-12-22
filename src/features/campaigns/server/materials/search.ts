@@ -51,18 +51,18 @@ export async function searchMaterials(master: Master, input: z.infer<typeof sear
         const any = { $or: words.map((word) => ({ fold: { $regex: word } })) }
         // Uma linha de planilha dividida em partes vale como uma só: as palavras podem estar em pedaços diferentes.
         const split = await parts()
-            .aggregate<{ _id: { version: string; row: number } }>(
+            .aggregate<{ _id: { version: string; line: string } }>(
                 [
-                    { $match: { version: { $in: versionIds }, row: { $exists: true }, ...any } },
-                    { $group: { _id: { version: "$version", row: "$row" }, pieces: { $sum: 1 }, ...Object.fromEntries(words.map((word, i) => [`w${i}`, { $max: { $regexMatch: { input: "$fold", regex: { $literal: word } } } }])) } },
-                    { $match: { pieces: { $gt: 1 }, ...Object.fromEntries(words.map((_, i) => [`w${i}`, true])) } },
+                    { $match: { version: { $in: versionIds }, line: { $exists: true }, ...any } },
+                    { $group: { _id: { version: "$version", line: "$line" }, ...Object.fromEntries(words.map((word, i) => [`w${i}`, { $max: { $regexMatch: { input: "$fold", regex: { $literal: word } } } }])) } },
+                    { $match: Object.fromEntries(words.map((_, i) => [`w${i}`, true])) },
                     { $sort: { _id: 1 } },
                     { $limit: PARTS + 1 },
                 ],
                 { maxTimeMS: 15000 },
             )
             .toArray()
-        rows = await run({ $or: [all, ...split.map(({ _id: { version, row } }) => ({ version, row, ...any }))] })
+        rows = await run({ $or: [all, ...split.map(({ _id: { version, line } }) => ({ version, line, ...any }))] })
     }
     // Mapas e imagens são achados pela descrição.
     const pictures = await marks().find({ version: { $in: versionIds }, type: { $in: ["map", "image"] } }).sort({ version: 1, order: 1 }).limit(2000).toArray()

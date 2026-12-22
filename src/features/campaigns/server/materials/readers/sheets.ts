@@ -33,8 +33,8 @@ function piecesOf(line: string): { text: string; overlap: number }[] {
  */
 function blocks(name: string, rows: readonly (readonly unknown[])[]): ReadUnit[] {
     const out: ReadUnit[] = []
-    const push = (label: string, text: string, row: number, overlap = 0) => {
-        out.push({ kind: "sheet", label: `${name} · ${label}`, text, row, ...(overlap ? { overlap } : {}), tables: out.length ? [] : [{ title: name, start: 0 }] })
+    const push = (label: string, text: string, row: number, split: Pick<ReadUnit, "line" | "overlap"> = {}) => {
+        out.push({ kind: "sheet", label: `${name} · ${label}`, text, row, ...split, tables: out.length ? [] : [{ title: name, start: 0 }] })
         if (out.length > MATERIAL_LIMITS.parts) throw new ReaderError("too-long")
     }
     let from = 1
@@ -53,7 +53,7 @@ function blocks(name: string, rows: readonly (readonly unknown[])[]): ReadUnit[]
         if (line.length > MATERIAL_LIMITS.partChars) {
             close()
             const pieces = piecesOf(line)
-            pieces.forEach((piece, i) => push(`linha ${from} (parte ${i + 1} de ${pieces.length})`, piece.text, from, piece.overlap))
+            pieces.forEach((piece, i) => push(`linha ${from} (parte ${i + 1} de ${pieces.length})`, piece.text, from, { line: `${name}:${from}`, overlap: piece.overlap }))
             from++
             continue
         }
