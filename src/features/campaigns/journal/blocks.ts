@@ -261,13 +261,21 @@ export function setTaskChecked(source: string, index: number, checked: boolean):
     return edited(source, [{ start, end: start + match[0].length, value: `${match[1]}[${checked ? "x" : " "}]` }])
 }
 
-/** Imagens do diário que aparecem no texto (`#diario-imagem:<id>`), sem repetir. Definição que nenhuma imagem usa não conta. */
-export function bodyImages(source: string): string[] {
-    if (!source.includes("![")) return []
+/** Destino de cada nó que tem um; a referência recebe o da definição que ela usa. */
+function destinations(source: string): { type: string; url: string }[] {
     const nodes = nodesOf(parseMarkdown(source))
     const definitions = new Map<string | undefined, string | undefined>()
     for (const node of nodes) if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url)
-    return [...new Set(nodes.flatMap((node) => parseJournalImage(node.type === "image" ? node.url : node.type === "imageReference" ? definitions.get(node.identifier) : null) ?? []))]
+    return nodes.flatMap((node) => {
+        const url = node.type === "imageReference" || node.type === "linkReference" ? definitions.get(node.identifier) : node.url
+        return url ? [{ type: node.type, url }] : []
+    })
+}
+
+/** Imagens do diário que aparecem no texto (`#diario-imagem:<id>`), sem repetir. Definição que nenhuma imagem usa não conta. */
+export function bodyImages(source: string): string[] {
+    if (!source.includes("![")) return []
+    return [...new Set(destinations(source).flatMap(({ type, url }) => (type === "image" || type === "imageReference" ? (parseJournalImage(url) ?? []) : [])))]
 }
 
 function unescaped(url: string) {
@@ -278,11 +286,13 @@ function unescaped(url: string) {
     }
 }
 
-/** Confere se o texto cita um arquivo de algum jeito, apareça ou não: no texto cru e nos destinos já lidos (escapes, entidades e `%`). */
-export function citesAsset(source: string): (assetId: string) => boolean {
-    const urls = nodesOf(parseMarkdown(source)).flatMap(({ url }) => (url ? [url, unescaped(url)] : []))
-    const text = [source, ...urls].join("\n").toLowerCase()
-    return (assetId) => text.includes(assetId.toLowerCase())
+/**
+ * Quantas vezes o texto cita um arquivo, apareça ou não: no texto cru e nos destinos já lidos (escapes, entidades e `%`). Serve
+ * para comparar dois textos; para saber se a imagem aparece, use `bodyImages`.
+ */
+export function assetCitations(source: string): (assetId: string) => number {
+    const text = [source, ...destinations(source).flatMap(({ url }) => [url, unescaped(url)])].join("\n").toLowerCase()
+    return (assetId) => text.split(assetId.toLowerCase()).length - 1
 }
 
 /** Plugin do `react-markdown`: entrega o bloco lido e o número de cada tarefa aos componentes da tela. */

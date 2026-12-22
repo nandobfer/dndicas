@@ -72,6 +72,54 @@ describe("blocos privados e reveláveis", () => {
         expect((await seen(entry.id, U.gm)).images.map((file) => file.id)).toContain(hidden)
     })
 
+    it.each([
+        ["em texto comum", (id: string) => `Arquivo ${id}.`, "![Cofre](#diario-imagem:ID)"],
+        ["em código", (id: string) => `\`![x](#diario-imagem:${id})\``, "![Cofre](#diario-imagem:ID)"],
+        ["num link", (id: string) => `[planta](#diario-imagem:${id})`, "![Cofre](#diario-imagem:ID)"],
+        ["num link com a mesma definição da imagem", (id: string) => `[planta][p]\n\n[p]: #diario-imagem:${id}`, "![Cofre][p]"],
+    ])("imagem de bloco oculto com o código %s no texto público não chega ao jogador", async (_form, text, hiddenImage) => {
+        const hidden = await image("Planta")
+        const entry = await published({ kind: "location", title: "Cripta", body: `> [!segredo] O duque\n> ${hiddenImage.replace("ID", hidden)}\n\n${text(hidden)}`, attachments: [hidden] })
+        expect(await seen(entry.id)).toMatchObject({ images: [], attachments: [] })
+        expect((await preview(entry.id)).entry.images).toEqual([])
+        expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toEqual([])
+        expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
+        expect((await seen(entry.id, U.gm)).images.map((file) => file.id)).toEqual([hidden])
+    })
+
+    it("anexo aberto continua público: o bloco oculto não o cita, ou a imagem também aparece por definição", async () => {
+        const [linked, shown] = [await image("Planta"), await image("Fachada")]
+        const body = `[planta](#diario-imagem:${linked}) ![Fachada][f]\n\n> [!segredo] O duque\n> ![x](#diario-imagem:${shown})\n\n[f]: #diario-imagem:${shown}`
+        const entry = await published({ kind: "location", title: "Cripta", body, attachments: [linked, shown] })
+        const player = await seen(entry.id)
+        expect(player.attachments.map((file) => file.id)).toEqual([linked, shown])
+        expect(player.images.map((file) => file.id)).toEqual([shown])
+        for (const id of [linked, shown]) expect((await journal(`entries/${entry.id}/attachments/${id}`, "GET", undefined, { as: U.A })).status).toBe(200)
+    })
+
+    it("entradas mais recentes sem imagem da campanha não tiram as outras da galeria", async () => {
+        const [first, second] = [await image("Fachada"), await image("Porão")]
+        const oldest = await published({ kind: "location", title: "Cripta", body: `![Fachada](#diario-imagem:${first})` })
+        const newest = await published({ kind: "location", title: "Torre", body: `![Porão](#diario-imagem:${second})` })
+        const base = (await JournalEntries.findById(newest.id).lean())!
+        // Todas no mesmo instante: a paginação depende do desempate pelo id.
+        const later = new Date(Date.now() + 60_000)
+        const copy = (index: number) => {
+            const body = index % 2 ? "![x](https://exemplo.com/x.png)" : "`![x](#diario-imagem:y)`"
+            return { ...base, _id: new mongoose.Types.ObjectId(), operation: op(), updatedAt: later, draft: { ...base.draft, body }, publication: { ...base.publication!, body, publishedAt: later } }
+        }
+        await JournalEntries.collection.insertMany(Array.from({ length: 410 }, (_, index) => copy(index)) as never)
+        for (const as of [U.A, U.gm]) {
+            const items = (await read(journal("gallery", "GET", undefined, { as }))) as { id: string }[]
+            expect(items.map((item) => item.id)).toEqual([`${newest.id}-${second}`, `${oldest.id}-${first}`])
+        }
+
+        // Com 201 entradas ilustradas, o limite vale para elas.
+        const body = `![x](#diario-imagem:${first})`
+        await JournalEntries.updateMany({ campaignId: base.campaignId, updatedAt: later }, { $set: { "publication.body": body } }, { timestamps: false })
+        expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toHaveLength(200)
+    })
+
     it("definição repetida que nada usa também não sai", async () => {
         const [open, hidden] = [await image("Fachada"), await image("Mapa do cofre")]
         const entry = await published({ kind: "location", title: "Cripta", body: `![Fachada][mapa]\n\n[mapa]: #diario-imagem:${open}\n\n[mapa]: #diario-imagem:${hidden} "Mapa do cofre"` })

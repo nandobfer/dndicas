@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { HIDDEN_ALIAS, hideAliases, mentions } from "../../journal/aliases"
-import { citesAsset, hasHiddenMarker, hasRevealable, setBlockRevealed, setTaskChecked, withoutHiddenBlocks, withoutUnusedDefinitions } from "../../journal/blocks"
+import { assetCitations, bodyImages, hasHiddenMarker, hasRevealable, setBlockRevealed, setTaskChecked, withoutHiddenBlocks, withoutUnusedDefinitions } from "../../journal/blocks"
 import type { JournalBlockAction } from "../../journal/schema"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalSealed } from "../../models/journal"
 import { missing } from "../access"
@@ -33,11 +33,12 @@ export const maskLabels = (text: string, secretsOf: Map<string, string[]>) =>
           })
         : text
 
-/** Anexos sem as imagens que só aparecem em blocos ocultos (o texto visível já vem sem as definições que ele não usa). */
+/** Anexos sem os que um bloco oculto cita, a menos que a imagem também apareça no texto visível: o código solto nele não conta. */
 export function publicAttachments(attachments: string[], body: string, visible: string): string[] {
-    const cited = citesAsset(withoutUnusedDefinitions(body))
-    const shown = citesAsset(visible)
-    return attachments.filter((id) => shown(id) || !cited(id))
+    const all = assetCitations(withoutUnusedDefinitions(body))
+    const open = assetCitations(withoutHiddenBlocks(body))
+    const shown = new Set(bodyImages(visible))
+    return attachments.filter((id) => shown.has(id.toLowerCase()) || all(id) === open(id))
 }
 
 export const secretNames = (content: Pick<JournalEntryContent, "aliases">) => (content.aliases ?? []).flatMap((alias) => (alias.secret ? [alias.name] : []))

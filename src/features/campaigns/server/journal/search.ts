@@ -80,31 +80,43 @@ export async function timeline(viewer: JournalViewer): Promise<JournalTimelineIt
 
 const imageFilter = { status: "ready", mime: { $regex: "^image/" } }
 
+const GALLERY_ENTRIES = 200
+
+/** O limite conta entradas com imagem da campanha. O filtro só acha candidatas (imagem externa ou em código também passa), lidas em páginas. */
 export async function gallery(viewer: JournalViewer): Promise<JournalGalleryItem[]> {
     const root = viewer.owner ? "draft" : "publication"
-    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), $and: [{ $or: [{ [`${root}.attachments.0`]: { $exists: true } }, { [`${root}.body`]: { $regex: "!\\[" } }] }] })
-        .sort(recentSort(viewer))
-        .limit(200)
-        .lean<JournalEntryDoc[]>()
-    const files = docs.map((doc) => {
-        const content = contentOf(doc, viewer)
-        return content ? assetsOf(content) : []
-    })
-    const ids = files.flat()
-    if (!ids.length) return []
-    const assets = new Map((await Assets.find({ ...imageFilter, campaignId: viewer.campaignId, _id: { $in: [...new Set(ids)] } }).select({ name: 1, thumbnail: 1 }).lean()).map((asset) => [String(asset._id), asset]))
-    const seen = new Set<string>()
-    return docs.flatMap((doc, index) => {
-        const content = contentOf(doc, viewer)
-        const entryId = String(doc._id)
-        return files[index]!.flatMap((assetId) => {
-            const asset = assets.get(assetId)
-            if (!asset || seen.has(`${entryId}:${assetId}`)) return []
-            seen.add(`${entryId}:${assetId}`)
-            const url = withBasePath(`/api/campaigns/${viewer.campaignId}/journal/entries/${entryId}/attachments/${assetId}`)
-            return [{ id: `${entryId}-${assetId}`, entryId, entryKind: kindOf(doc, viewer), entryTitle: content!.title, name: asset.name, url, thumbnailUrl: asset.thumbnail ? `${url}?thumbnail=1` : null }]
+    const filter = { ...journalVisibilityFilter(viewer), $and: [{ $or: [{ [`${root}.attachments.0`]: { $exists: true } }, { [`${root}.body`]: { $regex: "!\\[" } }] }] }
+    const items: JournalGalleryItem[] = []
+    let after: Record<string, unknown>[] = []
+    for (let entries = 0; ; ) {
+        const docs = await JournalEntries.find({ ...filter, $and: [...filter.$and, ...after] })
+            .sort(recentSort(viewer))
+            .limit(GALLERY_ENTRIES)
+            .lean<JournalEntryDoc[]>()
+        const files = docs.map((doc) => {
+            const content = contentOf(doc, viewer)
+            return content ? assetsOf(content) : []
         })
-    })
+        const ids = [...new Set(files.flat())]
+        const found = ids.length ? await Assets.find({ ...imageFilter, campaignId: viewer.campaignId, _id: { $in: ids } }).select({ name: 1, thumbnail: 1 }).lean() : []
+        const assets = new Map(found.map((asset) => [String(asset._id), asset]))
+        for (const [index, doc] of docs.entries()) {
+            const entryId = String(doc._id)
+            const images = files[index]!.flatMap((assetId) => {
+                const asset = assets.get(assetId)
+                if (!asset) return []
+                const url = withBasePath(`/api/campaigns/${viewer.campaignId}/journal/entries/${entryId}/attachments/${assetId}`)
+                return [{ id: `${entryId}-${assetId}`, entryId, entryKind: kindOf(doc, viewer), entryTitle: contentOf(doc, viewer)!.title, name: asset.name, url, thumbnailUrl: asset.thumbnail ? `${url}?thumbnail=1` : null }]
+            })
+            items.push(...images)
+            if (images.length && ++entries === GALLERY_ENTRIES) return items
+        }
+        const last = docs.at(-1)
+        if (!last || docs.length < GALLERY_ENTRIES) return items
+        // A próxima página começa depois da última lida, na ordem de `recentSort`.
+        const [field, value] = viewer.owner ? ["updatedAt", last.updatedAt] : ["publication.publishedAt", last.publication!.publishedAt]
+        after = [{ $or: [{ [field]: { $lt: value } }, { [field]: value, _id: { $lt: last._id } }] }]
+    }
 }
 
 /** Ids de tudo o que o leitor vê: quem devolve contagens a partir daqui sabe exatamente de quais fontes elas dependem. */
