@@ -9,7 +9,8 @@ import type { MaddoxJournalImageDto } from "../../journal-types"
 import { useMaddoxJournalImages } from "../../hooks/useMaddoxJournal"
 import { GameSceneImage } from "../game/GameSceneImage"
 import { journalAnchor } from "./journal-links"
-import { JournalItemCard, JournalListState, LoadMore, SeekNotice } from "./JournalLists"
+import { GalleryGrid, GalleryItem } from "@/features/campaign-shared/journal/GalleryGrid"
+import { JournalListState, LoadMore, SeekNotice } from "./JournalLists"
 import { JournalTargetLink, useJournalAnchor } from "./journal-navigation"
 import { useScrollToAnchor, useSeekAnchor } from "./use-journal-hash-target"
 
@@ -55,28 +56,22 @@ export function JournalImageGallery({ campaignId, color, kind }: { campaignId: s
     return (
         <div className="space-y-4">
             <SeekNotice {...seek} />
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Imagens da campanha" data-testid="journal-images">
+            <GalleryGrid label="Imagens da campanha">
                 {items.map((image) => {
                     const anchor = journalAnchor.image(image.id)
                     const origin = image.npc ? `Retrato de ${image.npc.name}` : (image.situationLabel ?? MADDOX_JOURNAL_IMAGE_SOURCE_LABELS[image.source])
                     return (
-                        <JournalItemCard key={image.id} anchor={anchor} highlighted={target === anchor} color={color} testId={`journal-image-${image.id}`}>
-                            <header className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <span className="font-semibold" style={{ color }}>
-                                    {image.turnNumber > 0 ? `Turno ${image.turnNumber}` : "Antes da mesa"}
-                                </span>
-                                <span className="text-white/60">{origin}</span>
-                            </header>
+                        <GalleryItem key={image.id} anchor={anchor} highlighted={target === anchor} color={color} testId={`journal-image-${image.id}`} when={image.turnNumber > 0 ? `Turno ${image.turnNumber}` : "Antes da mesa"} origin={origin}>
                             <GameSceneImage image={{ ...asSceneImage(image), situationLabel: null }} color={color} />
                             {image.npc ? (
                                 <JournalTargetLink campaignId={campaignId} target={{ npcId: image.npc.id }} className="inline-flex items-center gap-1 text-xs text-white/70 hover:text-white" data-testid="journal-image-npc-link">
                                     <UserRound className="h-3.5 w-3.5" aria-hidden /> Ver NPC
                                 </JournalTargetLink>
                             ) : null}
-                        </JournalItemCard>
+                        </GalleryItem>
                     )
                 })}
-            </div>
+            </GalleryGrid>
             <LoadMore hasMore={Boolean(images.hasNextPage)} loading={images.isFetchingNextPage} onLoad={() => void images.fetchNextPage()} />
         </div>
     )

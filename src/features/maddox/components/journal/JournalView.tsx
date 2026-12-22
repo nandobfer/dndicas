@@ -1,10 +1,11 @@
 "use client"
 
 import { useState } from "react"
-import { BookMarked, BookOpen, Image as ImageIcon, MapPin, ScrollText, Search, UserRound, Users } from "lucide-react"
+import { BookMarked, BookOpen, Image as ImageIcon, MapPin, ScrollText, UserRound, Users } from "lucide-react"
 import { Markdown } from "@/components/ui/opex/markdown"
 import { GlassCard as Card, GlassCardContent as CardContent, GlassCardHeader as CardHeader, GlassCardTitle as CardTitle } from "@/components/ui/glass-card"
-import { IntegrationTabs, type IntegrationTabDef } from "@/features/integrations/components/tabs/IntegrationTabs"
+import type { IntegrationTabDef } from "@/features/integrations/components/tabs/IntegrationTabs"
+import { JournalLayout } from "@/features/campaign-shared/journal/JournalLayout"
 import type { MaddoxJournalSummaryDto } from "../../journal-types"
 import { rigorColor } from "../campaigns/campaign-visuals"
 import { AnimatedExpand } from "../AnimatedExpand"
@@ -19,7 +20,7 @@ import { JournalSearch } from "./JournalSearch"
 import { JournalStateCard } from "./JournalStateCard"
 import { announceJournalHash } from "./use-journal-hash-target"
 
-export const journalErrorStatus = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status
+export { journalErrorStatus } from "@/features/campaign-shared/journal/JournalWindowShell"
 
 /**
  * Corpo do diário (busca, abas e a situação da campanha), comum à página `/campanhas-maddox/[id]/diario` e à janela da mesa
@@ -45,29 +46,30 @@ export function JournalView({ summary }: { summary: MaddoxJournalSummaryDto }) {
     ]
 
     return (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)]" data-testid="journal-view">
-            <div className="min-w-0 space-y-6">
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Search className="h-4 w-4" style={{ color }} aria-hidden /> Buscar no diário
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <JournalSearch
-                            campaignId={summary.campaignId}
-                            color={color}
-                            term={term}
-                            onTermChange={setTerm}
-                            onNavigate={() => {
-                                setTerm("")
-                                if (!navigation.local) announceJournalHash()
-                            }}
-                        />
-                    </CardContent>
-                </Card>
-
-                <IntegrationTabs tabs={tabs} active={tab} onSelect={navigation.selectTab} pendingTab={null} onConfirmDiscard={() => undefined} onCancelDiscard={() => undefined} label="Seções do diário">
+        <JournalLayout
+            color={color}
+            tabs={tabs}
+            tab={tab}
+            onSelectTab={navigation.selectTab}
+            search={
+                <JournalSearch
+                    campaignId={summary.campaignId}
+                    color={color}
+                    term={term}
+                    onTermChange={setTerm}
+                    onNavigate={() => {
+                        setTerm("")
+                        if (!navigation.local) announceJournalHash()
+                    }}
+                />
+            }
+            aside={
+                <>
+                    <JournalStateCard summary={summary} color={color} />
+                    <SettingCard summary={summary} color={color} />
+                </>
+            }
+        >
                     {tab === "capitulos" && <JournalChapterList campaignId={summary.campaignId} color={color} />}
                     {tab === "imagens" && (
                         <div className="space-y-4">
@@ -90,14 +92,7 @@ export function JournalView({ summary }: { summary: MaddoxJournalSummaryDto }) {
                         </div>
                     )}
                     {tab === "grupo" && <JournalPartyList campaignId={summary.campaignId} color={color} myMemberId={summary.myMemberId} />}
-                </IntegrationTabs>
-            </div>
-
-            <aside className="space-y-6" aria-label="Situação da campanha">
-                <JournalStateCard summary={summary} color={color} />
-                <SettingCard summary={summary} color={color} />
-            </aside>
-        </div>
+        </JournalLayout>
     )
 }
 
