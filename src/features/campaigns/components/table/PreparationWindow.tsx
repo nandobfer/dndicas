@@ -15,6 +15,7 @@ export function PreparationWindow({
     editor = false,
     wide = false,
     hidden = false,
+    attention = 0,
 }: {
     title: string
     children: ReactNode
@@ -22,8 +23,15 @@ export function PreparationWindow({
     editor?: boolean
     wide?: boolean
     hidden?: boolean
+    /** Muda quando alguém pede a janela de novo: minimizada, ela volta com tudo o que estava aberto. */
+    attention?: number
 }) {
     const [mini, minimize] = useState(false)
+    const [called, answer] = useState(attention)
+    if (called !== attention) {
+        answer(attention)
+        minimize(false)
+    }
     const visible = useContext(PreparationVisible) && !hidden && !mini
     const guard = useRef<CloseGuard | null>(null)
     return createPortal(

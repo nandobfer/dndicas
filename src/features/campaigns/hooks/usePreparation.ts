@@ -5,6 +5,7 @@ import { isAxiosError } from "axios"
 import { api, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import type { Campaign } from "../types"
+import { campaignJournalKey } from "./useCampaignJournal"
 import { useRefreshOnShow } from "./useRefreshOnShow"
 
 /** `active: false` (aba oculta da Preparação) desliga o polling; ao voltar, a consulta atualiza em segundo plano. */
@@ -55,7 +56,11 @@ export function usePreparation<T>(campaign: Campaign, kind: "characters" | "npcs
         onError: (err) => {
             if (err.cause !== "PORTRAIT_UNAVAILABLE") toast.error(err.message)
         },
-        onSettled: () => client.invalidateQueries({ queryKey }),
+        // Os registros do mundo e o diário mostram nome, retrato e vínculo das fichas.
+        onSettled: () => {
+            void client.invalidateQueries({ queryKey: campaignJournalKey(campaign.me.userId, campaign.id) })
+            return client.invalidateQueries({ queryKey })
+        },
     })
     return {
         query,

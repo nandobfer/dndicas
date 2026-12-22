@@ -2,13 +2,17 @@
 
 import { createContext, useContext } from "react"
 import Link from "next/link"
-import { CalendarClock, EyeOff, History, Link2, Mic, Pencil, Send, Trash2 } from "lucide-react"
+import { CalendarClock, EyeOff, History, Link2, Mic, Pencil, Send, SquareArrowOutUpRight, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { JournalItemCard, JournalText } from "@/features/campaign-shared/journal/JournalLists"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../journal/constants"
 import { journalAnchor } from "../../journal/links"
 import type { JournalEntryDto } from "../../journal/types"
+import { isWorldKind } from "../../world/constants"
+import { preparationHref } from "../../world/links"
+import { requestOpenPreparation } from "../../world/open-preparation"
+import { usePreparationNavigation } from "../preparation/preparation-navigation"
 import { CampaignJournalTargetLink } from "./journal-navigation"
 import { EntryKindChip, EntryStatusChip, MasterBadges, TagList } from "./journal-ui"
 
@@ -33,6 +37,9 @@ export const formatSourceAt = (at: number) => new Date(at).toLocaleString("pt-BR
 export function JournalEntryCard({ entry, campaignId, color, highlighted, showKind = false }: { entry: JournalEntryDto; campaignId: string; color: string; highlighted: boolean; showKind?: boolean }) {
     const master = useJournalMaster()
     const anchor = journalAnchor.entry(entry.id)
+    // Dentro da própria central o registro já está aberto.
+    const inPreparation = usePreparationNavigation() !== null
+    const openInPreparation = !inPreparation && entry.master && isWorldKind(entry.kind)
     return (
         <JournalItemCard anchor={anchor} highlighted={highlighted} color={color} dimmed={Boolean(entry.master && !entry.master.published)} testId={`journal-entry-${entry.id}`}>
             <header className="flex flex-wrap items-start gap-2">
@@ -92,31 +99,53 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
                 </ul>
             )}
             <TagList tags={entry.tags} />
-            {master && entry.master && (
+            {entry.master && (master || openInPreparation) && (
                 <footer className="flex flex-wrap gap-1 border-t border-white/10 pt-2">
-                    <Button size="sm" variant="ghost" onClick={() => master.edit(entry)} disabled={master.busy}>
-                        <Pencil aria-hidden /> Editar
-                    </Button>
-                    {(!entry.master.published || entry.master.dirty) && (
-                        <Button size="sm" variant="ghost" onClick={() => master.publish(entry)} disabled={master.busy}>
-                            <Send aria-hidden /> {entry.master.published ? "Publicar correção" : "Publicar"}
+                    {openInPreparation && (
+                        <Button size="sm" variant="ghost" asChild>
+                            <Link
+                                href={preparationHref(campaignId, { area: "mundo", record: entry.id })}
+                                onClick={(event) => {
+                                    if (event.metaKey || event.ctrlKey || event.shiftKey) return
+                                    if (requestOpenPreparation({ campaignId, recordId: entry.id })) event.preventDefault()
+                                }}
+                            >
+                                <SquareArrowOutUpRight aria-hidden /> Abrir na preparação
+                            </Link>
                         </Button>
                     )}
-                    {entry.master.published && (
-                        <Button size="sm" variant="ghost" onClick={() => master.unpublish(entry)} disabled={master.busy}>
-                            <EyeOff aria-hidden /> Despublicar
-                        </Button>
-                    )}
-                    {entry.master.version > 0 && (
-                        <Button size="sm" variant="ghost" onClick={() => master.versions(entry)} disabled={master.busy}>
-                            <History aria-hidden /> Versões
-                        </Button>
-                    )}
-                    <Button size="sm" variant="ghost" className="text-destructive" onClick={() => master.remove(entry)} disabled={master.busy}>
-                        <Trash2 aria-hidden /> Excluir
-                    </Button>
+                    {master && <EntryMasterActions entry={entry} master={master} />}
                 </footer>
             )}
         </JournalItemCard>
+    )
+}
+
+function EntryMasterActions({ entry, master }: { entry: JournalEntryDto; master: JournalMasterActions }) {
+    if (!entry.master) return null
+    return (
+        <>
+            <Button size="sm" variant="ghost" onClick={() => master.edit(entry)} disabled={master.busy}>
+                <Pencil aria-hidden /> Editar
+            </Button>
+            {(!entry.master.published || entry.master.dirty) && (
+                <Button size="sm" variant="ghost" onClick={() => master.publish(entry)} disabled={master.busy}>
+                    <Send aria-hidden /> {entry.master.published ? "Publicar correção" : "Publicar"}
+                </Button>
+            )}
+            {entry.master.published && (
+                <Button size="sm" variant="ghost" onClick={() => master.unpublish(entry)} disabled={master.busy}>
+                    <EyeOff aria-hidden /> Despublicar
+                </Button>
+            )}
+            {entry.master.version > 0 && (
+                <Button size="sm" variant="ghost" onClick={() => master.versions(entry)} disabled={master.busy}>
+                    <History aria-hidden /> Versões
+                </Button>
+            )}
+            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => master.remove(entry)} disabled={master.busy}>
+                <Trash2 aria-hidden /> Excluir
+            </Button>
+        </>
     )
 }

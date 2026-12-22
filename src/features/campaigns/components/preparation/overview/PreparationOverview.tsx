@@ -1,0 +1,231 @@
+"use client"
+
+import { useState, type ReactNode } from "react"
+import Link from "next/link"
+import { ArrowRight, BookMarked, Compass, Globe2, Layers, Mic, Send, TriangleAlert, type LucideIcon } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
+import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
+import { lostAccess, usePreparationOverview } from "../../../hooks/useCampaignWorld"
+import { campaignRoutes } from "../../../routes"
+import type { Campaign } from "../../../types"
+import { isWorldKind, WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
+import { NEXT_ACTIONS } from "../../../world/next-action"
+import type { PreparationOverviewDto } from "../../../world/types"
+import { KIND_ICONS } from "../../journal/JournalEntryList"
+import { JournalStateAside, JournalStateEditor } from "../../journal/JournalStateAside"
+import { CampaignJournalTargetLink, useCampaignJournalNavigation } from "../../journal/journal-navigation"
+import { PreparationState } from "../PreparationState"
+import type { PreparationNavigation } from "../preparation-navigation"
+import { OverviewSkeleton } from "../world/WorldSkeletons"
+
+const sessionDate = (at: number) => new Date(at).toLocaleString("pt-BR", { dateStyle: "long", timeStyle: "short" })
+
+/** Onde o grupo parou e a próxima ação útil (DND-124). Blocos que não carregam avisam sem derrubar os outros. */
+export function PreparationOverview({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
+    const overview = usePreparationOverview(campaign.id, active)
+    const summary = useCampaignJournalSummary(campaign.id)
+    const data = overview.isError && lostAccess(overview.error) ? undefined : overview.data
+    const retry = () => void Promise.all([overview.refetch(), summary.refetch()])
+    return (
+        <div className="pt-4">
+            <PreparationState
+                status={data ? "ready" : overview.isError ? "error" : "loading"}
+                loading={<OverviewSkeleton />}
+                error={{ title: "Não foi possível carregar a visão geral.", description: "Verifique a conexão e tente de novo.", onRetry: retry, retrying: overview.isFetching }}
+            >
+                {data && (
+                    <div className="space-y-4">
+                        {(data.failed.length > 0 || overview.isError) && (
+                            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                                <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                                <span className="mr-auto">{overview.isError ? "Não foi possível atualizar a visão geral." : "Parte da visão geral não carregou."}</span>
+                                <Button size="sm" variant="ghost" onClick={retry} disabled={overview.isFetching}>
+                                    Tentar de novo
+                                </Button>
+                            </div>
+                        )}
+                        <NextStep campaign={campaign} data={data} navigation={navigation} />
+                        <div className="grid items-start gap-4 lg:grid-cols-2">
+                            <div className="min-w-0 space-y-4">
+                                {summary.data && <JournalStateAside summary={summary.data} color={summary.data.color} />}
+                                <Stopped campaignId={campaign.id} data={data} navigation={navigation} />
+                            </div>
+                            <div className="min-w-0 space-y-4">
+                                <World data={data} navigation={navigation} />
+                                <Entries icon={Send} title="Alterações não publicadas" campaignId={campaign.id} items={data.pending} />
+                                <Entries icon={Compass} title="Mexidos por último" campaignId={campaign.id} items={data.recent} />
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </PreparationState>
+        </div>
+    )
+}
+
+function Block({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: ReactNode }) {
+    return (
+        <section className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-4" aria-label={title}>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Icon className="size-4 text-primary" aria-hidden /> {title}
+            </h3>
+            {children}
+        </section>
+    )
+}
+
+function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: PreparationOverviewDto; navigation: PreparationNavigation }) {
+    const summary = useCampaignJournalSummary(campaign.id)
+    const journal = useCampaignJournalNavigation()
+    const [editing, setEditing] = useState(false)
+    if (data.status === "archived")
+        return (
+            <p className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-white/70" role="status">
+                Campanha arquivada: a preparação está disponível só para consulta.
+            </p>
+        )
+    if (!data.next) return null
+    const step = NEXT_ACTIONS[data.next]
+    const draft = summary.data?.state.draft
+    // Na mesa, o que mora em outra página abre em outra aba do navegador.
+    const link = (href: string) => (
+        <Button asChild>
+            <Link href={href} {...(navigation.windowed ? { target: "_blank", rel: "noreferrer" } : {})}>
+                {step.action} <ArrowRight aria-hidden />
+            </Link>
+        </Button>
+    )
+    const button = (onClick: () => void) => (
+        <Button onClick={onClick}>
+            {step.action} <ArrowRight aria-hidden />
+        </Button>
+    )
+    const actions: Record<typeof data.next, () => ReactNode> = {
+        invite: () => link(campaignRoutes.detail(campaign.id)),
+        review: () => (data.session ? link(campaignRoutes.analysis(campaign.id, data.session.id)) : null),
+        state: () => (draft ? button(() => setEditing(true)) : null),
+        publish: () => {
+            const [first] = data.pending
+            if (data.pending.some((item) => isWorldKind(item.kind))) return button(() => navigation.go({ area: "mundo", kind: null, status: null, q: "", publication: "changed", record: null }))
+            if (first) return button(() => journal?.go({ entryId: first.id, kind: first.kind }))
+            return draft ? button(() => setEditing(true)) : null
+        },
+        scene: () => button(() => navigation.go({ area: "cenas" })),
+        record: () => button(() => navigation.go({ area: "mundo", kind: null, status: null, publication: null, q: "", record: null })),
+        play: () => (navigation.windowed ? null : link(campaignRoutes.table(campaign.id))),
+    }
+    return (
+        <section className="flex flex-wrap items-center gap-4 rounded-2xl border border-primary/40 bg-primary/10 p-4" aria-label="Próxima ação" data-testid="preparation-next" data-next={data.next}>
+            <div className="min-w-0 flex-1 basis-56 space-y-0.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-white/60">Próxima ação</p>
+                <h3 className="text-lg font-semibold text-white">{step.title}</h3>
+                <p className="text-sm text-white/70">{step.text}</p>
+            </div>
+            {actions[data.next]()}
+            {editing && draft && <JournalStateEditor campaignId={campaign.id} draft={draft} onClose={() => setEditing(false)} />}
+        </section>
+    )
+}
+
+function Stopped({ campaignId, data, navigation }: { campaignId: string; data: PreparationOverviewDto; navigation: PreparationNavigation }) {
+    const { session, chapter, scene, failed } = data
+    const missing = (text: string) => <p className="text-sm text-white/60">{text}</p>
+    return (
+        <Block icon={BookMarked} title="Onde o grupo parou">
+            <dl className="space-y-3">
+                <div className="space-y-0.5">
+                    <dt className="flex items-center gap-1.5 text-xs text-white/50">
+                        <Mic className="size-3.5" aria-hidden /> Última sessão gravada
+                    </dt>
+                    <dd>
+                        {session ? (
+                            <Link href={campaignRoutes.recording(campaignId, session.id)} {...(navigation.windowed ? { target: "_blank", rel: "noreferrer" } : {})} className="text-sm text-white/90 underline-offset-2 hover:underline">
+                                {sessionDate(session.startedAt)}
+                            </Link>
+                        ) : (
+                            missing(failed.includes("session") ? "Não foi possível consultar." : "Nenhuma sessão gravada ainda.")
+                        )}
+                    </dd>
+                </div>
+                <div className="space-y-0.5">
+                    <dt className="flex items-center gap-1.5 text-xs text-white/50">
+                        <BookMarked className="size-3.5" aria-hidden /> Último capítulo
+                    </dt>
+                    <dd>
+                        {chapter ? (
+                            <>
+                                <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: chapter.id, kind: "chapter" }} className="text-sm font-medium text-white underline-offset-2 hover:underline">
+                                    {chapter.title}
+                                </CampaignJournalTargetLink>
+                                {!chapter.published && <span className="text-xs text-white/50"> · rascunho</span>}
+                                {chapter.excerpt && <p className="line-clamp-3 text-sm text-white/70">{chapter.excerpt}</p>}
+                            </>
+                        ) : (
+                            missing(failed.includes("chapter") ? "Não foi possível consultar." : "Nenhum capítulo escrito ainda.")
+                        )}
+                    </dd>
+                </div>
+                <div className="space-y-0.5">
+                    <dt className="flex items-center gap-1.5 text-xs text-white/50">
+                        <Layers className="size-3.5" aria-hidden /> Cena na mesa
+                    </dt>
+                    <dd>
+                        {scene ? (
+                            <button type="button" onClick={() => navigation.go({ area: "cenas" })} className="text-left text-sm text-white/90 underline-offset-2 hover:underline">
+                                {scene.name}
+                            </button>
+                        ) : (
+                            missing(failed.includes("table") ? "Não foi possível consultar." : "Nenhuma cena publicada.")
+                        )}
+                    </dd>
+                </div>
+            </dl>
+        </Block>
+    )
+}
+
+function World({ data, navigation }: { data: PreparationOverviewDto; navigation: PreparationNavigation }) {
+    const { counts } = data
+    if (!counts) return null
+    return (
+        <Block icon={Globe2} title="Mundo da campanha">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
+                {WORLD_KINDS.map((kind) => {
+                    const Icon = KIND_ICONS[kind]
+                    return (
+                        <li key={kind}>
+                            <button
+                                type="button"
+                                onClick={() => navigation.go({ area: "mundo", kind, status: null, publication: null, q: "", record: null })}
+                                className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-left text-xs text-white/75 transition-colors hover:border-primary/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            >
+                                <Icon className="size-3.5 shrink-0 text-primary" aria-hidden />
+                                <span className="min-w-0 flex-1 truncate">{WORLD_KIND_PLURALS[kind]}</span>
+                                <span className="font-semibold tabular-nums text-white">{counts[kind]}</span>
+                            </button>
+                        </li>
+                    )
+                })}
+            </ul>
+        </Block>
+    )
+}
+
+function Entries({ icon, title, campaignId, items }: { icon: LucideIcon; title: string; campaignId: string; items: { id: string; kind: JournalEntryKind; title: string }[] }) {
+    if (!items.length) return null
+    return (
+        <Block icon={icon} title={title}>
+            <ul className="space-y-1.5 text-sm">
+                {items.map((item) => (
+                    <li key={item.id} className="flex min-w-0 items-baseline gap-2">
+                        <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: item.id, kind: item.kind }} className="min-w-0 truncate text-white/90 underline-offset-2 hover:underline">
+                            {item.title}
+                        </CampaignJournalTargetLink>
+                        <span className="shrink-0 text-xs text-white/50">{JOURNAL_ENTRY_KIND_LABELS[item.kind]}</span>
+                    </li>
+                ))}
+            </ul>
+        </Block>
+    )
+}

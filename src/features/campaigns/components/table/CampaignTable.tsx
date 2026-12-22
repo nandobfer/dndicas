@@ -1,6 +1,6 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
+import { ArrowLeft, Compass, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { StaticMemberAvatar } from "@/features/campaign-shared/components/visuals"
 import { campaignHeight } from "@/features/campaign-shared/layout"
@@ -9,7 +9,10 @@ import type { Table } from "../../scenes/schema"
 import { campaignRoutes } from "../../routes"
 import { presenceLabel, type useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { useCampaignResource } from "../../hooks/useCampaignTable"
+import type { PreparationLocation } from "../../world/links"
+import { onOpenPreparation } from "../../world/open-preparation"
 import { CampaignPreparation } from "../preparation/CampaignPreparation"
+import { useSessionPreparationNavigation } from "../preparation/preparation-navigation"
 import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
@@ -32,7 +35,26 @@ export default function CampaignTable({
     const table = useCampaignResource<Table>(campaign, "table"),
         owner = campaign.me.role === "owner",
         scene = table.data?.activeScene
-    const [panel, open] = useState<"scenes" | "create">()
+    const [panel, open] = useState<"central" | "scenes" | "create">()
+    const [attention, call] = useState(0)
+    const navigation = useSessionPreparationNavigation(campaign.me.userId, campaign.id)
+    const { go } = navigation
+    /** Sem destino, a central volta para onde o mestre estava. */
+    function prepare(mode: "central" | "scenes" | "create", to?: Partial<PreparationLocation>) {
+        if (to) go(to)
+        open((current) => current ?? mode)
+        call((count) => count + 1)
+    }
+    useEffect(() => {
+        if (!owner) return
+        return onOpenPreparation((request, handled) => {
+            if (handled || request.campaignId !== campaign.id) return false
+            go({ area: "mundo", record: request.recordId })
+            open((current) => current ?? "central")
+            call((count) => count + 1)
+            return true
+        })
+    }, [owner, campaign.id, go])
     const [history, showHistory] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
@@ -85,10 +107,16 @@ export default function CampaignTable({
                         </>
                     )}
                     {owner && (
-                        <Button size="sm" onClick={() => open("scenes")} disabled={!!panel || !table.data}>
-                            <Layers />
-                            Cenas
-                        </Button>
+                        <>
+                            <Button size="sm" variant="outline" onClick={() => prepare("central")} disabled={!table.data} aria-haspopup="dialog">
+                                <Compass />
+                                Preparação
+                            </Button>
+                            <Button size="sm" onClick={() => prepare("scenes", { area: "cenas" })} disabled={!table.data}>
+                                <Layers />
+                                Cenas
+                            </Button>
+                        </>
                     )}
                     {!table.lost && <MediaWindow campaign={campaign} presence={presence} room={room} place={!!scene && !disconnected} />}
                     {!table.lost && <CampaignJournalButton campaignId={campaign.id} data-testid="table-journal-button" />}
@@ -132,10 +160,10 @@ export default function CampaignTable({
                             {history && <SceneLessHistory campaign={campaign} close={() => showHistory(false)} />}
                             {owner && (
                                 <div className="flex gap-2">
-                                    <Button disabled={!!panel || disconnected} onClick={() => open("create")}>
+                                    <Button disabled={!!panel || disconnected} onClick={() => prepare("create", { area: "cenas" })}>
                                         Criar cena
                                     </Button>
-                                    <Button variant="secondary" disabled={!!panel} onClick={() => open("scenes")}>
+                                    <Button variant="secondary" onClick={() => prepare("scenes", { area: "cenas" })}>
                                         Abrir cenas
                                     </Button>
                                 </div>
@@ -147,8 +175,8 @@ export default function CampaignTable({
                 </div>
             )}
             {owner && panel && !table.lost && (
-                <PreparationWindow title={`Preparação · Na mesa: ${scene?.name ?? "—"}`} close={() => open(undefined)}>
-                    <CampaignPreparation campaign={campaign} paused={disconnected} start={panel} />
+                <PreparationWindow title={`Preparação · Na mesa: ${scene?.name ?? "—"}`} attention={attention} close={() => open(undefined)}>
+                    <CampaignPreparation campaign={campaign} paused={disconnected} start={panel === "central" ? undefined : panel} presence={presence} navigation={navigation} />
                 </PreparationWindow>
             )}
         </section>

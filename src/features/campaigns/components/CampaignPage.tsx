@@ -4,7 +4,7 @@ import { CampaignScope, CampaignQuery } from "./call/CampaignCallProvider"
 import { isAxiosError } from "axios"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Archive, ArrowLeft, DoorOpen, Pencil, Swords, UserMinus } from "lucide-react"
+import { Archive, ArrowLeft, Compass, DoorOpen, Pencil, Swords, UserMinus } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -131,6 +131,14 @@ function CampaignContent({ id, table }: { id: string; table: boolean }) {
                                 <Link href={campaignRoutes.table(id)}>
                                     <Swords />
                                     Entrar na mesa
+                                </Link>
+                            </Button>
+                        )}
+                        {owner && (
+                            <Button asChild variant="outline">
+                                <Link href={campaignRoutes.preparation(id)}>
+                                    <Compass />
+                                    Preparação
                                 </Link>
                             </Button>
                         )}

@@ -9,15 +9,15 @@ export interface OpenPreparationRequest {
     recordId: string
 }
 
-/** `true` = alguém abriu a janela da preparação. */
+/** `true` = alguém abriu o registro na preparação. */
 export function requestOpenPreparation(request: OpenPreparationRequest): boolean {
     return !window.dispatchEvent(new CustomEvent<OpenPreparationRequest>(OPEN_PREPARATION_EVENT, { detail: request, cancelable: true }))
 }
 
 /** Assina os pedidos; o ouvinte devolve `true` quando atendeu. Devolve o cancelamento. */
-export function onOpenPreparation(listener: (request: OpenPreparationRequest) => boolean | void): () => void {
+export function onOpenPreparation(listener: (request: OpenPreparationRequest, handled: boolean) => boolean | void): () => void {
     const handler = (event: Event) => {
-        if (!event.defaultPrevented && listener((event as CustomEvent<OpenPreparationRequest>).detail)) event.preventDefault()
+        if (listener((event as CustomEvent<OpenPreparationRequest>).detail, event.defaultPrevented)) event.preventDefault()
     }
     window.addEventListener(OPEN_PREPARATION_EVENT, handler)
     return () => window.removeEventListener(OPEN_PREPARATION_EVENT, handler)

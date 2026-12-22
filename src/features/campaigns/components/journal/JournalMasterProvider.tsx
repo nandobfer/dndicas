@@ -56,7 +56,7 @@ function ConflictNotice() {
  * Ações do mestre sobre o diário (editor, publicar com nota de correção, despublicar, versões e exclusão), com confirmação
  * explícita nas ações que mudam o que os jogadores veem. Jogadores e campanha arquivada não recebem o contexto.
  */
-export function JournalMasterProvider({ summary, initial, children }: { summary: JournalSummaryDto; initial?: JournalEntryEditorStart | null; children: ReactNode }) {
+export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, children }: { summary: JournalSummaryDto; initial?: JournalEntryEditorStart | null; onSaved?: (id: string) => void; onRemoved?: (id: string) => void; children: ReactNode }) {
     const campaignId = summary.campaignId
     const actions = useCampaignJournalActions(campaignId)
     const [editing, setEditing] = useState<Editing | null>(() => (initial ? { entry: null, start: initial } : null))
@@ -97,7 +97,7 @@ export function JournalMasterProvider({ summary, initial, children }: { summary:
     return (
         <JournalMasterContext.Provider value={value}>
             {children}
-            {enabled && editing && <JournalEntryEditor campaignId={campaignId} entry={editing.entry} start={editing.start} members={summary.members ?? []} onClose={() => setEditing(null)} />}
+            {enabled && editing && <JournalEntryEditor campaignId={campaignId} entry={editing.entry} start={editing.start} members={summary.members ?? []} onSaved={onSaved} onClose={() => setEditing(null)} />}
             <ConfirmDialog
                 open={Boolean(publishing)}
                 onOpenChange={(open) => !open && setPublishing(null)}
@@ -146,7 +146,13 @@ export function JournalMasterProvider({ summary, initial, children }: { summary:
                 onConfirm={() => {
                     if (!removing) return
                     if (conflict.conflict) void conflict.reload(removing.id, setRemoving)
-                    else actions.deleteEntry.mutate({ id: removing.id, revision: removing.master?.revision ?? 0 }, { onSuccess: () => setRemoving(null), onError: conflict.onError })
+                    else actions.deleteEntry.mutate({ id: removing.id, revision: removing.master?.revision ?? 0 }, {
+                        onSuccess: () => {
+                            setRemoving(null)
+                            onRemoved?.(removing.id)
+                        },
+                        onError: conflict.onError,
+                    })
                 }}
             >
                 {conflict.conflict && <ConflictNotice />}

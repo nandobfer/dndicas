@@ -1,43 +1,64 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { Layers, Users, Shield, Map as MapIcon } from "lucide-react"
+import { Compass, Globe2, Layers, Users, Shield, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
+import type { PreparationArea } from "../../world/constants"
 import { CampaignCharacters } from "./CampaignCharacters"
 import { CampaignNpcs } from "./CampaignNpcs"
 import { Library } from "../media/ImageSourcePicker"
 import { Library as Books } from "lucide-react"
 import { PreparationPanel, type PreparationTab } from "./PreparationPanel"
 import { LibrarySkeleton, ScenesSkeleton } from "./PreparationSkeletons"
+import { PreparationNavigationProvider, type PreparationNavigation } from "./preparation-navigation"
+import { PreparationOverview } from "./overview/PreparationOverview"
+import { PreparationLinks } from "./world/PreparationLinks"
+import { WorldView } from "./world/WorldView"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
 
+const AREA_TABS: Record<PreparationArea, PreparationTab> = {
+    "visao-geral": "overview",
+    mundo: "world",
+    personagens: "characters",
+    npcs: "npcs",
+    mapas: "maps",
+    cenas: "scenes",
+    biblioteca: "media",
+}
+const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab]) => [tab, area])) as Record<PreparationTab, PreparationArea>
+
 /**
- * As cinco abas da Preparação ficam montadas depois da primeira visita (ocultas quando inativas), preservando busca,
+ * As abas da Preparação ficam montadas depois da primeira visita (ocultas quando inativas), preservando busca,
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
+ *
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral" e "Mundo", e a posição
+ * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
     campaign,
     paused,
     start,
     presence,
+    navigation,
 }: {
     campaign: Campaign
     paused?: boolean
     start?: "scenes" | "create"
     presence?: ReturnType<typeof import("../../hooks/useCampaignRealtime").useCampaignPresence>
+    navigation?: PreparationNavigation
 }) {
     const owner = campaign.me.role === "owner"
+    const central = owner ? navigation : undefined
     const initial: PreparationTab = start && owner ? "scenes" : "characters"
-    const [tab, setTab] = useState<PreparationTab>(initial)
-    const [visited, setVisited] = useState<ReadonlySet<PreparationTab>>(() => new Set([initial]))
-    function show(next: PreparationTab) {
-        setTab(next)
-        setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)))
-    }
+    const [local, setLocal] = useState<PreparationTab>(initial)
+    const tab = central ? AREA_TABS[central.location.area] : local
+    const [visited, setVisited] = useState<ReadonlySet<PreparationTab>>(() => new Set([tab]))
+    if (!visited.has(tab)) setVisited(new Set(visited).add(tab))
+    const show = (next: PreparationTab) => (central ? central.go({ area: TAB_AREAS[next] }) : setLocal(next))
     const mounted = (id: PreparationTab) => visited.has(id)
     const root = useRef<HTMLElement>(null)
     // IDs únicos por instância: a mesa pode montar duas Preparações ao mesmo tempo (Cenas e combate, uma delas minimizada).
@@ -55,12 +76,18 @@ export function CampaignPreparation({
             else el.removeAttribute("aria-controls")
         })
     })
-    return (
+    const content = (
         <MotionConfig reducedMotion="user">
             <section ref={root} className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4">
                 <div className="[&>div>[role=tabpanel]]:hidden">
                     <IntegrationTabs
                         tabs={[
+                            ...(central
+                                ? [
+                                      { id: "overview" as const, label: "Visão geral", icon: Compass },
+                                      { id: "world" as const, label: "Mundo", icon: Globe2 },
+                                  ]
+                                : []),
                             { id: "characters", label: "Personagens", icon: Users },
                             { id: "npcs", label: "NPCs", icon: Shield },
                             ...(owner ? [{ id: "maps" as const, label: "Mapas", icon: MapIcon }] : []),
@@ -77,6 +104,16 @@ export function CampaignPreparation({
                         {null}
                     </IntegrationTabs>
                 </div>
+                {central && mounted("overview") && (
+                    <PreparationPanel scope={scope} id="overview" active={tab === "overview"}>
+                        <PreparationOverview campaign={campaign} navigation={central} active={tab === "overview"} />
+                    </PreparationPanel>
+                )}
+                {central && mounted("world") && (
+                    <PreparationPanel scope={scope} id="world" active={tab === "world"}>
+                        <WorldView campaign={campaign} navigation={central} active={tab === "world"} />
+                    </PreparationPanel>
+                )}
                 {mounted("characters") && (
                     <PreparationPanel scope={scope} id="characters" active={tab === "characters"}>
                         <CampaignCharacters campaign={campaign} paused={paused} active={tab === "characters"} />
@@ -116,5 +153,11 @@ export function CampaignPreparation({
                 )}
             </section>
         </MotionConfig>
+    )
+    if (!central) return content
+    return (
+        <PreparationNavigationProvider value={central}>
+            <PreparationLinks campaignId={campaign.id}>{content}</PreparationLinks>
+        </PreparationNavigationProvider>
     )
 }

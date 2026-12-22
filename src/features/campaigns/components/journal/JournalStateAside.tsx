@@ -62,12 +62,12 @@ export function JournalStateAside({ summary, color }: { summary: JournalSummaryD
                     ) : undefined
                 }
             />
-            {editing && draft && <StateEditor campaignId={summary.campaignId} draft={draft} onClose={() => setEditing(false)} />}
+            {editing && draft && <JournalStateEditor campaignId={summary.campaignId} draft={draft} onClose={() => setEditing(false)} />}
         </>
     )
 }
 
-function StateEditor({ campaignId, draft, onClose }: { campaignId: string; draft: NonNullable<JournalSummaryDto["state"]["draft"]>; onClose: () => void }) {
+export function JournalStateEditor({ campaignId, draft, onClose }: { campaignId: string; draft: NonNullable<JournalSummaryDto["state"]["draft"]>; onClose: () => void }) {
     const actions = useCampaignJournalActions(campaignId)
     const initial: JournalStateFieldsValue = { scene: draft.scene, location: draft.location, situation: draft.situation, pendingDecision: draft.pendingDecision }
     const [form, setForm] = useState(initial)

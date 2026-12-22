@@ -2,9 +2,9 @@
 export const NEXT_ACTIONS = {
     invite: { title: "Convide os jogadores", text: "A campanha ainda não tem ninguém além de você.", action: "Convidar" },
     review: { title: "Revise a última sessão", text: "A análise está pronta e espera a sua conferência.", action: "Abrir análise" },
-    state: { title: "Atualize a situação atual", text: "Houve uma sessão depois da última vez que você descreveu onde o grupo está.", action: "Abrir o diário" },
+    state: { title: "Atualize a situação atual", text: "Houve uma sessão depois da última vez que você descreveu onde o grupo está.", action: "Atualizar situação" },
     publish: { title: "Publique as alterações pendentes", text: "Há mudanças que os jogadores ainda não receberam.", action: "Ver pendências" },
-    scene: { title: "Crie a primeira cena", text: "A mesa precisa de uma cena para receber o grupo.", action: "Criar cena" },
+    scene: { title: "Crie a primeira cena", text: "A mesa precisa de uma cena para receber o grupo.", action: "Abrir cenas" },
     record: { title: "Registre alguém do seu mundo", text: "Cadastre um NPC, um lugar ou uma facção para começar.", action: "Abrir o mundo" },
     play: { title: "Tudo pronto para jogar", text: "Não há pendências na preparação.", action: "Entrar na mesa" },
 } as const

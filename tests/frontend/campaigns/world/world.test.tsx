@@ -1,0 +1,315 @@
+/** @vitest-environment happy-dom */
+import type { ReactElement } from "react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { renderWithQueryClient } from "../../test-utils"
+import type { Campaign } from "@/features/campaigns/types"
+import type { JournalEntryDraftDto, JournalEntryDto, JournalSummaryDto } from "@/features/campaigns/journal/types"
+import type { PreparationOverviewDto, WorldMatchDto, WorldRecordDetailDto, WorldRecordDto, WorldUnlinkedDto } from "@/features/campaigns/world/types"
+
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
+const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
+
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock("next/navigation", () => ({
+    useRouter: () => ({ push: nav.push, replace: nav.replace, refresh: vi.fn() }),
+    usePathname: () => "/campanhas/c1/preparacao",
+    useSearchParams: () => new URLSearchParams(window.location.search),
+}))
+vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
+vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api: http }))
+vi.mock("@/features/campaigns/hooks/useCampaignMedia", () => ({ readMedia: vi.fn(async () => ({ items: [], more: false })) }))
+vi.mock("@/features/campaigns/components/maps/CampaignMaps", () => ({ CampaignMaps: () => <p>Mapas da campanha</p> }))
+vi.mock("@/features/campaigns/components/scenes/CampaignScenes", () => ({ CampaignScenes: () => <p>Cenas da campanha</p> }))
+vi.mock("@/features/campaigns/components/media/ImageSourcePicker", () => ({ Library: () => <p>Biblioteca da campanha</p>, ImageSourcePicker: () => null, ImageSourceDialog: () => null }))
+vi.mock("@/features/campaigns/components/preparation/CampaignCharacters", () => ({ CampaignCharacters: () => <p>Fichas de personagens</p> }))
+vi.mock("@/features/campaigns/components/preparation/CampaignNpcs", async () => {
+    const { SheetWorldButton } = await import("@/features/campaigns/components/preparation/world/SheetWorldButton")
+    return {
+        CampaignNpcs: function Npcs({ campaign }: { campaign: Campaign }) {
+            return (
+                <div>
+                    Fichas de NPCs
+                    <SheetWorldButton campaign={campaign} sheet={{ kind: "npc", id: ID(50), name: "Bartolomeu" }} />
+                    <SheetWorldButton campaign={campaign} sheet={{ kind: "npc", id: ID(51), name: "Goblin" }} />
+                </div>
+            )
+        },
+    }
+})
+
+const ID = (n: number) => n.toString(16).padStart(24, "0")
+const ok = <T,>(data: T) => ({ data: { success: true, data } })
+const failure = (status: number, error = "falhou") => Object.assign(new Error(error), { response: { status, data: { success: false, error } } })
+
+const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
+const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
+const zero = { character: 0, npc: 0, faction: 0, location: 0, item: 0, quest: 0, event: 0, clue: 0, secret: 0 }
+const master = { visibility: { mode: "master" as const, memberIds: [] }, published: false, dirty: true, version: 0, revision: 3, secretAliases: [] }
+
+const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
+    id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, publishedAt: null, master, ...over,
+})
+const record = (over: Partial<WorldRecordDto> = {}): WorldRecordDto => ({ entry: entry(), imageUrl: null, catalog: null, sheet: null, sheetRemoved: false, removedRelations: [], duplicates: [], ...over })
+const faction = record({ entry: entry({ id: ID(2), kind: "faction", status: null, title: "Mão Negra", body: "Guilda secreta." }) })
+
+let summary: JournalSummaryDto
+let overview: PreparationOverviewDto
+let records: WorldRecordDto[]
+let detail: WorldRecordDetailDto
+let unlinked: WorldUnlinkedDto[]
+let matches: WorldMatchDto[]
+let fail: Record<string, Error>
+
+beforeEach(() => {
+    vi.clearAllMocks()
+    window.sessionStorage.clear()
+    window.history.replaceState(null, "", "/campanhas/c1/preparacao")
+    const state = { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", publishedAt: null, draft: { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", dirty: false, revision: 1 } }
+    summary = { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: true, myMemberId: "m1", counts: { ...zero, chapter: 0, relation: 0, reference: 0, notes: 0, images: 0 }, state, activeQuests: [], members: [] }
+    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", published: true }, scene: { id: "s1", name: "Porto" }, counts: { ...zero, npc: 1 }, pending: [], recent: [], next: "record" }
+    records = [record(), faction]
+    detail = { ...record(), incoming: [] }
+    unlinked = []
+    matches = []
+    fail = {}
+    http.get.mockImplementation(async (url: string, config?: { params?: Record<string, string> }) => {
+        if (fail[url]) throw fail[url]
+        if (url === "/campaigns/c1/journal/summary") return ok(summary)
+        if (url === "/campaigns/c1/journal/subjects")
+            return ok([
+                { kind: "npc", id: ID(50), name: "Bartolomeu", entry: { id: ID(1), title: "Bartolomeu" } },
+                { kind: "npc", id: ID(51), name: "Goblin", entry: null },
+            ])
+        if (url === "/campaigns/c1/world/overview") return ok(overview)
+        if (url === "/campaigns/c1/world/records") {
+            const { kind, q } = config?.params ?? {}
+            return ok({ items: records.filter((r) => (!kind || r.entry.kind === kind) && (!q || r.entry.title.includes(q))), next: null, counts: { ...zero, npc: 1, faction: 1 } })
+        }
+        if (url === `/campaigns/c1/world/records/${detail.entry.id}`) return ok(detail)
+        if (url === `/campaigns/c1/world/records/${ID(2)}`) return ok({ ...faction, incoming: [] })
+        if (url === "/campaigns/c1/world/unlinked") return ok(unlinked)
+        if (url === "/campaigns/c1/world/matches") return ok(matches)
+        if (url === `/campaigns/c1/journal/entries/${ID(1)}/draft`)
+            return ok({ id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, visibility: { mode: "master", memberIds: [] }, revision: 3 } satisfies JournalEntryDraftDto)
+        if (url === "/campaigns/c1/journal/entries" || url === "/campaigns/c1/journal/recordings") return ok({ items: [], next: null })
+        throw failure(500, `rota inesperada ${url}`)
+    })
+})
+
+const { CampaignPreparation } = await import("@/features/campaigns/components/preparation/CampaignPreparation")
+const { PreparationPage } = await import("@/features/campaigns/components/preparation/PreparationPage")
+const { useSessionPreparationNavigation, useUrlPreparationNavigation } = await import("@/features/campaigns/components/preparation/preparation-navigation")
+const { JournalEntryCard } = await import("@/features/campaigns/components/journal/JournalEntryCard")
+const { onOpenPreparation } = await import("@/features/campaigns/world/open-preparation")
+const { CampaignQuery } = await import("@/features/campaigns/components/call/CampaignCallProvider")
+
+function Windowed({ value = campaign }: { value?: Campaign }) {
+    return <CampaignPreparation campaign={value} navigation={useSessionPreparationNavigation("u-ana", "c1")} />
+}
+function Paged() {
+    return <CampaignPreparation campaign={campaign} navigation={useUrlPreparationNavigation()} />
+}
+const tab = (name: string) => screen.getByRole("tab", { name })
+const openWorld = async (ui: ReactElement = <Windowed />) => {
+    renderWithQueryClient(ui)
+    fireEvent.click(tab("Mundo"))
+    return screen.findByTestId(`world-card-${ID(1)}`)
+}
+
+describe("áreas da central", () => {
+    it("o mestre recebe Visão geral e Mundo antes das áreas de sempre, sem áreas que ainda não existem", async () => {
+        renderWithQueryClient(<Windowed />)
+        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Mundo", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
+        expect(await screen.findByText("Registre alguém do seu mundo")).toBeTruthy()
+        expect(screen.queryByText(/Próxima sessão|Linha do tempo|Materiais/)).toBeNull()
+    })
+
+    it("sem navegação (lobby e combate) continuam as cinco abas e nada do mundo é consultado", () => {
+        renderWithQueryClient(<CampaignPreparation campaign={campaign} />)
+        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
+        expect(http.get).not.toHaveBeenCalled()
+    })
+
+    it("um jogador nunca recebe a central, mesmo com a navegação", () => {
+        renderWithQueryClient(<Windowed value={{ ...campaign, me: { ...me, role: "player" } } as Campaign} />)
+        expect(screen.queryByRole("tab", { name: "Mundo" })).toBeNull()
+        expect(http.get).not.toHaveBeenCalled()
+    })
+
+    it("a página avisa o jogador e não consulta a preparação", () => {
+        const query = { data: { ...campaign, me: { ...me, role: "player" } }, isLoading: false, isError: false, error: null }
+        renderWithQueryClient(
+            <CampaignQuery.Provider value={query as never}>
+                <PreparationPage campaignId="c1" />
+            </CampaignQuery.Provider>,
+        )
+        expect(screen.getByText("Só o mestre prepara a campanha")).toBeTruthy()
+        expect(http.get).not.toHaveBeenCalled()
+    })
+})
+
+describe("retomar de onde parou", () => {
+    it("a janela da mesa reabre na mesma área, com filtro e registro aberto", async () => {
+        await openWorld()
+        fireEvent.click(screen.getByRole("button", { name: /^NPCs/ }))
+        await waitFor(() => expect(screen.queryByTestId(`world-card-${ID(2)}`)).toBeNull())
+        fireEvent.click(await screen.findByTestId(`world-card-${ID(1)}`))
+        await screen.findByText("Taverneiro gordo.")
+        cleanup()
+        renderWithQueryClient(<Windowed />)
+        expect(tab("Mundo").getAttribute("aria-selected")).toBe("true")
+        expect(await screen.findByText("Taverneiro gordo.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Voltar ao mundo" }))
+        expect(screen.getByRole("button", { name: /^NPCs/ }).getAttribute("aria-pressed")).toBe("true")
+        expect(window.location.search).toBe("")
+    })
+
+    it("na página a posição vai para a URL e o voltar do navegador fecha o registro", async () => {
+        fireEvent.click(await openWorld(<Paged />))
+        await screen.findByText("Taverneiro gordo.")
+        expect(window.location.search).toBe(`?area=mundo&registro=${ID(1)}`)
+        act(() => {
+            window.history.replaceState(null, "", "/campanhas/c1/preparacao?area=mundo")
+            window.dispatchEvent(new PopStateEvent("popstate"))
+        })
+        expect(screen.queryByTestId("world-record")).toBeNull()
+        expect(tab("Mundo").getAttribute("aria-selected")).toBe("true")
+    })
+})
+
+describe("visão geral", () => {
+    it("mostra a situação, onde o grupo parou e leva à próxima ação", async () => {
+        renderWithQueryClient(<Windowed />)
+        expect(await screen.findByText("A ponte em chamas.")).toBeTruthy()
+        expect(screen.getByText("A taverna")).toBeTruthy()
+        expect(screen.getByText("Porto")).toBeTruthy()
+        fireEvent.click(within(screen.getByTestId("preparation-next")).getByRole("button", { name: "Abrir o mundo" }))
+        expect(tab("Mundo").getAttribute("aria-selected")).toBe("true")
+    })
+
+    it("um bloco que falha avisa e mantém os demais", async () => {
+        overview = { ...overview, failed: ["session"], next: null }
+        renderWithQueryClient(<Windowed />)
+        expect(await screen.findByText("Parte da visão geral não carregou.")).toBeTruthy()
+        expect(screen.getByText("Não foi possível consultar.")).toBeTruthy()
+        expect(screen.getByText("A taverna")).toBeTruthy()
+    })
+
+    it("erro total oferece nova tentativa e se recupera", async () => {
+        fail["/campaigns/c1/world/overview"] = failure(500)
+        renderWithQueryClient(<Windowed />)
+        await screen.findByText("Não foi possível carregar a visão geral.")
+        fail = {}
+        fireEvent.click(screen.getByRole("button", { name: /Tentar/ }))
+        expect(await screen.findByTestId("preparation-next")).toBeTruthy()
+    })
+})
+
+describe("mundo", () => {
+    it("abre o registro, segue uma relação dentro da central e não navega para fora", async () => {
+        detail = { ...record({ entry: entry({ relations: [{ entryId: ID(2), kind: "faction", title: "Mão Negra", label: "membro" }] }), removedRelations: [{ entryId: ID(8), label: "irmão" }] }), incoming: [] }
+        fireEvent.click(await openWorld())
+        expect(await screen.findByText(/irmão: Registro removido/)).toBeTruthy()
+        fireEvent.click(screen.getByRole("link", { name: /Mão Negra/ }))
+        expect(await screen.findByText("Guilda secreta.")).toBeTruthy()
+        expect(nav.push).not.toHaveBeenCalled()
+    })
+
+    it("mostra as três camadas e só muda o nome da ficha depois da confirmação", async () => {
+        detail = { ...record({ sheet: { kind: "npc", id: ID(50), name: "Goblin", revision: 7, instanceNumber: 2 }, catalog: { kind: "monster", id: ID(60), name: "Goblin comum" } }), incoming: [] }
+        http.patch.mockResolvedValue(ok({}))
+        fireEvent.click(await openWorld())
+        const layers = await screen.findByLabelText("Camadas do registro")
+        expect(within(layers).getByText("Goblin comum")).toBeTruthy()
+        expect(within(layers).getByText("Bartolomeu")).toBeTruthy()
+        expect(within(layers).getByText("Goblin")).toBeTruthy()
+        fireEvent.click(within(layers).getByRole("button", { name: "Usar este nome na ficha" }))
+        expect(http.patch).not.toHaveBeenCalled()
+        fireEvent.click(await screen.findByRole("button", { name: "Mudar nome" }))
+        await waitFor(() => expect(http.patch).toHaveBeenCalledWith(`/campaigns/c1/npcs/${ID(50)}`, { statBlock: { name: "Bartolomeu" } }, { headers: { "If-Match": "7" } }))
+    })
+
+    it("vazio, sem resultado e registro excluído têm mensagens próprias", async () => {
+        records = []
+        renderWithQueryClient(<Windowed />)
+        fireEvent.click(tab("Mundo"))
+        expect(await screen.findByText("O mundo ainda está em branco.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: /^Pistas/ }))
+        expect(await screen.findByText("Nenhum registro encontrado.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }))
+        expect(await screen.findByText("O mundo ainda está em branco.")).toBeTruthy()
+        cleanup()
+        fail[`/campaigns/c1/world/records/${ID(1)}`] = failure(404)
+        window.sessionStorage.setItem("preparacao:u-ana:c1", `area=mundo&registro=${ID(1)}`)
+        renderWithQueryClient(<Windowed />)
+        expect(await screen.findByText("Registro não encontrado")).toBeTruthy()
+    })
+
+    it("campanha arquivada é só consulta", async () => {
+        summary = { ...summary, status: "archived" }
+        unlinked = [{ kind: "npc", name: "Goblin", sheets: [{ id: ID(51), instanceNumber: 1 }], matches: [] }]
+        fireEvent.click(await openWorld(<Windowed value={{ ...campaign, status: "archived" }} />))
+        await screen.findByText("Taverneiro gordo.")
+        expect(screen.queryByRole("button", { name: /Novo registro|Editar|Publicar|Excluir|Adicionar/ })).toBeNull()
+    })
+
+    it("o conflito ao salvar mantém o texto digitado", async () => {
+        http.patch.mockRejectedValue(failure(409, "Esta entrada mudou."))
+        fireEvent.click(await openWorld())
+        fireEvent.click(await screen.findByRole("button", { name: "Editar" }))
+        const title = (await screen.findByDisplayValue("Bartolomeu")) as HTMLInputElement
+        fireEvent.change(title, { target: { value: "Bartolomeu, o Velho" } })
+        fireEvent.click(screen.getByRole("button", { name: "Salvar rascunho" }))
+        await waitFor(() => expect(http.patch).toHaveBeenCalled())
+        expect(await screen.findByDisplayValue("Bartolomeu, o Velho")).toBeTruthy()
+    })
+})
+
+describe("fichas fora do mundo", () => {
+    const match: WorldMatchDto = { id: ID(1), kind: "npc", title: "Goblin", excerpt: "Batedor.", revision: 3, linkable: true }
+
+    it("com homônimo, pergunta antes: vincular usa o registro existente", async () => {
+        unlinked = [{ kind: "npc", name: "Goblin", sheets: [{ id: ID(51), instanceNumber: 1 }, { id: ID(52), instanceNumber: 2 }], matches: [match] }]
+        matches = [match]
+        http.post.mockResolvedValue(ok({ id: ID(1) }))
+        await openWorld()
+        fireEvent.click(await screen.findByRole("button", { name: /Fichas fora do mundo/ }))
+        expect(screen.getByText("×2")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Adicionar Goblin ao mundo" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Vincular a Goblin" }))
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith("/campaigns/c1/world/links", { subject: { kind: "npc", id: ID(51) }, entry: { id: ID(1), revision: 3 } }, { headers: { "X-Operation": expect.any(String) } }))
+        expect(await screen.findByTestId("world-record")).toBeTruthy()
+    })
+
+    it("sem homônimo cria direto; a ficha já ligada abre o registro", async () => {
+        http.post.mockResolvedValue(ok({ id: ID(2) }))
+        renderWithQueryClient(<Windowed />)
+        fireEvent.click(tab("NPCs"))
+        fireEvent.click(await screen.findByRole("button", { name: "Adicionar Goblin ao mundo" }))
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith("/campaigns/c1/world/links", { subject: { kind: "npc", id: ID(51) }, entry: null }, expect.anything()))
+        expect(await screen.findByText("Guilda secreta.")).toBeTruthy()
+        fireEvent.click(tab("NPCs"))
+        fireEvent.click(screen.getByRole("button", { name: "Ver Bartolomeu no mundo" }))
+        expect(await screen.findByText("Taverneiro gordo.")).toBeTruthy()
+    })
+})
+
+describe("abrir na preparação pelo diário", () => {
+    it("a mesa atende sem navegar; sem ninguém para atender, segue o link", () => {
+        const asked = vi.fn((request: { recordId: string }) => request.recordId === ID(1))
+        const stop = onOpenPreparation(asked)
+        renderWithQueryClient(<JournalEntryCard entry={entry()} campaignId="c1" color="#fff" highlighted={false} />)
+        const link = screen.getByRole("link", { name: "Abrir na preparação" })
+        expect(link.getAttribute("href")).toBe(`/campanhas/c1/preparacao?area=mundo&registro=${ID(1)}`)
+        expect(fireEvent.click(link)).toBe(false)
+        expect(asked).toHaveBeenCalledTimes(1)
+        stop()
+    })
+
+    it("o jogador não recebe o atalho", () => {
+        renderWithQueryClient(<JournalEntryCard entry={entry({ master: undefined })} campaignId="c1" color="#fff" highlighted={false} />)
+        expect(screen.queryByText("Abrir na preparação")).toBeNull()
+    })
+})

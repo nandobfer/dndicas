@@ -12,12 +12,16 @@ import { GlassSelector } from "@/components/ui/glass-selector"
 import { Checkbox } from "@/core/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { apiErrorMessage } from "@/lib/api"
-import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
+import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, catalogKindOf, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
 import { HIDDEN_ALIAS, type JournalAlias } from "../../journal/aliases"
 import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalMemberOption } from "../../journal/types"
 import { isJournalConflict, useCampaignJournalActions, useCampaignJournalDraft, useCampaignJournalSubjects } from "../../hooks/useCampaignJournal"
+import { useWorldMatches } from "../../hooks/useCampaignWorld"
+import { nameKey } from "../../journal/aliases"
+import { isWorldKind } from "../../world/constants"
 import { AttachmentPicker } from "./AttachmentPicker"
+import { CatalogPicker, type CatalogChoice } from "./CatalogPicker"
 import { formatSourceAt } from "./JournalEntryCard"
 import { EntryPicker } from "./EntryPicker"
 import { SourcePicker } from "./SourcePicker"
@@ -35,6 +39,7 @@ interface Form {
     relations: Relation[]
     attachments: string[]
     subject: string
+    catalog: CatalogChoice | null
     sources: Source[]
     timeline: boolean
     timelineOrder: string
@@ -60,9 +65,10 @@ function formOf(kind: JournalEntryKind, draft: JournalEntryDraftDto | null, entr
         body: draft?.body ?? prefill?.body ?? "",
         tags: draft?.tags.join(", ") ?? "",
         aliases: draft?.aliases ?? [],
-        relations: draft?.relations.map((relation) => ({ ...relation, title: titles.get(relation.entryId)?.title ?? "Entrada relacionada", kind: titles.get(relation.entryId)?.kind ?? null })) ?? [],
+        relations: draft?.relations.map((relation) => ({ ...relation, title: titles.get(relation.entryId)?.title ?? "Registro removido", kind: titles.get(relation.entryId)?.kind ?? null })) ?? [],
         attachments: draft?.attachments ?? [],
         subject: draft?.subject ? `${draft.subject.kind}:${draft.subject.id}` : prefill?.subject ? `${prefill.subject.kind}:${prefill.subject.id}` : NO_SUBJECT,
+        catalog: draft?.catalog ?? null,
         sources: draft?.sources ?? prefill?.sources ?? [],
         timeline: Boolean(draft?.timeline),
         timelineOrder: String(draft?.timeline?.order ?? 0),
@@ -91,6 +97,7 @@ function inputOf(form: Form): JournalEntryInput {
         relations: form.relations.map(({ entryId, label }) => ({ entryId, label: label.trim() })),
         attachments: form.attachments,
         subject: form.subject === NO_SUBJECT ? null : { kind: subjectKind as "character" | "npc", id: subjectId },
+        catalog: form.catalog && catalogKindOf(form.kind) === form.catalog.kind ? { kind: form.catalog.kind, id: form.catalog.id } : null,
         sources: form.sources,
         timeline: form.timeline ? { order: Number.parseInt(form.timelineOrder, 10) || 0, label: form.timelineLabel.trim() } : null,
         visibility: { mode: form.mode, memberIds: form.mode === "members" ? form.memberIds : [] },
@@ -100,7 +107,7 @@ function inputOf(form: Form): JournalEntryInput {
 const at = (ms: number | null) => (ms === null ? "" : ` · ${formatSourceAt(ms)}`)
 
 /** Editor do mestre: o rascunho só chega aos jogadores ao publicar. Conflito (409) mantém o texto e avisa. */
-export function JournalEntryEditor({ campaignId, entry, start, members, onClose }: { campaignId: string; entry: JournalEntryDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void }) {
+export function JournalEntryEditor({ campaignId, entry, start, members, onClose, onSaved }: { campaignId: string; entry: JournalEntryDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void }) {
     const draft = useCampaignJournalDraft(campaignId, entry?.id ?? null)
     if (entry && draft.isLoading) {
         return (
@@ -130,10 +137,10 @@ export function JournalEntryEditor({ campaignId, entry, start, members, onClose 
         )
     }
     // A chave não inclui a revisão: recarregar o rascunho (realtime, conflito) não apaga o que o mestre está digitando.
-    return <EditorForm key={draft.data?.id ?? "new"} campaignId={campaignId} entry={entry} draft={draft.data ?? null} start={start} members={members} onClose={onClose} onReload={async () => (await draft.refetch()).data?.revision ?? null} />
+    return <EditorForm key={draft.data?.id ?? "new"} campaignId={campaignId} entry={entry} draft={draft.data ?? null} start={start} members={members} onClose={onClose} onSaved={onSaved} onReload={async () => (await draft.refetch()).data?.revision ?? null} />
 }
 
-function EditorForm({ campaignId, entry, draft, start, members, onClose, onReload }: { campaignId: string; entry: JournalEntryDto | null; draft: JournalEntryDraftDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onReload: () => Promise<number | null> }) {
+function EditorForm({ campaignId, entry, draft, start, members, onClose, onSaved, onReload }: { campaignId: string; entry: JournalEntryDto | null; draft: JournalEntryDraftDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onSaved?: (id: string) => void; onReload: () => Promise<number | null> }) {
     const actions = useCampaignJournalActions(campaignId)
     const subjects = useCampaignJournalSubjects(campaignId, true)
     const [initial] = useState(() => formOf(start.kind, draft, entry, start.prefill))
@@ -151,7 +158,10 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onReloa
     const save = () => {
         setError(null)
         const done = {
-            onSuccess: onClose,
+            onSuccess: ({ id }: { id: string }) => {
+                onClose()
+                onSaved?.(id)
+            },
             onError: (failure: unknown) => {
                 setConflict(isJournalConflict(failure))
                 if (!isJournalConflict(failure)) setError(apiErrorMessage(failure, "Não foi possível salvar o rascunho."))
@@ -161,6 +171,10 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onReloa
         else actions.createEntry.mutate(inputOf(form), done)
     }
     const missingMembers = form.mode === "members" && form.memberIds.length === 0
+    const catalogKind = catalogKindOf(form.kind)
+    const renamed = nameKey(form.title) !== nameKey(draft?.title ?? "")
+    const matches = useWorldMatches(campaignId, form.title, isWorldKind(form.kind) && renamed)
+    const sameName = renamed ? (matches.data ?? []).filter((match) => match.id !== draft?.id) : []
 
     return (
         <GlassModal open onOpenChange={(open) => !open && close()}>
@@ -198,6 +212,11 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onReloa
                     <div className="space-y-1 md:col-span-2">
                         <Label htmlFor="journal-entry-title">Título</Label>
                         <Input id="journal-entry-title" value={form.title} maxLength={JOURNAL_LIMITS.title} onChange={(event) => set("title", event.target.value)} />
+                        {sameName.length > 0 && (
+                            <p className="text-xs text-amber-300" role="status" data-testid="journal-editor-matches">
+                                Já existe {sameName.map((match) => `“${match.title}” (${JOURNAL_ENTRY_KIND_LABELS[match.kind]})`).join(", ")}. Salve só se for outra entidade com o mesmo nome.
+                            </p>
+                        )}
                     </div>
                     <div className="space-y-1 md:col-span-2">
                         <Label htmlFor="journal-entry-body">Texto</Label>
@@ -241,15 +260,25 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onReloa
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem value={NO_SUBJECT}>Nenhum</SelectItem>
-                                {(subjects.data ?? []).map((subject) => (
-                                    <SelectItem key={`${subject.kind}:${subject.id}`} value={`${subject.kind}:${subject.id}`}>
-                                        {subject.name} ({subject.kind === "npc" ? "NPC" : "Personagem"})
-                                    </SelectItem>
-                                ))}
+                                {(subjects.data ?? []).map((subject) => {
+                                    const value = `${subject.kind}:${subject.id}`
+                                    const taken = subject.entry && subject.entry.id !== draft?.id && value !== initial.subject ? subject.entry.title : null
+                                    return (
+                                        <SelectItem key={value} value={value} disabled={taken !== null}>
+                                            {subject.name} ({subject.kind === "npc" ? "NPC" : "Personagem"}){taken !== null && ` · já em “${taken}”`}
+                                        </SelectItem>
+                                    )
+                                })}
                                 {form.subject !== NO_SUBJECT && !(subjects.data ?? []).some((subject) => `${subject.kind}:${subject.id}` === form.subject) && <SelectItem value={form.subject}>Vínculo atual</SelectItem>}
                             </SelectContent>
                         </Select>
                     </div>
+                    {catalogKind && (
+                        <div className="space-y-1 md:col-span-2">
+                            <Label>Origem no catálogo (só você vê)</Label>
+                            <CatalogPicker key={catalogKind} kind={catalogKind} value={form.catalog?.kind === catalogKind ? form.catalog : null} onChange={(value) => set("catalog", value)} />
+                        </div>
+                    )}
                     <div className="space-y-2 md:col-span-2">
                         <Label>Relações</Label>
                         {form.relations.length > 0 && (
