@@ -34,7 +34,7 @@ const byId = <T extends { id: string }>(items: readonly T[]) => new Map(items.ma
 
 export function useTimelineModel(source: TimelineSource, entity: string | null): TimelineModel {
     const base = useMemo(() => {
-        const content: PlanContent = { nodes: source.nodes, paths: source.paths, arcs: source.arcs, currentNodeId: source.currentNodeId }
+        const content: PlanContent = { nodes: source.nodes, paths: source.paths, arcs: source.arcs, currentNodeId: source.currentNodeId, story: source.story }
         const tree = planTree(content)
         const facts = new Map(source.facts.map((fact) => [fact.entryId, fact]))
         const issues = new Map<string, PlanIssue[]>()
@@ -60,6 +60,7 @@ export type TimelineDialog =
     | { type: "move" | "connect" | "split" | "remove"; id: string }
     | { type: "fact"; entryId: string }
     | { type: "arcs" }
+    | { type: "story" }
     | { type: "versions" }
 
 /** Texto ainda não salvo de um item. Fica na tela, fora do painel: trocar de item ou perder um conflito não o apaga. */

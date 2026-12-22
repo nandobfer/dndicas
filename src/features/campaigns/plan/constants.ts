@@ -32,6 +32,10 @@ export const PLAN_LIMITS = {
     title: 160,
     text: 4000,
     label: 120,
+    /** História da campanha (DND-128): cada parte e a lista de desfechos possíveis. */
+    story: 8000,
+    endings: 12,
+    level: 20,
     involved: 40,
     groups: 10,
     requires: 30,

@@ -2,11 +2,11 @@ import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import { DomainError } from "@/lib/api/route"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
-import { applyPlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
+import { applyPlan, completePlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
 import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
-import type { CampaignPlanDto, PlanContent, PlanEditDto } from "../../plan/types"
+import type { CampaignPlanDto, PlanContent, PlanEditDto, StoredPlanContent } from "../../plan/types"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { readFacts } from "./facts"
@@ -20,7 +20,7 @@ export const planConflict = () => new DomainError(409, "O plano mudou em outra a
 /** O plano é um documento só, e o MongoDB recusa mais de 16 MB: folga para o plano e a cópia dele. */
 const MAX_BYTES = 6_000_000
 
-export const contentOf = (doc: PlanContent | null | undefined): PlanContent => (doc ? { nodes: doc.nodes, paths: doc.paths, arcs: doc.arcs, currentNodeId: doc.currentNodeId } : EMPTY_PLAN)
+export const contentOf = (doc: StoredPlanContent | null | undefined): PlanContent => (doc ? completePlan(doc) : EMPTY_PLAN)
 
 export async function readPlan(viewer: JournalViewer): Promise<CampaignPlanDto> {
     const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).lean<CampaignPlanDoc>()
@@ -74,8 +74,8 @@ export async function editPlan(campaignId: string, userId: string, revision: num
         await checkReferences(viewer.campaignId, before, after, session)
         let lastVersion = doc?.lastVersion ?? 0
         let originalVersion = doc?.originalVersion ?? null
-        if (doc && before.nodes.length) {
-            if (originalVersion === null && commands.some(marks)) originalVersion = lastVersion = await snapshot(viewer, lastVersion + 1, "original", before, session)
+        if (doc && (before.nodes.length || before.story)) {
+            if (originalVersion === null && before.nodes.length && commands.some(marks)) originalVersion = lastVersion = await snapshot(viewer, lastVersion + 1, "original", before, session)
             else if (commands.some((command) => command.type === "remove") || Date.now() - doc.editedAt.getTime() > PLAN_LIMITS.idleMs) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
         }
         await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion }, session)

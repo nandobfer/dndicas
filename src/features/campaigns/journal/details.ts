@@ -25,6 +25,7 @@ const BEING = ["location", "bond", "motivation", "roleplay"] as const
 const FIELDS_OF: Partial<Record<JournalEntryKind, readonly JournalDetailField[]>> = {
     npc: BEING,
     character: BEING,
+    faction: ["motivation"],
     quest: ["steps", "reward"],
     item: ["rarity", "holder"],
     location: ["map"],

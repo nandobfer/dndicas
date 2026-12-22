@@ -4,7 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc, type CampaignPlanVersionDoc } from "../../models/plan"
 import { PLAN_LIMITS, type PlanKind, type PlanVersionKind } from "../../plan/constants"
 import type { PlanVersionInput } from "../../plan/schema"
-import type { PlanContent, PlanVersionDetailDto, PlanVersionDto } from "../../plan/types"
+import type { PlanContent, PlanVersionDetailDto, PlanVersionDto, StoredPlanContent } from "../../plan/types"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { readFacts } from "./facts"
@@ -39,8 +39,9 @@ export async function readVersion(viewer: JournalViewer, version: number): Promi
     const doc = await CampaignPlanVersions.findOne({ campaignId: viewer.campaignId, version }).lean<CampaignPlanVersionDoc>()
     if (!doc) throw gone()
     // Os fatos partem dos vínculos da versão: o plano de hoje pode não ter mais o item ligado a eles.
-    const facts = await readFacts(viewer.campaignId, doc.content)
-    return { ...versionDto(doc), ...doc.content, facts, ...(await readReferences(viewer, doc.content, facts)) }
+    const content = contentOf(doc.content)
+    const facts = await readFacts(viewer.campaignId, content)
+    return { ...versionDto(doc), ...content, facts, ...(await readReferences(viewer, content, facts)) }
 }
 
 export async function saveVersion(campaignId: string, userId: string, revision: number, operation: string, input: PlanVersionInput) {
@@ -64,13 +65,15 @@ export async function saveVersion(campaignId: string, userId: string, revision: 
 
 /**
  * Restaurar troca a intenção, não a história: "Aconteceu" e "Agora" continuam como estão nos itens que seguem existindo. O que
- * aconteceu em itens que saem do plano volta para "Vivido fora do plano".
+ * aconteceu em itens que saem do plano volta para "Vivido fora do plano". Versão de antes da DND-128 não tem história: fica a de hoje.
  */
-export function restoredContent(today: PlanContent, saved: PlanContent): PlanContent {
+export function restoredContent(today: PlanContent, stored: StoredPlanContent): PlanContent {
+    const saved = contentOf(stored)
     const now = new Map(today.nodes.map((node) => [node.id, node]))
     const told = new Set(saved.nodes.flatMap((node) => now.get(node.id)?.entryId ?? []))
     return {
         ...saved,
+        story: stored.story === undefined ? today.story : saved.story,
         nodes: saved.nodes.map((node) => {
             const current = now.get(node.id)
             const entryId = current ? current.entryId : node.entryId && !told.has(node.entryId) ? node.entryId : null

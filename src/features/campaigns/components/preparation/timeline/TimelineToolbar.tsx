@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
-import { Filter, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, Waypoints, X } from "lucide-react"
+import { Filter, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, ScrollText, Waypoints, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { GlassSelector } from "@/components/ui/glass-selector"
@@ -83,6 +83,11 @@ export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEn
                     </Button>
                     {editable && (
                         <>
+                            {!content.story && (
+                                <Button size="sm" variant="ghost" onClick={() => ask({ type: "story" })}>
+                                    <ScrollText aria-hidden /> História
+                                </Button>
+                            )}
                             <Button size="sm" variant="ghost" onClick={() => ask({ type: "arcs" })}>
                                 <Waypoints aria-hidden /> Arcos
                             </Button>

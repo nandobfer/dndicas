@@ -26,6 +26,8 @@ import { PlanItemMenu, type MenuState } from "./PlanItemMenu"
 import { PlanItemPanel } from "./PlanItemPanel"
 import { TimelineActionsProvider, TimelineModelProvider, useTimelineModel, type TimelineActions, type TimelineDialog, type TimelineDraft, type TimelineSource } from "./timeline-context"
 import { NEW_TITLES } from "./timeline-ui"
+import { StoryDialog } from "./StoryDialog"
+import { StoryPanel } from "./StoryPanel"
 import { TimelineCanvas } from "./TimelineCanvas"
 import { TimelineLegend } from "./TimelineLegend"
 import { TimelineList } from "./TimelineList"
@@ -295,6 +297,7 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
                             !version.isError && <TimelineSkeleton />
                         ) : (
                             <>
+                                <StoryPanel />
                                 <LooseFacts />
                                 <PreparationState
                                     status={empty ? "empty" : "ready"}
@@ -339,6 +342,7 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
                 {editable && target && dialog?.type === "remove" && <RemoveDialog node={target} onClose={() => ask(null)} />}
                 {editable && dialog?.type === "fact" && <FactDialog entryId={dialog.entryId} onClose={() => ask(null)} />}
                 {editable && dialog?.type === "arcs" && <ArcsDialog onClose={() => ask(null)} />}
+                {editable && dialog?.type === "story" && <StoryDialog onClose={() => ask(null)} />}
                 {dialog?.type === "versions" && (
                     <VersionsDialog
                         actions={versions}

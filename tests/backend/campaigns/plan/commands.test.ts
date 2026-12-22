@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { applyPlan, branchCommands, connectCommands, PlanError, splitCommands } from "@/features/campaigns/plan/commands"
+import { applyPlan, branchCommands, completePlan, connectCommands, PlanError, splitCommands } from "@/features/campaigns/plan/commands"
 import { PLAN_LIMITS } from "@/features/campaigns/plan/constants"
-import { planCommandsSchema } from "@/features/campaigns/plan/schema"
+import { planCommandSchema, planCommandsSchema } from "@/features/campaigns/plan/schema"
 import { planRoutes, planTree, siblingSources } from "@/features/campaigns/plan/tree"
 import type { PlanContent } from "@/features/campaigns/plan/types"
 import { add, all, any, childrenOf, connect, move, newId, node, P, plan, remove, update } from "./build"
@@ -203,5 +203,29 @@ describe("ações compostas", () => {
             [P("a"), P("b")],
             [P("x"), P("b")],
         ])
+    })
+})
+
+describe("história e níveis (DND-128)", () => {
+    const story = { synopsis: "Uma ilha some.", premise: "", context: "", tone: "", conflict: "", endings: [] }
+
+    it("só o capítulo guarda níveis", () => {
+        const content = plan(add("n-cap", "chapter", null, { levels: { from: 1, to: 3 } }), add("n-ses", "session", "n-cap", { levels: { from: 2, to: 2 } }))
+        expect(content.nodes.map((item) => item.levels)).toEqual([{ from: 1, to: 3 }, null])
+        expect(planCommandSchema.safeParse(update("n-cap", { levels: { from: 5, to: 2 } })).success).toBe(false)
+        expect(planCommandSchema.safeParse(update("n-cap", { levels: { from: 1, to: 21 } })).success).toBe(false)
+    })
+
+    it("a história entra e sai inteira, sem mexer nos itens", () => {
+        const before = plan(add("h-cap", "chapter"))
+        const after = applyPlan(before, [{ type: "set-story", story }])
+        expect(after).toEqual({ ...before, story })
+        expect(applyPlan(after, [{ type: "set-story", story: null }])).toEqual(before)
+    })
+
+    it("completa o plano gravado antes, sem perder nada", () => {
+        const { story: _story, ...old } = plan(add("v-cap", "chapter", null, { summary: "Antigo" }))
+        const nodes = old.nodes.map(({ levels: _levels, ...item }) => item)
+        expect(completePlan({ ...old, nodes })).toEqual({ ...old, story: null })
     })
 })
