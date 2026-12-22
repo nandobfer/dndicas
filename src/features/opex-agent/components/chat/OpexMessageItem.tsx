@@ -5,9 +5,11 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { AlarmClock, AlertTriangle, Bot, Brain, ChevronRight, CircleSlash, RotateCw, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Markdown } from "@/components/ui/opex/markdown"
+import { ChatJournalLinks } from "@/features/campaigns/components/journal/ChatJournalLinks"
 import { mentionsToMarkdown } from "../../mentions"
 import { cn } from "@/lib/utils"
 import type { OpexMessageDto, OpexPart } from "../../types"
+import { useOpexScope } from "../OpexScopeProvider"
 import { OpexMessageFiles } from "./OpexMessageFiles"
 import { OpexToolCard } from "./OpexToolCard"
 
@@ -50,6 +52,7 @@ interface AssistantMessageProps {
 }
 
 function AssistantMessageView({ parts, streaming, thinking, message, onDecide, deciding, onRetry }: AssistantMessageProps) {
+    const { campaignId } = useOpexScope()
     const empty = parts.length === 0
     return (
         <motion.div {...bubble} className="flex gap-2.5 pb-4">
@@ -57,12 +60,15 @@ function AssistantMessageView({ parts, streaming, thinking, message, onDecide, d
                 <Bot className="h-4 w-4" />
             </span>
             <div className="min-w-0 flex-1 space-y-2">
+                {/* A resposta gravada diz a campanha dos links; a que ainda chega é da campanha aberta. */}
+                <ChatJournalLinks campaignId={message ? (message.campaignId ?? null) : campaignId}>
                 {parts.map((part, index) => {
                     const last = index === parts.length - 1
                     if (part.type === "text") return <StreamingText key={index} text={part.text} cursor={Boolean(streaming && last && !thinking)} />
                     if (part.type === "reasoning") return <Reasoning key={index} text={part.text} active={Boolean(streaming && last && thinking)} />
                     return <OpexToolCard key={part.id} part={part} onDecide={onDecide} deciding={deciding} />
                 })}
+                </ChatJournalLinks>
                 <AnimatePresence>{streaming && (empty || (thinking && parts.at(-1)?.type !== "reasoning")) && <ThinkingIndicator key="thinking" />}</AnimatePresence>
                 {message && <MessageFooter message={message} onRetry={onRetry} />}
             </div>

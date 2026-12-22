@@ -3,7 +3,7 @@ import { CAMPAIGN_JOURNAL_DEFAULT_TAB, CAMPAIGN_JOURNAL_TABS, JOURNAL_ENTRY_KIND
 
 /**
  * Fonte única dos links do diário das campanhas (DND-102): aba, filtro e âncora de cada alvo. Componentes, mensagens,
- * o agente de consulta e o servidor usam este módulo; nenhum lugar monta URL do diário à mão.
+ * o Agente Opex e o servidor usam este módulo; nenhum lugar monta URL do diário à mão.
  */
 
 /** Aba de `?aba=`; valor desconhecido (inclusive aba removida) cai na aba padrão. */

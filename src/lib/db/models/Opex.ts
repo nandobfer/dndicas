@@ -10,6 +10,8 @@ import type { OpexConfirmationStatus, OpexMessageStatus, OpexPart, OpexSessionSt
 
 /** Entradas, notas e sessões gravadas do diário de uma campanha (DND-102). */
 export interface IOpexJournalRefs {
+    /** Campanhas consultadas: perder o acesso a uma delas também redige. */
+    campaigns: string[]
     entries: string[]
     notes: string[]
     recordings: string[]
@@ -32,11 +34,11 @@ export interface IOpexSession {
     /** Sessões de visitantes expiram (TTL configurável); as de usuários ficam (`null`). */
     expiresAt: Date | null
     /**
-     * Agente de consulta do diário de uma campanha (DND-102): a sessão fica presa ao usuário e à campanha. `null` (ou
-     * ausente) = sessão do Opex global; uma nunca aparece na lista da outra.
+     * Campanha em que a pessoa estava na última mensagem (DND-102), para a continuação depois de uma confirmação. A
+     * conversa é a mesma dentro e fora da campanha.
      */
     campaignId?: string | null
-    /** Agente do diário (DND-102): fontes de que o título automático e o resumo dependem (revalidadas a cada leitura). */
+    /** Diário da campanha (DND-102): fontes de que o título automático e o resumo dependem (revalidadas a cada leitura). */
     journalRefs?: IOpexJournalRefs | null
     lastMessageAt: Date
     createdAt: Date
@@ -72,10 +74,12 @@ export interface IOpexMessage {
     durationMs: number | null
     model: string | null
     /**
-     * Agente do diário (DND-102): fontes de que a resposta depende — as que as ferramentas trouxeram no turno e as herdadas
+     * Diário da campanha (DND-102): fontes de que a resposta depende — as que as ferramentas trouxeram no turno e as herdadas
      * do histórico e do resumo enviados ao modelo. Se o leitor perde uma delas, a mensagem é redigida (tela e histórico).
      */
     journalRefs?: IOpexJournalRefs | null
+    /** Campanha a que pertencem os links do diário citados na resposta. */
+    campaignId?: string | null
     createdAt: Date
 }
 
@@ -140,7 +144,6 @@ const OpexSessionSchema = new Schema<IOpexSession>(
 OpexSessionSchema.index({ userId: 1, archived: 1, lastMessageAt: -1 })
 OpexSessionSchema.index({ anonymousId: 1, archived: 1, lastMessageAt: -1 })
 OpexSessionSchema.index({ expiresAt: 1 })
-OpexSessionSchema.index({ userId: 1, campaignId: 1, lastMessageAt: -1 })
 
 const OpexMessageSchema = new Schema<IOpexMessage>(
     {
@@ -159,6 +162,7 @@ const OpexMessageSchema = new Schema<IOpexMessage>(
         durationMs: { type: Number, default: null },
         model: { type: String, default: null },
         journalRefs: { type: Schema.Types.Mixed, default: undefined },
+        campaignId: { type: String, default: undefined },
     },
     { collection: "opex_messages", versionKey: false, timestamps: { createdAt: true, updatedAt: false } },
 )

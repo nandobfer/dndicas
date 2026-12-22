@@ -64,7 +64,7 @@ O seletor de PV envia `method: "roll", preview: true` no POST de NPCs. Só a rol
 
 ## Limites e acesso
 
-`src/features/campaigns` não depende de configuração de IA. `campaign-shared` contém apenas apresentação, usada também pelos adaptadores do Maddox. A nova modalidade termina no lobby. O Agente Opex não tem ferramenta de operação dessas campanhas (o agente do diário só consulta, com `campaigns.journal.agent`); uma ferramenta futura exigirá `campaigns.play` no catálogo, na execução e na confirmação, além dos mesmos serviços de acesso.
+`src/features/campaigns` não depende de configuração de IA. `campaign-shared` contém apenas apresentação, usada também pelos adaptadores do Maddox. A nova modalidade termina no lobby. O Agente Opex não tem ferramenta de operação dessas campanhas (dentro de uma campanha ele só consulta o diário, com `campaigns.journal.agent`); uma ferramenta futura exigirá `campaigns.play` no catálogo, na execução e na confirmação, além dos mesmos serviços de acesso.
 
 Páginas, API e canais exigem a identidade efetiva do Perfix e `campaigns.play` (grupo Campanhas). `grant-campaigns-play` copia uma vez a concessão explícita de `maddox.play` e respeita revogações posteriores. Mesmo `*` não dá acesso a campanhas alheias. `requireCampaignMember` exige participação `joined`; `requireCampaignOwner` exige também `ownerId`, papel `owner` e campanha ativa. O registro de auditoria usa o contexto de simulação do Perfix.
 

@@ -1,10 +1,12 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { BookOpen } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { JournalWindowFrame, JournalWindowShell } from "@/features/campaign-shared/journal/JournalWindowShell"
+import type { CampaignJournalTarget } from "../../journal/links"
+import { onOpenCampaignJournal } from "../../journal/open-journal"
 import { useCampaignJournalSummary } from "../../hooks/useCampaignJournal"
 import { CampaignJournalNavigationProvider, useLocalCampaignJournalNavigation } from "./journal-navigation"
 import type { JournalEntryEditorStart } from "./JournalEntryEditor"
@@ -18,28 +20,43 @@ export const JOURNAL_DESCRIPTION = "Capítulos, cronologia, galeria, personagens
  */
 export function CampaignJournalButton({ campaignId, "data-testid": testId = "campaign-journal-button", size = "sm" }: { campaignId: string; "data-testid"?: string; size?: "sm" | "default" }) {
     const [open, setOpen] = useState(false)
+    const [target, setTarget] = useState<CampaignJournalTarget | null>(null)
+    useEffect(
+        () =>
+            onOpenCampaignJournal((request, handled) => {
+                if (handled || request.campaignId !== campaignId) return false
+                setTarget(request.target)
+                setOpen(true)
+                return true
+            }),
+        [campaignId],
+    )
+    const openAtStart = () => {
+        setTarget(null)
+        setOpen(true)
+    }
     return (
         <>
-            <Button size={size} variant="outline" onClick={() => setOpen(true)} aria-haspopup="dialog" data-testid={testId}>
+            <Button size={size} variant="outline" onClick={openAtStart} aria-haspopup="dialog" data-testid={testId}>
                 <BookOpen aria-hidden /> Diário
             </Button>
-            <CampaignJournalWindow campaignId={campaignId} open={open} onOpenChange={setOpen} />
+            <CampaignJournalWindow campaignId={campaignId} open={open} onOpenChange={setOpen} target={target} />
         </>
     )
 }
 
 /** Janela do diário: só carrega aberta; ao fechar, a próxima abertura volta à aba padrão e sem busca. */
-export function CampaignJournalWindow({ campaignId, open, onOpenChange, start = null }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void; start?: JournalEntryEditorStart | null }) {
+export function CampaignJournalWindow({ campaignId, open, onOpenChange, start = null, target = null }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void; start?: JournalEntryEditorStart | null; target?: CampaignJournalTarget | null }) {
     return (
         <JournalWindowShell open={open} onOpenChange={onOpenChange}>
-            <JournalWindowBody campaignId={campaignId} start={start} />
+            <JournalWindowBody campaignId={campaignId} start={start} target={target} />
         </JournalWindowShell>
     )
 }
 
-function JournalWindowBody({ campaignId, start }: { campaignId: string; start: JournalEntryEditorStart | null }) {
+function JournalWindowBody({ campaignId, start, target }: { campaignId: string; start: JournalEntryEditorStart | null; target: CampaignJournalTarget | null }) {
     const summary = useCampaignJournalSummary(campaignId)
-    const navigation = useLocalCampaignJournalNavigation()
+    const navigation = useLocalCampaignJournalNavigation(target)
     const data = summary.data
     return (
         <JournalWindowFrame

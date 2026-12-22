@@ -18,8 +18,8 @@ import { ensureAnonymousId } from "./anonymous"
 export type OpexServerScope = { kind: "user"; actor: Actor; campaign?: OpexCampaignScope } | { kind: "anonymous"; anonymousId: string }
 
 /**
- * Agente de consulta do diário de uma campanha (DND-102): só lê o que o usuário vê na campanha, com a lista fechada de
- * ferramentas do grupo `campaign-journal`. O vínculo e as permissões são revalidados a cada turno e a cada ferramenta.
+ * Campanha em que a pessoa está no momento do turno (lobby, mesa ou diário; DND-102). Libera as ferramentas do grupo
+ * `campaign-journal`, que só leem o que ela vê. O vínculo e as permissões são revalidados a cada turno e ferramenta.
  */
 export interface OpexCampaignScope {
     id: string
@@ -57,7 +57,25 @@ export function ownerKeyOf(scope: OpexServerScope): OpexOwnerKey {
 
 /** Filtro das sessões visíveis no escopo. */
 export function sessionFilterOf(scope: OpexServerScope): Record<string, unknown> {
-    return scope.kind === "user" ? { userId: scope.actor.id, anonymousId: null, campaignId: scope.campaign?.id ?? null } : { anonymousId: scope.anonymousId, userId: null, campaignId: null }
+    return scope.kind === "user" ? { userId: scope.actor.id, anonymousId: null } : { anonymousId: scope.anonymousId, userId: null }
+}
+
+/**
+ * Acrescenta ao escopo a campanha informada pela tela (ou gravada na sessão). O id do cliente nunca basta: sem vínculo,
+ * sem a permissão ou numa simulação de outro usuário, o turno segue como conversa comum, sem as ferramentas do diário.
+ */
+export async function withCampaignContext(scope: OpexServerScope, campaignId: string | null | undefined): Promise<OpexServerScope> {
+    if (scope.kind !== "user" || !campaignId) return scope
+    const { campaignJournalScope } = await import("@/features/campaigns/server/journal/agent-scope")
+    return campaignJournalScope(campaignId, scope.actor).catch((error: unknown) => {
+        if (error instanceof DomainError) return userOpexScope(scope.actor)
+        throw error
+    })
+}
+
+/** Usuário do escopo relido do banco, sem perder a marca de simulação do Perfix. */
+export async function reloadScopeActor(actor: Actor): Promise<Actor> {
+    return { ...(await loadActor(actor.id)), ...(actor.realUserId ? { realUserId: actor.realUserId } : {}) }
 }
 
 /** Usuário revalidado no banco (ativo e não excluído), com o papel atual. */
@@ -72,11 +90,7 @@ export async function loadActor(userId: string): Promise<Actor> {
 
 /** Reconstrói o escopo de uma sessão gravada (follow-ups, confirmações e jobs), revalidando o usuário. */
 export async function sessionScopeOf(session: Pick<IOpexSession, "userId" | "anonymousId" | "campaignId">): Promise<OpexServerScope> {
-    if (session.userId && session.campaignId) {
-        const { campaignJournalScope } = await import("@/features/campaigns/server/journal/agent-scope")
-        return campaignJournalScope(session.campaignId, await loadActor(session.userId))
-    }
-    if (session.userId) return userOpexScope(await loadActor(session.userId))
+    if (session.userId) return withCampaignContext(userOpexScope(await loadActor(session.userId)), session.campaignId)
     if (session.anonymousId) return anonymousOpexScope(session.anonymousId)
     throw new DomainError(404, "Sessão sem dono", "OPEX_SESSION_NOT_FOUND")
 }

@@ -1,6 +1,6 @@
 # Módulo: Diário da campanha (DND-102)
 
-Diário vivo e wiki editável das campanhas com mestre humano (`/campanhas`), mais o agente de consulta. O Diário Maddox
+Diário vivo e wiki editável das campanhas com mestre humano (`/campanhas`), mais a consulta pelo Agente Opex. O Diário Maddox
 continua em `src/features/maddox`; as peças sem regra de negócio dos dois ficam em `src/features/campaign-shared/journal/`.
 
 ## Peças comuns (`campaign-shared/journal`)
@@ -22,9 +22,9 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
 - Ler: `campaigns.play` + vínculo `joined` (`requireCampaignMember`), sem simulação do Perfix (identidade real ≠ efetiva = 404).
 - Escrever entradas, estado e versões: dono validado (`requireCampaignOwner`). O curinga `*` não dá poder de mestre.
 - Campanha arquivada: só leitura (`canEdit: false`, escritas 409).
-- Agente de consulta: chave `campaigns.journal.agent` ("Consultar o diário com o Agente Opex", grupo Campanhas), concedida
+- Consulta pelo Agente Opex: chave `campaigns.journal.agent` ("Consultar o diário com o Agente Opex", grupo Campanhas), concedida
   uma única vez pela migração `grant-campaigns-journal-agent` a perfis com `campaigns.play` explícito (marca em
-  `migration_marks`; revogação posterior é respeitada). Sem a chave, a aba "Consultar" some e a API responde 403.
+  `migration_marks`; revogação posterior é respeitada). Sem a chave, o agente não recebe as ferramentas do diário.
 
 ## Modelo (`models/journal.ts`)
 
@@ -79,7 +79,7 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   (`CampaignPage`) e no cabeçalho da mesa (`CampaignTable`). A janela navega em estado local e volta à aba padrão ao fechar.
 - Abas (`CAMPAIGN_JOURNAL_TABS`, primeira = padrão; `parseJournalTab` cai no padrão para valor desconhecido): Capítulos,
   Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, Anotações (evento/relação/referência), Minhas
-  notas (Notas para o mestre) e Consultar. Situação atual e missões ativas no painel lateral.
+  notas (Notas para o mestre). Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. Publicar,
   publicar correção, despublicar, versões (restaurar no rascunho) e excluir. Conflito (409) nessas confirmações mantém o
@@ -87,17 +87,21 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - Fontes: `SourcePicker` no editor vincula uma sessão gravada real a uma entrada nova ou existente, com momento opcional.
 - Sessão gravada (`recordings/SessionPage.tsx`): "Documentar no diário" (só mestre) abre o editor com a fonte preenchida.
 
-## Agente de consulta
+## Consulta pelo Agente Opex
 
-- Escopo: `OpexServerScope.campaign = {id, memberId, owner}` (`server/journal/agent-scope.ts`); `IOpexSession.campaignId`
-  prende a sessão ao usuário e à campanha (`sessionFilterOf`), então conversas do diário nunca aparecem no Agente Opex global.
-- API própria `/api/campaigns/[id]/journal/agent/[[...path]]` (status, sessions, messages, stream, interrupt), revalidando
-  usuário ativo, `campaigns.play`, `campaigns.journal.agent` e vínculo em cada chamada, em cada ferramenta e nos follow-ups.
-  Perder o vínculo interrompe o turno em andamento (`removeMember`).
-- Lista fechada de ferramentas `read` (`server/journal/agent-tools.ts`): `search_campaign_journal`,
-  `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` e, do catálogo,
-  `search_catalog`/`get_entity`. Nenhuma ferramenta administrativa, de memória, job ou arquivo; o `campaignId` vem sempre do
-  escopo. O mestre também vê rascunhos (marcados como tal).
+- Não há aba nem API própria: quem consulta o diário é o Agente Opex do botão flutuante. Com uma campanha aberta na tela
+  (`campaignIdOfPath`: lobby, mesa, diário e demais telas de `/campanhas/[id]`), cada mensagem leva `campaignId` e o turno
+  ganha as ferramentas do diário, direto na lista do modelo, somadas às outras do usuário. Fora dela, somem.
+- `withCampaignContext` (`opex-agent/server/scope.ts`) monta `campaign = {id, memberId, owner}` no turno depois de conferir
+  usuário ativo, `campaigns.play`, `campaigns.journal.agent`, identidade real e vínculo. Cada ferramenta confere de novo.
+- `journalRefs.campaigns` guarda as campanhas consultadas: a mesma conversa pode passar por mais de uma. A mensagem do
+  assistente guarda `campaignId`, que resolve os links do diário no chat (`ChatJournalLinks`): no lobby e na mesa abrem a
+  janela no item, nas demais telas levam à página, sem campanha viram texto.
+- A migração `opex-journal-refs-campaigns` preenche `journalRefs.campaigns` nas conversas da antiga aba "Consultar", que
+  passam a aparecer na lista do Agente Opex.
+- Ferramentas `read` (`server/journal/agent-tools.ts`): `search_campaign_journal`, `get_campaign_journal_entry`,
+  `list_campaign_journal`, `get_campaign_state` e `search_campaign_transcripts`. O `campaignId` vem sempre do escopo, nunca do
+  modelo. O mestre também vê rascunhos (marcados como tal).
 - Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos
   links do corpo, o item que sustenta `haMais` e cada entrada ou nota contada (`visibleSources`). Ferramenta nova segue a
   mesma regra. Consequência: despublicar, restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.
@@ -106,17 +110,14 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   destinos. O link do diário que fica na resposta do agente também entra em `journalRefs`.
 - `journalRefs` em cada resposta (`agent-refs.ts`) soma as fontes das ferramentas às herdadas do histórico e do resumo
   enviados ao modelo; título automático e resumo da sessão guardam as suas e voltam ao padrão, já na lista, quando uma se
-  perde (gravação condicionada aos metadados lidos: uma renomeação simultânea prevalece). O stream e o retrato conferem acesso e fontes antes de cada entrega: fonte perdida esvazia a resposta e interrompe
-  o turno; acesso perdido fecha a conexão. O que já foi entregue antes da revogação não tem como ser recolhido.
+  perde (gravação condicionada aos metadados lidos: uma renomeação simultânea prevalece). O stream e o retrato conferem acesso e fontes antes de cada entrega: fonte perdida, ou vínculo perdido com
+  a campanha consultada, esvazia a resposta e interrompe o turno. O que já foi entregue antes da revogação não tem como ser recolhido.
 - Na retomada, mensagem que depende de fonte perdida vira "Conteúdo
   indisponível: seu acesso a esta fonte mudou." na tela e no histórico do modelo; links inventados viram texto puro antes
   de gravar. Ressalva: texto do modelo que não veio de ferramenta não é rastreável.
-- Auditoria das conversas (`AgenteOpex`): criar, renomear, arquivar e excluir gravam só o id da sessão e da campanha, os
-  campos alterados, a situação de arquivada e a contagem de mensagens. Nunca o título nem outro texto da conversa: quem tem
-  `audit.view` pode não ter vínculo com a campanha, e a revogação de uma fonte não alcança a auditoria.
-- UI: `CampaignOpexScopeProvider` sobrescreve `apiBase`, `queryPrefix`, `tabsKey` e canal; o `OpexPanel` aparece embutido
-  na aba "Consultar". O painel embutido precisa do `OpexUploadsProvider` (mesmo sem aceitar arquivos) e do `useOpexRealtime`,
-  que no Agente Opex global vêm do `OpexFab`; aqui quem monta os dois é a própria aba. `endUser` = id do usuário; origem de consumo `opex-agent-campaign`.
+- Auditoria (`AgenteOpex`): conversa que passou por uma campanha grava só ids, campos alterados e contagens, nunca o título:
+  quem tem `audit.view` pode não ter vínculo com a campanha, e a revogação de uma fonte não alcança a auditoria.
+- Origem de consumo com campanha no escopo: `opex-agent-campaign`; `endUser` = id do usuário.
 
 ## Testes
 
@@ -124,10 +125,11 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   acento, correção/versões, links e relações invisíveis, eventos só para afetados, fontes gravadas, idempotência e 409,
   isolamento entre campanhas, arquivada, exclusão, anexos (inclusive revogação durante a leitura), saída da campanha,
   estado e notas.
-- `tests/backend/campaigns/journal/agent.test.ts`: lista fechada de ferramentas, 403/404 do escopo, sessões isoladas,
-  ferramentas filtradas, revogação no meio da conversa, redação na retomada, links inventados e a migração do Perfix.
-- `tests/backend/campaigns/journal/agent-turn.test.ts`: turnos reais pela rota com o modelo simulado (herança de fontes,
-  lista antes do detalhe, revogação com a geração pausada, perda do vínculo com o stream aberto, pista citada só por link, contagem revogada, renomeação durante a limpeza do título e auditoria gravada sem títulos).
-- `tests/frontend/campaigns/journal/journal-agent.test.tsx`: a aba "Consultar" com o painel real (sem mock) e o tempo real.
+- `tests/backend/campaigns/journal/agent.test.ts`: ferramentas só com campanha no escopo, acesso negado, conversa única dentro e
+  fora da campanha, ferramentas filtradas, revogação no meio da conversa, redação na retomada, links inventados e a migração do Perfix.
+- `tests/backend/campaigns/journal/agent-turn.test.ts`: turnos reais pelas rotas do chat com o modelo simulado (ferramentas conforme
+  a tela, herança de fontes, revogação com a geração pausada, perda do vínculo, pista citada só por link, contagem revogada,
+  renomeação durante a limpeza do título e migração das conversas antigas).
+- `tests/backend/opex-agent/dynamic-tools.test.ts`: núcleo, busca, proxy, confirmação e máscara da ferramenta real.
 - `tests/backend/campaigns/journal/links.test.ts` e `tests/frontend/campaigns/journal/journal.test.tsx` (janela, navegação
-  local, agente embutido, editor do mestre com conflito, descarte e destinatários).
+  local, links do diário no chat, editor do mestre com conflito, descarte e destinatários).

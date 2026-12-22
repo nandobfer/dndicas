@@ -51,6 +51,7 @@ export function toMessageDto(doc: MessageDoc): OpexMessageDto {
         usage: doc.usage ?? null,
         durationMs: doc.durationMs ?? null,
         model: doc.model ?? null,
+        campaignId: doc.campaignId ?? null,
         createdAt: new Date(doc.createdAt).toISOString(),
     }
 }
@@ -90,9 +91,9 @@ async function reconcile(doc: SessionDoc): Promise<SessionDoc> {
     return { ...doc, status: "error", lastError }
 }
 
-/** Agente do diário (DND-102): título automático e resumo que dependem de fonte perdida voltam ao padrão antes de sair. */
+/** Diário da campanha (DND-102): título automático e resumo que dependem de fonte perdida voltam ao padrão antes de sair. */
 async function visibleSessions(docs: SessionDoc[], scope: OpexServerScope): Promise<SessionDoc[]> {
-    if (scope.kind !== "user" || !scope.campaign || !docs.length) return docs
+    if (!docs.some((doc) => doc.journalRefs)) return docs
     const { redactJournalSessions } = await import("@/features/campaigns/server/journal/agent-refs")
     return redactJournalSessions(scope, docs)
 }
@@ -125,20 +126,23 @@ export async function listSessions(scope: OpexServerScope): Promise<OpexSessionD
 export async function getSessionDetail(id: string, scope: OpexServerScope): Promise<OpexSessionDetailDto> {
     const session = await loadSession(id, scope)
     const messages = await OpexMessage.find({ sessionId: session._id }).sort({ seq: 1 }).select({ modelMessages: 0 }).lean<MessageDoc[]>()
-    if (scope.kind === "user" && scope.campaign) {
-        // Agente do diário (DND-102): mensagens que citam algo que o leitor não vê mais saem redigidas.
+    if (messages.some((message) => message.journalRefs)) {
+        // Diário da campanha (DND-102): mensagens que citam algo que o leitor não vê mais saem redigidas.
         const { redactJournalMessages } = await import("@/features/campaigns/server/journal/agent-refs")
         return { session: toSessionDto(session), messages: (await redactJournalMessages(scope, messages)).map(toMessageDto) }
     }
     return { session: toSessionDto(session), messages: messages.map(toMessageDto) }
 }
 
+/** O título ou o resumo vieram (ou podem ter vindo) do diário de uma campanha. */
+const fromJournal = (doc: Pick<IOpexSession, "campaignId" | "journalRefs">) => Boolean(doc.campaignId || doc.journalRefs)
+
 /**
- * O título na auditoria. Conversa do diário (DND-102): fica de fora, porque pode derivar de fonte privada e quem lê a
- * auditoria (`audit.view`) não precisa ter vínculo com a campanha; vai só o id da campanha.
+ * O título na auditoria. Conversa que passou por uma campanha (DND-102): fica de fora, porque pode derivar de fonte privada
+ * e quem lê a auditoria (`audit.view`) não precisa ter vínculo com a campanha; vai só o id da campanha.
  */
-function auditTitle(doc: Pick<IOpexSession, "title" | "campaignId">): Record<string, unknown> {
-    return doc.campaignId ? { campanha: String(doc.campaignId) } : { titulo: doc.title }
+function auditTitle(doc: Pick<IOpexSession, "title" | "campaignId" | "journalRefs">): Record<string, unknown> {
+    return fromJournal(doc) ? { campanha: doc.campaignId ?? doc.journalRefs?.campaigns?.[0] ?? null } : { titulo: doc.title }
 }
 
 /** Validade da sessão de visitante a partir de agora (renovada a cada turno). */
@@ -156,7 +160,6 @@ export async function createSession(actorId: string, scope: OpexServerScope): Pr
         lastMessageAt: new Date(),
         userId: scope.kind === "user" ? scope.actor.id : null,
         anonymousId: scope.kind === "anonymous" ? scope.anonymousId : null,
-        campaignId: scope.kind === "user" ? (scope.campaign?.id ?? null) : null,
         expiresAt: scope.kind === "anonymous" ? await anonymousExpiry() : null,
     })
     await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: doc._id.toString(), acao: AcaoAuditoria.CRIAR, depois: auditTitle(doc) })
@@ -177,7 +180,7 @@ export async function updateSession(id: string, input: { title?: string; archive
         entidadeId: id,
         acao: AcaoAuditoria.ATUALIZAR,
         antes: { ...auditTitle(before), arquivada: before.archived },
-        depois: { ...auditTitle(doc), arquivada: doc.archived, ...(doc.campaignId ? { campos: Object.keys(input) } : {}) },
+        depois: { ...auditTitle(doc), arquivada: doc.archived, ...(fromJournal(doc) ? { campos: Object.keys(input) } : {}) },
     })
     await publishSessionUpdated(id)
     const [visible] = await visibleSessions([doc], scope)

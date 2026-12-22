@@ -12,6 +12,7 @@ import { useOpexRealtime, useOpexSessions } from "../hooks/useOpexSessions"
 import { useOpexJobNotifications } from "../hooks/useOpexJobs"
 import { useOpexScope } from "./OpexScopeProvider"
 import { OpexUploadsProvider } from "../hooks/useOpexUploads"
+import { onOpenCampaignJournal } from "@/features/campaigns/journal/open-journal"
 import { onOpenOpexSession } from "../open-session"
 import { OpexPanel } from "./OpexPanel"
 
@@ -72,6 +73,9 @@ function OpexFabContent() {
             setOpen(true)
         })
     }, [enabled])
+
+    // Um link do diário numa resposta fecha o chat, que cobriria a janela do diário.
+    useEffect(() => onOpenCampaignJournal(() => setOpen(false)), [])
 
     useEffect(() => {
         if (!enabled) return

@@ -7,7 +7,7 @@ import { JournalEntries } from "@/features/campaigns/models/journal"
 import { OpexMessage, OpexSession } from "@/lib/db/models/Opex"
 import { JOURNAL_REDACTED_TEXT } from "@/features/campaigns/server/journal/agent-refs"
 
-/** Turno real do agente do diário pela rota (DND-102): só o modelo de IA, o título e o Pusher são simulados. */
+/** Turno real do Agente Opex dentro de uma campanha, pelas rotas do chat (DND-102): só o modelo de IA, o título e o Pusher são simulados. */
 
 const U = vi.hoisted(() => ({ gm: "c00000000000000000000001", A: "c00000000000000000000002" }))
 const m = vi.hoisted(() => ({ streamText: vi.fn(), title: vi.fn(async (..._args: unknown[]) => undefined) }))
@@ -38,23 +38,29 @@ vi.mock("@/features/opex-agent/server/hub", async (importOriginal) => {
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
 vi.mock("@/features/opex-agent/server/titler", () => ({ refreshSessionTitle: m.title }))
 vi.mock("@/features/auth/server/actor", () => ({
+    getActor: async () => ({ id: U.A, name: "Ana", role: "user", permissions: PERMISSIONS }),
     requirePermissionActor: async () => ({ id: U.A, name: "Ana", role: "user", permissions: PERMISSIONS }),
     denyUnlessPermission: async () => null,
 }))
 vi.mock("@/features/opex-agent/server/scope", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/features/opex-agent/server/scope")>()),
     loadActor: vi.fn(async (id: string) => ({ id, name: "Ana", role: "user", permissions: PERMISSIONS })),
+    reloadScopeActor: vi.fn(async (actor: unknown) => actor),
 }))
 vi.mock("@/features/opex-agent/server/settings", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/features/opex-agent/server/settings")>()),
     loadOpexSettings: vi.fn(async () => ({
-        settings: { instructions: "", disabledTools: [], confirmationOverrides: {}, files: {}, anonymous: { enabled: false }, main: { provider: "openai", model: "teste", variant: null, temperature: null, maxOutputTokens: null }, title: {} },
+        settings: { instructions: "", disabledTools: [], confirmationOverrides: {}, toolLoading: "dynamic", files: {}, anonymous: { enabled: false }, main: { provider: "openai", model: "teste", variant: null, temperature: null, maxOutputTokens: null }, title: {} },
     })),
     opexAvailability: vi.fn(async () => ({ available: true, reason: null })),
 }))
 
 import { GET as readAuditLog } from "@/app/api/audit-logs/[id]/route"
-import { journalAgentRoute } from "@/features/campaigns/server/journal/agent-route"
+import { GET as listRoute, POST as createRoute } from "@/app/api/opex/sessions/route"
+import { DELETE as deleteRoute, GET as detailRoute, PATCH as patchRoute } from "@/app/api/opex/sessions/[id]/route"
+import { POST as messageRoute } from "@/app/api/opex/sessions/[id]/messages/route"
+import { GET as streamRoute } from "@/app/api/opex/sessions/[id]/stream/route"
+import { opexJournalRefsCampaigns } from "@/lib/db/migrations/opex-journal-refs-campaigns"
 import { createSession, deleteSession, updateSession } from "@/features/opex-agent/server/sessions"
 import AuditLog from "@/features/perfix/server/audit"
 
@@ -90,8 +96,13 @@ beforeEach(async () => {
 const revoke = () => JournalEntries.updateOne({ _id: clue }, { $set: { "visibility.mode": "master", "visibility.memberIds": [] } })
 
 function call(path: string, method = "GET", body?: unknown, signal?: AbortSignal) {
-    const req = new NextRequest(`http://localhost/api/campaigns/${id}/journal/agent/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "Content-Type": "application/json" }, signal })
-    return journalAgentRoute(req, { params: Promise.resolve({ id, path: path.split("/") }) as never })
+    const req = new NextRequest(`http://localhost/api/opex/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "Content-Type": "application/json" }, signal })
+    const [, session, action] = path.split("/")
+    const context = { params: Promise.resolve({ id: session! }) }
+    if (!session) return method === "POST" ? createRoute(req, { params: Promise.resolve({}) } as never) : listRoute(req, { params: Promise.resolve({}) } as never)
+    if (action === "messages") return messageRoute(req, context)
+    if (action === "stream") return streamRoute(req, context)
+    return method === "PATCH" ? patchRoute(req, context) : method === "DELETE" ? deleteRoute(req, context) : detailRoute(req, context)
 }
 
 async function data(response: Promise<Response>) {
@@ -121,8 +132,9 @@ function model(options: { read?: boolean | { toolName: string; input: unknown };
     }))
 }
 
-async function ask(sessionId: string, text: string) {
-    await data(call(`sessions/${sessionId}/messages`, "POST", { text }))
+/** Pergunta com a campanha aberta na tela (padrão) ou fora dela (`null`). */
+async function ask(sessionId: string, text: string, campaignId: string | null = id) {
+    await data(call(`sessions/${sessionId}/messages`, "POST", { text, campaignId }))
 }
 const settled = (sessionId: string, count: number) =>
     vi.waitFor(async () => {
@@ -158,7 +170,7 @@ describe("revogação de fonte na conversa", () => {
         const last = await OpexMessage.findOne({ sessionId: new mongoose.Types.ObjectId(session) }).sort({ seq: -1 }).lean()
         expect(last!.journalRefs!.entries).toEqual([clue])
         expect((m.title.mock.lastCall![2] as { journalRefs: { entries: string[] } }).journalRefs.entries).toEqual([clue])
-        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { entries: [clue], notes: [], recordings: [] } } })
+        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { campaigns: [id], entries: [clue], notes: [], recordings: [] } } })
         expect(JSON.stringify(await data(call("sessions")))).toContain("Punhal no poço")
 
         await revoke()
@@ -234,7 +246,7 @@ describe("revogação de fonte na conversa", () => {
         await ask(session, "Onde procuro?")
         await settled(session, 2)
         const answer = await OpexMessage.findOne({ sessionId: new mongoose.Types.ObjectId(session), role: "assistant" }).lean()
-        expect(answer!.journalRefs).toMatchObject({ entries: [clue], notes: [], recordings: [] })
+        expect(answer!.journalRefs).toMatchObject({ campaigns: [id], entries: [clue], notes: [], recordings: [] })
         expect((await data(call(`sessions/${session}`))).messages[1].text).toContain(link)
 
         await revoke()
@@ -271,7 +283,7 @@ describe("revogação de fonte na conversa", () => {
 
     it("renomear durante a limpeza de um título automático preserva o título manual", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
-        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { entries: [clue], notes: [], recordings: [] } } })
+        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { campaigns: [id], entries: [clue], notes: [], recordings: [] } } })
         await revoke()
         // A listagem já leu a sessão; a outra aba renomeia logo antes de a limpeza ser gravada.
         const original = OpexSession.updateOne.bind(OpexSession)
@@ -284,18 +296,73 @@ describe("revogação de fonte na conversa", () => {
         expect(await OpexSession.findById(session).lean()).toMatchObject({ title: "Minhas pistas", titleSource: "manual", summary: "", journalRefs: null })
     })
 
-    it("perder o vínculo fecha o stream aberto antes da próxima linha", async () => {
+    it("perder o vínculo no meio da resposta que consultou o diário: o resto não é entregue e a resposta sai redigida", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
         let release = () => {}
-        model({ text: "Resposta final.", gate: new Promise<void>((resolve) => (release = resolve)) })
-        await ask(session, "Oi")
-        const reader = (await call(`sessions/${session}/stream`)).body!.getReader()
-        let text = new TextDecoder().decode((await reader.read()).value)
+        model({ read: true, text: "Resposta final.", gate: new Promise<void>((resolve) => (release = resolve)) })
+        await ask(session, "Qual a pista?")
+        const abort = new AbortController()
+        const stream = await listen(session, abort.signal)
+        await vi.waitFor(() => expect(stream.seen.text).toContain("Lendo."), 8000)
         await MemberModel.updateOne({ _id: a }, { $set: { status: "removed" } })
         release()
-        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += new TextDecoder().decode(chunk.value)
-        expect(text).not.toContain("Resposta final.")
         await settled(session, 2)
+        abort.abort()
+        await stream.done
+        expect(stream.seen.text).not.toContain("Resposta final.")
+        expect((await data(call(`sessions/${session}`))).messages[1].text).toBe(JOURNAL_REDACTED_TEXT)
+    }, 30000)
+})
+
+describe("ferramentas do diário conforme a tela", () => {
+    const lastTurn = () => m.streamText.mock.lastCall![0] as TurnOptions & { instructions: unknown }
+    const names = () => Object.keys(lastTurn().tools)
+
+    it("na campanha o diário vai direto ao modelo; fora dela some, na mesma conversa, e as demais ficam sob demanda", async () => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        model({ read: true, text: "O punhal está no poço." })
+        await ask(session, "Qual a pista?")
+        await settled(session, 2)
+        expect(names()).toEqual(expect.arrayContaining(["search_campaign_journal", "search_catalog", "ferramentas_buscar", "ferramenta_executar"]))
+        expect(names()).not.toContain("list_my_sheets")
+        expect(JSON.stringify(lastTurn().instructions)).toContain("# Campanha aberta")
+        expect((await data(call(`sessions/${session}`))).messages[1].campaignId).toBe(id)
+
+        model({ text: "Certo." })
+        await ask(session, "E fora da mesa?", null)
+        await settled(session, 4)
+        expect(names().filter((name) => name.includes("campaign"))).toEqual([])
+        expect(JSON.stringify(lastTurn().instructions)).not.toContain("# Campanha aberta")
+        expect(JSON.stringify(lastTurn().messages)).toMatch(/poço/)
+
+        // A redação vale também fora da campanha.
+        await revoke()
+        expect(JSON.stringify(await data(call(`sessions/${session}`)))).not.toMatch(/poço/i)
+    }, 30000)
+
+    it("campanha de que a pessoa não participa: a conversa segue comum, sem as ferramentas do diário", async () => {
+        const foreign = String((await CampaignModel.create({ name: "Alheia", ownerId: U.gm }))._id)
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        model({ text: "Olá." })
+        await ask(session, "Oi", foreign)
+        await settled(session, 2)
+        expect(names().filter((name) => name.includes("campaign"))).toEqual([])
+        expect(JSON.stringify(lastTurn().instructions)).not.toContain("Alheia")
+        expect((await OpexSession.findById(session).lean())!.campaignId).toBeNull()
+    }, 30000)
+
+    it("conversas da antiga aba do diário ganham a campanha nas fontes e aparecem na lista do agente", async () => {
+        const session: string = (await data(call("sessions", "POST", {}))).session.id
+        const refs = { entries: [clue], notes: [], recordings: [] }
+        await OpexSession.collection.updateOne({ _id: new mongoose.Types.ObjectId(session) }, { $set: { campaignId: id, journalRefs: refs } })
+        await OpexMessage.collection.insertOne({ sessionId: new mongoose.Types.ObjectId(session), seq: 1, role: "assistant", text: "No poço.", parts: [], modelMessages: "[]", journalRefs: refs, createdAt: new Date() })
+        await opexJournalRefsCampaigns()
+        await opexJournalRefsCampaigns()
+        const detail = await data(call(`sessions/${session}`))
+        expect(detail.messages[0]).toMatchObject({ text: "No poço.", campaignId: id })
+        expect((await OpexSession.findById(session).lean())!.journalRefs!.campaigns).toEqual([id])
+        await MemberModel.updateOne({ _id: a }, { $set: { status: "removed" } })
+        expect((await data(call(`sessions/${session}`))).messages[0].text).toBe(JOURNAL_REDACTED_TEXT)
     }, 30000)
 })
 
@@ -308,19 +375,19 @@ describe("auditoria das conversas", () => {
 
     it("criar, arquivar, renomear e excluir pela rota não gravam o título, automático ou manual", async () => {
         const session: string = (await data(call("sessions", "POST", {}))).session.id
-        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { entries: [clue], notes: [], recordings: [] } } })
+        await OpexSession.updateOne({ _id: session }, { $set: { title: "Punhal no poço", titleSource: "auto", summary: "O punhal está no poço.", journalRefs: { campaigns: [id], entries: [clue], notes: [], recordings: [] } } })
         await data(call(`sessions/${session}`, "PATCH", { archived: true }))
         await data(call(`sessions/${session}`, "PATCH", { title: "Segredo do poço" }))
         await data(call(`sessions/${session}`, "DELETE"))
 
         const logs = await audited(session)
         expect(logs.map((log) => [log.action, log.details])).toEqual([
-            ["CRIAR", { depois: { campanha: id } }],
+            ["CRIAR", { depois: { titulo: expect.any(String) } }],
             ["ATUALIZAR", { antes: { campanha: id, arquivada: false }, depois: { campanha: id, arquivada: true, campos: ["archived"] } }],
             ["ATUALIZAR", { antes: { campanha: id, arquivada: true }, depois: { campanha: id, arquivada: true, campos: ["title"] } }],
             ["EXCLUIR", { antes: { campanha: id, mensagens: 0 } }],
         ])
-        expect(JSON.stringify(logs)).not.toMatch(/poço|titulo/i)
+        expect(JSON.stringify(logs)).not.toMatch(/poço/i)
     })
 
     it("a conversa do Agente Opex fora de campanha segue auditada com o título", async () => {

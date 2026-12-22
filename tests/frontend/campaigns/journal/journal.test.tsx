@@ -18,17 +18,6 @@ vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSi
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api: http }))
 vi.mock("@/features/campaigns/hooks/useCampaignMedia", () => ({ readMedia: vi.fn(async () => ({ items: [], more: false })) }))
-// O painel do Agente Opex tem testes próprios: aqui basta saber que ele recebe o escopo da campanha.
-vi.mock("@/features/opex-agent/components/OpexPanel", async () => {
-    const { useOpexScope } = await import("@/features/opex-agent/components/OpexScopeProvider")
-    return {
-        OpexPanel: () => {
-            const scope = useOpexScope()
-            return <p data-testid="opex-panel">{`${scope.apiBase}|${scope.tabsKey}|${scope.settingsHref}`}</p>
-        },
-    }
-})
-
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const conflict = () => Object.assign(new Error("conflito"), { response: { status: 409, data: { success: false, error: "Esta entrada mudou." } } })
 const ID = (n: number) => n.toString(16).padStart(24, "0")
@@ -37,7 +26,7 @@ const counts = { chapter: 1, character: 0, npc: 1, location: 0, faction: 0, ques
 const state = { scene: "A ponte em chamas.", location: "Ponte", situation: "", pendingDecision: "", publishedAt: "2026-12-01T10:00:00.000Z" }
 
 function summaryOf(over: Partial<JournalSummaryDto> = {}): JournalSummaryDto {
-    return { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: false, canUseAgent: false, myMemberId: "m2", counts, state, activeQuests: [], ...over }
+    return { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: false, myMemberId: "m2", counts, state, activeQuests: [], ...over }
 }
 
 const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
@@ -72,11 +61,12 @@ beforeEach(() => {
         if (url === "/campaigns/c1/journal/entries") return ok({ items: entries(config?.params?.kind ?? ""), next: null })
         if (url === "/campaigns/c1/journal/subjects") return ok([])
         if (url === `/campaigns/c1/journal/entries/${ID(1)}/draft`) return ok(draft)
-        if (url === "/campaigns/c1/journal/agent/status") return ok({ role: "user", ownerKey: "u-u-ana", ready: true })
         throw Object.assign(new Error(`rota inesperada ${url}`), { response: { status: 500 } })
     })
 })
 
+const { ChatJournalLinks } = await import("@/features/campaigns/components/journal/ChatJournalLinks")
+const { Markdown } = await import("@/components/ui/opex/markdown")
 const { CampaignJournalButton } = await import("@/features/campaigns/components/journal/JournalWindow")
 
 async function openWindow() {
@@ -92,11 +82,10 @@ async function openWindow() {
 }
 
 describe("diário na janela", () => {
-    it("jogador lê o publicado, vê a situação atual e não recebe ações de mestre nem a aba Consultar", async () => {
+    it("jogador lê o publicado, vê a situação atual e não recebe ações de mestre", async () => {
         const dialog = await openWindow()
         expect(within(dialog).getByText("Diário — Brumas")).toBeTruthy()
         expect(within(dialog).getByText("A ponte em chamas.")).toBeTruthy()
-        expect(within(dialog).queryByRole("tab", { name: /Consultar/ })).toBeNull()
         expect(within(dialog).queryByRole("button", { name: /Editar|Publicar|Nova entrada/ })).toBeNull()
         expect(within(dialog).getByRole("tab", { name: /Minhas notas/ })).toBeTruthy()
     })
@@ -134,17 +123,43 @@ describe("diário na janela", () => {
     })
 })
 
-describe("agente de consulta", () => {
-    it("com a permissão, a aba Consultar abre o painel preso à campanha (sem configurações globais)", async () => {
-        summary = summaryOf({ canUseAgent: true })
-        const dialog = await openWindow()
-        fireEvent.click(within(dialog).getByRole("tab", { name: /Consultar/ }))
-        const panel = await within(dialog).findByTestId("opex-panel")
-        await waitFor(() => expect(panel.textContent).toContain(":journal:c1"))
-        const [apiBase, tabsKey, settings] = panel.textContent!.split("|")
-        expect(apiBase).toBe("/campaigns/c1/journal/agent")
-        expect(tabsKey).toContain("u-u-ana:journal:c1")
-        expect(settings).toBe("null")
+describe("links do diário nas respostas do Agente Opex", () => {
+    const answer = (campaignId: string | null) => (
+        <ChatJournalLinks campaignId={campaignId}>
+            <Markdown>{`Fale com [Bartolomeu](#diario:npc:${ID(2)}).`}</Markdown>
+        </ChatJournalLinks>
+    )
+
+    it("no lobby ou na mesa abre a janela do diário já no item", async () => {
+        renderWithQueryClient(
+            <>
+                <CampaignJournalButton campaignId="c1" />
+                {answer("c1")}
+            </>,
+        )
+        fireEvent.click(screen.getByTestId("chat-journal-link"))
+        const dialog = await screen.findByRole("dialog")
+        await within(dialog).findByText("Taverneiro gordo.")
+        expect(within(dialog).getByRole("tab", { name: /NPCs/ }).getAttribute("aria-selected")).toBe("true")
+    })
+
+    it("campanha diferente da aberta: o link leva à página do diário dela, sem abrir a janela", async () => {
+        renderWithQueryClient(
+            <>
+                <CampaignJournalButton campaignId="c1" />
+                {answer("c2")}
+            </>,
+        )
+        const link = screen.getByTestId("chat-journal-link")
+        expect(link.getAttribute("href")).toContain("/campanhas/c2/diario")
+        fireEvent.click(link)
+        expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
+    it("resposta sem campanha: o link vira texto", () => {
+        renderWithQueryClient(answer(null))
+        expect(screen.queryByRole("link")).toBeNull()
+        expect(screen.getByText(/Bartolomeu/)).toBeTruthy()
     })
 })
 

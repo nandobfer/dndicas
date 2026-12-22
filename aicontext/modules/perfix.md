@@ -175,6 +175,6 @@ para `null`/`""`), o filtro de status dos perfis usa `StatusChips` e a atribuiç
 Páginas protegidas usam `pageAccess(...keys)` (sem permissão → `/`) ou `pageAccessOr(destino, ...keys)`
 quando há um destino melhor: `/sheets` sem `sheets.view_all` manda para `/my-sheets`.
 
-**DND-102.** `campaigns.journal.agent` ("Consultar o diário com o Agente Opex", grupo Campanhas) libera a aba Consultar e as rotas `/api/campaigns/[id]/journal/agent/**`, sempre junto de `campaigns.play` e vínculo ativo. `grant-campaigns-journal-agent` concede uma vez a perfis com `campaigns.play` explícito (sem `*`), audita e grava `migration_marks`. Veja [Diário da campanha](campaign-journal.md).
+**DND-102.** `campaigns.journal.agent` ("Consultar o diário com o Agente Opex", grupo Campanhas) libera as ferramentas do diário no Agente Opex quando a pessoa está numa campanha, sempre junto de `campaigns.play` e vínculo ativo. `grant-campaigns-journal-agent` concede uma vez a perfis com `campaigns.play` explícito (sem `*`), audita e grava `migration_marks`. Veja [Diário da campanha](campaign-journal.md).
 
 **DND-84.** `grant-campaigns-play` roda depois de `grant-maddox-play`. Em transação, concede a chave apenas a perfis com `maddox.play` explícita, sem `*` nem `campaigns.play`, incrementa a versão, audita os ids alterados e registra `migration_marks`. As concessões são independentes depois disso. O curinga não confere vínculo nem propriedade. Veja [Campanhas](campaigns.md).
