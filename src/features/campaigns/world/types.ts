@@ -66,7 +66,7 @@ export interface WorldUnlinkedDto {
     matches: WorldMatchDto[]
 }
 
-export type OverviewBlock = "state" | "session" | "chapter" | "table" | "world"
+export type OverviewBlock = "state" | "session" | "chapter" | "table" | "world" | "plan"
 
 export interface PreparationOverviewDto {
     campaignId: string
@@ -77,6 +77,8 @@ export interface PreparationOverviewDto {
     session: { id: string; startedAt: number; endedAt: number | null; review: boolean } | null
     chapter: { id: string; title: string; excerpt: string; published: boolean } | null
     scene: { id: string; name: string } | null
+    /** Próxima sessão do plano (DND-126); nula sem plano ou quando todas já aconteceram. */
+    nextSession: { id: string; title: string; summary: string; chapter: string; prepared: boolean } | null
     counts: Record<WorldKind, number> | null
     /** Mudanças que os jogadores ainda não viram em algo já publicado. */
     pending: { id: string; kind: JournalEntryKind; title: string }[]

@@ -1,8 +1,8 @@
 # Módulo: Preparação da campanha (DND-124)
 
 Central do mestre nas campanhas com mestre humano: visão geral, mundo da campanha e as áreas de Personagens, NPCs, Mapas,
-Cenas e Biblioteca num lugar só. Editor rico, planejamento de sessão e importação são etapas seguintes; uma área só entra em
-`PREPARATION_AREAS` quando funcionar.
+Cenas e Biblioteca num lugar só, com a [linha do tempo](campaign-timeline.md) do plano (DND-126). Importação é etapa seguinte; uma
+área só entra em `PREPARATION_AREAS` quando funcionar.
 
 ## Uma identidade, três camadas
 
@@ -61,7 +61,7 @@ contagem, nome ou qualquer sinal do que está oculto; o botão e as áreas só e
 (relações nos dois sentidos, referências removidas e camadas), `GET unlinked` (fichas fora do mundo, cópias da mesma
 origem agrupadas), `GET matches?name=` e `POST links` (`X-Operation`). Respostas `private, no-store`.
 
-- `overview`: cada bloco falha sozinho e aparece em `failed`; os demais continuam na tela.
+- `overview`: "Próxima sessão" vem do [plano](campaign-timeline.md); cada bloco falha sozinho e aparece em `failed`; os demais continuam na tela.
 - Próxima ação (`world/next-action.ts`, módulo puro): vale a primeira regra que se aplica, nesta ordem: convidar, revisar a
   última análise, atualizar a situação, publicar pendências, criar cena, criar registro, entrar na mesa.
 

@@ -1,7 +1,7 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { Compass, Globe2, Layers, Users, Shield, Map as MapIcon } from "lucide-react"
+import { Compass, Globe2, Layers, Route, Users, Shield, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
@@ -16,11 +16,15 @@ import { PreparationNavigationProvider, type PreparationNavigation } from "./pre
 import { PreparationOverview } from "./overview/PreparationOverview"
 import { PreparationLinks } from "./world/PreparationLinks"
 import { WorldView } from "./world/WorldView"
+import { TimelineSkeleton } from "./timeline/TimelineSkeleton"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
 
+const Timeline = lazy(() => import("./timeline/TimelineView").then((m) => ({ default: m.TimelineView })))
+
 const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     "visao-geral": "overview",
+    "linha-do-tempo": "timeline",
     mundo: "world",
     personagens: "characters",
     npcs: "npcs",
@@ -35,7 +39,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral" e "Mundo", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo" e "Mundo", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -85,6 +89,7 @@ export function CampaignPreparation({
                             ...(central
                                 ? [
                                       { id: "overview" as const, label: "Visão geral", icon: Compass },
+                                      { id: "timeline" as const, label: "Linha do tempo", icon: Route },
                                       { id: "world" as const, label: "Mundo", icon: Globe2 },
                                   ]
                                 : []),
@@ -107,6 +112,13 @@ export function CampaignPreparation({
                 {central && mounted("overview") && (
                     <PreparationPanel scope={scope} id="overview" active={tab === "overview"}>
                         <PreparationOverview campaign={campaign} navigation={central} active={tab === "overview"} />
+                    </PreparationPanel>
+                )}
+                {central && mounted("timeline") && (
+                    <PreparationPanel scope={scope} id="timeline" active={tab === "timeline"}>
+                        <Suspense fallback={<TimelineSkeleton />}>
+                            <Timeline campaign={campaign} navigation={central} active={tab === "timeline"} />
+                        </Suspense>
                     </PreparationPanel>
                 )}
                 {central && mounted("world") && (

@@ -7,6 +7,7 @@ export const CAMPAIGN_EVENTS = {
     drawings:'campaigns.drawings.changed',
     journal: 'campaigns.journal.changed',
     analysis: 'campaigns.analysis.changed',
+    plan: 'campaigns.plan.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',

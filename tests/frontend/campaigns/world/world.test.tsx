@@ -72,7 +72,7 @@ beforeEach(() => {
     window.history.replaceState(null, "", "/campanhas/c1/preparacao")
     const state = { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", mentions: [], publishedAt: null, draft: { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", dirty: false, revision: 1 } }
     summary = { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: true, myMemberId: "m1", counts: { ...zero, chapter: 0, relation: 0, reference: 0, notes: 0, images: 0 }, state, activeQuests: [], members: [] }
-    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", published: true }, scene: { id: "s1", name: "Porto" }, counts: { ...zero, npc: 1 }, pending: [], recent: [], next: "record" }
+    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", published: true }, scene: { id: "s1", name: "Porto" }, nextSession: null, counts: { ...zero, npc: 1 }, pending: [], recent: [], next: "record" }
     records = [record(), faction]
     detail = { ...record(), incoming: [] }
     unlinked = []
@@ -125,11 +125,11 @@ const openWorld = async (ui: ReactElement = <Windowed />) => {
 }
 
 describe("áreas da central", () => {
-    it("o mestre recebe Visão geral e Mundo antes das áreas de sempre, sem áreas que ainda não existem", async () => {
+    it("o mestre recebe Visão geral, Linha do tempo e Mundo antes das áreas de sempre, sem áreas que ainda não existem", async () => {
         renderWithQueryClient(<Windowed />)
-        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Mundo", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
+        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Mundo", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
         expect(await screen.findByText("Registre alguém do seu mundo")).toBeTruthy()
-        expect(screen.queryByText(/Próxima sessão|Linha do tempo|Materiais/)).toBeNull()
+        expect(screen.queryByText(/Materiais/)).toBeNull()
     })
 
     it("sem navegação (lobby e combate) continuam as cinco abas e nada do mundo é consultado", () => {
@@ -200,6 +200,22 @@ describe("área atual com registro guardado", () => {
 })
 
 describe("visão geral", () => {
+    it("mostra a próxima sessão planejada e a abre na linha do tempo; sem plano, convida a planejar", async () => {
+        const item = "00000000-0000-4000-8000-000000000001"
+        overview = { ...overview, nextSession: { id: item, title: "Baile de máscaras", summary: "O duque chega.", chapter: "A corte", prepared: true } }
+        renderWithQueryClient(<Windowed />)
+        const block = await screen.findByRole("region", { name: "Próxima sessão" })
+        expect(within(block).getByText("A corte · Preparada")).toBeTruthy()
+        fireEvent.click(within(block).getByRole("button", { name: "Baile de máscaras" }))
+        await waitFor(() => expect(screen.getByRole("tab", { name: "Linha do tempo" }).getAttribute("aria-selected")).toBe("true"))
+        cleanup()
+        window.sessionStorage.clear()
+
+        overview = { ...overview, nextSession: null }
+        renderWithQueryClient(<Windowed />)
+        expect(await screen.findByRole("button", { name: "Planejar na linha do tempo" })).toBeTruthy()
+    })
+
     it("mostra o rascunho do mestre, e não a situação publicada, dizendo o que o grupo vê", async () => {
         const published = { ...summary.state, scene: "O grupo está na taverna.", publishedAt: "2026-01-01T00:00:00.000Z" }
         const draft = { ...summary.state.draft!, scene: "O grupo está no porto.", dirty: true }
