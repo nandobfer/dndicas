@@ -73,6 +73,8 @@ export const JOURNAL_LIMITS = {
     body: 20000,
     tags: 12,
     tag: 40,
+    aliases: 12,
+    alias: 80,
     relations: 30,
     relationLabel: 80,
     attachments: 12,

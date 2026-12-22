@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { nameKey } from "./aliases"
 import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS as L, JOURNAL_QUEST_STATUSES, JOURNAL_VISIBILITY_MODES, statusesOf } from "./constants"
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.")
@@ -24,6 +25,7 @@ export const journalEntryInputSchema = z
         title: text(L.title).min(1, "Dê um título à entrada."),
         body: text(L.body).default(""),
         tags: z.array(text(L.tag).min(1)).max(L.tags).default([]),
+        aliases: z.array(z.strictObject({ name: text(L.alias).min(2, "Use ao menos 2 caracteres no apelido."), secret: z.boolean().default(true) })).max(L.aliases).default([]),
         relations: z.array(z.strictObject({ entryId: objectId, label: text(L.relationLabel).default("") })).max(L.relations).default([]),
         attachments: z.array(objectId).max(L.attachments).default([]),
         subject: z.strictObject({ kind: z.enum(["character", "npc"]), id: objectId }).nullable().default(null),
@@ -34,6 +36,7 @@ export const journalEntryInputSchema = z
     .superRefine((value, ctx) => {
         if (value.status && !statusesOf(value.kind).includes(value.status)) ctx.addIssue({ code: "custom", path: ["status"], message: "Situação inválida para este tipo." })
         if (value.visibility.mode === "members" && value.visibility.memberIds.length === 0) ctx.addIssue({ code: "custom", path: ["visibility"], message: "Escolha ao menos um destinatário." })
+        if (new Set(value.aliases.map((alias) => nameKey(alias.name))).size !== value.aliases.length) ctx.addIssue({ code: "custom", path: ["aliases"], message: "Há apelidos repetidos." })
     })
 export type JournalEntryInput = z.infer<typeof journalEntryInputSchema>
 

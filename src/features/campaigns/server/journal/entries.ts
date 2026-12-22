@@ -9,6 +9,7 @@ import { Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
 import { sessions } from "../../models/recordings"
 import { JournalEntries, JournalVersions, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
+import { hideAliases, mentions } from "../../journal/aliases"
 import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryPage, JournalVersionDto } from "../../journal/types"
@@ -37,7 +38,7 @@ export async function ownerTransaction<T>(campaignId: string, userId: string, fn
 
 function contentFrom(input: JournalEntryInput): JournalEntryContent {
     const tags = [...new Set(input.tags)]
-    const base = { title: input.title, body: input.body, tags }
+    const base = { title: input.title, body: input.body, tags, aliases: input.aliases }
     return {
         status: input.status,
         ...base,
@@ -112,45 +113,59 @@ export async function getEntryDraft(viewer: JournalViewer, entryId: string) {
     return entryDraftDto(await findVisibleEntry(viewer, entryId))
 }
 
+/** Cria dentro de uma transação do mestre já aberta. A mesma operação devolve a entrada já criada. */
+export async function createEntryIn(viewer: JournalViewer, session: ClientSession, operation: string, input: JournalEntryInput) {
+    const { campaignId, userId } = viewer
+    const existing = await JournalEntries.findOne({ campaignId, createdBy: userId, operation }).session(session).lean<JournalEntryDoc>()
+    if (existing) return { id: String(existing._id), created: false }
+    await checkReferences(viewer, input, null, session)
+    const [doc] = await JournalEntries.create(
+        [{ campaignId, kind: input.kind, draft: contentFrom(input), publication: null, visibility: visibilityOf(input), revision: 1, dirty: true, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
+        { session },
+    )
+    return { id: String(doc!._id), created: true }
+}
+
+/** Auditoria e aviso da criação, depois do commit. */
+export async function entryCreated(viewer: JournalViewer, entryId: string) {
+    await audit(viewer, entryId, "CRIAR", "criar")
+    await notifyJournal(viewer.campaignId, viewer.ownerId, { kind: "owner" })
+}
+
 export async function createEntry(campaignId: string, userId: string, operation: string, input: JournalEntryInput) {
-    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
-        const existing = await JournalEntries.findOne({ campaignId: viewer.campaignId, createdBy: userId, operation }).session(session).lean<JournalEntryDoc>()
-        if (existing) return { viewer, id: String(existing._id), created: false }
-        await checkReferences(viewer, input, null, session)
-        const [doc] = await JournalEntries.create(
-            [{ campaignId: viewer.campaignId, kind: input.kind, draft: contentFrom(input), publication: null, visibility: visibilityOf(input), revision: 1, dirty: true, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
-            { session },
-        )
-        return { viewer, id: String(doc!._id), created: true }
-    })
-    if (result.created) {
-        await audit(result.viewer, result.id, "CRIAR", "criar")
-        await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "owner" })
-    }
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, ...(await createEntryIn(viewer, session, operation, input)) }))
+    if (result.created) await entryCreated(result.viewer, result.id)
     return getEntryDraft(await loadViewer(campaignId, userId), result.id)
+}
+
+/** Atualiza dentro de uma transação do mestre já aberta; a revisão tem de ser a que ele viu. */
+export async function updateEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number, input: JournalEntryInput) {
+    const before = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
+    if (!before) throw missing()
+    if (before.revision !== revision) throw conflict()
+    await checkReferences(viewer, input, entryId, session)
+    const visibility = visibilityOf(input)
+    const updated = await JournalEntries.updateOne(
+        { _id: entryId, revision },
+        { $set: { kind: input.kind, draft: contentFrom(input), visibility, dirty: true, updatedBy: viewer.userId }, $inc: { revision: 1 } },
+        { session },
+    )
+    if (!updated.modifiedCount) throw conflict()
+    return { before, visibility }
+}
+
+/** Auditoria e aviso da edição, depois do commit. */
+export async function entryUpdated(viewer: JournalViewer, entryId: string, { before, visibility }: Awaited<ReturnType<typeof updateEntryIn>>) {
+    const visibilityChanged = before.visibility.mode !== visibility.mode || before.visibility.memberIds.join() !== visibility.memberIds.join()
+    await audit(viewer, entryId, "ATUALIZAR", "editar", { visibility: visibility.mode, recipients: visibility.memberIds.length })
+    await notifyJournal(viewer.campaignId, viewer.ownerId, before.publication && visibilityChanged ? { kind: "visibility", before: before.visibility, after: visibility } : { kind: "owner" })
 }
 
 /** Atualiza o rascunho. A visibilidade vale na hora (inclusive para a versão já publicada). */
 export async function updateEntry(campaignId: string, userId: string, entryId: string, revision: number, input: JournalEntryInput) {
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
-    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
-        const before = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
-        if (!before) throw missing()
-        if (before.revision !== revision) throw conflict()
-        await checkReferences(viewer, input, entryId, session)
-        const visibility = visibilityOf(input)
-        const updated = await JournalEntries.updateOne(
-            { _id: entryId, revision },
-            { $set: { kind: input.kind, draft: contentFrom(input), visibility, dirty: true, updatedBy: userId }, $inc: { revision: 1 } },
-            { session },
-        )
-        if (!updated.modifiedCount) throw conflict()
-        return { viewer, before, visibility }
-    })
-    const { viewer, before, visibility } = result
-    const visibilityChanged = before.visibility.mode !== visibility.mode || before.visibility.memberIds.join() !== visibility.memberIds.join()
-    await audit(viewer, entryId, "ATUALIZAR", "editar", { visibility: visibility.mode, recipients: visibility.memberIds.length })
-    await notifyJournal(viewer.campaignId, viewer.ownerId, before.publication && visibilityChanged ? { kind: "visibility", before: before.visibility, after: visibility } : { kind: "owner" })
+    const { viewer, change } = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, change: await updateEntryIn(viewer, session, entryId, revision, input) }))
+    await entryUpdated(viewer, entryId, change)
     return getEntryDraft(await loadViewer(campaignId, userId), entryId)
 }
 
@@ -158,7 +173,7 @@ export async function updateEntry(campaignId: string, userId: string, entryId: s
  * Nome e retrato do vínculo copiados para a publicação: mudanças posteriores na preparação privada só chegam aos jogadores
  * numa nova publicação. O arquivo é uma cópia própria (o original é apagado quando o mestre troca o retrato).
  */
-async function subjectSnapshot(campaignId: string, subject: JournalEntryContent["subject"]): Promise<JournalEntryContent["subject"]> {
+async function subjectSnapshot(campaignId: string, { subject, aliases }: JournalEntryContent): Promise<JournalEntryContent["subject"]> {
     if (!subject) return null
     const find = { _id: subject.id, campaignId, active: true }
     const row =
@@ -167,12 +182,30 @@ async function subjectSnapshot(campaignId: string, subject: JournalEntryContent[
             : await Npcs.findOne(find).select({ "statBlock.name": 1, portraitKey: 1 }).lean()
     if (!row) return null
     const source = ("sheet" in row ? row.sheet : "statBlock" in row ? row.statBlock : undefined) as { name?: string } | undefined
+    // Nome do vínculo que é apelido secreto: publicar o vínculo (nome, retrato ou id) revelaria quem é.
+    if (aliases?.some((alias) => alias.secret && mentions(source?.name ?? "", alias.name))) return null
     let portraitKey: string | null = null
     if (row.portraitKey) {
         portraitKey = `campaigns/${campaignId}/journal/${randomUUID()}`
         await copyFile(row.portraitKey, portraitKey)
     }
     return { kind: subject.kind, id: subject.id, name: source?.name || (subject.kind === "character" ? "Personagem" : "NPC"), portraitKey }
+}
+
+/** O que os jogadores podem receber do rascunho: sem apelidos secretos na lista, na busca ou em qualquer texto. */
+function publicContent(draft: JournalEntryContent): JournalEntryContent {
+    const aliases = (draft.aliases ?? []).filter((alias) => !alias.secret)
+    const secrets = (draft.aliases ?? []).filter((alias) => alias.secret).map((alias) => alias.name)
+    if (secrets.some((name) => mentions(draft.title, name))) throw invalid("O título contém um apelido secreto. Mude o título ou o apelido antes de publicar.")
+    const hide = (text: string) => hideAliases(text, secrets)
+    const base = { title: draft.title, body: hide(draft.body), tags: draft.tags.filter((tag) => hide(tag) === tag), aliases }
+    return {
+        ...draft,
+        ...base,
+        relations: draft.relations.map((relation) => ({ entryId: relation.entryId, label: hide(relation.label ?? "") })),
+        timeline: draft.timeline ? { order: draft.timeline.order, label: hide(draft.timeline.label ?? "") } : null,
+        search: searchText(base),
+    }
 }
 
 const dropPortrait = async (doc: Pick<JournalEntryDoc, "publication">) => {
@@ -188,7 +221,9 @@ export async function publishEntry(campaignId: string, userId: string, entryId: 
     requireActiveCampaign(owner.status)
     const current = await findVisibleEntry(owner, entryId)
     if (current.revision !== revision) throw conflict()
-    const subject = await subjectSnapshot(owner.campaignId, current.draft.subject)
+    // Recusa antes de copiar o retrato.
+    publicContent(current.draft)
+    const subject = await subjectSnapshot(owner.campaignId, current.draft)
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
         if (!doc) throw missing()
@@ -197,7 +232,8 @@ export async function publishEntry(campaignId: string, userId: string, entryId: 
         const last = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId }).sort({ version: -1 }).select({ version: 1 }).session(session).lean()
         const version = (last?.version ?? 0) + 1
         const publishedAt = new Date()
-        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...doc.draft, kind: doc.kind, subject, version, publishedAt }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...publicContent(doc.draft), kind: doc.kind, subject, version, publishedAt }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        // A versão é do mestre e serve para restaurar: guarda o rascunho completo, com os apelidos secretos.
         await JournalVersions.create([{ campaignId: viewer.campaignId, entryId, version, snapshot: { ...doc.draft, kind: doc.kind }, visibility: doc.visibility, correction, publishedBy: userId, publishedAt }], { session })
         return { viewer, doc, version }
     }).catch(async (error: unknown) => {

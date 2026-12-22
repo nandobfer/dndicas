@@ -48,6 +48,8 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
                             <CalendarClock className="h-3 w-3" aria-hidden /> {entry.timeline.label}
                         </p>
                     )}
+                    {entry.aliases.length > 0 && <p className="text-xs text-white/60">Também conhecido como {entry.aliases.join(", ")}</p>}
+                    {entry.master && entry.master.secretAliases.length > 0 && <p className="text-xs text-amber-300">Apelidos secretos: {entry.master.secretAliases.join(", ")}</p>}
                     <MasterBadges entry={entry} />
                 </div>
             </header>

@@ -1,4 +1,5 @@
 import type { JournalSearchGroup } from "@/features/campaign-shared/journal/SearchResults"
+import type { JournalAlias } from "./aliases"
 import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "./constants"
 
 /** DTOs do diário das campanhas com mestre humano (DND-102). O jogador só recebe o que foi publicado para ele. */
@@ -41,6 +42,8 @@ export interface JournalEntryMasterDto {
     version: number
     /** Revisão de edição (`If-Match`). O jogador não a recebe: ela muda a cada rascunho salvo. */
     revision: number
+    /** Apelidos que os jogadores nunca recebem. */
+    secretAliases: string[]
 }
 
 export interface JournalEntryDto {
@@ -50,6 +53,8 @@ export interface JournalEntryDto {
     title: string
     body: string
     tags: string[]
+    /** Só os que não são secretos. */
+    aliases: string[]
     relations: JournalRelationDto[]
     attachments: JournalAttachmentDto[]
     subject: JournalSubjectDto | null
@@ -67,6 +72,7 @@ export interface JournalEntryDraftDto {
     title: string
     body: string
     tags: string[]
+    aliases: JournalAlias[]
     relations: { entryId: string; label: string }[]
     attachments: string[]
     subject: { kind: "character" | "npc"; id: string } | null

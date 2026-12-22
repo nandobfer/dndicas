@@ -15,8 +15,9 @@ import { contentOf, kindOf, journalVisibilityFilter, noteVisibilityFilter, visib
  * anexos, retrato e fontes passam pelo mesmo filtro de visibilidade do leitor (o que ele não vê vira texto puro ou some).
  */
 
-/** Texto de busca: título, corpo (sem os destinos dos links internos) e tags, sem acentos. */
-export const searchText = (content: Pick<JournalEntryContent, "title" | "body" | "tags">) => foldAccents([content.title, withoutJournalLinks(content.body), ...content.tags].join("\n"))
+/** Texto de busca: título, corpo (sem os destinos dos links internos), tags e apelidos, sem acentos. */
+export const searchText = (content: Pick<JournalEntryContent, "title" | "body" | "tags" | "aliases">) =>
+    foldAccents([content.title, withoutJournalLinks(content.body), ...content.tags, ...(content.aliases ?? []).map((alias) => alias.name)].join("\n"))
 
 /** Ids citados nos links internos de um texto. */
 export function linkTargets(text: string): { entries: string[]; notes: string[] } {
@@ -107,6 +108,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
             title: content.title,
             body: rewriteLinks(content.body, refs),
             tags: [...content.tags],
+            aliases: (content.aliases ?? []).flatMap((alias) => (alias.secret ? [] : [alias.name])),
             relations: content.relations.flatMap((relation) => {
                 const target = refs.entries.get(relation.entryId)
                 return target && relation.entryId !== id ? [{ entryId: relation.entryId, kind: target.kind, title: target.title, label: relation.label }] : []
@@ -122,7 +124,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
             timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
             publishedAt: doc.publication?.publishedAt ? new Date(doc.publication.publishedAt).toISOString() : null,
         }
-        if (viewer.owner) dto.master = { visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] }, published: Boolean(doc.publication), dirty: doc.dirty, version: doc.publication?.version ?? 0, revision: doc.revision }
+        if (viewer.owner) dto.master = { visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] }, published: Boolean(doc.publication), dirty: doc.dirty, version: doc.publication?.version ?? 0, revision: doc.revision, secretAliases: (content.aliases ?? []).flatMap((alias) => (alias.secret ? [alias.name] : [])) }
         return dto
     })
 }
@@ -137,6 +139,7 @@ export function entryDraftDto(doc: JournalEntryDoc): JournalEntryDraftDto {
         title: d.title,
         body: d.body,
         tags: [...d.tags],
+        aliases: (d.aliases ?? []).map((alias) => ({ name: alias.name, secret: alias.secret })),
         relations: d.relations.map((relation) => ({ entryId: relation.entryId, label: relation.label ?? "" })),
         attachments: [...d.attachments],
         subject: d.subject ? { kind: d.subject.kind, id: d.subject.id } : null,

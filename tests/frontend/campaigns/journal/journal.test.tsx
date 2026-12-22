@@ -47,6 +47,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
     title: "A taverna em chamas",
     body: `O grupo conheceu [Bartolomeu](#diario:npc:${ID(2)}).`,
     tags: [],
+    aliases: [],
     relations: [{ entryId: ID(2), kind: "npc", title: "Bartolomeu", label: "aliado" }],
     attachments: [],
     subject: null,
@@ -57,7 +58,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
 })
 
 const npc = entry({ id: ID(2), kind: "npc", title: "Bartolomeu", body: "Taverneiro gordo.", relations: [] })
-const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, visibility: { mode: "party", memberIds: [] }, revision: 4 }
+const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, visibility: { mode: "party", memberIds: [] }, revision: 4 }
 
 let summary: JournalSummaryDto
 let entries: (kinds: string) => JournalEntryDto[]
@@ -151,7 +152,7 @@ describe("agente de consulta", () => {
 describe("mestre", () => {
     beforeEach(() => {
         summary = summaryOf({ canEdit: true, members: [{ memberId: "m2", name: "Ana" }, { memberId: "m3", name: "Bia" }] })
-        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: true, version: 1, revision: 4 } })] : [])
+        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: true, version: 1, revision: 4, secretAliases: [] } })] : [])
     })
 
     it("vê as ações e o rascunho pendente de publicação", async () => {
@@ -213,7 +214,7 @@ describe("mestre", () => {
     })
 
     it("conflito ao publicar mantém o diálogo e a nota, carrega a revisão atual e só então confirma de novo", async () => {
-        const master = { visibility: { mode: "party" as const, memberIds: [] }, published: true, dirty: true, version: 1, revision: 7 }
+        const master = { visibility: { mode: "party" as const, memberIds: [] }, published: true, dirty: true, version: 1, revision: 7, secretAliases: [] }
         const base = http.get.getMockImplementation()!
         http.get.mockImplementation(async (url: string, config?: unknown) => (url === `/campaigns/c1/journal/entries/${ID(1)}` ? ok(entry({ master })) : base(url, config)))
         http.post.mockRejectedValueOnce(conflict()).mockResolvedValueOnce(ok(draft))
@@ -259,6 +260,19 @@ describe("mestre", () => {
         fireEvent.click(within(editor).getByRole("button", { name: "Cancelar" }))
         expect(await screen.findByText("Descartar alterações?")).toBeTruthy()
         expect(http.post).not.toHaveBeenCalled()
+    })
+
+    it("apelidos nascem só do mestre e vão no rascunho", async () => {
+        http.post.mockResolvedValueOnce(ok({ ...draft, id: ID(9) }))
+        const dialog = await openWindow()
+        fireEvent.click(within(dialog).getByRole("button", { name: /Nova entrada/ }))
+        const editor = await screen.findByTestId("journal-entry-editor")
+        fireEvent.change(within(editor).getByLabelText("Título"), { target: { value: "Encapuzado" } })
+        fireEvent.click(within(editor).getByRole("button", { name: "Adicionar apelido" }))
+        fireEvent.change(within(editor).getByLabelText("Apelido 1"), { target: { value: " Duque Arven " } })
+        fireEvent.click(within(editor).getByTestId("journal-entry-save"))
+        await waitFor(() => expect(http.post).toHaveBeenCalled())
+        expect(http.post.mock.calls[0]![1]).toMatchObject({ aliases: [{ name: "Duque Arven", secret: true }] })
     })
 
     it("destinatários: escolher Destinatários exige ao menos um", async () => {
