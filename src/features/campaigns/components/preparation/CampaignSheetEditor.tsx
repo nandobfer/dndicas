@@ -61,6 +61,7 @@ export function CampaignSheetEditor({
     card,
     close,
     paused = false,
+    readOnly = false,
     apply,
     toolbar,
     hpBusy,
@@ -72,6 +73,8 @@ export function CampaignSheetEditor({
     hpBusy?: boolean
     close: () => void
     paused?: boolean
+    /** Só consulta, mesmo com a campanha ativa. */
+    readOnly?: boolean
 }) {
     const client = useQueryClient(),
         [error, report] = useState(""),
@@ -102,7 +105,7 @@ export function CampaignSheetEditor({
     useEffect(() => {
         void client.invalidateQueries({ queryKey: editor.scope })
     }, [client, editor, card.revision])
-    const editable = campaign.status === "active"
+    const editable = campaign.status === "active" && !readOnly
     const requestClose = () => {
         if (discard) return
         // SheetInput só emite o texto no blur. Mantenha o editor montado até o autosave concluir.

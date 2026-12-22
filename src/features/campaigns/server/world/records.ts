@@ -1,5 +1,6 @@
 import mongoose, { type QueryFilter } from "mongoose"
 import { withBasePath } from "@/lib/base-path"
+import { UserNpcModel } from "@/features/monsters/models/user-npc"
 import { foldAccents } from "@/features/campaign-shared/journal/search"
 import { nameScore } from "../../analysis/matching"
 import { catalogKindOf, type JournalCatalogKind } from "../../journal/constants"
@@ -166,6 +167,17 @@ export async function findMatches(viewer: JournalViewer, name: string): Promise<
     return matching(await loadNames(viewer, await loadSheets(viewer.campaignId)), name)
 }
 
+/** Nome do monstro ou do NPC pessoal de onde cada ficha veio, por `Sheet.source`. */
+async function originNames(viewer: JournalViewer, sheets: Sheet[]): Promise<Map<string, string>> {
+    const ids = (origin: Sheet["origin"]) => [...new Set(sheets.flatMap((sheet) => (sheet.origin === origin && sheet.source ? [sheet.source.slice(sheet.source.indexOf(":") + 1)] : [])))]
+    const own = ids("userNpc")
+    const [monsters, npcs] = await Promise.all([
+        catalogNames(ids("monster").map((id) => ({ kind: "monster" as const, id }))),
+        own.length ? UserNpcModel.find({ _id: { $in: own }, userId: viewer.userId }).select({ name: 1 }).lean() : [],
+    ])
+    return new Map([...[...monsters].map(([source, { name }]) => [source, name] as const), ...npcs.map((row) => [key("userNpc", String(row._id)), row.name] as const)])
+}
+
 /**
  * Fichas da mesa fora do mundo. Cinco cópias do mesmo Goblin aparecem como um grupo; homônimos de origens diferentes são
  * indivíduos distintos e ficam separados. Nada é criado sozinho.
@@ -175,12 +187,12 @@ export async function listUnlinked(viewer: JournalViewer): Promise<WorldUnlinked
     const taken = new Set(linked.map((row) => subjectKey(row.draft.subject!)))
     const free = sheets.filter((sheet) => !taken.has(key(sheet.kind, sheet.id)))
     if (!free.length) return []
-    const names = await loadNames(viewer, sheets)
+    const [names, origins] = await Promise.all([loadNames(viewer, sheets), originNames(viewer, free)])
     const groups = new Map<string, WorldUnlinkedDto>()
     for (const sheet of free) {
         const id = sheet.source ? `${sheet.source}:${nameKey(sheet.name)}` : key(sheet.kind, sheet.id)
-        const group = groups.get(id) ?? { kind: sheet.kind, name: sheet.name, origin: sheet.origin, memberId: sheet.memberId, detail: sheet.detail, sheets: [], matches: matching(names, sheet.name) }
-        group.sheets.push({ id: sheet.id, instanceNumber: sheet.instanceNumber, portraitUrl: sheet.portraitUrl, createdAt: sheet.createdAt })
+        const group = groups.get(id) ?? { kind: sheet.kind, name: sheet.name, origin: sheet.origin, originName: (sheet.source && origins.get(sheet.source)) || null, memberId: sheet.memberId, detail: sheet.detail, sheets: [], matches: matching(names, sheet.name) }
+        group.sheets.push({ id: sheet.id, revision: sheet.revision, instanceNumber: sheet.instanceNumber, portraitUrl: sheet.portraitUrl, createdAt: sheet.createdAt })
         groups.set(id, group)
     }
     return [...groups.values()]

@@ -38,6 +38,7 @@ vi.mock("@/features/campaigns/components/preparation/CampaignNpcs", async () => 
         },
     }
 })
+vi.mock("@/features/character-sheets/components/sheet-form", () => ({ SheetForm: ({ sheet, editMode }: { sheet: { race: string }; editMode: string }) => <p>{`${sheet.race} (${editMode})`}</p> }))
 
 const ID = (n: number) => n.toString(16).padStart(24, "0")
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
@@ -60,7 +61,7 @@ let records: WorldRecordDto[]
 let detail: WorldRecordDetailDto
 let unlinked: WorldUnlinkedDto[]
 const goblins = (numbers: number[], over: Partial<WorldUnlinkedDto> = {}): WorldUnlinkedDto => ({
-    kind: "npc", name: "Goblin", origin: "monster", memberId: null, detail: "ND 1/4", matches: [], sheets: numbers.map((n) => ({ id: ID(50 + n), instanceNumber: n, portraitUrl: null, createdAt: null })), ...over,
+    kind: "npc", name: "Goblin", origin: "monster", originName: "Goblin", memberId: null, detail: "ND 1/4", matches: [], sheets: numbers.map((n) => ({ id: ID(50 + n), revision: 1, instanceNumber: n, portraitUrl: null, createdAt: null })), ...over,
 })
 let matches: WorldMatchDto[]
 let fail: Record<string, Error>
@@ -107,6 +108,7 @@ const { useSessionPreparationNavigation, useUrlPreparationNavigation } = await i
 const { JournalEntryCard } = await import("@/features/campaigns/components/journal/JournalEntryCard")
 const { JournalStateAside } = await import("@/features/campaigns/components/journal/JournalStateAside")
 const { onOpenPreparation } = await import("@/features/campaigns/world/open-preparation")
+const { WindowProvider } = await import("@/core/context/window-context")
 const { CampaignQuery } = await import("@/features/campaigns/components/call/CampaignCallProvider")
 
 function Windowed({ value = campaign }: { value?: Campaign }) {
@@ -338,23 +340,86 @@ describe("fichas fora do mundo", () => {
     })
 
     it("homônimos de origens diferentes são linhas distintas, e a escolhida é a vinculada", async () => {
-        const single = (n: number, createdAt: string, instanceNumber: number | null = null) => [{ id: ID(n), instanceNumber, portraitUrl: null, createdAt }]
-        const player = { kind: "character" as const, name: "Lia", origin: null, memberId: "m1", detail: "Bardo, nível 3" }
+        const single = (n: number, createdAt: string, instanceNumber: number | null = null) => [{ id: ID(n), revision: 1, instanceNumber, portraitUrl: null, createdAt }]
+        const player = { kind: "character" as const, name: "Lia", origin: null, originName: null, memberId: "m1", detail: "Bardo, nível 3" }
         unlinked = [
             goblins([], { name: "Izek", sheets: single(61, "2026-01-02T12:00:00.000Z", 1) }),
-            goblins([], { name: "Izek", origin: "custom", detail: "ND 3", sheets: single(62, "2026-01-03T12:00:00.000Z", 1) }),
+            goblins([], { name: "Izek", origin: "custom", originName: null, detail: "ND 3", sheets: single(62, "2026-01-03T12:00:00.000Z", 1) }),
             goblins([], { ...player, sheets: single(63, "2026-01-04T12:00:00.000Z") }),
             goblins([], { ...player, sheets: single(64, "2026-01-05T12:00:00.000Z") }),
         ]
         http.post.mockResolvedValue(ok({ id: ID(1) }))
         await openWorld()
         fireEvent.click(await screen.findByRole("button", { name: /Fichas fora do mundo/ }))
-        expect(screen.getByRole("button", { name: /Adicionar Izek \(NPC do catálogo de monstros · ND 1\/4/ })).toBeTruthy()
+        expect(screen.getByRole("button", { name: /Adicionar Izek \(NPC do catálogo de monstros: Goblin · ND 1\/4/ })).toBeTruthy()
         // Mesmo dono, classe e nível: a data de criação ainda as separa.
         expect(screen.getByRole("button", { name: /Adicionar Lia \(Personagem de Ana · Bardo, nível 3 · criada em 04\/01\/26/ })).toBeTruthy()
         expect(screen.getByRole("button", { name: /Adicionar Lia .*criada em 05\/01\/26/ })).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: /Adicionar Izek \(NPC criado na campanha · ND 3 · nº 1/ }))
         await waitFor(() => expect(http.post).toHaveBeenCalledWith("/campaigns/c1/world/links", { subject: { kind: "npc", id: ID(62) }, entry: null }, expect.anything()))
+    })
+
+    describe("mesma categoria de origem, ND, número e minuto de criação", () => {
+        const at = "2026-01-02T12:00:00.000Z"
+        const twin = (n: number, over: Partial<WorldUnlinkedDto>) => goblins([], { name: "Izek", sheets: [{ id: ID(n), revision: 4, instanceNumber: 1, portraitUrl: null, createdAt: at }], ...over })
+        const openList = async () => {
+            renderWithQueryClient(
+                <WindowProvider>
+                    <Windowed />
+                </WindowProvider>,
+            )
+            fireEvent.click(tab("Mundo"))
+            fireEvent.click(await screen.findByRole("button", { name: /Fichas fora do mundo/ }))
+        }
+
+        it("a origem específica distingue as linhas, e a ficha pode ser conferida antes de vincular", async () => {
+            unlinked = [twin(61, { originName: "Goblin" }), twin(62, { originName: "Kobold" })]
+            const get = http.get.getMockImplementation()!
+            http.get.mockImplementation(async (url: string, config?: unknown) =>
+                url === `/campaigns/c1/npcs/${ID(62)}`
+                    ? ok({ sourceKind: "monster", source: { _id: ID(62), name: "Izek", description: "Escamas vermelhas.", type: "humanoid", size: "S", alignment: "LE", armorClass: "12", hitPointsFormula: "2d6", challengeRating: "1/4", conditionImmunities: [], attributes: { strength: 7, dexterity: 15, constitution: 9, intelligence: 8, wisdom: 7, charisma: 8 } } })
+                    : get(url, config),
+            )
+            http.post.mockResolvedValue(ok({ id: ID(1) }))
+            await openList()
+            expect(screen.getByRole("button", { name: /Adicionar Izek \(NPC do catálogo de monstros: Goblin · ND 1\/4 · nº 1/ })).toBeTruthy()
+
+            fireEvent.click(screen.getByRole("button", { name: /Ver ficha de Izek \(NPC do catálogo de monstros: Kobold/ }))
+            const dialog = await screen.findByTestId("world-sheet")
+            expect(within(dialog).getByText(/monstros: Kobold · ND 1\/4 · nº 1/)).toBeTruthy()
+            expect(await within(dialog).findByText(/Escamas vermelhas/)).toBeTruthy()
+            expect(http.post).not.toHaveBeenCalled()
+            fireEvent.click(within(dialog).getByRole("button", { name: "Fechar" }))
+            await waitFor(() => expect(screen.queryByTestId("world-sheet")).toBeNull())
+
+            fireEvent.click(screen.getByRole("button", { name: /Adicionar Izek \(NPC do catálogo de monstros: Kobold/ }))
+            await waitFor(() => expect(http.post).toHaveBeenCalledWith("/campaigns/c1/world/links", { subject: { kind: "npc", id: ID(62) }, entry: null }, expect.anything()))
+        })
+
+        it("quando nem a origem distingue, o código da ficha entra na descrição", async () => {
+            const lia = { kind: "character" as const, name: "Lia", origin: null, originName: null, memberId: "m1", detail: "Bardo, nível 3" }
+            unlinked = [twin(61, { originName: null }), twin(62, { originName: null }), twin(63, lia), twin(64, lia)]
+            await openList()
+            const names = screen.getAllByRole("button", { name: /^Adicionar (Izek|Lia)/ }).map((button) => button.getAttribute("aria-label"))
+            expect(new Set(names).size).toBe(4)
+            expect(names[1]).toContain("origem excluída")
+            expect(names[1]).toContain("ficha 00003E")
+        })
+
+        it("a ficha do personagem abre só para consulta", async () => {
+            unlinked = [twin(63, { kind: "character", name: "Lia", origin: null, originName: null, memberId: "m1", detail: "Bardo, nível 3" })]
+            const request = vi.fn(async (_url: string) => Response.json({ success: true, data: { _id: ID(63), name: "Lia", race: "Elfa", canEdit: true } }, { headers: { "X-Revision": "4" } }))
+            vi.stubGlobal("fetch", request)
+            try {
+                await openList()
+                fireEvent.click(screen.getByRole("button", { name: "Ver ficha de Lia" }))
+                expect(await screen.findByText("Elfa (read-only)")).toBeTruthy()
+                expect(request.mock.calls[0]![0]).toBe(`/api/campaigns/c1/characters/${ID(63)}`)
+                expect(screen.getByText(/Somente leitura/)).toBeTruthy()
+            } finally {
+                vi.unstubAllGlobals()
+            }
+        })
     })
 
     it("sem homônimo cria direto; a ficha já ligada abre o registro", async () => {

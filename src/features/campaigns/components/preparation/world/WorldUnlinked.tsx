@@ -1,29 +1,56 @@
 "use client"
 
 import { useState } from "react"
-import { ChevronDown, FileUser, Plus } from "lucide-react"
+import { ChevronDown, Eye, FileUser, Plus } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { cn } from "@/core/utils"
 import { useWorldUnlinked } from "../../../hooks/useCampaignWorld"
+import { nameKey } from "../../../journal/aliases"
 import type { Campaign } from "../../../types"
 import type { WorldUnlinkedDto } from "../../../world/types"
 import { PreparationThumbnail } from "../PreparationThumbnail"
 import { useSheetLinking } from "./useSheetLinking"
+import { WorldSheetDialog, type ViewedSheet } from "./WorldSheetDialog"
 
 const ORIGIN_LABELS = { monster: "do catálogo de monstros", userNpc: "dos seus NPCs", custom: "criado na campanha" } as const
 const createdLabel = (at: string | null) => (at ? new Date(at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "")
 
-/** O que distingue a ficha de outra com o mesmo nome. */
-function describe(group: WorldUnlinkedDto, members: Campaign["members"]) {
-    const player = group.memberId && members.find((member) => member.id === group.memberId)?.name
-    const origin = group.kind === "npc" ? `NPC${group.origin ? ` ${ORIGIN_LABELS[group.origin]}` : ""}` : `Personagem${player ? ` de ${player}` : ""}`
-    return [origin, group.detail].filter(Boolean).join(" · ")
+type UnlinkedSheet = WorldUnlinkedDto["sheets"][number]
+
+const namesakes = (groups: WorldUnlinkedDto[], group: WorldUnlinkedDto) => groups.some((other) => other !== group && nameKey(other.name) === nameKey(group.name))
+
+function originLabel(group: WorldUnlinkedDto, members: Campaign["members"]) {
+    if (group.kind === "character") {
+        const player = members.find((member) => member.id === group.memberId)?.name
+        return `Personagem${player ? ` de ${player}` : ""}`
+    }
+    if (!group.origin || group.origin === "custom") return `NPC${group.origin ? ` ${ORIGIN_LABELS[group.origin]}` : ""}`
+    return `NPC ${ORIGIN_LABELS[group.origin]}: ${group.originName ?? "origem excluída"}`
+}
+
+/** Descreve cada ficha. Homônimos ganham número e data; se nem assim diferem, o código da ficha garante textos distintos. */
+function describer(groups: WorldUnlinkedDto[], members: Campaign["members"]) {
+    const describe = (group: WorldUnlinkedDto, sheet: UnlinkedSheet) =>
+        // O número é o mesmo que o cartão do NPC mostra na mesa.
+        [originLabel(group, members), group.detail, ...(namesakes(groups, group) ? [sheet.instanceNumber !== null && `nº ${sheet.instanceNumber}`, sheet.createdAt && `criada em ${createdLabel(sheet.createdAt)}`] : [])].filter(Boolean).join(" · ")
+    const seen = new Map<string, number>()
+    const textKey = (group: WorldUnlinkedDto, text: string) => `${nameKey(group.name)}\n${text}`
+    for (const group of groups)
+        for (const sheet of group.sheets) {
+            const id = textKey(group, describe(group, sheet))
+            seen.set(id, (seen.get(id) ?? 0) + 1)
+        }
+    return (group: WorldUnlinkedDto, sheet: UnlinkedSheet) => {
+        const text = describe(group, sheet)
+        return namesakes(groups, group) && seen.get(textKey(group, text))! > 1 ? `${text} · ficha ${sheet.id.slice(-6).toUpperCase()}` : text
+    }
 }
 
 /** Fichas da mesa que ainda não têm registro. Fica recolhida: cópias de monstros não precisam entrar no mundo. */
 export function WorldUnlinked({ campaign, enabled, onLinked }: { campaign: Campaign; enabled: boolean; onLinked: (recordId: string) => void }) {
     const [open, setOpen] = useState(false)
+    const [viewed, view] = useState<ViewedSheet>()
     const query = useWorldUnlinked(campaign.id, enabled)
     const linking = useSheetLinking(campaign.id, onLinked)
     if (query.isError)
@@ -37,6 +64,7 @@ export function WorldUnlinked({ campaign, enabled, onLinked }: { campaign: Campa
         )
     const groups = query.data ?? []
     if (!groups.length) return null
+    const describe = describer(groups, campaign.members)
     return (
         <section className="rounded-xl border border-white/10 bg-white/[0.02]" data-testid="world-unlinked">
             <button type="button" className="flex w-full items-center gap-2 rounded-xl p-3 text-left text-sm hover:bg-white/[0.04]" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -53,25 +81,36 @@ export function WorldUnlinked({ campaign, enabled, onLinked }: { campaign: Campa
                         <UnlinkedRow
                             key={`${group.kind}:${group.sheets[0]?.id}`}
                             group={group}
-                            description={describe(group, campaign.members)}
-                            namesake={groups.some((other) => other !== group && other.name === group.name)}
+                            describe={(sheet) => describe(group, sheet)}
+                            namesake={namesakes(groups, group)}
                             pending={linking.pending}
+                            onView={view}
                             onAdd={(id) => linking.start({ kind: group.kind, id, name: group.name })}
                         />
                     ))}
                 </ul>
             )}
+            {viewed && <WorldSheetDialog campaign={campaign} sheet={viewed} onClose={() => view(undefined)} />}
             {linking.dialog}
         </section>
     )
 }
 
-function UnlinkedRow({ group, description, namesake, pending, onAdd }: { group: WorldUnlinkedDto; description: string; namesake: boolean; pending: boolean; onAdd: (sheetId: string) => void }) {
+interface RowProps {
+    group: WorldUnlinkedDto
+    describe: (sheet: UnlinkedSheet) => string
+    namesake: boolean
+    pending: boolean
+    onView: (sheet: ViewedSheet) => void
+    onAdd: (sheetId: string) => void
+}
+
+function UnlinkedRow({ group, describe, namesake, pending, onView, onAdd }: RowProps) {
     const [picked, pick] = useState("")
     const sheet = group.sheets.find((option) => option.id === picked) ?? group.sheets[0]
     if (!sheet) return null
-    // O número é o mesmo que o cartão do NPC mostra na mesa.
-    const details = [description, ...(namesake ? [sheet.instanceNumber !== null && `nº ${sheet.instanceNumber}`, sheet.createdAt && `criada em ${createdLabel(sheet.createdAt)}`] : [])].filter(Boolean).join(" · ")
+    const details = describe(sheet)
+    const label = `${group.name}${namesake ? ` (${details})` : ""}`
     return (
         <li className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
             {sheet.portraitUrl && <PreparationThumbnail src={sheet.portraitUrl} alt="" aspect="square" fit="cover" className="size-10 shrink-0 rounded-lg" />}
@@ -79,7 +118,7 @@ function UnlinkedRow({ group, description, namesake, pending, onAdd }: { group: 
                 <p className="truncate text-sm font-medium text-white">
                     {group.name} {group.sheets.length > 1 && <span className="text-white/60">×{group.sheets.length}</span>}
                 </p>
-                <p className="text-xs text-white/60">
+                <p className="break-words text-xs text-white/60">
                     {details}
                     {group.matches.length > 0 && ` · parece com “${group.matches[0]?.title}”`}
                 </p>
@@ -98,7 +137,10 @@ function UnlinkedRow({ group, description, namesake, pending, onAdd }: { group: 
                     </SelectContent>
                 </Select>
             )}
-            <Button size="sm" variant="outline" disabled={pending} onClick={() => onAdd(sheet.id)} aria-label={`Adicionar ${group.name}${namesake ? ` (${details})` : ""} ao mundo`}>
+            <Button size="sm" variant="ghost" onClick={() => onView({ kind: group.kind, id: sheet.id, name: group.name, revision: sheet.revision, details })} aria-label={`Ver ficha de ${label}`}>
+                <Eye aria-hidden /> Ver ficha
+            </Button>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => onAdd(sheet.id)} aria-label={`Adicionar ${label} ao mundo`}>
                 <Plus aria-hidden /> Adicionar
             </Button>
         </li>

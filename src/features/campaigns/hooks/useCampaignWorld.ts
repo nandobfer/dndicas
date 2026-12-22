@@ -7,6 +7,7 @@ import { useDebounce } from "@/core/hooks/useDebounce"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
+import type { Monster } from "@/features/monsters/types/monsters.types"
 import type { WorldFilters, WorldLinkInput } from "../world/schema"
 import type { PreparationOverviewDto, WorldMatchDto, WorldPage, WorldRecordDetailDto, WorldSheetDto, WorldUnlinkedDto } from "../world/types"
 import { campaignJournalKey } from "./useCampaignJournal"
@@ -78,6 +79,16 @@ export function useWorldUnlinked(campaignId: string, enabled = true) {
         queryKey: [...key, "unlinked"],
         queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<WorldUnlinkedDto[]>>(`${path(campaignId)}/unlinked`, { signal })).data),
         enabled,
+        retry: false,
+    })
+}
+
+/** Ficha de um NPC da mesa, para conferir antes de ligar ao mundo. */
+export function useWorldNpcSheet(campaignId: string, id: string) {
+    const key = useKey(campaignId)
+    return useQuery({
+        queryKey: [...key, "npc-sheet", id],
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<{ source: Monster; sourceKind: "monster" | "userNpc" }>>(`/campaigns/${campaignId}/npcs/${id}`, { signal })).data),
         retry: false,
     })
 }

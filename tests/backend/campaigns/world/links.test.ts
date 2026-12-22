@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
 import { CampaignModel } from "@/features/campaigns/models"
+import { MonsterModel } from "@/features/monsters/models/monster"
+import { UserNpcModel } from "@/features/monsters/models/user-npc"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { Characters, Npcs } from "@/features/campaigns/models/preparation"
 import type { WorldUnlinkedDto } from "@/features/campaigns/world/types"
 import { addCharacter, addEntry, addNpc, editEntry, journal, link, op, prep, publishEntry, read, record, setupWorld, world } from "./fixture"
+import { U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./mocks")).coreDb)
@@ -61,6 +64,22 @@ describe("fichas da mesa no mundo", () => {
         expect(sheets("npc")).toEqual([[ids[0], ids[1]], [ids[2]]])
         expect(sheets("character")).toEqual([[lias[0]], [lias[1]]])
         expect(groups.find((group) => group.sheets[0]!.id === lias[1])).toMatchObject({ origin: null, memberId: world.a, sheets: [{ createdAt: expect.any(String) }] })
+    })
+
+    it("cada ficha traz o nome da origem específica, sem expor NPC pessoal de outra pessoa", async () => {
+        const source = { source: "Manual", description: "Uma criatura.", type: "humanoid", size: "S", alignment: "CE", armorClass: "13", hitPointsFormula: "2d6", challengeRating: "1/4" } as const
+        const [goblin, kobold] = await MonsterModel.create([{ ...source, name: "Goblin" }, { ...source, name: "Kobold" }])
+        const [mine, foreign] = await UserNpcModel.create([{ ...source, name: "Capanga", userId: U.gm }, { ...source, name: "Segredo alheio", userId: U.A }])
+        const origins = [["monster", goblin!._id], ["monster", kobold!._id], ["monster", "f".repeat(24)], ["userNpc", mine!._id], ["userNpc", foreign!._id], ["custom", null]] as const
+        const ids: string[] = []
+        for (const [sourceKind, sourceId] of origins) {
+            const npc = await addNpc("Izek")
+            await Npcs.updateOne({ _id: npc.id }, { $set: { sourceKind, sourceId: sourceId && String(sourceId), instanceNumber: 1 } })
+            ids.push(npc.id)
+        }
+        const groups = await unlinked()
+        expect(ids.map((id) => groups.find((group) => group.sheets[0]!.id === id)!.originName)).toEqual(["Goblin", "Kobold", null, "Capanga", null, null])
+        expect(groups[0]!.sheets[0]!.revision).toBe(1)
     })
 
     it("a grafia do id não abre um segundo vínculo, nem quando o vínculo antigo está em maiúsculas", async () => {

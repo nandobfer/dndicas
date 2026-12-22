@@ -56,11 +56,13 @@ export interface WorldUnlinkedDto {
     name: string
     /** De onde o NPC veio; nulo nos personagens. */
     origin: "monster" | "userNpc" | "custom" | null
+    /** Nome atual do monstro ou NPC de origem; nulo se foi excluído ou se a ficha não veio de um. */
+    originName: string | null
     /** Dono do personagem; nulo nos NPCs. */
     memberId: string | null
     /** Classe e nível do personagem ou ND do NPC, para distinguir homônimos. */
     detail: string
-    sheets: { id: string; instanceNumber: number | null; portraitUrl: string | null; createdAt: string | null }[]
+    sheets: { id: string; revision: number; instanceNumber: number | null; portraitUrl: string | null; createdAt: string | null }[]
     matches: WorldMatchDto[]
 }
 
