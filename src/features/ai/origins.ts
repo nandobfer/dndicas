@@ -15,6 +15,8 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     "campaign-material-reading": "Leitor de materiais",
     "campaign-material-transcription": "Leitor de materiais — Áudio",
     "campaign-material-review": "Leitor de materiais — Categoria e conflitos",
+    "campaign-structure": "Estruturador de campanhas",
+    "campaign-entity-linking": "Estruturador de campanhas — Identificar e vincular",
     "entity-understanding": "Entender com IA",
     "entity-import": "Importador 5etools",
     "memory-curator": "Curador de memórias (migração para o Engramind)",

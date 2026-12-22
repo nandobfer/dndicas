@@ -64,6 +64,10 @@ type MaterialReaderSettings = import("../material-reader").MaterialReaderSetting
 type MaterialReaderDto = { settings: MaterialReaderSettings; isDefault: boolean; availability: import("../types").AiFeatureAvailability }
 /** Agente "Leitor de materiais" (DND-127). */
 export const materialReaderHooks = featureHooks<MaterialReaderSettings, MaterialReaderDto>("material-reader", "Leitor de materiais")
+type CampaignStructurerSettings = import("../campaign-structurer").CampaignStructurerSettings
+type CampaignStructurerDto = { settings: CampaignStructurerSettings; isDefault: boolean; availability: import("../types").AiFeatureAvailability }
+/** Agente "Estruturador de campanhas" (DND-128). */
+export const campaignStructurerHooks = featureHooks<CampaignStructurerSettings, CampaignStructurerDto>("campaign-structurer", "Estruturador de campanhas")
 export const useImageGeneratorSettings = imageGenerator.useSettings
 export const useSaveImageGeneratorSettings = imageGenerator.useSave
 
