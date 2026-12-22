@@ -3,7 +3,7 @@ import { SIMILAR, similarity, sketchOf } from "@/features/campaigns/materials/co
 import { detectFormat, incompatibleHint } from "@/features/campaigns/materials/formats"
 import { formatPlace, parsePlace } from "@/features/campaigns/materials/references"
 import { buildMarks, findStatBlocks, numberOf, printedPages, type StructurePart } from "@/features/campaigns/materials/structure"
-import { findMatches, foldText, locateQuote, snippet } from "@/features/campaigns/materials/text"
+import { findMatches, foldText, locateQuote, snippet, titleLines } from "@/features/campaigns/materials/text"
 
 const page = (n: number, text: string, over: Partial<StructurePart> = {}): StructurePart => ({ n, text, label: `Página ${n}`, kind: "page", ...over })
 const bytes = (...values: (number | string)[]) => new Uint8Array(values.flatMap((value) => (typeof value === "string" ? [...Buffer.from(value, "latin1")] : [value])))
@@ -108,6 +108,17 @@ describe("estrutura", () => {
             [9, "chapter", "Capítulo 1: O Retorno"],
         ])
         expect(marks.filter(({ type }) => type === "reference").map(({ target }) => target)).toEqual([6, 4])
+    })
+    it("a linha do título é a que só tem o título", () => {
+        const text = "A Torre fica longe.\n— A TORRE —\nVeja\nA Torre Norte\nCapítulo 3\nO Retorno"
+        expect(titleLines(text, "A Torre")).toEqual([22])
+        expect(titleLines(text, "Capítulo 3 O Retorno")).toEqual([text.indexOf("Capítulo")])
+        expect([titleLines(text, "longe"), titleLines(text, " ")]).toEqual([[], []])
+    })
+    it("título lido pela IA sem lugar certo não repete o do arquivo", () => {
+        const headings = [{ title: "Tesouro", level: 2, start: 0 }, { title: "Tesouro", level: 2, start: 30 }, { title: "Tesouro", level: 2, start: null, ai: true }]
+        const starts = (outline: Parameters<typeof buildMarks>[1]) => buildMarks([{ ...page(1, "Texto."), headings }], outline).filter(({ title }) => title === "Tesouro").map(({ start }) => start)
+        expect([starts([]), starts([{ title: "Abertura", level: 1, part: 1 }])]).toEqual([[0, 30], [null]])
     })
     it("reconhece fichas em português e inglês, e não um CA solto", () => {
         expect(findStatBlocks("Troll da Ponte\nGigante Grande, caótico e mau\nCA 15\nPV 84\nFOR 18 DES 13 CON 20 INT 7 SAB 9 CAR 7")).toMatchObject([{ title: "Troll da Ponte" }])

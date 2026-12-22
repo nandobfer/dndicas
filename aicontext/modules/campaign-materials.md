@@ -49,7 +49,8 @@ trocada em silêncio. Se o material foi juntado a outro (`movedTo`), a referênc
   depois dele, a partir de `aiFrom`, e a tela mostra os dois separados. Títulos e tabelas que ela reconhece valem também quando estão
   no texto nativo, mesmo que ela não acrescente nenhum texto.
 - Capítulos e seções vêm do sumário do PDF; sem ele, do tamanho da letra. Os títulos que a IA reconhece (`Heading.ai`) completam um
-  sumário parcial, na ordem das páginas, sem repetir o que já está nele. O sumário da tela abre a página no lugar do título.
+  sumário parcial, na ordem das páginas, sem repetir o que já está nele. O sumário da tela abre a página no lugar do título:
+  o do título do arquivo ou o da linha que é só ele, nunca o de uma menção. Na dúvida, `start` é nulo e abre só a página.
 - Texto longo é dividido em várias partes, sem perder nada; uma linha de planilha maior que uma parte vira partes da mesma linha
   (mesmo `line`), cada uma começando com o fim da anterior (`overlap`): um termo na divisão é achado inteiro, e uma vez só. A
   página de PDF é indivisível: o que passa de `partChars` fica de fora e é contado em `cut`, que a tela mostra.

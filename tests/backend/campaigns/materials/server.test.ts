@@ -416,6 +416,23 @@ describe("leitura por IA", () => {
         expect(found.find(({ type }) => type === "reference")).toMatchObject({ part: 1, target: 2 })
     })
 
+    it("o título abre na linha dele, não na menção que vem antes; na dúvida, só a página", async () => {
+        const image: [number, number, number] = [120, 80, 40]
+        const scan = (...lines: string[]) => ({ image: image.map((tone) => tone + lines.length) as typeof image, text: lines.map((line): [number, string] => [11, line]) })
+        const pages = [
+            scan("O Capítulo 3 começa abaixo.", "Capítulo 3", "A estrada."),
+            scan("Capítulo 4", "Um viajante cita o Capítulo 4.", "Capítulo 4", "A torre."),
+            scan("Como diz o Capítulo 5,", "nada mudou.", "Fim.", "Adeus.", "Até."),
+        ]
+        let page = 2
+        ai.generate.mockImplementation(async ({ files: sent }: { files?: unknown[] }) => ({ text: sent ? vision({ headings: [`Capítulo ${++page}`] }) : `{"category":"adventure"}` }))
+        const { material } = await send("mencao.pdf", pdf(pages, [["Abertura", 1]]))
+        await drain()
+        const chapters = (await opened(material.id)).marks.filter(({ type }) => type === "chapter")
+        expect(chapters.map(({ title, part: n, start }) => [title, n, start])).toEqual([["Abertura", 1, null], ["Capítulo 3", 1, 28], ["Capítulo 4", 2, null], ["Capítulo 5", 3, null]])
+        expect((await part(material.id, 1)).text.slice(27, 39)).toBe("\nCapítulo 3\n")
+    })
+
     it("só com a transcrição no ar, o áudio acima do limite é confirmado e lido", async () => {
         Object.assign(ai, { available: false, speech: true })
         ai.settings.automaticMinutes = 0

@@ -411,7 +411,7 @@ describe("abrir a fonte", () => {
     })
 
     it("vira a página sem encher o histórico; sumário e referência cruzada levam ao lugar", async () => {
-        opened[1] = versionDetail(version(), 1, { marks: [{ type: "chapter", title: "A Torre", level: 1, part: 2, start: 0, target: null }] })
+        opened[1] = versionDetail(version(), 1, { marks: [{ type: "chapter", title: "A Torre", level: 1, part: 2, start: 0, target: null }, { type: "chapter", title: "A Ponte", level: 1, part: 3, start: null, target: null }] })
         parts["1/2"] = part(2, "Ver pág. 3.", { marks: [{ type: "reference", title: "pág. 3", level: 0, part: 2, start: 0, target: 3 }] })
         await show(`&material=${ID(1)}`)
         const steps = window.history.length
@@ -421,6 +421,11 @@ describe("abrir a fonte", () => {
         fireEvent.click(await screen.findByRole("button", { name: "pág. 3" }))
         await waitFor(() => expect(url().get("local")).toBe("3"))
         // O título tem lugar no texto: abre a página já nele.
+        fireEvent.click(screen.getByRole("button", { name: /A Torre/ }))
+        await waitFor(() => expect(url().get("local")).toBe("2:0-7"))
+        // Sem lugar certo no texto, abre só a página.
+        fireEvent.click(screen.getByRole("button", { name: /A Ponte/ }))
+        await waitFor(() => expect(url().get("local")).toBe("3"))
         fireEvent.click(screen.getByRole("button", { name: /A Torre/ }))
         await waitFor(() => expect(url().get("local")).toBe("2:0-7"))
         const field = screen.getByLabelText("Ir para")

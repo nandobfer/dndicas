@@ -7,7 +7,7 @@ import { jsonOf } from "../../analysis/schema"
 import type { MaterialFailure, PartNeed } from "../../materials/constants"
 import { visionSchema, type VisionOutput } from "../../materials/schema"
 import type { Heading } from "../../materials/structure"
-import { cleanText, foldText } from "../../materials/text"
+import { cleanText, foldText, phrasePattern, titleLines } from "../../materials/text"
 import { parts, versions, type PartDoc, type VersionDoc } from "../../models/materials"
 import { mayRead } from "./access"
 import { clipOf, openAudio, rowsOf, spoken } from "./audio"
@@ -196,19 +196,27 @@ export function readingOf(kind: VersionDoc["kind"], part: Pick<PartDoc, "text" |
     const read = native ? cleanText(cleanText(output.text).split("\n").filter((line) => !line || !own.has(foldText(line))).join("\n")) : cleanText(output.text)
     const text = native && read ? `${native}\n\n${read}` : native || read
     const folded = foldText(text)
-    const locate = (title: string) => {
-        const clean = cleanText(title).replace(/\n+/g, " ")
-        const start = clean ? folded.indexOf(foldText(clean)) : -1
-        return start < 0 ? [] : [{ title: clean.slice(0, 160), start }]
+    // O lugar é o do título do arquivo ou, sem ele, o da linha que é só o título. Na dúvida entre várias, fica só a página.
+    const locate = (titles: readonly string[], before: readonly { title: string; start: number | null }[]) => {
+        const list = titles.map((title) => cleanText(title).replace(/\n+/g, " ").slice(0, 160).trim()).filter((title) => title && new RegExp(phrasePattern(title)).test(folded))
+        return list.flatMap((title, i) => {
+            const same = (row: string) => foldText(row) === foldText(title)
+            const nth = list.slice(0, i).filter(same).length
+            const own = before.flatMap((row) => (row.start !== null && same(row.title) ? [row.start] : []))
+            const places = own.length ? own : titleLines(text, title)
+            // Repetido na página tantas vezes quantas a IA o listou: cada um no seu lugar.
+            if (places.length > 1 && places.length === list.filter(same).length) return [{ title, start: places[nth]! }]
+            return nth ? [] : [{ title, start: places.length === 1 ? places[0]! : null }]
+        })
     }
-    const added = <T extends { start: number }>(before: readonly T[], found: readonly T[]) => [...before, ...found.filter(({ start }) => !before.some((row) => row.start === start))]
-    const seen = output.headings.flatMap(locate)
+    const added = <T extends { start: number | null }>(before: readonly T[], found: readonly T[]) => [...before, ...found.filter(({ start }) => start === null || !before.some((row) => row.start === start))]
+    const seen = locate(output.headings, part.headings)
     const marks = {
         headings: added(
             part.headings.map((heading): Heading => (seen.some(({ start }) => start === heading.start) ? { ...heading, ai: true } : heading)),
             seen.map((heading): Heading => ({ ...heading, level: 2, ai: true })),
         ),
-        tables: added(part.tables, output.tables.flatMap(locate)),
+        tables: added(part.tables, locate(output.tables, part.tables)),
     }
     // Nenhum texto além do que já estava no arquivo: a página continua sendo dele, com os títulos e as tabelas reconhecidos.
     if (native && !read) return { state: "done", ...marks, ...visual }

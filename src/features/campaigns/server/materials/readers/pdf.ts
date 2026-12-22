@@ -189,7 +189,7 @@ function layout(items: readonly Item[]): { text: string; headings: Heading[]; cu
     for (const { text, size } of lines) weights.set(Math.round(size * 2) / 2, (weights.get(Math.round(size * 2) / 2) ?? 0) + text.length)
     const body = [...weights].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
     let text = ""
-    const headings: Heading[] = []
+    const headings: (Heading & { start: number })[] = []
     for (const { text: raw, size } of lines) {
         const value = cleanText(raw)
         if (!value) continue

@@ -73,6 +73,14 @@ export function findMatches(text: string, query: string, max = 200): { start: nu
     return phrase.length || words.length === 1 ? phrase : run(words.join("|"))
 }
 
+/** Começos das linhas que são só o título, sem contar a pontuação em volta: uma menção no meio de uma frase não é título. */
+export function titleLines(text: string, title: string): number[] {
+    const phrase = phrasePattern(title)
+    if (!phrase) return []
+    const edge = "[^\\p{L}\\p{N}\\n]*"
+    return [...foldText(text).matchAll(new RegExp(`(?<=^|\\n)(${edge}?)${phrase}(?=${edge}(?:\\n|$))`, "gu"))].map((match) => match.index + match[1]!.length)
+}
+
 /** Trecho em volta de uma ocorrência, cortado em palavra inteira. */
 export function snippet(text: string, { start, end }: { start: number; end: number }, around = 90) {
     let from = Math.max(0, start - around)

@@ -10,7 +10,8 @@ export interface Heading {
     title: string
     /** 1 = capítulo; dali para baixo, seção. */
     level: number
-    start: number
+    /** Lugar da linha do título no texto; nulo quando ele aparece, mas não dá para saber qual ocorrência é o título. */
+    start: number | null
     /** Reconhecido pela IA na página digitalizada: completa o sumário do arquivo quando falta nele. */
     ai?: boolean
 }
@@ -21,7 +22,7 @@ export interface StructurePart {
     /** Número impresso na página, quando o PDF o declara. */
     printed?: string
     headings?: Heading[]
-    tables?: { title: string; start: number }[]
+    tables?: { title: string; start: number | null }[]
     visual?: { description: string; map: boolean } | null
     kind: string
 }
@@ -171,8 +172,9 @@ export function buildMarks(parts: readonly StructurePart[], outline: readonly Ou
     // Com sumário no arquivo, o tamanho da letra não conta; o que a IA reconheceu completa o que falta nele.
     const read = parts.flatMap((part) =>
         [...(part.headings ?? [])]
-            .filter((heading) => !heads.length || heading.ai)
-            .sort((a, b) => a.start - b.start)
+            // Sem lugar certo, o título só entra se o arquivo já não o traz com lugar.
+            .filter((heading, _, all) => (heads.length ? heading.ai : heading.start !== null || !all.some((row) => row.start !== null && foldText(row.title) === foldText(heading.title))))
+            .sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
             .map((heading): MarkDto => {
                 const numbered = /^(capitulo|cap\.|chapter|apendice|appendix|parte|part)\s/.test(foldText(heading.title))
                 return { type: numbered || heading.level <= 1 ? "chapter" : "section", title: heading.title, level: numbered ? 1 : heading.level, part: part.n, start: heading.start, target: null }

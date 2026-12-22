@@ -102,7 +102,7 @@ export type PartDoc = {
     /** Nomes próprios, para comparar materiais. */
     names: string[]
     headings: Heading[]
-    tables: { title: string; start: number }[]
+    tables: { title: string; start: number | null }[]
     row?: number
     lines?: { start: number; end: number; text: string }[]
     /** Trecho do áudio, em ms. */
