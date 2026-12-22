@@ -45,8 +45,8 @@ interface Options {
     operation?: string
     campaign?: string
 }
-type Handler = (req: NextRequest, context: { params: Promise<{ id: string }> }) => Promise<Response>
-const caller =
+export type Handler = (req: NextRequest, context: { params: Promise<{ id: string }> }) => Promise<Response>
+export const caller =
     (section: string, handler: Handler) =>
     async (path: string, method = "GET", body?: unknown, options: Options = {}) => {
         state.user = options.as ?? U.gm

@@ -44,7 +44,7 @@ export interface CampaignPlanDto extends PlanContent {
     canEdit: boolean
     /** Número da versão imutável do plano original; nulo até ser definido. */
     originalVersion: number | null
-    /** O que aconteceu, na ordem da história: a da cronologia do diário e, depois, a da publicação. */
+    /** O que aconteceu, na ordem da história: a da cronologia do diário e, sem ela, a da criação da entrada. */
     facts: PlanFactDto[]
     /** Entradas, cenas e imagens citadas no plano. O que foi excluído não vem. */
     entries: JournalMentionDto[]
