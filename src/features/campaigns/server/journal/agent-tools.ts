@@ -1,13 +1,17 @@
 import { z } from "zod"
 import { defineTool, OpexToolError, type OpexToolContext, type OpexToolDef } from "@/features/opex-agent/server/tools/define"
 import { excerptAround } from "@/features/campaign-shared/journal/search"
+import { analysisSections, natureLabels, recapSections } from "../../analysis/constants"
+import type { AnalysisItem } from "../../analysis/types"
+import { campaignRoutes } from "../../routes"
 import { lines, sessions, transcripts } from "../../models/recordings"
 import { normalizeSearch } from "../../recordings/transcript-types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../journal/constants"
 import { entryLink, noteLink } from "../../journal/links"
 import type { JournalEntryDto, JournalStateDto } from "../../journal/types"
+import { publishedSessions, type PublishedSession } from "../analysis/queries"
 import { effectiveText } from "../recordings/transcription/queries"
-import { journalViewerOf } from "./agent-refs"
+import { analysisRef, journalViewerOf } from "./agent-refs"
 import { linkTargets, recordingLink } from "./dto"
 import { getEntry, listEntries } from "./entries"
 import { searchJournal, summary, visibleSources } from "./search"
@@ -34,7 +38,7 @@ async function viewerOf(context: OpexToolContext) {
     }
 }
 
-const note = (context: OpexToolContext, kind: "entries" | "notes" | "recordings", id: string) => context.journalRefs?.[kind].add(id)
+const note = (context: OpexToolContext, kind: "entries" | "notes" | "recordings" | "analyses", id: string) => context.journalRefs?.[kind].add(id)
 
 function entrySummary(entry: Pick<JournalEntryDto, "id" | "kind" | "title" | "status" | "master">) {
     return {
@@ -183,17 +187,93 @@ const transcriptTool = defineTool({
     },
 })
 
-export const campaignJournalTools = [searchTool, getTool, listTool, stateTool, transcriptTool] as OpexToolDef<unknown>[]
+const SESSIONS_PAGE = 20
+/** Só entra aqui o que vai na resposta: a referência é por item, e restringir um não redige o que não o usou. */
+function noteItems(context: OpexToolContext, recordingId: string, items: AnalysisItem[]) {
+    items.forEach((item) => note(context, "analyses", analysisRef(recordingId, item)))
+    return items
+}
+const sessionHead = (campaignId: string, session: PublishedSession) => ({ id: session.recordingId, quando: new Date(session.startedAt).toISOString(), link: campaignRoutes.analysis(campaignId, session.recordingId) })
+const featOf = ({ section, content }: AnalysisItem) => ({
+    feito: content.title ?? "",
+    jogadores: (content.members ?? []).map((member) => member.name),
+    // O tempo de fala vem em milissegundos.
+    ...(content.value === undefined ? {} : content.key === "speech" ? { minutos: Math.round(content.value / 60000) } : { valor: content.value }),
+    ...(content.reason ?? content.criterion ? { motivo: content.reason ?? content.criterion } : {}),
+    origem: section === "objective" ? "calculado com os dados da mesa" : "sugerido pela IA",
+})
+
+const sessionsTool = defineTool({
+    ...common,
+    name: "list_campaign_sessions",
+    label: "Listar sessões analisadas",
+    description: "Sessões gravadas desta campanha com análise publicada, da mais recente à mais antiga: data, título, resumo curto, feitos por jogador e o `link` para citar. Use para perguntas sobre a última sessão, o histórico ou os feitos.",
+    input: z.strictObject({ antesDe: z.iso.datetime().optional().describe("Campo `quando` da última sessão recebida, para ver as anteriores") }),
+    async execute(input, context) {
+        const viewer = await viewerOf(context)
+        const before = input.antesDe ? Date.parse(input.antesDe) : Infinity
+        const found = (await publishedSessions(viewer)).filter((session) => session.startedAt < before)
+        // `haMais` depende da sessão seguinte.
+        const next = found[SESSIONS_PAGE]
+        if (next) noteItems(context, next.recordingId, next.items.slice(0, 1))
+        return {
+            sessoes: found.slice(0, SESSIONS_PAGE).map((session) => {
+                const summary = session.items.find((item) => item.group === "recap" && item.section === "summary")
+                const feats = session.items.filter((item) => item.group === "feat")
+                // Sem resumo nem feitos, a sessão aparece por causa de outro item publicado.
+                const used = [...(summary ? [summary] : []), ...feats]
+                noteItems(context, session.recordingId, used.length ? used : session.items.slice(0, 1))
+                return { ...sessionHead(viewer.campaignId, session), titulo: summary?.content.title ?? null, resumo: summary?.content.text?.slice(0, 600) ?? null, feitos: feats.map(featOf) }
+            }),
+            haMais: Boolean(next),
+        }
+    },
+})
+
+const analysisTool = defineTool({
+    ...common,
+    name: "get_campaign_session_analysis",
+    label: "Ler análise da sessão",
+    description: "Lê a análise publicada de uma sessão desta campanha pelo id (de list_campaign_sessions): resumo, decisões, descobertas, mistérios, ganchos, planos, análise dos personagens, feitos e destaques, com o `link` para citar. Itens com `natureza` são planos ou hipóteses, não fatos.",
+    input: z.strictObject({ id: z.string().trim().min(1).max(64) }),
+    async execute(input, context) {
+        const viewer = await viewerOf(context)
+        const [session] = await publishedSessions(viewer, [input.id])
+        if (!session) throw new OpexToolError("Esta sessão não tem análise publicada.")
+        const items = noteItems(context, session.recordingId, session.items)
+        const texts = (group: AnalysisItem["group"], labels: Record<string, string>) =>
+            items
+                .filter((item) => item.group === group)
+                .map(({ section, nature, content }) => ({
+                    ...(labels[section] ? { secao: labels[section] } : {}),
+                    ...(content.title ? { titulo: content.title } : {}),
+                    ...(content.about ? { sobre: content.about } : {}),
+                    texto: content.text ?? "",
+                    ...(nature && nature !== "ocorreu" ? { natureza: natureLabels[nature] } : {}),
+                }))
+        return {
+            ...sessionHead(viewer.campaignId, session),
+            versao: session.version,
+            resumo: texts("recap", recapSections),
+            analise: texts("analysis", analysisSections),
+            feitos: items.filter((item) => item.group === "feat").map(featOf),
+            destaques: texts("highlight", {}),
+        }
+    },
+})
+
+export const campaignJournalTools = [searchTool, getTool, listTool, stateTool, transcriptTool, sessionsTool, analysisTool] as OpexToolDef<unknown>[]
 
 /** Bloco do prompt de sistema com a pessoa numa campanha (estável enquanto ela estiver lá). */
 export function campaignJournalInstructions(campaignName: string, owner: boolean): string {
     return [
         "# Campanha aberta",
-        `A pessoa está agora na campanha "${campaignName}" (lobby, mesa ou diário). Além das outras ferramentas, você tem as de consulta desta campanha: o diário, a situação atual e as transcrições das sessões gravadas.`,
+        `A pessoa está agora na campanha "${campaignName}" (lobby, mesa ou diário). Além das outras ferramentas, você tem as de consulta desta campanha: o diário, a situação atual, as análises publicadas das sessões e as transcrições das sessões gravadas.`,
         "- Perguntas sobre a história, os NPCs, os locais, as missões ou o que aconteceu na campanha: consulte essas ferramentas antes de responder. Nunca invente fatos, nomes, ids ou links.",
         "- Cite cada informação da campanha como [Título](link), usando exatamente o `link` devolvido pela ferramenta.",
         '- Se as ferramentas não trouxerem a informação, responda: "Não encontrei isso no diário da campanha."',
+        "- Nas análises das sessões, o que vem com `natureza` é plano ou hipótese: nunca apresente como fato. Diga quando um feito foi sugerido pela IA.",
         "- No diário você só consulta: não narra, não joga, não decide pelo mestre e não promete alterar o diário.",
-        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). Deixe claro quando a fonte não foi publicada aos jogadores." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
+        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). Deixe claro quando a fonte não foi publicada aos jogadores. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
     ].join("\n")
 }

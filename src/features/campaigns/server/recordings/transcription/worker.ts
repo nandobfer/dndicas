@@ -597,9 +597,10 @@ export async function settle(id: string, settings: SessionTranscriptionSettings)
         }
         const status: TranscriptStatus = c.skipped ? "limit" : c.failed || c.expired ? (c.done ? "partial" : "failed") : "done"
         const done = Date.now()
+        // A pendência da análise (DND-103) sai junto com o fim: uma queda antes do enfileiramento é retomada por `recoverAnalyses`.
         const updated = await transcripts().findOneAndUpdate(
             { _id: id, claim, status: { $in: ACTIVE }, generation: owned.generation ?? { $exists: false } },
-            { $set: { status, notifiedAt: done, updatedAt: done }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } },
+            { $set: { status, analyze: randomUUID(), notifiedAt: done, updatedAt: done }, $inc: { revision: 1 }, $unset: { claim: 1, until: 1 } },
             { returnDocument: "after" },
         )
         if (!updated) {
@@ -608,6 +609,7 @@ export async function settle(id: string, settings: SessionTranscriptionSettings)
         }
         const r = await sessions().findOne({ _id: id })
         if (r) await notify(r, "transcript", false, false)
+        await import("../../analysis/worker").then((m) => m.queueAnalysis(updated)).catch(() => logger.warn({ session: id }, "Fila da análise pendente."))
     } finally {
         clearInterval(renew)
         await transcripts().updateOne({ _id: id, claim }, { $unset: { claim: 1, until: 1 } })

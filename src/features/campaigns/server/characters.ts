@@ -13,6 +13,8 @@ import { levelUpChoicesSchema } from "@/features/character-sheets/level-up/level
 import { Characters } from "../models/preparation"
 import { hpAdjustment } from "../combat/schema"
 import { adjust } from "../combat/rules"
+import { lifeOf, recordHp } from "./combat-facts"
+import type { HpSource } from "../models/combat-facts"
 import { missing } from "./access"
 import { type Context, type Result, checkVersion, invalid, objectId, operation, conflict, sourceKey } from "./preparation"
 
@@ -195,7 +197,9 @@ export async function characters(ctx: Context): Promise<Result> {
         active: doc.active,
         revision: doc.revision,
     })
-    const before = summary()
+    const before = summary(),
+        lifeBefore = lifeOf(doc.sheet)
+    let source: HpSource = "set"
     let data: unknown,
         previous: string | null | undefined,
         recordId = row
@@ -219,6 +223,7 @@ export async function characters(ctx: Context): Promise<Result> {
     } else if (row) throw missing()
     else if (action === "hp" && method === "PATCH") {
         const change = hpAdjustment.parse(ctx.body)
+        source = change.action === "damage" ? "damage" : "heal"
         if (!adjust(doc.sheet, change.action === "damage" ? -change.amount : change.amount)) throw invalid()
     }
     else if (action === "level-up" && ["GET", "POST"].includes(method)) data = await levelUp(doc, ctx)
@@ -247,6 +252,7 @@ export async function characters(ctx: Context): Promise<Result> {
         .filter((k) => k.startsWith("sheet."))
         .map((k) => k.split(".")[1])
     await doc.save({ session })
+    await recordHp(campaignId, { key: `character:${resource}`, name: doc.sheet.name ?? "", member: doc.memberId }, source, lifeBefore, lifeOf(doc.sheet), session)
     return {
         data: data ?? dto(doc, ctx),
         effect: {

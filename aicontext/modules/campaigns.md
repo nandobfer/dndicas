@@ -2,7 +2,7 @@
 
 O lobby e a mesa abrem o [diário da campanha](campaign-journal.md) numa janela de vidro (página própria em `/campanhas/[id]/diario`).
 
-O lobby e a mesa compartilham as [sessões gravadas](campaign-recordings.md). Uma sessão aberta ou em finalização impede arquivar a campanha.
+O lobby e a mesa compartilham as [sessões gravadas](campaign-recordings.md). Uma sessão aberta ou em finalização impede arquivar a campanha. Depois da transcrição, a [análise da sessão](campaign-session-analysis.md) fica pronta para o mestre revisar e publicar.
 
 A [biblioteca](campaign-media.md) é privada por campanha. Saída e remoção retiram o membro das concessões na mesma transação. A escolha de retrato usa `If-Match` e a fila de gravação da ficha.
 

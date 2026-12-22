@@ -10,6 +10,8 @@ import { MemberModel } from "../models"
 import { type Context, type Result, checkVersion, operation, objectId, invalid, forbidden, conflict, sourceKey } from "./preparation"
 import { missing } from "./access"
 import { adjust } from "../combat/rules"
+import { lifeOf, recordHp } from "./combat-facts"
+import type { HpSource } from "../models/combat-facts"
 
 const life = z.number().int().min(0).max(1000000)
 const hp = z.strictObject({
@@ -193,10 +195,13 @@ export async function npcs(ctx: Context): Promise<Result> {
         controller: doc.controllerMemberId,
         permissions: doc.toObject().permissions,
     })
-    const before = summary()
+    const before = summary(),
+        lifeBefore = lifeOf(doc)
     let previous: string | null | undefined
+    let source: HpSource = "set"
     if (action === "hp" && method === "PATCH") {
         const change = hp.parse(ctx.body)
+        if (change.hpTemp === undefined && change.hpMax === undefined && change.delta) source = change.delta < 0 ? "damage" : "heal"
         doc.hpMax = change.hpMax ?? doc.hpMax
         // PATCH composto legado define simultaneamente os dois saldos de PV.
         if (change.hpTemp !== undefined) doc.hpCurrent = Math.max(0, Math.min(doc.hpMax, doc.hpCurrent + (change.delta ?? 0)))
@@ -250,6 +255,7 @@ export async function npcs(ctx: Context): Promise<Result> {
     doc.updatedBy = ctx.userId
     doc.revision++
     await doc.save({ session })
+    await recordHp(campaignId, { key: `npc:${resource}`, name: String(doc.statBlock.name ?? "") }, source, lifeBefore, lifeOf(doc), session)
     return {
         data: doc.active ? dto(doc, ctx) : { success: true },
         effect: {

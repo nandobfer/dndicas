@@ -46,7 +46,7 @@ export type JournalVisibilityMode = (typeof JOURNAL_VISIBILITY_MODES)[number]
 export const JOURNAL_VISIBILITY_LABELS: Record<JournalVisibilityMode, string> = { party: "Grupo", members: "Destinatários", master: "Só mestre" }
 
 /** Abas do diário (`?aba=`), na ordem da tela; a primeira é a padrão (sem `?aba=`). */
-export const CAMPAIGN_JOURNAL_TABS = ["capitulos", "cronologia", "galeria", "personagens", "npcs", "locais", "faccoes", "missoes", "itens", "anotacoes", "notas"] as const
+export const CAMPAIGN_JOURNAL_TABS = ["capitulos", "sessoes", "cronologia", "galeria", "personagens", "npcs", "locais", "faccoes", "missoes", "itens", "anotacoes", "notas"] as const
 export type CampaignJournalTab = (typeof CAMPAIGN_JOURNAL_TABS)[number]
 export const CAMPAIGN_JOURNAL_DEFAULT_TAB: CampaignJournalTab = CAMPAIGN_JOURNAL_TABS[0]
 
@@ -73,6 +73,8 @@ export const JOURNAL_LIMITS = {
     body: 20000,
     tags: 12,
     tag: 40,
+    aliases: 12,
+    alias: 80,
     relations: 30,
     relationLabel: 80,
     attachments: 12,

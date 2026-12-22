@@ -8,13 +8,15 @@ import type { OpexConfirmationStatus, OpexMessageStatus, OpexPart, OpexSessionSt
  * `ensure-opex-indexes`.
  */
 
-/** Entradas, notas e sessões gravadas do diário de uma campanha (DND-102). */
+/** Entradas, notas, sessões gravadas e análises do diário de uma campanha (DND-102). */
 export interface IOpexJournalRefs {
     /** Campanhas consultadas: perder o acesso a uma delas também redige. */
     campaigns: string[]
     entries: string[]
     notes: string[]
     recordings: string[]
+    /** Itens publicados das análises, `<sessão>/<item>/<hash do conteúdo>` (DND-103); ausente nas respostas anteriores. */
+    analyses?: string[]
 }
 
 export interface IOpexSession {

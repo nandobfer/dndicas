@@ -55,6 +55,8 @@ export type Segment = {
     attempts?: number
     clean?: boolean
 }
+/** Entrada do diário que uma aprovação gravou (DND-103). `warning` só existe depois da tentativa de publicar. */
+export type AppliedEntry = { id: string; revision: number; publish: boolean; warning?: string | null }
 type Event = {
     _id: string
     session: string
@@ -68,6 +70,7 @@ type Event = {
     title?: string
     actor?: string
     revision?: number
+    entry?: AppliedEntry
 }
 /** Transcrição da sessão (DND-101): `_id` = id da sessão. */
 export type TranscriptDoc = {
@@ -87,6 +90,8 @@ export type TranscriptDoc = {
     attribution?: boolean
     /** Geração da fila: muda quando entram faixas novas, invalidando uma conclusão em andamento. */
     generation?: number
+    /** Enfileiramento da análise pendente (DND-103), gravado junto com o fim da transcrição e limpo ao enfileirar. */
+    analyze?: string
     notifiedAt?: number
     createdAt: number
     updatedAt: number
@@ -180,6 +185,7 @@ export async function indexes() {
         events().createIndex({ session: 1, kind: 1 }),
         events().createIndex({ "candidates.session": 1 }, { sparse: true }),
         transcripts().createIndex({ instance: 1, next: 1 }),
+        transcripts().createIndex({ instance: 1, analyze: 1 }, { partialFilterExpression: { analyze: { $exists: true } } }),
         tracks().createIndex({ instance: 1, next: 1 }),
         tracks().createIndex({ session: 1, state: 1 }),
         chunks().createIndex({ segment: 1, state: 1 }),

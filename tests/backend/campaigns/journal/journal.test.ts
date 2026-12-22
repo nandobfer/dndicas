@@ -370,6 +370,32 @@ describe("anexos, retrato e saída da campanha", () => {
         expect(m.remove).toHaveBeenCalledExactlyOnceWith(copy)
     })
 
+    it("apelido secreto fica só com o mestre: some do texto, da busca, das etiquetas e do vínculo publicados", async () => {
+        const npcId = new mongoose.Types.ObjectId()
+        await Npcs.collection.insertOne({ _id: npcId, campaignId: id, active: true, statBlock: { name: "Duque Arven" }, portraitKey: "npc/duque", instanceNumber: 1 } as never)
+        const aliases = [{ name: "Duque Arven", secret: true }, { name: "O Vulto", secret: false }]
+        const input = { title: "Encapuzado", body: "Na verdade é o DUQUE  ARVEN, não o duque arvense.", tags: ["duque arven", "vilão"], aliases, timeline: { order: 1, label: "Baile do Duque Arven" }, subject: { kind: "npc", id: String(npcId) } }
+        const created = await create(input)
+        const published = await publish(created.id, created.revision)
+        const player = await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))
+        expect(player).toMatchObject({ body: "Na verdade é o [oculto], não o duque arvense.", tags: ["vilão"], aliases: ["O Vulto"], subject: null, timeline: { label: "Baile do [oculto]" } })
+        expect(m.copy).not.toHaveBeenCalled()
+        expect((await data(call("search?q=duque arven,", "GET", undefined, { as: U.A }))).entries.items).toEqual([])
+        expect((await data(call("search?q=vulto", "GET", undefined, { as: U.A }))).entries.items).toHaveLength(1)
+        expect(JSON.stringify((await JournalEntries.findById(created.id).lean())!.publication)).not.toMatch(/duque\s+arven\b/i)
+        const master = await data(call(`entries/${created.id}`))
+        expect(master.master.secretAliases).toEqual(["Duque Arven"])
+        expect((await data(call("search?q=duque arven"))).entries.items).toHaveLength(1)
+        // Restaurar a versão devolve o apelido secreto ao rascunho do mestre.
+        expect((await data(call(`entries/${created.id}/versions/1/restore`, "POST", {}, { rev: published.revision }))).aliases).toEqual(aliases)
+    })
+
+    it("título com apelido secreto não é publicado e apelidos repetidos são recusados", async () => {
+        const created = await create({ title: "Duque Arven", aliases: [{ name: "duque árven", secret: true }] })
+        expect((await call(`entries/${created.id}/publish`, "POST", { correction: "" }, { rev: created.revision })).status).toBe(400)
+        expect((await call("entries", "POST", entry({ aliases: [{ name: "Vulto" }, { name: "vulto" }] }))).status).toBe(400)
+    })
+
     it("quem sai perde as concessões por destinatário e não as recupera", async () => {
         const created = await create({ title: "Bilhete", visibility: { mode: "members", memberIds: [a, b] } })
         await publish(created.id, created.revision)

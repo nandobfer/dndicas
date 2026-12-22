@@ -6,6 +6,7 @@ import { npcAccess } from "./npcs"
 import { characterAccess } from "./characters"
 import { missing } from "./access"
 import { conflict, invalid } from "./preparation"
+import { lifeOf, recordHp } from "./combat-facts"
 
 export async function updateState(
     campaignId: string,
@@ -14,6 +15,7 @@ export async function updateState(
     revision: number,
     c: Change,
     session: ClientSession,
+    operation?: string,
 ) {
     const [kind, id] = key.split(":"),
         filter = { campaignId, _id: id, active: true }
@@ -22,6 +24,7 @@ export async function updateState(
     const char = "sheet" in doc
     if (!(char ? characterAccess(who.owner, who.memberId, doc.memberId) : npcAccess({ ...who, editable: true }, doc).edit)) throw missing()
     const life = char ? doc.sheet : doc
+    const before = lifeOf(life)
     if (c.action === "damage" || c.action === "heal") {
         if (!adjust(life, c.action === "damage" ? -c.amount : c.amount)) throw invalid()
     } else {
@@ -46,6 +49,10 @@ export async function updateState(
     doc.updatedBy = who.actor
     doc.revision++
     await doc.save({ session })
+    if (c.action === "damage" || c.action === "heal" || c.action === "set") {
+        const name = (char ? doc.sheet.name : doc.statBlock.name) ?? ""
+        await recordHp(campaignId, { key, name, member: char ? doc.memberId : null }, c.action, before, lifeOf(life), session, operation)
+    }
     return {
         revision: doc.revision,
         member: char ? doc.memberId : doc.permissions?.read ? doc.controllerMemberId : null,

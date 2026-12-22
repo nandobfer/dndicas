@@ -13,6 +13,7 @@ import { Checkbox } from "@/core/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
 import { apiErrorMessage } from "@/lib/api"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
+import { HIDDEN_ALIAS, type JournalAlias } from "../../journal/aliases"
 import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalMemberOption } from "../../journal/types"
 import { isJournalConflict, useCampaignJournalActions, useCampaignJournalDraft, useCampaignJournalSubjects } from "../../hooks/useCampaignJournal"
@@ -30,6 +31,7 @@ interface Form {
     title: string
     body: string
     tags: string
+    aliases: JournalAlias[]
     relations: Relation[]
     attachments: string[]
     subject: string
@@ -57,6 +59,7 @@ function formOf(kind: JournalEntryKind, draft: JournalEntryDraftDto | null, entr
         title: draft?.title ?? prefill?.title ?? "",
         body: draft?.body ?? prefill?.body ?? "",
         tags: draft?.tags.join(", ") ?? "",
+        aliases: draft?.aliases ?? [],
         relations: draft?.relations.map((relation) => ({ ...relation, title: titles.get(relation.entryId)?.title ?? "Entrada relacionada", kind: titles.get(relation.entryId)?.kind ?? null })) ?? [],
         attachments: draft?.attachments ?? [],
         subject: draft?.subject ? `${draft.subject.kind}:${draft.subject.id}` : prefill?.subject ? `${prefill.subject.kind}:${prefill.subject.id}` : NO_SUBJECT,
@@ -84,6 +87,7 @@ function inputOf(form: Form): JournalEntryInput {
                     .filter(Boolean),
             ),
         ].slice(0, JOURNAL_LIMITS.tags),
+        aliases: form.aliases.map((alias) => ({ ...alias, name: alias.name.trim() })).filter((alias) => alias.name),
         relations: form.relations.map(({ entryId, label }) => ({ entryId, label: label.trim() })),
         attachments: form.attachments,
         subject: form.subject === NO_SUBJECT ? null : { kind: subjectKind as "character" | "npc", id: subjectId },
@@ -199,6 +203,31 @@ function EditorForm({ campaignId, entry, draft, start, members, onClose, onReloa
                         <Label htmlFor="journal-entry-body">Texto</Label>
                         <Textarea id="journal-entry-body" rows={8} value={form.body} maxLength={JOURNAL_LIMITS.body} onChange={(event) => set("body", event.target.value)} />
                         <p className="text-[11px] text-white/50">Markdown. Para citar outra entrada use as Relações abaixo; links para entradas que o leitor não vê aparecem como texto.</p>
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                        <Label>Apelidos</Label>
+                        {form.aliases.length > 0 && (
+                            <ul className="space-y-1.5">
+                                {form.aliases.map((alias, index) => (
+                                    <li key={index} className="flex flex-wrap items-center gap-2">
+                                        <Input className="h-8 max-w-64" aria-label={`Apelido ${index + 1}`} value={alias.name} maxLength={JOURNAL_LIMITS.alias} onChange={(event) => set("aliases", form.aliases.map((item, i) => (i === index ? { ...item, name: event.target.value } : item)))} />
+                                        <label className="flex items-center gap-2 text-xs">
+                                            <Checkbox checked={alias.secret} onCheckedChange={(secret) => set("aliases", form.aliases.map((item, i) => (i === index ? { ...item, secret } : item)))} aria-label={`Apelido ${index + 1} só para o mestre`} />
+                                            Só mestre
+                                        </label>
+                                        <Button size="icon" variant="ghost" onClick={() => set("aliases", form.aliases.filter((_, i) => i !== index))} aria-label={`Remover apelido ${index + 1}`}>
+                                            <X aria-hidden />
+                                        </Button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        {form.aliases.length < JOURNAL_LIMITS.aliases && (
+                            <Button size="sm" variant="outline" onClick={() => set("aliases", [...form.aliases, { name: "", secret: true }])}>
+                                Adicionar apelido
+                            </Button>
+                        )}
+                        <p className="text-[11px] text-white/50">Um apelido só do mestre não é publicado: onde aparecer no texto, os jogadores veem “{HIDDEN_ALIAS}”.</p>
                     </div>
                     <div className="space-y-1">
                         <Label htmlFor="journal-entry-tags">Marcadores (separados por vírgula)</Label>

@@ -132,6 +132,7 @@ num provedor fixo.
 | Agente Opex | `opex-agent` | Ver `opex-agent.md` |
 | Agente Maddox | `maddox` | Mestre das Campanhas Maddox (aceita o OpenCode, com sessões próprias). Ver `maddox.md` |
 | Transcrição de sessões | `session-transcription` | Transcrição pt-BR das faixas gravadas das campanhas (`src/lib/ai/transcribe.ts`, modo dedicado ou multimodal, reservas, tempo-limite) e sugestão de personagem nas falas do mestre. Origens `campaign-recording-transcription` e `campaign-recording-attribution`. Ver `campaign-recordings.md` |
+| Análise de sessões | `session-analysis` | Resumo, análise, feitos, destaques e propostas para o diário depois da transcrição, sempre como rascunho do mestre. As imagens usam o Gerador de imagens. Origem `campaign-session-analysis`. Ver `campaign-session-analysis.md` |
 
 Servidor: `src/features/ai/server/{settings,image-generator,entity-understanding,entity-import,memory-block}.ts`.
 A rota genérica `/api/core/ai` (sem consumidor) foi removida.

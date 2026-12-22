@@ -62,7 +62,7 @@ export const OPEX_TOOL_GROUP_LABELS: Record<OpexToolGroup, { label: string; desc
     integrations: { label: "Integrações", description: "Ler (sem segredos), configurar e testar integrações (só administradores)" },
     routines: { label: "Rotinas", description: "Crons do agendador interno (só administradores)" },
     "ai-settings": { label: "Agentes de IA", description: "Configuração dos agentes de IA do DnDicas (Gerador de imagens, Entender com IA, Importador 5etools) (só administradores)" },
-    "campaign-journal": { label: "Diário da campanha", description: "Consultar o diário, o estado atual e as transcrições de uma campanha (só com a pessoa no lobby, na mesa ou no diário da campanha, e com o que ela pode ver)" },
+    "campaign-journal": { label: "Diário da campanha", description: "Consultar o diário, o estado atual, as análises de sessões publicadas e as transcrições de uma campanha (só com a pessoa no lobby, na mesa ou no diário da campanha, e com o que ela pode ver)" },
 }
 
 /** Papel mínimo de cada grupo (o servidor também confere por ferramenta). Sem papel: vale para visitantes. */

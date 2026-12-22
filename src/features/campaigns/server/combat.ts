@@ -11,6 +11,7 @@ import { requireActiveCampaign, requireCampaignMember, missing } from "./access"
 import { conflict, forbidden, notifySheet } from "./preparation"
 import { roster, snapshot } from "./combat-dto"
 import { updateState } from "./combat-state"
+import { recordFight } from "./combat-facts"
 import { privateHeaders } from "./table"
 import { z } from "zod"
 
@@ -52,13 +53,19 @@ export async function commitCombat(
         await campaign.save({ session, timestamps: false })
         let effect, revision: number
         if (cmd.action === "state") {
-            effect = await updateState(campaignId, { ...who, owner }, cmd.key, msg.revision, cmd.change, session)
+            effect = await updateState(campaignId, { ...who, owner }, cmd.key, msg.revision, cmd.change, session, operation)
             revision = effect.revision
         } else {
             if (!owner) throw forbidden()
-            const { fight, dex } = await roster(campaignId, scope.sceneId, session)
+            const { fight, dex, chars, npcs } = await roster(campaignId, scope.sceneId, session)
+            const before = { status: fight.status, encounter: fight.encounter, round: fight.round, slots: [...fight.slots] }
             if (fight.revision !== msg.revision || !step(fight, cmd, dex, randomUUID())) throw conflict()
             await saveFight(campaignId, fight, actor.id, session)
+            const names = new Map([
+                ...chars.map((c) => [`character:${c._id}`, c.sheet.name ?? ""] as const),
+                ...npcs.map((n) => [`npc:${n._id}`, n.statBlock.name ?? ""] as const),
+            ])
+            await recordFight(campaignId, operation, cmd.action, before, fight, names, session)
             revision = fight.revision
         }
         await new CombatOps({ ...who, campaignId, operation, signature, revision }).save({ session })

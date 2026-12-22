@@ -81,7 +81,7 @@ describe("escopo e ferramentas do diário", () => {
     it("só entram com uma campanha no escopo e a permissão, somadas às outras do usuário", async () => {
         const inside = enabledOpexTools([], "user", await scopeFor(U.A))
         const journal = inside.filter((item) => item.group === "campaign-journal")
-        expect(journal.map((item) => item.name).sort()).toEqual(["get_campaign_journal_entry", "get_campaign_state", "list_campaign_journal", "search_campaign_journal", "search_campaign_transcripts"])
+        expect(journal.map((item) => item.name).sort()).toEqual(["get_campaign_journal_entry", "get_campaign_session_analysis", "get_campaign_state", "list_campaign_journal", "list_campaign_sessions", "search_campaign_journal", "search_campaign_transcripts"])
         expect(journal.every((item) => item.risk === "read")).toBe(true)
         const outside = enabledOpexTools([], "user", userOpexScope(actor(U.A)))
         expect(inside.filter((item) => item.group !== "campaign-journal").map((item) => item.name)).toEqual(outside.map((item) => item.name))

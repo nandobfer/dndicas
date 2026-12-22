@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
-import { AudioLines, Bot, CalendarClock, Dices, ImagePlus, Languages, Sparkles } from "lucide-react"
+import { AudioLines, Bot, CalendarClock, Dices, ScrollText, ImagePlus, Languages, Sparkles } from "lucide-react"
 import { authClient } from "@nandobfer/integracoes/auth/react"
 import { cronsClient } from "@nandobfer/integracoes/crons/react"
 import { aiClientAdapters, type AiHubTab } from "@nandobfer/integracoes/ia/react"
@@ -22,6 +22,7 @@ import { useAiFeatureRealtime } from "@/features/ai/hooks/useAi"
 import { ImageGeneratorTab } from "@/features/ai/components/agents/ImageGeneratorTab"
 import { BattlemapTab } from "@/features/ai/components/agents/BattlemapTab"
 import { SessionTranscriptionTab } from "@/features/ai/components/agents/SessionTranscriptionTab"
+import { SessionAnalysisTab } from "@/features/ai/components/agents/SessionAnalysisTab"
 import { EntityUnderstandingTab } from "@/features/ai/components/agents/EntityUnderstandingTab"
 import { EntityImportTab } from "@/features/ai/components/agents/EntityImportTab"
 import { OpexAgentTab } from "@/features/opex-agent/components/settings/OpexAgentTab"
@@ -48,6 +49,7 @@ export const AGENT_TABS: readonly AiHubTab[] = [
     { id: "agente-opex", label: "Agente Opex", icon: Bot, component: OpexAgentTab },
     { id: "agente-maddox", label: "Agente Maddox", icon: Dices, component: MaddoxTab },
     { id: "transcricao-sessoes", label: "Transcrição de sessões", icon: AudioLines, component: SessionTranscriptionTab },
+    { id: "analise-sessoes", label: "Análise de sessões", icon: ScrollText, component: SessionAnalysisTab },
     ...termosAiAgentTabs(),
 ]
 

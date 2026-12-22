@@ -6,7 +6,7 @@ import { withTimeout } from "@/features/ai/server/image-runtime"
 import { noLettering } from "@/features/ai/image-prompts"
 import { Jobs, Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
-import { requestImage, type ImageRequest, type Job } from "../../media/schema"
+import { requestImage, requestScene, storedImageRequest, type Availability, type ImageRequest, type Job, type SceneRequest } from "../../media/schema"
 import { missing } from "../access"
 import { asset, actor, mutate, denied, conflict, checkGeneratorAccess, type Actor } from "./access"
 import { reference, store } from "./files"
@@ -47,15 +47,40 @@ export async function quota(a: Actor, limits: { campaign: number; user: number }
     )
     return { remaining, next: next && limits.campaign && limits.user ? next + day : undefined }
 }
-export async function availability(a: Actor) {
+export async function availability(a: Actor): Promise<Availability> {
     try {
         const s = await settings()
-        return { available: true, ratios: s.ratios, references: s.references, ...(await quota(a, s)) }
+        return { available: true, ratios: s.ratios, references: s.references, ...(await quota(a, s)), ...(a.owner ? { model: s.model } : {}) }
     } catch {
         return { available: false, ratios: [], references: false, remaining: 0 }
     }
 }
-async function resolve(a: Actor, r: ImageRequest, s: ClientSession | null = null) {
+async function material(a: Actor, id: string, s: ClientSession | null) {
+    const item = await asset(a, id, s)
+    if (!["image/png", "image/webp", "image/jpeg"].includes(item.mime) || item.size > 5242880)
+        throw new DomainError(400, "Use referências PNG, JPEG ou WebP de até 5 MiB.")
+    return item.key
+}
+/** Referências de uma cena: retratos de personagens e NPCs ativos desta campanha ou imagens da biblioteca dela. */
+async function sceneKeys(a: Actor, r: SceneRequest, s: ClientSession | null) {
+    if (!a.owner) throw denied()
+    const keys: string[] = []
+    for (const reference of r.references) {
+        const [kind, id] = reference.split(":")
+        if (!id) {
+            keys.push(await material(a, reference, s))
+            continue
+        }
+        const filter = { campaignId: a.campaignId, _id: id, active: true }
+        const row = await (kind === "npc" ? Npcs.findOne(filter).select("portraitKey").session(s) : Characters.findOne(filter).select("portraitKey").session(s))
+        if (!row?.portraitKey) throw missing()
+        keys.push(row.portraitKey)
+    }
+    return keys
+}
+export const checkScene = async (a: Actor, r: SceneRequest) => void (await sceneKeys(a, r, null))
+async function resolve(a: Actor, r: ImageRequest | SceneRequest, s: ClientSession | null = null) {
+    if (r.kind === "scene") return sceneKeys(a, r, s)
     const filter = { campaignId: a.campaignId, _id: r.target, active: true }
     if (!a.owner && r.kind !== "characters") throw denied()
     const target =
@@ -71,12 +96,7 @@ async function resolve(a: Actor, r: ImageRequest, s: ClientSession | null = null
         if (id === "current") {
             if (!target?.portraitKey) throw missing()
             keys.push(target.portraitKey)
-        } else {
-            const item = await asset(a, id, s)
-            if (!["image/png", "image/webp", "image/jpeg"].includes(item.mime) || item.size > 5242880)
-                throw new DomainError(400, "Use referências PNG, JPEG ou WebP de até 5 MiB.")
-            keys.push(item.key)
-        }
+        } else keys.push(await material(a, id, s))
     }
     return keys
 }
@@ -88,9 +108,10 @@ const dto = (j: Row): Job => ({
     status: j.status,
     assetId: j.assetId ?? undefined,
 })
-export async function reserve(a: Actor, operation: string, data: unknown) {
-    const input = requestImage.parse(data),
-        request = JSON.stringify(input),
+export const reserve = async (a: Actor, operation: string, data: unknown) => dto(await reserveJob(a, operation, requestImage.parse(data)))
+export const reserveScene = (a: Actor, operation: string, data: SceneRequest) => reserveJob(a, operation, requestScene.parse(data))
+async function reserveJob(a: Actor, operation: string, input: ImageRequest | SceneRequest) {
+    const request = JSON.stringify(input),
         filter = { campaignId: a.campaignId, createdBy: a.userId, operation }
     const existing = await Jobs.findOne(filter)
     const job =
@@ -110,7 +131,20 @@ export async function reserve(a: Actor, operation: string, data: unknown) {
         })())
     if (job.request !== request || job.memberId !== a.memberId) throw conflict()
     schedule(job)
-    return dto(job)
+    return job
+}
+/** Devolve à fila um job que falhou antes de chegar ao provedor. Depois do envio, nunca: pode ter sido cobrado. */
+export async function requeueUnsent(a: Actor, id: string) {
+    const config = await settings()
+    const job = await mutate(a, async (session) => {
+        if (!(await quota(a, config, session)).remaining) throw new DomainError(429, "Cota esgotada. Aguarde a próxima liberação.")
+        return Jobs.findOneAndUpdate(
+            { _id: id, campaignId: a.campaignId, status: "failed", dispatched: { $ne: true } },
+            { $set: { status: "queued", counts: true }, $unset: { startedAt: 1, completedAt: 1 } },
+            { session, returnDocument: "after" },
+        )
+    })
+    if (job) schedule(job)
 }
 const waiting = new Map<string, Row>()
 let running = 0
@@ -143,7 +177,7 @@ async function run(j: Row) {
         a = user
         if (user.memberId !== j.memberId) throw denied()
         await notice(user, "generation")
-        const input = requestImage.parse(JSON.parse(j.request)),
+        const input = storedImageRequest.parse(JSON.parse(j.request)),
             config = await settings()
         if (!config.ratios.includes(input.ratio) || (input.references.length && !config.references)) throw unavailable()
         const keys = await resolve(user, input)
@@ -160,7 +194,11 @@ async function run(j: Row) {
                     consumptionOrigin: "campaign-image",
                     consumptionSubject: `${campaignId}/${id}`,
                     prompt: [
-                        input.kind === "token" ? "Arte para uma peça de RPG." : "Retrato de RPG do peito para cima, centralizado.",
+                        input.kind === "scene"
+                            ? "Ilustração de uma cena de RPG, sem molduras."
+                            : input.kind === "token"
+                              ? "Arte para uma peça de RPG."
+                              : "Retrato de RPG do peito para cima, centralizado.",
                         input.description,
                         noLettering,
                     ].join("\n"),
@@ -199,8 +237,8 @@ async function run(j: Row) {
                                     body: new Uint8Array(image.buffer),
                                     headers: { "Content-Type": image.mimeType },
                                 }),
-                                `Arte ${id.slice(-6)}`,
-                                input.kind !== "token",
+                                `${input.kind === "scene" ? "Cena" : "Arte"} ${id.slice(-6)}`,
+                                input.kind === "characters" || input.kind === "npcs",
                                 id,
                             )
                             await Jobs.updateOne({ _id: id, status: "saving" }, { status: "done", assetId, completedAt: new Date() })
@@ -219,15 +257,11 @@ async function run(j: Row) {
         if (a) await notice(a, "generation")
     }
 }
-export async function history(a: Actor, key?: string) {
-    const filter = {
-        campaignId: a.campaignId,
-        battlemap: { $exists: false },
-        ...(!a.owner ? { createdBy: a.userId, memberId: a.memberId } : {}),
-    }
+/** Encerra jobs interrompidos por uma queda: com a imagem já guardada, concluído; sem ela, falha. */
+export async function settleStale(filter: { campaignId: string } & Record<string, unknown>) {
     const stale = { ...filter, status: { $in: ["running", "saving"] }, startedAt: { $lt: new Date(Date.now() - 240000) } }
     for (const job of await Jobs.find(stale)) {
-        const saved = await Assets.findOne({ campaignId: a.campaignId, generationId: String(job._id), status: "ready" })
+        const saved = await Assets.findOne({ campaignId: filter.campaignId, generationId: String(job._id), status: "ready" })
         await Jobs.updateOne(
             { ...stale, _id: job._id },
             {
@@ -238,6 +272,14 @@ export async function history(a: Actor, key?: string) {
             },
         )
     }
+}
+export async function history(a: Actor, key?: string) {
+    const filter = {
+        campaignId: a.campaignId,
+        battlemap: { $exists: false },
+        ...(!a.owner ? { createdBy: a.userId, memberId: a.memberId } : {}),
+    }
+    await settleStale(filter)
     for (const job of await Jobs.find({ ...filter, status: "queued" }).limit(50)) schedule(job)
     const jobs = await Jobs.find({ ...filter, ...(key ? { _id: key } : {}) })
         .sort({ createdAt: -1 })

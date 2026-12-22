@@ -1,4 +1,5 @@
 import { Schema, model, models, type Model } from "mongoose"
+import type { JournalAlias } from "../journal/aliases"
 import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 
 /**
@@ -18,13 +19,15 @@ export interface JournalEntryContent {
     title: string
     body: string
     tags: string[]
+    /** Ausente nas entradas anteriores à DND-103. Na publicação nunca há secretos. */
+    aliases?: JournalAlias[]
     relations: { entryId: string; label: string }[]
     attachments: string[]
     /** `name` e `portraitKey` só existem na publicação: cópia do momento em que o mestre publicou, nunca os dados atuais. */
     subject: { kind: "character" | "npc"; id: string; name?: string; portraitKey?: string | null } | null
     sources: JournalSource[]
     timeline: { order: number; label: string } | null
-    /** Título, corpo e tags sem acentos, para a busca. */
+    /** Título, corpo, tags e apelidos sem acentos, para a busca. */
     search: string
 }
 
@@ -58,6 +61,7 @@ const content = {
     title: { type: String, required: true },
     body: { type: String, default: "" },
     tags: { type: [String], default: [] },
+    aliases: { type: [{ _id: false, name: String, secret: Boolean }], default: [] },
     relations: { type: [{ _id: false, entryId: String, label: String }], default: [] },
     attachments: { type: [String], default: [] },
     subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String }, default: null },
