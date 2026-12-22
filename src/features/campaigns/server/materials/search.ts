@@ -1,0 +1,87 @@
+import type { z } from "zod"
+import { MATERIAL_LIMITS as L, MATERIAL_PRIORITIES, type MaterialKind } from "../../materials/constants"
+import type { searchSchema } from "../../materials/schema"
+import { findMatches, phrasePattern, snippet, wordPatterns } from "../../materials/text"
+import type { MaterialRef, SearchDto, SearchHitDto } from "../../materials/types"
+import { marks, materials, parts, versions, type MarkDoc, type PartDoc } from "../../models/materials"
+import type { Master } from "./access"
+import { versionOf } from "./queries"
+import { currentVersions } from "./review"
+
+const PER_MATERIAL = 50
+const PARTS = 400
+type Found = Pick<PartDoc, "version" | "n" | "label" | "text" | "fold" | "method" | "lines">
+
+/** Instante da fala em que o trecho começa: as linhas do áudio estão no texto, uma por linha. */
+export function instantOf(lines: PartDoc["lines"], start: number): number | undefined {
+    let at = 0
+    for (const line of lines ?? []) {
+        at += line.text.length + 1
+        if (start < at) return line.start
+    }
+    return undefined
+}
+
+/** Pesquisa sem acentos nas versões atuais (ou na versão pedida): a frase inteira; sem ela, páginas com todas as palavras. */
+export async function searchMaterials(master: Master, input: z.infer<typeof searchSchema>): Promise<SearchDto> {
+    const { campaignId } = master
+    let scope: Map<string, string>
+    if (input.material && input.version) {
+        const { material, doc } = await versionOf(master, input.material, input.version)
+        scope = new Map([[doc._id, material._id]])
+    } else {
+        scope = await currentVersions(campaignId)
+        if (input.material) scope = new Map([...scope].filter(([, id]) => id === input.material))
+    }
+    const docs = await materials().find({ campaignId, _id: { $in: [...scope.values()] }, ...(input.category ? { category: input.category } : {}) }).toArray()
+    const versionIds = [...scope].filter(([, id]) => docs.some((doc) => doc._id === id)).map(([id]) => id)
+    if (!versionIds.length) return { groups: [], more: false }
+
+    const run = (filter: object) =>
+        parts()
+            .find({ version: { $in: versionIds }, ...filter }, { maxTimeMS: 15000 })
+            .sort({ version: 1, n: 1 })
+            .limit(PARTS + 1)
+            .project<Found>({ version: 1, n: 1, label: 1, text: 1, fold: 1, method: 1, lines: 1 })
+            .toArray()
+    const words = wordPatterns(input.q)
+    let rows = await run({ fold: { $regex: phrasePattern(input.q) } })
+    if (!rows.length && words.length > 1) rows = await run({ $and: words.map((word) => ({ fold: { $regex: word } })) })
+    // Mapas e imagens são achados pela descrição.
+    const pictures = await marks().find({ version: { $in: versionIds }, type: { $in: ["map", "image"] } }).sort({ version: 1, order: 1 }).limit(2000).toArray()
+
+    const numbers = new Map(docs.map((doc) => [doc._id, input.material && input.version ? input.version : doc.current]))
+    const groups = new Map<string, SearchHitDto[]>()
+    let more = rows.length > PARTS
+    const add = (version: string, hit: Omit<SearchHitDto, "ref"> & { ref: Omit<MaterialRef, "materialId" | "version"> }) => {
+        const materialId = scope.get(version)!
+        const list = groups.get(materialId) ?? []
+        if (list.length >= PER_MATERIAL) {
+            more = true
+            return
+        }
+        groups.set(materialId, [...list, { ...hit, ref: { materialId, version: numbers.get(materialId)!, ...hit.ref } }])
+    }
+    for (const row of rows.slice(0, PARTS))
+        for (const range of findMatches(row.text, input.q, PER_MATERIAL)) {
+            const at = instantOf(row.lines, range.start)
+            add(row.version, { ref: { part: row.n, ...range, ...(at !== undefined ? { at } : {}) }, label: row.label, ...snippet(row.text, range), ai: !!row.method && row.method !== "native" })
+        }
+    for (const mark of pictures as MarkDoc[]) {
+        const range = findMatches(mark.title, input.q, 1)[0]
+        if (range) add(mark.version, { ref: { part: mark.part }, label: mark.type === "map" ? "Mapa" : "Imagem", ...snippet(mark.title, range), ai: true })
+    }
+
+    const kinds = new Map((await versions().find({ _id: { $in: versionIds } }).project<{ material: string; kind: MaterialKind }>({ material: 1, kind: 1 }).toArray()).map((row) => [row.material, row.kind]))
+    let left: number = L.hits
+    const ordered = docs
+        .filter((doc) => groups.has(doc._id))
+        .sort((a, b) => MATERIAL_PRIORITIES.indexOf(a.priority) - MATERIAL_PRIORITIES.indexOf(b.priority) || a.title.localeCompare(b.title, "pt-BR"))
+        .flatMap((doc) => {
+            const hits = groups.get(doc._id)!.slice(0, left)
+            if (hits.length < groups.get(doc._id)!.length) more = true
+            left -= hits.length
+            return hits.length ? [{ material: { id: doc._id, title: doc.title, kind: kinds.get(doc._id) ?? "text", category: doc.category, priority: doc.priority }, hits }] : []
+        })
+    return { groups: ordered, more }
+}
