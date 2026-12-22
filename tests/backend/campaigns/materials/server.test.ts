@@ -433,6 +433,18 @@ describe("leitura por IA", () => {
         expect((await part(material.id, 1)).text.slice(27, 39)).toBe("\nCapítulo 3\n")
     })
 
+    it("título longo: o rótulo é encurtado, mas o sumário abre a linha certa", async () => {
+        const long = `Capítulo 3: ${"a estrada velha ".repeat(11)}`.slice(0, 180)
+        expect([long.length, /\p{L}/u.test(long.slice(160))]).toEqual([180, true])
+        const body = `O mestre lê o resumo.\n${long}\nA chuva não para.`
+        ai.generate.mockImplementation(async ({ files: sent }: { files?: unknown[] }) => ({ text: sent ? vision({ text: body, headings: [long], tables: [long] }) : `{"category":"adventure"}` }))
+        const { material } = await send("longo.pdf", pdf([{ image: [120, 80, 40] }], [["Abertura", 1]]))
+        await drain()
+        expect((await part(material.id, 1)).text).toBe(body)
+        const label = long.slice(0, 160).trim()
+        expect((await opened(material.id)).marks.filter(({ type }) => type === "chapter" || type === "table").map(({ title, start }) => [title, start])).toEqual([["Abertura", null], [label, 22], [label, 22]])
+    })
+
     it("só com a transcrição no ar, o áudio acima do limite é confirmado e lido", async () => {
         Object.assign(ai, { available: false, speech: true })
         ai.settings.automaticMinutes = 0

@@ -198,15 +198,17 @@ export function readingOf(kind: VersionDoc["kind"], part: Pick<PartDoc, "text" |
     const folded = foldText(text)
     // O lugar é o do título do arquivo ou, sem ele, o da linha que é só o título. Na dúvida entre várias, fica só a página.
     const locate = (titles: readonly string[], before: readonly { title: string; start: number | null }[]) => {
-        const list = titles.map((title) => cleanText(title).replace(/\n+/g, " ").slice(0, 160).trim()).filter((title) => title && new RegExp(phrasePattern(title)).test(folded))
+        const list = titles.map((title) => cleanText(title).replace(/\n+/g, " ")).filter((title) => title && new RegExp(phrasePattern(title)).test(folded))
         return list.flatMap((title, i) => {
             const same = (row: string) => foldText(row) === foldText(title)
+            // Só o rótulo é encurtado: a linha é procurada pelo título inteiro.
+            const label = title.slice(0, 160).trim()
             const nth = list.slice(0, i).filter(same).length
-            const own = before.flatMap((row) => (row.start !== null && same(row.title) ? [row.start] : []))
+            const own = before.flatMap((row) => (row.start !== null && foldText(row.title) === foldText(label) ? [row.start] : []))
             const places = own.length ? own : titleLines(text, title)
             // Repetido na página tantas vezes quantas a IA o listou: cada um no seu lugar.
-            if (places.length > 1 && places.length === list.filter(same).length) return [{ title, start: places[nth]! }]
-            return nth ? [] : [{ title, start: places.length === 1 ? places[0]! : null }]
+            if (places.length > 1 && places.length === list.filter(same).length) return [{ title: label, start: places[nth]! }]
+            return nth ? [] : [{ title: label, start: places.length === 1 ? places[0]! : null }]
         })
     }
     const added = <T extends { start: number | null }>(before: readonly T[], found: readonly T[]) => [...before, ...found.filter(({ start }) => start === null || !before.some((row) => row.start === start))]
