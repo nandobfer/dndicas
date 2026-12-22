@@ -205,9 +205,9 @@ export class SoundEngine {
     /** `resume()` fica pendente enquanto o navegador bloqueia: espere um instante antes de avisar. */
     private probe() {
         const { ctx } = this
-        if (!ctx || this.probing || this.disposed) return
+        if (!ctx || this.disposed) return
         void Promise.resolve(ctx.resume()).catch(() => undefined)
-        this.probing = setTimeout(() => {
+        this.probing ??= setTimeout(() => {
             this.probing = undefined
             if (this.disposed || ctx.state === "running") return
             this.block()
@@ -217,7 +217,7 @@ export class SoundEngine {
         this.blocked = true
         for (const name of channels) {
             const line = this.lines[name]
-            if (line.hearing === "tocando") line.hearing = "bloqueado"
+            if (line.hearing === "tocando" || (line.hearing === "carregando" && !line.loading)) line.hearing = "bloqueado"
         }
         this.notify()
     }

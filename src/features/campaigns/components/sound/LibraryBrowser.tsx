@@ -47,14 +47,17 @@ export const onTable = (sound: CampaignSoundState, id: string) => channels.some(
 
 /** Acervo de fábrica: igual para todas as campanhas e só para leitura. */
 export function LibraryBrowser({ sound }: { sound: CampaignSoundState }) {
-    const [filter, set] = useState<SoundFilter>(noFilter)
+    const [filter, set] = useState<SoundFilter>(noFilter),
+        [cleared, clear] = useState(0)
     const found = searchTracks(factoryTracks, filter)
     const groups = categories
         .map((category) => ({ category, tracks: found.filter((track) => track.category === category) }))
         .filter((group) => group.tracks.length)
     return (
         <div className="grid gap-3">
+            {/* O campo guarda o texto digitado e o devolveria ao limpar por fora: limpar monta um campo novo. */}
             <SearchInput
+                key={cleared}
                 aria-label="Buscar no acervo"
                 placeholder="Buscar por nome, cenário ou clima…"
                 debounceMs={150}
@@ -100,7 +103,7 @@ export function LibraryBrowser({ sound }: { sound: CampaignSoundState }) {
                 <div className="grid justify-items-center gap-2 rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
                     Nenhuma faixa encontrada.
                     {filtering(filter) && (
-                        <Button size="sm" variant="outline" onClick={() => set(noFilter)}>
+                        <Button size="sm" variant="outline" onClick={() => (set(noFilter), clear((count) => count + 1))}>
                             Limpar filtros
                         </Button>
                     )}

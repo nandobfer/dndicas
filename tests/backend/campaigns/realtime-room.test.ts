@@ -94,6 +94,10 @@ vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit, r
 const checks = vi.hoisted(() => ({ openCheck: vi.fn(), cancelCheck: vi.fn(), dismissCheck: vi.fn(), checkViews: vi.fn() }))
 vi.mock("@/features/campaigns/server/checks", () => checks)
 const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
+const sound = vi.hoisted(() => ({ commitSound: vi.fn(), readSound: vi.fn() }))
+vi.mock("@/features/campaigns/server/sound/state", () => sound)
+import { soundListeners } from "@/features/campaigns/server/sound/realtime"
+import { DomainError } from "@/lib/api/route"
 vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
 
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
@@ -240,6 +244,7 @@ beforeEach(() => {
     torches = false
     geometry = undefined
     vi.clearAllMocks()
+    sound.readSound.mockResolvedValue(soundView)
     doc = new Doc()
     vi.mocked(controller).mockImplementation(async (_, onEvent, end) => {
         receive = onEvent
@@ -254,6 +259,7 @@ afterEach(() => {
     close?.()
     vi.useRealTimers()
 })
+const soundView = (owner: boolean) => ({ now: 1, channels: { musica: { title: owner ? "Vilão" : undefined, revision: 1 }, ambiente: { revision: 0 } } }) as never
 async function joined() {
     await Promise.all([admit(scope, actor("gm"), 1, false), admit(scope, actor("p"), 2, true)])
     for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
@@ -265,6 +271,59 @@ it('apresenta na conexão autorizada sem incluir material no documento ou avisar
  for(const present of presentations)present(scope.id,event)
  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith('2',event));expect(send.mock.calls.filter(([,data])=>data.type==='media-present')).toEqual([['2',event]])
  expect(encodeStateAsUpdate(doc)).toEqual(before)
+})
+const sounds = (peer: string) => send.mock.calls.filter(([id, m]) => id === peer && String(m.type).startsWith("sound-")).map(([, m]) => m)
+it("som: entrada tardia recebe só o estado, por papel, e o Yjs não muda", async () => {
+    await joined()
+    await vi.waitFor(() => expect([sounds("1"), sounds("2")].map((s) => s.length)).toEqual([1, 1]))
+    expect(sounds("1")[0]).toEqual({ type: "sound-state", state: soundView(true) })
+    expect(JSON.stringify(sounds("2")[0])).not.toContain("Vilão")
+    const before = encodeStateAsUpdate(doc)
+    const effect = { id: crypto.randomUUID(), trackId: "e".repeat(24), at: Date.now(), title: "Rugido" }
+    const reached = [...soundListeners].flatMap((hear) => hear({ campaignId: scope.id, view: soundView, effect }))
+    expect(reached.sort()).toEqual(["gm", "p"])
+    expect([...soundListeners].flatMap((hear) => hear({ campaignId: "outra", view: soundView }))).toEqual([])
+    await vi.waitFor(() => expect(sounds("2")).toHaveLength(2))
+    expect(sounds("1")[1].effect.title).toBe("Rugido")
+    const { title: _, ...hidden } = effect
+    expect(sounds("2")[1]).toEqual({ type: "sound-effect", effect: hidden })
+    await admit(scope, actor("novo"), 3, true)
+    receive({ id: "3", type: "join", payload: "" })
+    await vi.waitFor(() => expect(sounds("3")).toHaveLength(1))
+    expect(sounds("3")[0].type).toBe("sound-state")
+    expect(encodeStateAsUpdate(doc)).toEqual(before)
+    close()
+    expect(soundListeners.size).toBe(0)
+})
+it("som: confirma, recusa com motivo e não conta detalhes de falha interna", async () => {
+    await joined()
+    const operation = crypto.randomUUID(),
+        cmd = { action: "volume", channel: "musica", volume: 30 }
+    sound.commitSound.mockResolvedValueOnce({ state: soundView(true) })
+    message("1", { type: "sound", operation, revision: 1, cmd })
+    await vi.waitFor(() => expect(sounds("1").at(-1)).toEqual({ type: "sound-ack", operation, state: soundView(true) }))
+    expect(sound.commitSound).toHaveBeenCalledWith(scope.id, { userId: "gm", realUserId: "gm" }, { operation, revision: 1, cmd })
+    sound.commitSound.mockRejectedValueOnce(new DomainError(403, "Somente o mestre pode fazer isso.", "OWNER_ONLY"))
+    message("2", { type: "sound", operation, revision: 1, cmd })
+    await vi.waitFor(() => expect(sounds("2").at(-1)).toEqual({ type: "sound-refused", operation, error: "Somente o mestre pode fazer isso.", code: "OWNER_ONLY" }))
+    sound.commitSound.mockRejectedValueOnce(Error("mongodb://interno"))
+    message("1", { type: "sound", operation, revision: 1, cmd })
+    await vi.waitFor(() => expect(sounds("1").at(-1)).toEqual({ type: "sound-refused", operation }))
+})
+it("som: o mestre comanda durante a troca de perspectiva e uma leitura lenta do mapa", async () => {
+    await joined()
+    const gate = Promise.withResolvers<void>()
+    reading.mockClear().mockReturnValueOnce(gate.promise)
+    try {
+        message("1", { type: "observe", member: "a".repeat(24) })
+        await vi.waitFor(() => expect(reading).toHaveBeenCalled())
+        sound.commitSound.mockResolvedValueOnce({ state: soundView(true) })
+        const operation = crypto.randomUUID()
+        message("1", { type: "sound", operation, revision: 1, cmd: { action: "stop", channel: "musica" } })
+        await vi.waitFor(() => expect(sounds("1").at(-1)).toMatchObject({ type: "sound-ack", operation }))
+    } finally {
+        gate.resolve()
+    }
 })
 async function torchRoom(mode: "pair" | "dark" | "group" | "hidden" | "both") {
     torches = mode

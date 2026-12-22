@@ -50,7 +50,10 @@ export function useCampaignSound(campaign: Campaign, room: TableSession | null |
         current.setPersonal(preferences.current)
         if (latest.current) current.apply(latest.current)
         const lock = (tab.current = holdSoundTab(`campaign-sound:${campaign.id}:${campaign.me.id}`, (mine) => current.setActive(mine)))
-        const gesture = () => current.unlock(),
+        const gesture = () => {
+                // Sem Web Audio (navegador antigo ou teste), a mesa segue sem som.
+                if (typeof AudioContext !== "undefined") current.unlock()
+            },
             tick = () => current.tick()
         const timer = setInterval(tick, TICK)
         for (const type of ["click", "keydown"]) document.addEventListener(type, gesture, true)
