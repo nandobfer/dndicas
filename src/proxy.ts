@@ -6,9 +6,9 @@ export default function proxy() {
 
 export const config = {
     matcher: [
-        // O handler de mapas limita o stream diretamente (32 MiB), sem duplicar o corpo no proxy.
+        // Os handlers de mapas (32 MiB) e de som (30 MB) limitam o stream diretamente, sem duplicar o corpo no proxy.
         "/((?!api/|_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
-        "/api/((?!campaigns/[^/]+/maps(?:/|$)).*)",
+        "/api/((?!campaigns/[^/]+/(?:maps|sound)(?:/|$)).*)",
         "/trpc(.*)",
     ],
 }

@@ -1,175 +1,161 @@
 "use client"
 
 import * as React from "react"
-import * as SelectPrimitive from "@radix-ui/react-select"
-import { Check, ChevronDown, ChevronUp } from "lucide-react"
-
+import { ChevronDown } from "lucide-react"
+import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { cn } from "@/lib/utils"
 
 /**
- * Dentro de um `<form>`, o Radix espelha o valor num `<select>` nativo oculto e dispara
- * `onValueChange("")` quando o valor controlado muda antes de a opção existir (ex.: `form.reset`
- * com o valor salvo), deixando o campo vazio e o formulário "sujo". O Radix proíbe `SelectItem`
- * com `value=""`, então `""` nunca é escolha do usuário e é ignorado.
+ * API do Select do shadcn (`Select`, `SelectTrigger`, `SelectValue`, `SelectContent`, `SelectItem`) sobre o
+ * `SearchPicker`: todo seletor do app abre a lista com busca. `SelectContent` e `SelectItem` só descrevem as
+ * opções, lidas dos filhos do `Select`: use-os direto no JSX (fragmentos, condições e `map` valem), nunca
+ * dentro de outro componente.
  */
-function Select({ onValueChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return (
-    <SelectPrimitive.Root
-      {...props}
-      onValueChange={(value) => {
-        if (value === "") return
-        onValueChange?.(value)
-      }}
-    />
-  )
+
+interface SelectItemProps {
+    value: string
+    disabled?: boolean
+    /** Texto da busca, quando o conteúdo da opção não é texto simples. */
+    textValue?: string
+    children?: React.ReactNode
 }
 
-const SelectGroup = SelectPrimitive.Group
-
-const SelectValue = SelectPrimitive.Value
-
-const SelectTrigger = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Trigger>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Trigger
-    ref={ref}
-    className={cn(
-      "flex h-9 w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm ring-offset-background data-[placeholder]:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
-      className
-    )}
-    {...props}
-  >
-    {children}
-    <SelectPrimitive.Icon asChild>
-      <ChevronDown className="h-4 w-4 opacity-50" />
-    </SelectPrimitive.Icon>
-  </SelectPrimitive.Trigger>
-))
-SelectTrigger.displayName = SelectPrimitive.Trigger.displayName
-
-const SelectScrollUpButton = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.ScrollUpButton>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollUpButton>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.ScrollUpButton
-    ref={ref}
-    className={cn(
-      "flex cursor-default items-center justify-center py-1",
-      className
-    )}
-    {...props}
-  >
-    <ChevronUp className="h-4 w-4" />
-  </SelectPrimitive.ScrollUpButton>
-))
-SelectScrollUpButton.displayName = SelectPrimitive.ScrollUpButton.displayName
-
-const SelectScrollDownButton = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.ScrollDownButton>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.ScrollDownButton>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.ScrollDownButton
-    ref={ref}
-    className={cn(
-      "flex cursor-default items-center justify-center py-1",
-      className
-    )}
-    {...props}
-  >
-    <ChevronDown className="h-4 w-4" />
-  </SelectPrimitive.ScrollDownButton>
-))
-SelectScrollDownButton.displayName =
-  SelectPrimitive.ScrollDownButton.displayName
-
-const SelectContent = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = "popper", ...props }, ref) => (
-  <SelectPrimitive.Portal>
-    <SelectPrimitive.Content
-      ref={ref}
-      className={cn(
-        "relative z-50 max-h-[var(--radix-select-content-available-height)] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[var(--radix-select-content-transform-origin)]",
-        position === "popper" &&
-          "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
-        className
-      )}
-      position={position}
-      {...props}
-    >
-      <SelectScrollUpButton />
-      <SelectPrimitive.Viewport
-        className={cn(
-          "p-1",
-          position === "popper" &&
-            "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]"
-        )}
-      >
-        {children}
-      </SelectPrimitive.Viewport>
-      <SelectScrollDownButton />
-    </SelectPrimitive.Content>
-  </SelectPrimitive.Portal>
-))
-SelectContent.displayName = SelectPrimitive.Content.displayName
-
-const SelectLabel = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Label>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Label>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.Label
-    ref={ref}
-    className={cn("px-2 py-1.5 text-sm font-semibold", className)}
-    {...props}
-  />
-))
-SelectLabel.displayName = SelectPrimitive.Label.displayName
-
-const SelectItem = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Item
-    ref={ref}
-    className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-2 pr-8 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-      className
-    )}
-    {...props}
-  >
-    <span className="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
-      <SelectPrimitive.ItemIndicator>
-        <Check className="h-4 w-4" />
-      </SelectPrimitive.ItemIndicator>
-    </span>
-    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-  </SelectPrimitive.Item>
-))
-SelectItem.displayName = SelectPrimitive.Item.displayName
-
-const SelectSeparator = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Separator>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>
->(({ className, ...props }, ref) => (
-  <SelectPrimitive.Separator
-    ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-muted", className)}
-    {...props}
-  />
-))
-SelectSeparator.displayName = SelectPrimitive.Separator.displayName
-
-export {
-  Select,
-  SelectGroup,
-  SelectValue,
-  SelectTrigger,
-  SelectContent,
-  SelectLabel,
-  SelectItem,
-  SelectSeparator,
-  SelectScrollUpButton,
-  SelectScrollDownButton,
+interface SelectContextValue {
+    items: SelectItemProps[]
+    selected: SelectItemProps | undefined
+    disabled?: boolean
+    contentClassName?: string
+    choose: (value: string) => void
 }
+
+const SelectContext = React.createContext<SelectContextValue | null>(null)
+
+function useSelect() {
+    const context = React.useContext(SelectContext)
+    if (!context) throw new Error("Use os componentes do Select dentro de <Select>.")
+    return context
+}
+
+function textOf(node: React.ReactNode): string {
+    if (typeof node === "string" || typeof node === "number") return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join("")
+    return React.isValidElement<{ children?: React.ReactNode }>(node) ? textOf(node.props.children) : ""
+}
+
+const normalize = (text: string) =>
+    text
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+
+function filterItems(items: readonly SelectItemProps[], term: string) {
+    const words = normalize(term).split(/\s+/).filter(Boolean)
+    return items.filter((item) => {
+        const text = normalize(item.textValue ?? textOf(item.children))
+        return words.every((word) => text.includes(word))
+    })
+}
+
+interface SelectProps {
+    value?: string
+    defaultValue?: string
+    onValueChange?: (value: string) => void
+    disabled?: boolean
+    children?: React.ReactNode
+}
+
+function Select({ value, defaultValue, onValueChange, disabled, children }: SelectProps) {
+    const [internal, setInternal] = React.useState(defaultValue)
+    const current = value ?? internal
+    const items: SelectItemProps[] = []
+    let contentClassName: string | undefined
+
+    const collect = (node: React.ReactNode) =>
+        React.Children.forEach(node, (child) => {
+            if (!React.isValidElement<{ children?: React.ReactNode }>(child)) return
+            if (child.type === SelectItem) items.push(child.props as SelectItemProps)
+            else {
+                if (child.type === SelectContent) contentClassName = (child.props as SelectContentProps).className
+                collect(child.props.children)
+            }
+        })
+    collect(children)
+
+    const choose = (next: string) => {
+        if (next === current) return
+        setInternal(next)
+        onValueChange?.(next)
+    }
+
+    return (
+        <SelectContext.Provider value={{ items, selected: items.find((item) => item.value === current), disabled, contentClassName, choose }}>
+            {children}
+        </SelectContext.Provider>
+    )
+}
+
+const SelectTrigger = React.forwardRef<HTMLButtonElement, React.ComponentPropsWithoutRef<"button">>(({ className, children, disabled: ownDisabled, onKeyDown, ...props }, ref) => {
+    const { items, selected, disabled: rootDisabled, contentClassName, choose } = useSelect()
+    const disabled = rootDisabled || ownDisabled
+
+    return (
+        <SearchPicker
+            // Por cima de janelas e diálogos com camada própria; dentro de um diálogo, `modal` mantém a rolagem da lista.
+            modal
+            disabled={disabled}
+            items={items}
+            getKey={(item) => item.value}
+            selectedKey={selected?.value ?? null}
+            maxVisible={Infinity}
+            filterItems={filterItems}
+            disabledReason={(item) => (item.disabled ? "Opção indisponível" : false)}
+            renderItem={(item) => <span className="min-w-0 flex-1 break-words">{item.children}</span>}
+            onPick={(item) => choose(item.value)}
+            searchLabel="Buscar opção"
+            listLabel={props["aria-label"] ?? "Opções"}
+            emptyText="Nenhuma opção disponível"
+            emptySearchText="Nenhuma opção encontrada"
+            contentClassName={cn("z-[10001] w-[max(var(--radix-popover-trigger-width),14rem)] min-w-0 max-w-[calc(100vw-1rem)]", contentClassName)}
+            trigger={
+                <button
+                    ref={ref}
+                    type="button"
+                    role="combobox"
+                    aria-haspopup="listbox"
+                    data-placeholder={selected ? undefined : ""}
+                    className={cn(
+                        "flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm transition-colors hover:border-primary/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary data-[placeholder]:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+                        className,
+                    )}
+                    onKeyDown={(event) => {
+                        onKeyDown?.(event)
+                        if (event.defaultPrevented || !["Enter", " ", "ArrowDown", "ArrowUp"].includes(event.key)) return
+                        event.preventDefault()
+                        event.currentTarget.click()
+                    }}
+                    {...props}
+                >
+                    {children}
+                    <ChevronDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+                </button>
+            }
+        />
+    )
+})
+SelectTrigger.displayName = "SelectTrigger"
+
+function SelectValue({ placeholder, className }: { placeholder?: React.ReactNode; className?: string }) {
+    const { selected } = useSelect()
+    return <span className={cn("min-w-0 flex-1 truncate text-left", className)}>{selected ? selected.children : placeholder}</span>
+}
+
+interface SelectContentProps {
+    className?: string
+    children?: React.ReactNode
+}
+
+const SelectContent: React.FC<SelectContentProps> = () => null
+
+const SelectItem: React.FC<SelectItemProps> = () => null
+
+export { Select, SelectValue, SelectTrigger, SelectContent, SelectItem }

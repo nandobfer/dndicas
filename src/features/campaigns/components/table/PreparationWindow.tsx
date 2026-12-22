@@ -1,7 +1,8 @@
-import { createContext, useContext, useRef, useState, type ReactNode, type RefObject } from "react"
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
+import { reveal, soundFront, useCoverable, useCovered, useWindowLayer } from "./window-layer"
 
 const positions = { editor: { x: 72, y: 0 }, preparation: { x: 8, y: 0 } }
 type CloseGuard = (close: () => void) => void
@@ -14,6 +15,7 @@ export function PreparationWindow({
     close,
     editor = false,
     wide = false,
+    compact = false,
     hidden = false,
     attention = 0,
 }: {
@@ -22,8 +24,10 @@ export function PreparationWindow({
     close: () => void
     editor?: boolean
     wide?: boolean
+    /** Janela auxiliar estreita, no canto, para deixar o centro do mapa livre. */
+    compact?: boolean
     hidden?: boolean
-    /** Muda quando alguém pede a janela de novo: minimizada, ela volta com tudo o que estava aberto. */
+    /** Muda quando alguém pede a janela de novo: ela volta à frente e, minimizada, reabre com tudo o que estava aberto. */
     attention?: number
 }) {
     const [mini, minimize] = useState(false)
@@ -32,13 +36,33 @@ export function PreparationWindow({
         answer(attention)
         minimize(false)
     }
-    const visible = useContext(PreparationVisible) && !hidden && !mini
+    const present = useContext(PreparationVisible) && !hidden,
+        visible = present && !mini
     const guard = useRef<CloseGuard | null>(null)
+    const root = useRef<HTMLDivElement>(null)
+    const { behind, layer } = useWindowLayer(compact)
+    const covered = useCovered()
+    useEffect(() => {
+        if (!visible) return
+        if (!compact) return soundFront.cover()
+        soundFront.set(true)
+        // Clicar numa janela encoberta também a traz de volta.
+        const pick = ({ target }: PointerEvent) => {
+            const picked = target instanceof Element && target.closest("[data-glass-window]")
+            if (picked) soundFront.set(!!root.current?.contains(picked))
+        }
+        document.addEventListener("pointerdown", pick, true)
+        return () => {
+            document.removeEventListener("pointerdown", pick, true)
+            soundFront.set(false)
+        }
+    }, [visible, compact, attention])
+    useCoverable(root, title, present && !compact, mini, () => minimize(false))
     return createPortal(
-        <div hidden={hidden} className="safe-window-layer pointer-events-none fixed inset-0 z-[48]">
-            <div hidden={mini}>
+        <>
+            <div ref={root} hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
                 <GlassWindow
-                    id={wide ? "battlemap-editor" : editor ? "scene-editor" : "preparation"}
+                    id={wide ? "battlemap-editor" : compact ? "sound" : editor ? "scene-editor" : "preparation"}
                     title={title}
                     onClose={() => (guard.current ? guard.current(close) : close())}
                     onMinimize={() => minimize(true)}
@@ -46,25 +70,44 @@ export function PreparationWindow({
                     zIndex={1}
                     initialPosition={editor ? positions.editor : positions.preparation}
                     initialSize={{
-                        width: wide ? "min(1440px,94vw)" : editor ? "min(820px,88vw)" : "min(720px,90vw)",
+                        width: wide ? "min(1440px,94vw)" : compact ? "min(460px,92vw)" : editor ? "min(820px,88vw)" : "min(720px,90vw)",
                         height: wide ? "90dvh" : "min(780px, calc(100dvh - 6rem))",
                     }}
-                    minSize={{ width: 360, height: 300 }}
+                    minSize={{ width: compact ? 320 : 360, height: 300 }}
                 >
                     <PreparationVisible.Provider value={visible}>
-                        <PreparationCloseGuard.Provider value={guard}>{children}</PreparationCloseGuard.Provider>
+                        <PreparationCloseGuard.Provider value={guard}>
+                            {compact ? (
+                                <div>
+                                    {children}
+                                    {/* Em tela estreita o som encobre a outra janela e o botão dela no cabeçalho. */}
+                                    {covered && !behind && (
+                                        <div className="sticky -bottom-4 z-10 bg-background px-3 py-2">
+                                            <Button variant="outline" className="w-full" onClick={covered.show}>
+                                                <span className="truncate">Mostrar · {covered.title}</span>
+                                            </Button>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                children
+                            )}
+                        </PreparationCloseGuard.Provider>
                     </PreparationVisible.Provider>
                 </GlassWindow>
             </div>
-            {mini && (
-                <Button
-                    className={`pointer-events-auto absolute left-3 max-w-[85vw] truncate ${editor ? "bottom-16" : "bottom-4"}`}
-                    onClick={() => minimize(false)}
-                >
-                    Restaurar · {title}
-                </Button>
+            {/* A preparação pode encobrir até o botão do cabeçalho: o do som fica sempre por cima. */}
+            {(mini || (compact && behind)) && (
+                <div hidden={hidden} className={`safe-window-layer pointer-events-none fixed inset-0 ${compact ? "z-[49]" : "z-[48]"}`}>
+                    <Button
+                        className={`pointer-events-auto absolute left-3 max-w-[85vw] truncate ${compact ? "bottom-28" : editor ? "bottom-16" : "bottom-4"}`}
+                        onClick={() => reveal(root.current, () => (mini ? minimize(false) : soundFront.set(true)))}
+                    >
+                        {mini ? "Restaurar" : "Mostrar"} · {title}
+                    </Button>
+                </div>
             )}
-        </div>,
+        </>,
         document.body,
     )
 }

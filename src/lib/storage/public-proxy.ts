@@ -5,9 +5,10 @@
 
 /**
  * Prefixos privados do bucket que nunca saem pelo proxy público: os arquivos do chat do Agente Opex
- * têm rota própria, autenticada e com escopo de sessão (`/api/opex/files/[id]`).
+ * têm rota própria, autenticada e com escopo de sessão (`/api/opex/files/[id]`), assim como os das
+ * campanhas e o acervo sonoro da mesa.
  */
-const PRIVATE_KEY_PREFIXES = ["opex/", "campaigns/"]
+const PRIVATE_KEY_PREFIXES = ["opex/", "campaigns/", "sound-library/"]
 
 /** Tipos servidos inline (imagens raster); o resto sai como download binário. */
 const INLINE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"])

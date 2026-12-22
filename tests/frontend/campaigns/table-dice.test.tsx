@@ -49,11 +49,13 @@ function setup() {
     room = new TableSession(c, "s", 1, client, vi.fn())
     room.send = send
     room.ready = true
-    return render(
+    const view = render(
         <QueryClientProvider client={client}>
             <Table />
         </QueryClientProvider>,
     )
+    click("Expandir dados")
+    return view
 }
 beforeEach(() => {
     vi.clearAllMocks()
@@ -71,10 +73,12 @@ it("retira os controles de dados ao entrar em Ver como", () => {
         <QueryClientProvider client={client}>
             <TableContext.Provider value={session}>
                 <DiceProvider campaign={c}><TableDiceOverlay /></DiceProvider>
+                <DiceRollerFab />
             </TableContext.Provider>
         </QueryClientProvider>
     )
     const { rerender } = render(table())
+    click("Expandir dados")
     click("Adicionar d20")
     session.observing = "outro"
     rerender(table())

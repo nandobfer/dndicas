@@ -16,7 +16,7 @@ const panel =
 type Props = { d: TableDice; active: boolean; history: boolean; toggleHistory: () => void }
 
 export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
-    const [fold, toggle] = useState(false),
+    const [fold, toggle] = useState(true),
         [editor, open] = useState<number | null>(null)
     const ref = useRef<HTMLDivElement>(null),
         [height, measure] = useState(0)
@@ -57,6 +57,8 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
                     toggle(false)
                 },
                 shown(button) {
+                    // Ao entrar na mesa já recolhida não há barra de onde voltar: o foco fica onde está.
+                    if (!sheet.current) return
                     aim(button.getBoundingClientRect())
                     button.focus({ preventScroll: true })
                 },

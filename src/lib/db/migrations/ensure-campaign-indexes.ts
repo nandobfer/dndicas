@@ -9,6 +9,7 @@ import { Scenes, SceneOperations } from "@/features/campaigns/models/scenes"
 import { Maps, MapVersions, MapAssets } from "@/features/campaigns/models/maps"
 import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/preparation"
 import { CombatFacts } from "@/features/campaigns/models/combat-facts"
+import { SoundStates, SoundTracks } from "@/features/campaigns/models/sound"
 import { analysisIndexes } from "@/features/campaigns/models/session-analysis"
 import { JournalEntries, JournalNotes, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
 
@@ -38,6 +39,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         Npcs.createIndexes(),
         HpPreviews.createIndexes(),
         JournalEntries.createIndexes(), JournalVersions.createIndexes(), JournalStates.createIndexes(), JournalNotes.createIndexes(),
+        SoundStates.createIndexes(), SoundTracks.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
     ])
 }

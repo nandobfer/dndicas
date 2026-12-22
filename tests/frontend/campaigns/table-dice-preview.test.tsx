@@ -47,6 +47,14 @@ it("envia à prévia as faces físicas da vantagem e do percentil na cor local",
     click("Limpar")
     expect(screen.queryByText("Jogar")).toBeNull()
 })
+it("começa recolhida no botão de dados, sem tomar o foco, e expande pelo clique", () => {
+    mount(false)
+    expect(screen.queryByRole("button", { name: "Recolher dados" })).toBeNull()
+    expect(screen.queryByLabelText("Adicionar d6")).toBeNull()
+    expect(document.body).toHaveFocus()
+    click("Expandir dados")
+    expect(screen.getByLabelText("Adicionar d6")).toBeTruthy()
+})
 it("ao desmontar recolhida, devolve o botão global de dados à janela de rolagem", () => {
     mount()
     expect(screen.queryByRole("button", { name: "Expandir dados" })).toBeNull()
@@ -59,7 +67,6 @@ it("ao desmontar recolhida, devolve o botão global de dados à janela de rolage
 })
 it("leva o foco do teclado ao botão de dados ao recolher e de volta à barra ao expandir", async () => {
     mount()
-    expect(document.body).toHaveFocus()
     const press = (name: string) => {
         const button = screen.getByRole("button", { name })
         button.focus()

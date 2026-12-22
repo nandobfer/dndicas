@@ -135,7 +135,14 @@ import {
 </Select>
 ```
 
-**Localização**: `src/core/ui/select.tsx`
+O `Select` mantém a API do shadcn, mas abre o `SearchPicker`: campo de busca (ignora acentos), opção atual marcada,
+fundo opaco, teclado (setas, Enter, Esc) e fechamento ao clicar fora ou no próprio campo, inclusive dentro das janelas
+Glass, que interrompem a propagação do `pointerdown`. O `Select` lê as opções dos próprios filhos: coloque os
+`SelectItem` direto no JSX (fragmentos, condições e `map` valem), nunca dentro de outro componente. Quando a opção não
+for texto simples, informe `textValue` para a busca.
+
+**Localização**: `src/components/ui/opex/select.tsx` (`src/core/ui/select.tsx` só o reexporta; teste em
+`tests/frontend/components/select.test.tsx`)
 
 #### Switch
 Toggle switch para configurações.
@@ -722,9 +729,9 @@ breadcrumb no header.
   ícone e troca animada) para seções de página, ou `GlassSelector`/`OptionTabs` para escolher entre
   poucas opções. **Não use `@/core/ui/tabs`**: a aba ativa dele é `bg-background`, preta no tema
   escuro.
-- **Seletores**: nunca `<select>` nativo. Use o `Select` Glass de `@/core/ui/select` (menu com
-  `GlassBackdrop`) para listas dinâmicas ou longas, e `GlassSelector`/`StatusChips` para poucas
-  opções fixas (ex.: Todos/Ativos/Inativos). O Radix não aceita `SelectItem` com `value=""`: use um
+- **Seletores**: nunca `<select>` nativo. Use o `Select` de `@/core/ui/select` (abre o
+  `SearchPicker`, com busca) para listas dinâmicas ou longas, e `GlassSelector`/`StatusChips` para poucas
+  opções fixas (ex.: Todos/Ativos/Inativos). Para "nenhum" ou "todos", use um
   sentinela (`"all"`, `"none"`) e converta na borda do componente.
 - **Checkbox**: nunca `<input type="checkbox">` nativo; use `@/core/ui/checkbox`.
 - As telas do Perfix e de usuários têm um teste de guarda

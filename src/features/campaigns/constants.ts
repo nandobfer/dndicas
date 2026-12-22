@@ -3,6 +3,7 @@ export const CAMPAIGN_COLORS = ["#60a5fa", "#fbbf24", "#34d399", "#f472b6", "#a7
 export const CAMPAIGN_EVENTS = {
     recording:'campaigns.recording.changed', recordingHistory:'campaigns.recording.history.changed', recordingRevoked:'campaigns.recording.access.revoked',
     media:'campaigns.media.changed', generation:'campaigns.media.generation.changed', shared:'campaigns.media.shared', mediaRevoked:'campaigns.media.revoked',
+    sound: 'campaigns.sound.changed',
     drawings:'campaigns.drawings.changed',
     journal: 'campaigns.journal.changed',
     analysis: 'campaigns.analysis.changed',

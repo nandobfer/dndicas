@@ -8,6 +8,7 @@ import { TableDiceOverlay } from "@/features/campaigns/components/dice/TableDice
 import { describeChoice, secrecyLabel } from "@/features/campaigns/dice/destination"
 import type { Entry } from "@/features/campaigns/dice/schema"
 import type { Campaign } from "@/features/campaigns/types"
+import { DiceRollerFab } from "@/features/dice-roller/components/dice-roller-fab"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { api } from "@/lib/api"
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
@@ -43,10 +44,13 @@ function setup(role: "owner" | "player", client = new QueryClient()) {
             <DiceContext.Provider value={dice}>
                 <div id="campaign-history-controls" />
                 <TableDiceOverlay />
+                <DiceRollerFab />
             </DiceContext.Provider>
         )
     }
-    return { client, ...render(<QueryClientProvider client={client}><Table /></QueryClientProvider>) }
+    const view = render(<QueryClientProvider client={client}><Table /></QueryClientProvider>)
+    click("Expandir dados")
+    return { client, ...view }
 }
 const reply = (extra: object = {}) => act(() => room.receive({ type: "dice-ack", operation: send.mock.lastCall![0].operation, ...extra }))
 beforeEach(() => {

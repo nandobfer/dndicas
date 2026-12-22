@@ -312,7 +312,7 @@ export function GlassWindow({
                 >
                     <div className="flex items-center gap-2 overflow-hidden flex-1">
                         <GripHorizontal className={cn("w-4 h-4 text-white/20", isMinimized && "hidden")} />
-                        <span className={cn(
+                        <span data-window-title className={cn(
                             "text-[10px] font-bold text-white/60 truncate uppercase tracking-widest leading-none pt-0.5",
                             isMobileMinimized && "max-w-[64px] text-[9px] tracking-wide"
                         )}>{title}</span>

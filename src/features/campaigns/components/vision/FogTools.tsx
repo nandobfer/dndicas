@@ -29,7 +29,7 @@ export function FogTools(props: FogProps) {
                 <SelectTrigger aria-label={label}>
                     <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="z-[1050]">
+                <SelectContent>
                     {options.map((o) => (
                         <SelectItem key={o.id} value={o.id}>
                             {o.name}

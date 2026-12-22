@@ -89,6 +89,7 @@ exports.run = async ({ pages, route, base, out, command, scene,mapId,mapVersionI
     if (process.argv.includes("--vision")) return (await import("./table-vision.cjs")).run({ pages, route, base, out, command, scene })
     if (process.argv.includes('--barriers')) return require('./table-barriers.cjs').run({pages,route,base,out,command,scene,mapId,mapVersionId})
     await command(`/scenes/${scene}/activate`, {}, 2, 1)
+    if (process.argv.includes("--sound")) return require("./table-sound.cjs").run({ pages, route, base, command, mapId, mapVersionId })
     if(process.argv.includes('--media')) return require('./table-media.cjs').run({pages,route,base})
     if(process.argv.includes('--checks')) return require('./table-checks.cjs').run({pages,route,base,out})
     if(process.argv.includes('--dice')) return require('./table-dice.cjs').run({pages,route,base,out,command,mapId,mapVersionId})
