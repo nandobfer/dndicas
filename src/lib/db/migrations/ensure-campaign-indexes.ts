@@ -8,6 +8,7 @@ import { Tokens, TokenOps, TokenAssets } from "@/features/campaigns/models/token
 import { Scenes, SceneOperations } from "@/features/campaigns/models/scenes"
 import { Maps, MapVersions, MapAssets } from "@/features/campaigns/models/maps"
 import { Characters, HpPreviews, Npcs } from "@/features/campaigns/models/preparation"
+import { JournalEntries, JournalNotes, JournalStates, JournalVersions } from "@/features/campaigns/models/journal"
 
 /** Garante a unicidade mesmo quando os modelos são carregados antes da conexão. */
 export async function ensureCampaignIndexes(): Promise<void> {
@@ -34,6 +35,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         Characters.createIndexes(),
         Npcs.createIndexes(),
         HpPreviews.createIndexes(),
+        JournalEntries.createIndexes(), JournalVersions.createIndexes(), JournalStates.createIndexes(), JournalNotes.createIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

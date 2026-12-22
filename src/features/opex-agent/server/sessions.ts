@@ -90,13 +90,21 @@ async function reconcile(doc: SessionDoc): Promise<SessionDoc> {
     return { ...doc, status: "error", lastError }
 }
 
+/** Agente do diário (DND-102): título automático e resumo que dependem de fonte perdida voltam ao padrão antes de sair. */
+async function visibleSessions(docs: SessionDoc[], scope: OpexServerScope): Promise<SessionDoc[]> {
+    if (scope.kind !== "user" || !scope.campaign || !docs.length) return docs
+    const { redactJournalSessions } = await import("@/features/campaigns/server/journal/agent-refs")
+    return redactJournalSessions(scope, docs)
+}
+
 /** Sessão **no escopo**: de outro usuário/visitante responde 404 (não revela existência). */
 export async function loadSession(id: string, scope: OpexServerScope): Promise<SessionDoc> {
     assertSessionId(id)
     await opexDb()
     const doc = await OpexSession.findOne({ _id: id, ...sessionFilterOf(scope) }).lean<SessionDoc>()
     if (!doc) throw new DomainError(404, "Sessão não encontrada", "OPEX_SESSION_NOT_FOUND")
-    return reconcile(doc)
+    const [visible] = await visibleSessions([await reconcile(doc)], scope)
+    return visible!
 }
 
 /** Sessão sem filtro de escopo: usada só para reconstruir o escopo gravado (follow-up/confirmação). */
@@ -111,13 +119,26 @@ export async function loadSessionRaw(id: string): Promise<SessionDoc> {
 export async function listSessions(scope: OpexServerScope): Promise<OpexSessionDto[]> {
     await opexDb()
     const docs = await OpexSession.find(sessionFilterOf(scope)).sort({ lastMessageAt: -1 }).limit(1000).lean<SessionDoc[]>()
-    return Promise.all(docs.map(async (doc) => toSessionDto(await reconcile(doc))))
+    return (await visibleSessions(await Promise.all(docs.map(reconcile)), scope)).map(toSessionDto)
 }
 
 export async function getSessionDetail(id: string, scope: OpexServerScope): Promise<OpexSessionDetailDto> {
     const session = await loadSession(id, scope)
     const messages = await OpexMessage.find({ sessionId: session._id }).sort({ seq: 1 }).select({ modelMessages: 0 }).lean<MessageDoc[]>()
+    if (scope.kind === "user" && scope.campaign) {
+        // Agente do diário (DND-102): mensagens que citam algo que o leitor não vê mais saem redigidas.
+        const { redactJournalMessages } = await import("@/features/campaigns/server/journal/agent-refs")
+        return { session: toSessionDto(session), messages: (await redactJournalMessages(scope, messages)).map(toMessageDto) }
+    }
     return { session: toSessionDto(session), messages: messages.map(toMessageDto) }
+}
+
+/**
+ * O título na auditoria. Conversa do diário (DND-102): fica de fora, porque pode derivar de fonte privada e quem lê a
+ * auditoria (`audit.view`) não precisa ter vínculo com a campanha; vai só o id da campanha.
+ */
+function auditTitle(doc: Pick<IOpexSession, "title" | "campaignId">): Record<string, unknown> {
+    return doc.campaignId ? { campanha: String(doc.campaignId) } : { titulo: doc.title }
 }
 
 /** Validade da sessão de visitante a partir de agora (renovada a cada turno). */
@@ -135,9 +156,10 @@ export async function createSession(actorId: string, scope: OpexServerScope): Pr
         lastMessageAt: new Date(),
         userId: scope.kind === "user" ? scope.actor.id : null,
         anonymousId: scope.kind === "anonymous" ? scope.anonymousId : null,
+        campaignId: scope.kind === "user" ? (scope.campaign?.id ?? null) : null,
         expiresAt: scope.kind === "anonymous" ? await anonymousExpiry() : null,
     })
-    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: doc._id.toString(), acao: AcaoAuditoria.CRIAR, depois: { titulo: doc.title } })
+    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: doc._id.toString(), acao: AcaoAuditoria.CRIAR, depois: auditTitle(doc) })
     await publishSessionUpdated(doc._id.toString())
     return toSessionDto(doc.toObject() as SessionDoc)
 }
@@ -154,11 +176,12 @@ export async function updateSession(id: string, input: { title?: string; archive
         entidade: OPEX_AUDIT_ENTITY,
         entidadeId: id,
         acao: AcaoAuditoria.ATUALIZAR,
-        antes: { titulo: before.title, arquivada: before.archived },
-        depois: { titulo: doc.title, arquivada: doc.archived },
+        antes: { ...auditTitle(before), arquivada: before.archived },
+        depois: { ...auditTitle(doc), arquivada: doc.archived, ...(doc.campaignId ? { campos: Object.keys(input) } : {}) },
     })
     await publishSessionUpdated(id)
-    return toSessionDto(doc)
+    const [visible] = await visibleSessions([doc], scope)
+    return toSessionDto(visible!)
 }
 
 /** Apaga uma sessão inteira: arquivos (storage + metadados), mensagens, ações pendentes e a sessão. */
@@ -193,6 +216,6 @@ export async function deleteSession(id: string, actorId: string, scope: OpexServ
     const session = await loadSession(id, scope)
     // Arquivos primeiro (objetos no storage + metadados), depois o resto da sessão.
     await purgeSession(session._id)
-    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: id, acao: AcaoAuditoria.EXCLUIR, antes: { titulo: session.title, mensagens: session.messageCount } })
+    await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: id, acao: AcaoAuditoria.EXCLUIR, antes: { ...auditTitle(session), mensagens: session.messageCount } })
     await publishSessionDeleted(session, id)
 }

@@ -41,6 +41,10 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
   título (`refreshSessionTitle(..., endUser)`) enviam o id do usuário logado ou, para o visitante, `anon:<id do cookie>`
   (`turnEndUser` em `server/runner.ts`, sobre `aiEndUser`). Ver [IA](./ai.md#provedor-customizado-corpo-da-requisição-e-usuário-final-dnd-80).
 
+- Agente do diário (DND-102): escopo de usuário com `campaign` e sessões com `campaignId`, isoladas das globais
+  (`sessionFilterOf`). Rotas próprias em `/api/campaigns/[id]/journal/agent/**`, lista fechada de ferramentas de leitura
+  e redação na retomada. Ver [Diário da campanha](./campaign-journal.md#agente-de-consulta).
+
 ## Ferramentas (`server/tools/*`)
 
 | Grupo | Ferramentas |
@@ -55,6 +59,7 @@ revalidado no banco (`loadActor`). Cada ferramenta declara `minRole` (ou herda d
 | Memórias | `search_memories`, `get_memory`, `create_memory` (da lib `@engramind/client/ai`), `list_memory_categories`, `create_memory_category`: token do agente `dndicas/opex`; alcança `dndicas/opex/*` e os outros canais fixos em `manage` (citando o canal). Permissões `memories.view`/`memories.edit` |
 | Integrações e rotinas | `list/get/update/test_integration`, `list_routines`, `run_routine` (segredos nunca são lidos) |
 | Agentes de IA | `get/update_ai_feature_settings` (Gerador de imagens, Entender com IA, Importador 5etools) |
+| Diário da campanha | `search_campaign_journal`, `get_campaign_journal_entry`, `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts` — só no escopo de campanha (`campaigns.journal.agent`), junto com `search_catalog`/`get_entity` |
 
 As entidades citadas usam a menção `<span data-type="mention" ...>` e aparecem como badges
 (`MentionContent`). Destrutivas e marcadas com `confirmByDefault` pedem Confirmar/Cancelar no chat.

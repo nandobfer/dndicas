@@ -8,11 +8,12 @@ import { useOpexScope } from "../OpexScopeProvider"
 
 /** Estado vazio do chat: o robô, o que o agente faz e sugestões para começar. */
 export function OpexEmptyChat({ onPick, disabled }: { onPick: (text: string) => void; disabled?: boolean }) {
-    const { role } = useOpexScope()
+    const { role, chat } = useOpexScope()
     // Visitantes não têm fichas: a sugestão das fichas fica para quem está logado.
-    const suggestions = role === "anonymous" ? OPEX_SUGGESTIONS.filter((item) => !item.includes("fichas")) : OPEX_SUGGESTIONS
-    const description =
-        role === "anonymous"
+    const suggestions = chat ? chat.suggestions : role === "anonymous" ? OPEX_SUGGESTIONS.filter((item) => !item.includes("fichas")) : OPEX_SUGGESTIONS
+    const description = chat
+        ? chat.description
+        : role === "anonymous"
             ? "Respondo dúvidas sobre magias, classes, raças, itens, monstros e regras de D&D 5e e explico como usar o DnDicas. Entre na sua conta para eu também cuidar das suas fichas e NPCs."
             : role === "admin"
               ? "Consulto o catálogo e a documentação, cuido das suas fichas e NPCs, agendo jobs e configuro integrações, agentes de IA e memórias. Peça em linguagem natural."

@@ -1,9 +1,55 @@
 import type { OpexStreamLine } from "../types"
-import { liveMessageOf, subscribeSession } from "./hub"
+import { abortTurn, liveJournalRefsOf, liveMessageOf, subscribeSession, type OpexJournalRefs } from "./hub"
 import { loadSession } from "./sessions"
 import type { OpexServerScope } from "./scope"
 
 const PING_MS = 15_000
+
+/**
+ * Agente do diário (DND-102): nada sai sem conferir de novo o acesso do leitor e as fontes da resposta em andamento. As
+ * linhas esperam numa fila e cada conferência cobre tudo o que chegou até ali, então há no máximo uma por vez. Fonte
+ * perdida: o cliente recebe um retrato vazio e o turno é interrompido. Acesso perdido: a conexão fecha.
+ */
+function guardJournal(sessionId: string, scope: OpexServerScope, write: (line: OpexStreamLine) => void, close: () => void): (line: OpexStreamLine) => void {
+    let queue: { line: OpexStreamLine; refs: OpexJournalRefs | null }[] = []
+    let running = false
+    let withheld = false
+    const pump = async () => {
+        if (running) return
+        running = true
+        try {
+            const { checkJournalDelivery, JOURNAL_SOURCE_LOST } = await import("@/features/campaigns/server/journal/agent-refs")
+            while (queue.length) {
+                // Um turno por vez: as fontes de um não valem para as linhas do outro.
+                const refs = queue[0]!.refs
+                const end = queue.findIndex((item) => item.refs !== refs)
+                const batch = end < 0 ? queue : queue.slice(0, end)
+                queue = end < 0 ? [] : queue.slice(end)
+                const access = await checkJournalDelivery(scope, refs)
+                if (access !== "ok" && refs && liveJournalRefsOf(sessionId) === refs) abortTurn(sessionId, JOURNAL_SOURCE_LOST)
+                if (access === "denied") return close()
+                if (access === "lost") {
+                    withheld = true
+                    write({ type: "snapshot", status: "running", live: null })
+                    continue
+                }
+                for (const { line } of batch) {
+                    if (line.type === "turn-start" || line.type === "turn-end") withheld = false
+                    if (!withheld || line.type === "ping") write(line)
+                }
+            }
+        } catch {
+            // Sem conseguir conferir, nada é entregue: o cliente reconecta.
+            close()
+        } finally {
+            running = false
+        }
+    }
+    return (line) => {
+        queue.push({ line, refs: liveJournalRefsOf(sessionId) })
+        void pump()
+    }
+}
 
 /**
  * Stream NDJSON da sessão: `snapshot` (situação + resposta em andamento) e as linhas ao vivo, com
@@ -24,11 +70,12 @@ export async function openSessionStream(sessionId: string, signal: AbortSignal, 
                     open = false
                 }
             }
+            const send = scope.kind === "user" && scope.campaign ? guardJournal(sessionId, scope, write, () => cleanup()) : write
             // Assina antes do retrato: nenhuma linha fica entre os dois.
-            const unsubscribe = subscribeSession(sessionId, write)
+            const unsubscribe = subscribeSession(sessionId, send)
             const live = liveMessageOf(sessionId)
-            write({ type: "snapshot", status: live ? "running" : session.status === "running" ? "idle" : session.status, live })
-            const ping = setInterval(() => write({ type: "ping" }), PING_MS)
+            send({ type: "snapshot", status: live ? "running" : session.status === "running" ? "idle" : session.status, live })
+            const ping = setInterval(() => send({ type: "ping" }), PING_MS)
             ping.unref?.()
             cleanup = () => {
                 if (!open) return

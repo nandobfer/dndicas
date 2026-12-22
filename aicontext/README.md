@@ -1,5 +1,7 @@
 # Documentação de Contexto para IA
 
+- [Diário da campanha](modules/campaign-journal.md): diário vivo e wiki do mestre, visibilidade por grupo, destinatários ou só mestre, notas pessoais e agente de consulta (DND-102).
+
 - [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução, retenção e transcrição por participante (DND-101).
 
 - [Aplicativo instalável (PWA)](modules/pwa.md): manifesto, ícones, atualizações, áreas seguras e reconexão.

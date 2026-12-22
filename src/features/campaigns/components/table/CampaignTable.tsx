@@ -14,6 +14,7 @@ import { TokenWorkspace } from "../tokens/TokenWorkspace"
 import { TableContext, useTableSession } from "../../table/realtime/session"
 import { PreparationWindow } from "./PreparationWindow"
 import { MediaWindow } from "../media/MediaWindow"
+import { CampaignJournalButton } from "../journal/JournalWindow"
 import { TableCallControls } from "../call/CallControls"
 import { TableCallOverlay } from "../call/TableCallOverlay"
 import { RecordingPanel } from '../recordings/RecordingPanel'
@@ -90,6 +91,7 @@ export default function CampaignTable({
                         </Button>
                     )}
                     {!table.lost && <MediaWindow campaign={campaign} presence={presence} room={room} place={!!scene && !disconnected} />}
+                    {!table.lost && <CampaignJournalButton campaignId={campaign.id} data-testid="table-journal-button" />}
                     <div id="campaign-combat-controls" className="empty:hidden" />
                     <div id="campaign-history-controls" className="empty:hidden">
                         {!scene && table.data && <HistoryButton open={history} toggle={() => showHistory(!history)} />}

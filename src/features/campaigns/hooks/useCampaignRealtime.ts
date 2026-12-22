@@ -47,7 +47,8 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         const characters = invalidate("characters"),
             maps = invalidate("maps"),
             editor = invalidate("editor"),
-            npcs = invalidate("npcs")
+            npcs = invalidate("npcs"),
+            journal = invalidate("journal")
         const control = ({ campaignId }: { campaignId: string }) => {
             const campaign = client.getQueryData<Campaign>(["campaigns", userId, campaignId])
             if (campaign?.me.role === "owner") npcs({ campaignId })
@@ -58,6 +59,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.characters, editor)
         channel.bind(CAMPAIGN_EVENTS.npcs, npcs)
         channel.bind(CAMPAIGN_EVENTS.control, control)
+        channel.bind(CAMPAIGN_EVENTS.journal, journal)
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         const unbindTable = bindTable(channel, client, userId)
@@ -94,6 +96,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.characters, editor)
             channel.unbind(CAMPAIGN_EVENTS.npcs, npcs)
             channel.unbind(CAMPAIGN_EVENTS.control, control)
+            channel.unbind(CAMPAIGN_EVENTS.journal, journal)
             releaseChannel(name)
         }
     }, [userId, client, revoke])

@@ -1,5 +1,6 @@
 import { applyLiveLine, startLiveMessage } from "../live-message"
 import type { OpexLiveMessage, OpexStreamLine } from "../types"
+import type { OpexToolContext } from "./tools/define"
 
 /**
  * Barramento em memória dos turnos do Agente Opex (um processo Node, em `globalThis` para sobreviver
@@ -25,7 +26,11 @@ export interface OpexFollowUp {
 interface LiveTurn {
     controller: AbortController
     live: OpexLiveMessage
+    /** Agente do diário (DND-102): fontes de que a resposta em andamento depende (o mesmo objeto que o turno preenche). */
+    journalRefs: OpexJournalRefs | null
 }
+
+export type OpexJournalRefs = NonNullable<OpexToolContext["journalRefs"]>
 
 interface HubState {
     turns: Map<string, LiveTurn>
@@ -55,10 +60,14 @@ export function liveMessageOf(sessionId: string): OpexLiveMessage | null {
     return hub.turns.get(sessionId)?.live ?? null
 }
 
+export function liveJournalRefsOf(sessionId: string): OpexJournalRefs | null {
+    return hub.turns.get(sessionId)?.journalRefs ?? null
+}
+
 /** Marca o turno como ativo e avisa os ouvintes (`turn-start`). */
-export function beginTurn(sessionId: string, messageId: string, controller: AbortController): void {
+export function beginTurn(sessionId: string, messageId: string, controller: AbortController, journalRefs: OpexJournalRefs | null = null): void {
     const startedAt = new Date().toISOString()
-    hub.turns.set(sessionId, { controller, live: startLiveMessage(messageId, startedAt) })
+    hub.turns.set(sessionId, { controller, live: startLiveMessage(messageId, startedAt), journalRefs })
     emit(sessionId, { type: "turn-start", messageId, startedAt })
 }
 

@@ -1,14 +1,13 @@
 "use client"
 
-import { Fragment, useMemo, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { BookMarked, BookOpen, Image as ImageIcon, Loader2, MapPin, Search, ScrollText, Target, UserRound, Users } from "lucide-react"
 import { Input } from "@/components/ui/opex/input"
+import { HighlightedText as SharedHighlightedText, ResultGroup, ResultGroupList as Group, ResultRow } from "@/features/campaign-shared/journal/SearchResults"
 import { rarityColors } from "@/lib/config/colors"
-import { cn } from "@/lib/utils"
 import { MADDOX_CAMPAIGN_MEMORY_KIND_LABELS, MADDOX_NPC_STATUS_LABELS, MADDOX_QUEST_STATUS_DEFS, MADDOX_AVATAR_CONTEXT, npcAvatarContext } from "../../constants"
-import { accentInsensitivePattern } from "../../journal-search"
 import { MADDOX_JOURNAL_QUERY_MIN } from "../../journal-schemas"
-import type { MaddoxJournalSearchDto, MaddoxJournalSearchGroup } from "../../journal-types"
+import type { MaddoxJournalSearchDto } from "../../journal-types"
 import { useMaddoxJournalSearch } from "../../hooks/useMaddoxJournal"
 import { MemberAvatar, RarityChip } from "../campaigns/campaign-visuals"
 import type { JournalTarget } from "./journal-links"
@@ -16,23 +15,7 @@ import { JournalTargetLink } from "./journal-navigation"
 
 /** Destaca o termo no texto (sem acento e sem caixa, como a busca do servidor). */
 export function HighlightedText({ text, query }: { text: string; query: string }) {
-    const parts = useMemo(() => {
-        if (query.trim().length < MADDOX_JOURNAL_QUERY_MIN) return [text]
-        return text.split(new RegExp(`(${accentInsensitivePattern(query)})`, "gi"))
-    }, [text, query])
-    return (
-        <>
-            {parts.map((part, index) =>
-                index % 2 === 1 ? (
-                    <mark key={index} className="rounded bg-primary/30 px-0.5 text-white">
-                        {part}
-                    </mark>
-                ) : (
-                    <Fragment key={index}>{part}</Fragment>
-                ),
-            )}
-        </>
-    )
+    return <SharedHighlightedText text={text} query={query} min={MADDOX_JOURNAL_QUERY_MIN} />
 }
 
 interface Props {
@@ -183,46 +166,6 @@ export function JournalSearchResults({ campaignId, color, result, onNavigate }: 
     )
 }
 
-function Group<T>({ group, title, icon, color, testId, children }: { group: MaddoxJournalSearchGroup<T>; title: string; icon: typeof Search; color: string; testId: string; children: (item: T) => ReactNode }) {
-    if (group.items.length === 0) return null
-    return (
-        <ResultGroup title={`${title} (${group.items.length}${group.hasMore ? "+" : ""})`} icon={icon} color={color} testId={testId}>
-            {group.items.map(children)}
-            {group.hasMore && <li className="px-3 py-1 text-xs text-white/50">Há mais resultados: refine a busca.</li>}
-        </ResultGroup>
-    )
-}
-
-function ResultGroup({ title, icon: Icon, color, testId, children }: { title: string; icon: typeof Search; color: string; testId: string; children: ReactNode }) {
-    return (
-        <section className="overflow-hidden rounded-xl border bg-white/[0.03]" style={{ borderColor: `${color}33` }} data-testid={testId}>
-            <h3 className="flex items-center gap-2 border-b border-white/10 px-3 py-2 text-xs font-semibold uppercase tracking-wide" style={{ color }}>
-                <Icon className="h-3.5 w-3.5" aria-hidden /> {title}
-            </h3>
-            <ul className="divide-y divide-white/5">{children}</ul>
-        </section>
-    )
-}
-
-function ResultLink({ campaignId, target, onNavigate, title, excerpt, query, badge, chip, avatar }: { campaignId: string; target: JournalTarget; onNavigate?: () => void; title: string; excerpt: string; query: string; badge?: string | null; chip?: ReactNode; avatar?: ReactNode }) {
-    return (
-        <li className="relative">
-            <JournalTargetLink campaignId={campaignId} target={target} onClick={onNavigate} className={cn("flex items-start gap-2.5 px-3 py-2 transition-colors hover:bg-white/[0.05] focus-visible:bg-white/[0.05] focus-visible:outline-none", avatar && "pl-[3.125rem]")} data-testid="journal-search-hit">
-                <span className="min-w-0 flex-1 space-y-0.5">
-                    <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-white">
-                        <HighlightedText text={title} query={query} />
-                        {badge && <span className="text-[11px] font-normal text-white/50">{badge}</span>}
-                        {chip}
-                    </span>
-                    {excerpt && (
-                        <span className="block break-words text-xs text-white/70">
-                            <HighlightedText text={excerpt} query={query} />
-                        </span>
-                    )}
-                </span>
-            </JournalTargetLink>
-            {/* Avatar fora do link (DND-55): é um botão próprio (retrato grande) e não pode ficar aninhado na navegação. */}
-            {avatar && <span className="absolute left-3 top-2 z-10 flex">{avatar}</span>}
-        </li>
-    )
+function ResultLink({ campaignId, target, onNavigate, ...row }: { campaignId: string; target: JournalTarget; onNavigate?: () => void; title: string; excerpt: string; query: string; badge?: string | null; chip?: ReactNode; avatar?: ReactNode }) {
+    return <ResultRow {...row} link={(slot) => <JournalTargetLink campaignId={campaignId} target={target} onClick={onNavigate} {...slot} />} />
 }

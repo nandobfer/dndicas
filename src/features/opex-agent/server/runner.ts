@@ -6,7 +6,7 @@ import { recordAiConsumption } from "@/lib/ai/consumption"
 import { describeAiError, prepareModel, samplingOptions, type PreparedModel } from "@/lib/ai/stream"
 import { aiEndUser } from "@/lib/ai/end-user"
 import { loggerFor } from "@/lib/logger"
-import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
+import { OPEX_ANONYMOUS_CONSUMPTION_ORIGIN, OPEX_CAMPAIGN_CONSUMPTION_ORIGIN, OPEX_CONSUMPTION_ORIGIN, type OpexProviderId } from "../constants"
 import { appDocsInstructions } from "../app-docs"
 import { redactToolCalls, selectHistory, stripPastReasoning, withTurnContext } from "../history"
 import { closeRunningTools, partsText } from "../live-message"
@@ -14,8 +14,8 @@ import type { OpexAgentSettings } from "../schemas"
 import type { OpexTool, OpexToolContext } from "./tools/define"
 import type { OpexMessageDto, OpexMessageStatus, OpexPart, OpexSessionStatus, OpexUsageDto } from "../types"
 import { refreshConfirmations, requestConfirmation } from "./confirmations"
-import { beginTurn, endTurn, enqueueFollowUp, isTurnActive, liveMessageOf, publishLine, takeFollowUp, abortTurn, type OpexFollowUp } from "./hub"
-import { OpexMessage, OpexSession, type IOpexFileRef, type IOpexMessage } from "@/lib/db/models/Opex"
+import { beginTurn, endTurn, enqueueFollowUp, isTurnActive, liveMessageOf, publishLine, takeFollowUp, abortTurn, type OpexFollowUp, type OpexJournalRefs } from "./hub"
+import { OpexMessage, OpexSession, type IOpexFileRef, type IOpexMessage, type IOpexSession } from "@/lib/db/models/Opex"
 import { claimOpexFiles, fileMarkers, resolveFileMarkers } from "./files"
 import { loadSession, loadSessionRaw, opexDb, publishSessionUpdated, toMessageDto } from "./sessions"
 import { loadOpexSettings, opexAvailability } from "./settings"
@@ -24,13 +24,16 @@ import { memoriesSection } from "@/features/ai/memories-prompt"
 import { memoryBlock } from "@/features/ai/server/memory-block"
 import { buildToolRuntime, stringifyForDisplay } from "./tool-runtime"
 import { assertAnonymousTurnAllowed } from "./rate-limit"
-import { actorIdOf, actorNameOf, loadActor, roleOf, sessionScopeOf, userOpexScope, type OpexServerScope } from "./scope"
+import { actorIdOf, actorNameOf, loadActor, roleOf, sessionScopeOf, userOpexScope, type OpexCampaignScope, type OpexServerScope } from "./scope"
 import { anonymousExpiry } from "./sessions"
 import { nowContext } from "./tools/context"
 import { enabledOpexTools, findOpexTool, toolPermittedFor } from "./tools/registry"
 import { OpexToolError } from "./tools/define"
 
 const log = loggerFor({ module: "opex-agent" })
+
+/** Campanha do escopo (agente do diário, DND-102) ou `null` no Agente Opex global. */
+const campaignOf = (scope: OpexServerScope): OpexCampaignScope | null => (scope.kind === "user" ? (scope.campaign ?? null) : null)
 const INTERRUPTED = "Interrompido pelo usuário"
 
 const ROLE_DESCRIPTIONS = {
@@ -43,8 +46,12 @@ const ROLE_DESCRIPTIONS = {
  * Estável entre os turnos: o raciocínio assinado e o cache do provedor dependem do prompt de sistema.
  * O papel (visitante, usuário ou administrador) entra no prompt e decide as memórias e as ferramentas.
  */
-export function instructionsFor(settings: OpexAgentSettings, scope: OpexServerScope, memories = "", options: { docs?: boolean } = {}): string {
+export function instructionsFor(settings: OpexAgentSettings, scope: OpexServerScope, memories = "", options: { docs?: boolean; campaign?: string } = {}): string {
     const role = roleOf(scope)
+    if (options.campaign !== undefined) {
+        // Agente do diário (DND-102): sem memórias nem documentação técnica; só a consulta à campanha.
+        return [settings.instructions, "", `Quem conversa: ${actorNameOf(scope)}. A data e a hora de cada turno vêm ao fim da mensagem do usuário.`, "", options.campaign].join("\n")
+    }
     return [
         settings.instructions,
         "",
@@ -53,6 +60,8 @@ export function instructionsFor(settings: OpexAgentSettings, scope: OpexServerSc
         memoriesSection(memories),
     ].join("\n")
 }
+
+const consumptionOrigin = (scope: OpexServerScope) => (scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : scope.campaign ? OPEX_CAMPAIGN_CONSUMPTION_ORIGIN : OPEX_CONSUMPTION_ORIGIN)
 
 /** Ferramentas e política do turno, conforme o papel. */
 function toolsForTurn(scope: OpexServerScope, settings: OpexAgentSettings): { tools: OpexTool[]; overrides: Record<string, boolean> } {
@@ -111,7 +120,8 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
     }
     const assistantId = new Types.ObjectId()
     const controller = new AbortController()
-    beginTurn(sessionId, assistantId.toString(), controller)
+    const journalRefs: TurnArgs["journalRefs"] = { entries: new Set(), notes: new Set(), recordings: new Set() }
+    beginTurn(sessionId, assistantId.toString(), controller, campaignOf(scope) ? journalRefs : null)
 
     const text = followUp.display ?? followUp.text
     const content = files.length ? [...(followUp.text ? [{ type: "text", text: followUp.text }] : []), ...fileMarkers(files)] : followUp.text
@@ -130,7 +140,7 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
     })
     await publishSessionUpdated(sessionId)
     const userText = files.length ? `${text}${text ? "\n" : ""}(arquivos: ${files.map((file) => file.name).join(", ")})` : text
-    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null })
+    void executeTurn({ sessionId, assistantId, seq: claimed.nextSeq + 1, controller, settings, actorId, scope, userText, jobId: followUp.job?.id ?? null, journalRefs })
     return toMessageDto(userDoc.toObject() as IOpexMessage & { _id: Types.ObjectId })
 }
 
@@ -214,13 +224,22 @@ interface TurnArgs {
     userText: string
     /** Job agendado que disparou o turno. */
     jobId: string | null
+    /** Agente do diário (DND-102): fontes de que a resposta depende (ferramentas do turno + histórico e resumo enviados). */
+    journalRefs: OpexJournalRefs
 }
 
-async function loadHistory(sessionId: string, summary: string, provider: OpexProviderId): Promise<ModelMessage[]> {
-    const stored = await OpexMessage.find({ sessionId: new Types.ObjectId(sessionId) }).sort({ seq: 1 }).select({ role: 1, modelMessages: 1 }).lean<Pick<IOpexMessage, "role" | "modelMessages">[]>()
+async function loadHistory(sessionId: string, session: Pick<IOpexSession, "summary" | "journalRefs">, provider: OpexProviderId, scope: OpexServerScope, journalRefs: OpexJournalRefs): Promise<ModelMessage[]> {
+    let stored: Pick<IOpexMessage, "role" | "modelMessages">[] = await OpexMessage.find({ sessionId: new Types.ObjectId(sessionId) }).sort({ seq: 1 }).select({ role: 1, modelMessages: 1, journalRefs: 1 }).lean<Pick<IOpexMessage, "role" | "modelMessages" | "journalRefs">[]>()
+    if (campaignOf(scope)) {
+        // Agente do diário (DND-102): resposta que depende de fonte que o leitor não vê mais vai ao modelo só com o aviso. As
+        // fontes do que o modelo recebe (histórico e resumo) passam a ser também as desta resposta.
+        const { inheritJournalRefs, redactJournalHistory } = await import("@/features/campaigns/server/journal/agent-refs")
+        stored = await redactJournalHistory(scope, stored, journalRefs)
+        inheritJournalRefs(journalRefs, session.journalRefs)
+    }
     const turns = stored.map((item) => ({ role: item.role, modelMessages: parseModelMessages(item.modelMessages) }))
     // Os arquivos entram só nos turnos que couberam no orçamento, no formato que o provedor atual lê.
-    const messages = await resolveFileMarkers(stripPastReasoning(selectHistory(turns, summary).messages), provider)
+    const messages = await resolveFileMarkers(stripPastReasoning(selectHistory(turns, session.summary).messages), provider)
     // A data e a hora do turno vão só no envio, ao fim da mensagem do usuário, para o prompt de sistema não mudar.
     return withTurnContext(messages, turnContext()) as ModelMessage[]
 }
@@ -254,31 +273,52 @@ async function executeTurn(args: TurnArgs): Promise<void> {
 
     try {
         const session = await loadSession(sessionId, scope)
-        const history = await loadHistory(sessionId, session.summary, main.provider!)
+        const campaign = campaignOf(scope)
+        const history = await loadHistory(sessionId, session, main.provider!, scope, args.journalRefs)
         const { tools, overrides } = toolsForTurn(scope, settings)
         // O escopo é mutável: a revalidação antes de cada ferramenta troca o usuário pelo atual (papel
         // pode ter mudado no meio do turno). As ferramentas leem sempre `context.scope`.
-        const toolContext: OpexToolContext = { sessionId, actorId: args.actorId, signal: controller.signal, scope }
+        const toolContext: OpexToolContext = { sessionId, actorId: args.actorId, signal: controller.signal, scope, ...(campaign ? { journalRefs: args.journalRefs } : {}) }
         const runtime = buildToolRuntime(tools, toolContext, overrides, {
             requestConfirmation: (tool, input, toolCallId) => requestConfirmation(sessionId, assistantId.toString(), tool, input, toolCallId),
             authorize: async (tool: OpexTool, input: unknown) => {
                 const current = toolContext.scope
-                if (current.kind === "user") toolContext.scope = userOpexScope(await loadActor(current.actor.id))
+                if (current.kind === "user" && current.campaign) {
+                    // Agente do diário (DND-102): permissões e vínculo revalidados; perdeu o acesso = turno abortado.
+                    const { campaignJournalScope, sameCampaignScope } = await import("@/features/campaigns/server/journal/agent-scope")
+                    const next = await campaignJournalScope(current.campaign.id, await loadActor(current.actor.id)).catch(() => null)
+                    if (!next || !sameCampaignScope(current, next)) {
+                        controller.abort(INTERRUPTED)
+                        throw new OpexToolError("Você não tem mais acesso a esta campanha.")
+                    }
+                    const { JOURNAL_SOURCE_LOST, journalRefsLost } = await import("@/features/campaigns/server/journal/agent-refs")
+                    if (await journalRefsLost(next, args.journalRefs)) {
+                        controller.abort(new Error(JOURNAL_SOURCE_LOST))
+                        throw new OpexToolError(JOURNAL_SOURCE_LOST)
+                    }
+                    toolContext.scope = next
+                } else if (current.kind === "user") toolContext.scope = userOpexScope(await loadActor(current.actor.id))
                 if (!toolPermittedFor(tool, toolContext.scope, input)) throw new OpexToolError("Esta ação não está disponível para o seu perfil.")
             },
         })
+        let campaignInstructions: string | undefined
+        if (campaign) {
+            const [{ campaignJournalInstructions }, { CampaignModel }] = await Promise.all([import("@/features/campaigns/server/journal/agent-tools"), import("@/features/campaigns/models")])
+            const row = await CampaignModel.findById(campaign.id).select({ name: 1 }).lean()
+            campaignInstructions = campaignJournalInstructions(row?.name ?? "Campanha", campaign.owner)
+        }
         prepared = await prepareModel({
             provider: main.provider!,
             model: main.model!,
             variant: main.variant,
             sessionKey: `opex:${sessionId}`,
             endUser,
-            consumption: { origin: scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : OPEX_CONSUMPTION_ORIGIN, subject: sessionId },
+            consumption: { origin: consumptionOrigin(scope), subject: sessionId },
         })
         meter = createStepCostMeter(prepared)
         const result = streamText({
             model: prepared.model,
-            instructions: instructionsFor(settings, scope, await memoryBlock("opex", roleOf(scope)), { docs: tools.some((tool) => tool.group === "docs") }),
+            instructions: campaign ? instructionsFor(settings, scope, "", { campaign: campaignInstructions }) : instructionsFor(settings, scope, await memoryBlock("opex", roleOf(scope)), { docs: tools.some((tool) => tool.group === "docs") }),
             messages: history,
             tools: runtime.tools,
             stopWhen: isLoopFinished(),
@@ -372,13 +412,47 @@ interface TurnOutcome {
     toolNames: string[]
 }
 
+/**
+ * Agente do diário (DND-102): o subagente de título só recebe a resposta se o leitor ainda vê todas as fontes dela; ler a
+ * sessão antes limpa o título e o resumo que dependiam de fonte perdida (os dois entram no prompt).
+ */
+async function journalTitleAllowed(args: TurnArgs): Promise<boolean> {
+    try {
+        const { journalRefsLost } = await import("@/features/campaigns/server/journal/agent-refs")
+        await loadSession(args.sessionId, args.scope)
+        return !(await journalRefsLost(args.scope, args.journalRefs))
+    } catch {
+        return false
+    }
+}
+
 async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
     const { sessionId, assistantId, controller, settings, scope } = args
     const status: OpexMessageStatus = outcome.aborted ? "interrupted" : outcome.errorMessage ? "error" : "complete"
-    const error = outcome.aborted ? INTERRUPTED : outcome.errorMessage
+    const campaign = campaignOf(scope)
+    const reason: unknown = controller.signal.reason
+    const error = outcome.aborted ? (campaign && reason instanceof Error ? reason.message : INTERRUPTED) : outcome.errorMessage
     let parts: OpexPart[] = liveMessageOf(sessionId)?.parts ?? []
     if (status !== "complete") parts = closeRunningTools(parts, error ?? "Turno encerrado")
+    let responseJson = outcome.responseMessages ? JSON.stringify(outcome.responseMessages) : null
+    if (campaign) {
+        // Agente do diário (DND-102): link interno para algo invisível ao leitor (id inventado) vira texto puro antes de gravar.
+        try {
+            const { sanitizeJournalLinks } = await import("@/features/campaigns/server/journal/agent-refs")
+            const texts = parts.flatMap((part) => (part.type === "text" ? [part.text] : []))
+            const messages: unknown = responseJson ? JSON.parse(responseJson) : null
+            const clean = await sanitizeJournalLinks(scope, [texts, messages], args.journalRefs)
+            parts = parts.map((part) => (part.type === "text" ? { ...part, text: clean(part.text) } : part))
+            if (messages) responseJson = JSON.stringify(clean(messages))
+        } catch (sanitizeError) {
+            log.warn({ err: sanitizeError, sessionId }, "[opex] falha ao conferir os links do diário")
+            const { withoutJournalLinks } = await import("@/features/campaigns/server/journal/markdown")
+            parts = parts.map((part) => (part.type === "text" ? { ...part, text: withoutJournalLinks(part.text) } : part))
+            responseJson = null
+        }
+    }
     const text = partsText(parts)
+    const storedRefs = { entries: [...args.journalRefs.entries], notes: [...args.journalRefs.notes], recordings: [...args.journalRefs.recordings] }
     let pendingConfirmation = false
     try {
         parts = await refreshConfirmations(parts)
@@ -395,12 +469,13 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
             kind: "message",
             text,
             parts,
-            modelMessages: JSON.stringify(outcome.responseMessages ?? [{ role: "assistant", content: fallback }]),
+            modelMessages: responseJson ?? JSON.stringify([{ role: "assistant", content: fallback }]),
             status,
             error,
             usage: outcome.usage,
             durationMs: Date.now() - outcome.startedAt,
             model: settings.main.model ? `${settings.main.provider}/${settings.main.model}` : null,
+            ...(campaign ? { journalRefs: storedRefs } : {}),
         })
         const pending = parts.some((part) => part.type === "tool" && part.confirmation?.status === "pending")
         pendingConfirmation = pending
@@ -418,7 +493,7 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
         await recordAiConsumption({
             dedupKey: `opex:${assistantId.toString()}`,
             provider: settings.main.provider,
-            origin: scope.kind === "anonymous" ? OPEX_ANONYMOUS_CONSUMPTION_ORIGIN : OPEX_CONSUMPTION_ORIGIN,
+            origin: consumptionOrigin(scope),
             subject: sessionId,
             model: settings.main.model,
             ...outcome.usage,
@@ -427,8 +502,8 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
             apiKeyId: outcome.cost?.apiKeyId ?? null,
         })
     }
-    if (status !== "interrupted" || text) {
-        await refreshSessionTitle(sessionId, settings, { userText: args.userText, assistantText: text, tools: outcome.toolNames }, turnEndUser(args.scope)).catch((titleError: unknown) =>
+    if ((status !== "interrupted" || text) && (!campaign || (await journalTitleAllowed(args)))) {
+        await refreshSessionTitle(sessionId, settings, { userText: args.userText, assistantText: text, tools: outcome.toolNames, ...(campaign ? { journalRefs: storedRefs } : {}) }, turnEndUser(args.scope)).catch((titleError: unknown) =>
             log.warn({ err: titleError, sessionId }, "[opex] falha no subagente de título"),
         )
     }

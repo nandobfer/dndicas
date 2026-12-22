@@ -36,12 +36,15 @@ interface OpexComposerProps {
     disabledReason?: string | null
     /** Texto inicial (ex.: digitado na "Nova sessão" antes de anexar um arquivo). */
     initialText?: string
+    /** `false` esconde o anexo e ignora arquivos colados (escopos só de texto, como o agente do diário). */
+    allowFiles?: boolean
+    placeholder?: string
 }
 
 const MAX_HEIGHT = 180
 
 /** Campo do chat: Enter envia, Shift+Enter quebra linha; cresce até ~7 linhas. */
-export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(function OpexComposer({ onSend, attachments, onStop, running, sending, stopping, disabledReason, initialText }, ref) {
+export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(function OpexComposer({ onSend, attachments, onStop, running, sending, stopping, disabledReason, initialText, allowFiles = true, placeholder = "Peça algo ao Agente Opex…" }, ref) {
     const [text, setText] = useState(initialText ?? "")
     const textRef = useRef(text)
     useEffect(() => {
@@ -73,7 +76,7 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
 
     const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
         const files = Array.from(event.clipboardData?.files ?? [])
-        if (!files.length || blocked) return
+        if (!files.length || blocked || !allowFiles) return
         event.preventDefault()
         attachments.onFiles(files)
     }
@@ -95,6 +98,8 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
         <div className="border-t bg-background/60 px-3 pb-3 pt-2.5">
             <OpexAttachmentChips items={attachments.items} onRetry={attachments.onRetry} onRemove={attachments.onRemove} />
             <div className={cn("flex items-end gap-2 rounded-xl border bg-card px-3 py-2 shadow-sm transition-colors focus-within:border-primary/60", blocked && "opacity-70")}>
+                {allowFiles && (
+                <>
                 <input
                     ref={inputRef}
                     type="file"
@@ -120,6 +125,8 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
                 >
                     <Paperclip className="h-4 w-4" aria-hidden />
                 </Button>
+                </>
+                )}
                 <ReplyTextarea
                     ref={textareaRef}
                     vim={false}
@@ -131,7 +138,7 @@ export const OpexComposer = forwardRef<OpexComposerHandle, OpexComposerProps>(fu
                     disabled={blocked}
                     onKeyDown={onKeyDown}
                     onPaste={onPaste}
-                    placeholder={blocked ? (disabledReason ?? "") : "Peça algo ao Agente Opex…"}
+                    placeholder={blocked ? (disabledReason ?? "") : placeholder}
                     aria-label="Mensagem para o Agente Opex"
                     data-ctrl-enter-ignore
                     className="max-h-[180px] min-h-[24px] flex-1 resize-none border-0 bg-transparent p-0 text-sm shadow-none focus-visible:ring-0"

@@ -1,0 +1,183 @@
+import { Schema, model, models, type Model } from "mongoose"
+import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
+
+/**
+ * Diário das campanhas com mestre humano (DND-102). A entrada tem o rascunho do mestre (`draft`) e o snapshot publicado
+ * (`publication`), o único que os jogadores leem. A leitura sempre passa por `journalVisibilityFilter`.
+ */
+
+export interface JournalSource {
+    kind: "recording"
+    recordingId: string
+    at: number | null
+    lineId: string | null
+}
+
+export interface JournalEntryContent {
+    status: JournalEntryStatus | null
+    title: string
+    body: string
+    tags: string[]
+    relations: { entryId: string; label: string }[]
+    attachments: string[]
+    /** `name` e `portraitKey` só existem na publicação: cópia do momento em que o mestre publicou, nunca os dados atuais. */
+    subject: { kind: "character" | "npc"; id: string; name?: string; portraitKey?: string | null } | null
+    sources: JournalSource[]
+    timeline: { order: number; label: string } | null
+    /** Título, corpo e tags sem acentos, para a busca. */
+    search: string
+}
+
+export interface JournalPublication extends JournalEntryContent {
+    /** Tipo publicado: mudar o tipo do rascunho não muda o que o jogador vê. */
+    kind: JournalEntryKind
+    version: number
+    publishedAt: Date
+}
+
+export interface JournalEntryDoc {
+    _id: import("mongoose").Types.ObjectId
+    campaignId: string
+    /** Tipo do rascunho (o do jogador está em `publication.kind`). */
+    kind: JournalEntryKind
+    draft: JournalEntryContent
+    publication: JournalPublication | null
+    visibility: { mode: JournalVisibilityMode; memberIds: string[] }
+    revision: number
+    dirty: boolean
+    createdBy: string
+    updatedBy: string
+    operation: string
+    deletedAt: Date | null
+    createdAt: Date
+    updatedAt: Date
+}
+
+const content = {
+    status: { type: String, default: null },
+    title: { type: String, required: true },
+    body: { type: String, default: "" },
+    tags: { type: [String], default: [] },
+    relations: { type: [{ _id: false, entryId: String, label: String }], default: [] },
+    attachments: { type: [String], default: [] },
+    subject: { type: { _id: false, kind: String, id: String, name: String, portraitKey: String }, default: null },
+    sources: { type: [{ _id: false, kind: String, recordingId: String, at: Number, lineId: String }], default: [] },
+    timeline: { type: { _id: false, order: Number, label: String }, default: null },
+    search: { type: String, default: "" },
+}
+
+const entry = new Schema<JournalEntryDoc>(
+    {
+        campaignId: { type: String, required: true },
+        kind: { type: String, required: true },
+        draft: { type: new Schema(content, { _id: false }), required: true },
+        publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date }, { _id: false }), default: null },
+        visibility: { type: new Schema({ mode: { type: String, required: true }, memberIds: { type: [String], default: [] } }, { _id: false }), required: true },
+        revision: { type: Number, default: 1 },
+        dirty: { type: Boolean, default: true },
+        createdBy: { type: String, required: true },
+        updatedBy: { type: String, required: true },
+        operation: { type: String, required: true },
+        deletedAt: { type: Date, default: null },
+    },
+    { timestamps: true, collection: "campaign_journal_entries", minimize: false },
+)
+entry.index({ campaignId: 1, kind: 1, deletedAt: 1, "publication.publishedAt": -1 })
+entry.index({ campaignId: 1, "publication.kind": 1, deletedAt: 1, "publication.publishedAt": -1 })
+entry.index({ campaignId: 1, "visibility.memberIds": 1 })
+entry.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
+
+export interface JournalVersionDoc {
+    campaignId: string
+    entryId: string
+    version: number
+    snapshot: JournalEntryContent & { kind: JournalEntryKind }
+    visibility: { mode: JournalVisibilityMode; memberIds: string[] }
+    correction: string
+    publishedBy: string
+    publishedAt: Date
+}
+
+const version = new Schema<JournalVersionDoc>(
+    {
+        campaignId: { type: String, required: true },
+        entryId: { type: String, required: true },
+        version: { type: Number, required: true },
+        snapshot: { type: Schema.Types.Mixed, required: true },
+        visibility: { type: Schema.Types.Mixed, required: true },
+        correction: { type: String, default: "" },
+        publishedBy: { type: String, required: true },
+        publishedAt: { type: Date, required: true },
+    },
+    { collection: "campaign_journal_entry_versions", minimize: false },
+)
+version.index({ campaignId: 1, entryId: 1, version: -1 }, { unique: true })
+
+export interface JournalStateFields {
+    scene: string
+    location: string
+    situation: string
+    pendingDecision: string
+}
+
+export interface JournalStateDoc {
+    campaignId: string
+    draft: JournalStateFields
+    publication: (JournalStateFields & { publishedAt: Date }) | null
+    revision: number
+    dirty: boolean
+    updatedBy: string
+}
+
+const stateFields = { scene: { type: String, default: "" }, location: { type: String, default: "" }, situation: { type: String, default: "" }, pendingDecision: { type: String, default: "" } }
+const state = new Schema<JournalStateDoc>(
+    {
+        campaignId: { type: String, required: true, unique: true },
+        draft: { type: new Schema(stateFields, { _id: false }), required: true },
+        publication: { type: new Schema({ ...stateFields, publishedAt: Date }, { _id: false }), default: null },
+        revision: { type: Number, default: 1 },
+        dirty: { type: Boolean, default: false },
+        updatedBy: { type: String, required: true },
+    },
+    { timestamps: true, collection: "campaign_journal_state", minimize: false },
+)
+
+export interface JournalNoteDoc {
+    _id: import("mongoose").Types.ObjectId
+    campaignId: string
+    memberId: string
+    userId: string
+    title: string
+    body: string
+    entryId: string | null
+    sharedWithMaster: boolean
+    search: string
+    revision: number
+    operation: string
+    createdAt: Date
+    updatedAt: Date
+}
+
+const note = new Schema<JournalNoteDoc>(
+    {
+        campaignId: { type: String, required: true },
+        memberId: { type: String, required: true },
+        userId: { type: String, required: true },
+        title: { type: String, required: true },
+        body: { type: String, default: "" },
+        entryId: { type: String, default: null },
+        sharedWithMaster: { type: Boolean, default: false },
+        search: { type: String, default: "" },
+        revision: { type: Number, default: 1 },
+        operation: { type: String, required: true },
+    },
+    { timestamps: true, collection: "campaign_journal_notes", minimize: false },
+)
+note.index({ campaignId: 1, memberId: 1, updatedAt: -1 })
+note.index({ campaignId: 1, sharedWithMaster: 1 })
+note.index({ campaignId: 1, memberId: 1, operation: 1 }, { unique: true })
+
+export const JournalEntries = (models.CampaignJournalEntry as Model<JournalEntryDoc>) || model<JournalEntryDoc>("CampaignJournalEntry", entry)
+export const JournalVersions = (models.CampaignJournalVersion as Model<JournalVersionDoc>) || model<JournalVersionDoc>("CampaignJournalVersion", version)
+export const JournalStates = (models.CampaignJournalState as Model<JournalStateDoc>) || model<JournalStateDoc>("CampaignJournalState", state)
+export const JournalNotes = (models.CampaignJournalNote as Model<JournalNoteDoc>) || model<JournalNoteDoc>("CampaignJournalNote", note)

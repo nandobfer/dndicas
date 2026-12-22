@@ -1,0 +1,348 @@
+"use client"
+
+import { useState } from "react"
+import { Loader2, Mic, X } from "lucide-react"
+import { Button } from "@/components/ui/opex/button"
+import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
+import { Input } from "@/components/ui/opex/input"
+import { Label } from "@/components/ui/opex/label"
+import { Textarea } from "@/components/ui/opex/textarea"
+import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
+import { GlassSelector } from "@/components/ui/glass-selector"
+import { Checkbox } from "@/core/ui/checkbox"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/ui/select"
+import { apiErrorMessage } from "@/lib/api"
+import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryKind, type JournalEntryStatus, type JournalVisibilityMode } from "../../journal/constants"
+import type { JournalEntryInput } from "../../journal/schema"
+import type { JournalEntryDraftDto, JournalEntryDto, JournalMemberOption } from "../../journal/types"
+import { isJournalConflict, useCampaignJournalActions, useCampaignJournalDraft, useCampaignJournalSubjects } from "../../hooks/useCampaignJournal"
+import { AttachmentPicker } from "./AttachmentPicker"
+import { formatSourceAt } from "./JournalEntryCard"
+import { EntryPicker } from "./EntryPicker"
+import { SourcePicker } from "./SourcePicker"
+
+type Relation = { entryId: string; label: string; title: string; kind: JournalEntryKind | null }
+type Source = JournalEntryInput["sources"][number]
+
+interface Form {
+    kind: JournalEntryKind
+    status: JournalEntryStatus | null
+    title: string
+    body: string
+    tags: string
+    relations: Relation[]
+    attachments: string[]
+    subject: string
+    sources: Source[]
+    timeline: boolean
+    timelineOrder: string
+    timelineLabel: string
+    mode: JournalVisibilityMode
+    memberIds: string[]
+}
+
+const NO_SUBJECT = "nenhum"
+
+export interface JournalEntryEditorStart {
+    kind: JournalEntryKind
+    /** Para "Documentar no diário" (sessão gravada, NPC): rascunho já preenchido. */
+    prefill?: Partial<Pick<JournalEntryInput, "title" | "body" | "sources" | "subject">>
+}
+
+function formOf(kind: JournalEntryKind, draft: JournalEntryDraftDto | null, entry: JournalEntryDto | null, prefill?: JournalEntryEditorStart["prefill"]): Form {
+    const titles = new Map(entry?.relations.map((relation) => [relation.entryId, relation]) ?? [])
+    return {
+        kind: draft?.kind ?? kind,
+        status: draft?.status ?? null,
+        title: draft?.title ?? prefill?.title ?? "",
+        body: draft?.body ?? prefill?.body ?? "",
+        tags: draft?.tags.join(", ") ?? "",
+        relations: draft?.relations.map((relation) => ({ ...relation, title: titles.get(relation.entryId)?.title ?? "Entrada relacionada", kind: titles.get(relation.entryId)?.kind ?? null })) ?? [],
+        attachments: draft?.attachments ?? [],
+        subject: draft?.subject ? `${draft.subject.kind}:${draft.subject.id}` : prefill?.subject ? `${prefill.subject.kind}:${prefill.subject.id}` : NO_SUBJECT,
+        sources: draft?.sources ?? prefill?.sources ?? [],
+        timeline: Boolean(draft?.timeline),
+        timelineOrder: String(draft?.timeline?.order ?? 0),
+        timelineLabel: draft?.timeline?.label ?? "",
+        mode: draft?.visibility.mode ?? "master",
+        memberIds: draft?.visibility.memberIds ?? [],
+    }
+}
+
+function inputOf(form: Form): JournalEntryInput {
+    const [subjectKind, subjectId] = form.subject.split(":")
+    return {
+        kind: form.kind,
+        status: statusesOf(form.kind).includes(form.status as JournalEntryStatus) ? form.status : null,
+        title: form.title.trim(),
+        body: form.body,
+        tags: [
+            ...new Set(
+                form.tags
+                    .split(",")
+                    .map((tag) => tag.trim())
+                    .filter(Boolean),
+            ),
+        ].slice(0, JOURNAL_LIMITS.tags),
+        relations: form.relations.map(({ entryId, label }) => ({ entryId, label: label.trim() })),
+        attachments: form.attachments,
+        subject: form.subject === NO_SUBJECT ? null : { kind: subjectKind as "character" | "npc", id: subjectId },
+        sources: form.sources,
+        timeline: form.timeline ? { order: Number.parseInt(form.timelineOrder, 10) || 0, label: form.timelineLabel.trim() } : null,
+        visibility: { mode: form.mode, memberIds: form.mode === "members" ? form.memberIds : [] },
+    }
+}
+
+const at = (ms: number | null) => (ms === null ? "" : ` · ${formatSourceAt(ms)}`)
+
+/** Editor do mestre: o rascunho só chega aos jogadores ao publicar. Conflito (409) mantém o texto e avisa. */
+export function JournalEntryEditor({ campaignId, entry, start, members, onClose }: { campaignId: string; entry: JournalEntryDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void }) {
+    const draft = useCampaignJournalDraft(campaignId, entry?.id ?? null)
+    if (entry && draft.isLoading) {
+        return (
+            <GlassModal open onOpenChange={(open) => !open && onClose()}>
+                <GlassModalContent size="lg">
+                    <GlassModalTitle>Editar entrada</GlassModalTitle>
+                    <GlassModalDescription>Carregando o rascunho…</GlassModalDescription>
+                    <Loader2 className="mx-auto my-6 h-5 w-5 animate-spin" aria-hidden />
+                </GlassModalContent>
+            </GlassModal>
+        )
+    }
+    if (entry && (draft.isError || !draft.data)) {
+        return (
+            <GlassModal open onOpenChange={(open) => !open && onClose()}>
+                <GlassModalContent size="lg">
+                    <GlassModalTitle>Editar entrada</GlassModalTitle>
+                    <GlassModalDescription role="alert">{apiErrorMessage(draft.error, "Não foi possível abrir o rascunho desta entrada.")}</GlassModalDescription>
+                    <GlassModalFooter className="mt-4">
+                        <Button variant="ghost" onClick={onClose}>
+                            Fechar
+                        </Button>
+                        <Button onClick={() => void draft.refetch()}>Tentar de novo</Button>
+                    </GlassModalFooter>
+                </GlassModalContent>
+            </GlassModal>
+        )
+    }
+    // A chave não inclui a revisão: recarregar o rascunho (realtime, conflito) não apaga o que o mestre está digitando.
+    return <EditorForm key={draft.data?.id ?? "new"} campaignId={campaignId} entry={entry} draft={draft.data ?? null} start={start} members={members} onClose={onClose} onReload={async () => (await draft.refetch()).data?.revision ?? null} />
+}
+
+function EditorForm({ campaignId, entry, draft, start, members, onClose, onReload }: { campaignId: string; entry: JournalEntryDto | null; draft: JournalEntryDraftDto | null; start: JournalEntryEditorStart; members: JournalMemberOption[]; onClose: () => void; onReload: () => Promise<number | null> }) {
+    const actions = useCampaignJournalActions(campaignId)
+    const subjects = useCampaignJournalSubjects(campaignId, true)
+    const [initial] = useState(() => formOf(start.kind, draft, entry, start.prefill))
+    const [form, setForm] = useState(initial)
+    // Revisão em que o mestre começou a editar: só muda quando ele escolhe carregar a versão atual após um conflito.
+    const [revision, setRevision] = useState(draft?.revision ?? 0)
+    const [conflict, setConflict] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    const [discard, setDiscard] = useState(false)
+    const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((current) => ({ ...current, [key]: value }))
+    const changed = JSON.stringify(form) !== JSON.stringify(initial)
+    const pending = actions.createEntry.isPending || actions.updateEntry.isPending
+    const statuses = statusesOf(form.kind)
+    const close = () => (changed ? setDiscard(true) : onClose())
+    const save = () => {
+        setError(null)
+        const done = {
+            onSuccess: onClose,
+            onError: (failure: unknown) => {
+                setConflict(isJournalConflict(failure))
+                if (!isJournalConflict(failure)) setError(apiErrorMessage(failure, "Não foi possível salvar o rascunho."))
+            },
+        }
+        if (draft) actions.updateEntry.mutate({ id: draft.id, revision, input: inputOf(form) }, done)
+        else actions.createEntry.mutate(inputOf(form), done)
+    }
+    const missingMembers = form.mode === "members" && form.memberIds.length === 0
+
+    return (
+        <GlassModal open onOpenChange={(open) => !open && close()}>
+            <GlassModalContent size="xl" className="max-h-[90dvh] overflow-auto" data-testid="journal-entry-editor">
+                <GlassModalTitle>{draft ? "Editar entrada" : "Nova entrada"}</GlassModalTitle>
+                <GlassModalDescription>As alterações ficam no rascunho; os jogadores só veem depois de publicar.</GlassModalDescription>
+                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                    <div className="space-y-1">
+                        <Label>Tipo</Label>
+                        <Select value={form.kind} onValueChange={(value) => setForm((current) => ({ ...current, kind: value as JournalEntryKind, status: null }))}>
+                            <SelectTrigger aria-label="Tipo da entrada">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {JOURNAL_ENTRY_KINDS.map((kind) => (
+                                    <SelectItem key={kind} value={kind}>
+                                        {JOURNAL_ENTRY_KIND_LABELS[kind]}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    {statuses.length > 0 && (
+                        <div className="space-y-1">
+                            <Label>Situação</Label>
+                            <GlassSelector
+                                options={[{ value: "", label: "Sem situação" }, ...statuses.map((status) => ({ value: status as string, label: JOURNAL_STATUS_LABELS[status] }))]}
+                                value={form.status ?? ""}
+                                onChange={(value) => set("status", (value as string) ? (value as JournalEntryStatus) : null)}
+                                size="sm"
+                                layoutId="journal-editor-status"
+                            />
+                        </div>
+                    )}
+                    <div className="space-y-1 md:col-span-2">
+                        <Label htmlFor="journal-entry-title">Título</Label>
+                        <Input id="journal-entry-title" value={form.title} maxLength={JOURNAL_LIMITS.title} onChange={(event) => set("title", event.target.value)} />
+                    </div>
+                    <div className="space-y-1 md:col-span-2">
+                        <Label htmlFor="journal-entry-body">Texto</Label>
+                        <Textarea id="journal-entry-body" rows={8} value={form.body} maxLength={JOURNAL_LIMITS.body} onChange={(event) => set("body", event.target.value)} />
+                        <p className="text-[11px] text-white/50">Markdown. Para citar outra entrada use as Relações abaixo; links para entradas que o leitor não vê aparecem como texto.</p>
+                    </div>
+                    <div className="space-y-1">
+                        <Label htmlFor="journal-entry-tags">Marcadores (separados por vírgula)</Label>
+                        <Input id="journal-entry-tags" value={form.tags} onChange={(event) => set("tags", event.target.value)} />
+                    </div>
+                    <div className="space-y-1">
+                        <Label>Personagem ou NPC</Label>
+                        <Select value={form.subject} onValueChange={(value) => set("subject", value)}>
+                            <SelectTrigger aria-label="Personagem ou NPC da entrada">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={NO_SUBJECT}>Nenhum</SelectItem>
+                                {(subjects.data ?? []).map((subject) => (
+                                    <SelectItem key={`${subject.kind}:${subject.id}`} value={`${subject.kind}:${subject.id}`}>
+                                        {subject.name} ({subject.kind === "npc" ? "NPC" : "Personagem"})
+                                    </SelectItem>
+                                ))}
+                                {form.subject !== NO_SUBJECT && !(subjects.data ?? []).some((subject) => `${subject.kind}:${subject.id}` === form.subject) && <SelectItem value={form.subject}>Vínculo atual</SelectItem>}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                        <Label>Relações</Label>
+                        {form.relations.length > 0 && (
+                            <ul className="space-y-1.5">
+                                {form.relations.map((relation, index) => (
+                                    <li key={relation.entryId} className="flex items-center gap-2">
+                                        <span className="min-w-0 flex-1 truncate text-sm">
+                                            {relation.title}
+                                            {relation.kind && <span className="text-white/50"> ({JOURNAL_ENTRY_KIND_LABELS[relation.kind]})</span>}
+                                        </span>
+                                        <Input
+                                            className="h-8 max-w-48"
+                                            placeholder="Rótulo (ex.: aliado)"
+                                            aria-label={`Rótulo da relação com ${relation.title}`}
+                                            value={relation.label}
+                                            maxLength={JOURNAL_LIMITS.relationLabel}
+                                            onChange={(event) => set("relations", form.relations.map((item, i) => (i === index ? { ...item, label: event.target.value } : item)))}
+                                        />
+                                        <Button size="icon" variant="ghost" onClick={() => set("relations", form.relations.filter((_, i) => i !== index))} aria-label={`Remover relação com ${relation.title}`}>
+                                            <X aria-hidden />
+                                        </Button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        {form.relations.length < JOURNAL_LIMITS.relations && (
+                            <EntryPicker
+                                campaignId={campaignId}
+                                value={null}
+                                exclude={[...form.relations.map((relation) => relation.entryId), ...(draft ? [draft.id] : [])]}
+                                placeholder="Relacionar com outra entrada…"
+                                onChange={(picked) => picked && set("relations", [...form.relations, { entryId: picked.id, kind: picked.kind, title: picked.title, label: "" }])}
+                            />
+                        )}
+                    </div>
+                    <div className="space-y-1 md:col-span-2">
+                        <Label>Imagens</Label>
+                        <AttachmentPicker campaignId={campaignId} value={form.attachments} onChange={(ids) => set("attachments", ids)} />
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                        <Label>Fontes</Label>
+                        {form.sources.length > 0 && (
+                            <ul className="flex flex-wrap gap-1.5">
+                                {form.sources.map((source, index) => (
+                                    <li key={`${source.recordingId}:${source.at}:${index}`} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-xs">
+                                        <Mic className="h-3 w-3" aria-hidden /> Sessão gravada{at(source.at)}
+                                        <button type="button" className="rounded-full p-0.5 hover:bg-white/10" onClick={() => set("sources", form.sources.filter((_, i) => i !== index))} aria-label="Remover fonte">
+                                            <X className="h-3 w-3" aria-hidden />
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        {form.sources.length < JOURNAL_LIMITS.sources && <SourcePicker campaignId={campaignId} value={form.sources} onAdd={(source) => set("sources", [...form.sources, source])} />}
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                        <label className="flex items-center gap-2 text-sm">
+                            <Checkbox checked={form.timeline} onCheckedChange={(checked) => set("timeline", checked)} aria-label="Mostrar na cronologia" />
+                            Mostrar na cronologia
+                        </label>
+                        {form.timeline && (
+                            <div className="grid gap-2 sm:grid-cols-[8rem_1fr]">
+                                <Input type="number" aria-label="Ordem na cronologia" value={form.timelineOrder} onChange={(event) => set("timelineOrder", event.target.value)} />
+                                <Input aria-label="Data ou marco (ex.: Dia 3, inverno)" placeholder="Data ou marco (ex.: Dia 3, inverno)" value={form.timelineLabel} maxLength={JOURNAL_LIMITS.timelineLabel} onChange={(event) => set("timelineLabel", event.target.value)} />
+                            </div>
+                        )}
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                        <Label>Quem vê depois de publicada</Label>
+                        <GlassSelector options={JOURNAL_VISIBILITY_MODES.map((mode) => ({ value: mode, label: JOURNAL_VISIBILITY_LABELS[mode] }))} value={form.mode} onChange={(value) => set("mode", value as JournalVisibilityMode)} size="sm" layoutId="journal-editor-visibility" />
+                        {form.mode === "members" && (
+                            <div className="grid gap-1.5 sm:grid-cols-2" role="group" aria-label="Destinatários">
+                                {members.length === 0 && <p className="text-xs text-white/50">Nenhum jogador na campanha ainda.</p>}
+                                {members.map((member) => (
+                                    <label key={member.memberId} className="flex items-center gap-2 text-sm">
+                                        <Checkbox
+                                            checked={form.memberIds.includes(member.memberId)}
+                                            onCheckedChange={(checked) => set("memberIds", checked ? [...form.memberIds, member.memberId] : form.memberIds.filter((id) => id !== member.memberId))}
+                                            aria-label={member.name}
+                                        />
+                                        {member.name}
+                                    </label>
+                                ))}
+                            </div>
+                        )}
+                        {missingMembers && <p className="text-xs text-amber-300">Escolha ao menos um destinatário.</p>}
+                    </div>
+                </div>
+                {conflict && (
+                    <div className="mt-3 rounded-lg border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-200" role="alert" data-testid="journal-editor-conflict">
+                        Esta entrada mudou em outra aba. Seu texto continua aqui; confirme para salvar por cima da versão atual.
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="ml-2"
+                            onClick={() =>
+                                void onReload().then((current) => {
+                                    if (current === null) return
+                                    setRevision(current)
+                                    setConflict(false)
+                                })
+                            }
+                        >
+                            Usar a versão atual como base
+                        </Button>
+                    </div>
+                )}
+                {error && (
+                    <p className="mt-3 text-xs text-destructive" role="alert">
+                        {error}
+                    </p>
+                )}
+                <GlassModalFooter className="mt-4">
+                    <Button variant="ghost" onClick={close} disabled={pending}>
+                        Cancelar
+                    </Button>
+                    <Button onClick={save} disabled={pending || !form.title.trim() || missingMembers} data-testid="journal-entry-save">
+                        {pending && <Loader2 className="animate-spin" aria-hidden />} Salvar rascunho
+                    </Button>
+                </GlassModalFooter>
+            </GlassModalContent>
+            <ConfirmDialog open={discard} onOpenChange={setDiscard} title="Descartar alterações?" description="O que você mudou nesta entrada será perdido." confirmLabel="Descartar" variant="destructive" onConfirm={onClose} />
+        </GlassModal>
+    )
+}

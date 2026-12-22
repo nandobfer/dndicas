@@ -1,0 +1,266 @@
+import { randomUUID } from "node:crypto"
+import mongoose, { type ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { dbConnect, recordAudit } from "@/lib/db"
+import type { AcaoAuditoriaTipo } from "@/lib/audit/record"
+import { copyFile } from "@/lib/storage/s3"
+import { MemberModel } from "../../models"
+import { Assets } from "../../models/media"
+import { Characters, Npcs } from "../../models/preparation"
+import { sessions } from "../../models/recordings"
+import { JournalEntries, JournalVersions, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
+import { JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
+import type { JournalEntryInput } from "../../journal/schema"
+import type { JournalEntryPage, JournalVersionDto } from "../../journal/types"
+import { missing, requireActiveCampaign } from "../access"
+import { cleanup } from "../covers"
+import { entryDraftDto, entryDtos, searchText } from "./dto"
+import { notifyJournal } from "./realtime"
+import { journalVisibilityFilter, kindField, loadViewer, recentSort, recordingFilter, type JournalViewer } from "./visibility"
+
+/** Entradas do diário (DND-102): rascunho do mestre, publicação, versões, restauração e exclusão lógica. */
+
+export const conflict = () => new DomainError(409, "A entrada mudou desde que você abriu. Atualize e confira antes de salvar.", "REVISION_CONFLICT")
+export const ownerOnly = () => new DomainError(403, "Somente o mestre pode fazer isso.", "OWNER_ONLY")
+const invalid = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
+
+/** Transação do mestre: revalida dono, vínculo e campanha ativa dentro da sessão. */
+export async function ownerTransaction<T>(campaignId: string, userId: string, fn: (viewer: JournalViewer, session: ClientSession) => Promise<T>): Promise<T> {
+    await dbConnect()
+    return mongoose.connection.transaction(async (session) => {
+        const viewer = await loadViewer(campaignId, userId, session)
+        if (!viewer.owner) throw ownerOnly()
+        requireActiveCampaign(viewer.status)
+        return fn(viewer, session)
+    })
+}
+
+function contentFrom(input: JournalEntryInput): JournalEntryContent {
+    const tags = [...new Set(input.tags)]
+    const base = { title: input.title, body: input.body, tags }
+    return {
+        status: input.status,
+        ...base,
+        relations: input.relations,
+        attachments: [...new Set(input.attachments)],
+        subject: input.subject,
+        sources: input.sources,
+        timeline: input.timeline,
+        search: searchText(base),
+    }
+}
+
+/** Confere que as referências do rascunho existem nesta campanha (outra campanha nunca passa). */
+async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, selfId: string | null, session: ClientSession) {
+    const relations = [...new Set(input.relations.map((relation) => relation.entryId))].filter((id) => id !== selfId)
+    if (relations.length !== input.relations.filter((relation) => relation.entryId !== selfId).length) throw invalid("Há relações repetidas.")
+    if (relations.length && (await JournalEntries.countDocuments({ campaignId: viewer.campaignId, deletedAt: null, _id: { $in: relations } }).session(session)) !== relations.length) throw invalid("Uma relação aponta para uma entrada que não existe mais.")
+    const assets = [...new Set(input.attachments)]
+    if (assets.length && (await Assets.countDocuments({ campaignId: viewer.campaignId, status: "ready", _id: { $in: assets } }).session(session)) !== assets.length) throw invalid("Um anexo não está mais na biblioteca da campanha.")
+    if (input.subject) {
+        const model = input.subject.kind === "character" ? Characters : Npcs
+        if (!(await (model as typeof Npcs).exists({ _id: input.subject.id, campaignId: viewer.campaignId, active: true }).session(session))) throw invalid("O personagem ou NPC vinculado não existe mais.")
+    }
+    const recordings = [...new Set(input.sources.map((source) => source.recordingId))]
+    if (recordings.length && (await sessions().countDocuments({ ...recordingFilter(viewer), _id: { $in: recordings } }, { session })) !== recordings.length) throw invalid("Uma sessão gravada citada não está disponível.")
+    const members = [...new Set(input.visibility.memberIds)]
+    if (input.visibility.mode === "members" && (await MemberModel.countDocuments({ campaignId: viewer.campaignId, status: "joined", role: "player", _id: { $in: members } }).session(session)) !== members.length) throw invalid("Um destinatário não participa mais da campanha.")
+}
+
+const visibilityOf = (input: JournalEntryInput) => ({ mode: input.visibility.mode, memberIds: input.visibility.mode === "members" ? [...new Set(input.visibility.memberIds)] : [] })
+
+async function audit(viewer: JournalViewer, entryId: string, acao: AcaoAuditoriaTipo, action: string, extra: Record<string, unknown> = {}) {
+    // Só ids, ação e versão: título e corpo nunca entram na auditoria nem nos logs.
+    await recordAudit({ userId: viewer.userId, entidade: "EntradaDiarioCampanha", entidadeId: entryId, acao, depois: { campaignId: viewer.campaignId, action, ...extra } })
+}
+
+export interface EntryListOptions {
+    kinds?: JournalEntryKind[]
+    status?: JournalEntryStatus | null
+    cursor?: string | null
+    limit?: number
+}
+
+export async function listEntries(viewer: JournalViewer, options: EntryListOptions = {}): Promise<JournalEntryPage> {
+    const limit = Math.min(JOURNAL_LIMITS.page, Math.max(1, options.limit ?? JOURNAL_LIMITS.page))
+    const skip = Math.max(0, Number(options.cursor) || 0)
+    const statusField = viewer.owner ? "draft.status" : "publication.status"
+    const filter = {
+        ...journalVisibilityFilter(viewer),
+        ...(options.kinds?.length ? { [kindField(viewer)]: { $in: options.kinds } } : {}),
+        ...(options.status ? { [statusField]: options.status } : {}),
+    }
+    const docs = await JournalEntries.find(filter).sort(recentSort(viewer)).skip(skip).limit(limit + 1).lean<JournalEntryDoc[]>()
+    return { items: await entryDtos(viewer, docs.slice(0, limit)), next: docs.length > limit ? String(skip + limit) : null }
+}
+
+export async function findVisibleEntry(viewer: JournalViewer, entryId: string) {
+    if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
+    const doc = await JournalEntries.findOne({ ...journalVisibilityFilter(viewer), _id: entryId }).lean<JournalEntryDoc>()
+    if (!doc) throw missing()
+    return doc
+}
+
+export async function getEntry(viewer: JournalViewer, entryId: string) {
+    const [dto] = await entryDtos(viewer, [await findVisibleEntry(viewer, entryId)])
+    if (!dto) throw missing()
+    return dto
+}
+
+export async function getEntryDraft(viewer: JournalViewer, entryId: string) {
+    if (!viewer.owner) throw missing()
+    return entryDraftDto(await findVisibleEntry(viewer, entryId))
+}
+
+export async function createEntry(campaignId: string, userId: string, operation: string, input: JournalEntryInput) {
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const existing = await JournalEntries.findOne({ campaignId: viewer.campaignId, createdBy: userId, operation }).session(session).lean<JournalEntryDoc>()
+        if (existing) return { viewer, id: String(existing._id), created: false }
+        await checkReferences(viewer, input, null, session)
+        const [doc] = await JournalEntries.create(
+            [{ campaignId: viewer.campaignId, kind: input.kind, draft: contentFrom(input), publication: null, visibility: visibilityOf(input), revision: 1, dirty: true, createdBy: userId, updatedBy: userId, operation, deletedAt: null }],
+            { session },
+        )
+        return { viewer, id: String(doc!._id), created: true }
+    })
+    if (result.created) {
+        await audit(result.viewer, result.id, "CRIAR", "criar")
+        await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "owner" })
+    }
+    return getEntryDraft(await loadViewer(campaignId, userId), result.id)
+}
+
+/** Atualiza o rascunho. A visibilidade vale na hora (inclusive para a versão já publicada). */
+export async function updateEntry(campaignId: string, userId: string, entryId: string, revision: number, input: JournalEntryInput) {
+    if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const before = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
+        if (!before) throw missing()
+        if (before.revision !== revision) throw conflict()
+        await checkReferences(viewer, input, entryId, session)
+        const visibility = visibilityOf(input)
+        const updated = await JournalEntries.updateOne(
+            { _id: entryId, revision },
+            { $set: { kind: input.kind, draft: contentFrom(input), visibility, dirty: true, updatedBy: userId }, $inc: { revision: 1 } },
+            { session },
+        )
+        if (!updated.modifiedCount) throw conflict()
+        return { viewer, before, visibility }
+    })
+    const { viewer, before, visibility } = result
+    const visibilityChanged = before.visibility.mode !== visibility.mode || before.visibility.memberIds.join() !== visibility.memberIds.join()
+    await audit(viewer, entryId, "ATUALIZAR", "editar", { visibility: visibility.mode, recipients: visibility.memberIds.length })
+    await notifyJournal(viewer.campaignId, viewer.ownerId, before.publication && visibilityChanged ? { kind: "visibility", before: before.visibility, after: visibility } : { kind: "owner" })
+    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+}
+
+/**
+ * Nome e retrato do vínculo copiados para a publicação: mudanças posteriores na preparação privada só chegam aos jogadores
+ * numa nova publicação. O arquivo é uma cópia própria (o original é apagado quando o mestre troca o retrato).
+ */
+async function subjectSnapshot(campaignId: string, subject: JournalEntryContent["subject"]): Promise<JournalEntryContent["subject"]> {
+    if (!subject) return null
+    const find = { _id: subject.id, campaignId, active: true }
+    const row =
+        subject.kind === "character"
+            ? await Characters.findOne(find).select({ "sheet.name": 1, portraitKey: 1 }).lean()
+            : await Npcs.findOne(find).select({ "statBlock.name": 1, portraitKey: 1 }).lean()
+    if (!row) return null
+    const source = ("sheet" in row ? row.sheet : "statBlock" in row ? row.statBlock : undefined) as { name?: string } | undefined
+    let portraitKey: string | null = null
+    if (row.portraitKey) {
+        portraitKey = `campaigns/${campaignId}/journal/${randomUUID()}`
+        await copyFile(row.portraitKey, portraitKey)
+    }
+    return { kind: subject.kind, id: subject.id, name: source?.name || (subject.kind === "character" ? "Personagem" : "NPC"), portraitKey }
+}
+
+const dropPortrait = async (doc: Pick<JournalEntryDoc, "publication">) => {
+    if (doc.publication?.subject?.portraitKey) await cleanup(doc.publication.subject.portraitKey)
+}
+
+export async function publishEntry(campaignId: string, userId: string, entryId: string, revision: number, correction: string) {
+    if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
+    // O storage fica fora da transação, que confere de novo o dono e a revisão (o vínculo faz parte do rascunho).
+    await dbConnect()
+    const owner = await loadViewer(campaignId, userId)
+    if (!owner.owner) throw ownerOnly()
+    requireActiveCampaign(owner.status)
+    const current = await findVisibleEntry(owner, entryId)
+    if (current.revision !== revision) throw conflict()
+    const subject = await subjectSnapshot(owner.campaignId, current.draft.subject)
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
+        if (!doc) throw missing()
+        if (doc.revision !== revision) throw conflict()
+        // A sequência vem do histórico: despublicar zera a publicação, mas não as versões.
+        const last = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId }).sort({ version: -1 }).select({ version: 1 }).session(session).lean()
+        const version = (last?.version ?? 0) + 1
+        const publishedAt = new Date()
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: { ...doc.draft, kind: doc.kind, subject, version, publishedAt }, dirty: false, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        await JournalVersions.create([{ campaignId: viewer.campaignId, entryId, version, snapshot: { ...doc.draft, kind: doc.kind }, visibility: doc.visibility, correction, publishedBy: userId, publishedAt }], { session })
+        return { viewer, doc, version }
+    }).catch(async (error: unknown) => {
+        if (subject?.portraitKey) await cleanup(subject.portraitKey)
+        throw error
+    })
+    await dropPortrait(result.doc)
+    await audit(result.viewer, entryId, "PUBLICAR", result.version > 1 ? "corrigir" : "publicar", { version: result.version, correction: Boolean(correction) })
+    await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "visibility", before: result.doc.visibility, after: result.doc.visibility })
+    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+}
+
+export async function unpublishEntry(campaignId: string, userId: string, entryId: string, revision: number) {
+    if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
+        if (!doc) throw missing()
+        if (doc.revision !== revision) throw conflict()
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { publication: null, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        return { viewer, doc }
+    })
+    await dropPortrait(result.doc)
+    await audit(result.viewer, entryId, "ATUALIZAR", "despublicar")
+    await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, { kind: "visibility", before: result.doc.visibility, after: null })
+    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+}
+
+export async function deleteEntry(campaignId: string, userId: string, entryId: string, revision: number) {
+    if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
+        if (!doc) throw missing()
+        if (doc.revision !== revision) throw conflict()
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { deletedAt: new Date(), updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        return { viewer, doc }
+    })
+    await dropPortrait(result.doc)
+    await audit(result.viewer, entryId, "EXCLUIR", "excluir")
+    await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, result.doc.publication ? { kind: "visibility", before: result.doc.visibility, after: null } : { kind: "owner" })
+    return null
+}
+
+export async function listVersions(viewer: JournalViewer, entryId: string): Promise<JournalVersionDto[]> {
+    if (!viewer.owner) throw missing()
+    await findVisibleEntry(viewer, entryId)
+    const rows = await JournalVersions.find({ campaignId: viewer.campaignId, entryId }).sort({ version: -1 }).limit(100).lean()
+    return rows.map((row) => ({ version: row.version, publishedAt: new Date(row.publishedAt).toISOString(), correction: row.correction ?? "", title: row.snapshot.title }))
+}
+
+/** Restaura uma versão publicada no rascunho (o publicado só muda ao publicar de novo). */
+export async function restoreVersion(campaignId: string, userId: string, entryId: string, version: number, revision: number) {
+    if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
+    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
+        if (!doc) throw missing()
+        if (doc.revision !== revision) throw conflict()
+        const snapshot = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId, version }).session(session).lean()
+        if (!snapshot) throw missing()
+        const { kind, ...draft } = snapshot.snapshot
+        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind: kind ?? doc.kind, draft, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+        return viewer
+    })
+    await audit(result, entryId, "RESTAURAR", "restaurar", { version })
+    await notifyJournal(result.campaignId, result.ownerId, { kind: "owner" })
+    return getEntryDraft(await loadViewer(campaignId, userId), entryId)
+}

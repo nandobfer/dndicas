@@ -1,0 +1,64 @@
+import { z } from "zod"
+import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS as L, JOURNAL_QUEST_STATUSES, JOURNAL_VISIBILITY_MODES, statusesOf } from "./constants"
+
+const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.")
+const uuidLike = z.string().min(1).max(80)
+const text = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`)
+
+export const journalVisibilitySchema = z.strictObject({
+    mode: z.enum(JOURNAL_VISIBILITY_MODES),
+    memberIds: z.array(objectId).max(L.members).default([]),
+})
+
+export const journalSourceSchema = z.strictObject({
+    kind: z.literal("recording"),
+    recordingId: uuidLike,
+    at: z.number().int().nonnegative().nullable().default(null),
+    lineId: uuidLike.nullable().default(null),
+})
+
+export const journalEntryInputSchema = z
+    .strictObject({
+        kind: z.enum(JOURNAL_ENTRY_KINDS),
+        status: z.enum([...JOURNAL_QUEST_STATUSES, ...JOURNAL_BEING_STATUSES]).nullable().default(null),
+        title: text(L.title).min(1, "Dê um título à entrada."),
+        body: text(L.body).default(""),
+        tags: z.array(text(L.tag).min(1)).max(L.tags).default([]),
+        relations: z.array(z.strictObject({ entryId: objectId, label: text(L.relationLabel).default("") })).max(L.relations).default([]),
+        attachments: z.array(objectId).max(L.attachments).default([]),
+        subject: z.strictObject({ kind: z.enum(["character", "npc"]), id: objectId }).nullable().default(null),
+        sources: z.array(journalSourceSchema).max(L.sources).default([]),
+        timeline: z.strictObject({ order: z.number().int().min(-1_000_000).max(1_000_000), label: text(L.timelineLabel).default("") }).nullable().default(null),
+        visibility: journalVisibilitySchema.default({ mode: "master", memberIds: [] }),
+    })
+    .superRefine((value, ctx) => {
+        if (value.status && !statusesOf(value.kind).includes(value.status)) ctx.addIssue({ code: "custom", path: ["status"], message: "Situação inválida para este tipo." })
+        if (value.visibility.mode === "members" && value.visibility.memberIds.length === 0) ctx.addIssue({ code: "custom", path: ["visibility"], message: "Escolha ao menos um destinatário." })
+    })
+export type JournalEntryInput = z.infer<typeof journalEntryInputSchema>
+
+export const journalPublishSchema = z.strictObject({ correction: text(L.correction).default("") })
+
+export const journalStateInputSchema = z.strictObject({
+    scene: text(L.stateField).default(""),
+    location: text(L.stateField).default(""),
+    situation: text(L.stateField).default(""),
+    pendingDecision: text(L.stateField).default(""),
+})
+export type JournalStateInput = z.infer<typeof journalStateInputSchema>
+
+export const journalNoteInputSchema = z.strictObject({
+    title: text(L.noteTitle).min(1, "Dê um título à nota."),
+    body: text(L.noteBody).default(""),
+    entryId: objectId.nullable().default(null),
+    sharedWithMaster: z.boolean().default(false),
+})
+export type JournalNoteInput = z.infer<typeof journalNoteInputSchema>
+
+export const journalQuerySchema = z
+    .string()
+    .trim()
+    .min(L.queryMin, `Digite ao menos ${L.queryMin} caracteres para buscar.`)
+    .max(L.queryMax, `A busca aceita até ${L.queryMax} caracteres.`)
+
+export const journalObjectId = objectId

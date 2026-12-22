@@ -22,6 +22,17 @@ export async function setMyColor(id: string, userId: string, primaryColor: strin
     return { primaryColor }
 }
 
+/** Diário (DND-102): quem perde o vínculo tem a resposta em andamento do agente de consulta interrompida. */
+async function abortJournalAgentTurns(campaignId: string, userId: string) {
+    try {
+        const [{ OpexSession }, { abortTurn }] = await Promise.all([import("@/lib/db/models/Opex"), import("@/features/opex-agent/server/hub")])
+        const running = await OpexSession.find({ userId, campaignId, status: "running" }).select({ _id: 1 }).lean()
+        for (const session of running) abortTurn(String(session._id), "Acesso à campanha encerrado")
+    } catch {
+        // O turno também é negado na próxima ferramenta (revalidação do escopo).
+    }
+}
+
 /** Sem alvo, a operação é uma saída voluntária. Só o mestre pode remover por id. */
 export async function removeMember(requestId: string, userId: string, memberId?: string) {
     await dbConnect()
@@ -56,6 +67,13 @@ export async function removeMember(requestId: string, userId: string, memberId?:
             { $pull: { recipients: String(target._id) }, $inc: { revision: 1 } },
             { session },
         )
+        // Diário (DND-102): quem sai perde as concessões por destinatário; voltar por convite não as devolve.
+        const { JournalEntries } = await import("../models/journal")
+        await JournalEntries.updateMany(
+            { campaignId: id, "visibility.memberIds": String(target._id) },
+            { $pull: { "visibility.memberIds": String(target._id) }, $inc: { revision: 1 } },
+            { session },
+        )
         await (await import("./exploration")).forget({ campaignId: id, memberId: String(target._id) }, session)
         const filter = { campaignId: id, controllerMemberId: String(target._id) }
         const controls = await Npcs.distinct("_id", filter).session(session)
@@ -73,6 +91,7 @@ export async function removeMember(requestId: string, userId: string, memberId?:
     })
     clearTools(revoked.id)
     scheduleReview(revoked.id)
+    await abortJournalAgentTurns(revoked.id, revoked.userId)
     await changed(
         revoked.id,
         userId,
