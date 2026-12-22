@@ -20,7 +20,8 @@ vi.mock("@/features/dice-roller/visual/preview-surface", () => ({
     },
 }))
 export const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
-export function mount() {
+/** A barra começa recolhida; por padrão, o teste já a expande. */
+export function mount(expand = true) {
     const client = new QueryClient(),
         campaign = { id: "c", me: { id: "m", userId: "p", primaryColor: "#00ff00" } } as Campaign
     const room = new TableSession(campaign, "s", 1, client, vi.fn()),
@@ -45,5 +46,6 @@ export function mount() {
             <Page />
         </QueryClientProvider>,
     )
+    if (expand) click("Expandir dados")
     return send
 }
