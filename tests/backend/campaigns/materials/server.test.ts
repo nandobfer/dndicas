@@ -235,6 +235,27 @@ describe("recebimento", () => {
         expect(await hitsOf("Vladimir Kasimir")).toEqual([])
     })
 
+    it("as cópias de uma linha dividida não tiram outro material da pesquisa geral", async () => {
+        const line = `castelo;${"palavra ".repeat(7465)}Strahd ${"palavra ".repeat(600)}`
+        const sent = [await send("a.csv", `lugar;nota\n${line}`), await send("b.csv", `nota;lugar\n${line}`)]
+        await drain()
+        // A planilha cuja versão vem primeiro ganha 200 linhas longas, com o nome no pedaço e na cópia do seguinte.
+        const [first, second] = await versions().find({ material: { $in: sent.map(({ material }) => material.id) } }).sort({ _id: 1 }).toArray()
+        const pair = await parts().find({ version: first!._id, line: { $exists: true } }).sort({ n: 1 }).toArray()
+        expect(pair.map(({ text: body, overlap = 0 }) => [body.includes("Strahd"), body.lastIndexOf("Strahd") < overlap])).toEqual([[true, false], [true, true]])
+        await parts().insertMany(
+            Array.from({ length: 199 }, (_, i) =>
+                pair.map((row, k) => {
+                    const cut = (value: string) => (k ? value.slice(0, 300) : value.slice(-300))
+                    return { ...row, _id: `${row._id}:${i}`, n: 10 + i * 2 + k, line: `Planilha:${10 + i}`, text: cut(row.text), fold: cut(row.fold) }
+                }),
+            ).flat(),
+        )
+        const { groups } = await search("Strahd")
+        expect(groups.map(({ material }) => material.id).sort()).toEqual([first!.material, second!.material].sort())
+        expect(groups.find(({ material }) => material.id === second!.material)!.hits).toHaveLength(1)
+    })
+
     it("a página que passa do teto diz quanto ficou de fora", async () => {
         const { material } = await send("densa.pdf", pdf([{ text: Array.from({ length: 80 }, (_, i): [number, string] => [1, `${i} `.padEnd(900, "a")]) }]))
         await drain()
@@ -380,6 +401,19 @@ describe("leitura por IA", () => {
         await drain()
         expect(callsOf("vision")).toHaveLength(1)
         expect(await marked(2)).toEqual(found)
+    })
+
+    it("sumário parcial do arquivo: o capítulo que só a IA reconhece entra na ordem e abre no trecho", async () => {
+        const scanned = { image: [120, 80, 40] as [number, number, number], text: [[11, "Encontros na estrada"], [11, "Capítulo 3"]] as [number, string][] }
+        ai.generate.mockImplementation(async ({ files: sent }: { files?: unknown[] }) => ({ text: sent ? vision({ text: "Encontros na estrada\nCapítulo 3", headings: ["Capítulo 3"], tables: ["Encontros na estrada"] }) : `{"category":"adventure"}` }))
+        const { material } = await send("parcial.pdf", pdf([{ text: [...filler("a Vila"), [11, "Consulte o capítulo 3."]] }, scanned, { text: filler("o Fim") }], [["Abertura", 1], ["Encerramento", 3]]))
+        await drain()
+        const { marks: found } = await opened(material.id)
+        const chapters = found.filter(({ type }) => type === "chapter")
+        expect(chapters.map(({ title, part: n }) => [title, n])).toEqual([["Abertura", 1], ["Capítulo 3", 2], ["Encerramento", 3]])
+        const { title, start, part: n } = chapters[1]!
+        expect((await part(material.id, n)).text.slice(start!, start! + title.length)).toBe("Capítulo 3")
+        expect(found.find(({ type }) => type === "reference")).toMatchObject({ part: 1, target: 2 })
     })
 
     it("só com a transcrição no ar, o áudio acima do limite é confirmado e lido", async () => {

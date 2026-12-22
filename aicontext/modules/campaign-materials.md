@@ -48,6 +48,8 @@ trocada em silêncio. Se o material foi juntado a outro (`movedTo`), a referênc
 - Nativo ou digitalizado é decidido **por página**. O texto nativo nunca é trocado pelo da IA: numa página mista, o que ela leu entra
   depois dele, a partir de `aiFrom`, e a tela mostra os dois separados. Títulos e tabelas que ela reconhece valem também quando estão
   no texto nativo, mesmo que ela não acrescente nenhum texto.
+- Capítulos e seções vêm do sumário do PDF; sem ele, do tamanho da letra. Os títulos que a IA reconhece (`Heading.ai`) completam um
+  sumário parcial, na ordem das páginas, sem repetir o que já está nele. O sumário da tela abre a página no lugar do título.
 - Texto longo é dividido em várias partes, sem perder nada; uma linha de planilha maior que uma parte vira partes da mesma linha
   (mesmo `line`), cada uma começando com o fim da anterior (`overlap`): um termo na divisão é achado inteiro, e uma vez só. A
   página de PDF é indivisível: o que passa de `partChars` fica de fora e é contado em `cut`, que a tela mostra.

@@ -202,8 +202,12 @@ export function readingOf(kind: VersionDoc["kind"], part: Pick<PartDoc, "text" |
         return start < 0 ? [] : [{ title: clean.slice(0, 160), start }]
     }
     const added = <T extends { start: number }>(before: readonly T[], found: readonly T[]) => [...before, ...found.filter(({ start }) => !before.some((row) => row.start === start))]
+    const seen = output.headings.flatMap(locate)
     const marks = {
-        headings: added(part.headings, output.headings.flatMap(locate).map((heading): Heading => ({ ...heading, level: 2 }))),
+        headings: added(
+            part.headings.map((heading): Heading => (seen.some(({ start }) => start === heading.start) ? { ...heading, ai: true } : heading)),
+            seen.map((heading): Heading => ({ ...heading, level: 2, ai: true })),
+        ),
         tables: added(part.tables, output.tables.flatMap(locate)),
     }
     // Nenhum texto além do que já estava no arquivo: a página continua sendo dele, com os títulos e as tabelas reconhecidos.

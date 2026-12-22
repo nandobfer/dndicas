@@ -10,7 +10,7 @@ import { currentVersions } from "./review"
 
 const PER_MATERIAL = 50
 const PARTS = 400
-type Found = Pick<PartDoc, "version" | "n" | "label" | "text" | "fold" | "method" | "aiFrom" | "overlap" | "lines">
+type Found = Pick<PartDoc, "version" | "n" | "label" | "text" | "method" | "aiFrom" | "overlap" | "lines">
 
 /** Instante da fala em que o trecho começa: as linhas do áudio estão no texto, uma por linha. */
 export function instantOf(lines: PartDoc["lines"], start: number): number | undefined {
@@ -37,13 +37,20 @@ export async function searchMaterials(master: Master, input: z.infer<typeof sear
     const versionIds = [...scope].filter(([, id]) => docs.some((doc) => doc._id === id)).map(([id]) => id)
     if (!versionIds.length) return { groups: [], more: false }
 
-    const run = (filter: object) =>
-        parts()
+    const run = async (filter: object) => {
+        const out: (Found & { ranges: ReturnType<typeof findMatches> })[] = []
+        const cursor = parts()
             .find({ version: { $in: versionIds }, ...filter }, { maxTimeMS: 15000 })
             .sort({ version: 1, n: 1 })
-            .limit(PARTS + 1)
-            .project<Found>({ version: 1, n: 1, label: 1, text: 1, fold: 1, method: 1, aiFrom: 1, overlap: 1, lines: 1 })
-            .toArray()
+            .project<Found>({ version: 1, n: 1, label: 1, text: 1, method: 1, aiFrom: 1, overlap: 1, lines: 1 })
+        for await (const row of cursor) {
+            // O que cabe na repetição já foi apontado na parte anterior: a cópia não vira resultado nem ocupa lugar no teto.
+            const ranges = findMatches(row.text, input.q, PER_MATERIAL).filter(({ end }) => end > (row.overlap ?? 0))
+            if (ranges.length) out.push({ ...row, ranges })
+            if (out.length > PARTS) break
+        }
+        return out
+    }
     const words = wordPatterns(input.q)
     let rows = await run({ fold: { $regex: phrasePattern(input.q) } })
     if (!rows.length && words.length > 1) {
@@ -84,9 +91,7 @@ export async function searchMaterials(master: Master, input: z.infer<typeof sear
         groups.set(materialId, [...list, { ...hit, ref: { materialId: source.material, version: source.version, ...hit.ref } }])
     }
     for (const row of rows.slice(0, PARTS))
-        for (const range of findMatches(row.text, input.q, PER_MATERIAL)) {
-            // Já apontado na parte anterior, que termina com o mesmo texto.
-            if (range.end <= (row.overlap ?? 0)) continue
+        for (const range of row.ranges) {
             const at = instantOf(row.lines, range.start)
             add(row.version, { ref: { part: row.n, ...range, ...(at !== undefined ? { at } : {}) }, label: row.label, ...snippet(row.text, range), ai: !!row.method && row.method !== "native" && range.end > (row.aiFrom ?? 0) })
         }

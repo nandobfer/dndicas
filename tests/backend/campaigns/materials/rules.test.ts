@@ -84,6 +84,31 @@ describe("estrutura", () => {
         expect(marks.filter((mark) => mark.type === "reference")).toEqual([expect.objectContaining({ part: 2, target: 1 })])
         expect([numberOf("xiv"), numberOf("7"), numberOf("abc")]).toEqual([14, 7, null])
     })
+    it("os títulos lidos pela IA completam o sumário do arquivo, sem repetir o que já está nele", () => {
+        const head = (title: string, over = {}) => ({ title, level: 2, start: 0, ai: true, ...over })
+        const read: Record<number, ReturnType<typeof head>[]> = {
+            2: [head("Só letra grande", { ai: false })],
+            4: [head("Capítulo 1"), head("A Vila", { start: 20 })],
+            // Cabeçalho repetido no alto da página.
+            5: [head("CAPÍTULO I"), head("Tesouro", { start: 20 })],
+            6: [head("Capítulo 2: A Estrada"), head("Tesouro", { start: 30 })],
+            7: [head("Capítulo 2"), head("Tesouro", { start: 30 })],
+            9: [head("Capítulo 1: O Retorno")],
+        }
+        const parts = Array.from({ length: 9 }, (_, i) => ({ ...page(i + 1, i ? "Texto." : "Veja o capítulo 2 e o capítulo 1."), headings: read[i + 1] ?? [] }))
+        const outline = [{ title: "Introdução", level: 1, part: 1 }, { title: "1. A Vila", level: 1, part: 4 }, { title: "Parte 2", level: 1, part: 8 }]
+        const marks = buildMarks(parts, outline)
+        expect(marks.filter(({ type }) => type !== "reference").map(({ type, title, part }) => [part, type, title])).toEqual([
+            [1, "chapter", "Introdução"],
+            [4, "chapter", "1. A Vila"],
+            [5, "section", "Tesouro"],
+            [6, "chapter", "Capítulo 2: A Estrada"],
+            [6, "section", "Tesouro"],
+            [8, "chapter", "Parte 2"],
+            [9, "chapter", "Capítulo 1: O Retorno"],
+        ])
+        expect(marks.filter(({ type }) => type === "reference").map(({ target }) => target)).toEqual([6, 4])
+    })
     it("reconhece fichas em português e inglês, e não um CA solto", () => {
         expect(findStatBlocks("Troll da Ponte\nGigante Grande, caótico e mau\nCA 15\nPV 84\nFOR 18 DES 13 CON 20 INT 7 SAB 9 CAR 7")).toMatchObject([{ title: "Troll da Ponte" }])
         expect(findStatBlocks("Bridge Troll\nArmor Class 15\nHit Points 84\nSpeed 30 ft.\nChallenge 5")).toHaveLength(1)

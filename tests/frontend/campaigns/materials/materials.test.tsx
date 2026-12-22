@@ -420,8 +420,9 @@ describe("abrir a fonte", () => {
         expect(window.history.length).toBe(steps)
         fireEvent.click(await screen.findByRole("button", { name: "pág. 3" }))
         await waitFor(() => expect(url().get("local")).toBe("3"))
+        // O título tem lugar no texto: abre a página já nele.
         fireEvent.click(screen.getByRole("button", { name: /A Torre/ }))
-        await waitFor(() => expect(url().get("local")).toBe("2"))
+        await waitFor(() => expect(url().get("local")).toBe("2:0-7"))
         const field = screen.getByLabelText("Ir para")
         fireEvent.change(field, { target: { value: "3" } })
         fireEvent.submit(field)

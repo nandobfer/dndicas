@@ -399,7 +399,7 @@ function Side({ campaignId, material, opened: { version, marks, parts }, number,
                               ))
                             : (tab === "outline" ? outline : found).slice(0, limit).map((mark, i) => (
                                   <li key={i}>
-                                      <button type="button" className={row} aria-current={(tab === "outline" ? mark === chapter : mark.part === number) || undefined} onClick={() => move({ part: mark.part })} style={tab === "outline" ? { paddingLeft: `${0.5 + Math.min(3, mark.level - 1) * 0.75}rem` } : undefined}>
+                                      <button type="button" className={row} aria-current={(tab === "outline" ? mark === chapter : mark.part === number) || undefined} onClick={() => move({ part: mark.part, ...(tab === "outline" && mark.start !== null ? { start: mark.start, end: mark.start + mark.title.length } : {}) })} style={tab === "outline" ? { paddingLeft: `${0.5 + Math.min(3, mark.level - 1) * 0.75}rem` } : undefined}>
                                           <span className="min-w-0 flex-1 break-words">{mark.title || MARK_TYPE_LABELS[mark.type]}</span>
                                           <span className="shrink-0 text-xs text-white/40">{tab === "marks" ? `${MARK_TYPE_LABELS[mark.type]} · ${mark.part}` : mark.part}</span>
                                       </button>

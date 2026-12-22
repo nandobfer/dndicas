@@ -11,6 +11,8 @@ export interface Heading {
     /** 1 = capítulo; dali para baixo, seção. */
     level: number
     start: number
+    /** Reconhecido pela IA na página digitalizada: completa o sumário do arquivo quando falta nele. */
+    ai?: boolean
 }
 export interface StructurePart {
     n: number
@@ -114,29 +116,71 @@ export function findReferences(part: StructurePart, printed: ReadonlyMap<string,
     return out
 }
 
+const sameNumber = (a: string, b: string) => a === b || (numberOf(a) !== null && numberOf(a) === numberOf(b))
+
+/** Numeração do título: "Capítulo III: A Torre" ou, sem a palavra, "3. A Torre". */
+function numbering(title: string): { kind: "chapter" | "appendix" | "part"; value: string; name: string; bare: boolean } | null {
+    const folded = foldText(title).replace(/\s+/g, " ").trim()
+    const named = /^(?:(capitulo|cap\.|chapter|parte|part)\s*([0-9]+|[ivxlc]+)|(?:apendice|appendix)\s*([a-h]|[0-9]+|[ivxlc]+))\b[\s.):–—-]*(.*)$/.exec(folded)
+    if (named) return { kind: named[3] ? "appendix" : named[1]!.startsWith("part") ? "part" : "chapter", value: (named[2] ?? named[3])!, name: named[4]!, bare: false }
+    const bare = /^([0-9]{1,2})\s*[.):–-]\s*(\D.*)$/.exec(folded)
+    return bare ? { kind: "chapter", value: bare[1]!, name: bare[2]!, bare: true } : null
+}
+
 function chapterPart(chapters: readonly MarkDto[], kind: "chapter" | "appendix", value: string): number | null {
-    const wanted = numberOf(value)
     for (const mark of chapters) {
-        const title = foldText(mark.title)
-        const named = kind === "chapter" ? /^(?:capitulo|cap\.|chapter)\s*([0-9]+|[ivxlc]+)\b/.exec(title) : /^(?:apendice|appendix)\s*([a-h]|[0-9]+|[ivxlc]+)\b/.exec(title)
-        const bare = kind === "chapter" ? /^([0-9]{1,2})\s*[.):–-]\s*\D/.exec(title) : null
-        const found = (named ?? bare)?.[1]
-        if (found && (found === value || (wanted !== null && numberOf(found) === wanted))) return mark.part
+        const found = numbering(mark.title)
+        if (found?.kind === kind && sameNumber(found.value, value)) return mark.part
     }
     return null
+}
+
+/** O mesmo título, ainda que só um dos dois traga a numeração ou o nome. */
+function sameTitle(a: string, b: string): boolean {
+    const [x, y] = [a, b].map((title) => foldText(title).replace(/\s+/g, " ").trim()) as [string, string]
+    if (x === y) return true
+    const [p, q] = [numbering(a), numbering(b)]
+    if (p && q) return p.kind === q.kind && sameNumber(p.value, q.value) && ((!p.bare && !q.bare) || !p.name || !q.name || p.name === q.name)
+    return p ? p.name === y : !!q && q.name === x
+}
+
+/**
+ * Sumário do arquivo completado, na ordem das páginas, com os títulos que faltam nele. Já está lá o título de uma entrada da
+ * mesma página ou do capítulo ou da seção ainda em curso: é o que se repete no alto de cada página.
+ */
+function complete(outline: readonly MarkDto[], read: readonly MarkDto[], room: number): MarkDto[] {
+    const out = [...outline]
+    for (const mark of read) {
+        if (out.length - outline.length >= room) break
+        const at = out.reduce((best, { part }, i) => (part <= mark.part && (best < 0 || part >= out[best]!.part) ? i : best), -1)
+        let known = false
+        let level = Infinity
+        for (let i = at; i >= 0 && !known && (level > 1 || out[i]!.part === mark.part); i--) {
+            const row = out[i]!
+            if (row.part === mark.part || row.level < level) known = sameTitle(row.title, mark.title)
+            level = Math.min(level, row.level)
+        }
+        if (!known) out.splice(at + 1, 0, mark)
+    }
+    return out
 }
 
 /** Marcas do material inteiro, a partir das partes já lidas e do sumário do arquivo. */
 export function buildMarks(parts: readonly StructurePart[], outline: readonly OutlineItem[] = []): MarkDto[] {
     const heads: MarkDto[] = outline.map((item) => ({ type: item.level <= 1 ? "chapter" : "section", title: item.title, level: item.level, part: item.part, start: null, target: null }))
-    if (!heads.length)
-        for (const part of parts)
-            for (const heading of part.headings ?? []) {
+    // Com sumário no arquivo, o tamanho da letra não conta; o que a IA reconheceu completa o que falta nele.
+    const read = parts.flatMap((part) =>
+        [...(part.headings ?? [])]
+            .filter((heading) => !heads.length || heading.ai)
+            .sort((a, b) => a.start - b.start)
+            .map((heading): MarkDto => {
                 const numbered = /^(capitulo|cap\.|chapter|apendice|appendix|parte|part)\s/.test(foldText(heading.title))
-                heads.push({ type: numbered || heading.level <= 1 ? "chapter" : "section", title: heading.title, level: numbered ? 1 : heading.level, part: part.n, start: heading.start, target: null })
-            }
+                return { type: numbered || heading.level <= 1 ? "chapter" : "section", title: heading.title, level: numbered ? 1 : heading.level, part: part.n, start: heading.start, target: null }
+            }),
+    )
     const printed = printedPages(parts)
-    const chapters = heads.filter((mark) => mark.type === "chapter")
+    // O destino de uma referência é, primeiro, o que o sumário do arquivo diz.
+    const chapters = [...heads, ...read].filter((mark) => mark.type === "chapter")
     const rest = parts.flatMap((part): MarkDto[] => {
         const mark = (type: MarkDto["type"], title: string, start: number | null = null): MarkDto => ({ type, title: title.slice(0, 160), level: 0, part: part.n, start, target: null })
         return [
@@ -146,5 +190,7 @@ export function buildMarks(parts: readonly StructurePart[], outline: readonly Ou
             ...findReferences(part, printed, chapters),
         ]
     })
-    return [...heads, ...rest].slice(0, MATERIAL_LIMITS.marks)
+    // Os títulos acrescentados não tiram o lugar das outras marcas.
+    const titles = heads.length ? complete(heads, read, MATERIAL_LIMITS.marks - heads.length - rest.length) : read
+    return [...titles, ...rest].slice(0, MATERIAL_LIMITS.marks)
 }
