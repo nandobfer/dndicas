@@ -19,6 +19,7 @@ import {
 } from "./constants"
 import { aiTextProviderIdWith } from "@nandobfer/integracoes/modules/integrations/ia/ai/schemas"
 import { getAiProvider } from "@/lib/ai/providers"
+import { DEFAULT_OPEX_TOOL_LOADING, OPEX_TOOL_LOADING_MODES } from "./dynamic-tools"
 
 /**
  * Provedor do Agente Opex e do "Entender com IA" (DND-81): qualquer provedor de texto do registro (fixos e customizados),
@@ -107,6 +108,8 @@ export const opexAgentSettingsSchema = z
         disabledTools: z.array(z.string().trim().min(1).max(64)).max(300),
         /** Ajuste por ferramenta (pede ou não confirmação); ausente = padrão pelo risco (só destrutivas). */
         confirmationOverrides: z.record(z.string().trim().min(1).max(64), z.boolean()),
+        /** Entrega das ferramentas ao modelo: sob demanda ou todas em toda etapa. */
+        toolLoading: z.enum(OPEX_TOOL_LOADING_MODES),
         files: opexFilesSettingsSchema,
         anonymous: opexAnonymousSettingsSchema,
     })
@@ -129,6 +132,7 @@ export const DEFAULT_OPEX_AGENT_SETTINGS: OpexAgentSettings = {
     titleInstructions: DEFAULT_OPEX_TITLE_INSTRUCTIONS,
     disabledTools: [],
     confirmationOverrides: {},
+    toolLoading: DEFAULT_OPEX_TOOL_LOADING,
     files: { maxPerMessage: OPEX_FILES_PER_MESSAGE_DEFAULT, maxSizeMb: OPEX_FILE_SIZE_MB_DEFAULT },
     anonymous: DEFAULT_OPEX_ANONYMOUS_SETTINGS,
 }
@@ -136,17 +140,22 @@ export const DEFAULT_OPEX_AGENT_SETTINGS: OpexAgentSettings = {
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Id inválido")
 const messageText = z.string().trim().max(OPEX_MESSAGE_MAX, `Até ${OPEX_MESSAGE_MAX.toLocaleString("pt-BR")} caracteres`)
 
+/** Campanha aberta na tela (lobby, mesa ou diário); o servidor confere o vínculo antes de usar. */
+const campaignContext = objectId.transform((value) => value.toLowerCase()).nullish()
+
 /** Mensagem: texto, arquivos enviados antes (reserva + PUT + confirmação) ou os dois. */
 export const sendOpexMessageSchema = z
     .object({
         text: messageText.default(""),
         fileIds: z.array(objectId).max(OPEX_FILES_PER_MESSAGE_MAX, `Até ${OPEX_FILES_PER_MESSAGE_MAX} arquivos`).default([]),
+        campaignId: campaignContext,
     })
     .refine((value) => value.text.length > 0 || value.fileIds.length > 0, { message: "Escreva uma mensagem ou anexe um arquivo", path: ["text"] })
 export type SendOpexMessageInput = z.infer<typeof sendOpexMessageSchema>
 
 export const createOpexSessionSchema = z.object({
     text: messageText.min(1, "Escreva uma mensagem").optional(),
+    campaignId: campaignContext,
 })
 
 export const updateOpexSessionSchema = z

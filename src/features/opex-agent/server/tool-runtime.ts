@@ -3,6 +3,8 @@ import { loggerFor } from "@/lib/logger"
 import type { OpexConfirmationDto } from "../types"
 import { toolErrorMessage, type OpexTool, type OpexToolContext } from "./tools/define"
 import { needsConfirmation } from "./tools/registry"
+import { OPEX_TOOL_EXECUTE, isOpexMetaTool } from "../dynamic-tools"
+import type { OpexDynamicTurn } from "./dynamic-tools"
 
 /** Saída de ferramenta enviada ao modelo (o resto é cortado com aviso). */
 export const MAX_TOOL_OUTPUT_CHARS = 30_000
@@ -50,45 +52,61 @@ export interface ToolRuntime {
     /** Confirmações pedidas neste turno, por chamada. */
     confirmations: Map<string, OpexConfirmationDto>
     durations: Map<string, number>
+    /** Chamadas que chegaram ao `execute`; o erro de uma chamada da proxy fora daqui é do envelope. */
+    executed: Set<string>
 }
 
 /**
  * Converte as ferramentas do registro em ferramentas da AI SDK (execução no servidor do app).
  * `confirmationOverrides`: ajuste por ferramenta (dono); vazio = só as destrutivas pedem confirmação.
+ * Com `dynamic`, vão ao modelo o núcleo e as meta-ferramentas; a proxy executa a ferramenta real pelo mesmo caminho.
  */
-export function buildToolRuntime(list: readonly OpexTool[], context: OpexToolContext, confirmationOverrides: Readonly<Record<string, boolean>>, hooks: ToolRuntimeHooks): ToolRuntime {
+export function buildToolRuntime(list: readonly OpexTool[], context: OpexToolContext, confirmationOverrides: Readonly<Record<string, boolean>>, hooks: ToolRuntimeHooks, dynamic: OpexDynamicTurn | null = null): ToolRuntime {
     const confirmations = new Map<string, OpexConfirmationDto>()
     const durations = new Map<string, number>()
+    const executed = new Set<string>()
     const tools: ToolSet = {}
-    for (const def of list) {
+
+    /** Caminho único da chamada direta e da proxy, sempre com a ferramenta e a entrada reais. */
+    const run = async (def: OpexTool, input: unknown, toolCallId: string, signal: AbortSignal | undefined) => {
+        const startedAt = Date.now()
+        try {
+            if (!isOpexMetaTool(def.name)) {
+                await hooks.authorize?.(def, def.input.parse(input))
+                if (needsConfirmation(def, confirmationOverrides)) {
+                    const confirmation = await hooks.requestConfirmation(def, input, toolCallId)
+                    confirmations.set(toolCallId, confirmation)
+                    return {
+                        status: "confirmation_required",
+                        actionId: confirmation.actionId,
+                        summary: confirmation.summary,
+                        instruction: "A ação NÃO foi executada: aguarda o usuário clicar em Confirmar ou Cancelar no chat. Diga em uma frase o que será feito e encerre a resposta.",
+                    }
+                }
+            }
+            return compactToolOutput(await def.execute(def.input.parse(input), { ...context, signal: signal ?? context.signal }))
+        } catch (error) {
+            const message = toolErrorMessage(error)
+            log.info({ tool: def.name, sessionId: context.sessionId, err: message }, "[opex] ferramenta falhou")
+            throw new Error(message)
+        } finally {
+            durations.set(toolCallId, Date.now() - startedAt)
+        }
+    }
+
+    for (const def of dynamic?.tools ?? list) {
         tools[def.name] = dynamicTool({
             description: def.description,
             inputSchema: def.input,
             execute: async (input: unknown, options) => {
-                const startedAt = Date.now()
-                try {
-                    await hooks.authorize?.(def, def.input.parse(input))
-                    if (needsConfirmation(def, confirmationOverrides)) {
-                        const confirmation = await hooks.requestConfirmation(def, input, options.toolCallId)
-                        confirmations.set(options.toolCallId, confirmation)
-                        return {
-                            status: "confirmation_required",
-                            actionId: confirmation.actionId,
-                            summary: confirmation.summary,
-                            instruction: "A ação NÃO foi executada: aguarda o usuário clicar em Confirmar ou Cancelar no chat. Diga em uma frase o que será feito e encerre a resposta.",
-                        }
-                    }
-                    const output = await def.execute(def.input.parse(input), { ...context, signal: options.abortSignal ?? context.signal })
-                    return compactToolOutput(output)
-                } catch (error) {
-                    const message = toolErrorMessage(error)
-                    log.info({ tool: def.name, sessionId: context.sessionId, err: message }, "[opex] ferramenta falhou")
-                    throw new Error(message)
-                } finally {
-                    durations.set(options.toolCallId, Date.now() - startedAt)
+                executed.add(options.toolCallId)
+                if (dynamic && def.name === OPEX_TOOL_EXECUTE) {
+                    const call = dynamic.prepareCall(input)
+                    return call.ok ? run(call.tool, call.args, options.toolCallId, options.abortSignal) : call.output
                 }
+                return run(def, input, options.toolCallId, options.abortSignal)
             },
         })
     }
-    return { tools, confirmations, durations }
+    return { tools, confirmations, durations, executed }
 }

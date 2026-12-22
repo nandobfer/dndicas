@@ -98,7 +98,7 @@ export async function visibleSources(viewer: JournalViewer): Promise<{ entries: 
     return { entries: entries.map((row) => ({ id: String(row._id), kind: kindOf(row, viewer) })), notes: notes.map((row) => String(row._id)) }
 }
 
-export async function summary(viewer: JournalViewer, canUseAgent: boolean): Promise<JournalSummaryDto> {
+export async function summary(viewer: JournalViewer): Promise<JournalSummaryDto> {
     const filter = journalVisibilityFilter(viewer)
     const statusPath = viewer.owner ? "draft.status" : "publication.status"
     const [campaign, me, grouped, notes, state, quests, images] = await Promise.all([
@@ -117,7 +117,6 @@ export async function summary(viewer: JournalViewer, canUseAgent: boolean): Prom
         color: me?.primaryColor ?? "#60a5fa",
         status: (campaign?.status as "active" | "archived") ?? viewer.status,
         canEdit: viewer.owner && viewer.status === "active",
-        canUseAgent,
         myMemberId: viewer.memberId,
         counts: { ...counts, notes, images: images.length },
         state: stateDto(viewer, state),

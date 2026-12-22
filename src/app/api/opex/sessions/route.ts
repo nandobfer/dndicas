@@ -20,6 +20,6 @@ export const POST = withRoute(async ({ req }) => {
     if (!body.ok) return body.response
     const actorId = actorIdOf(scope)
     const session = await createSession(actorId, scope)
-    const message = body.data.text ? await sendMessage(session.id, { text: body.data.text }, actorId, scope, { ip: clientIpOf(req.headers) }) : null
+    const message = body.data.text ? await sendMessage(session.id, { text: body.data.text, campaignId: body.data.campaignId }, actorId, scope, { ip: clientIpOf(req.headers) }) : null
     return created({ session, message })
 })

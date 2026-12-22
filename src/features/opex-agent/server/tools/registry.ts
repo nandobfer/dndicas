@@ -1,4 +1,4 @@
-import { OPEX_CAMPAIGN_CATALOG_TOOLS, OPEX_GROUP_MIN_ROLE, type OpexToolGroup } from "../../constants"
+import { OPEX_GROUP_MIN_ROLE, type OpexToolGroup } from "../../constants"
 import { roleAllows, type OpexRole } from "../../scope"
 import type { OpexServerScope } from "../scope"
 import { isAlwaysOnGroup, toolConfirms, type OpexToolMetaDto } from "../../tool-tree"
@@ -62,15 +62,9 @@ export function toolPermittedFor(tool: Pick<OpexTool, "name" | "group" | "minRol
     return true
 }
 
-/**
- * Lista fechada do escopo de campanha (DND-102): o agente do diário só recebe o grupo `campaign-journal` e a consulta ao
- * catálogo, nunca ferramentas administrativas, de memórias, arquivos, jobs ou fichas. Fora da campanha, o grupo
- * `campaign-journal` nunca entra (ele depende do contexto da campanha).
- */
+/** O diário da campanha (DND-102) só entra com a pessoa numa campanha dela; as demais ferramentas independem da tela. */
 export function toolInScope(tool: Pick<OpexTool, "name" | "group">, scope: OpexServerScope): boolean {
-    const campaign = scope.kind === "user" && Boolean(scope.campaign)
-    if (!campaign) return tool.group !== "campaign-journal"
-    return tool.group === "campaign-journal" || (OPEX_CAMPAIGN_CATALOG_TOOLS as readonly string[]).includes(tool.name)
+    return tool.group !== "campaign-journal" || (scope.kind === "user" && Boolean(scope.campaign))
 }
 
 /** Metadados exibidos na configuração (sem a entrada nem a execução). */
@@ -101,5 +95,6 @@ export function enabledOpexTools(disabledTools: readonly string[], role: OpexRol
 
 /** Pede Confirmar/Cancelar? Ajuste da ferramenta; sem ajuste, as destrutivas e as `confirmByDefault`. */
 export function needsConfirmation(tool: OpexTool, overrides: Readonly<Record<string, boolean>> = {}): boolean {
-    return toolConfirms(tool, overrides)
+    // Consulta ao diário nunca espera confirmação: o resultado voltaria fora do turno, sem as fontes que o protegem.
+    return tool.group !== "campaign-journal" && toolConfirms(tool, overrides)
 }

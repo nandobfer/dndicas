@@ -16,7 +16,7 @@ import { readState } from "./state"
 import { recordingFilter } from "./visibility"
 
 /**
- * Ferramentas do agente de consulta do diário (DND-102): somente leitura, sempre com o leitor revalidado e o `campaignId`
+ * Ferramentas do Agente Opex para o diário da campanha aberta (DND-102): somente leitura, sempre com o leitor revalidado e o `campaignId`
  * do contexto (nunca da entrada). Cada resultado traz o `link` que o modelo deve citar e registra em `context.journalRefs`
  * tudo de que depende (itens, destinos dos links do corpo e o que entrou em contagens), para a redação na retomada.
  */
@@ -25,7 +25,10 @@ const common = { group: "campaign-journal" as const, risk: "read" as const, minR
 
 async function viewerOf(context: OpexToolContext) {
     try {
-        return await journalViewerOf(context.scope)
+        const viewer = await journalViewerOf(context.scope)
+        // Tudo o que as ferramentas devolvem (inclusive "nada encontrado") depende do acesso à campanha.
+        context.journalRefs?.campaigns.add(viewer.campaignId)
+        return viewer
     } catch {
         throw new OpexToolError("Você não tem mais acesso a esta campanha.")
     }
@@ -107,7 +110,7 @@ const listTool = defineTool({
     async execute(input, context) {
         const viewer = await viewerOf(context)
         // As contagens saem dos próprios ids registrados: perder qualquer entrada ou nota contada invalida a resposta.
-        const [overview, sources] = await Promise.all([summary(viewer, true), visibleSources(viewer)])
+        const [overview, sources] = await Promise.all([summary(viewer), visibleSources(viewer)])
         sources.entries.forEach((entry) => note(context, "entries", entry.id))
         sources.notes.forEach((id) => note(context, "notes", id))
         const contagens = Object.fromEntries(JOURNAL_ENTRY_KINDS.map((kind) => [JOURNAL_ENTRY_KIND_LABELS[kind], sources.entries.filter((entry) => entry.kind === kind).length]))
@@ -182,14 +185,15 @@ const transcriptTool = defineTool({
 
 export const campaignJournalTools = [searchTool, getTool, listTool, stateTool, transcriptTool] as OpexToolDef<unknown>[]
 
-/** Instruções fixas do escopo de campanha (entram no prompt de sistema; estáveis entre os turnos). */
+/** Bloco do prompt de sistema com a pessoa numa campanha (estável enquanto ela estiver lá). */
 export function campaignJournalInstructions(campaignName: string, owner: boolean): string {
     return [
-        `Você está na aba Consultar do diário da campanha "${campaignName}". Sua única função é CONSULTAR o diário, o estado atual e as transcrições desta campanha (e, como complemento, as regras do catálogo).`,
-        "- Use as ferramentas antes de responder sobre a campanha. Nunca invente fatos, nomes, ids ou links.",
+        "# Campanha aberta",
+        `A pessoa está agora na campanha "${campaignName}" (lobby, mesa ou diário). Além das outras ferramentas, você tem as de consulta desta campanha: o diário, a situação atual e as transcrições das sessões gravadas.`,
+        "- Perguntas sobre a história, os NPCs, os locais, as missões ou o que aconteceu na campanha: consulte essas ferramentas antes de responder. Nunca invente fatos, nomes, ids ou links.",
         "- Cite cada informação da campanha como [Título](link), usando exatamente o `link` devolvido pela ferramenta.",
         '- Se as ferramentas não trouxerem a informação, responda: "Não encontrei isso no diário da campanha."',
-        "- Você não narra, não joga, não decide pelo mestre e não promete alterações: não há ferramenta de escrita.",
+        "- No diário você só consulta: não narra, não joga, não decide pelo mestre e não promete alterar o diário.",
         owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). Deixe claro quando a fonte não foi publicada aos jogadores." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
     ].join("\n")
 }

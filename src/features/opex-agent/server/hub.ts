@@ -1,6 +1,6 @@
 import { applyLiveLine, startLiveMessage } from "../live-message"
 import type { OpexLiveMessage, OpexStreamLine } from "../types"
-import type { OpexToolContext } from "./tools/define"
+import type { OpexJournalRefs } from "./journal-refs"
 
 /**
  * Barramento em memória dos turnos do Agente Opex (um processo Node, em `globalThis` para sobreviver
@@ -26,11 +26,9 @@ export interface OpexFollowUp {
 interface LiveTurn {
     controller: AbortController
     live: OpexLiveMessage
-    /** Agente do diário (DND-102): fontes de que a resposta em andamento depende (o mesmo objeto que o turno preenche). */
+    /** Diário da campanha (DND-102): fontes de que a resposta em andamento depende (o mesmo objeto que o turno preenche). */
     journalRefs: OpexJournalRefs | null
 }
-
-export type OpexJournalRefs = NonNullable<OpexToolContext["journalRefs"]>
 
 interface HubState {
     turns: Map<string, LiveTurn>

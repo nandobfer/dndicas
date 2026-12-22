@@ -1,12 +1,15 @@
 "use client"
 
 import { useMemo } from "react"
-import { useWatch, type UseFormReturn } from "react-hook-form"
-import { AlertTriangle } from "lucide-react"
+import { Controller, useWatch, type UseFormReturn } from "react-hook-form"
+import { AlertTriangle, Lock } from "lucide-react"
 import { GlassCard as Card, GlassCardContent as CardContent, GlassCardDescription as CardDescription, GlassCardHeader as CardHeader, GlassCardTitle as CardTitle } from "@/components/ui/glass-card"
 import { CheckTree } from "@/components/ui/opex/check-tree/CheckTree"
+import { Field } from "@/components/ui/opex/field"
+import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Switch } from "@/components/ui/opex/switch"
 import { cn } from "@/lib/utils"
+import { OPEX_META_TOOL_INFO, OPEX_META_TOOL_LOCKED_REASON, OPEX_TOOL_LOADING_LABELS, OPEX_TOOL_LOADING_MODES, type OpexToolLoading } from "../../dynamic-tools"
 import type { OpexAgentSettings } from "../../schemas"
 import {
     buildOpexToolTree,
@@ -63,6 +66,34 @@ function ToolLeafMeta({ meta, overrides, onChange }: ToolLeafMetaProps) {
     )
 }
 
+const LOADING_OPTIONS = OPEX_TOOL_LOADING_MODES.map((value) => ({ value, label: OPEX_TOOL_LOADING_LABELS[value].label }))
+
+/** Entrega das ferramentas ao modelo; sob demanda, mostra as duas de infraestrutura, sempre ligadas. */
+function ToolLoadingField({ value, onChange }: { value: OpexToolLoading; onChange: (value: OpexToolLoading) => void }) {
+    return (
+        <Field id="opex-tool-loading" label="Entrega das ferramentas">
+            <OptionTabs<OpexToolLoading> id="opex-tool-loading" aria-label="Entrega das ferramentas" className="w-full" options={LOADING_OPTIONS} value={value} onChange={onChange} />
+            <p className="text-xs text-muted-foreground">{OPEX_TOOL_LOADING_LABELS[value].description}</p>
+            {value === "dynamic" && (
+                <div className="space-y-2 rounded-md border p-3" data-testid="opex-meta-tools">
+                    <ul className="space-y-1.5">
+                        {OPEX_META_TOOL_INFO.map((tool) => (
+                            <li key={tool.name} className="flex items-start gap-2 text-sm">
+                                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                                <span>
+                                    <span className="font-medium">{tool.label}</span> <code className="text-[10px] text-muted-foreground">{tool.name}</code>
+                                    <span className="block text-xs text-muted-foreground">{tool.description}</span>
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                    <p className="text-xs text-muted-foreground">{OPEX_META_TOOL_LOCKED_REASON}</p>
+                </div>
+            )}
+        </Field>
+    )
+}
+
 /**
  * Ferramentas liberadas ao agente, no mesmo formato das permissões dos perfis do Ciliar: um módulo por
  * grupo, caixa "todas" por grupo, busca e contador. A configuração guarda as **desligadas** (ferramenta
@@ -97,7 +128,8 @@ export function OpexToolsCard({ form, tools }: { form: UseFormReturn<OpexAgentSe
                     executar: vem ligado nas destrutivas (excluir, cancelar, gravar integração…) e nas sensíveis, desligado nas demais. Além disso, cada ferramenta só entra no turno de quem tem o papel dela (visitante, usuário ou administrador).
                 </CardDescription>
             </CardHeader>
-            <CardContent className="p-6 pt-0">
+            <CardContent className="space-y-5 p-6 pt-0">
+                <Controller control={form.control} name="toolLoading" render={({ field }) => <ToolLoadingField value={field.value} onChange={field.onChange} />} />
                 <CheckTree
                     tree={tree}
                     selected={selected}

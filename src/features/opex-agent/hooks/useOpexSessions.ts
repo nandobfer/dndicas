@@ -48,10 +48,10 @@ function patchSessionInList(list: OpexSessionDto[] | undefined, session: OpexSes
 
 export function useCreateOpexSession() {
     const queryClient = useQueryClient()
-    const { http, apiBase, queryPrefix } = useOpexScope()
+    const { http, apiBase, queryPrefix, campaignId } = useOpexScope()
     return useMutation({
         mutationFn: async (text?: string) =>
-            unwrapApi((await http.post<ApiResponse<{ session: OpexSessionDto; message: OpexMessageDto | null }>>(`${apiBase}/sessions`, text ? { text } : {})).data),
+            unwrapApi((await http.post<ApiResponse<{ session: OpexSessionDto; message: OpexMessageDto | null }>>(`${apiBase}/sessions`, text ? { text, campaignId } : {})).data),
         onSuccess: ({ session, message }) => {
             queryClient.setQueryData<OpexSessionDto[]>(opexSessionsKey(queryPrefix), (list) => patchSessionInList(list, message ? { ...session, status: "running", messageCount: 2 } : session))
             queryClient.setQueryData<OpexSessionDetailDto>(opexSessionKey(queryPrefix, session.id), { session: message ? { ...session, status: "running" } : session, messages: message ? [message] : [] })
@@ -70,11 +70,11 @@ export interface OpexSendInput {
 /** Envia a mensagem com resposta otimista: aparece na hora e some (com toast) se falhar. */
 export function useSendOpexMessage(sessionId: string) {
     const queryClient = useQueryClient()
-    const { http, apiBase, queryPrefix } = useOpexScope()
+    const { http, apiBase, queryPrefix, campaignId } = useOpexScope()
     const key = opexSessionKey(queryPrefix, sessionId)
     return useMutation({
         mutationFn: async ({ text, files = [] }: OpexSendInput) =>
-            unwrapApi((await http.post<ApiResponse<OpexMessageDto>>(`${apiBase}/sessions/${sessionId}/messages`, { text, fileIds: files.map((file) => file.id) })).data),
+            unwrapApi((await http.post<ApiResponse<OpexMessageDto>>(`${apiBase}/sessions/${sessionId}/messages`, { text, fileIds: files.map((file) => file.id), campaignId })).data),
         onMutate: async ({ text, files = [] }) => {
             await queryClient.cancelQueries({ queryKey: key })
             const previous = queryClient.getQueryData<OpexSessionDetailDto>(key)

@@ -1,11 +1,10 @@
 import { z } from "zod"
 import { requirePermissionActor } from "@/features/auth/server/actor"
-import { can } from "@/features/perfix/catalog"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
-import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
+import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
 import { journalEntryInputSchema, journalNoteInputSchema, journalPublishSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
 import { missing } from "../access"
 import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, publishEntry, restoreVersion, unpublishEntry, updateEntry } from "./entries"
@@ -25,7 +24,7 @@ const reply = (data: unknown, status = 200) => ok(data, { status, headers: { "Ca
 const kindSchema = z.enum(JOURNAL_ENTRY_KINDS)
 const statusSchema = z.enum([...JOURNAL_QUEST_STATUSES, ...JOURNAL_BEING_STATUSES])
 
-export async function journalAccount() {
+async function journalAccount() {
     const account = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
     // Simulação de outro usuário nunca lê nem escreve o diário de alguém.
     if (account.realUserId && account.realUserId !== account.id) throw missing()
@@ -47,7 +46,7 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
     if (path.length > 5) throw missing()
 
     try {
-        if (first === "summary" && !second && method === "GET") return reply(await summary(viewer, can(new Set(account.permissions ?? []), CAMPAIGNS_JOURNAL_AGENT_PERMISSION)))
+        if (first === "summary" && !second && method === "GET") return reply(await summary(viewer))
         if (first === "timeline" && !second && method === "GET") return reply(await timeline(viewer))
         if (first === "gallery" && !second && method === "GET") return reply(await gallery(viewer))
         if (first === "subjects" && !second && method === "GET") return reply(await subjects(viewer))
