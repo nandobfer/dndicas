@@ -16,7 +16,7 @@ import { state, U } from "./mocks"
 export const world = { id: "", other: "", a: "", b: "" }
 export const op = () => randomUUID()
 
-export function useWorld() {
+export function setupWorld() {
     let repl: MongoMemoryReplSet
     beforeAll(async () => {
         repl = await MongoMemoryReplSet.create({ replSet: { count: 1 } })

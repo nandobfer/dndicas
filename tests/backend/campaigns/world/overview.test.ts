@@ -6,7 +6,7 @@ import { analyses, type AnalysisDoc } from "@/features/campaigns/models/session-
 import { nextAction, type NextActionInput } from "@/features/campaigns/world/next-action"
 import type { PreparationOverviewDto } from "@/features/campaigns/world/types"
 import { recording } from "../analysis/fixture"
-import { addEntry, editEntry, journal, op, prep, publishEntry, read, useWorld, world } from "./fixture"
+import { addEntry, editEntry, journal, op, prep, publishEntry, read, setupWorld, world } from "./fixture"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./mocks")).coreDb)
@@ -14,7 +14,7 @@ vi.mock("@/lib/pusher/channels", async () => (await import("./mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => (await import("./mocks")).storage)
 vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).actor)
 
-useWorld()
+setupWorld()
 
 const overview = () => read(prep("overview")) as Promise<PreparationOverviewDto>
 const ready: NextActionInput = { archived: false, players: 2, review: false, lastSessionAt: 100, stateAt: 200, pending: 0, scenes: 1, records: 1 }

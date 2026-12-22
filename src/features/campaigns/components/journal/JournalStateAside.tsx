@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/opex/label"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
-import { JOURNAL_STATE_FIELDS, StateCard, useStateItemVariants, type JournalStateFieldsValue } from "@/features/campaign-shared/journal/StateCard"
+import { hasStateFields, JOURNAL_STATE_FIELDS, StateCard, useStateItemVariants, type JournalStateFieldsValue } from "@/features/campaign-shared/journal/StateCard"
 import { rarityColors } from "@/lib/config/colors"
 import { JOURNAL_LIMITS } from "../../journal/constants"
 import type { JournalSummaryDto } from "../../journal/types"
@@ -43,7 +43,13 @@ export function JournalStateAside({ summary, color }: { summary: JournalSummaryD
             <StateCard
                 state={summary.state}
                 color={color}
-                emptyText={summary.canEdit ? "Nada publicado ainda. Escreva a cena, o local e a decisão aguardada para o grupo." : "O mestre ainda não publicou a situação atual da campanha."}
+                emptyText={
+                    draft && hasStateFields(draft)
+                        ? "O rascunho está salvo, mas o grupo ainda não o vê. Publique quando estiver pronto."
+                        : summary.canEdit
+                          ? "Nada publicado ainda. Escreva a cena, o local e a decisão aguardada para o grupo."
+                          : "O mestre ainda não publicou a situação atual da campanha."
+                }
                 badge={draft?.dirty ? <RarityChip color={rarityColors.legendary}>Rascunho não publicado</RarityChip> : undefined}
                 extra={quests || undefined}
                 collapsible

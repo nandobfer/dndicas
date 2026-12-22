@@ -36,6 +36,7 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
 - **Renomear a ficha** muda o título do rascunho só quando os dois nomes eram iguais ("O Encapuzado" ligado à ficha do Duque
   não muda). Marca alterações pendentes e avisa só o mestre. Renomear o registro não muda a ficha: o nome dela aparece nos
   tokens e para quem a controla, então isso exige "Usar este nome na ficha", com confirmação.
+- **O jogador nunca recebe o nome nem o id da ficha** de um registro publicado, só o título publicado e o retrato.
 - Nomes escritos à mão no texto não acompanham a mudança.
 
 ## Acesso

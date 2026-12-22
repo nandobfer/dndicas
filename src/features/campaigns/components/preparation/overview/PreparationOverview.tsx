@@ -190,7 +190,7 @@ function World({ data, navigation }: { data: PreparationOverviewDto; navigation:
     if (!counts) return null
     return (
         <Block icon={Globe2} title="Mundo da campanha">
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-2">
                 {WORLD_KINDS.map((kind) => {
                     const Icon = KIND_ICONS[kind]
                     return (

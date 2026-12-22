@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
-import { addEntry, addNpc, journal, npcs, publishEntry, read, record, recordTitles, useWorld } from "./fixture"
+import { addEntry, addNpc, journal, npcs, publishEntry, read, record, recordTitles, setupWorld } from "./fixture"
 import { publish, U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
@@ -10,7 +10,7 @@ vi.mock("@/lib/pusher/channels", async () => (await import("./mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => (await import("./mocks")).storage)
 vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).actor)
 
-useWorld()
+setupWorld()
 
 const rename = async (npc: { id: string; revision: number }, name: string) => read(npcs(npc.id, "PATCH", { statBlock: { name } }, { rev: npc.revision }))
 const visible = { visibility: { mode: "party", memberIds: [] } }

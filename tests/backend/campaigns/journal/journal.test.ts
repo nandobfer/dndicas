@@ -349,7 +349,7 @@ describe("anexos, retrato e saída da campanha", () => {
         expect(cancel).toHaveBeenCalled()
     })
 
-    it("o vínculo publicado é uma cópia: mudar nome e retrato na preparação só chega ao jogador ao publicar de novo", async () => {
+    it("o jogador vê o vínculo pelo título publicado, sem nome nem id da ficha, e o retrato é uma cópia da publicação", async () => {
         const npcId = new mongoose.Types.ObjectId()
         await Npcs.collection.insertOne({ _id: npcId, campaignId: id, active: true, statBlock: { name: "Mascarado" }, portraitKey: "npc/mascara", instanceNumber: 1 } as never)
         const created = await create({ title: "O vulto", subject: { kind: "npc", id: String(npcId) } })
@@ -359,14 +359,14 @@ describe("anexos, retrato e saída da campanha", () => {
         await Npcs.collection.updateOne({ _id: npcId }, { $set: { "statBlock.name": "Duque Arven", portraitKey: "npc/duque" } })
 
         const player = await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))
-        expect(player.subject.name).toBe("Mascarado")
-        expect(JSON.stringify(player)).not.toContain(copy)
+        expect(player.subject).toEqual({ kind: "npc", name: "O vulto", portraitUrl: expect.any(String) })
+        for (const secret of [copy, "Mascarado", "Duque Arven", String(npcId)]) expect(JSON.stringify(player)).not.toContain(secret)
         expect((await call(`entries/${created.id}/portrait`, "GET", undefined, { as: U.A })).status).toBe(200)
         expect(m.read).toHaveBeenLastCalledWith(copy)
         expect((await data(call(`entries/${created.id}`))).subject.name).toBe("Duque Arven")
 
         await publish(created.id, v1.revision)
-        expect((await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A }))).subject.name).toBe("Duque Arven")
+        expect(JSON.stringify(await data(call(`entries/${created.id}`, "GET", undefined, { as: U.A })))).not.toMatch(/Mascarado|Duque Arven/)
         expect(m.remove).toHaveBeenCalledExactlyOnceWith(copy)
     })
 

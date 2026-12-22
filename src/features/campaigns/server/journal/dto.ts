@@ -79,7 +79,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
         noteIds.push(...links.notes)
         assetIds.push(...content.attachments)
         recordingIds.push(...content.sources.map((source) => source.recordingId))
-        // O jogador recebe o nome e o retrato copiados na publicação; só o mestre lê os dados atuais da preparação.
+        // O jogador recebe o título publicado e o retrato copiado na publicação; só o mestre lê os dados atuais da preparação.
         if (!viewer.owner) continue
         if (content.subject?.kind === "character") characterIds.push(content.subject.id)
         if (content.subject?.kind === "npc") npcIds.push(content.subject.id)
@@ -99,7 +99,8 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
 
     return rows.map(({ doc, content }) => {
         const id = String(doc._id)
-        const published = content.subject?.name ? { name: content.subject.name, portrait: Boolean(content.subject.portraitKey) } : undefined
+        // O nome e o id da ficha podem revelar quem é ("O Encapuzado" ligado à ficha do Duque): o jogador não recebe nenhum dos dois.
+        const published = content.subject?.name ? { name: content.title, portrait: Boolean(content.subject.portraitKey) } : undefined
         const subject = !content.subject ? undefined : viewer.owner ? subjects.get(`${content.subject.kind}:${content.subject.id}`) : published
         const dto: JournalEntryDto = {
             id,
@@ -117,7 +118,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
                 const asset = assetById.get(assetId)
                 return asset ? [{ id: assetId, name: asset.name, mime: asset.mime, url: fileUrl(viewer.campaignId, id, assetId), thumbnailUrl: asset.thumbnail ? fileUrl(viewer.campaignId, id, assetId, true) : null }] : []
             }),
-            subject: content.subject && subject ? { kind: content.subject.kind, id: content.subject.id, name: subject.name, portraitUrl: subject.portrait ? portraitUrl(viewer.campaignId, id) : null } : null,
+            subject: content.subject && subject ? { kind: content.subject.kind, ...(viewer.owner ? { id: content.subject.id } : {}), name: subject.name, portraitUrl: subject.portrait ? portraitUrl(viewer.campaignId, id) : null } : null,
             sources: content.sources.flatMap((source) =>
                 recordings.has(source.recordingId) ? [{ kind: "recording" as const, recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null, link: recordingLink(viewer.campaignId, source.recordingId, source.at ?? null) }] : [],
             ),

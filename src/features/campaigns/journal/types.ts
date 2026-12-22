@@ -21,7 +21,9 @@ export interface JournalAttachmentDto {
 
 export interface JournalSubjectDto {
     kind: "character" | "npc"
-    id: string
+    /** Ficha vinculada: só para o mestre. */
+    id?: string
+    /** Nome da ficha para o mestre; título publicado para o jogador. */
     name: string
     portraitUrl: string | null
 }

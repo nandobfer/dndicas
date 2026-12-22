@@ -2,7 +2,7 @@ import mongoose from "mongoose"
 import { describe, expect, it, vi } from "vitest"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { WORLD_LIMITS } from "@/features/campaigns/world/constants"
-import { addEntry, addNpc, editEntry, journal, prep, publishEntry, read, record, recordTitles, useWorld, world } from "./fixture"
+import { addEntry, addNpc, editEntry, journal, prep, publishEntry, read, record, recordTitles, setupWorld, world } from "./fixture"
 import { U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
@@ -11,7 +11,7 @@ vi.mock("@/lib/pusher/channels", async () => (await import("./mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => (await import("./mocks")).storage)
 vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).actor)
 
-useWorld()
+setupWorld()
 
 describe("um registro, duas portas", () => {
     it("o NPC da preparação é o mesmo objeto do diário, com cidade e facção", async () => {

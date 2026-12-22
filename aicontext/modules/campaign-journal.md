@@ -36,8 +36,9 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   conquistas no futuro), `timeline` e `search` (texto sem acento).
   `draft.catalog` (origem no catálogo, DND-124) é privado: nunca entra em `publication` nem nas versões. Cada ficha se vincula
   a uma única entrada (409 `SUBJECT_LINKED`).
-  A publicação guarda o próprio `kind` e uma cópia do nome e do retrato do vínculo: mudar o tipo no rascunho ou o NPC na
-  preparação só chega ao jogador ao publicar de novo.
+  A publicação guarda o próprio `kind` e uma cópia do retrato do vínculo: mudar o tipo no rascunho ou o NPC na preparação só
+  chega ao jogador ao publicar de novo. O jogador vê o vínculo com o título publicado; o nome e o id da ficha são só do
+  mestre (DND-124), porque podem revelar quem é. O retrato vai junto, salvo quando o nome da ficha é apelido secreto.
 - `campaign_journal_entry_versions`: um registro por publicação, com `correction` (nota da correção). A numeração segue o
   histórico e não reinicia ao despublicar.
 - `campaign_journal_state`: situação atual da campanha (cena, local, situação, decisão pendente), rascunho + publicado para o grupo.

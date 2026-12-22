@@ -2,7 +2,7 @@ import mongoose from "mongoose"
 import { describe, expect, it, vi } from "vitest"
 import { MemberModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
-import { addEntry, addNpc, journal, op, prep, publishEntry, read, useWorld, world } from "./fixture"
+import { addEntry, addNpc, journal, op, prep, publishEntry, read, setupWorld, world } from "./fixture"
 import { audit, publish, state, U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
@@ -11,7 +11,7 @@ vi.mock("@/lib/pusher/channels", async () => (await import("./mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => (await import("./mocks")).storage)
 vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).actor)
 
-useWorld()
+setupWorld()
 
 const PLAYER_READS = ["summary", "entries", "entries?kind=clue,secret,npc", "timeline", "gallery", "search?q=ireena", "search?q=vampiro"]
 const seen = async (user: string) => (await Promise.all(PLAYER_READS.map(async (path) => (await journal(path, "GET", undefined, { as: user })).text()))).join("\n")
@@ -66,6 +66,16 @@ describe("revelação seletiva", () => {
         expect((await JournalEntries.findById(npc.id).lean())!.publication).not.toHaveProperty("catalog")
         // Eventos e auditoria levam só ids.
         expect(JSON.stringify([publish.mock.calls, audit.mock.calls])).not.toMatch(/Ireena|Tatyana|Vampiro/)
+    })
+
+    it("publicar um registro com outro nome não revela a ficha vinculada", async () => {
+        const duke = await addNpc("Duque Varn")
+        const entry = await addEntry({ title: "O Encapuzado", body: "Vigia a ponte.", subject: { kind: "npc", id: duke.id }, visibility: { mode: "party", memberIds: [] } })
+        await publishEntry(entry.id, entry.revision)
+        const text = `${await seen(U.A)}\n${await (await journal(`entries/${entry.id}`, "GET", undefined, { as: U.A })).text()}`
+        expect(text).toContain("O Encapuzado")
+        expect(text).not.toMatch(new RegExp(`Varn|${duke.id}`))
+        expect((await read(journal(`entries/${entry.id}`))).subject).toMatchObject({ id: duke.id, name: "Duque Varn" })
     })
 
     it("as notas pessoais dos jogadores não aparecem na central", async () => {

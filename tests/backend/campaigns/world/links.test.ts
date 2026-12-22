@@ -3,7 +3,7 @@ import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { Npcs } from "@/features/campaigns/models/preparation"
 import type { WorldUnlinkedDto } from "@/features/campaigns/world/types"
-import { addCharacter, addEntry, addNpc, editEntry, journal, link, op, prep, publishEntry, read, record, useWorld, world } from "./fixture"
+import { addCharacter, addEntry, addNpc, editEntry, journal, link, op, prep, publishEntry, read, record, setupWorld, world } from "./fixture"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./mocks")).coreDb)
@@ -11,7 +11,7 @@ vi.mock("@/lib/pusher/channels", async () => (await import("./mocks")).pusher)
 vi.mock("@/lib/storage/s3", async () => (await import("./mocks")).storage)
 vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).actor)
 
-useWorld()
+setupWorld()
 
 const unlinked = () => read(prep("unlinked")) as Promise<WorldUnlinkedDto[]>
 
