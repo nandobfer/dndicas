@@ -245,6 +245,7 @@ export function EntityPopover({ entityKey, children, content, onOpen, onLimit, m
                     }}
                     style={{ isolation: "isolate" }}
                 >
+                    {/* eslint-disable-next-line react-hooks/refs -- `close` só lê a ref quando é chamado, nunca durante a renderização */}
                     <StackContext.Provider value={nested}>{content({ open, close })}</StackContext.Provider>
                 </GlassPopoverContent>
             </GlassPopover>

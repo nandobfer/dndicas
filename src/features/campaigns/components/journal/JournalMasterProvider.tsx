@@ -139,86 +139,86 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
 
     return (
         <EntityDetailsContext.Provider value={details}>
-        <JournalMasterContext.Provider value={value}>
-            {children}
-            {windows.map((window, index) =>
-                window.type !== "editor" ? (
-                    <EntityWindowView key={window.key} campaignId={campaignId} window={window} color={summary.color} onClose={() => close(window)} />
-                ) : enabled ? (
-                    <StackedDetails key={window.key}>
-                        {/* Só a janela de baixo leva a tela ao registro salvo; a de cima devolve o mestre ao texto que ele escrevia. */}
-                        <JournalEntryEditor campaignId={campaignId} entryId={window.entryId} entry={window.entry} start={window.start} members={summary.members ?? []} onSaved={index ? undefined : onSaved} onClose={() => close(window)} />
-                    </StackedDetails>
-                ) : null,
-            )}
-            <ConfirmDialog
-                open={Boolean(publishing)}
-                onOpenChange={(open) => !open && setPublishing(null)}
-                title={publishing?.master?.published ? "Publicar correção?" : "Publicar entrada?"}
-                description={publishing ? `“${publishing.title}” ficará visível para ${publishing.master?.visibility.mode === "master" ? "ninguém além de você (visibilidade: só mestre)" : publishing.master?.visibility.mode === "members" ? "os destinatários escolhidos" : "todo o grupo"}.` : undefined}
-                confirmLabel={conflict.conflict ? RELOAD_LABEL : "Publicar"}
-                pending={actions.publishEntry.isPending || conflict.loading}
-                onConfirm={() => {
-                    if (!publishing) return
-                    if (conflict.conflict) void conflict.reload(publishing.id, setPublishing)
-                    else actions.publishEntry.mutate({ id: publishing.id, revision: publishing.master?.revision ?? 0, correction }, { onSuccess: () => setPublishing(null), onError: conflict.onError })
-                }}
-            >
-                {conflict.conflict && <ConflictNotice />}
-                {publishing?.master && publishing.master.visibility.mode !== "master" && publishing.master.unseen.length > 0 && (
-                    <div className="space-y-1 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3 text-xs text-amber-100" data-testid="journal-publish-unseen">
-                        <p>Quem lê esta entrada ainda não vê o registro destes nomes. Eles aparecem como texto, sem link:</p>
-                        <p className="font-semibold">{publishing.master.unseen.join(", ")}</p>
-                    </div>
+            <JournalMasterContext.Provider value={value}>
+                {children}
+                {windows.map((window, index) =>
+                    window.type !== "editor" ? (
+                        <EntityWindowView key={window.key} campaignId={campaignId} window={window} color={summary.color} onClose={() => close(window)} />
+                    ) : enabled ? (
+                        <StackedDetails key={window.key}>
+                            {/* Só a janela de baixo leva a tela ao registro salvo; a de cima devolve o mestre ao texto que ele escrevia. */}
+                            <JournalEntryEditor campaignId={campaignId} entryId={window.entryId} entry={window.entry} start={window.start} members={summary.members ?? []} onSaved={index ? undefined : onSaved} onClose={() => close(window)} />
+                        </StackedDetails>
+                    ) : null,
                 )}
-                {publishing?.master?.published && (
-                    <div className="space-y-1">
-                        <Label htmlFor="journal-correction">Nota da correção (opcional)</Label>
-                        <Textarea id="journal-correction" rows={2} maxLength={JOURNAL_LIMITS.correction} value={correction} onChange={(event) => setCorrection(event.target.value)} />
-                    </div>
-                )}
-            </ConfirmDialog>
-            <ConfirmDialog
-                open={Boolean(unpublishing)}
-                onOpenChange={(open) => !open && setUnpublishing(null)}
-                title="Despublicar entrada?"
-                description={unpublishing ? `Os jogadores deixam de ver “${unpublishing.title}”, inclusive na busca e no Agente Opex. O rascunho continua com você.` : undefined}
-                confirmLabel={conflict.conflict ? RELOAD_LABEL : "Despublicar"}
-                variant="destructive"
-                pending={actions.unpublishEntry.isPending || conflict.loading}
-                onConfirm={() => {
-                    if (!unpublishing) return
-                    if (conflict.conflict) void conflict.reload(unpublishing.id, setUnpublishing)
-                    else actions.unpublishEntry.mutate({ id: unpublishing.id, revision: unpublishing.master?.revision ?? 0 }, { onSuccess: () => setUnpublishing(null), onError: conflict.onError })
-                }}
-            >
-                {conflict.conflict && <ConflictNotice />}
-            </ConfirmDialog>
-            <ConfirmDialog
-                open={Boolean(removing)}
-                onOpenChange={(open) => !open && setRemoving(null)}
-                title="Excluir entrada?"
-                description={removing ? `“${removing.title}” sai do diário de todos. As versões publicadas ficam guardadas só para auditoria.` : undefined}
-                confirmLabel={conflict.conflict ? RELOAD_LABEL : "Excluir"}
-                variant="destructive"
-                pending={actions.deleteEntry.isPending || conflict.loading}
-                onConfirm={() => {
-                    if (!removing) return
-                    if (conflict.conflict) void conflict.reload(removing.id, setRemoving)
-                    else actions.deleteEntry.mutate({ id: removing.id, revision: removing.master?.revision ?? 0 }, {
-                        onSuccess: () => {
-                            setRemoving(null)
-                            drop(removing.id)
-                            if (!windows.length) onRemoved?.(removing.id)
-                        },
-                        onError: conflict.onError,
-                    })
-                }}
-            >
-                {conflict.conflict && <ConflictNotice />}
-            </ConfirmDialog>
-            {versions && <VersionsDialog campaignId={campaignId} entry={versions} onReload={setVersions} onClose={() => setVersions(null)} />}
-        </JournalMasterContext.Provider>
+                <ConfirmDialog
+                    open={Boolean(publishing)}
+                    onOpenChange={(open) => !open && setPublishing(null)}
+                    title={publishing?.master?.published ? "Publicar correção?" : "Publicar entrada?"}
+                    description={publishing ? `“${publishing.title}” ficará visível para ${publishing.master?.visibility.mode === "master" ? "ninguém além de você (visibilidade: só mestre)" : publishing.master?.visibility.mode === "members" ? "os destinatários escolhidos" : "todo o grupo"}.` : undefined}
+                    confirmLabel={conflict.conflict ? RELOAD_LABEL : "Publicar"}
+                    pending={actions.publishEntry.isPending || conflict.loading}
+                    onConfirm={() => {
+                        if (!publishing) return
+                        if (conflict.conflict) void conflict.reload(publishing.id, setPublishing)
+                        else actions.publishEntry.mutate({ id: publishing.id, revision: publishing.master?.revision ?? 0, correction }, { onSuccess: () => setPublishing(null), onError: conflict.onError })
+                    }}
+                >
+                    {conflict.conflict && <ConflictNotice />}
+                    {publishing?.master && publishing.master.visibility.mode !== "master" && publishing.master.unseen.length > 0 && (
+                        <div className="space-y-1 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3 text-xs text-amber-100" data-testid="journal-publish-unseen">
+                            <p>Quem lê esta entrada ainda não vê o registro destes nomes. Eles aparecem como texto, sem link:</p>
+                            <p className="font-semibold">{publishing.master.unseen.join(", ")}</p>
+                        </div>
+                    )}
+                    {publishing?.master?.published && (
+                        <div className="space-y-1">
+                            <Label htmlFor="journal-correction">Nota da correção (opcional)</Label>
+                            <Textarea id="journal-correction" rows={2} maxLength={JOURNAL_LIMITS.correction} value={correction} onChange={(event) => setCorrection(event.target.value)} />
+                        </div>
+                    )}
+                </ConfirmDialog>
+                <ConfirmDialog
+                    open={Boolean(unpublishing)}
+                    onOpenChange={(open) => !open && setUnpublishing(null)}
+                    title="Despublicar entrada?"
+                    description={unpublishing ? `Os jogadores deixam de ver “${unpublishing.title}”, inclusive na busca e no Agente Opex. O rascunho continua com você.` : undefined}
+                    confirmLabel={conflict.conflict ? RELOAD_LABEL : "Despublicar"}
+                    variant="destructive"
+                    pending={actions.unpublishEntry.isPending || conflict.loading}
+                    onConfirm={() => {
+                        if (!unpublishing) return
+                        if (conflict.conflict) void conflict.reload(unpublishing.id, setUnpublishing)
+                        else actions.unpublishEntry.mutate({ id: unpublishing.id, revision: unpublishing.master?.revision ?? 0 }, { onSuccess: () => setUnpublishing(null), onError: conflict.onError })
+                    }}
+                >
+                    {conflict.conflict && <ConflictNotice />}
+                </ConfirmDialog>
+                <ConfirmDialog
+                    open={Boolean(removing)}
+                    onOpenChange={(open) => !open && setRemoving(null)}
+                    title="Excluir entrada?"
+                    description={removing ? `“${removing.title}” sai do diário de todos. As versões publicadas ficam guardadas só para auditoria.` : undefined}
+                    confirmLabel={conflict.conflict ? RELOAD_LABEL : "Excluir"}
+                    variant="destructive"
+                    pending={actions.deleteEntry.isPending || conflict.loading}
+                    onConfirm={() => {
+                        if (!removing) return
+                        if (conflict.conflict) void conflict.reload(removing.id, setRemoving)
+                        else actions.deleteEntry.mutate({ id: removing.id, revision: removing.master?.revision ?? 0 }, {
+                            onSuccess: () => {
+                                setRemoving(null)
+                                drop(removing.id)
+                                if (!windows.length) onRemoved?.(removing.id)
+                            },
+                            onError: conflict.onError,
+                        })
+                    }}
+                >
+                    {conflict.conflict && <ConflictNotice />}
+                </ConfirmDialog>
+                {versions && <VersionsDialog campaignId={campaignId} entry={versions} onReload={setVersions} onClose={() => setVersions(null)} />}
+            </JournalMasterContext.Provider>
         </EntityDetailsContext.Provider>
     )
 }
@@ -234,7 +234,7 @@ function VersionsDialog({ campaignId, entry, onReload, onClose }: { campaignId: 
                 <GlassModalTitle>Versões publicadas</GlassModalTitle>
                 <GlassModalDescription>{entry.title}</GlassModalDescription>
                 <div className="mt-4 max-h-[50dvh] space-y-2 overflow-auto">
-                    {versions.isLoading && <Loader2 className="mx-auto h-5 w-5 animate-spin" aria-label="Carregando versões" />}
+                    {versions.isLoading && <Loader2 className="mx-auto h-5 w-5 animate-spin motion-reduce:animate-none" aria-label="Carregando versões" />}
                     {versions.isError && (
                         <p className="text-sm text-destructive" role="alert">
                             {apiErrorMessage(versions.error, "Não foi possível carregar as versões.")}

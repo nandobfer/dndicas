@@ -93,7 +93,7 @@ describe("diário na janela", () => {
 
     it("links internos navegam dentro da janela, sem mudar a URL da página", async () => {
         const dialog = await openWindow()
-        fireEvent.click(within(dialog).getByRole("link", { name: /^Bartolomeu/ }))
+        fireEvent.click(within(dialog).getByRole("link", { name: "NPC Bartolomeu" }))
         await within(dialog).findByText("Taverneiro gordo.")
         expect(within(dialog).getByRole("tab", { name: /NPCs/ }).getAttribute("aria-selected")).toBe("true")
         expect(nav.push).not.toHaveBeenCalled()

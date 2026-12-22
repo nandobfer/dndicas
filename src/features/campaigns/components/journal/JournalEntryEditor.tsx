@@ -123,7 +123,7 @@ export function JournalEntryEditor({ campaignId, entryId, entry, start, members,
                 <GlassModalContent size="lg">
                     <GlassModalTitle>{entry ? `Editar “${entry.title}”` : "Editar entrada"}</GlassModalTitle>
                     <GlassModalDescription>Carregando o rascunho…</GlassModalDescription>
-                    <Loader2 className="mx-auto my-6 h-5 w-5 animate-spin" aria-hidden />
+                    <Loader2 className="mx-auto my-6 h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden />
                 </GlassModalContent>
             </GlassModal>
         )
@@ -431,7 +431,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                         Cancelar
                     </Button>
                     <Button onClick={save} disabled={pending || !form.title.trim() || missingMembers || form.body.length > JOURNAL_LIMITS.body} data-testid="journal-entry-save">
-                        {pending && <Loader2 className="animate-spin" aria-hidden />} Salvar rascunho
+                        {pending && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />} Salvar rascunho
                     </Button>
                 </GlassModalFooter>
             </GlassModalContent>
