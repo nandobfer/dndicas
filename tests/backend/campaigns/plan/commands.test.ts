@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { applyPlan, branchCommands, connectCommands, PlanError, splitCommands } from "@/features/campaigns/plan/commands"
 import { PLAN_LIMITS } from "@/features/campaigns/plan/constants"
 import { planCommandsSchema } from "@/features/campaigns/plan/schema"
+import { planRoutes, planTree, siblingSources } from "@/features/campaigns/plan/tree"
 import type { PlanContent } from "@/features/campaigns/plan/types"
 import { add, all, any, childrenOf, connect, move, newId, node, P, plan, remove, update } from "./build"
 
@@ -177,5 +178,18 @@ describe("ações compostas", () => {
             [P("a"), P("c")],
         ])
         expect(connectCommands(before, { from: P("c"), to: P("b") }, newId)).toHaveLength(1)
+    })
+
+    it("uma rota que volta ao destino não faz ele perder de onde vinha", () => {
+        const before = plan(add("x", "chapter"), add("a", "chapter"), add("b", "chapter"), add("c", "chapter"), add("c1", "milestone", "c", { milestone: { conditions: [], choices: [{ id: P("volta"), text: "Voltar", entryIds: [], targetId: P("b") }], consequences: [] } }), connect("c", "b"))
+        const sources = (content: PlanContent) => siblingSources(planTree(content).childrenOf(null), planRoutes(content), planTree(content)).get(P("b"))
+        expect(sources(before)).toEqual([P("a")])
+        const after = applyPlan(before, connectCommands(before, { from: P("x"), to: P("b") }, newId))
+        expect(sources(after)).toEqual([P("x"), P("a")])
+        expect(after.paths.map((path) => [path.from, path.to])).toEqual([
+            [P("c"), P("b")],
+            [P("a"), P("b")],
+            [P("x"), P("b")],
+        ])
     })
 })

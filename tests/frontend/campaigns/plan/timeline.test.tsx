@@ -29,6 +29,18 @@ const E = (n: number) => n.toString(16).padStart(24, "0")
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const failure = (status: number, error: string, code?: string) => Object.assign(new Error(error), { isAxiosError: true, response: { status, data: { success: false, error, code } } })
 
+const conflict = () => failure(409, "O plano mudou em outra aba.", "REVISION_CONFLICT")
+/** Segura a próxima gravação até ser liberada, para outra coisa acontecer enquanto ela está a caminho. */
+const holdPost = (answer: (url: string, body: { commands: PlanCommand[] }) => unknown) => {
+    let release!: () => void
+    const gate = new Promise<void>((done) => (release = done))
+    http.post.mockImplementationOnce(async (url: string, body: { commands: PlanCommand[] }) => {
+        await gate
+        return answer(url, body)
+    })
+    return release
+}
+
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
 const fact = (n: number, title: string): PlanFactDto => ({ entryId: E(n), kind: "chapter", title, excerpt: "", label: "", refs: [] })
@@ -59,17 +71,18 @@ beforeEach(() => {
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/plan") return ok(server)
         if (url.endsWith("/plan/versions")) return ok([{ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 } }])
-        if (url.endsWith("/plan/versions/1")) return ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...plan(add("Rascunho", "chapter")), entries: [], scenes: [], images: [] })
+        if (url.endsWith("/plan/versions/1")) return ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...plan(add("Rascunho", "chapter")), entries: [], facts: [], scenes: [], images: [] })
         return ok({ items: [], more: false })
     })
-    http.post.mockImplementation(async (url: string, body: { commands: PlanCommand[] }) => {
+    http.post.mockImplementation(async (url: string, body: { commands: PlanCommand[] }, config: { headers: Record<string, string> }) => {
         const error = rejects.shift()
         if (error) throw error
         if (url.endsWith("/commands")) {
+            if (config.headers["If-Match"] !== String(server.revision)) throw conflict()
             const content = applyPlan(server, body.commands)
             server = { ...server, ...content, revision: server.revision + 1, issues: planIssues(content) }
         } else if (url.endsWith("/restore")) server = { ...server, ...plan(add("Rascunho", "chapter")), revision: server.revision + 1 }
-        return ok(server)
+        return ok({ ...server, savedRevision: server.revision })
     })
 })
 afterEach(cleanup)
@@ -169,6 +182,81 @@ describe("Linha do tempo — lista", () => {
         await waitFor(() => expect(rows()).toEqual(["Porto", "Navio", "Escolha"]))
     })
 
+    it("abre outra rota e reúne as duas num marco pelo menu, e tudo está lá ao reabrir", async () => {
+        const content = plan(add("Partida", "chapter"), add("Estrada", "session", "Partida"), add("Ponte", "session", "Partida"), add("Cerco", "milestone", "Partida"))
+        server = { ...server, ...content, issues: [] }
+        await open()
+        await chooseAction("Estrada", "Abrir outra rota")
+        fireEvent.change(await screen.findByLabelText("Título"), { target: { value: "Pântano" } })
+        fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(server.nodes.some((item) => item.title === "Pântano")).toBe(true))
+        const added = server.nodes.find((item) => item.title === "Pântano")!
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull())
+        fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+
+        const joinIn = async (from: string, target: RegExp) => {
+            await chooseAction(from, "Reunir em…")
+            const dialog = await screen.findByRole("dialog", { name: `Reunir “${from}” em…` })
+            fireEvent.click(within(dialog).getByRole("button", { name: /Destino/ }))
+            fireEvent.click(await screen.findByRole("option", { name: target }))
+            fireEvent.click(within(dialog).getByRole("button", { name: "Criar caminho" }))
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        }
+        await joinIn("Pântano", /Cerco/)
+        fireEvent.click(document.querySelector(`[data-plan-row="${added.id}"]`)!)
+        expect(location.item).toBe(added.id)
+
+        cleanup()
+        await open(`item=${location.item}`)
+        const list = [...document.querySelectorAll<HTMLElement>("[data-plan-row]")]
+        expect(list.map((item) => server.nodes.find((entry) => entry.id === item.dataset.planRow)!.title)).toEqual(["Partida", "Estrada", "Ponte", "Pântano", "Cerco"])
+        const between = server.paths.map((path) => [path.from, path.to])
+        expect(between).toEqual(
+            expect.arrayContaining([
+                [P("Estrada"), P("Ponte")],
+                [P("Estrada"), added.id],
+                [P("Ponte"), P("Cerco")],
+                [added.id, P("Cerco")],
+            ]),
+        )
+        expect(between).toHaveLength(4)
+        expect(within(row("Ponte")).getByText("Cerco")).toBeTruthy()
+        expect(within(list[3]!).getByText("Cerco")).toBeTruthy()
+        expect(location.item).toBe(added.id)
+        expect(screen.getByRole("heading", { name: "Pântano" })).toBeTruthy()
+    })
+
+    it("uma gravação de outra aba no meio da fila vira conflito, nunca é sobrescrita", async () => {
+        await open()
+        const release = holdPost((_url, body) => {
+            const mine = { ...server, ...applyPlan(server, body.commands), revision: 5 }
+            // Antes de a resposta sair, a outra aba grava a 6.
+            server = { ...mine, ...applyPlan(mine, [update("Navio", { status: "prepared", title: "Galeão" })]), revision: 6 }
+            return ok({ ...server, savedRevision: 5 })
+        })
+        await chooseAction("Porto", "Mover antes")
+        await chooseAction("Navio", "Marcar como preparado")
+        expect(posts()).toHaveLength(1)
+        release()
+        await waitFor(() => expect(posts()).toHaveLength(2))
+        expect(posts().map((post) => post.headers["If-Match"])).toEqual(["4", "5"])
+        await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+        expect(server.revision).toBe(6)
+        expect(node(server, "Navio").title).toBe("Galeão")
+        expect(await screen.findByText("Galeão")).toBeTruthy()
+    })
+
+    it("duas edições seguidas da mesma aba são gravadas em ordem", async () => {
+        await open()
+        const release = holdPost((_url, body) => ok((server = { ...server, ...applyPlan(server, body.commands), revision: 5, savedRevision: 5 } as CampaignPlanDto)))
+        await chooseAction("Porto", "Mover antes")
+        await chooseAction("Navio", "Marcar como preparado")
+        release()
+        await waitFor(() => expect(server.revision).toBe(6))
+        expect(node(server, "Navio").status).toBe("prepared")
+        expect(toast.error).not.toHaveBeenCalled()
+    })
+
     it("sem conexão, repete a mesma operação uma vez só", async () => {
         rejects = [Object.assign(new Error("Network Error"), { isAxiosError: true })]
         await open()
@@ -209,6 +297,37 @@ describe("Linha do tempo — painel", () => {
         expect(posts()[1]!.headers["If-Match"]).toBe("5")
     })
 
+    it("uma exclusão recusada devolve o item com o texto que estava por salvar", async () => {
+        await open(`item=${P("Encontro")}`)
+        write("Chove muito.")
+        fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+        const release = holdPost(() => {
+            server = { ...server, revision: 5 }
+            throw conflict()
+        })
+        await chooseAction("Taverna", "Excluir…")
+        fireEvent.click(await screen.findByRole("button", { name: "Excluir" }))
+        await waitFor(() => expect(rows()).toEqual(["Porto", "Navio", "Escolha"]))
+        release()
+        await waitFor(() => expect(rows()).toHaveLength(6))
+        expect(within(row("Encontro")).getByText("não salvo")).toBeTruthy()
+        fireEvent.click(row("Encontro"))
+        const summary = screen.getByLabelText<HTMLTextAreaElement>("Resumo")
+        expect(summary.value).toBe("Chove muito.")
+        expect(summary.readOnly).toBe(false)
+    })
+
+    it("uma exclusão confirmada leva o rascunho junto", async () => {
+        await open(`item=${P("Encontro")}`)
+        write("Chove muito.")
+        fireEvent.click(screen.getByRole("button", { name: "Fechar detalhes" }))
+        expect(guard.current).not.toBeNull()
+        await chooseAction("Taverna", "Excluir…")
+        fireEvent.click(await screen.findByRole("button", { name: "Excluir" }))
+        await waitFor(() => expect(guard.current).toBeNull())
+        expect(rows()).toEqual(["Porto", "Navio", "Escolha"])
+    })
+
     it("recusa título vazio antes de enviar", async () => {
         await open(`item=${P("Encontro")}`)
         fireEvent.change(screen.getByLabelText("Título"), { target: { value: " " } })
@@ -230,7 +349,7 @@ describe("Linha do tempo — painel", () => {
 
     it("marca o momento atual e avisa quando o original foi guardado", async () => {
         server.originalVersion = null
-        http.post.mockImplementationOnce(async (_url: string, body: { commands: PlanCommand[] }) => ok((server = { ...server, ...applyPlan(server, body.commands), revision: 5, originalVersion: 1 })))
+        http.post.mockImplementationOnce(async (_url: string, body: { commands: PlanCommand[] }) => ok((server = { ...server, ...applyPlan(server, body.commands), revision: 5, originalVersion: 1, savedRevision: 5 } as CampaignPlanDto)))
         await open(`item=${P("Encontro")}`)
         fireEvent.click(screen.getByRole("button", { name: "Marcar como momento atual" }))
         await waitFor(() => expect(toast.info).toHaveBeenCalledOnce())
@@ -273,6 +392,16 @@ describe("Linha do tempo — vivido e versões", () => {
         await waitFor(() => expect(screen.queryByTestId("timeline-version")).toBeNull())
         expect(posts()[0]).toMatchObject({ url: "/campaigns/c1/plan/versions/1/restore", headers: { "If-Match": "4" } })
         expect(rows()).toEqual(["Rascunho"])
+    })
+
+    it("na versão antiga, o que está publicado continua como acontecido mesmo fora dos fatos do plano atual", async () => {
+        const answer = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string) => (url.endsWith("/plan/versions/1") ? ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...plan(add("Pacto", "chapter", null, { entryId: E(9) })), facts: [fact(9, "O pacto")], entries: [], scenes: [], images: [] }) : answer(url)))
+        await open()
+        fireEvent.click(screen.getByRole("button", { name: "Versões" }))
+        fireEvent.click(await screen.findByRole("button", { name: /^Ver Plano original/ }))
+        await waitFor(() => expect(rows()).toEqual(["Pacto"]))
+        expect(row("Pacto").getAttribute("aria-label")).toContain("Aconteceu")
     })
 
     it("plano vazio convida a começar por um capítulo", async () => {

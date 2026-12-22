@@ -53,6 +53,12 @@ export interface CampaignPlanDto extends PlanContent {
     issues: PlanIssue[]
 }
 
+/** Resposta de uma edição: o plano lido depois dela, que já pode trazer uma gravação de outra aba. */
+export interface PlanEditDto extends CampaignPlanDto {
+    /** A revisão que esta edição gravou; a do plano lido pode ser maior. */
+    savedRevision: number
+}
+
 export interface PlanVersionDto {
     version: number
     kind: PlanVersionKind
@@ -60,5 +66,5 @@ export interface PlanVersionDto {
     createdAt: string
     counts: Partial<Record<PlanKind, number>>
 }
-/** A versão vem com o que ela cita, para abrir no mesmo mapa. */
-export type PlanVersionDetailDto = PlanVersionDto & Pick<CampaignPlanDto, "nodes" | "paths" | "arcs" | "currentNodeId" | "entries" | "scenes" | "images">
+/** A versão vem com o que ela cita e com os fatos ligados a ela, para abrir no mesmo mapa. */
+export type PlanVersionDetailDto = PlanVersionDto & Pick<CampaignPlanDto, "nodes" | "paths" | "arcs" | "currentNodeId" | "facts" | "entries" | "scenes" | "images">

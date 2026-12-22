@@ -88,7 +88,7 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
     const version = useCampaignPlanVersion(campaign.id, viewing)
     const versions = useCampaignPlanVersionActions(campaign.id, data.revision, keep)
     const old = viewing === null ? undefined : version.data
-    const source = useMemo<TimelineSource>(() => (old ? { ...old, facts: data.facts, issues: planIssues(old) } : data), [old, data])
+    const source = useMemo<TimelineSource>(() => (old ? { ...old, issues: planIssues(old) } : data), [old, data])
     const model = useTimelineModel(source, location.entity)
     const editable = data.canEdit && campaign.status === "active" && viewing === null
 
@@ -211,9 +211,9 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
         })
     }
 
-    // Um item que saiu do plano leva o rascunho junto, menos quando se vê uma versão antiga.
+    // Um item que saiu do plano leva o rascunho junto, mas só depois de confirmado: a exclusão recusada devolve o item com o texto.
     const alive = useMemo(() => new Set(data.nodes.map((item) => item.id)), [data.nodes])
-    if ([...drafts.keys()].some((id) => !alive.has(id))) setDrafts(new Map([...drafts].filter(([id]) => alive.has(id))))
+    if (!saving && [...drafts.keys()].some((id) => !alive.has(id))) setDrafts(new Map([...drafts].filter(([id]) => alive.has(id))))
 
     const guardRef = useContext(PreparationCloseGuard)
     const dirty = drafts.size > 0

@@ -11,7 +11,7 @@ import type { ApiResponse } from "@/lib/types/api"
 import { applyPlan, PlanError } from "../plan/commands"
 import { planIssues } from "../plan/reachability"
 import type { PlanCommand, PlanVersionInput } from "../plan/schema"
-import type { CampaignPlanDto, PlanVersionDetailDto, PlanVersionDto } from "../plan/types"
+import type { CampaignPlanDto, PlanEditDto, PlanVersionDetailDto, PlanVersionDto } from "../plan/types"
 import { lostAccess, preparationOverviewKey } from "./useCampaignWorld"
 
 /** Plano da campanha (DND-126), só do mestre. `campaigns.plan.changed`, o diário e as cenas invalidam a chave inteira. */
@@ -22,7 +22,7 @@ const path = (campaignId: string) => `/campaigns/${campaignId}/plan`
 interface Edit {
     operation: string
     commands: readonly PlanCommand[]
-    /** Revisão que o mestre viu; nula quando a edição veio logo depois de outra dele, ainda a caminho. */
+    /** Revisão que o mestre viu; nula quando a edição veio logo depois de outra dele, ainda a caminho: vale a que essa gravar. */
     seen: number | null
     done: (result: PlanEditResult) => void
 }
@@ -94,14 +94,17 @@ export function useCampaignPlan(campaignId: string, active = true) {
             if (alive.current) setPending([...queue.current])
             for (const edit of edits) edit.done(result)
         }
+        // A leitura que volta de uma edição pode já trazer a de outra aba, que ele não viu: a seguinte parte só do que a anterior gravou.
+        let last: number | null = null
         for (let edit = queue.current[0]; edit; edit = queue.current[0]) {
             const before = client.getQueryData<CampaignPlanDto>(key)
-            const revision = edit.seen ?? before?.revision ?? 0
-            const send = async () => unwrapApi((await api.post<ApiResponse<CampaignPlanDto>>(`${path(campaignId)}/commands`, { commands: edit.commands }, { headers: { "If-Match": String(revision), "X-Operation": edit.operation } })).data)
+            const revision: number = edit.seen ?? last ?? before?.revision ?? 0
+            const send = async () => unwrapApi((await api.post<ApiResponse<PlanEditDto>>(`${path(campaignId)}/commands`, { commands: edit.commands }, { headers: { "If-Match": String(revision), "X-Operation": edit.operation } })).data)
             try {
                 // Sem resposta, a mesma operação vai de novo: se já tinha sido gravada, o servidor só a devolve.
-                const saved = await send().catch((error: unknown) => (isAxiosError(error) && !error.response ? send() : Promise.reject(error)))
-                own.current.add(saved.revision)
+                const { savedRevision, ...saved } = await send().catch((error: unknown) => (isAxiosError(error) && !error.response ? send() : Promise.reject(error)))
+                last = savedRevision
+                own.current.add(savedRevision)
                 await client.cancelQueries({ queryKey: key })
                 keep(saved, before)
                 settle([edit], "saved")

@@ -18,8 +18,10 @@ automática entre plano e história são etapas seguintes.
 `plan/` é puro, sem React nem banco. `applyPlan(conteúdo, comandos)` (`plan/commands.ts`) é a única forma de mudar o plano: a tela a
 usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de edição entra ali, nunca só num dos lados.
 
-- `If-Match` leva a revisão que o mestre viu; no arraste, a do **começo do gesto**. 409 recarrega o plano, mantém o texto digitado e
-  não reenvia nada sozinho.
+- `If-Match` leva a revisão que o mestre viu; no arraste, a do **começo do gesto**. 409 recarrega o plano, mantém o texto digitado (também o de um item
+  cuja exclusão foi recusada) e não reenvia nada sozinho.
+- A resposta de uma edição traz `savedRevision`, a revisão que ela gravou. A edição seguinte da fila parte dela, não de `revision`: o
+  plano lido já pode trazer a gravação de outra aba, que o mestre não viu e que precisa virar conflito.
 - `X-Operation` identifica a gravação: repetir a última depois de uma falha de rede não a aplica duas vezes.
 - Título, resumo e cláusulas esperam o Salvar. Mover, ligar, "Agora" e "Aconteceu" valem na hora.
 
@@ -38,7 +40,7 @@ usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de ed
 ## Caminhos e dependências
 
 - **Caminho** (`paths` e alternativas de marco com destino) é escolha da mesa: rotas paralelas e voltas são sempre válidas. Sem
-  caminho desenhado, a ordem dos irmãos vale como sequência.
+  caminho desenhado, a ordem dos irmãos vale como sequência; uma volta não a substitui (`forwardSources`).
 - **Dependência** (`requires`, grupos "todas" ou "qualquer uma") é exigência. `applyPlan` recusa com 400 a edição que **cria** um item
   impossível, com a volta em nomes. O resto só avisa (`planIssues`): exigência que vem depois na história, duas alternativas do
   mesmo ponto, ou o que sobrou de uma exclusão. Excluir e restaurar nunca são bloqueados.
@@ -49,6 +51,7 @@ usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de ed
 - `manual`: com nome. `auto`: antes de excluir e quando a edição volta depois de 10 minutos parada. `restore`: antes de restaurar. As
   duas últimas guardam as 50 mais recentes; o original e as com nome nunca são apagadas.
 - Restaurar troca a intenção, não a história (`restoredContent`): "Aconteceu" e "Agora" ficam nos itens que continuam existindo.
+- Abrir uma versão lê os fatos pelos vínculos **dela**, não pelos do plano de hoje.
 
 ## Acesso
 

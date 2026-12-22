@@ -66,12 +66,8 @@ export function planRoutes({ nodes, paths }: Pick<PlanContent, "nodes" | "paths"
     return [...routes.values()]
 }
 
-/**
- * De onde vem cada irmão. Uma rota que chega nele, saindo de um irmão anterior (ou de algo dentro dele), manda; sem rota, ele
- * segue todos os que ainda estavam em aberto. Assim, dois caminhos que se separam se reúnem no próximo item sem que o mestre
- * precise desenhar isso, e um plano sem caminhos é uma linha só.
- */
-export function siblingSources(siblings: readonly PlanNode[], routes: readonly PlanRoute[], tree: PlanTree): Map<string, string[]> {
+/** As rotas que chegam em cada irmão saindo de um anterior, ou de algo dentro dele. A que volta a um ponto anterior é válida, mas não conta. */
+export function forwardSources(siblings: readonly PlanNode[], routes: readonly PlanRoute[], tree: PlanTree): Map<string, Set<string>> {
     const index = new Map(siblings.map((node, i) => [node.id, i]))
     const holder = (id: string) => (index.has(id) ? id : tree.ancestorsOf(id).find((node) => index.has(node.id))?.id)
     const explicit = new Map<string, Set<string>>()
@@ -79,9 +75,19 @@ export function siblingSources(siblings: readonly PlanNode[], routes: readonly P
         const at = index.get(route.to)
         if (at === undefined) continue
         const from = holder(route.from)
-        // Rota que volta a um ponto anterior é válida, mas não muda a posição de ninguém.
         if (from !== undefined && index.get(from)! < at) explicit.set(route.to, (explicit.get(route.to) ?? new Set()).add(from))
     }
+    return explicit
+}
+
+/**
+ * De onde vem cada irmão. Uma rota que chega nele, saindo de um irmão anterior (ou de algo dentro dele), manda; sem rota, ele
+ * segue todos os que ainda estavam em aberto. Assim, dois caminhos que se separam se reúnem no próximo item sem que o mestre
+ * precise desenhar isso, e um plano sem caminhos é uma linha só.
+ */
+export function siblingSources(siblings: readonly PlanNode[], routes: readonly PlanRoute[], tree: PlanTree): Map<string, string[]> {
+    const index = new Map(siblings.map((node, i) => [node.id, i]))
+    const explicit = forwardSources(siblings, routes, tree)
     const open = new Set<string>()
     return new Map(
         siblings.map((node) => {

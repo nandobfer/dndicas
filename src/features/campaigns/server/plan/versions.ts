@@ -7,6 +7,7 @@ import type { PlanVersionInput } from "../../plan/schema"
 import type { PlanContent, PlanVersionDetailDto, PlanVersionDto } from "../../plan/types"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
+import { readFacts } from "./facts"
 import { contentOf, planConflict, readPlan, storePlan } from "./plan"
 import { notifyPlan } from "./realtime"
 import { readReferences } from "./references"
@@ -37,7 +38,9 @@ export async function listVersions(viewer: JournalViewer): Promise<PlanVersionDt
 export async function readVersion(viewer: JournalViewer, version: number): Promise<PlanVersionDetailDto> {
     const doc = await CampaignPlanVersions.findOne({ campaignId: viewer.campaignId, version }).lean<CampaignPlanVersionDoc>()
     if (!doc) throw gone()
-    return { ...versionDto(doc), ...doc.content, ...(await readReferences(viewer, doc.content)) }
+    // Os fatos partem dos vínculos da versão: o plano de hoje pode não ter mais o item ligado a eles.
+    const facts = await readFacts(viewer.campaignId, doc.content)
+    return { ...versionDto(doc), ...doc.content, facts, ...(await readReferences(viewer, doc.content, facts)) }
 }
 
 export async function saveVersion(campaignId: string, userId: string, revision: number, operation: string, input: PlanVersionInput) {

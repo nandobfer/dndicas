@@ -1,3 +1,4 @@
+import mongoose from "mongoose"
 import { describe, expect, it, vi } from "vitest"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
@@ -6,7 +7,7 @@ import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { PLAN_LIMITS } from "@/features/campaigns/plan/constants"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
-import type { CampaignPlanDto, PlanVersionDetailDto, PlanVersionDto } from "@/features/campaigns/plan/types"
+import type { CampaignPlanDto, PlanEditDto, PlanVersionDetailDto, PlanVersionDto } from "@/features/campaigns/plan/types"
 import { planRoute } from "@/features/campaigns/server/plan/route"
 import { audit, publish, state, U } from "../world/mocks"
 import { addEntry, caller, editEntry, journal, op, prep, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
@@ -23,7 +24,7 @@ setupWorld()
 const api = caller("plan", planRoute as unknown as Handler)
 type Options = Parameters<typeof api>[3]
 const load = (options: Options = {}) => read(api("", "GET", undefined, options)) as Promise<CampaignPlanDto>
-const edit = (rev: number, commands: PlanCommand[], status = 200, options: Options = {}) => read(api("commands", "POST", { commands }, { rev, ...options }), status) as Promise<CampaignPlanDto & { error: string; code: string }>
+const edit = (rev: number, commands: PlanCommand[], status = 200, options: Options = {}) => read(api("commands", "POST", { commands }, { rev, ...options }), status) as Promise<PlanEditDto & { error: string; code: string }>
 const versions = () => read(api("versions")) as Promise<PlanVersionDto[]>
 const version = (n: number) => read(api(`versions/${n}`)) as Promise<PlanVersionDetailDto>
 const save = (rev: number, body: unknown, status = 201) => read(api("versions", "POST", body, { rev }), status) as Promise<CampaignPlanDto & { code: string }>
@@ -99,7 +100,7 @@ describe("edição", () => {
         expect(saved.entries).toMatchObject([{ id: npc.id, title: "Ismark" }])
         expect(saved.images).toMatchObject([{ name: "Ponte", thumbnailUrl: expect.stringContaining(`/media/${image._id}/thumbnail`) }])
         expect(saved.scenes).toMatchObject([{ name: "Taverna", thumbnailUrl: expect.stringContaining("/thumbnail") }])
-        expect(await load()).toEqual(saved)
+        expect({ ...(await load()), savedRevision: 1 }).toEqual(saved)
     })
 
     it("um comando inválido não grava nada", async () => {
@@ -141,8 +142,19 @@ describe("edição", () => {
         const operation = op()
         await edit(0, chapters, 200, { operation })
         const again = await edit(0, chapters, 200, { operation })
-        expect(again).toMatchObject({ revision: 1 })
+        expect(again).toMatchObject({ revision: 1, savedRevision: 1 })
         expect(again.nodes).toHaveLength(3)
+    })
+
+    it("a resposta diz a revisão que gravou, mesmo quando a leitura já traz a de outra aba", async () => {
+        await edit(0, chapters)
+        // A outra aba grava entre o commit desta edição e a leitura que volta na resposta.
+        publish.mockImplementationOnce(async () => void (await edit(2, [update("b", { title: "Da outra aba" })])))
+        const saved = await edit(1, [update("a", { title: "Desta aba" })])
+        expect(saved).toMatchObject({ revision: 3, savedRevision: 2 })
+        expect(titles(saved)).toContain("Da outra aba")
+        expect((await edit(saved.savedRevision, [update("b", { title: "Por cima" })], 409)).code).toBe("REVISION_CONFLICT")
+        expect(titles(await load())).toContain("Da outra aba")
     })
 })
 
@@ -195,6 +207,20 @@ describe("versões", () => {
         expect(original.nodes.every((node) => node.entryId === null)).toBe(true)
         await edit(2, [{ type: "set-current", id: P("b") }])
         expect(await versions()).toHaveLength(1)
+    })
+
+    it("a versão aberta traz os fatos ligados a ela, mesmo fora dos avulsos do plano de hoje", async () => {
+        const old = await addFact("O pacto")
+        await JournalEntries.collection.updateOne({ _id: new mongoose.Types.ObjectId(old.id) }, { $set: { createdAt: new Date("2020-01-01") } })
+        await edit(0, [...chapters, update("a1", { entryId: old.id })])
+        await save(1, { kind: "manual", name: "Com o pacto" })
+        await edit(1, [remove("a1")])
+        const row = await JournalEntries.collection.findOne({ _id: new mongoose.Types.ObjectId(old.id) })
+        await JournalEntries.collection.insertMany(Array.from({ length: PLAN_LIMITS.facts }, () => ({ ...row, _id: new mongoose.Types.ObjectId(), operation: op(), createdAt: new Date() })))
+        expect((await load()).facts.map((fact) => fact.entryId)).not.toContain(old.id)
+        expect((await version(1)).facts).toContainEqual(expect.objectContaining({ entryId: old.id, title: "O pacto" }))
+        await JournalEntries.updateOne({ _id: old.id }, { $set: { publication: null } })
+        expect((await version(1)).facts.map((fact) => fact.entryId)).not.toContain(old.id)
     })
 
     it("restaurar guarda o plano de hoje e não apaga a história", async () => {

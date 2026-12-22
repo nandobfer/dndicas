@@ -6,7 +6,7 @@ import { applyPlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
 import { PLAN_LIMITS } from "../../plan/constants"
 import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
-import type { CampaignPlanDto, PlanContent } from "../../plan/types"
+import type { CampaignPlanDto, PlanContent, PlanEditDto } from "../../plan/types"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { readFacts } from "./facts"
@@ -64,10 +64,10 @@ const applied = (content: PlanContent, commands: PlanCommand[]) => {
     }
 }
 
-export async function editPlan(campaignId: string, userId: string, revision: number, operation: string, commands: PlanCommand[]): Promise<CampaignPlanDto> {
+export async function editPlan(campaignId: string, userId: string, revision: number, operation: string, commands: PlanCommand[]): Promise<PlanEditDto> {
     const saving = ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).session(session).lean<CampaignPlanDoc>()
-        if (doc?.lastOperation === operation) return { viewer, done: false }
+        if (doc?.lastOperation === operation) return { viewer, done: false, savedRevision: doc.revision }
         if ((doc?.revision ?? 0) !== revision) throw planConflict()
         const before = contentOf(doc)
         const after = applied(before, commands)
@@ -79,9 +79,9 @@ export async function editPlan(campaignId: string, userId: string, revision: num
             else if (commands.some((command) => command.type === "remove") || Date.now() - doc.editedAt.getTime() > PLAN_LIMITS.idleMs) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
         }
         await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion }, session)
-        return { viewer, done: true }
+        return { viewer, done: true, savedRevision: revision + 1 }
     })
-    const { viewer, done } = await saving.catch((error: { code?: number }) => {
+    const { viewer, done, savedRevision } = await saving.catch((error: { code?: number }) => {
         // Duas primeiras gravações ao mesmo tempo: a segunda esbarra na unicidade do plano.
         throw error.code === 11000 ? planConflict() : error
     })
@@ -89,8 +89,8 @@ export async function editPlan(campaignId: string, userId: string, revision: num
         const actions: Record<string, number> = {}
         for (const { type } of commands) actions[type] = (actions[type] ?? 0) + 1
         // Só ação, contagem e revisão: nenhum texto do plano vai para a auditoria nem para os logs.
-        await recordAudit({ userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "ATUALIZAR", depois: { action: "editar", actions, revision: revision + 1 } })
+        await recordAudit({ userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "ATUALIZAR", depois: { action: "editar", actions, revision: savedRevision } })
         await notifyPlan(viewer.campaignId, viewer.ownerId)
     }
-    return readPlan(viewer)
+    return { ...(await readPlan(viewer)), savedRevision }
 }

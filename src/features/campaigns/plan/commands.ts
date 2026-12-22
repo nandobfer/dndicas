@@ -1,7 +1,7 @@
 import { PLAN_KIND_LABELS, PLAN_LIMITS, PLAN_PARENTS, type PlanKind } from "./constants"
 import { impossibleChain, impossibleNodes } from "./reachability"
 import type { PlanChanges, PlanCommand, PlanMilestone, PlanPath } from "./schema"
-import { planRoutes, planTree, siblingSources } from "./tree"
+import { forwardSources, planRoutes, planTree, siblingSources } from "./tree"
 import type { PlanContent, PlanNode } from "./types"
 
 /**
@@ -187,11 +187,12 @@ export function connectCommands(content: PlanContent, { from, to, label = "" }: 
     // Voltar a um ponto anterior não muda a ordem de ninguém.
     if (!target || tree.positionOf(from) > tree.positionOf(to)) return [link(from, label)]
     const siblings = tree.childrenOf(target.parentId)
-    const sources = siblingSources(siblings, planRoutes(content), tree).get(to) ?? []
+    const routes = planRoutes(content)
+    const sources = siblingSources(siblings, routes, tree).get(to) ?? []
     const line = [from, ...tree.ancestorsOf(from).map((node) => node.id)]
     const linked = new Set(content.paths.filter((path) => path.to === to).map((path) => path.from))
-    // Uma alternativa de marco já é explícita, mesmo sem caminho desenhado.
-    const routed = planRoutes(content).some((route) => route.to === to)
+    // Uma alternativa de marco já é explícita, mesmo sem caminho desenhado; uma rota que só volta até aqui não substitui a ordem.
+    const routed = forwardSources(siblings, routes, tree).has(to)
     const implicit = routed ? [] : sources.filter((id) => !line.includes(id) && !linked.has(id))
     return [...implicit.map((id) => link(id)), link(from, label)]
 }
