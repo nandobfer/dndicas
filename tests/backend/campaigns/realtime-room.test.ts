@@ -34,6 +34,7 @@ import { daylight } from "@/features/campaigns/vision/schema"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import { emptyGraph } from "@/features/campaigns/barriers/schema"
 import { newToken } from "@/features/campaigns/tokens/schema"
+import type { previewTiles } from "@/features/campaigns/server/vision-assets"
 import type { tokenService } from "@/features/campaigns/server/tokens"
 const reading = vi.fn(async () => {})
 // "group": o token "b" fica oculto dos jogadores, no mesmo grupo de "a" e com luz própria.
@@ -41,10 +42,13 @@ const reading = vi.fn(async () => {})
 // "both": como "hidden", mas "c" também leva uma tocha, que o jogador pode arrastar.
 let torches: false | "pair" | "dark" | "group" | "hidden" | "both" = false
 let hiddenIntensity = 1
+// A luz de "b" começa no mesmo ponto da tocha de "c".
+let overlapped = false
 const secret = () => torches === "hidden" || torches === "both"
 const grouped = () => (torches === "group" || secret() ? "g" : undefined)
 let enemy = false
-const preview = vi.fn(async (_view: Perspective, lights: Perspective["lights"]) => ({ origins: lights.map((l) => l.origin.x) }))
+type Lights = Perspective["lights"]
+const preview = vi.fn(async (_view: Perspective, lights: Lights, ..._: unknown[]): Promise<object> => ({ origins: lights.map((l) => l.origin.x) }))
 const rasterize = vi.fn(async (..._: unknown[]): Promise<Record<string, string>> => ({}))
 vi.mock("@/features/campaigns/server/vision-assets", () => ({
     tileCache: () => Object.assign((...args: unknown[]) => rasterize(...args), { preview, dispose() {} }),
@@ -109,7 +113,7 @@ vi.mock("@/features/campaigns/server/tokens", () => ({
                           {
                               ...t,
                               id: "b".repeat(24),
-                              position: { x: 9, y: 10 },
+                              position: overlapped ? { x: 1, y: 2 } : { x: 9, y: 10 },
                               light: torches !== "dark" ? { ...light, intensity: secret() ? hiddenIntensity : 1 } : undefined,
                               groupId: grouped(),
                           },
@@ -395,12 +399,12 @@ it("não avisa o jogador quando a luz oculta se move sem mudar o que ele vê", a
 it.each(["apagada", "sem efeito na tela", "parada com efeito"])(
     "não repete a prévia da tocha do jogador por causa de um grupo oculto com luz %s",
     async (light) => {
-        // A luz oculta parte de x=9; quando ela não alcança a tela, o recorte só dela sai vazio.
+        // A tocha do jogador vem primeiro. Sem efeito, a luz oculta só muda o recorte pela área, que o `frame` iguala.
         const effect = light === "parada com efeito"
         hiddenIntensity = light === "apagada" ? 0 : 1
-        preview.mockImplementation(async (_view, lights) => {
+        preview.mockImplementation(async (_view, lights, _keys, _metrics, frame) => {
             const origins = lights.map((l) => l.origin.x)
-            return (origins[0] === 1 && !effect ? {} : { origins }) as { origins: number[] }
+            return { origins: frame && !effect ? origins.slice(0, 1) : origins }
         })
         let now = Date.now()
         const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
@@ -439,6 +443,38 @@ it.each(["apagada", "sem efeito na tela", "parada com efeito"])(
         }
     },
 )
+it.each(["jogador", "mestre"])("escurece a área quando a tocha e a luz oculta sobrepostas saem juntas, com o %s por último", async (last) => {
+    const assets: { previewTiles: typeof previewTiles } = await vi.importActual("@/features/campaigns/server/vision-assets")
+    const image = { data: Buffer.alloc(256 * 256 * 3, 255), info: { width: 256, height: 256, channels: 3 } }
+    // Recorte real, com o único bloco do mapa.
+    preview.mockImplementation((view, lights, _keys, _metrics, frame) =>
+        assets.previewTiles(image as never, view, lights, ["0:0"], undefined, frame as Lights[] | undefined),
+    )
+    overlapped = true
+    try {
+        const { reserve, move } = await torchRoom("both")
+        const parts = (): { r: number[]; d: string }[] =>
+            send.mock.calls.filter(([id, m]) => id === "2" && m.type === "terrain-preview").map(([, m]) => JSON.parse(m.chunk)["0:0"])
+        const [first, second] = last === "jogador" ? ["1", "2"] : ["2", "1"]
+        const a = await reserve(first),
+            b = await reserve(second)
+        preview.mockClear()
+        // A luz alcança 140 px: em 401 ela não toca mais a área confirmada.
+        move(first, a, 401, 1)
+        await vi.waitFor(() => expect(preview).toHaveBeenCalled())
+        await new Promise((r) => setTimeout(r, 100))
+        // A outra luz ainda ilumina o mesmo ponto: nada muda na tela.
+        expect(parts()).toEqual([])
+        move(second, b, 401, 1)
+        await vi.waitFor(() => expect(parts()).toHaveLength(1))
+        // `d` vazio: toda a região iluminada ficou escura.
+        expect(parts()[0].d).toBe("")
+        expect(parts()[0].r.slice(0, 2)).toEqual([0, 0])
+    } finally {
+        overlapped = false
+        preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
+    }
+})
 it("renova a luz de um grupo oculto parado antes de ela expirar no cliente", async () => {
     let now = Date.now()
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now)

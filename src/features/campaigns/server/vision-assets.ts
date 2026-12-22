@@ -105,16 +105,32 @@ export function changedLights(before: Perspective["lights"], after: Perspective[
 /**
  * Prévia de luz durante o gesto: só a região das luzes que mudaram, em resolução reduzida, recortada
  * aos pontos alterados. Blocos sem mudança ficam de fora; os pontos fora do recorte confirmado nunca aparecem.
+ * `frame`: composições que definem a área e a grade; com o mesmo `frame`, recortes de luzes diferentes são comparáveis.
  */
-export async function previewTiles(image: Image, view: Perspective, lights: Perspective["lights"], keys: string[], metrics?: VisionMetrics) {
+export async function previewTiles(
+    image: Image,
+    view: Perspective,
+    lights: Perspective["lights"],
+    keys: string[],
+    metrics?: VisionMetrics,
+    frame: Perspective["lights"][] = [lights],
+) {
     const next = { ...view, lights },
+        framed = frame.map((lights) => ({ ...view, lights })),
         changes: Record<string, PreviewPart> = {},
-        box = changedLights(view.lights, lights)
-    if (!box) return changes
+        boxes = frame.flatMap((lights) => changedLights(view.lights, lights) ?? [])
+    if (!boxes.length) return changes
+    const box = {
+        left: Math.min(...boxes.map((b) => b.left)),
+        top: Math.min(...boxes.map((b) => b.top)),
+        right: Math.max(...boxes.map((b) => b.right)),
+        bottom: Math.max(...boxes.map((b) => b.bottom)),
+    }
     const regions: [string, Rect][] = []
     for (const key of keys) {
         const [x, y] = key.split(":").map(Number)
-        if (tileKey(view, x, y, 256) === tileKey(next, x, y, 256)) continue
+        const confirmed = tileKey(view, x, y, 256)
+        if (framed.every((v) => tileKey(v, x, y, 256) === confirmed)) continue
         const left = Math.max(x, box.left),
             top = Math.max(y, box.top),
             right = Math.min(x + 256, image.info.width, box.right),
@@ -241,9 +257,15 @@ export function tileCache(campaignId: string) {
         return tiles
     }
     return Object.assign(get, {
-        async preview(view: Perspective, lights: Perspective["lights"], keys: string[], metrics?: VisionMetrics) {
+        async preview(
+            view: Perspective,
+            lights: Perspective["lights"],
+            keys: string[],
+            metrics?: VisionMetrics,
+            frame?: Perspective["lights"][],
+        ) {
             if (!source || disposed) return {}
-            return previewTiles(await source, view, lights, keys, metrics)
+            return previewTiles(await source, view, lights, keys, metrics, frame)
         },
         /** Libera o snapshot dos workers e os caches no fechamento da sala. */
         dispose() {

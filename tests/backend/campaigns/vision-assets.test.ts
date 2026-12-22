@@ -111,6 +111,19 @@ it("não envia bloco sem mudança e escolhe a grade pela área", async () => {
     expect(previewStep(256 * 256)).toBe(2)
     expect(previewStep(256 * 256 * 5)).toBe(4)
 })
+it("compara composições na mesma área sem confundir a grade com o efeito da luz", async () => {
+    const image = await white()
+    const v = view(true, true)
+    const torch = v.preview([{ id: hero.id, position: { x: 45, y: 35 }, sender: "a" }])!
+    // Longe dos pontos confirmados, a segunda luz só aumenta a área do recorte.
+    const far = [...torch, { ...torch[0], origin: { x: 165, y: 38 } }]
+    const near = [...torch, { ...torch[0], origin: { x: 20, y: 35 } }]
+    const cut = (lights: typeof torch, frame: (typeof torch)[]) => previewTiles(image, v, lights, ["0:0"], undefined, frame)
+    const alone = await cut(torch, [torch, far])
+    expect(alone["0:0"]).toBeDefined()
+    expect(await cut(far, [torch, far])).toEqual(alone)
+    expect(await cut(near, [torch, near])).not.toEqual(await cut(torch, [torch, near]))
+})
 it("a reconstrução entrega os blocos em qualidade total, iguais ao recorte da perspectiva", async () => {
     const png = await sharp({ create: { width: 300, height: 100, channels: 3, background: "#a05030" } })
         .png()

@@ -389,17 +389,24 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const measured = metrics()
             measured.queueMs = performance.now() - queued
             const drags = [...active]
-            const crop = async (list: typeof drags) => {
-                const lights = view.preview(list.flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender }))))
-                return lights ? tiles.preview(view, lights, Object.keys(p.tiles ?? {}), measured) : {}
-            }
+            const compose = (list: typeof drags) =>
+                view.preview(list.flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender })))) ?? view.lights
+            const crop = (list: typeof drags, frame?: Perspective["lights"][]) =>
+                tiles.preview(view, compose(list), Object.keys(p.tiles ?? {}), measured, frame)
+            // Os blocos ficam prontos em qualquer ordem; ordenados, recortes iguais têm o mesmo texto.
+            const serialize = (parts: Awaited<ReturnType<typeof crop>>) =>
+                JSON.stringify(Object.fromEntries(Object.entries(parts).sort(([a], [b]) => (a < b ? -1 : 1))))
             let changes: Awaited<ReturnType<typeof tiles.preview>>
             try {
-                // Um gesto oculto sem efeito próprio fica fora: a caixa dele mudaria a grade do recorte dos demais.
-                const effective: typeof drags = []
-                for (const drag of drags)
-                    if (drags.length === 1 || !drag[1].hidden || Object.keys(await crop([drag])).length) effective.push(drag)
-                changes = await crop(effective)
+                // Um gesto oculto que não muda a composição dos demais fica fora: a caixa dele mudaria a grade do recorte.
+                // Compare com e sem ele, e não o gesto sozinho: duas luzes sobrepostas só escurecem a área se ambas saírem.
+                let effective = drags
+                for (const drag of drags.length > 1 ? drags.filter(([, d]) => d.hidden) : []) {
+                    const rest = effective.filter((other) => other !== drag)
+                    const frame = [compose(effective), compose(rest)]
+                    if (serialize(await crop(effective, frame)) === serialize(await crop(rest, frame))) effective = rest
+                }
+                changes = effective.length ? await crop(effective) : {}
             } catch (error) {
                 // A prévia é descartável: sem ela, o gesto segue e a reconstrução ao soltar entrega a luz.
                 log.warn({ err: error }, "campaign.vision.light-failed")
@@ -410,8 +417,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             if (spatialWrites) return renderLights(id, p, false)
             if (pruneLights(id, p)) return
             const sending = performance.now()
-            // Os blocos ficam prontos em qualquer ordem; ordenados, recortes iguais têm o mesmo texto.
-            const text = JSON.stringify(Object.fromEntries(Object.entries(changes).sort(([a], [b]) => (a < b ? -1 : 1))))
+            const text = serialize(changes)
             const renew = p.renewLight
             p.renewLight = false
             // Repetir o mesmo recorte a cada quadro de um gesto oculto denunciaria o movimento.
