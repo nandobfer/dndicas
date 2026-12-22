@@ -34,8 +34,9 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
 - **Homônimos** (nome ou apelido, sem acento) são mostrados e quem decide é o mestre: "Vincular a este" ou "É outra". Nada é
   fundido, e fichas fora do mundo nunca viram registro sozinhas. Só instâncias da mesma origem são cópias; as demais ficam em
   linhas separadas, distinguidas pela origem específica (`originName`: "do catálogo de monstros: Goblin"), ND, dono, classe,
-  nível, retrato, número e data de criação. Se nada disso as distingue, entra o código da ficha: duas linhas nunca têm a mesma
-  descrição. "Ver ficha" (`WorldSheetDialog`) abre a ficha só para consulta antes de vincular.
+  nível, retrato, número e data de criação. Se nada disso as distingue, entra o código da ficha (final do id, ou o id inteiro
+  se o final se repetir): duas linhas nunca têm a mesma descrição. "Ver ficha" (`WorldSheetDialog`) abre a ficha só para
+  consulta antes de vincular.
 - **Referência removida** que já estava no rascunho não impede salvar outra alteração; uma referência nova inválida é recusada.
   O mestre vê "Registro removido" ou "Ficha removida"; o jogador não vê nada.
 - **Renomear a ficha** muda o título do rascunho só quando os dois nomes eram iguais ("O Encapuzado" ligado à ficha do Duque

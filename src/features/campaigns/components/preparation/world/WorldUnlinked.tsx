@@ -34,16 +34,20 @@ function describer(groups: WorldUnlinkedDto[], members: Campaign["members"]) {
     const describe = (group: WorldUnlinkedDto, sheet: UnlinkedSheet) =>
         // O número é o mesmo que o cartão do NPC mostra na mesa.
         [originLabel(group, members), group.detail, ...(namesakes(groups, group) ? [sheet.instanceNumber !== null && `nº ${sheet.instanceNumber}`, sheet.createdAt && `criada em ${createdLabel(sheet.createdAt)}`] : [])].filter(Boolean).join(" · ")
-    const seen = new Map<string, number>()
+    const alike = new Map<string, string[]>()
     const textKey = (group: WorldUnlinkedDto, text: string) => `${nameKey(group.name)}\n${text}`
     for (const group of groups)
         for (const sheet of group.sheets) {
             const id = textKey(group, describe(group, sheet))
-            seen.set(id, (seen.get(id) ?? 0) + 1)
+            alike.set(id, [...(alike.get(id) ?? []), sheet.id])
         }
     return (group: WorldUnlinkedDto, sheet: UnlinkedSheet) => {
         const text = describe(group, sheet)
-        return namesakes(groups, group) && seen.get(textKey(group, text))! > 1 ? `${text} · ficha ${sheet.id.slice(-6).toUpperCase()}` : text
+        const others = (alike.get(textKey(group, text)) ?? []).filter((id) => id !== sheet.id)
+        if (!namesakes(groups, group) || !others.length) return text
+        const short = sheet.id.slice(-6)
+        // O final do id pode se repetir entre fichas; o id inteiro, não.
+        return `${text} · ficha ${(others.some((id) => id.endsWith(short)) ? sheet.id : short).toUpperCase()}`
     }
 }
 

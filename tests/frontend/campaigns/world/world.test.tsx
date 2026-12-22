@@ -406,6 +406,19 @@ describe("fichas fora do mundo", () => {
             expect(names[1]).toContain("ficha 00003E")
         })
 
+        it("códigos curtos iguais dão lugar ao id inteiro, e a ficha escolhida é a vinculada", async () => {
+            const [first, second] = ["65a1b2c3aaaaaaaaaa00003e", "65a1b2c3bbbbbbbbbb00003e"]
+            unlinked = [first, second].map((id) => twin(0, { originName: null, sheets: [{ id, revision: 1, instanceNumber: 1, portraitUrl: null, createdAt: at }] }))
+            http.post.mockResolvedValue(ok({ id: ID(1) }))
+            await openList()
+            const button = (id: string) => screen.getByRole("button", { name: new RegExp(`^Adicionar Izek .*ficha ${id.toUpperCase()}\\)`) })
+            expect(button(first)).not.toBe(button(second))
+            expect(screen.getByText(new RegExp(`ficha ${second.toUpperCase()}$`))).toBeTruthy()
+            expect(screen.getByRole("button", { name: new RegExp(`^Ver ficha de Izek .*ficha ${second.toUpperCase()}\\)`) })).toBeTruthy()
+            fireEvent.click(button(second))
+            await waitFor(() => expect(http.post).toHaveBeenCalledWith("/campaigns/c1/world/links", { subject: { kind: "npc", id: second }, entry: null }, expect.anything()))
+        })
+
         it("a ficha do personagem abre só para consulta", async () => {
             unlinked = [twin(63, { kind: "character", name: "Lia", origin: null, originName: null, memberId: "m1", detail: "Bardo, nível 3" })]
             const request = vi.fn(async (_url: string) => Response.json({ success: true, data: { _id: ID(63), name: "Lia", race: "Elfa", canEdit: true } }, { headers: { "X-Revision": "4" } }))
