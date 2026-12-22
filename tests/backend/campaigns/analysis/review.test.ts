@@ -226,6 +226,19 @@ describe("revisão e publicação", () => {
         expect(await versions().countDocuments({ session: "s1" })).toBe(2)
     })
 
+    it("excluir o áudio não tira do ar a análise nem a transcrição que ela cita", async () => {
+        await run()
+        await approve()
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        await sessions().updateOne({ _id: "s1" }, { $set: { audioStatus: "deleted", visibility: "campaign" } })
+        const seen = await read("b")
+        expect(seen).toMatchObject({ status: "published", items: [{ content: { title: "A ponte e o portão" } }] })
+        expect(seen.items[0]!.evidence[0]!.link).toContain("/sessoes/s1")
+        await reprocessAnalysis(world.campaignId, "a", "s1", await command())
+        await drain()
+        expect(await read("b")).toMatchObject({ published: 1, items: [{ id: seen.items[0]!.id }] })
+    })
+
     it("dois mestres na mesma revisão: a segunda gravação é recusada", async () => {
         await run()
         const item = (await read()).items.find((row) => row.section === "summary")!
