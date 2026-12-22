@@ -2,7 +2,7 @@ import { createContext, useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { api } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
-import { checkOpen, isOpen, MAX_KNOWN, mergeChecks, type CheckMessage, type CheckOpen, type CheckView } from "../checks/schema"
+import { checkOpen, isBlind, isOpen, MAX_KNOWN, mergeChecks, type CheckMessage, type CheckOpen, type CheckView } from "../checks/schema"
 import type { TableSession } from "../table/realtime/session"
 import type { Campaign } from "../types"
 import { denied } from "./useCampaignTable"
@@ -59,12 +59,14 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
             try {
                 // O desfecho pode ter ocorrido durante a queda, e a consulta comum só traz os abertos e os mais recentes.
                 const known = latest.current.filter(isOpen).map((c) => c.id)
+                // Outra aba pode ter fechado a confirmação às cegas durante a queda.
+                const unseen = latest.current.filter((c) => c.targets.some((t) => isBlind(c, t) && !t.dismissed)).map((c) => c.id)
                 const params = known.length ? { known: known.slice(0, MAX_KNOWN).join() } : {}
                 const { data } = await api.get(base, { params, signal: abort.signal })
                 if (abort.signal.aborted) return
                 const found: CheckView[] = data.data.items
-                // Todo pedido aberto volta na resposta: o que faltou já não está aberto nem é legível para esta pessoa.
-                const gone = new Set(known.filter((id) => !found.some((c) => c.id === id)))
+                // Todo pedido aberto e toda confirmação não fechada voltam na resposta: o que faltou já foi encerrado ou não é legível para esta pessoa.
+                const gone = new Set([...known, ...unseen].filter((id) => !found.some((c) => c.id === id)))
                 set((prev) => mergeChecks(prev.filter((c) => !gone.has(c.id)), found))
                 fail(false)
             } catch (error) {

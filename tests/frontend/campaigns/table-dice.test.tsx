@@ -211,6 +211,15 @@ it("HTTP antes do evento não consome a animação; o corte da admissão exclui 
     expect(surface.roll.mock.calls[0][0]).toEqual(live.result)
     expect(document.querySelectorAll("[data-roll]")).toHaveLength(2)
 })
+it("a posição da perspectiva observada não entra no histórico do mestre", async () => {
+    setup()
+    click("Histórico de dados")
+    act(() => room.receive({ type: "dice-result", entry: entry(1), as: "outro" }))
+    expect(surface.roll).not.toHaveBeenCalled()
+    expect(document.querySelectorAll("[data-roll]")).toHaveLength(0)
+    act(() => room.receive({ type: "dice-result", entry: entry(3) }))
+    await waitFor(() => expect(document.querySelectorAll("[data-roll]")).toHaveLength(1))
+})
 it("preserva a nova seleção até quando chega o ack da anterior durante a preparação", () => {
     setup()
     click("Adicionar d6")

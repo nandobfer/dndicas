@@ -93,6 +93,9 @@ export function checkTitle({ kind, choice }: Pick<CheckView, "kind" | "choice">)
     return kind === "save" ? `Salvaguarda de ${name}` : `Teste de ${name}`
 }
 export const isOpen = (check: CheckView) => check.targets.some((t) => t.status === "pending")
+/** Alvo respondido às cegas: o jogador só recebe a confirmação, sem resultado. */
+export const isBlind = (check: Pick<CheckView, "visibility">, target: CheckTargetView) =>
+    check.visibility === "secret" && target.status === "done" && !target.result
 /** Eventos podem chegar fora de ordem em relação à consulta: vale sempre a maior revisão. */
 export function mergeChecks(prev: CheckView[], next: CheckView[]) {
     const rows = new Map(prev.map((c) => [c.id, c]))

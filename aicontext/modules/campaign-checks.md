@@ -24,7 +24,7 @@ Limites: 12 personagens e 6 modificadores por pedido, motivo de 200 caracteres, 
 
 Entrada: `check-open`, `check-cancel`, `check-roll`, `check-dismiss`. Saída: `check-state` (estado para o mestre e os alvos afetados, cada um com a própria visão), `check-ack` e `check-refused`. Tudo por `link.send` depois de `verify`; nada em Yjs, Awareness ou Pusher. No "Ver como" as quatro entradas são recusadas.
 
-`GET /api/campaigns/[id]/table/checks` devolve os pedidos abertos e os 20 mais recentes de quem lê. Com `known`, devolve também os que a tela ainda mostra em aberto, mesmo fora dos recentes: sem isso, um pedido encerrado durante a queda continuaria pendente. O jogador recebe ainda todo teste às cegas respondido cuja confirmação não fechou, por mais antigo que seja. `useCampaignChecks` consulta na entrada e em cada reconexão, junta os eventos por maior `revision` e reenvia a mesma operação enquanto não houver confirmação.
+`GET /api/campaigns/[id]/table/checks` devolve os pedidos abertos e os 20 mais recentes de quem lê. Com `known`, devolve também os que a tela ainda mostra em aberto, mesmo fora dos recentes: sem isso, um pedido encerrado durante a queda continuaria pendente. O jogador recebe ainda todo teste às cegas respondido cuja confirmação não fechou, por mais antigo que seja; por isso, ao reconectar, a tela retira a confirmação que não volta na resposta, já fechada em outra aba. `useCampaignChecks` consulta na entrada e em cada reconexão, junta os eventos por maior `revision` e reenvia a mesma operação enquanto não houver confirmação.
 
 ## Interface
 

@@ -1,12 +1,12 @@
 {
   "historico": {
-    "mestre": 9,
-    "rui": 6,
-    "ada": 4
+    "mestre": 13,
+    "rui": 8,
+    "ada": 6
   },
   "pacotesRecebidos": {
-    "rui": 205,
-    "ada": 59
+    "rui": 224,
+    "ada": 68
   },
   "posicaoDaPublica": {
     "mestre": 3,
@@ -38,10 +38,21 @@
   },
   "testeAsCegas": {
     "pedidosMaisNovos": 20,
-    "confirmacoesDeVoltaAposFecharEmDuasAbas": 0
+    "confirmacoesDeVoltaAposFecharEmDuasAbas": 0,
+    "naAbaSemConexao": {
+      "antesDeReconectar": 1,
+      "depois": 0
+    }
+  },
+  "verComo": {
+    "avancoEntreAsPublicas": {
+      "perspectiva": 1,
+      "mestre": 2
+    },
+    "pacotesDaSecreta": 0
   },
   "mensagensComDificuldadeOuSucesso": {
     "jogadores": 0,
-    "mestre": 9
+    "mestre": 12
   }
 }

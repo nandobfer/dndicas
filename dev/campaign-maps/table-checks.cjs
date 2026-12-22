@@ -185,8 +185,12 @@ exports.run = async ({ pages, route, base, out }) => {
     const old = await ask(true)
     for (let i = 0; i < 21; i++) {
         const id = await ask(false)
-        await gm.getByRole("button", { name: /^Cancelar o teste de/ }).first().click()
+        // O pedido antigo também tem o botão: clicar antes de o novo aparecer na tela cancelaria o errado.
+        const cancel = gm.getByRole("button", { name: /^Cancelar o teste de/ })
+        await until(async () => (await cancel.count()) === 2, "pedido mais novo na tela")
+        await cancel.first().click()
         await until(async () => (await latest()).targets[0].status === "cancelled", "pedido mais novo cancelado")
+        await until(async () => (await cancel.count()) === 1, "cancelamento na tela")
         assert.equal((await latest()).id, id)
     }
     await p.reload()
@@ -202,7 +206,41 @@ exports.run = async ({ pages, route, base, out }) => {
     await shot(p, "cegas-recarregado")
     await until(async () => (await rolls(gm))[0].visibility === "secret", "às cegas gravada")
     const blinded = [(await rolls(gm))[0].result.rollId]
+    // Uma aba cai, a outra fecha a confirmação antiga, e a que caiu volta sem recarregar a página.
+    const offline = await p.context().newPage(),
+        links = []
+    let down = false,
+        rejoined = 0
+    await offline.routeWebSocket(/\/ws/, (socket) => {
+        if (down) return void socket.close()
+        rejoined++
+        links.push(socket)
+        socket.connectToServer()
+    })
+    await offline.goto(route)
+    await confirmed(offline).waitFor({ timeout: 20000 })
+    down = true
+    for (const socket of links.splice(0)) await socket.close()
+    await press(p, "Fechar Percepção")
+    await until(async () => !(await json(p, "/table/checks")).items.some((c) => c.id === old), "confirmação antiga encerrada")
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const stale = await confirmed(offline).count()
+    assert.equal(stale, 1, "a aba sem conexão ainda mostra a confirmação")
+    const entries = rejoined
+    down = false
+    await until(async () => (await confirmed(offline).count()) === 0, "confirmação retirada na reconexão")
+    await offline.getByRole("button", { name: "Adicionar d20", exact: true }).waitFor({ timeout: 20000 })
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const settledAfter = await confirmed(offline).count()
+    assert.equal(settledAfter, 0)
+    assert(rejoined > entries)
+    await offline.close()
     // Duas abas fecham confirmações diferentes ao mesmo tempo: nenhuma volta.
+    await ask(true)
+    await roll(p).click()
+    await confirmed(p).waitFor()
+    await until(async () => (await rolls(gm))[0].result.rollId !== blinded[0], "segunda às cegas gravada")
+    blinded.push((await rolls(gm))[0].result.rollId)
     await ask(true)
     await roll(p).click()
     await until(async () => (await confirmed(p).count()) === 2, "duas confirmações")
@@ -220,9 +258,43 @@ exports.run = async ({ pages, route, base, out }) => {
     const back = (await confirmed(p).count()) + (await confirmed(twin).count())
     assert.equal(back, 0)
     await twin.close()
-    assert.deepEqual(blinded.map((id) => received(1, id)), [0, 0])
+    assert.deepEqual(blinded.map((id) => received(1, id)), [0, 0, 0])
 
-    // 8. Cancelamento: o jogador vê o encerramento e nada é rolado.
+    // 8. "Ver como" em outra aba do mestre: duas públicas com uma secreta no meio, sem salto na numeração.
+    const watcher = await gm.context().newPage(),
+        seenBy = []
+    watcher.on("websocket", (ws) => ws.on("framereceived", ({ payload }) => seenBy.push(payload.toString())))
+    await watcher.goto(route)
+    await press(watcher, "Iluminação e visão")
+    await press(watcher, "Ver como Rui")
+    await watcher.getByRole("button", { name: /Voltar à visão do mestre/ }).waitFor({ timeout: 20000 })
+    const mark = seenBy.length
+    const throwDie = async (page, button, to) => {
+        const last = (await rolls(gm))[0].result.rollId
+        await press(page, "Adicionar d6")
+        if (to) await destination(page, to)
+        await press(page, button)
+        await until(async () => (await rolls(gm))[0].result.rollId !== last, "rolagem durante Ver como")
+        return (await rolls(gm))[0]
+    }
+    const first = await throwDie(q, "Jogar")
+    const middle = await throwDie(gm, "Jogar em segredo", "Secreta")
+    const third = await throwDie(q, "Jogar")
+    const observed = (id) => seenBy.slice(mark).filter((f) => f.includes('"dice-result"') && f.includes(id))
+    await until(() => observed(third.result.rollId).length, "pública entregue à perspectiva")
+    const numbers = [first, third].map(({ result }) => Number(/"sequence":(\d+)/.exec(observed(result.rollId)[0])[1]))
+    assert.equal(numbers[1] - numbers[0], 1)
+    assert.equal(third.sequence - first.sequence, 2)
+    const hiddenFromView = seenBy.slice(mark).filter((f) => f.includes(middle.result.rollId)).length
+    assert.equal(hiddenFromView, 0)
+    await shot(watcher, "ver-como")
+    // Ao voltar, o mestre recupera a secreta com a própria contagem.
+    await watcher.getByRole("button", { name: /Voltar à visão do mestre/ }).click()
+    await press(watcher, "Histórico de dados")
+    await watcher.getByText("Secreta", { exact: true }).first().waitFor({ timeout: 12000 })
+    await watcher.close()
+
+    // 9. Cancelamento: o jogador vê o encerramento e nada é rolado.
     const settled = (await rolls(gm)).length
     await pick("Rui")
     await press(gm, "Pedir teste")
@@ -231,7 +303,7 @@ exports.run = async ({ pages, route, base, out }) => {
     await p.getByText("Teste cancelado.").waitFor()
     assert.equal((await rolls(gm)).length, settled)
 
-    // 9. Depois de atualizar as páginas, a regra é a mesma.
+    // 10. Depois de atualizar as páginas, a regra é a mesma.
     const seen = await Promise.all(pages.map(ids))
     await Promise.all(pages.map((page) => page.reload()))
     await gm.getByRole("button", { name: "Adicionar d20", exact: true }).waitFor({ timeout: 20000 })
@@ -239,7 +311,7 @@ exports.run = async ({ pages, route, base, out }) => {
     const [all, rui, ada] = seen
     assert(all.includes(secret) && !rui.includes(secret) && !ada.includes(secret))
     assert(rui.includes(hidden) && !ada.includes(hidden))
-    // 10. Telas estreitas: o card não cobre a barra de dados.
+    // 11. Telas estreitas: o card não cobre a barra de dados.
     await press(gm, "Testes")
     await pick("Rui")
     await press(gm, "Pedir teste")
@@ -270,7 +342,8 @@ exports.run = async ({ pages, route, base, out }) => {
         rolagensComCliqueDuploEDuasAbas: single,
         rolagensComDoisRespondentes: double,
         revogacao: { http: denied, pacotesDaPrivada: { rui: leaked[0], ada: leaked[1] }, avancoVistoPorAda: { revisao: moved[0], sequencia: moved[1] } },
-        testeAsCegas: { pedidosMaisNovos: newer, confirmacoesDeVoltaAposFecharEmDuasAbas: back },
+        testeAsCegas: { pedidosMaisNovos: newer, confirmacoesDeVoltaAposFecharEmDuasAbas: back, naAbaSemConexao: { antesDeReconectar: stale, depois: settledAfter } },
+        verComo: { avancoEntreAsPublicas: { perspectiva: numbers[1] - numbers[0], mestre: third.sequence - first.sequence }, pacotesDaSecreta: hiddenFromView },
         mensagensComDificuldadeOuSucesso: { jogadores: hints, mestre: control },
     }
     fs.writeFileSync(`${out}/resultados.json`, JSON.stringify(report, null, 2) + "\n")

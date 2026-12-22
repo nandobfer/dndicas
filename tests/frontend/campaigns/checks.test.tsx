@@ -171,6 +171,19 @@ describe("jogador", () => {
         await waitFor(() => expect(screen.queryByRole("article", { name: "Percepção de Aria" })).toBeNull())
         expect(screen.getByRole("article", { name: "Furtividade de Aria" })).toBeTruthy()
     })
+    it("ao reconectar, remove a confirmação às cegas fechada em outra aba e mantém a que segue por fechar", async () => {
+        const answered = { visibility: "secret" as const, revision: 2 }
+        const other = check({ ...answered, id: hex("e"), choice: "Furtividade", targets: [target({ operation: "22222222-2222-4222-8222-222222222222", status: "done" })] })
+        items([check({ ...answered, targets: [target({ status: "done" })] }), other])
+        const update = setup("player")
+        await screen.findByRole("article", { name: "Percepção de Aria" })
+        // Sem o evento: o pedido fechado já saiu dos recentes e não volta na consulta.
+        items([other])
+        room.admission++
+        update()
+        await waitFor(() => expect(screen.queryByRole("article", { name: "Percepção de Aria" })).toBeNull())
+        expect(screen.getByRole("article", { name: "Furtividade de Aria" })).toBeTruthy()
+    })
     it("ao reconectar, pergunta pelos pedidos em aberto e remove o que deixou de existir para o jogador", async () => {
         const other = check({ id: hex("e"), choice: "Furtividade", targets: [target({ operation: "22222222-2222-4222-8222-222222222222" })] })
         items([check(), other])

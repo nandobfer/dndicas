@@ -772,21 +772,24 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     /** Rolagem recém-gravada: só as conexões que podem lê-la recebem algo. Durante o "Ver como", o mestre vê só as públicas. */
     async function announce(id: string, saved: Awaited<ReturnType<typeof commitRoll>>, operation?: string) {
         const { repeated } = saved
-        const reads = (q: Peer) => canReadRoll(saved, { memberId: q.member, owner: q.owner && !q.as })
-        // Cada pessoa recebe a rolagem com a posição dela, igual à do histórico: um número comum contaria as que ela não lê.
+        const readerOf = (q: Peer) => ({ memberId: q.member, owner: q.owner && !q.as })
+        // Duas abas do mestre podem ter leituras diferentes: uma na própria visão e outra em "Ver como".
+        const keyOf = (q: Peer) => JSON.stringify(readerOf(q))
+        const reads = (q: Peer) => canReadRoll(saved, readerOf(q))
+        // O mesmo leitor escolhe e numera a rolagem: outro escopo na posição contaria as que ele não recebe.
         const positions = new Map<string, number>()
         await Promise.all(
-            [...new Map([...peers].filter(([peer, q]) => reads(q) && (!repeated || peer === id)).map(([, q]) => [q.member, q])).values()].map(
-                async (q) => positions.set(q.member, await rollPosition(s.id, { memberId: q.member, owner: q.owner }, saved.order)),
+            [...new Map([...peers].filter(([peer, q]) => reads(q) && (!repeated || peer === id)).map(([, q]) => [keyOf(q), readerOf(q)]))].map(
+                async ([key, reader]) => positions.set(key, await rollPosition(s.id, reader, saved.order)),
             ),
         )
         await deliverTo(
             (q, peer) => (peer === id && !!operation) || (!repeated && reads(q)),
             (peer, q) => {
-                const sequence = positions.get(q.member)
+                const sequence = positions.get(keyOf(q))
                 const allowed = reads(q) && sequence !== undefined
                 const entry = { sequence, ...saved.entry }
-                if (!repeated && allowed) link.send(peer, { type: "dice-result", entry })
+                if (!repeated && allowed) link.send(peer, { type: "dice-result", entry, ...(q.as ? { as: q.as } : {}) })
                 if (peer === id && operation) link.send(peer, { type: "dice-ack", operation, ...(allowed ? { entry } : {}) })
             },
         )

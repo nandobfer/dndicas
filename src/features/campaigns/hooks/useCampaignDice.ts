@@ -89,6 +89,8 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         if (!room) return
         room.dice = (event) => {
             if (event.type === "dice-result") {
+                // Perspectiva observada: outra contagem. A volta à visão do mestre recupera estas rolagens com a posição dele.
+                if (event.as) return
                 const id = event.entry.result.rollId
                 // O HTTP pode ler o commit antes da entrega stateless. Só o palco consome a animação.
                 if (event.entry.sequence <= room.diceSince || animated.current.has(id)) return

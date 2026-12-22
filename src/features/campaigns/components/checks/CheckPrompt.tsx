@@ -4,7 +4,7 @@ import { Ban, ChevronDown, ChevronUp, Dices, EyeOff, Lock, X } from "lucide-reac
 import { Button } from "@/components/ui/opex/button"
 import { CheckModifierChips } from "@/features/campaign-shared/components/check-modifiers"
 import { audience, checkParts, modeLabels } from "../../checks/presentation"
-import { checkTitle, type CheckTargetView, type CheckView } from "../../checks/schema"
+import { checkTitle, isBlind, type CheckTargetView, type CheckView } from "../../checks/schema"
 import { ChecksContext, useCampaignChecks } from "../../hooks/useCampaignChecks"
 import { DiceContext } from "../../hooks/useCampaignDice"
 import { useRoom } from "../../table/realtime/session"
@@ -82,8 +82,6 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
         </section>
     )
 }
-
-const isBlind = (check: CheckView, target: CheckTargetView) => check.visibility === "secret" && target.status === "done"
 
 type CardProps = { check: CheckView; target: CheckTargetView; busy: boolean; disabled: boolean; roll: () => void; close: () => void }
 function CheckCard({ check, target, busy, disabled, roll, close }: CardProps) {

@@ -54,7 +54,8 @@ export type Entry = {
 /** Rolagem sem posição, para quem não a coloca no histórico. */
 export type Roll = Omit<Entry, "sequence">
 export type DiceEvent =
-    | { type: "dice-result"; entry: Entry }
+    /** Com `as`, a posição é a da perspectiva observada em "Ver como", e não a do histórico do mestre. */
+    | { type: "dice-result"; entry: Entry; as?: string }
     /** Sem `entry`, a rolagem foi registrada mas o autor não pode ver o resultado (teste às cegas). */
     | { type: "dice-ack"; operation: string; entry?: Entry }
     | { type: "dice-refused"; operation: string }

@@ -813,6 +813,41 @@ it("cada pessoa recebe a rolagem com a posição dela, e a ordem interna nunca s
         rollPosition.mockImplementation(async () => 1)
     }
 })
+it("em Ver como, numera só as rolagens que entrega; a outra aba do mestre mantém a própria contagem", async () => {
+    await joined()
+    await admit(scope, actor("gm"), 5, true)
+    receive({ id: "5", type: "join", payload: "" })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("5", expect.objectContaining({ type: "roster" })))
+    // Mesma regra do banco: a posição conta as rolagens que o leitor informado pode ver.
+    const saved: string[] = []
+    rollPosition.mockImplementation(async (_, { owner }, order = Infinity) => saved.filter((v, i) => i < order && (owner || v === "public")).length)
+    const play = async (peer: string, visibility: string) => {
+        const order = saved.push(visibility)
+        commit.mockResolvedValueOnce({ entry: { result: { rollId: `r${order}` } }, order, repeated: false, visibility })
+        const packet = d20()
+        message(peer, packet)
+        await answered(packet.operation)
+    }
+    const results = (peer: string) =>
+        send.mock.calls.filter(([id, m]) => id === peer && m.type === "dice-result").map(([, m]) => [m.entry.result.rollId, m.entry.sequence, m.as])
+    const member = "a".repeat(24)
+    try {
+        send.mockClear()
+        message("5", { type: "observe", member })
+        await play("2", "public")
+        await play("1", "secret")
+        await play("2", "public")
+        expect(results("5")).toEqual([["r1", 1, member], ["r3", 2, member]])
+        expect(results("2")).toEqual([["r1", 1, undefined], ["r3", 2, undefined]])
+        expect(results("1")).toEqual([["r1", 1, undefined], ["r2", 2, undefined], ["r3", 3, undefined]])
+        // De volta à própria visão, a aba retoma a contagem do mestre.
+        message("5", { type: "observe" })
+        await play("1", "secret")
+        expect(results("5").at(-1)).toEqual(["r4", 4, undefined])
+    } finally {
+        rollPosition.mockImplementation(async () => 1)
+    }
+})
 it("fechar a confirmação numa aba atualiza a outra e não alcança os demais jogadores", async () => {
     await fullTable()
     const check = "c".repeat(24)

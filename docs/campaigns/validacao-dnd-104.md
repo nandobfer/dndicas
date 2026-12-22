@@ -27,11 +27,13 @@ Executado em 22/12/2026 com `dev/campaign-maps/table-checks.cjs`: três contas e
 | Posição da pública de Ada | 3 para Lia, 2 para Rui e 1 para Ada: cada um conta só as que pode ler. |
 | Teste às cegas respondido depois de 21 pedidos mais novos, com a página recarregada | A confirmação volta, sem total. O resultado não chega a Rui. |
 | Duas abas de Rui fecham confirmações diferentes ao mesmo tempo e recarregam | Nenhuma volta. |
+| Uma aba de Rui perde a conexão, a outra fecha uma confirmação antiga, fora dos 20 pedidos recentes, e a primeira reconecta sem recarregar | A confirmação some da aba que caiu. |
+| O mestre usa "Ver como Rui" em uma aba enquanto Ada rola em público, ele rola em segredo em outra aba e Ada rola de novo | A aba recebe só as duas públicas, com números seguidos (na contagem do mestre, há um salto de 2), e nenhum pacote da secreta. Ao voltar, a secreta aparece no histórico. |
 | CD secreta | Nenhum pacote ou resposta dos jogadores traz CD ou sucesso. A mesma busca encontra os campos nos pacotes do mestre. |
 | Cancelamento | O jogador vê "Teste cancelado." e nada é rolado. |
 | 390, 980 e 1920 px | O card não cobre o botão do d20 na barra. |
 
-Imagens: [secreta](dnd-104/destino-secreta.jpg), [privada](dnd-104/destino-privada.jpg), [pedido do mestre](dnd-104/pedido-mestre.jpg), [pedido no jogador](dnd-104/pedido-jogador.jpg), [resultado no mestre](dnd-104/resultado-mestre.jpg), [resultado no jogador](dnd-104/resultado-jogador.jpg), [dois respondentes](dnd-104/dois-respondentes.jpg), [acesso revogado](dnd-104/acesso-revogado.jpg), [às cegas após recarregar](dnd-104/cegas-recarregado.jpg), [390 px](dnd-104/jogador-390.jpg), [980 px](dnd-104/jogador-980.jpg) e [1920 px](dnd-104/jogador-1920.jpg).
+Imagens: [secreta](dnd-104/destino-secreta.jpg), [privada](dnd-104/destino-privada.jpg), [pedido do mestre](dnd-104/pedido-mestre.jpg), [pedido no jogador](dnd-104/pedido-jogador.jpg), [resultado no mestre](dnd-104/resultado-mestre.jpg), [resultado no jogador](dnd-104/resultado-jogador.jpg), [dois respondentes](dnd-104/dois-respondentes.jpg), [acesso revogado](dnd-104/acesso-revogado.jpg), [às cegas após recarregar](dnd-104/cegas-recarregado.jpg), [Ver como](dnd-104/ver-como.jpg), [390 px](dnd-104/jogador-390.jpg), [980 px](dnd-104/jogador-980.jpg) e [1920 px](dnd-104/jogador-1920.jpg).
 
 **Agente do Diário:** verificado em `tests/backend/campaigns/analysis/review.test.ts`, com MongoDB real. Um crítico público, um secreto e um privado passam pela análise, com tudo aprovado e publicado, e as sete ferramentas do agente são executadas como mestre e como jogadores (a leitura do capítulo, só como mestre, porque ele nasce "Só mestre"). Só o público aparece e é contado. O teste falha se o filtro de `facts.ts` for retirado.
 

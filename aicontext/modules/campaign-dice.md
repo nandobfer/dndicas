@@ -60,7 +60,7 @@ Toda rolagem tem um destino, visível antes de jogar. O padrão é **Pública**.
 - O cliente envia apenas a intenção `to: { visibility, member? }` em `dice-roll` e `sheet-roll`. `resolveDestination` confere o papel e o jogador e calcula `readers`. Sem `to`, a rolagem é pública e a assinatura das operações antigas não muda.
 - A iniciativa que entra na ordem (`encounter`) é sempre pública: o servidor recusa outro destino e o botão avisa.
 - Em segredo, o mestre rola também por criatura sem token público. Na pública e na privada continua exigindo o token.
-- `announce` (`server/realtime/room.ts`) envia `dice-result` só a quem pode ler, depois de `verify`. A rolagem restrita não chama `distribute()` nem avisa os demais. No "Ver como" o mestre recebe só as públicas; ao voltar, `useCampaignDiceHistory` recupera o intervalo.
+- `announce` (`server/realtime/room.ts`) envia `dice-result` só a quem pode ler, depois de `verify`. A rolagem restrita não chama `distribute()` nem avisa os demais. No "Ver como" o mestre recebe só as públicas, numeradas só entre elas: o mesmo leitor escolhe e numera a rolagem. O evento leva `as` e o cliente não o guarda, porque o histórico usa a contagem do mestre; ao voltar, `useCampaignDiceHistory` recupera o intervalo.
 - A consulta por operação responde `{ entry: null, recorded: true }` quando o autor não pode ver o resultado (teste às cegas): o cliente encerra a espera e não reenvia.
 - `publicRoll` entrega `visibility` e `with` (o outro participante da privada, nunca a lista) apenas nas restritas. A auditoria delas registra o destino, sem total, nome da criatura ou token.
 - A [análise da sessão](campaign-session-analysis.md) lê só `publicRolls`, inclusive na versão do mestre.
