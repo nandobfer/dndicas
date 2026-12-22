@@ -120,7 +120,7 @@ export function PdfPage({ source: { pdf, failed, retry }, page, needle, zoom }: 
                 <canvas ref={canvas} role="img" aria-label={`Página ${page}`} aria-busy={!current} className={`block w-full rounded-lg ${drawn ? "" : "hidden"}`} />
                 {!drawn && <Skeleton className="aspect-[1/1.41] w-full rounded-lg bg-white/[0.07]" />}
                 {boxes?.map(({ left, top, width, height }, i) => (
-                    <span key={i} ref={i ? undefined : first} data-testid="pdf-highlight" aria-hidden className="pointer-events-none absolute rounded-sm bg-primary/40 mix-blend-multiply" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }} />
+                    <span key={i} ref={i ? undefined : first} data-testid="pdf-highlight" aria-hidden className="pointer-events-none absolute rounded-sm bg-primary/35" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }} />
                 ))}
             </div>
         </div>

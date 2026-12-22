@@ -143,7 +143,7 @@ function MaterialsList({
                 refreshing={query.isFetching && !query.isPending}
                 filters={
                     <div className="w-full min-w-44 sm:w-72">
-                        <SearchInput value={location.term} maxLength={MATERIAL_LIMITS.queryMax} onChange={(term) => go({ term })} placeholder="Pesquisar dentro dos materiais..." aria-label="Pesquisar dentro dos materiais" />
+                        <SearchInput value={location.term} maxLength={MATERIAL_LIMITS.queryMax} onChange={(term) => go({ term })} placeholder="Pesquisar no texto..." aria-label="Pesquisar dentro dos materiais" />
                     </div>
                 }
                 actions={

@@ -312,6 +312,23 @@ describe("abrir a fonte", () => {
         expect([url().get("versao"), url().get("termo")]).toEqual([null, "torre"])
     })
 
+    it("a referência a um material juntado a outro segue para a versão que ele virou", async () => {
+        const joined = version({ id: ID(101), version: 2 })
+        const target = { ...material({ current: joined, versions: 2 }), history: [joined, version()], canEdit: true, movedTo: null }
+        const base = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (path: string) => {
+            if (path.endsWith(`/${ID(7)}`)) return ok({ ...target, movedTo: { materialId: ID(1), version: 2 } })
+            if (path.endsWith(`/${ID(7)}/versions/1`)) return ok(versionDetail(joined, 2))
+            return base(path)
+        })
+        detail = target
+        opened = { 2: versionDetail(joined, 2) }
+        parts["2/2"] = part(2, "A torre caiu.", { version: 2 })
+        await show(`&material=${ID(7)}&versao=1&local=2`)
+        expect((await screen.findByTestId("pdf-page")).textContent).toBe("2|")
+        expect(Object.fromEntries(url())).toMatchObject({ material: ID(1), versao: "2", local: "2" })
+    })
+
     it("vira a página sem encher o histórico; sumário e referência cruzada levam ao lugar", async () => {
         opened[1] = versionDetail(version(), 1, { marks: [{ type: "chapter", title: "A Torre", level: 1, part: 2, start: 0, target: null }] })
         parts["1/2"] = part(2, "Ver pág. 3.", { marks: [{ type: "reference", title: "pág. 3", level: 0, part: 2, start: 0, target: 3 }] })

@@ -38,6 +38,11 @@ export function MaterialViewer({ campaignId, id, navigation, handlers, actions }
     const opened = version.isError && lostAccess(version.error) ? undefined : version.data
     const back = useRef<HTMLButtonElement>(null)
     useEffect(() => back.current?.focus({ preventScroll: true }), [id])
+    // Referência a um material que virou versão de outro: segue para lá, no mesmo lugar.
+    const moved = material?.movedTo
+    useEffect(() => {
+        if (moved) go({ material: moved.materialId, version: location.version === null ? null : moved.version, place: location.place }, { replace: true })
+    }, [moved, go, location.version, location.place])
     const gone = lostAccess(detail.error) || lostAccess(version.error)
     return (
         <section aria-label={material?.title ?? "Material"} data-testid="material-viewer" className="space-y-4">

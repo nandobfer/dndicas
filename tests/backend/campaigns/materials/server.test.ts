@@ -513,9 +513,16 @@ describe("privacidade", () => {
             if (path.startsWith(material.id)) expect((await api(path, method, body, { campaign: world.other })).status).toBe(404)
         }
         await MemberModel.updateOne({ campaignId: world.id, userId: U.gm }, { $set: { status: "left" } })
+        state.permissions = ["campaigns.play"]
+        for (const [path, method, body] of paths) {
+            const res = await api(path, method, body)
+            expect([403, 404]).toContain(res.status)
+            expect(await res.text()).not.toContain("SEGREDO")
+        }
         for (const [channels, , payload] of publish.mock.calls) {
             expect(channels).toEqual([`private-campaigns-u-${U.gm}`])
-            expect(payload).toEqual({ campaignId: world.id })
+            // Um aviso agrupado do teste anterior pode chegar aqui: vale o formato, não a campanha.
+            expect(Object.keys(payload as object)).toEqual(["campaignId"])
         }
         expect(JSON.stringify(audit.mock.calls)).not.toContain("SEGREDO")
     })

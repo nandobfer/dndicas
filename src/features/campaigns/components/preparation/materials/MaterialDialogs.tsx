@@ -140,7 +140,7 @@ function Side({ side, chosen, suggested, onOpen }: { side: ConflictSideDto; chos
         <button
             type="button"
             onClick={() => onOpen(side.ref, side.quote)}
-            className={cn("min-w-0 space-y-1.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", chosen ? "border-primary bg-primary/10" : "border-white/10 bg-black/20 hover:border-white/30")}
+            className={cn("flex min-w-0 flex-col justify-start gap-1.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", chosen ? "border-primary bg-primary/10" : "border-white/10 bg-black/20 hover:border-white/30")}
         >
             <span className="block break-words text-sm text-white">“{side.quote}”</span>
             <span className="block text-xs text-white/60">
