@@ -20,7 +20,8 @@
         "search": "tsx scripts/search-cli.ts",
         "search-cli": "tsx scripts/search-cli.ts",
         "dice-override-cli": "tsx scripts/dice-override-cli.ts",
-        "query-db": "tsx scripts/query-db.ts"
+        "query-db": "tsx scripts/query-db.ts",
+        "sound:import": "tsx scripts/import-sound-library.ts"
     },
     "dependencies": {
         "@3d-dice/dice-box-threejs": "^0.0.12",

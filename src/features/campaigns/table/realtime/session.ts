@@ -12,6 +12,7 @@ import type { Point } from "../../maps/geometry"
 import type { HocuspocusProvider } from "@hocuspocus/provider"
 import type { IncomingVisual } from "../../hooks/useToolRealtime"
 import type { DiceEvent } from "../../dice/schema"
+import type { SoundEvent, SoundRequest } from "../../sound/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
 import { TerrainFrame } from "../../vision/terrain-frame"
 import { Doc, applyUpdate } from "yjs"
@@ -295,9 +296,32 @@ export class TableSession {
         this.lastCursor = Date.now()
         this.send({ type: "cursor", point, ...(this.acting ? { as: this.acting } : {}) })
     }
+    /** Som da mesa: chega mesmo antes da perspectiva e durante o "Ver como", porque não depende do mapa. */
+    sound?: (event: Extract<SoundEvent, { type: "sound-state" | "sound-effect" }>) => void
+    private soundPending = new Map<string, (reply?: Extract<SoundEvent, { operation: string }>) => void>()
+    /** Sem resposta (`undefined`), quem chamou repete o mesmo UUID por HTTP. */
+    soundCommand(request: SoundRequest) {
+        return new Promise<Extract<SoundEvent, { operation: string }> | undefined>((resolve) => {
+            if (!this.ready) return resolve(undefined)
+            const timer = setTimeout(() => finish(), 5000)
+            const finish = (reply?: Extract<SoundEvent, { operation: string }>) => {
+                clearTimeout(timer)
+                this.soundPending.delete(request.operation)
+                resolve(reply)
+            }
+            this.soundPending.set(request.operation, finish)
+            this.send({ type: "sound", ...request })
+        })
+    }
     media?: (event:import('../../media/schema').Presentation)=>void
-    receive(m: Message | DiceEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
+    receive(m: Message | DiceEvent | SoundEvent | import('../../media/schema').Presentation | { type: "roster"; members: Message["members"]; diceSince: number }) {
         if(m.type==='media-present'){if(this.ready&&!this.observing&&'presentationId' in m)this.media?.(m);return}
+        if (m.type.startsWith("sound-")) {
+            const event = m as SoundEvent
+            if (event.type === "sound-state" || event.type === "sound-effect") this.sound?.(event)
+            else this.soundPending.get(event.operation)?.(event)
+            return
+        }
         if (m.type.startsWith("combat-")) {
             if (this.ready) this.combat?.(m as unknown as import("../../combat/schema").CombatEvent)
             return
@@ -683,6 +707,7 @@ export class TableSession {
         this.visual?.()
         this.paint?.()
         for (const fn of this.pending.values()) fn(undefined)
+        for (const fn of [...this.soundPending.values()]) fn()
     }
     connect(cursor: boolean) {
         let stopped = false,

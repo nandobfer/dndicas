@@ -14,6 +14,7 @@ export function PreparationWindow({
     close,
     editor = false,
     wide = false,
+    compact = false,
     hidden = false,
     attention = 0,
 }: {
@@ -22,6 +23,8 @@ export function PreparationWindow({
     close: () => void
     editor?: boolean
     wide?: boolean
+    /** Janela auxiliar estreita, no canto, para deixar o centro do mapa livre. */
+    compact?: boolean
     hidden?: boolean
     /** Muda quando alguém pede a janela de novo: minimizada, ela volta com tudo o que estava aberto. */
     attention?: number
@@ -38,7 +41,7 @@ export function PreparationWindow({
         <div hidden={hidden} className="safe-window-layer pointer-events-none fixed inset-0 z-[48]">
             <div hidden={mini}>
                 <GlassWindow
-                    id={wide ? "battlemap-editor" : editor ? "scene-editor" : "preparation"}
+                    id={wide ? "battlemap-editor" : compact ? "sound" : editor ? "scene-editor" : "preparation"}
                     title={title}
                     onClose={() => (guard.current ? guard.current(close) : close())}
                     onMinimize={() => minimize(true)}
@@ -46,10 +49,10 @@ export function PreparationWindow({
                     zIndex={1}
                     initialPosition={editor ? positions.editor : positions.preparation}
                     initialSize={{
-                        width: wide ? "min(1440px,94vw)" : editor ? "min(820px,88vw)" : "min(720px,90vw)",
+                        width: wide ? "min(1440px,94vw)" : compact ? "min(460px,92vw)" : editor ? "min(820px,88vw)" : "min(720px,90vw)",
                         height: wide ? "90dvh" : "min(780px, calc(100dvh - 6rem))",
                     }}
-                    minSize={{ width: 360, height: 300 }}
+                    minSize={{ width: compact ? 320 : 360, height: 300 }}
                 >
                     <PreparationVisible.Provider value={visible}>
                         <PreparationCloseGuard.Provider value={guard}>{children}</PreparationCloseGuard.Provider>
@@ -58,7 +61,7 @@ export function PreparationWindow({
             </div>
             {mini && (
                 <Button
-                    className={`pointer-events-auto absolute left-3 max-w-[85vw] truncate ${editor ? "bottom-16" : "bottom-4"}`}
+                    className={`pointer-events-auto absolute left-3 max-w-[85vw] truncate ${compact ? "bottom-28" : editor ? "bottom-16" : "bottom-4"}`}
                     onClick={() => minimize(false)}
                 >
                     Restaurar · {title}

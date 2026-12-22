@@ -3,6 +3,7 @@ import { move, point, transform } from "../../tokens/schema"
 import { frame } from "../../tools/schema"
 import { intent } from "../../dice/schema"
 import { request, linked } from "../../combat/schema"
+import { soundRequest } from "../../sound/schema"
 import { checkCancel, checkDismiss, checkOpen, checkRoll } from "../../checks/schema"
 
 const common = { session: z.uuid(), sequence: z.int().positive() }
@@ -28,6 +29,7 @@ export const packet = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("check-cancel"), ...checkCancel.shape }),
     z.strictObject({ type: z.literal("check-roll"), ...checkRoll.shape }),
     z.strictObject({ type: z.literal("check-dismiss"), ...checkDismiss.shape }),
+    soundRequest.extend({ type: z.literal("sound") }),
     z.strictObject({ type: z.literal("reserve"), requestId: z.uuid(), order: z.int().positive(), as }),
     z.strictObject({
         type: z.literal("frame"),
