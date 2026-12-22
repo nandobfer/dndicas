@@ -48,7 +48,8 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             maps = invalidate("maps"),
             editor = invalidate("editor"),
             npcs = invalidate("npcs"),
-            journal = invalidate("journal")
+            journal = invalidate("journal"),
+            analysis = invalidate("analysis")
         const control = ({ campaignId }: { campaignId: string }) => {
             const campaign = client.getQueryData<Campaign>(["campaigns", userId, campaignId])
             if (campaign?.me.role === "owner") npcs({ campaignId })
@@ -60,6 +61,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.npcs, npcs)
         channel.bind(CAMPAIGN_EVENTS.control, control)
         channel.bind(CAMPAIGN_EVENTS.journal, journal)
+        channel.bind(CAMPAIGN_EVENTS.analysis, analysis)
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         const unbindTable = bindTable(channel, client, userId)
@@ -74,6 +76,8 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         const currentRecording=recordings(),historyRecording=recordings()
         const revokeRecording = ({campaignId}:{campaignId:string})=>{
             void client.resetQueries({queryKey:['campaigns',userId,campaignId,'recordings','history']})
+            // Os links de evidência da análise dependem do compartilhamento da gravação.
+            void client.resetQueries({queryKey:['campaigns',userId,campaignId,'analysis']})
         }
         channel.bind(CAMPAIGN_EVENTS.recording, currentRecording)
         channel.bind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
@@ -97,6 +101,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.npcs, npcs)
             channel.unbind(CAMPAIGN_EVENTS.control, control)
             channel.unbind(CAMPAIGN_EVENTS.journal, journal)
+            channel.unbind(CAMPAIGN_EVENTS.analysis, analysis)
             releaseChannel(name)
         }
     }, [userId, client, revoke])

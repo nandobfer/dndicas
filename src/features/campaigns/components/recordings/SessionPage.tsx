@@ -13,6 +13,7 @@ import { WindowBox } from "./History"
 import { RecordingPanel } from "./RecordingPanel"
 import { Player, type PlayRequest } from "./Player"
 import { Transcript } from "./Transcript"
+import { SessionAnalysisCard } from "../analysis/AnalysisPage"
 import { CampaignJournalWindow } from "../journal/JournalWindow"
 import type { JournalEntryEditorStart } from "../journal/JournalEntryEditor"
 
@@ -108,6 +109,7 @@ function Session({ c, rid }: { c: Campaign; rid: string }) {
                     </WindowBox>
                 )}
             </GlassCard>
+            <SessionAnalysisCard c={c} rid={rid} />
             <Transcript c={c} r={r} time={time} onPlay={ask} />
         </main>
     )

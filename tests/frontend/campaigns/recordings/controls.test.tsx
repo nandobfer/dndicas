@@ -15,6 +15,8 @@ vi.mock("@/features/campaigns/components/call/CampaignCallProvider", async () =>
 vi.mock("@/components/ui/glass-window", () => ({ GlassWindow: ({ children }: { children: React.ReactNode }) => children }))
 // A transcrição (DND-101) tem testes próprios em transcript.test.tsx.
 vi.mock("@/features/campaigns/components/recordings/Transcript", () => ({ Transcript: () => null }))
+// A análise (DND-103) tem testes próprios em analysis/page.test.tsx.
+vi.mock("@/features/campaigns/components/analysis/AnalysisPage", () => ({ SessionAnalysisCard: () => null }))
 const c = { id: "c", me: { role: "owner" } } as Campaign
 const current = { owner: true, revision: 0, now: 5000, days: 47, elapsed: 0 }
 const props = { c, current, received: performance.now(), compact: false, uncertain: false }
