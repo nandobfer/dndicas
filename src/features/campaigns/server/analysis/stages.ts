@@ -86,8 +86,13 @@ export const resolve = (refs: string[], known: Map<string, Source>) => {
 }
 const alertsOf = (evidence: Evidence[]): Draft["alerts"] => (evidence.length ? [] : ["evidence"])
 
-/** Título e resumo: o modelo só recebe o que ocorreu. O parágrafo sem fato, ou que cita algo fora da lista, sai; sem nenhum, é recusado. */
-export function recapStage({ facts, events }: StageInput): AiStage | null {
+/** Distingue as sessões do mesmo dia: o título também nomeia o capítulo do diário. */
+const sessionDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })
+/**
+ * Título e resumo: o modelo só recebe o que ocorreu. O parágrafo sem fato, ou que cita algo fora da lista, sai; sem
+ * nenhum, é recusado. O título não cita fontes: se algum parágrafo saiu, ele pode afirmar o mesmo e dá lugar à data.
+ */
+export function recapStage({ r, facts, events }: StageInput): AiStage | null {
     const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
     if (!list.length) return null
     return {
@@ -97,7 +102,9 @@ export function recapStage({ facts, events }: StageInput): AiStage | null {
             const value = parseRecap(answer)
             const kept = value?.summary.filter(({ refs }) => refs.length > 0 && refs.every((code) => known.has(code))) ?? []
             const { evidence } = resolve(kept.flatMap(({ refs }) => refs), known)
-            return value && evidence.length ? { title: value.title, summary: { text: kept.map(({ text }) => text).join("\n\n").slice(0, 6000), evidence } } : null
+            if (!value || !evidence.length) return null
+            const title = kept.length === value.summary.length ? value.title : `Sessão de ${sessionDate.format(r.startedAt)}`
+            return { title, summary: { text: kept.map(({ text }) => text).join("\n\n").slice(0, 6000), evidence } }
         },
         drafts: (output) => {
             const { title, summary } = output as RecapOutput

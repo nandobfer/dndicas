@@ -2,6 +2,7 @@ import { deployment } from "@/lib/integrations/deployment"
 import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/session-analysis"
 import { ANALYSIS_PLAYER_MESSAGE, STAGE_ORDER, stageKindOf } from "../../analysis/constants"
 import type { AnalysisContent, AnalysisItem, AnalysisVersion, ItemCount, SessionAnalysis, SessionsOverview } from "../../analysis/types"
+import { MemberModel } from "../../models"
 import { sessions } from "../../models/recordings"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
 import { missing, requireCampaignMember, requireReadingOwner } from "../access"
@@ -9,6 +10,7 @@ import { withoutJournalLinks } from "../journal/markdown"
 import { contentOf, evidenceOf, masterItem } from "./dto"
 import { sensitiveNames } from "./proposals"
 import { loadRecords } from "./records"
+import { authorizedUsers } from "../table-realtime"
 
 /** Leitura da análise (DND-103): o mestre vê o rascunho; os demais, só a versão publicada e o que é visível para eles. */
 type Viewer = { campaignId: string; memberId: string; owner: boolean }
@@ -58,11 +60,12 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
         return { ...base, status: "published", items: list }
     }
     const { settings } = await loadSessionAnalysis()
-    const [rows, steps, agent, history] = await Promise.all([
+    const [rows, steps, agent, history, players] = await Promise.all([
         items().find({ session: rid }).sort({ group: 1, order: 1, _id: 1 }).toArray(),
         stages().find({ session: rid }).project<Omit<import("../../models/session-analysis").StageDoc, "output">>({ output: 0 }).toArray(),
         analysisAvailability(settings),
         versions().find({ session: rid, campaignId: viewer.campaignId }).sort({ version: -1 }).toArray(),
+        base.published ? playersOf(viewer.campaignId, user) : [],
     ])
     const records = rows.length ? await loadRecords(viewer.campaignId, rid) : []
     const names = sensitiveNames(records)
@@ -74,7 +77,7 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
         stale: !!analysis?.stale,
         incomplete: !!analysis?.incomplete,
         agent,
-        versions: history.map((version) => versionDto(version, base.published)),
+        versions: history.map((version) => versionDto(version, base.published, players)),
         stages: steps
             .sort((a, b) => order(a.key) - order(b.key) || a.key.localeCompare(b.key, "en", { numeric: true }))
             .map((s) => ({
@@ -92,16 +95,21 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
     }
 }
 
-function versionDto(version: AnalysisVersionDoc, live: number): AnalysisVersion {
+/** Jogadores que ainda podem abrir a campanha: vínculo, conta ativa e permissão de jogar. */
+async function playersOf(campaignId: string, owner: string): Promise<Viewer[]> {
+    const users = (await authorizedUsers(campaignId)).filter((id) => String(id) !== owner)
+    const members = await MemberModel.distinct("_id", { campaignId, status: "joined", userId: { $in: users } })
+    return members.map((id) => ({ campaignId, memberId: String(id), owner: false }))
+}
+
+function versionDto(version: AnalysisVersionDoc, live: number, players: Viewer[]): AnalysisVersion {
     const count = (list: AnalysisVersionDoc["items"]) => {
         const total: ItemCount = {}
         for (const { group } of list) total[group] = (total[group] ?? 0) + 1
         return total
     }
-    const shown = onAir(version).items
-    // Quem sai da campanha sai dos destinatários: o item sem nenhum já não aparece para ninguém.
-    const seen = shown.filter(({ visibility }) => visibility.mode !== "members" || visibility.memberIds.length > 0)
-    return { version: version.version, publishedAt: version.publishedAt, title: version.title, live: version.version === live, items: count(shown), ...(version.version === live ? { seen: count(seen) } : {}) }
+    const seen = version.items.filter((item) => players.some((player) => visible(player, item)))
+    return { version: version.version, publishedAt: version.publishedAt, title: version.title, live: version.version === live, items: count(onAir(version).items), ...(version.version === live ? { seen: count(seen) } : {}) }
 }
 
 /** Histórico (só o mestre): o que uma versão publicada mostrava, mesmo depois de substituída, retirada do ar ou com a campanha arquivada. */

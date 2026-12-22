@@ -25,10 +25,10 @@ import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-index
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { T0, answerFor, codeOf, op, resetWorld, seedSession, wikiGroupOfPrompt, type World } from "./fixture"
 
-const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}) }))
+const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}), authorized: vi.fn(async () => ["a", "b", "c"]) }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: mock.notify }))
-vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: async () => ["a", "b", "c"] }))
+vi.mock("@/features/campaigns/server/table-realtime", () => ({ authorizedUsers: mock.authorized }))
 vi.mock("@/features/campaigns/server/dto", () => ({ userLabels: async () => new Map() }))
 vi.mock("@/lib/ai/stream", () => ({ generateAiText: mock.generate }))
 vi.mock("@/features/livekit/server/events", () => ({ scheduleReview: vi.fn() }))
@@ -316,6 +316,21 @@ describe("revisão e publicação", () => {
         const [version] = (await read()).versions!
         expect(version).toMatchObject({ live: true, items: { recap: 1 } })
         expect(version!.seen).toEqual({})
+    })
+
+    it("o item do grupo só conta enquanto algum jogador pode ler a análise", async () => {
+        await run()
+        await approve()
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        const live = async () => (await read()).versions![0]!
+        await removeMember(world.campaignId, "a", world.members.b)
+        expect((await live()).seen).toEqual({ recap: 1 })
+        // Quem perdeu a permissão de jogar também não lê mais.
+        mock.authorized.mockResolvedValueOnce(["a"])
+        expect((await live()).seen).toEqual({})
+        await removeMember(world.campaignId, "a", world.members.c)
+        expect(await live()).toMatchObject({ live: true, items: { recap: 1 }, seen: {} })
+        expect((await live()).seen).toEqual({})
     })
 
     it("excluir o áudio não tira do ar a análise nem a transcrição que ela cita", async () => {

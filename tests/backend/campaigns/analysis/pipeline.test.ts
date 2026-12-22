@@ -223,6 +223,20 @@ describe("resumo sem sustentação", () => {
         // O plano segue nos pontos, com o rótulo dele.
         expect(dto.items.find((i) => i.section === "plan")).toMatchObject({ nature: "intencao" })
     })
+    it("o título não mantém a afirmação do parágrafo descartado, nem no capítulo", async () => {
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+            const summary = [{ text: "A ponte caiu.", refs: [codeOf(prompt, "ponte desabou")] }, { text: "Depois, o grupo matou o duque.", refs: [] }]
+            if (stageOf(prompt) === "recap") return { text: JSON.stringify({ title: "O grupo matou o duque", summary }), usage, durationMs: 1 }
+            return { text: answerFor(prompt), usage, durationMs: 1 }
+        })
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        const dto = await readAnalysis(world.campaignId, "a", "s1")
+        const title = "Sessão de 14/11/2023, 19:13"
+        expect(dto.items.find((i) => i.section === "summary")!.content).toMatchObject({ title, text: "A ponte caiu." })
+        expect(dto.items.find((i) => i.proposal?.kind === "chapter")!.proposal).toMatchObject({ title, text: "A ponte caiu." })
+        expect(JSON.stringify(dto)).not.toContain("grupo matou")
+    })
 })
 
 describe("narração e intenção no mesmo trecho", () => {

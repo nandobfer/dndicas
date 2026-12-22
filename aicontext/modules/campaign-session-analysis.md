@@ -48,7 +48,8 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
   servidor só mantém `ocorreu` quando **todas** as citações são narração do mestre ou fato da mesa: um item que junta a
   narração com a fala de um jogador é rebaixado inteiro. Por isso a leitura pede uma afirmação por item.
 - O resumo (`recap`) recebe só o que `ocorreu`, e cada parágrafo cita os seus fatos: sem citação, ou com código que não
-  existe, ele sai; sem nenhum, a resposta é recusada. O resumo vira o capítulo proposto ao diário.
+  existe, ele sai; sem nenhum, a resposta é recusada. Se algum saiu, o título do modelo também sai e vira "Sessão de
+  <data e hora>". Título e resumo viram o capítulo proposto ao diário.
   Planos, hipóteses e demais pontos saem de `points`, cada um com a sua natureza.
 - O modelo cita códigos curtos (`L12`), que o servidor converte em fala e instante; código inexistente é descartado e item sem
   evidência leva o alerta. Do NPC, a vida nunca sai em números.
@@ -85,7 +86,7 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
   próxima publicação. Para tirar do ar na hora, use Despublicar.
 - Histórico: o mestre abre qualquer versão publicada (`readVersion`), inclusive as retiradas do ar e com a campanha
   arquivada. O jogador só lê a que está no ar. `items` conta o que foi publicado; `seen`, na versão no ar, o que algum
-  jogador ainda vê (sem os itens que perderam o último destinatário), e é o número da confirmação de despublicar.
+  jogador ainda vê (vínculo, conta ativa e `campaigns.play` de agora), e é o número da confirmação de despublicar.
 - Links do diário colados num item saem como texto puro na versão publicada.
 
 ## API e avisos
