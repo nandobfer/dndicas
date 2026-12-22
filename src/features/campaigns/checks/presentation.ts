@@ -10,9 +10,9 @@ const colors: Record<string, CalcPartColor> = {
     "Exp.": "prof",
     Manual: "manual",
 }
-/** As parcelas gravadas não têm cor: ela volta pelo nome que a ficha usa. As do mestre saem como bônus. */
+/** As parcelas gravadas não têm cor: ela volta pelo nome que a ficha usa. As do mestre saem como bônus ou, se negativas, como penalidade. */
 export const checkParts = (parts: readonly Part[]): CalcPart[] =>
-    parts.map(({ label, value }) => ({ label, value: signedNumber(value), color: colors[label] ?? "bonus" }))
+    parts.map(({ label, value }) => ({ label, value: signedNumber(value), color: colors[label] ?? (value < 0 ? "constitution" : "bonus") }))
 
 /** Quem vê o resultado, dito ao jogador que vai rolar. */
 export const audience: Record<Visibility, string> = {

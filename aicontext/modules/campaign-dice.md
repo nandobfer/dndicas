@@ -46,6 +46,27 @@ A visão dinâmica não filtra o nome: só o token público dá nome, e todos ve
 
 Uma nova operação produz `dice-result` para a sala e `dice-ack` para o autor. Repetição compatível devolve só `dice-ack`; conflito resulta em `dice-refused`. O editor, o Pusher e o documento colaborativo não recebem a operação.
 
+### Quem vê cada rolagem (DND-104)
+
+Toda rolagem tem um destino, visível antes de jogar. O padrão é **Pública**.
+
+| `visibility` | Quem usa | Quem lê |
+| --- | --- | --- |
+| `public` (ou campo ausente, nos registros antigos) | todos | a mesa |
+| `private` | jogador → mestre; mestre → um jogador | o mestre e o vínculo em `readers` |
+| `secret` | só o mestre; o teste às cegas de [pedidos de teste](campaign-checks.md) também a grava | só o mestre |
+
+- `server/dice-access.ts` é a **regra única**: `readableRolls` (filtro Mongo), `canReadRoll` (entrega ao vivo) e `publicRolls` (consumidores que só usam as públicas). Toda leitura nova de `campaign_dice_rolls` passa por um deles, **na consulta e antes de paginar**. Um valor desconhecido é negado. O curinga `*` do Perfix não dá acesso: só o dono validado lê tudo.
+- O cliente envia apenas a intenção `to: { visibility, member? }` em `dice-roll` e `sheet-roll`. `resolveDestination` confere o papel e o jogador e calcula `readers`. Sem `to`, a rolagem é pública e a assinatura das operações antigas não muda.
+- A iniciativa que entra na ordem (`encounter`) é sempre pública: o servidor recusa outro destino e o botão avisa.
+- Em segredo, o mestre rola também por criatura sem token público. Na pública e na privada continua exigindo o token.
+- `announce` (`server/realtime/room.ts`) envia `dice-result` só a quem pode ler, depois de `verify`. A rolagem restrita não chama `distribute()` nem avisa os demais. No "Ver como" o mestre recebe só as públicas; ao voltar, `useCampaignDiceHistory` recupera o intervalo.
+- A consulta por operação responde `{ entry: null, recorded: true }` quando o autor não pode ver o resultado (teste às cegas): o cliente encerra a espera e não reenvia.
+- `publicRoll` entrega `visibility` e `with` (o outro participante da privada, nunca a lista) apenas nas restritas. A auditoria delas registra o destino, sem total, nome da criatura ou token.
+- A [análise da sessão](campaign-session-analysis.md) lê só `publicRolls`, inclusive na versão do mestre.
+- Na tela, `dice/destination.ts` descreve o destino e `RollDestination` o escolhe, na barra e na ficha. A escolha permanece até a pessoa trocar ou recarregar, inclusive ao mudar de cena, e fica congelada no pedido em andamento. Com destino incompleto o botão fica desabilitado: nunca caia em Pública por falta de dado. O botão muda de texto e cor ("Jogar em segredo") e o resultado leva `SecrecyBadge`.
+- A sequência das rolagens usa a revisão da campanha, que também avança por movimento, combate e preparação. Um salto não prova que houve rolagem secreta.
+
 ## Histórico e reconexão
 
 - `GET /api/campaigns/[id]/table/rolls`: até 30 lançamentos, `before` exclusivo em ordem decrescente ou `after` exclusivo em ordem crescente. A resposta contém `items` e `more`.

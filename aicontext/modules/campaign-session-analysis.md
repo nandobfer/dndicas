@@ -118,3 +118,7 @@ automático, 3 ilustrações sem clique por sessão, 3 tentativas, 2 análises e
 - `tests/backend/campaigns/combat-facts.test.ts`, `tests/backend/ai/session-analysis.test.ts` e
   `tests/frontend/campaigns/analysis/*.test.tsx`.
 - Roteiro manual: [validação da DND-103](../../docs/campaigns/validacao-dnd-103.md).
+
+## Rolagens restritas (DND-104)
+
+`server/analysis/facts.ts` lê `campaign_dice_rolls` com `publicRolls` (`server/dice-access.ts`). Rolagens secretas e privadas e testes às cegas não entram em feitos, resumo, prompts nem propostas ao Diário, nem na versão do mestre: o texto publicado parte do mesmo rascunho. O que for dito em voz alta continua na transcrição.

@@ -57,15 +57,14 @@ export function RollDestination({ d }: { d: Pick<TableDice, "to" | "setTo" | "ma
 }
 
 export function SecrecyBadge({ entry, label }: { entry: Pick<Entry, "visibility">; label?: string }) {
+    if (!entry.visibility || !label) return null
+    const Icon = icons[entry.visibility]
     return (
-        entry.visibility &&
-        label && (
-            <span
-                className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${destinationColors[entry.visibility].badge}`}
-            >
-                <Lock className="size-3 shrink-0" aria-hidden />
-                <span className="truncate">{label}</span>
-            </span>
-        )
+        <span
+            className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${destinationColors[entry.visibility].badge}`}
+        >
+            <Icon className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{label}</span>
+        </span>
     )
 }

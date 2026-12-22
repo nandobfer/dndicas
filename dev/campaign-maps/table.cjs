@@ -9,13 +9,14 @@ const tokens = process.argv.includes("--tokens") ? require("./tokens.cjs") : nul
 const tools = process.argv.includes("--tools") ? require("./tools.cjs") : null
 const dice = process.argv.includes('--dice')
 const combat=process.argv.includes('--combat')
+const checks=process.argv.includes('--checks')
 const vision=process.argv.includes('--vision')
 const battlemaps = process.argv.includes('--battlemaps') && require('./table-battlemaps.cjs')
 const barriers = process.argv.includes("--barriers")||vision||!!battlemaps
 const media = process.argv.includes("--media")
-const editor = media || process.argv.includes("--editor") || dice || combat || barriers
+const editor = media || process.argv.includes("--editor") || dice || combat || checks || barriers
 const live = editor || process.argv.includes("--realtime") ? require("./realtime.cjs") : null
-const out = battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
+const out = checks?'docs/campaigns/dnd-104':battlemaps?'docs/campaigns/dnd-99':vision?'docs/campaigns/dnd-96':barriers ? 'docs/campaigns/dnd-95' : combat ? 'docs/campaigns/dnd-92' : dice ? process.env.DICE_OUT || 'docs/campaigns/dnd-91/revisao-visual' : editor
     ? "docs/campaigns/dnd-109"
     : live
       ? "docs/campaigns/dnd-110"
@@ -149,6 +150,7 @@ const lab = {
         const handler =
             battlemaps && section==='battlemaps'?app.battlemapRoute:
             media && !section ? app.detail : media && section === 'media' ? app.mediaRoute :
+            section==='table'&&parts[0]==='checks'?app.checksRoute:
             section==='table'&&parts[0]==='exploration'?app.explorationRoute:
             sceneId && parts[1] === "barriers" ? app.barrierRoute :
             section==='table'&&parts[0]==='combat'?(parts.splice(0,2),app.combatRoute):
@@ -206,6 +208,7 @@ if (editor)
     lab.exports += `;export {commands} from '@/features/campaigns/server/table-commands';export {GET as operations} from '@/app/api/campaigns/[id]/table/operations/[operationId]/route'`
 if (live) {
     lab.exports += `;export * from '@/features/campaigns/server/dice-rolls'`
+    lab.exports += `;export {checksRoute} from '@/features/campaigns/server/checks'`
     lab.live = true
     lab.exports += `;export * from '@/features/campaigns/server/realtime/room';export * from '@/features/hocuspocus/server/lifecycle'`
     lab.fixtures["@/features/auth/auth-options"] = "export const currentSessionVersion=async()=>0"
