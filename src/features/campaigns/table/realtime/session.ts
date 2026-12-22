@@ -19,6 +19,8 @@ import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
 type Sample = Extract<Command, { action: "move" }> | import("../../tokens/schema").Transform | Visual
+/** Tempo com a página oculta, em ms, a partir do qual o aparelho de toque renova a conexão ao voltar. */
+export const STALE_AFTER = 15000
 export class UnconfirmedOperation extends Error {}
 
 export async function postWithRecovery(kind: string, send: () => Promise<DrawingResult>, lookup: () => Promise<DrawingResult | undefined>) {
@@ -709,12 +711,25 @@ export class TableSession {
         for (const fn of this.pending.values()) fn(undefined)
         for (const fn of [...this.soundPending.values()]) fn()
     }
+    /** Página oculta: o gesto termina sem gravar, o cursor sai da tela dos outros e nada antigo fica para a volta. */
+    private suspend() {
+        this.cancelCapture?.()
+        this.end()
+        if (this.ready) this.send({ type: "cursor", point: null })
+        this.cursors.clear()
+        this.visual?.()
+        this.paint?.()
+    }
     connect(cursor: boolean) {
         let stopped = false,
+            // Entre uma queda e a próxima tentativa.
+            waiting = false,
+            hiddenAt: number | undefined,
             attempt = 0,
             dispose = () => {},
             timer: ReturnType<typeof setTimeout>
         const open = async () => {
+            waiting = false
             const abort = new AbortController()
             let done = false,
                 cleanup = () => {}
@@ -734,6 +749,7 @@ export class TableSession {
                 this.disconnect()
                 if (!stopped) {
                     this.changed()
+                    waiting = true
                     timer = setTimeout(open, Math.min(30000, 1000 * 2 ** attempt++))
                 }
             }
@@ -792,10 +808,36 @@ export class TableSession {
                 close()
             }
         }
+        const leave = () => {
+            if (hiddenAt !== undefined) return
+            hiddenAt = Date.now()
+            this.suspend()
+        }
+        const back = () => {
+            if (hiddenAt === undefined) return
+            const away = Date.now() - hiddenAt
+            hiddenAt = undefined
+            this.tick()
+            // Celular e tablet congelam a página e a conexão pode cair sem aviso. No computador ela segue viva em
+            // segundo plano, e renovar à toa limparia a seleção e o texto em edição.
+            if (away >= STALE_AFTER && window.matchMedia?.("(pointer: coarse)").matches) dispose()
+            if (!waiting) return
+            clearTimeout(timer)
+            attempt = 0
+            void open()
+        }
+        const abort = new AbortController(),
+            { signal } = abort
+        if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", () => (document.hidden ? leave() : back()), { signal })
+            window.addEventListener("pagehide", leave, { signal })
+            window.addEventListener("pageshow", back, { signal })
+        }
         const tick = setInterval(() => this.tick(), 25)
         void open()
         return () => {
             stopped = true
+            abort.abort()
             clearTimeout(timer)
             clearInterval(tick)
             dispose()

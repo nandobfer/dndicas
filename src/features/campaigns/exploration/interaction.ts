@@ -56,6 +56,7 @@ export function gesture(
     }
     const tool: TableTool = {
         priority: true,
+        hold: () => false,
         cancel,
         move,
         interrupt() {

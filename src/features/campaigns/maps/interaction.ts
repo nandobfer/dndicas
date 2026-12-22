@@ -211,7 +211,7 @@ export function attachMap(
         touch = { phase: "wait", id: e.pointerId, start, world: screenToWorld(frame.camera, start), camera: frame.camera }
         const dwell = tools.dwell()
         if (dwell !== undefined) timers.push(setTimeout(() => begin(e, "drag"), dwell))
-        else if (hold)
+        else if (hold && tools.hold())
             timers.push(
                 setTimeout(() => {
                     if (touch?.phase !== "wait" || !hold?.({ x: e.clientX, y: e.clientY })) return
@@ -537,6 +537,8 @@ export function attachMap(
             paint()
         },
         cancel,
+        /** Encerra o gesto e os rascunhos do toque sem gravar, mantendo a câmera. */
+        interrupt,
         /** Botões Livre e Múltipla, para quem não tem Shift nem Ctrl. */
         modifiers(value: Modifiers) {
             modifiers = value

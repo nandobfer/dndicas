@@ -12,6 +12,8 @@ import { graph, type DraftCommand, type Graph, type Portal, type Projection } fr
 import { removeElement, validateBarrierGraph } from "../../barriers/graph"
 import { doorCandidates } from "../../barriers/doors"
 import { doorOperators } from "../../barriers/door-menu"
+import { hitTestToken } from "../../tokens/geometry"
+import type { Draft } from "../../table/touch"
 import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 
@@ -35,6 +37,7 @@ export function BarrierTools({
     geometryOnly = false,
     draft = false,
     working = false,
+    onDraft,
 }: {
     control: Control
     view: Projection
@@ -54,6 +57,8 @@ export function BarrierTools({
     draft?: boolean
     /** Um comando das barreiras aguarda o servidor. */
     working?: boolean
+    /** Parede traçada no toque, para a faixa de modo. Passe uma função estável. */
+    onDraft?: (draft: Draft | undefined) => void
 }) {
     const [mode, change] = useState<Mode>("Selecionar"),
         [id, select] = useState(""),
@@ -128,6 +133,7 @@ export function BarrierTools({
             else change("Selecionar")
         },
         error: (message) => toast.error(message),
+        occupied: (p) => !!hitTestToken(items, p, grid.size),
     }
     const latest = useRef(inputs)
     useLayoutEffect(() => {
@@ -140,6 +146,7 @@ export function BarrierTools({
             () => latest.current,
             () => control.camera().zoom,
             control.invalidate,
+            onDraft,
         )
         const unregister = control.addTool({ ...editor.tool, priority: true }),
             off = control.register("selection", (ctx, f) => {
@@ -160,7 +167,7 @@ export function BarrierTools({
             unregister()
             off()
         }
-    }, [control, mode, active, available, stamp])
+    }, [control, mode, active, available, stamp, onDraft])
     if (choice)
         return (
             <div className={panel}>

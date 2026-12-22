@@ -7,7 +7,7 @@ import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
-import { doorActions, doorAt } from "../../barriers/door-menu"
+import { doorActions, doorAt, touchDoor } from "../../barriers/door-menu"
 import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from "../../hooks/useCampaignBarriers"
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
@@ -30,7 +30,8 @@ import type { Campaign } from "../../types"
 import { useCampaignTokens } from "../../hooks/useCampaignTokens"
 import { useTokenInteraction } from "../../hooks/useTokenInteraction"
 import { origin, references, type Origin, type Command } from "../../tokens/schema"
-import { hitTestToken } from "../../tokens/geometry"
+import { hitTestToken, touchToken } from "../../tokens/geometry"
+import { TOUCH_REACH } from "../../table/touch"
 import { TokenToolbar, type Panel } from "./TokenToolbar"
 import { TableToolbar } from "../tools/TableToolbar"
 import { MeasurementOptions } from "../tools/MeasurementOptions"
@@ -180,7 +181,10 @@ function Session({
         doors:
             data?.barriers && !(draft && editingWalls)
                 ? {
-                      at: (p, zoom) => doorAt(data.barriers!.doors, p, zoom),
+                      at: (p, zoom, touch) =>
+                          touch
+                              ? touchDoor(data.barriers!.doors, p, zoom, (at) => !!hitTestToken(items, at, map.grid.size))
+                              : doorAt(data.barriers!.doors, p, zoom),
                       options: (id) => {
                           const view = data.barriers!,
                               door = view.doors.find((d) => d.id === id)
@@ -360,6 +364,25 @@ function Session({
     useLayoutEffect(() => {
         if (revision !== undefined) room?.renderedTokens(revision)
     }, [room, revision])
+    /** Menu do botão direito e do toque longo na preparação: abre o painel do token sob o ponto. */
+    function inspectAt(p: Point | undefined, touch = false) {
+        const hit = p && (touch ? touchToken(items, p, map.grid.size, TOUCH_REACH / control!.camera().zoom) : hitTestToken(items, p, map.grid.size))
+        if (!hit || !(owner || hit.canFrame)) return false
+        select([hit.id])
+        open("inspect")
+        return true
+    }
+    // Toque longo: o mesmo caminho do botão direito, só em Selecionar e Mover câmera.
+    const hold = useRef<(client: Point) => boolean>(() => false)
+    useLayoutEffect(() => {
+        hold.current = (client) => {
+            if (placing || !control) return false
+            if (editingWalls) return !draft && table.openMenu(client, "doors", true)
+            if (draft) return inspectAt(control.toWorldClient(client.x, client.y), true)
+            return ["select", "pan"].includes(tools.mode) && table.openMenu(client, undefined, true)
+        }
+    })
+    useLayoutEffect(() => control?.onHold?.((client) => hold.current(client)), [control])
     function world(e: MouseEvent) {
         if (!control) return
         return control.toWorldClient(e.clientX, e.clientY)
@@ -374,7 +397,7 @@ function Session({
                 : t?.name
     const wallButton = owner && data?.barriers?.graph && (
         <>
-            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} />}
+            {room && control && !editingWalls && <FogTools key={tools.mode} room={room} control={control} map={map} board={data} onDraft={tools.setTouchDraft} />}
             <VisionTools
                 board={data}
                 campaign={campaign}
@@ -476,13 +499,7 @@ function Session({
                     }
                     return
                 }
-                const p = world(e),
-                    hit = p && hitTestToken(items, p, map.grid.size)
-                if (hit && (owner || hit.canFrame)) {
-                    e.preventDefault()
-                    select([hit.id])
-                    open("inspect")
-                }
+                if (inspectAt(world(e))) e.preventDefault()
             }}
         >
             {!draft && table.menu && (
@@ -555,6 +572,7 @@ function Session({
                     redo={top?.redo}
                     items={items}
                     selection={selected}
+                    onDraft={tools.setTouchDraft}
                 />
             )}
             {draft && outdated && (

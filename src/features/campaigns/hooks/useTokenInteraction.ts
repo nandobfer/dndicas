@@ -95,12 +95,21 @@ export function useTokenInteraction(control: Control | null, actions: Actions, f
         window.addEventListener("keydown", modifier)
         window.addEventListener("keyup", modifier)
         window.addEventListener("blur", blur)
+        // O dedo não paira: sem cursor permanente na tela dos outros. O de um mouse usado antes sai uma vez.
+        let shown = false
         const pointer = (e: PointerEvent) => {
             if (!room) return
+            if (e.pointerType === "touch") {
+                if (shown) room.cursor(null)
+                shown = false
+                return
+            }
             const a = latest.current.actions
             if (a.privateTool) return
             const privateAction = a.owner && (a.placing || a.selected.some((t) => !visible(t)) || state.local.some((t) => !visible(t)))
-            room.cursor(privateAction || e.type === "pointerleave" || a.blocked ? null : control.toWorldClient(e.clientX, e.clientY))
+            const point = privateAction || e.type === "pointerleave" || a.blocked ? null : control.toWorldClient(e.clientX, e.clientY)
+            shown = !!point
+            room.cursor(point)
         }
         if (room) {
             room.bindCanvas(control.invalidate, tool.movement)

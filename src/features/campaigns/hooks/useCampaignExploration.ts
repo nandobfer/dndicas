@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { api } from "@/lib/api"
 import { memoryLayer } from "../exploration/renderer"
 import { gesture } from "../exploration/interaction"
+import type { Draft } from "../table/touch"
 import type { FogShape, Manifest } from "../exploration/schema"
 import type { Control } from "../components/maps/MapViewport"
 import type { TableSession } from "../table/realtime/session"
@@ -14,9 +15,10 @@ export type FogProps = {
     control: Control
     map: Preview & { name?: string }
     board: Board
+    onDraft?: (draft: Draft | undefined) => void
 }
 export function useCampaignExploration(
-    { room, control, map, board }: FogProps,
+    { room, control, map, board, onDraft }: FogProps,
     active: boolean,
     target: string,
     kind: FogShape["kind"],
@@ -85,10 +87,17 @@ export function useCampaignExploration(
     useLayoutEffect(() => {
         if (!editing) return
         // O primeiro ponto fixa a revisão para que um reinício durante o gesto continue invalidando a edição.
-        const edit = gesture(kind, radius, { width, height }, control.invalidate, () => {
-            const sendAtStart = latestSend.current
-            return (shape) => void sendAtStart(target, shape)
-        })
+        const edit = gesture(
+            kind,
+            radius,
+            { width, height },
+            control.invalidate,
+            () => {
+                const sendAtStart = latestSend.current
+                return (shape) => void sendAtStart(target, shape)
+            },
+            onDraft,
+        )
         complete.current = edit.complete
         const off = control.addTool(edit.tool),
             remove = control.register("self", (ctx, frame) => {
@@ -123,6 +132,7 @@ export function useCampaignExploration(
         radius,
         hide,
         stamp,
+        onDraft,
     ])
     return {
         pending,

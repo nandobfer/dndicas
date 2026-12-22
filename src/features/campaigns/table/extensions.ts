@@ -4,6 +4,8 @@ export interface TableTool {
     priority?: boolean
     /** Tempo, em ms, que o dedo parado espera antes de começar o arraste. Sem ele, só o movimento começa. */
     dwell?(): number | undefined
+    /** `false` reserva o dedo parado para a ferramenta, sem abrir o menu de contexto. */
+    hold?(): boolean
     releaseDrag?(point: Point): boolean
     tokenAt?(point: Point): boolean
     start(point: Point, event: ToolEvent): boolean
@@ -51,6 +53,7 @@ export function toolScope() {
             cancel()
             for (const tool of tools) tool.interrupt?.()
         },
+        hold: () => [...tools].every((tool) => tool.hold?.() !== false),
         dwell: () => ranked().reduce<number | undefined>((ms, tool) => ms ?? tool.dwell?.(), undefined),
         /** Substitui o conjunto de ferramentas (contrato histórico de uma única ferramenta ativa). */
         register(tool: TableTool) {

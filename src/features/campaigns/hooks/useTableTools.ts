@@ -11,12 +11,31 @@ import { createToolInteraction, type ShapeStyle, type ToolActions } from "../too
 import { drawVisual, drawVisuals, type VisualEntry, type VisualMeta } from "../tools/renderer"
 import { shortcutMode, drawShortcuts, type ToolMode } from "../tools/shortcuts"
 import { initialOptions, type MeasureMode } from "../tools/measurements"
+import type { Draft, Modifiers } from "../table/touch"
 import type { Options } from "../tools/schema"
 import type { useToolRealtime } from "./useToolRealtime"
 import type { useCampaignDrawings } from "./useCampaignDrawings"
 
+const noModifiers: Modifiers = { free: false, multiple: false }
 export function useTableTools(owner: boolean, color: string) {
     const [mode, setModeState] = useState<ToolMode>("select")
+    const [modifiers, setModifiers] = useState(noModifiers),
+        [touchDraft, storeDraft] = useState<Draft>()
+    // Livre e Múltipla valem para a ferramenta em que foram ligadas.
+    const [modified, remember] = useState(mode)
+    if (modified !== mode) {
+        remember(mode)
+        setModifiers(noModifiers)
+    }
+    const setTouchDraft = useCallback(
+        (next: Draft | undefined) =>
+            storeDraft((old) =>
+                old && next && old.points === next.points && old.floating === next.floating && old.ready === next.ready && old.finish === next.finish
+                    ? old
+                    : next,
+            ),
+        [],
+    )
     const [drawKind, setDrawKind] = useState<DrawKind>("pen")
     const [options, setOptionsState] = useState<Options>({ ...initialOptions })
     const [pinned, setPinned] = useState(false)
@@ -61,6 +80,11 @@ export function useTableTools(owner: boolean, color: string) {
         select,
         setSelectedDrawingId,
         owner,
+        modifiers,
+        setModifiers,
+        /** Rascunho ponto a ponto aberto no toque, de qualquer ferramenta. */
+        touchDraft,
+        setTouchDraft,
     }
 }
 export type TableTools = ReturnType<typeof useTableTools>
@@ -129,6 +153,8 @@ export function useTableToolCanvas({
     const editOverrideRef = useRef(editOverride)
     editOverrideRef.current = editOverride
 
+    const { modifiers } = tools
+    useEffect(() => control?.modifiers?.(modifiers ?? noModifiers), [control, modifiers])
     useEffect(() => {
         if (!control || draft || typeof control.addTool !== "function" || typeof control.register !== "function") return
         const memberId = campaign.me.id,
@@ -182,7 +208,7 @@ export function useTableToolCanvas({
                     setMode: l.tools.setMode,
                 }
             },
-            interaction = createToolInteraction(callback),
+            interaction = createToolInteraction(callback, (next) => latest.current.tools.setTouchDraft?.(next)),
             removeTool = control.addTool(interaction.tool),
             cancelOnBlock = () => {
                 if (latest.current.paused || latest.current.drawings.blocked) control.cancel()
@@ -193,7 +219,7 @@ export function useTableToolCanvas({
         const canvas = control.element()
         const track = (e: PointerEvent) => {
             cursor = e.type === "pointerleave" ? undefined : control.toWorldClient(e.clientX, e.clientY)
-            shift = e.shiftKey
+            shift = e.shiftKey || !!latest.current.tools.modifiers?.free
             control.invalidate()
         }
         const key = (e: KeyboardEvent) => {
