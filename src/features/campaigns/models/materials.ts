@@ -119,6 +119,8 @@ export type PartDoc = {
     aiFrom?: number
     /** Caracteres que passaram do teto da parte e ficaram de fora. */
     cut?: number
+    /** Continuação de uma linha de planilha dividida: tantos caracteres do começo repetem o fim da parte anterior. */
+    overlap?: number
     /** Conteúdo que gerou o resultado: igual em outra versão, o resultado é copiado sem nova chamada. */
     inputHash?: string
     failure?: MaterialFailure

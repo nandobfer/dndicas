@@ -194,9 +194,7 @@ export function readingOf(kind: VersionDoc["kind"], part: Pick<PartDoc, "text" |
     const native = part.text
     const own = new Set(foldText(native).split("\n"))
     const read = native ? cleanText(cleanText(output.text).split("\n").filter((line) => !line || !own.has(foldText(line))).join("\n")) : cleanText(output.text)
-    // Nada além do que já estava no arquivo: a página continua sendo texto do arquivo.
-    if (native && !read) return { state: "done", ...visual }
-    const text = native ? `${native}\n\n${read}` : read
+    const text = native && read ? `${native}\n\n${read}` : native || read
     const folded = foldText(text)
     const locate = (title: string) => {
         const clean = cleanText(title).replace(/\n+/g, " ")
@@ -204,14 +202,19 @@ export function readingOf(kind: VersionDoc["kind"], part: Pick<PartDoc, "text" |
         return start < 0 ? [] : [{ title: clean.slice(0, 160), start }]
     }
     const added = <T extends { start: number }>(before: readonly T[], found: readonly T[]) => [...before, ...found.filter(({ start }) => !before.some((row) => row.start === start))]
+    const marks = {
+        headings: added(part.headings, output.headings.flatMap(locate).map((heading): Heading => ({ ...heading, level: 2 }))),
+        tables: added(part.tables, output.tables.flatMap(locate)),
+    }
+    // Nenhum texto além do que já estava no arquivo: a página continua sendo dele, com os títulos e as tabelas reconhecidos.
+    if (native && !read) return { state: "done", ...marks, ...visual }
     if (!text && !description) return { state: output.unreadable || kind === "image" ? "unreadable" : "done", method: "ocr" }
     return {
         state: output.unreadable && !text ? "unreadable" : "done",
         method: "ocr",
         ...textFields(text),
         ...(native ? { aiFrom: native.length + 2 } : {}),
-        headings: added(part.headings, output.headings.flatMap(locate).map((heading): Heading => ({ ...heading, level: 2 }))),
-        tables: added(part.tables, output.tables.flatMap(locate)),
+        ...marks,
         ...visual,
     }
 }

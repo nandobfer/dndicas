@@ -202,6 +202,33 @@ describe("recebimento", () => {
         expect(await Promise.all(["lugar100", "Rahadin", "Escher"].map(place))).toEqual([100, 101, 102])
     })
 
+    it("um nome na divisão de uma linha longa é achado uma vez, inteiro", async () => {
+        const filling = (chars: number) => "palavra ".repeat(chars / 8)
+        // O único ponto seguido de espaço da linha é o de "Sr.", e é ali que ela é dividida.
+        const line = `Ireena ${filling(45000)}Sr. Strahd ${filling(40000)}Rahadin`
+        const { material } = await send("longa.csv", `lugar;nota\ncastelo;${line}`)
+        await drain()
+        const { parts: labels } = await opened(material.id)
+        const pieces = await Promise.all(labels.map((row) => part(material.id, row.part)))
+        expect(pieces.map(({ row, overlap }) => [row, overlap > 0])).toEqual([[1, false], [2, false], [2, true]])
+        expect(pieces[1]!.text.endsWith("Sr.")).toBe(true)
+        // Sem a repetição, é a linha inteira.
+        expect(`${pieces[1]!.text} ${pieces[2]!.text.slice(pieces[2]!.overlap).trim()}`).toBe(`castelo | ${line}`)
+
+        const hitsOf = async (q: string) => (await search(q)).groups[0]?.hits ?? []
+        const inside = async (q: string) => {
+            const hits = await hitsOf(q)
+            return hits.map(({ ref }) => [ref.part, pieces[ref.part - 1]!.text.slice(ref.start, ref.end)])
+        }
+        expect(await inside("sr. strahd")).toEqual([[3, "Sr. Strahd"]])
+        // Inteiro nos dois pedaços, conta só no primeiro.
+        expect(await inside("Sr.")).toEqual([[2, "Sr."]])
+        // Palavras em pedaços diferentes da mesma linha.
+        expect(await inside("Rahadin Ireena")).toEqual([[2, "Ireena"], [3, "Rahadin"]])
+        // Em linhas diferentes, não.
+        expect(await hitsOf("nota Rahadin")).toEqual([])
+    })
+
     it("a página que passa do teto diz quanto ficou de fora", async () => {
         const { material } = await send("densa.pdf", pdf([{ text: Array.from({ length: 80 }, (_, i): [number, string] => [1, `${i} `.padEnd(900, "a")]) }]))
         await drain()
@@ -332,6 +359,21 @@ describe("leitura por IA", () => {
         await drain()
         expect(callsOf("vision")).toHaveLength(1)
         expect(await part(material.id, 1, 2)).toMatchObject({ text: found.text, aiFrom: 29 })
+    })
+
+    it("a IA que só repete o texto do arquivo ainda reconhece o capítulo e a tabela", async () => {
+        const page = { image: [120, 80, 40] as [number, number, number], text: [[11, "Capítulo 3"], [11, "Encontros na estrada"]] as [number, string][] }
+        ai.generate.mockImplementation(async ({ files: sent }: { files?: unknown[] }) => ({ text: sent ? vision({ text: "CAPÍTULO 3\nEncontros na estrada", headings: ["Capítulo 3", "Não está na página"], tables: ["Encontros na estrada"] }) : `{"category":"adventure"}` }))
+        const { material } = await send("livro.pdf", pdf([page]))
+        await drain()
+        expect(await part(material.id, 1)).toMatchObject({ text: "Capítulo 3\nEncontros na estrada", method: "native", aiFrom: null, state: "done" })
+        const marked = async (version: number) => (await opened(material.id, version)).marks.map(({ type, title, part: n, start }) => [type, title, n, start])
+        const found = [["chapter", "Capítulo 3", 1, 0], ["table", "Encontros na estrada", 1, 11]]
+        expect(await marked(1)).toEqual(found)
+        await send("livro-v2.pdf", pdf([page, { text: filler("o Epílogo") }]), { replace: material.id })
+        await drain()
+        expect(callsOf("vision")).toHaveLength(1)
+        expect(await marked(2)).toEqual(found)
     })
 
     it("só com a transcrição no ar, o áudio acima do limite é confirmado e lido", async () => {

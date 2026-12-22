@@ -9,13 +9,32 @@ const ROWS = 100
 const cell = (value: unknown) => (value instanceof Date ? value.toISOString().slice(0, 10) : value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value)).replace(/\s+/g, " ").trim()
 
 /**
+ * Uma linha maior que uma parte, em pedaços. Cada um começa repetindo o fim do anterior, pelo menos o tamanho da maior
+ * pesquisa: um nome que caia na divisão fica inteiro no pedaço seguinte.
+ */
+function piecesOf(line: string): { text: string; overlap: number }[] {
+    const reach = MATERIAL_LIMITS.queryMax
+    let end = 0
+    return splitText(line, MATERIAL_LIMITS.partChars - reach * 2).map((piece) => {
+        const at = line.indexOf(piece, end)
+        let from = Math.max(0, end - reach)
+        const word = line.lastIndexOf(" ", from) + 1
+        if (from - word < reach) from = word
+        else if (/[\udc00-\udfff]/.test(line[from]!)) from--
+        const overlap = end - from
+        end = at + piece.length
+        return { text: line.slice(from, end), overlap }
+    })
+}
+
+/**
  * Blocos de linhas: cada linha da planilha é uma linha do texto, então a posição leva de volta a ela. Um bloco fecha em 100
  * linhas ou antes de passar do tamanho de uma parte; uma linha maior que isso é dividida em partes dela mesma.
  */
 function blocks(name: string, rows: readonly (readonly unknown[])[]): ReadUnit[] {
     const out: ReadUnit[] = []
-    const push = (label: string, text: string, row: number) => {
-        out.push({ kind: "sheet", label: `${name} · ${label}`, text, row, tables: out.length ? [] : [{ title: name, start: 0 }] })
+    const push = (label: string, text: string, row: number, overlap = 0) => {
+        out.push({ kind: "sheet", label: `${name} · ${label}`, text, row, ...(overlap ? { overlap } : {}), tables: out.length ? [] : [{ title: name, start: 0 }] })
         if (out.length > MATERIAL_LIMITS.parts) throw new ReaderError("too-long")
     }
     let from = 1
@@ -33,8 +52,8 @@ function blocks(name: string, rows: readonly (readonly unknown[])[]): ReadUnit[]
         const line = cleanText(row.map(cell).join(" | ").replace(/(\s\|)+\s*$/, ""))
         if (line.length > MATERIAL_LIMITS.partChars) {
             close()
-            const pieces = splitText(line, MATERIAL_LIMITS.partChars)
-            pieces.forEach((piece, i) => push(`linha ${from} (parte ${i + 1} de ${pieces.length})`, piece, from))
+            const pieces = piecesOf(line)
+            pieces.forEach((piece, i) => push(`linha ${from} (parte ${i + 1} de ${pieces.length})`, piece.text, from, piece.overlap))
             from++
             continue
         }

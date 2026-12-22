@@ -46,8 +46,10 @@ trocada em silêncio. Se o material foi juntado a outro (`movedTo`), a referênc
 | Áudio | cortes e transcrição das [sessões gravadas](campaign-recordings.md) | Sim |
 
 - Nativo ou digitalizado é decidido **por página**. O texto nativo nunca é trocado pelo da IA: numa página mista, o que ela leu entra
-  depois dele, a partir de `aiFrom`, e a tela mostra os dois separados.
-- Texto longo é dividido em várias partes, sem perder nada; uma linha de planilha maior que uma parte vira partes da mesma linha. A
+  depois dele, a partir de `aiFrom`, e a tela mostra os dois separados. Títulos e tabelas que ela reconhece valem também quando estão
+  no texto nativo, mesmo que ela não acrescente nenhum texto.
+- Texto longo é dividido em várias partes, sem perder nada; uma linha de planilha maior que uma parte vira partes da mesma linha
+  (mesmo `row`), cada uma começando com o fim da anterior (`overlap`): um termo na divisão é achado inteiro, e uma vez só. A
   página de PDF é indivisível: o que passa de `partChars` fica de fora e é contado em `cut`, que a tela mostra.
 - Os leitores rodam em `worker_thread` com prazo (`readers/reader-pool.ts`), um por processo. `MATERIAL_READER_INLINE=1` os roda no
   próprio processo, só para testes.

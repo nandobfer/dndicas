@@ -60,6 +60,7 @@ export function PartText({ part, place, term }: { part: PartDto; place: Material
             {part.state === "pending" && <p className="text-sm text-white/60">{part.text ? "A IA ainda vai completar esta parte." : "Esta parte ainda não foi lida."}</p>}
             {part.state === "unreadable" && <p className="text-sm text-amber-200">Não deu para ler esta parte. O original continua disponível.</p>}
             {part.cut > 0 && <p className="text-sm text-amber-200">{plural(part.cut, ["caractere passou", "caracteres passaram"])} do limite desta página e não {part.cut === 1 ? "entrou" : "entraram"} no texto. O original continua completo.</p>}
+            {part.overlap > 0 && <p className="text-xs text-white/50">Continuação da mesma linha: o começo repete o fim da parte anterior.</p>}
             {part.visual?.description && (
                 <p className="rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/80">
                     {part.visual.map && <MapIcon className="mr-1.5 inline size-4 text-primary" aria-label="Mapa" />}

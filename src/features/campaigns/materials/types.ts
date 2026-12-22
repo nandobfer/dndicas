@@ -137,6 +137,8 @@ export interface PartDto extends PartSummaryDto {
     aiFrom: number | null
     /** Caracteres da página que ficaram de fora. */
     cut: number
+    /** Continuação de uma linha dividida: caracteres do começo que repetem o fim da parte anterior. */
+    overlap: number
     lines: { start: number; end: number; text: string }[]
     /** Primeira linha do bloco de uma planilha. */
     row: number | null

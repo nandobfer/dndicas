@@ -139,7 +139,7 @@ export async function readPart(master: Master, id: string, number: number, n: nu
     const { material, doc } = await versionOf(master, id, number)
     const [part, own] = await Promise.all([parts().findOne({ version: doc._id, n }), marks().find({ version: doc._id, part: n }).sort({ order: 1 }).toArray()])
     if (!part) throw materialMissing()
-    return { ...summaryDto(part), materialId: material._id, version: doc.version!, kind: part.kind, text: part.text, aiFrom: part.aiFrom ?? null, cut: part.cut ?? 0, lines: part.lines ?? [], row: part.row ?? null, visual: part.visual ?? null, marks: own.map(markDto) }
+    return { ...summaryDto(part), materialId: material._id, version: doc.version!, kind: part.kind, text: part.text, aiFrom: part.aiFrom ?? null, cut: part.cut ?? 0, overlap: part.overlap ?? 0, lines: part.lines ?? [], row: part.row ?? null, visual: part.visual ?? null, marks: own.map(markDto) }
 }
 
 /** Conflitos entre versões atuais: uma versão antiga não contradiz mais nada. */

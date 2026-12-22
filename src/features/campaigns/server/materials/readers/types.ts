@@ -14,6 +14,8 @@ export interface ReadUnit {
     need?: PartNeed
     /** Caracteres que passaram do teto da página. */
     cut?: number
+    /** Caracteres do começo que repetem o fim da parte anterior. */
+    overlap?: number
 }
 export interface Opened {
     total: number

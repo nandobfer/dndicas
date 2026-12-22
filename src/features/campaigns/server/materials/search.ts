@@ -10,7 +10,7 @@ import { currentVersions } from "./review"
 
 const PER_MATERIAL = 50
 const PARTS = 400
-type Found = Pick<PartDoc, "version" | "n" | "label" | "text" | "fold" | "method" | "aiFrom" | "lines">
+type Found = Pick<PartDoc, "version" | "n" | "label" | "text" | "fold" | "method" | "aiFrom" | "overlap" | "lines">
 
 /** Instante da fala em que o trecho começa: as linhas do áudio estão no texto, uma por linha. */
 export function instantOf(lines: PartDoc["lines"], start: number): number | undefined {
@@ -42,11 +42,28 @@ export async function searchMaterials(master: Master, input: z.infer<typeof sear
             .find({ version: { $in: versionIds }, ...filter }, { maxTimeMS: 15000 })
             .sort({ version: 1, n: 1 })
             .limit(PARTS + 1)
-            .project<Found>({ version: 1, n: 1, label: 1, text: 1, fold: 1, method: 1, aiFrom: 1, lines: 1 })
+            .project<Found>({ version: 1, n: 1, label: 1, text: 1, fold: 1, method: 1, aiFrom: 1, overlap: 1, lines: 1 })
             .toArray()
     const words = wordPatterns(input.q)
     let rows = await run({ fold: { $regex: phrasePattern(input.q) } })
-    if (!rows.length && words.length > 1) rows = await run({ $and: words.map((word) => ({ fold: { $regex: word } })) })
+    if (!rows.length && words.length > 1) {
+        const all = { $and: words.map((word) => ({ fold: { $regex: word } })) }
+        const any = { $or: words.map((word) => ({ fold: { $regex: word } })) }
+        // Uma linha de planilha dividida em partes vale como uma só: as palavras podem estar em pedaços diferentes.
+        const split = await parts()
+            .aggregate<{ _id: { version: string; row: number } }>(
+                [
+                    { $match: { version: { $in: versionIds }, row: { $exists: true }, ...any } },
+                    { $group: { _id: { version: "$version", row: "$row" }, pieces: { $sum: 1 }, ...Object.fromEntries(words.map((word, i) => [`w${i}`, { $max: { $regexMatch: { input: "$fold", regex: { $literal: word } } } }])) } },
+                    { $match: { pieces: { $gt: 1 }, ...Object.fromEntries(words.map((_, i) => [`w${i}`, true])) } },
+                    { $sort: { _id: 1 } },
+                    { $limit: PARTS + 1 },
+                ],
+                { maxTimeMS: 15000 },
+            )
+            .toArray()
+        rows = await run({ $or: [all, ...split.map(({ _id: { version, row } }) => ({ version, row, ...any }))] })
+    }
     // Mapas e imagens são achados pela descrição.
     const pictures = await marks().find({ version: { $in: versionIds }, type: { $in: ["map", "image"] } }).sort({ version: 1, order: 1 }).limit(2000).toArray()
 
@@ -68,6 +85,8 @@ export async function searchMaterials(master: Master, input: z.infer<typeof sear
     }
     for (const row of rows.slice(0, PARTS))
         for (const range of findMatches(row.text, input.q, PER_MATERIAL)) {
+            // Já apontado na parte anterior, que termina com o mesmo texto.
+            if (range.end <= (row.overlap ?? 0)) continue
             const at = instantOf(row.lines, range.start)
             add(row.version, { ref: { part: row.n, ...range, ...(at !== undefined ? { at } : {}) }, label: row.label, ...snippet(row.text, range), ai: !!row.method && row.method !== "native" && range.end > (row.aiFrom ?? 0) })
         }

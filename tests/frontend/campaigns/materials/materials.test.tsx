@@ -47,7 +47,7 @@ let parts: Record<string, PartDto>
 let search: SearchDto
 let conflicts: ConflictDto[]
 let fail: Record<string, Error>
-const part = (number: number, text: string, over: Partial<PartDto> = {}): PartDto => ({ part: number, label: `Página ${number}`, state: "done", method: "native", need: null, failure: null, at: null, materialId: ID(1), version: 1, kind: "page", text, aiFrom: null, cut: 0, lines: [], row: null, visual: null, marks: [], ...over })
+const part = (number: number, text: string, over: Partial<PartDto> = {}): PartDto => ({ part: number, label: `Página ${number}`, state: "done", method: "native", need: null, failure: null, at: null, materialId: ID(1), version: 1, kind: "page", text, aiFrom: null, cut: 0, overlap: 0, lines: [], row: null, visual: null, marks: [], ...over })
 const versionDetail = (v: VersionDto, currentVersion: number, over: Partial<VersionDetailDto> = {}): VersionDetailDto => ({ materialId: ID(1), title: "Livro da Aventura", version: v, currentVersion, parts: [1, 2, 3].map((number) => ({ part: number, label: `Página ${number}`, state: "done", method: "native", need: null, failure: null, at: null })), marks: [], ...over })
 
 const base = () => `/campaigns/${campaign.id}/materials`
