@@ -1,0 +1,85 @@
+/** Rótulos e limites da análise das sessões gravadas (DND-103). Módulo puro: tela e servidor. */
+
+export const analysisLabels = {
+    queued: "Análise na fila",
+    running: "Analisando a sessão",
+    review: "Pronta para revisão",
+    partial: "Pronta com falhas",
+    failed: "Falha na análise",
+    disabled: "Análise não iniciada",
+} as const
+export type AnalysisStatus = keyof typeof analysisLabels
+export const ACTIVE_ANALYSIS: AnalysisStatus[] = ["queued", "running"]
+
+export const stageLabels = {
+    facts: "Dados da mesa",
+    digest: "Leitura da transcrição",
+    recap: "Resumo",
+    analysis: "Análise",
+    feats: "Feitos",
+    highlights: "Destaques para ilustrar",
+    wiki: "Propostas para o diário",
+    image: "Ilustração",
+} as const
+export type StageKind = keyof typeof stageLabels
+export const STAGE_ORDER = Object.keys(stageLabels) as StageKind[]
+/** `digest:3` → `digest`. */
+export const stageKindOf = (key: string) => key.split(":")[0] as StageKind
+
+/** Códigos fixos de falha por etapa (nunca a mensagem do provedor); só o mestre os recebe. */
+export const analysisFailures = {
+    timeout: "Tempo-limite esgotado",
+    provider: "Falha do provedor de IA",
+    invalid: "Resposta inválida do modelo",
+    unavailable: "Agente indisponível",
+    dependency: "Depende de uma etapa que falhou",
+    quota: "Aguardando cota de imagens",
+    dispatched: "A geração falhou depois do envio ao provedor",
+    internal: "Falha interna",
+} as const
+export type AnalysisFailure = keyof typeof analysisFailures
+
+/** O que a fala sustenta. Só `ocorreu` pode virar fato no diário. */
+export const natureLabels = {
+    ocorreu: "Aconteceu",
+    intencao: "Plano ou intenção",
+    hipotese: "Hipótese",
+    fora: "Fora do jogo",
+} as const
+export type Nature = keyof typeof natureLabels
+export const NATURES = Object.keys(natureLabels) as Nature[]
+
+export const recapSections = {
+    summary: "Resumo",
+    decision: "Decisões",
+    discovery: "Descobertas",
+    consequence: "Consequências",
+    encounter: "Encontros",
+    mystery: "Mistérios",
+    hook: "Ganchos",
+    quest: "Missões",
+    plan: "Planos e intenções",
+} as const
+export type RecapSection = keyof typeof recapSections
+
+export const analysisSections = {
+    character: "Personagens",
+    relationship: "Relações",
+    participation: "Participação",
+    combat: "Combates",
+} as const
+export type AnalysisSection = keyof typeof analysisSections
+
+export const itemStatusLabels = { pending: "Pendente", approved: "Aprovado", rejected: "Rejeitado" } as const
+export type ItemStatus = keyof typeof itemStatusLabels
+
+export const alertLabels = {
+    evidence: "Sem evidência válida",
+    ambiguous: "Mais de um registro possível",
+    divergent: "Diverge do diário",
+    changed: "O diário mudou depois da proposta",
+    unpublished: "Cita alguém que ainda não foi publicado",
+} as const
+export type AnalysisAlert = keyof typeof alertLabels
+
+export const ANALYSIS_PLAYER_MESSAGE = "A análise desta sessão ainda não foi publicada."

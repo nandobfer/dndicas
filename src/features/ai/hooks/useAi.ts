@@ -56,6 +56,10 @@ type SessionTranscriptionDto = {
 }
 /** Agente "Transcrição de sessões" (DND-101). */
 export const sessionTranscriptionHooks = featureHooks<SessionTranscriptionSettings, SessionTranscriptionDto>("session-transcription", "Transcrição de sessões")
+type SessionAnalysisSettings = import("../session-analysis").SessionAnalysisSettings
+type SessionAnalysisDto = { settings: SessionAnalysisSettings; isDefault: boolean; availability: import("../types").AiFeatureAvailability }
+/** Agente "Análise de sessões" (DND-103). */
+export const sessionAnalysisHooks = featureHooks<SessionAnalysisSettings, SessionAnalysisDto>("session-analysis", "Análise de sessões")
 export const useImageGeneratorSettings = imageGenerator.useSettings
 export const useSaveImageGeneratorSettings = imageGenerator.useSave
 

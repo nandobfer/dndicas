@@ -10,6 +10,8 @@ export const AI_CONSUMPTION_ORIGIN_LABELS: Record<string, string> = {
     'campaign-image':'Campanhas — Geração de imagens',
     "campaign-recording-transcription": "Transcrição de sessões",
     "campaign-recording-attribution": "Transcrição de sessões — Sugestão de personagem",
+    "campaign-session-analysis": "Análise de sessões",
+    "campaign-session-image": "Análise de sessões — Ilustrações",
     "entity-understanding": "Entender com IA",
     "entity-import": "Importador 5etools",
     "memory-curator": "Curador de memórias (migração para o Engramind)",
