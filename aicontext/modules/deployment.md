@@ -6,6 +6,11 @@ Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os 
 e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
 `deploy-production` para serializar a troca do container.
 
+O `Dockerfile` apaga `.next/cache` no mesmo `RUN` do build: é o cache do Turbopack (~2,3 GB), que o
+`next start` não usa e que, copiado com o `.next`, ocupava o disco do servidor a cada deploy. No
+servidor, `~/linux-scripts/cleanup.sh --images` (cron de hora em hora) mantém as 2 imagens mais novas
+e a que estiver em uso; uma revisão mais antiga volta com `docker pull` pelo digest.
+
 O deploy roda num **runner self-hosted no próprio servidor** (`runs-on: [self-hosted, deploy-srv]`),
 sem SSH de entrada: o runner abre a conexão de saída para o GitHub e executa o script localmente
 (os timeouts de SSH dos runners hospedados deixaram de existir). O runner é o serviço `dndicas` do
