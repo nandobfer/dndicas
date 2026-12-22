@@ -164,6 +164,43 @@ it.each([1, 0.5, 0.3])("na orla, a luz a %f se dissolve no piso do mestre, sem a
     }
 })
 
+it.each<[string, number, Ambient]>([
+    ["no escuro", 0.3, dark],
+    ["em cena de penumbra", 0.5, dim],
+])("sem penumbra própria, a luz fraca %s também volta ao piso no limite do raio, sem corte", (_, intensity, ambient) => {
+    const light = { ...white, dim: 0, intensity },
+        floor = masterFloor(ambient)[0],
+        at = (x: number) => compare([{ light }], ambient, [x, 500]).master[0]
+    // Raio da luz: 200 px. O último ponto iluminado e o primeiro fora dele quase não diferem.
+    expect(Math.abs(at(700) - at(699))).toBeLessThan(0.02)
+    expect(at(700)).toBeCloseTo(floor, 2)
+    for (let x = 660; x < 720; x++) expect(Math.abs(at(x + 1) - at(x))).toBeLessThan(0.02)
+    // Até a faixa final (10% do raio), vale o fator do jogador.
+    for (const x of [500, 600, 678]) equal(compare([{ light }], ambient, [x, 500]))
+})
+
+it("luzes fracas que se cruzam não criam corte no limite de nenhuma delas", () => {
+    // A segunda luz termina em x = 700, dentro da orla da primeira.
+    const lights = [
+            { light: { ...white, intensity: 0.3 }, at: [360, 500] as [number, number] },
+            { light: { ...white, dim: 0, intensity: 0.3 } },
+        ],
+        at = (x: number) => compare(lights, dark, [x, 500]).master[0]
+    for (let x = 640; x < 780; x++) expect(Math.abs(at(x + 1) - at(x))).toBeLessThan(0.02)
+})
+
+it("a luz forte sem penumbra mantém o raio e a claridade do jogador até o fim", () => {
+    const at = (x: number) => compare([{ light: { ...white, dim: 0 } }], dark, [x, 500])
+    for (const x of [600, 690, 699]) equal(at(x))
+    expect(at(701).master[0]).toBeCloseTo(0.42, 2)
+})
+
+it("sob luz ambiente colorida, a luz forte sem penumbra não ganha um anel mais claro no limite", () => {
+    const at = (x: number) => compare([{ light: { ...white, dim: 0 } }], { ...dark, color: "#ff0000" }, [x, 500])
+    for (const x of [600, 690, 699]) equal(at(x))
+    at(701).master.forEach((c) => expect(c).toBeCloseTo(0.42, 2))
+})
+
 it("multiplica o mapa pela luz uma única vez, sem somar cor", () => {
     const { layers, vision } = mount(dark, [token(torch), { ...token(torch), id: "2" }])
     expect([...layers.keys()]).toEqual(["vision"])
