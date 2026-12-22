@@ -23,8 +23,9 @@ export const touches = ({ origin, radius }: LightSource, [x, y, width, height]: 
 /**
  * Contribuição das luzes em cada ponto do recorte, usada pelo recorte do jogador e pela luz do mestre:
  * soma das cores ponderadas (3 canais), soma dos pesos e maior potência. Com `mask`, pula os pontos zerados.
+ * `reach` recebe a maior queda (`falloff`) de cada ponto, sem a intensidade: diz o quão perto da orla ele está.
  */
-export function lightChannels(lights: LightSource[], rect: Rect, step = 1, mask?: Uint8Array) {
+export function lightChannels(lights: LightSource[], rect: Rect, step = 1, mask?: Uint8Array, reach?: Float32Array) {
     const [x, y, width, height] = rect,
         size = reduced(rect, step),
         channels = new Float32Array(size.width * size.height * 5)
@@ -37,8 +38,10 @@ export function lightChannels(lights: LightSource[], rect: Rect, step = 1, mask?
             height,
             (i, d) => {
                 if (mask && !mask[i]) return
-                const w = l.power * falloff(Math.sqrt(d), l.bright, l.radius),
+                const near = falloff(Math.sqrt(d), l.bright, l.radius),
+                    w = l.power * near,
                     k = i * 5
+                if (reach) reach[i] = Math.max(reach[i], near)
                 channels[k] += w * l.color[0]
                 channels[k + 1] += w * l.color[1]
                 channels[k + 2] += w * l.color[2]

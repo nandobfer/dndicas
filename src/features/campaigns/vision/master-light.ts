@@ -13,27 +13,30 @@ export function masterFloor(ambient: Ambient) {
     return rgb(ambient.color).map((channel) => Math.max(ownerFloor, level * channel))
 }
 
+/** Quanto do piso entra num ponto: nada enquanto a queda da luz passa de `limit`, tudo perto da orla e fora dela. */
+const fade = (reach: number, limit: number) => Math.min(1, Math.max(0, (limit - reach) / (limit * 0.25)))
+
 /**
  * Fatores RGBA (0 a 255) que multiplicam um recorte do mapa do mestre. Usa a mesma mistura do jogador (`cropRaw`):
- * cor média ponderada × maior potência. Onde a luz é mais fraca que o piso, o que falta vem do piso, na proporção
- * que resta: a partir dele o valor é o do jogador, e na borda a luz se dissolve no mapa sem formar anel escuro.
+ * cor média ponderada × maior potência, sem clarear luzes fracas. O piso vale fora das luzes e entra só na orla,
+ * onde a queda da luz fica abaixo dele: sem isso, cada luz teria um anel mais escuro que o mapa em volta.
  */
 export function masterTile(lights: LightSource[], ambient: Ambient, rect: Rect, step = 1) {
-    const channels = lightChannels(lights, rect, step),
-        size = reduced(rect, step),
+    const size = reduced(rect, step),
+        reach = new Float32Array(size.width * size.height),
+        channels = lightChannels(lights, rect, step, undefined, reach),
         data = new Uint8ClampedArray(size.width * size.height * 4)
     const base = ambientBase(ambient),
         [red, green, blue] = rgb(ambient.color),
         level = floorLevel(ambient),
         // Parte do piso que a cor ambiente não alcança (por exemplo, o azul sob luz ambiente vermelha).
         tint = [red, green, blue].map((channel) => Math.max(0, ownerFloor - level * channel))
-    for (let i = 0, k = 0; i < data.length; i += 4, k += 5) {
+    for (let i = 0, k = 0, p = 0; i < data.length; i += 4, k += 5, p++) {
         const weight = channels[k + 3] + base,
-            power = channels[k + 4],
-            peak = Math.max(base, power),
+            peak = Math.max(base, channels[k + 4]),
             v = weight ? peak / weight : 0,
-            lift = Math.max(0, level - peak),
-            rest = Math.max(0, 1 - power / level)
+            lift = Math.max(0, level - peak) * fade(reach[p], level),
+            rest = fade(reach[p], ownerFloor)
         data[i] = 255 * ((channels[k] + red * base) * v + red * lift + tint[0] * rest)
         data[i + 1] = 255 * ((channels[k + 1] + green * base) * v + green * lift + tint[1] * rest)
         data[i + 2] = 255 * ((channels[k + 2] + blue * base) * v + blue * lift + tint[2] * rest)

@@ -51,7 +51,7 @@ function context(target: string) {
         },
     }) as unknown as CanvasRenderingContext2D
 }
-function mount(ambient: Ambient | undefined, items: View[]) {
+function mount(ambient: Ambient | undefined, items: View[], [width, height] = [1000, 1000]) {
     const layers = new Map<string, (ctx: CanvasRenderingContext2D, frame: Frame) => void>()
     const control = {
         register: (slot: string, draw: (ctx: CanvasRenderingContext2D, frame: Frame) => void) => {
@@ -60,7 +60,7 @@ function mount(ambient: Ambient | undefined, items: View[]) {
         },
         invalidate: vi.fn(),
     } as unknown as Control
-    const vision = mountVision(control, ambient && graph(ambient), grid, 1000, 1000, () => items, null)
+    const vision = mountVision(control, ambient && graph(ambient), grid, width, height, () => items, null)
     return { layers, vision, control }
 }
 beforeEach(() => {
@@ -109,6 +109,7 @@ function compare(lights: { light: Light; at?: [number, number] }[], ambient: Amb
 const equal = ({ player, master }: ReturnType<typeof compare>) =>
     master.forEach((c, i) => expect(Math.abs(c - player[i])).toBeLessThanOrEqual(1 / 255))
 const white: Light = { ...torch, color: "#ffffff" }
+const dim: Ambient = { ...daylight, level: "dim" }
 
 it.each<[string, Light, Ambient, [number, number]]>([
     ["no centro, no escuro", torch, dark, [500, 500]],
@@ -117,11 +118,21 @@ it.each<[string, Light, Ambient, [number, number]]>([
     ["na borda da luz plena", torch, dark, [690, 500]],
     ["na penumbra", torch, dark, [760, 500]],
     ["na penumbra, com intensidade parcial", { ...torch, intensity: 0.8 }, dark, [710, 500]],
+    ["em cena de penumbra, com meia intensidade", { ...white, intensity: 0.5 }, dim, [500, 500]],
+    ["em cena de penumbra, fraca e colorida", { ...torch, intensity: 0.3 }, dim, [620, 500]],
+    ["no escuro, mais fraca que o piso", { ...white, intensity: 0.3 }, dark, [500, 500]],
+    ["no escuro, mais fraca que o piso e longe do centro", { ...torch, intensity: 0.3 }, dark, [690, 500]],
+    ["na penumbra de uma luz mais fraca que o piso", { ...white, intensity: 0.3 }, dark, [780, 500]],
+    ["sob luz ambiente colorida", { ...torch, intensity: 0.4 }, { ...dim, color: "#3355ff" }, [600, 500]],
 ])("o mestre vê a mesma luz do jogador %s", (_, light, ambient, at) => equal(compare([{ light }], ambient, at)))
 
-it("usa o valor da meia intensidade, sem somar o piso", () => {
-    const { master } = compare([{ light: { ...white, intensity: 0.5 } }], dark, [500, 500])
-    master.forEach((c) => expect(c).toBeCloseTo(0.5, 2))
+it.each<[number, Ambient]>([
+    [0.5, dark],
+    [0.5, dim],
+    [0.3, dark],
+])("no centro de uma luz branca a %f, o mapa é multiplicado só por ela", (intensity, ambient) => {
+    const { master } = compare([{ light: { ...white, intensity } }], ambient, [500, 500])
+    master.forEach((c) => expect(c).toBeCloseTo(intensity, 2))
 })
 
 it("mistura luzes sobrepostas como o jogador, em qualquer ordem", () => {
@@ -142,13 +153,14 @@ it("mistura luzes sobrepostas como o jogador, em qualquer ordem", () => {
     }
 })
 
-it("na borda a luz se dissolve no piso do mestre, sem anel escuro", () => {
-    for (const ambient of [dark, { ...daylight, level: "dim" as const }]) {
+it.each([1, 0.5, 0.3])("na orla, a luz a %f se dissolve no piso do mestre, sem anel escuro", (intensity) => {
+    for (const ambient of [dark, dim]) {
         const floor = masterFloor(ambient)[0],
-            along = Array.from({ length: 41 }, (_, i) => compare([{ light: white }], ambient, [500 + i * 10, 500]).master[0])
-        for (const value of along) expect(value).toBeGreaterThanOrEqual(floor - 1 / 255)
-        for (let i = 1; i < along.length; i++) expect(along[i]).toBeLessThanOrEqual(along[i - 1])
-        expect(along.at(-1)).toBeCloseTo(floor, 2)
+            at = (x: number) => compare([{ light: { ...white, intensity } }], ambient, [x, 500]).master[0]
+        // Raio da luz: 400 px. Do lado de dentro e do lado de fora da orla, o mesmo piso.
+        for (const x of [880, 898, 902, 950]) expect(at(x)).toBeCloseTo(floor, 2)
+        // Com a luz plena, nenhum ponto do caminho fica visivelmente mais escuro que o mapa em volta.
+        if (intensity === 1) for (let x = 500; x < 950; x += 5) expect(at(x)).toBeGreaterThan(floor - 0.06)
     }
 })
 
@@ -201,6 +213,59 @@ it("numa área grande, mostra a luz reduzida na hora e a refina nos quadros segu
     for (let n = 0; n < 12 && vi.mocked(control.invalidate).mock.calls.length; n++) run()
     expect(control.invalidate).not.toHaveBeenCalled()
     expect(run()).toBe(0)
+})
+
+it("num mapa de 27 megapixels, o Canvas de luz cabe no limite do Safari do iOS em qualquer zoom", () => {
+    const size: [number, number] = [6000, 4500],
+        made: HTMLCanvasElement[] = [],
+        create = document.createElement.bind(document)
+    vi.spyOn(document, "createElement").mockImplementation(((name: string) => {
+        const element = create(name)
+        if (name === "canvas") made.push(element as HTMLCanvasElement)
+        return element
+    }) as typeof document.createElement)
+    const { layers } = mount(dark, [token({ ...torch, bright: 60, dim: 60 })], size)
+    for (const view of [
+        { width: 390, height: 844 },
+        { width: 1366, height: 1024 },
+        { width: 3840, height: 2160 },
+    ])
+        for (const zoom of [0.1, 0.25, 0.26, 0.5, 0.51, 1, 3]) {
+            calls = []
+            layers.get("vision")!(context("mapa"), { ...frame, view, camera: { x: 0, y: 0, zoom } })
+            for (const { width, height } of made) expect(width * height).toBeLessThanOrEqual(16777216)
+            // A tocha é calculada e o Canvas de luz cobre toda a área visível do mapa.
+            const [drawn] = calls.filter((c) => c.target === "mapa" && c.name === "drawImage")
+            expect(drawn.mode).toBe("multiply")
+            const [x, y, w, h] = drawn.args.slice(5) as number[]
+            expect([x, y]).toEqual([0, 0])
+            expect(w).toBeGreaterThanOrEqual(Math.min(size[0], view.width / zoom))
+            expect(h).toBeGreaterThanOrEqual(Math.min(size[1], view.height / zoom))
+        }
+    expect(made.length).toBeGreaterThan(0)
+})
+
+it("ao arrastar o mapa, aproveita os blocos calculados e pinta só os que entraram na tela", () => {
+    const { layers, control } = mount(dark, [token({ ...torch, bright: 60, dim: 60 })], [6000, 4500])
+    const view = { width: 512, height: 512 }
+    const run = (x: number) => {
+        calls = []
+        vi.mocked(control.invalidate).mockClear()
+        layers.get("vision")!(context("mapa"), { ...frame, view, camera: { x: -x, y: 0, zoom: 1 } })
+        return calls.filter((c) => c.target === "luz" && c.name === "putImageData").map((c) => c.args.slice(1))
+    }
+    expect(run(0)).toHaveLength(4)
+    while (vi.mocked(control.invalidate).mock.calls.length) run(0)
+    // Uma coluna nova (x = 512): dois blocos, na posição deles dentro do trecho 256–768.
+    expect(run(256)).toEqual([
+        [256, 0],
+        [256, 256],
+    ])
+    expect(run(256)).toEqual([])
+    // O Canvas anterior entra deslocado uma coluna à esquerda.
+    run(512)
+    const moved = calls.find((c) => c.target === "luz" && c.name === "drawImage")!
+    expect(moved.args.slice(5)).toEqual([-256, 0, 512, 512])
 })
 
 it("não gasta um quadro de luz em plena luz branca e sem fontes acesas", () => {
