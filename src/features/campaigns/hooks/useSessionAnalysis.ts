@@ -31,6 +31,15 @@ export function useSessionAnalysis(c: Campaign, rid: string) {
     })
 }
 
+/** Uma versão do histórico, só para o mestre. */
+export function useAnalysisVersion(c: Campaign, rid: string, version: number) {
+    return useQuery<SessionAnalysis>({
+        queryKey: [...key(c, rid), "version", version],
+        retry: false,
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<SessionAnalysis>>(`${root(c, rid)}?version=${version}`, { signal })).data),
+    })
+}
+
 /** Aba Sessões do diário. */
 export function useAnalyzedSessions(campaignId: string) {
     const { userId } = useAuth()

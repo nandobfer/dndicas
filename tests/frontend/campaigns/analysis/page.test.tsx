@@ -123,11 +123,14 @@ describe("jogador", () => {
     const player = (over: Partial<SessionAnalysis>): SessionAnalysis => ({ recordingId: "s", startedAt: 1000, owner: false, status: "published", published: 1, items: [], ...over })
 
     it("lê a versão publicada sem andamento nem comandos", () => {
-        show(player({ items: items.map((i) => ({ ...i, evidence: [] })) }))
+        show(player({ items: items.map((i) => ({ ...i, evidence: i.evidence.map(({ at }) => ({ at })) })) }))
         expect(screen.getByText("A ponte caiu.")).toBeTruthy()
         expect(screen.queryByText("Processamento")).toBeNull()
         expect(screen.queryByText("Abrir gravação e transcrição")).toBeNull()
-        expect(screen.queryByRole("list", { name: "Evidências" })).toBeNull()
+        // Gravação privada: o instante aparece como texto, sem caminho para o áudio.
+        const summary = within(screen.getByTestId("analysis-summary"))
+        expect(within(summary.getByRole("list", { name: "Evidências" })).getByText("00:01:00")).toBeTruthy()
+        expect(summary.queryByRole("link")).toBeNull()
     })
 
     it("sem publicação, só a mensagem fixa, sem link na página da sessão", () => {

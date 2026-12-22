@@ -3,7 +3,9 @@ import { OPEX_DEFAULT_TITLE } from "@/features/opex-agent/constants"
 import { loadActor, type OpexServerScope } from "@/features/opex-agent/server/scope"
 import { DomainError } from "@/lib/api/route"
 import { OpexSession, type IOpexJournalRefs, type IOpexMessage, type IOpexSession } from "@/lib/db/models/Opex"
+import type { AnalysisItem } from "../../analysis/types"
 import { JournalEntries, JournalNotes } from "../../models/journal"
+import { hashOf } from "../analysis/items"
 import { journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
 import { campaignJournalScope, sameCampaignScope } from "./agent-scope"
 import { linkTargets, rewriteLinks, visibleRefs } from "./dto"
@@ -35,14 +37,15 @@ export async function journalViewerOf(scope: OpexServerScope): Promise<JournalVi
     return loadViewer(scope.campaign.id, scope.actor.id)
 }
 
-/** Itens de análises que o leitor ainda vê: despublicar ou restringir um item o tira daqui. */
+/** Itens de análises que o leitor ainda vê como foram entregues: despublicar, restringir ou publicar outro texto os tira daqui. */
 async function visibleAnalyses(viewer: JournalViewer, refs: string[]): Promise<Set<string>> {
     if (!refs.length) return new Set()
     const { publishedSessions } = await import("../analysis/queries")
     const list = await publishedSessions(viewer, [...new Set(refs.map((ref) => ref.split("/")[0]!))])
-    return new Set(list.flatMap(({ recordingId, items }) => items.map((item) => analysisRef(recordingId, item.id))))
+    return new Set(list.flatMap(({ recordingId, items }) => items.map((item) => analysisRef(recordingId, item))))
 }
-export const analysisRef = (recordingId: string, itemId: string) => `${recordingId}/${itemId}`
+/** O id do item se repete entre versões; o hash prende a referência ao conteúdo que o modelo leu. */
+export const analysisRef = (recordingId: string, { id, section, nature, content }: AnalysisItem) => `${recordingId}/${id}/${hashOf(section, nature ?? null, content)}`
 
 /** Quais listas de fontes têm algo que o leitor não vê mais (`true` = redigir). */
 async function lostRefs(viewer: JournalViewer, list: (IOpexJournalRefs | null | undefined)[]): Promise<boolean[]> {

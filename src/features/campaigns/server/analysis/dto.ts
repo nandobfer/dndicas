@@ -22,7 +22,7 @@ export function contentOf(value: Record<string, unknown>): AnalysisContent {
 }
 
 export const evidenceOf = (campaignId: string, recordingId: string, evidence: Evidence[], linked: boolean): AnalysisEvidence[] =>
-    linked ? evidence.map(({ at, lineId }) => ({ at, lineId, link: recordingLink(campaignId, recordingId, at) })) : []
+    linked ? evidence.map(({ at, lineId }) => ({ at, lineId, link: recordingLink(campaignId, recordingId, at) })) : [...new Set(evidence.map(({ at }) => at))].map((at) => ({ at }))
 
 /** Conteúdo em vigor: a correção do mestre sobre o texto da máquina. */
 export const effective = (item: Pick<ItemDoc, "machine" | "edit">) => ({ ...item.machine, ...item.edit })

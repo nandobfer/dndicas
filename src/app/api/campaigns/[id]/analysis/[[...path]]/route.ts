@@ -6,12 +6,12 @@ import { missing } from "@/features/campaigns/server/access"
 import { analysisCommand, reprocessAnalysis, retryAnalysis, retryCommand, startAnalysis } from "@/features/campaigns/server/analysis/commands"
 import { analysisImage, commandImage, imageCommand, readReferences } from "@/features/campaigns/server/analysis/image-commands"
 import { publishAnalysis, unpublishAnalysis } from "@/features/campaigns/server/analysis/publish"
-import { readAnalysis, readSessions } from "@/features/campaigns/server/analysis/queries"
+import { readAnalysis, readSessions, readVersion } from "@/features/campaigns/server/analysis/queries"
 import { reviewCommand, reviewItems } from "@/features/campaigns/server/analysis/review"
 
 const noStore = { headers: { "Cache-Control": "private, no-store" } }
 
-/** Análise das sessões (DND-103): a raiz lista as publicadas; `[rid]` lê; `[rid]/start`, `[rid]/retry`, `[rid]/reprocess`,
+/** Análise das sessões (DND-103): a raiz lista as publicadas; `[rid]` lê (`?version=` abre uma versão do histórico, só para o mestre); `[rid]/start`, `[rid]/retry`, `[rid]/reprocess`,
  * `[rid]/review`, `[rid]/publish` e `[rid]/unpublish` são do mestre.
  * Ilustrações: `[rid]/image` comanda, `[rid]/references` lista as referências e `[rid]/images/[item]/[asset]` entrega o arquivo. */
 async function handle(req: NextRequest, id: string, user: string, path: string[]) {
@@ -20,6 +20,11 @@ async function handle(req: NextRequest, id: string, user: string, path: string[]
         return analysisImage(id, async () => (await authorizeCall(req)).user, rid, item, asset, req.nextUrl.searchParams.has("thumbnail"))
     if (!rid && req.method === "GET") return ok(await readSessions(id, user), noStore)
     if (!rid || path.length > 2) throw missing()
+    const version = req.nextUrl.searchParams.get("version")
+    if (req.method === "GET" && !action && version !== null) {
+        if (!/^[1-9]\d{0,5}$/.test(version)) throw missing()
+        return ok(await readVersion(id, user, rid, Number(version)), noStore)
+    }
     if (req.method === "GET" && !action) return ok(await readAnalysis(id, user, rid, req.nextUrl.searchParams.get("view") === "published"), noStore)
     if (req.method === "GET" && action === "references") return ok(await readReferences(id, user, rid), noStore)
     if (req.method !== "POST") throw missing()

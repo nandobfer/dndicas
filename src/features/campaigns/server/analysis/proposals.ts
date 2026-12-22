@@ -97,7 +97,7 @@ export function nameAlerts(texts: (string | undefined)[], names: SensitiveNames)
 const uniqueSources = (sources: JournalSource[]) => sources.filter((source, i) => sources.findIndex((other) => other.recordingId === source.recordingId && other.at === source.at && other.lineId === source.lineId) === i).slice(0, L.sources)
 const stale = () => new DomainError(409, "O diário mudou desde que você abriu a proposta. Confira a comparação e aprove de novo.", "REVISION_CONFLICT")
 
-/** Leva a proposta ao rascunho da entrada, na transação da revisão. `seen` é a revisão da entrada que o mestre comparou. */
+/** Leva a proposta ao rascunho da entrada, na transação da revisão. `seen` é a revisão da entrada que o mestre comparou; `revision`, a que resultou. */
 export async function applyProposal(viewer: JournalViewer, session: ClientSession, item: ItemDoc, records: WikiRecord[], seen: number | null) {
     const { content, record, target } = settleProposal(item, records)
     if (!target) throw new DomainError(409, "Escolha a que registro a proposta se refere antes de aprovar.", "AMBIGUOUS")
@@ -134,9 +134,9 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
     })
     if (!parsed.success) throw new DomainError(400, parsed.error.issues[0]?.message ?? "Proposta inválida.")
     const input: JournalEntryInput = parsed.data
-    if (before) return { entryId: String(before._id), change: await updateEntryIn(viewer, session, String(before._id), before.revision, input) }
+    if (before) return { entryId: String(before._id), revision: before.revision + 1, change: await updateEntryIn(viewer, session, String(before._id), before.revision, input) }
     const { id } = await createEntryIn(viewer, session, `analysis:${item._id}:${item.revision}`, input)
-    return { entryId: id, change: null }
+    return { entryId: id, revision: 1, change: null }
 }
 
 async function nextOrder(campaignId: string, session: ClientSession) {

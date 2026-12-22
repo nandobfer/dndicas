@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { defaults } from "@/features/ai/session-analysis"
@@ -7,19 +7,22 @@ import { sessions } from "@/features/campaigns/models/recordings"
 import { analyses, items, stages, versions } from "@/features/campaigns/models/session-analysis"
 import { reprocessAnalysis } from "@/features/campaigns/server/analysis/commands"
 import { publishAnalysis, unpublishAnalysis } from "@/features/campaigns/server/analysis/publish"
-import { readAnalysis, readSessions } from "@/features/campaigns/server/analysis/queries"
+import { readAnalysis, readSessions, readVersion } from "@/features/campaigns/server/analysis/queries"
 import { reviewCommand, reviewItems } from "@/features/campaigns/server/analysis/review"
 import { holdAnalysisWorker, queueAnalysis, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
-import { emptyJournalRefs, journalRefsLost } from "@/features/campaigns/server/journal/agent-refs"
+import { JOURNAL_REDACTED_TEXT, analysisRef, emptyJournalRefs, journalRefsLost, redactJournalHistory, redactJournalMessages, redactJournalSessions, storedRefs } from "@/features/campaigns/server/journal/agent-refs"
 import { campaignJournalTools } from "@/features/campaigns/server/journal/agent-tools"
-import { createEntry, getEntry, publishEntry } from "@/features/campaigns/server/journal/entries"
+import { createEntry, getEntry, publishEntry, updateEntry } from "@/features/campaigns/server/journal/entries"
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { journalEntryInputSchema } from "@/features/campaigns/journal/schema"
 import { removeMember } from "@/features/campaigns/server/members"
 import type { OpexServerScope } from "@/features/opex-agent/server/scope"
 import type { OpexToolContext } from "@/features/opex-agent/server/tools/define"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
+import { OpexSession } from "@/lib/db/models/Opex"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
-import { answerFor, codeOf, op, resetWorld, seedSession, wikiGroupOfPrompt, type World } from "./fixture"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { T0, answerFor, codeOf, op, resetWorld, seedSession, wikiGroupOfPrompt, type World } from "./fixture"
 
 const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}) }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
@@ -152,6 +155,41 @@ describe("propostas para o diário", () => {
         expect(now.review!.status).toBe("pending")
     })
 
+    it("publica só a revisão aprovada: a edição feita no meio vira aviso, e repetir não publica depois", async () => {
+        const id = await entry({})
+        await publishEntry(world.campaignId, "a", id, 1, "")
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
+        await run()
+        const item = await proposal("Duque Varn")
+        const input = { kind: "apply", ...refOf(item), entry: item.proposal!.current!.revision, publish: true, operation: op() }
+        // Outra aba grava uma nota depois da aprovação e antes da publicação.
+        const audit = mock.audit as unknown as Mock<(row: { depois?: { kind?: string } }) => Promise<void>>
+        audit.mockImplementation(async ({ depois }) => {
+            if (depois?.kind !== "analysis-apply") return
+            const { revision } = (await doc(id))!
+            await updateEntry(world.campaignId, "a", id, revision, journalEntryInputSchema.parse({ kind: "npc", title: "Duque Varn", body: "NOTA PRIVADA", visibility: { mode: "party", memberIds: [] } }))
+        })
+        const first = await review(input)
+        audit.mockImplementation(async () => {})
+        expect(first).toMatchObject({ entryId: id, warning: expect.stringContaining("mudou depois da aprovação") })
+        expect((await proposal("Duque Varn")).review!.status).toBe("approved")
+        expect(await review(input)).toEqual(first)
+        await expect(review({ ...input, publish: false })).rejects.toMatchObject({ status: 409 })
+        expect((await getEntry(await loadViewer(world.campaignId, "b"), id)).body).toBe("Senhor da ponte.")
+    })
+
+    it("repetir uma publicação que deu certo devolve o resultado sem levar o rascunho seguinte", async () => {
+        const id = await entry({})
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
+        await run()
+        const input = { kind: "apply", ...refOf(await proposal("Duque Varn")), entry: 1, publish: true, operation: op() }
+        expect(await review(input)).toEqual({ entryId: id, warning: null })
+        const { revision } = (await doc(id))!
+        await updateEntry(world.campaignId, "a", id, revision, journalEntryInputSchema.parse({ kind: "npc", title: "Duque Varn", body: "NOTA PRIVADA", visibility: { mode: "party", memberIds: [] } }))
+        expect(await review(input)).toEqual({ entryId: id, warning: null })
+        expect((await getEntry(await loadViewer(world.campaignId, "b"), id)).body).toBe("Senhor da ponte.\n\nFugiu.")
+    })
+
     it("apelido novo nasce secreto e não chega ao jogador", async () => {
         const id = await entry({})
         wiki.people = [{ name: "Duque Varn", record: "Duque Varn", aliases: ["Máscara Rubra"], text: "Máscara Rubra fugiu.", at: "ponte desabou" }]
@@ -206,10 +244,31 @@ describe("revisão e publicação", () => {
         const seen = await read("b")
         expect(seen).toMatchObject({ status: "published", published: 1, items: [{ id, content: { title: "A ponte e o portão" } }] })
         expect(seen.items).toHaveLength(1)
-        expect(JSON.stringify(seen)).not.toMatch(/"(link|review|stages|proposal|visibility)"/)
+        expect(JSON.stringify(seen)).not.toMatch(/"(link|lineId|review|stages|versions|proposal|visibility)"/)
+        // O instante continua: só o caminho para o áudio depende do compartilhamento.
+        expect(seen.items[0]!.evidence).toEqual([{ at: T0 + 10000 }, { at: T0 + 40000 }])
         await expect(read("c")).rejects.toMatchObject({ status: 404 })
         expect((await readSessions(world.campaignId, "b")).sessions).toMatchObject([{ recordingId: "s1", title: "A ponte e o portão" }])
         expect(await readSessions(world.campaignId, "c")).toEqual({ owner: false, sessions: [], feats: [], hooks: [] })
+    })
+
+    it("o aviso da publicação chega só a quem via ou passa a ver, sem o id da gravação", async () => {
+        await run()
+        const id = await approve({ mode: "members", memberIds: [world.members.b] })
+        const sent = async (action: () => Promise<unknown>) => {
+            mock.notify.mockClear()
+            await action()
+            return mock.notify.mock.calls.filter(([, event]) => event === CAMPAIGN_EVENTS.analysis).map(([channels, , payload]) => ({ channels, payload }))
+        }
+        const campaignId = world.campaignId
+        const master = { channels: [campaignsUserChannel("a")], payload: { campaignId, recordingId: "s1" } }
+        const to = (...users: string[]) => ({ channels: expect.toSatisfy((list: string[]) => [...list].sort().join() === users.map(campaignsUserChannel).join()), payload: { campaignId } })
+        expect(await sent(async () => publishAnalysis(campaignId, "a", "s1", await command()))).toEqual([master, to("b")])
+        const item = (await read()).items.find((row) => row.id === id)!
+        expect(await sent(() => review({ kind: "visibility", items: listOf([item]), visibility: { mode: "members", memberIds: [world.members.c] } }))).toEqual([master])
+        // `b` perdeu o item e `c` ganhou: os dois atualizam.
+        expect(await sent(async () => publishAnalysis(campaignId, "a", "s1", await command()))).toEqual([master, to("b", "c")])
+        expect(await sent(async () => unpublishAnalysis(campaignId, "a", "s1", await command()))).toEqual([master, to("c")])
     })
 
     it("editar depois de publicar não muda o que está no ar até a próxima versão", async () => {
@@ -221,9 +280,16 @@ describe("revisão e publicação", () => {
         expect((await read("b")).items[0]!.content.text).toBe("A ponte caiu e o portão se abriu.")
         await publishAnalysis(world.campaignId, "a", "s1", await command())
         expect(await read("b")).toMatchObject({ published: 2, items: [{ content: { text: "Texto corrigido" } }] })
+        expect((await read()).versions).toMatchObject([{ version: 2, live: true, items: { recap: 1 } }, { version: 1, live: false, items: { recap: 1 } }])
         await unpublishAnalysis(world.campaignId, "a", "s1", await command())
         await expect(read("b")).rejects.toMatchObject({ status: 404 })
-        expect(await versions().countDocuments({ session: "s1" })).toBe(2)
+        // O histórico abre as duas para o mestre, e nenhuma para o jogador.
+        const past = await readVersion(world.campaignId, "a", "s1", 1)
+        expect(past.items).toMatchObject([{ id, content: { text: "A ponte caiu e o portão se abriu." }, evidence: [{ lineId: "l1" }, { lineId: "l4" }] }])
+        expect((await readVersion(world.campaignId, "a", "s1", 2)).items[0]!.content.text).toBe("Texto corrigido")
+        expect((await read()).versions!.map((version) => version.live)).toEqual([false, false])
+        await expect(readVersion(world.campaignId, "b", "s1", 1)).rejects.toMatchObject({ status: 403 })
+        await expect(readVersion(world.campaignId, "a", "s1", 3)).rejects.toMatchObject({ status: 404 })
     })
 
     it("excluir o áudio não tira do ar a análise nem a transcrição que ela cita", async () => {
@@ -299,8 +365,9 @@ describe("agente do diário", () => {
             expect((await use("list_campaign_sessions", {}, context)).sessoes).toMatchObject([{ id: "s1", titulo: "A ponte e o portão", link: `/campanhas/${world.campaignId}/sessoes/s1/analise` }])
             expect((await use("get_campaign_session_analysis", { id: "s1" }, context)).resumo).toHaveLength(1)
             // O item aprovado como "Só mestre" fica fora do que o agente lê.
-            expect([...context.journalRefs!.analyses]).toEqual([`s1/${shown}`])
-            expect(context.journalRefs!.analyses.has(`s1/${hidden}`)).toBe(false)
+            const item = (await read("b")).items.find((row) => row.id === shown)!
+            expect([...context.journalRefs!.analyses]).toEqual([analysisRef("s1", item)])
+            expect(JSON.stringify([...context.journalRefs!.analyses])).not.toContain(hidden)
         }
         await expect(use("list_campaign_sessions", {}, { ...(await contextOf("b")), scope: { kind: "user", actor: { id: "z" }, campaign: { id: world.campaignId } } as unknown as OpexServerScope })).rejects.toThrow("não tem mais acesso")
     })
@@ -320,6 +387,32 @@ describe("agente do diário", () => {
         await use("list_campaign_sessions", {}, other)
         await unpublishAnalysis(world.campaignId, "a", "s1", await command())
         expect(await journalRefsLost(other.scope!, other.journalRefs!)).toBe(true)
+    })
+
+    it("publicar o mesmo item com outro texto redige a resposta antiga na tela, na lista e no histórico do modelo", async () => {
+        await run()
+        const { shown } = await publish()
+        const context = await contextOf("b")
+        await use("get_campaign_session_analysis", { id: "s1" }, context)
+        const scope = context.scope!
+        const journalRefs = storedRefs(context.journalRefs!)
+        // A leitura da sessão não traz `modelMessages`, e a do histórico só traz ele.
+        const message = { role: "assistant" as const, text: "SEGREDO", parts: [{ type: "text" as const, text: "SEGREDO" }], journalRefs }
+        const stored = { role: "assistant" as const, modelMessages: '[{"role":"assistant","content":"SEGREDO"}]', journalRefs }
+        const session = (await OpexSession.create({ title: "SEGREDO", summary: "SEGREDO", userId: "b", campaignId: world.campaignId, journalRefs })).toObject()
+        const outputs = async () => JSON.stringify([await redactJournalMessages(scope, [message]), await redactJournalHistory(scope, [stored]), await redactJournalSessions(scope, [session])])
+
+        // Publicar de novo sem mexer no texto mantém a resposta.
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        expect(await outputs()).not.toContain(JOURNAL_REDACTED_TEXT)
+
+        const item = (await read()).items.find((row) => row.id === shown)!
+        await review({ kind: "edit", ...refOf(item), content: { text: "Versão sem o segredo" } })
+        expect(await outputs()).not.toContain(JOURNAL_REDACTED_TEXT)
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        const redacted = await outputs()
+        expect(redacted).toContain(JOURNAL_REDACTED_TEXT)
+        expect(redacted).not.toContain("SEGREDO")
     })
 
     it("o link do diário colado num item não leva o id escondido ao jogador", async () => {

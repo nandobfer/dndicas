@@ -55,6 +55,8 @@ export type Segment = {
     attempts?: number
     clean?: boolean
 }
+/** Entrada do diário que uma aprovação gravou (DND-103). `warning` só existe depois da tentativa de publicar. */
+export type AppliedEntry = { id: string; revision: number; publish: boolean; warning?: string | null }
 type Event = {
     _id: string
     session: string
@@ -68,6 +70,7 @@ type Event = {
     title?: string
     actor?: string
     revision?: number
+    entry?: AppliedEntry
 }
 /** Transcrição da sessão (DND-101): `_id` = id da sessão. */
 export type TranscriptDoc = {

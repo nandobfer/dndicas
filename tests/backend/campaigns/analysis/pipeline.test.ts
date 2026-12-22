@@ -10,7 +10,7 @@ import { reprocessAnalysis, retryAnalysis, startAnalysis } from "@/features/camp
 import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
 import { editLine } from "@/features/campaigns/server/recordings/transcription/commands"
 import { WINDOW_CHARS } from "@/features/campaigns/analysis/windows"
-import { T0, answerFor, line, narration, op, resetWorld, seedSession, stageOf, type World } from "./fixture"
+import { T0, answerFor, codeOf, line, narration, op, resetWorld, seedSession, stageOf, type World } from "./fixture"
 
 const mock = vi.hoisted(() => ({ generate: vi.fn(), notify: vi.fn(), audit: vi.fn(async () => {}), settings: { current: null as unknown } }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: mock.audit }))
@@ -62,13 +62,14 @@ describe("fila e gatilho", () => {
         expect((await transcripts().findOne({ _id: "s1" }))!.analyze).toBeUndefined()
         await drain()
         expect(mock.generate.mock.calls.map(([request]) => stageOf(request.prompt)).at(0)).toBe("digest")
-        expect(mock.generate).toHaveBeenCalledTimes(9)
+        expect(mock.generate).toHaveBeenCalledTimes(10)
         const dto = await readAnalysis(world.campaignId, "a", "s1")
         expect(dto).toMatchObject({ status: "review", owner: true, stale: false, incomplete: false })
         expect(dto.stages!.map((s) => [s.key, s.state])).toEqual([
             ["facts", "done"],
             ["digest:0", "done"],
             ["recap", "done"],
+            ["points", "done"],
             ["analysis", "done"],
             ["feats", "done"],
             ["highlights", "done"],
@@ -93,7 +94,7 @@ describe("fila e gatilho", () => {
         await recoverAnalyses()
         await drain()
         expect((await analysis()).status).toBe("review")
-        expect(mock.generate).toHaveBeenCalledTimes(9)
+        expect(mock.generate).toHaveBeenCalledTimes(10)
     })
 
     it("com o início manual, espera o mestre; a operação repetida não reinicia", async () => {
@@ -133,9 +134,11 @@ describe("fila e gatilho", () => {
 })
 
 describe("falhas e retomada", () => {
-    it("falha de uma etapa não derruba as outras, e a nova tentativa só refaz a que falhou", async () => {
+    it("falha de uma etapa não derruba as outras, e a nova tentativa só refaz a que falhou e o que usa o resultado dela", async () => {
         mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
             if (stageOf(prompt) === "recap") throw new Error("chave sk-SEGREDO recusada")
+            // Sem o resumo, o modelo não escolhe nenhuma cena.
+            if (stageOf(prompt) === "highlights") return { text: '{"highlights":[]}', usage, durationMs: 1 }
             return { text: answerFor(prompt), usage, durationMs: 1 }
         })
         await queueAnalysis(await seedSession(world))
@@ -146,13 +149,17 @@ describe("falhas e retomada", () => {
         expect(JSON.stringify(dto)).not.toContain("SEGREDO")
         expect(dto.items.some((i) => i.group === "analysis")).toBe(true)
         expect(calls("recap")).toHaveLength(2)
+        expect(dto.items.some((i) => i.group === "highlight")).toBe(false)
 
         mock.generate.mockClear()
         mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => ({ text: answerFor(prompt), usage, durationMs: 1 }))
         await retryAnalysis(world.campaignId, "a", "s1", { ...(await command()), stage: "recap" })
         await drain()
-        expect(mock.generate).toHaveBeenCalledTimes(1)
-        expect((await analysis()).status).toBe("review")
+        expect(mock.generate.mock.calls.map(([request]) => stageOf(request.prompt))).toEqual(["recap", "highlights"])
+        const after = await readAnalysis(world.campaignId, "a", "s1")
+        expect(after.status).toBe("review")
+        expect(after.items.filter((i) => i.group === "highlight").map((i) => i.content.title)).toEqual(["A queda da ponte", "O portão"])
+        expect(after.items.some((i) => i.proposal?.kind === "chapter")).toBe(true)
     })
 
     it("resposta fora do formato conta como inválida e é repetida", async () => {
@@ -179,7 +186,7 @@ describe("falhas e retomada", () => {
         expect((await stages().findOne({ _id: "s1:digest:0" }))!.state).toBe("done")
         const states = (await stages().find({ session: "s1", key: "recap" }).toArray()).map((s) => s.state)
         expect(states).toEqual(["pending"])
-        expect(await items().countDocuments({ group: "recap" })).toBe(0)
+        expect(await items().countDocuments({ group: "recap", section: "summary" })).toBe(0)
 
         mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => ({ text: answerFor(prompt), usage, durationMs: 1 }))
         await drain()
@@ -196,6 +203,25 @@ describe("falhas e retomada", () => {
         expect((await stages().findOne({ _id: "s1:digest:0" }))!.code).toBe("unavailable")
         expect((await stages().findOne({ _id: "s1:recap" }))!.code).toBe("dependency")
         expect((await analysis()).status).toBe("partial")
+    })
+})
+
+describe("resumo sem sustentação", () => {
+    it("o resumo que só cita um plano é recusado e não vira capítulo", async () => {
+        mock.generate.mockImplementation(async ({ prompt }: { prompt: string }) => {
+            // O plano nem chega ao modelo: `codeOf` não o acha e devolve um código inexistente.
+            if (stageOf(prompt) === "recap") return { text: JSON.stringify({ title: "Regicídio", summary: { text: "O grupo matou o duque.", refs: [codeOf(prompt, "matou o duque")] } }), usage, durationMs: 1 }
+            return { text: answerFor(prompt), usage, durationMs: 1 }
+        })
+        await queueAnalysis(await seedSession(world))
+        await drain()
+        expect(calls("recap")[0]![0].prompt).not.toContain("matou o duque")
+        const dto = await readAnalysis(world.campaignId, "a", "s1")
+        expect(dto.stages!.find((s) => s.key === "recap")).toMatchObject({ state: "failed", code: "invalid" })
+        expect(dto.items.some((i) => i.section === "summary" || i.proposal?.kind === "chapter")).toBe(false)
+        expect(JSON.stringify(dto)).not.toMatch(/Regicídio|O grupo matou/)
+        // O plano segue nos pontos, com o rótulo dele.
+        expect(dto.items.find((i) => i.section === "plan")).toMatchObject({ nature: "intencao" })
     })
 })
 

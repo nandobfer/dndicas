@@ -187,7 +187,7 @@ const transcriptTool = defineTool({
 const SESSIONS_PAGE = 20
 /** Só entra aqui o que vai na resposta: a referência é por item, e restringir um não redige o que não o usou. */
 function noteItems(context: OpexToolContext, recordingId: string, items: AnalysisItem[]) {
-    items.forEach((item) => note(context, "analyses", analysisRef(recordingId, item.id)))
+    items.forEach((item) => note(context, "analyses", analysisRef(recordingId, item)))
     return items
 }
 const sessionHead = (campaignId: string, session: PublishedSession) => ({ id: session.recordingId, quando: new Date(session.startedAt).toISOString(), link: campaignRoutes.analysis(campaignId, session.recordingId) })

@@ -1,10 +1,10 @@
 import { deployment } from "@/lib/integrations/deployment"
 import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/session-analysis"
 import { ANALYSIS_PLAYER_MESSAGE, STAGE_ORDER, stageKindOf } from "../../analysis/constants"
-import type { AnalysisContent, AnalysisItem, SessionAnalysis, SessionsOverview } from "../../analysis/types"
+import type { AnalysisContent, AnalysisItem, AnalysisVersion, SessionAnalysis, SessionsOverview } from "../../analysis/types"
 import { sessions } from "../../models/recordings"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
-import { missing, requireCampaignMember } from "../access"
+import { missing, requireCampaignMember, requireCampaignOwner } from "../access"
 import { withoutJournalLinks } from "../journal/markdown"
 import { contentOf, evidenceOf, masterItem } from "./dto"
 import { sensitiveNames } from "./proposals"
@@ -14,6 +14,9 @@ import { loadRecords } from "./records"
 type Viewer = { campaignId: string; memberId: string; owner: boolean }
 export const visible = (viewer: Viewer, item: AnalysisVersionDoc["items"][number]) =>
     viewer.owner || item.visibility.mode === "party" || (item.visibility.mode === "members" && item.visibility.memberIds.includes(viewer.memberId))
+
+/** O que chegou a algum jogador: o aprovado como "Só mestre" entra na versão, mas nunca vai ao ar. */
+const onAir = (version: AnalysisVersionDoc): AnalysisVersionDoc => ({ ...version, items: version.items.filter((item) => item.visibility.mode !== "master") })
 
 /** O destino de um link do diário colado pelo mestre pode ser invisível ao leitor: fica só o texto. */
 const withoutLinks = (content: AnalysisContent): AnalysisContent => ({
@@ -55,10 +58,11 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
         return { ...base, status: "published", items: list }
     }
     const { settings } = await loadSessionAnalysis()
-    const [rows, steps, agent] = await Promise.all([
+    const [rows, steps, agent, history] = await Promise.all([
         items().find({ session: rid }).sort({ group: 1, order: 1, _id: 1 }).toArray(),
         stages().find({ session: rid }).project<Omit<import("../../models/session-analysis").StageDoc, "output">>({ output: 0 }).toArray(),
         analysisAvailability(settings),
+        versions().find({ session: rid, campaignId: viewer.campaignId }).sort({ version: -1 }).toArray(),
     ])
     const records = rows.length ? await loadRecords(viewer.campaignId, rid) : []
     const names = sensitiveNames(records)
@@ -70,6 +74,7 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
         stale: !!analysis?.stale,
         incomplete: !!analysis?.incomplete,
         agent,
+        versions: history.map((version) => versionDto(version, base.published)),
         stages: steps
             .sort((a, b) => order(a.key) - order(b.key) || a.key.localeCompare(b.key, "en", { numeric: true }))
             .map((s) => ({
@@ -85,6 +90,20 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
             })),
         items: rows.map((item) => masterItem(item, records, names)),
     }
+}
+
+function versionDto(version: AnalysisVersionDoc, live: number): AnalysisVersion {
+    const count: AnalysisVersion["items"] = {}
+    for (const { group } of onAir(version).items) count[group] = (count[group] ?? 0) + 1
+    return { version: version.version, publishedAt: version.publishedAt, title: version.title, live: version.version === live, items: count }
+}
+
+/** Histórico (só o mestre): o que uma versão publicada mostrava, mesmo depois de substituída ou retirada do ar. */
+export async function readVersion(id: string, user: string, rid: string, number: number): Promise<SessionAnalysis> {
+    const campaignId = String((await requireCampaignOwner(id, user))._id)
+    const [r, version] = await Promise.all([sessions().findOne({ _id: rid, instance: deployment("livekit").instance, campaignId, open: false }), versions().findOne({ session: rid, campaignId, version: number })])
+    if (!r || !version) throw missing()
+    return { recordingId: rid, startedAt: r.startedAt, owner: true, status: "published", published: version.version, items: publishedItems({ campaignId, memberId: "", owner: true }, onAir(version), true) }
 }
 
 export type PublishedSession = { recordingId: string; startedAt: number; version: number; publishedAt: number; items: AnalysisItem[] }
@@ -110,8 +129,7 @@ export async function publishedSessions(viewer: Viewer, ids?: string[]): Promise
     return rows
         .flatMap((version) => {
             const r = byId.get(version.session)
-            const shared = { ...version, items: version.items.filter((item) => item.visibility.mode !== "master") }
-            const list = r ? publishedItems(viewer, shared, viewer.owner || r.visibility === "campaign") : []
+            const list = r ? publishedItems(viewer, onAir(version), viewer.owner || r.visibility === "campaign") : []
             return r && list.length ? [{ recordingId: r._id, startedAt: r.startedAt, version: version.version, publishedAt: version.publishedAt, items: list }] : []
         })
         .sort((a, b) => b.startedAt - a.startedAt)

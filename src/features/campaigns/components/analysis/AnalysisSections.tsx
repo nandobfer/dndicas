@@ -10,18 +10,30 @@ import { alertLabels, analysisSections, itemStatusLabels, natureLabels, recapSec
 import type { AnalysisItem } from "../../analysis/types"
 import { clock } from "../../recordings/types"
 
-/** Trechos da sessão que sustentam um item; o servidor só manda os links a quem pode abrir a gravação. */
+/** Instantes da sessão que sustentam um item; o servidor só manda os links a quem pode abrir a gravação. */
 export function EvidenceList({ item, startedAt }: { item: AnalysisItem; startedAt: number }) {
     if (!item.evidence.length) return null
     return (
         <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Evidências">
-            {item.evidence.map((e) => (
-                <li key={`${e.lineId ?? "mesa"}:${e.at}`}>
-                    <Link href={e.link} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/70 hover:text-white">
+            {item.evidence.map((e) => {
+                const chip = "inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/70"
+                const time = (
+                    <>
                         <Mic className="h-3 w-3" aria-hidden /> {clock(e.at - startedAt)}
-                    </Link>
-                </li>
-            ))}
+                    </>
+                )
+                return (
+                    <li key={`${e.lineId ?? "mesa"}:${e.at}`}>
+                        {e.link ? (
+                            <Link href={e.link} className={`${chip} hover:text-white`}>
+                                {time}
+                            </Link>
+                        ) : (
+                            <span className={chip}>{time}</span>
+                        )}
+                    </li>
+                )
+            })}
         </ul>
     )
 }

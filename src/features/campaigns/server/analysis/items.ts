@@ -45,7 +45,9 @@ export async function saveItems(analysis: AnalysisDoc, stage: string, group: Ite
     const existing = await items().find({ session: analysis._id, stage }, { session }).toArray()
     const free = new Map(existing.map((item) => [item._id, item]))
     const used = new Set(existing.map((item) => item.fingerprint))
-    const rows = drafts.map((draft, order) => ({ draft, order, fingerprint: fingerprintOf(draft), item: undefined as ItemDoc | undefined }))
+    // O resumo abre o grupo: os pontos, gravados por outra etapa, vêm depois dele.
+    const first = stage === "points" ? 1 : 0
+    const rows = drafts.map((draft, i) => ({ draft, order: first + i, fingerprint: fingerprintOf(draft), item: undefined as ItemDoc | undefined }))
     const take = (row: (typeof rows)[number], match: (item: ItemDoc) => boolean) => {
         row.item ??= [...free.values()].find(match)
         if (row.item) free.delete(row.item._id)

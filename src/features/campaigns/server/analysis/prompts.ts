@@ -77,15 +77,26 @@ const EVENT_RULES = 'Cite em "refs" os códigos usados. Não misture no mesmo it
 
 export const recapPrompt = (facts: SessionFacts, events: Coded[]) =>
     [
-        "Escreva a recapitulação da sessão a partir dos acontecimentos extraídos.",
-        "O resumo (até 5 parágrafos) conta em ordem só o que ocorreu. Depois, liste decisões, descobertas, consequências, encontros, mistérios, ganchos, missões e planos, sem repetir itens.",
+        "Escreva a recapitulação da sessão a partir dos acontecimentos confirmados.",
+        "O resumo (até 5 parágrafos) conta em ordem o que ocorreu. Planos e suposições ficaram fora dos dados: não os deduza nem antecipe desfechos.",
+        EVENT_RULES,
+        DATA_RULE,
+        "",
+        block(cast(facts), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
+        "",
+        `${JSON_RULE} Formato: {"title":"…","summary":{"text":"…","refs":["E1"]}}.`,
+    ].join("\n")
+
+export const pointsPrompt = (facts: SessionFacts, events: Coded[]) =>
+    [
+        "Liste os pontos da sessão a partir dos acontecimentos extraídos: decisões, descobertas, consequências, encontros, mistérios, ganchos, missões e planos, sem repetir itens.",
         NATURE_RULES,
         EVENT_RULES,
         DATA_RULE,
         "",
         block(cast(facts), rows("Acontecimentos (código | tipo e natureza | texto):", events)),
         "",
-        `${JSON_RULE} Formato: {"title":"…","summary":{"text":"…","refs":["E1"]},"items":[{"section":"decision|discovery|consequence|encounter|mystery|hook|quest|plan","nature":"ocorreu|intencao|hipotese","text":"…","refs":["E1"]}]}.`,
+        `${JSON_RULE} Formato: {"items":[{"section":"decision|discovery|consequence|encounter|mystery|hook|quest|plan","nature":"ocorreu|intencao|hipotese","text":"…","refs":["E1"]}]}.`,
     ].join("\n")
 
 export const analysisPrompt = (facts: SessionFacts, events: Coded[], table: Coded[]) =>

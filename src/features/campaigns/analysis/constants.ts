@@ -15,6 +15,7 @@ export const stageLabels = {
     facts: "Dados da mesa",
     digest: "Leitura da transcrição",
     recap: "Resumo",
+    points: "Decisões, descobertas e ganchos",
     analysis: "Análise",
     feats: "Feitos",
     highlights: "Destaques para ilustrar",

@@ -9,7 +9,7 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
 - Sem chave nova no Perfix: `campaigns.play` + vínculo ativo, por `authorizeCall`. Revisar, reprocessar, ilustrar e
   publicar exigem o dono validado no servidor; o curinga `*` não dá poder de mestre.
 - O jogador lê só a versão publicada, item a item (`party` ou `members` com o seu id). Vale mesmo com a gravação privada:
-  nesse caso as evidências saem sem link para o áudio. Sem nada para ele, numa gravação privada, a resposta é 404.
+  nesse caso as evidências saem só com o instante, sem link para o áudio nem id da fala. Sem nada para ele, numa gravação privada, a resposta é 404.
 - Etapas, códigos de falha, custos, alertas, propostas e textos da máquina só existem no DTO do mestre (`server/analysis/dto.ts`,
   campo a campo). O jogador nunca recebe o andamento nem o motivo de uma falha.
 - Sair ou ser removido da campanha tira o membro da visibilidade dos itens e das versões, como no diário.
@@ -29,10 +29,11 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
 - Gatilho: a transcrição encerrada grava a pendência `analyze` na mesma escrita, e `queueAnalysis` a consome numa transação.
   `recoverAnalyses` retoma na subida e no cron. Com o início automático desligado, a análise fica `disabled` até o mestre
   clicar.
-- Etapas: `facts` (sem IA), `digest:<n>` (janelas de 24 mil caracteres), `recap`, `analysis`, `feats`, `highlights`,
+- Etapas: `facts` (sem IA), `digest:<n>` (janelas de 24 mil caracteres), `recap`, `points`, `analysis`, `feats`, `highlights`,
   `wiki:<grupo>` e `image:<destaque>`. Posse da sessão de 60 s renovada a cada 15 s; resultado, itens e conclusão da etapa
   saem na mesma transação condicionada à posse.
-- Falha de uma etapa não derruba as outras: a análise termina `partial`, e "Tentar de novo" refaz só o que falhou. Sem
+- Falha de uma etapa não derruba as outras: a análise termina `partial`, e "Tentar de novo" refaz o que falhou e reabre o que
+  usa o resultado (o resumo reabre `highlights` e `wiki:story`; entrada igual não volta à IA). Sem
   transcrição, os dados da mesa e os feitos objetivos ainda saem. O mestre vê só códigos fixos (`analysisFailures`).
 - Etapa com o mesmo `inputHash` não chama a IA de novo. Corrigir uma fala depois da análise marca `stale`; só o mestre
   decide reprocessar, e apenas as janelas alteradas e o que depende delas voltam à IA.
@@ -45,6 +46,8 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
   também o texto atual das entradas do diário que a sessão citou, inclusive rascunhos: a resposta só vira proposta do mestre.
 - O papel de quem fala vem da atribuição (`roleOf`). Todo item tem natureza: `ocorreu`, `intencao`, `hipotese` ou `fora`. O
   servidor rebaixa `ocorreu` sem narração do mestre nem fato da mesa.
+- O resumo (`recap`) recebe só o que `ocorreu` e é recusado se não citar nenhum fato; ele vira o capítulo proposto ao diário.
+  Planos, hipóteses e demais pontos saem de `points`, cada um com a sua natureza.
 - O modelo cita códigos curtos (`L12`), que o servidor converte em fala e instante; código inexistente é descartado e item sem
   evidência leva o alerta. Do NPC, a vida nunca sai em números.
 - Feitos objetivos (`analysis/feats.ts`, puro): só jogadores, só dentro dos intervalos gravados, empates compartilhados e
@@ -66,7 +69,9 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
 - A comparação usa o diário de agora: `divergent` (contradição), `changed` (a entrada mudou depois da proposta). Aprovar com
   a entrada em outra revisão responde 409.
 - Aprovar leva o texto ao **rascunho** da entrada (acréscimo por padrão), pelas mesmas funções do diário (`createEntryIn`,
-  `updateEntryIn`). Publicar é à parte; em "Aprovar e publicar", a falha da publicação vira aviso e a aprovação fica.
+  `updateEntryIn`). Publicar é à parte. "Aprovar e publicar" só publica a revisão que a aprovação gravou:
+  se a entrada mudou no meio ou a publicação falhou, vira aviso e a aprovação fica. O resultado fica na operação
+  (`events.entry`), e repeti-la o devolve sem publicar de novo.
 - Apelidos: o secreto existe só no rascunho; ao publicar a entrada, sai da lista, da busca e do texto (`[oculto]`).
 
 ## Revisão e publicação
@@ -76,21 +81,24 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
 - `unpublished` e `secret` avisam que o texto cita um NPC não publicado ou um apelido secreto. É aviso, não bloqueio.
 - Publicar grava outra versão com o aprovado; editar depois não muda o que está no ar. Trocar quem vê também só vale na
   próxima publicação. Para tirar do ar na hora, use Despublicar.
+- Histórico: o mestre abre qualquer versão publicada (`readVersion`), inclusive as retiradas do ar. O jogador só lê a que está
+  no ar.
 - Links do diário colados num item saem como texto puro na versão publicada.
 
 ## API e avisos
 
 `/api/campaigns/[id]/analysis/[[...path]]`: a raiz lista as sessões publicadas (aba "Sessões" do diário); `[rid]` lê
-(`?view=published` mostra ao mestre a versão no ar); `POST [rid]/{start,retry,reprocess,review,publish,unpublish,image}`;
-`GET [rid]/references` e `GET [rid]/images/[item]/[asset]`. Pusher: `CAMPAIGN_EVENTS.analysis` só com ids; o andamento vai ao
-mestre e a publicação, a todos. Auditoria só com ids e o tipo da operação.
+(`?view=published` mostra ao mestre a versão no ar; `?version=<n>`, uma do histórico); `POST [rid]/{start,retry,reprocess,review,publish,unpublish,image}`;
+`GET [rid]/references` e `GET [rid]/images/[item]/[asset]`. Pusher: `CAMPAIGN_EVENTS.analysis` só com ids; o andamento vai
+só ao mestre. Na publicação, o jogador que via ou passa a ver algum item recebe só o id da campanha: a gravação pode ser
+privada. Auditoria só com ids e o tipo da operação.
 
 ## Agente do diário
 
 `list_campaign_sessions` e `get_campaign_session_analysis` (em `server/journal/agent-tools.ts`, sob
 `campaigns.journal.agent`) leem só o publicado, inclusive para o mestre, e nunca o que foi aprovado como "Só mestre". Cada
-item usado entra em `journalRefs.analyses` como `<sessão>/<item>`: despublicar ou restringir o item redige as respostas que
-dependiam dele.
+item usado entra em `journalRefs.analyses` como `<sessão>/<item>/<hash do conteúdo>`: despublicar, restringir ou
+publicar o item com outro texto redige as respostas que dependiam dele.
 
 ## Configuração
 

@@ -12,6 +12,7 @@ import { ACTIVE_ANALYSIS, type AnalysisStatus, type ItemStatus } from "../../ana
 import type { AnalysisItem, SessionAnalysis } from "../../analysis/types"
 import { useAnalysisReview, type useAnalysisCommand } from "../../hooks/useSessionAnalysis"
 import type { Campaign } from "../../types"
+import { AnalysisHistory, versionContents } from "./AnalysisHistory"
 import { ReviewItem } from "./ReviewItem"
 import { VisibilityDialog } from "./VisibilityDialog"
 
@@ -41,6 +42,7 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
     return (
         <div className="space-y-4" data-testid="analysis-review">
             <Publication analysis={a} editable={editable} command={command} />
+            <AnalysisHistory c={c} analysis={a} />
             <GlassCard className="space-y-3 p-4">
                 <div role="group" aria-label="Situação">
                     <GlassSelector className="max-w-full flex-wrap" size="sm" layoutId="analysis-review-status" options={statusFilters} value={status} onChange={(value) => setStatus(value as StatusFilter)} />
@@ -125,6 +127,8 @@ function Publication({ analysis: a, editable, command }: { analysis: SessionAnal
     const shown = approved.filter((item) => item.review!.visibility.mode !== "master")
     const pending = pendingCount(a.items.filter((item) => item.group !== "wiki"))
     const risky = shown.filter((item) => item.review!.alerts.length)
+    const live = a.versions?.find((version) => version.live)
+    const leaving = Object.values(live?.items ?? {}).reduce((sum, count) => sum + count, 0)
     const busy = ACTIVE_ANALYSIS.includes(a.status as AnalysisStatus)
     return (
         <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -165,7 +169,7 @@ function Publication({ analysis: a, editable, command }: { analysis: SessionAnal
                 open={confirm === "unpublish"}
                 onOpenChange={(open) => !open && setConfirm(null)}
                 title="Despublicar a análise?"
-                description="Os jogadores deixam de ver o resumo, os feitos e a galeria desta sessão. Suas revisões continuam aqui, e o que já foi para o diário não muda."
+                description={`A versão ${a.published} sai do ar${live ? `: ${leaving} ${leaving === 1 ? "item deixa" : "itens deixam"} de aparecer para os jogadores (${versionContents(live)})` : ""}. O histórico de versões, o rascunho com as suas revisões e as entradas já publicadas no diário permanecem.`}
                 confirmLabel="Despublicar"
                 variant="destructive"
                 pending={command.pending}

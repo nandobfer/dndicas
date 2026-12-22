@@ -1,7 +1,7 @@
 import { DomainError } from "@/lib/api/route"
 import type { z } from "zod"
 import { events } from "../../models/recordings"
-import { analyses, items, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
+import { analyses, items, versions, type AnalysisVersionDoc, type ItemVisibility } from "../../models/session-analysis"
 import { missing } from "../access"
 import { ownerTransaction } from "../journal/entries"
 import { analysisConflict, auditAnalysis, operationKey, type analysisCommand } from "./commands"
@@ -24,12 +24,14 @@ async function command(id: string, user: string, rid: string, input: Input, kind
         const previous = await events().findOne({ _id: key }, { session })
         if (previous) {
             if (previous.kind !== kind || previous.actor !== user || previous.session !== rid) throw analysisConflict()
-            return { campaignId, version: previous.revision ?? 0, replay: true }
+            return { campaignId, version: previous.revision ?? 0, replay: true, affected: [] }
         }
         const analysis = await analyses().findOne({ _id: rid, campaignId }, { session })
         if (!analysis) throw missing()
         if (analysis.revision !== input.revision) throw analysisConflict()
         const now = Date.now()
+        const live = analysis.published ? await versions().findOne({ session: rid, campaignId, version: analysis.published }, { session }) : null
+        const affected: { visibility: ItemVisibility }[] = [...(live?.items ?? [])]
         let version = 0
         if (kind === "analysis-publish") {
             const approved = (await items().find({ session: rid, status: "approved", group: { $ne: "wiki" } }, { session }).toArray()).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.order - b.order || a._id.localeCompare(b._id))
@@ -59,15 +61,16 @@ async function command(id: string, user: string, rid: string, input: Input, kind
                 })),
             }
             await versions().insertOne(doc, { session })
+            affected.push(...doc.items)
         } else if (!analysis.published) throw new DomainError(409, "Esta análise não está publicada.")
         const saved = await analyses().updateOne({ _id: rid, revision: input.revision }, { $set: { published: version, updatedAt: now }, $inc: { revision: 1 } }, { session })
         if (!saved.modifiedCount) throw analysisConflict()
         await events().insertOne({ _id: key, actor: user, session: rid, campaignId, kind, revision: version, at: now }, { session })
-        return { campaignId, version, replay: false }
+        return { campaignId, version, replay: false, affected }
     })
     if (!result.replay) {
         await auditAnalysis(user, result.campaignId, { recording: rid, kind, version: result.version })
-        await notifyAnalysis({ _id: rid, campaignId: result.campaignId, createdBy: user }, true)
+        await notifyAnalysis({ _id: rid, campaignId: result.campaignId, createdBy: user }, result.affected)
     }
     return { version: result.version }
 }

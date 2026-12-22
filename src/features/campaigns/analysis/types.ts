@@ -4,7 +4,8 @@ import type { WikiContent } from "./wiki"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "./constants"
 
 /** Contratos da análise entre API e tela (DND-103). O que é só do mestre é opcional e nunca chega ao jogador. */
-export type AnalysisEvidence = { at: number; lineId: string | null; link: string }
+/** Sem `link` nem `lineId` quando a gravação não está compartilhada com quem lê: fica só o instante. */
+export type AnalysisEvidence = { at: number; lineId?: string | null; link?: string }
 export type AnalysisContent = {
     title?: string
     text?: string
@@ -22,7 +23,6 @@ export type AnalysisItem = {
     section: string
     nature?: Nature
     content: AnalysisContent
-    /** Vazia quando a gravação não está compartilhada com quem lê. */
     evidence: AnalysisEvidence[]
     /** Só nos destaques com ilustração pronta. */
     image?: { assetId: string }
@@ -63,6 +63,8 @@ export type AnalysisStage = {
     /** Aguardando cota: quando tenta de novo sozinha. */
     next?: number
 }
+/** Versão publicada, no ar ou não: quantos itens de cada tipo os jogadores recebiam. */
+export type AnalysisVersion = { version: number; publishedAt: number; title: string; live: boolean; items: Partial<Record<AnalysisItem["group"], number>> }
 export type SessionAnalysis = {
     recordingId: string
     startedAt: number
@@ -77,5 +79,7 @@ export type SessionAnalysis = {
     stale?: boolean
     incomplete?: boolean
     stages?: AnalysisStage[]
+    /** Da mais recente à mais antiga. */
+    versions?: AnalysisVersion[]
     agent?: { available: boolean; reason: string | null }
 }

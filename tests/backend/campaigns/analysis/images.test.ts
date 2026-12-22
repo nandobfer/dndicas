@@ -7,11 +7,12 @@ import { defaults } from "@/features/ai/session-analysis"
 import { Assets, Jobs } from "@/features/campaigns/models/media"
 import { analyses, analysisIndexes, items, stages, versions } from "@/features/campaigns/models/session-analysis"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
+import { retryAnalysis } from "@/features/campaigns/server/analysis/commands"
 import { analysisImage, commandImage, readReferences } from "@/features/campaigns/server/analysis/image-commands"
 import { matchReferences } from "@/features/campaigns/server/analysis/images"
 import { readAnalysis } from "@/features/campaigns/server/analysis/queries"
 import { holdAnalysisWorker, queueAnalysis, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
-import { answerFor, op, resetWorld, seedSession, type World } from "./fixture"
+import { answerFor, op, resetWorld, seedSession, stageOf, type World } from "./fixture"
 
 const mock = vi.hoisted(() => ({ text: vi.fn(), image: vi.fn(), notify: vi.fn(), limit: 10, automatic: 3, available: true, files: new Map<string, { body: Buffer; type: string }>() }))
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn(async () => {}) }))
@@ -170,6 +171,24 @@ describe("falhas", () => {
     })
 })
 
+it("recuperar o resumo refaz os destaques sem perder nem repetir a ilustração pronta", async () => {
+    mock.automatic = 1
+    mock.text.mockImplementation(async ({ prompt }: { prompt: string }) => {
+        if (stageOf(prompt) === "recap") throw new Error("fora do ar")
+        return { text: answerFor(prompt), usage: {}, durationMs: 1 }
+    })
+    await analyze()
+    const before = await highlight()
+    expect(before.image!.assetId).toEqual(expect.any(String))
+    mock.text.mockImplementation(async ({ prompt }: { prompt: string }) => ({ text: answerFor(prompt).replace("Garrick salta", "Garrick corre"), usage: {}, durationMs: 1 }))
+    await retryAnalysis(world.campaignId, "a", "s1", { operation: op(), revision: (await analyses().findOne({ _id: "s1" }))!.revision, stage: "recap" })
+    await drain()
+    expect((await analyses().findOne({ _id: "s1" }))!.status).toBe("review")
+    expect(await highlight()).toEqual(before)
+    expect(await items().countDocuments({ group: "highlight" })).toBe(2)
+    expect(mock.image).toHaveBeenCalledTimes(1)
+})
+
 describe("comandos do mestre", () => {
     beforeEach(() => {
         mock.automatic = 0
@@ -222,6 +241,12 @@ describe("entrega do arquivo", () => {
         await analyses().updateOne({ _id: "s1" }, { $set: { published: 1 } })
         expect((await open("b")).status).toBe(200)
         await expect(open("c")).rejects.toMatchObject({ status: 404 })
+
+        // Trocada no rascunho e fora do ar: só o mestre ainda abre a da versão antiga.
+        await items().updateOne({ _id: item._id }, { $set: { "image.assetId": await upload() } })
+        await analyses().updateOne({ _id: "s1" }, { $set: { published: 0 } })
+        expect((await open("a")).status).toBe(200)
+        await expect(open("b")).rejects.toMatchObject({ status: 404 })
     })
 })
 

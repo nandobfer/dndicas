@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import type { SessionFacts } from "@/features/campaigns/server/analysis/facts"
 import type { LineDoc } from "@/features/campaigns/models/recordings"
 import { digestPrompt, roleOf } from "@/features/campaigns/server/analysis/prompts"
-import { analysisStage, featsStage, recapStage, type DigestEvent } from "@/features/campaigns/server/analysis/stages"
+import { analysisStage, featsStage, pointsStage, recapStage, type DigestEvent } from "@/features/campaigns/server/analysis/stages"
 import { describeCombat, type CombatEntry } from "@/features/campaigns/server/analysis/facts"
 import { fingerprintOf } from "@/features/campaigns/server/analysis/items"
 import { parseDigest } from "@/features/campaigns/analysis/schema"
@@ -25,8 +25,7 @@ const facts: SessionFacts = {
 const role = (member: string, over: Partial<LineDoc> = {}) => roleOf(line(1, member, "x", over), facts)
 const event = (nature: DigestEvent["nature"], n: number): DigestEvent => ({ type: "event", nature, text: `evento ${n}`, about: [], evidence: [{ lineId: `l${n}`, at: T0 + n }] })
 const input = (events: DigestEvent[]) => ({ r: {} as never, facts, events, recap: null, insights: [] })
-const recap = (events: DigestEvent[], items: object[]) =>
-    recapStage(input(events))!.parse(JSON.stringify({ title: "t", summary: { text: "s", refs: ["E1"] }, items })) as { items: { section: string; nature: string; evidence: unknown[] }[] }
+const points = (events: DigestEvent[], items: object[]) => pointsStage(input(events))!.parse(JSON.stringify({ items })) as { section: string; nature: string; evidence: unknown[] }[]
 
 describe("papel de quem fala", () => {
     it("só a narração do mestre sustenta um acontecimento", () => {
@@ -47,7 +46,7 @@ describe("papel de quem fala", () => {
 
 describe("natureza e evidência decididas no servidor", () => {
     it("intenção não vira fato, nem quando citada junto de um fato", () => {
-        const out = recap(
+        const out = points(
             [event("ocorreu", 1), event("intencao", 2), event("hipotese", 3)],
             [
                 { section: "decision", nature: "ocorreu", text: "fato", refs: ["E1"] },
@@ -56,7 +55,7 @@ describe("natureza e evidência decididas no servidor", () => {
                 { section: "discovery", nature: "ocorreu", text: "palpite", refs: ["E3"] },
             ],
         )
-        expect(out.items.map((i) => [i.section, i.nature])).toEqual([
+        expect(out.map((i) => [i.section, i.nature])).toEqual([
             ["decision", "ocorreu"],
             ["plan", "intencao"],
             ["plan", "intencao"],
@@ -64,14 +63,25 @@ describe("natureza e evidência decididas no servidor", () => {
         ])
     })
     it("código inexistente é descartado e o item sem evidência fica marcado", () => {
-        const stage = recapStage(input([event("ocorreu", 1)]))!
-        const output = stage.parse(JSON.stringify({ title: "t", summary: { text: "s", refs: ["E1"] }, items: [{ section: "event", nature: "ocorreu", text: "fora do formato", refs: [] }, { section: "hook", nature: "ocorreu", text: "x", refs: ["E9"] }] }))
+        const stage = pointsStage(input([event("ocorreu", 1)]))!
+        const output = stage.parse(JSON.stringify({ items: [{ section: "event", nature: "ocorreu", text: "fora do formato", refs: [] }, { section: "hook", nature: "ocorreu", text: "x", refs: ["E9"] }] }))
         const drafts = stage.drafts(output)!.list
-        expect(drafts).toHaveLength(2)
-        expect(drafts[1]).toMatchObject({ section: "plan", evidence: [], alerts: ["evidence"] })
+        expect(drafts).toHaveLength(1)
+        expect(drafts[0]).toMatchObject({ section: "plan", evidence: [], alerts: ["evidence"] })
+    })
+    it("o resumo só recebe fatos e é recusado se não citar nenhum", () => {
+        const stage = recapStage(input([event("intencao", 1), event("ocorreu", 2), event("hipotese", 3)]))!
+        expect(stage.prompt).toContain("evento 2")
+        expect(stage.prompt).not.toMatch(/evento [13]/)
+        const answer = (refs: string[]) => stage.parse(JSON.stringify({ title: "t", summary: { text: "s", refs } }))
+        expect(answer([])).toBeNull()
+        expect(answer(["E9"])).toBeNull()
+        expect(stage.drafts(answer(["E1", "E9"]))!.list).toMatchObject([{ section: "summary", nature: "ocorreu", evidence: [{ lineId: "l2" }], alerts: [] }])
+        expect(recapStage(input([event("intencao", 1), event("hipotese", 2)]))).toBeNull()
     })
     it("conversa fora do jogo não chega às próximas etapas", () => {
         expect(recapStage(input([event("fora", 1)]))).toBeNull()
+        expect(pointsStage(input([event("fora", 1)]))).toBeNull()
         expect(analysisStage(input([event("ocorreu", 1), { ...event("fora", 2), text: "pizza" }]))!.prompt).not.toContain("pizza")
     })
     it("feito narrativo exige algo que ocorreu e jogador válido", () => {

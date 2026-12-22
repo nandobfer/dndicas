@@ -13,7 +13,7 @@ export interface IOpexJournalRefs {
     entries: string[]
     notes: string[]
     recordings: string[]
-    /** Itens publicados das análises, `<sessão>/<item>` (DND-103); ausente nas respostas anteriores. */
+    /** Itens publicados das análises, `<sessão>/<item>/<hash do conteúdo>` (DND-103); ausente nas respostas anteriores. */
     analyses?: string[]
 }
 

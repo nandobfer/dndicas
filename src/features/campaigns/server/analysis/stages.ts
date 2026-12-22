@@ -1,18 +1,19 @@
 import { MAX_HIGHLIGHTS, natureLabels, type Nature } from "../../analysis/constants"
-import { parseAnalysis, parseDigest, parseFeats, parseHighlights, parseRecap, type DigestAnswer } from "../../analysis/schema"
+import { parseAnalysis, parseDigest, parseFeats, parseHighlights, parsePoints, parseRecap, type DigestAnswer } from "../../analysis/schema"
 import { windowsOf } from "../../analysis/windows"
 import { lines, type LineDoc, type Recording } from "../../models/recordings"
 import type { Evidence, ItemDoc } from "../../models/session-analysis"
 import { describeCombat, usable, type SessionFacts } from "./facts"
 import type { Draft } from "./items"
-import { analysisPrompt, digestPrompt, featsPrompt, highlightsPrompt, recapPrompt, roleOf, type Coded } from "./prompts"
+import { analysisPrompt, digestPrompt, featsPrompt, highlightsPrompt, pointsPrompt, recapPrompt, roleOf, type Coded } from "./prompts"
 
 /**
  * Etapas com IA (DND-103). Cada uma monta a entrada, valida a resposta e diz quais itens grava. O servidor decide a
  * natureza e a evidência: código citado que não existe é descartado, e `ocorreu` sem sustentação vira `intencao`.
  */
 export type DigestEvent = Omit<DigestAnswer, "refs"> & { evidence: Evidence[] }
-export type RecapOutput = { title: string; summary: { text: string; evidence: Evidence[] }; items: { section: string; nature: Nature; text: string; evidence: Evidence[] }[] }
+export type RecapOutput = { title: string; summary: { text: string; evidence: Evidence[] } }
+export type PointsOutput = { section: string; nature: Nature; text: string; evidence: Evidence[] }[]
 export type InsightOutput = { section: string; nature: Nature; about: string; text: string; evidence: Evidence[] }[]
 export type StageInput = { r: Recording; facts: SessionFacts; events: DigestEvent[]; /** Resumo já gerado; `null` se a etapa dele falhou. */ recap: RecapOutput | null; insights: InsightOutput }
 export type AiStage = {
@@ -83,38 +84,45 @@ export const resolve = (refs: string[], known: Map<string, Source>) => {
 }
 const alertsOf = (evidence: Evidence[]): Draft["alerts"] => (evidence.length ? [] : ["evidence"])
 
+/** Título e resumo: o modelo só recebe o que ocorreu, e o resumo que não cita nenhum fato é recusado. */
 export function recapStage({ facts, events }: StageInput): AiStage | null {
-    const { list, known } = coded(events)
+    const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
     if (!list.length) return null
     return {
         prompt: recapPrompt(facts, list),
         ids: [...known.values()].map((s) => s.evidence),
         parse: (answer): RecapOutput | null => {
             const value = parseRecap(answer)
-            if (!value) return null
-            return {
-                title: value.title,
-                summary: { text: value.summary.text, evidence: resolve(value.summary.refs, known).evidence },
-                items: value.items.flatMap((item) => {
-                    const { sources, evidence } = resolve(item.refs, known)
-                    const nature = settleNature(item.nature, sources)
-                    if (nature === "fora") return []
-                    // O que não ocorreu nunca aparece como decisão, descoberta ou consequência consumada.
-                    const section = nature === "intencao" ? "plan" : nature === "hipotese" && !["mystery", "hook"].includes(item.section) ? "mystery" : item.section
-                    return [{ section, nature, text: item.text, evidence }]
-                }),
-            }
+            const evidence = value ? resolve(value.summary.refs, known).evidence : []
+            return value && evidence.length ? { title: value.title, summary: { text: value.summary.text, evidence } } : null
         },
         drafts: (output) => {
-            const value = output as RecapOutput
-            return {
-                group: "recap",
-                list: [
-                    { section: "summary", identity: "summary", machine: { title: value.title, text: value.summary.text }, evidence: value.summary.evidence, alerts: alertsOf(value.summary.evidence) },
-                    ...value.items.map(({ section, nature, text, evidence }): Draft => ({ section, nature, machine: { text }, evidence, alerts: alertsOf(evidence) })),
-                ],
-            }
+            const { title, summary } = output as RecapOutput
+            return { group: "recap", list: [{ section: "summary", identity: "summary", nature: "ocorreu", machine: { title, text: summary.text }, evidence: summary.evidence, alerts: [] }] }
         },
+    }
+}
+
+/** Decisões, descobertas, ganchos e planos, cada um com a sua natureza. */
+export function pointsStage({ facts, events }: StageInput): AiStage | null {
+    const { list, known } = coded(events)
+    if (!list.length) return null
+    return {
+        prompt: pointsPrompt(facts, list),
+        ids: [...known.values()].map((s) => s.evidence),
+        parse: (answer): PointsOutput | null =>
+            parsePoints(answer)?.flatMap((item) => {
+                const { sources, evidence } = resolve(item.refs, known)
+                const nature = settleNature(item.nature, sources)
+                if (nature === "fora") return []
+                // O que não ocorreu nunca aparece como decisão, descoberta ou consequência consumada.
+                const section = nature === "intencao" ? "plan" : nature === "hipotese" && !["mystery", "hook"].includes(item.section) ? "mystery" : item.section
+                return [{ section, nature, text: item.text, evidence }]
+            }) ?? null,
+        drafts: (output) => ({
+            group: "recap",
+            list: (output as PointsOutput).map(({ section, nature, text, evidence }) => ({ section, nature, machine: { text }, evidence, alerts: alertsOf(evidence) })),
+        }),
     }
 }
 

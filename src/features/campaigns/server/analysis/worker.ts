@@ -13,7 +13,7 @@ import { loadFacts, objectiveDrafts, type SessionFacts } from "./facts"
 import { advanceImages, isImageStage, pickImages, referenceOptions } from "./images"
 import { hashOf, saveItems } from "./items"
 import { notifyAnalysis } from "./realtime"
-import { analysisStage, digestStage, featsStage, highlightsStage, recapStage, sessionWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
+import { analysisStage, digestStage, featsStage, highlightsStage, pointsStage, recapStage, sessionWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
 import { wikiGroupOfKey, wikiStage } from "./wiki"
 
 /**
@@ -236,7 +236,7 @@ async function factsStep(analysis: AnalysisDoc, r: Recording, claim: string) {
     await analyses().updateOne({ _id: id, claim }, { $unset: { stale: 1 } })
     const facts = await loadFacts(r)
     const windows = (await sessionWindows(id)).length
-    const next = windows ? [...Array.from({ length: windows }, (_, n) => `digest:${n}`), "recap", "analysis", "feats", "highlights", ...WIKI_GROUPS.map((group) => `wiki:${group}`)] : []
+    const next = windows ? [...Array.from({ length: windows }, (_, n) => `digest:${n}`), "recap", "points", "analysis", "feats", "highlights", ...WIKI_GROUPS.map((group) => `wiki:${group}`)] : []
     await commit(id, claim, async (session) => {
         await stages().updateOne({ _id: stageId(id, "facts") }, { $set: { state: "done", output: facts, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
         await stages().deleteMany({ session: id, key: { $nin: ["facts", ...next], $not: isImageStage } }, { session })
@@ -249,6 +249,7 @@ function build(key: string, input: StageInput): Promise<AiStage | null> | AiStag
     const [kind, n] = key.split(":")
     if (kind === "digest") return digestStage(input, Number(n))
     if (kind === "recap") return recapStage(input)
+    if (kind === "points") return pointsStage(input)
     if (kind === "analysis") return analysisStage(input)
     if (kind === "feats") return featsStage(input)
     if (kind === "highlights") return highlightsStage(input)

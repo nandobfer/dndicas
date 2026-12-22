@@ -63,12 +63,8 @@ function listOf<T>(value: unknown, schema: z.ZodType<T>, max: number): T[] | nul
 }
 
 export const parseDigest = (answer: string) => listOf(jsonOf(answer)?.events, digestEvent, 80)
-export function parseRecap(answer: string) {
-    const json = jsonOf(answer)
-    const head = recapHead.safeParse(json)
-    const items = listOf(json?.items, recapItem, 80)
-    return head.success && items ? { ...head.data, items } : null
-}
+export const parseRecap = (answer: string) => recapHead.safeParse(jsonOf(answer)).data ?? null
+export const parsePoints = (answer: string) => listOf(jsonOf(answer)?.items, recapItem, 80)
 export const parseAnalysis = (answer: string) => listOf(jsonOf(answer)?.items, analysisItem, 80)
 export const parseFeats = (answer: string) => listOf(jsonOf(answer)?.feats, featItem, 40)
 export const parseHighlights = (answer: string) => listOf(jsonOf(answer)?.highlights, highlightItem, 20)

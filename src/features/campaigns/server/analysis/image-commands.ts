@@ -95,7 +95,7 @@ export async function readReferences(id: string, user: string, rid: string) {
 }
 
 type Reader = { campaignId: string; memberId: string; owner: boolean }
-/** Rascunho só para o mestre; os demais, só a imagem do destaque publicado que eles podem ver. */
+/** O mestre abre a do rascunho e a de qualquer versão do histórico; os demais, só a do destaque no ar que eles podem ver. */
 async function imageOf(id: string, user: string, rid: string, itemId: string, assetId: string) {
     const { campaign, member } = await requireCampaignMember(id, user)
     const viewer: Reader = { campaignId: String(campaign._id), memberId: String(member._id), owner: campaign.ownerId === user && member.role === "owner" }
@@ -103,8 +103,9 @@ async function imageOf(id: string, user: string, rid: string, itemId: string, as
     if (!analysis || !mongoose.isObjectIdOrHexString(assetId)) throw missing()
     const draft = viewer.owner && (await items().findOne({ _id: itemId, session: rid, "image.assetId": assetId }))
     if (!draft) {
-        const version = analysis.published ? await versions().findOne({ session: rid, version: analysis.published }) : null
-        if (!version?.items.some((item) => item._id === itemId && item.image?.assetId === assetId && visible(viewer, item))) throw missing()
+        const past = viewer.owner && (await versions().findOne({ session: rid, items: { $elemMatch: { _id: itemId, "image.assetId": assetId } } }))
+        const version = !past && analysis.published ? await versions().findOne({ session: rid, version: analysis.published }) : null
+        if (!past && !version?.items.some((item) => item._id === itemId && item.image?.assetId === assetId && visible(viewer, item))) throw missing()
     }
     const row = await Assets.findOne({ _id: assetId, campaignId: viewer.campaignId, status: "ready" }).lean()
     if (!row) throw missing()

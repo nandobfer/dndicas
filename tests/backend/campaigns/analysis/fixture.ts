@@ -94,7 +94,7 @@ export function codeOf(prompt: string, text: string) {
     return prompt.split("\n").find((row) => /^[A-Z]\d+ \| /.test(row) && row.includes(text))?.split(" | ")[0] ?? "X0"
 }
 export const stageOf = (prompt: string) =>
-    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : prompt.startsWith("Escolha até") ? "highlights" : wikiGroupOfPrompt(prompt) ? "wiki" : "other"
+    prompt.startsWith("Extraia") ? "digest" : prompt.startsWith("Escreva a recap") ? "recap" : prompt.startsWith("Liste os pontos") ? "points" : prompt.startsWith("Analise") ? "analysis" : prompt.startsWith("Sugira feitos") ? "feats" : prompt.startsWith("Escolha até") ? "highlights" : wikiGroupOfPrompt(prompt) ? "wiki" : "other"
 /** Grupo de entidades pedido por um prompt de propostas para o diário. */
 export const wikiGroupOfPrompt = (prompt: string) => (prompt.startsWith("Proponha o que registrar") ? WIKI_GROUPS.find((group) => prompt.split("\n")[0]!.includes(`sobre ${wikiGroups[group].label} `)) : undefined)
 /** Respostas coerentes com a cena padrão, com o modelo afirmando demais: o plano de Garrick vem como `ocorreu`. */
@@ -112,6 +112,9 @@ export function answerFor(prompt: string): string {
         return JSON.stringify({
             title: "A ponte e o portão",
             summary: { text: "A ponte caiu e o portão se abriu.", refs: [...ref("ponte desabou"), ...ref("portão se abriu")] },
+        })
+    if (stageOf(prompt) === "points")
+        return JSON.stringify({
             items: [
                 { section: "consequence", nature: "ocorreu", text: "Não há volta pela ponte", refs: ref("ponte desabou") },
                 { section: "decision", nature: "ocorreu", text: "Garrick matou o duque", refs: ref("matou o duque") },

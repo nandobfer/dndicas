@@ -82,8 +82,8 @@ export const retryAnalysis = (id: string, user: string, rid: string, input: z.in
         if (!failed.length) throw new DomainError(409, "Não há etapa com falha para tentar de novo.")
         const dependents = failed.some((s) => stageKindOf(s.key) === "digest")
         const keys = failed.map((s) => s.key)
-        // O capítulo da sessão sai do resumo; as propostas de pessoas usam a análise.
-        if (keys.includes("recap")) keys.push("wiki:story")
+        // Os destaques e o capítulo da sessão usam o resumo; as propostas de pessoas, a análise.
+        if (keys.includes("recap")) keys.push("highlights", "wiki:story")
         if (keys.includes("analysis")) keys.push("wiki:people")
         await stages().updateMany(
             { session: rid, $or: [{ key: { $in: keys } }, ...(dependents ? [{ key: { $not: /^(facts$|digest:|image:)/ } }] : [])] },

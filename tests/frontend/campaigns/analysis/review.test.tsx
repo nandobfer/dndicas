@@ -5,8 +5,10 @@ import { AnalysisReview } from "@/features/campaigns/components/analysis/Analysi
 import type { AnalysisItem, SessionAnalysis, WikiProposal } from "@/features/campaigns/analysis/types"
 import type { Campaign } from "@/features/campaigns/types"
 
-const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn() }))
-vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review }), analysisImageUrl: () => "/img" }))
+const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn(), version: vi.fn() }))
+vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
+
+vi.mock("@/components/ui/glass-window", () => ({ GlassWindow: ({ children }: { children: React.ReactNode }) => children }))
 
 const c = {
     id: "c",
@@ -170,11 +172,32 @@ describe("publicação da análise", () => {
     })
 
     it("não publica o que é só do mestre e deixa despublicar o que está no ar", () => {
-        show([approved([], "master")], { published: 2 })
+        // No ar há um só feito; o rascunho já tem outra quantidade.
+        show([approved([], "master"), recap("2", { review: review({ status: "approved" }) })], {
+            published: 2,
+            versions: [
+                { version: 2, publishedAt: 2, title: "Sessão", live: true, items: { feat: 1 } },
+                { version: 1, publishedAt: 1, title: "Sessão", live: false, items: { recap: 3, highlight: 2 } },
+            ],
+        })
         expect(screen.getByRole("button", { name: "Publicar nova versão" })).toHaveProperty("disabled", true)
         fireEvent.click(screen.getByRole("button", { name: "Despublicar" }))
-        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Despublicar" }))
+        const dialog = within(screen.getByRole("alertdialog"))
+        expect(dialog.getByText(/^A versão 2 sai do ar: 1 item deixa de aparecer para os jogadores \(1 feito\)\. O histórico de versões, o rascunho .* e as entradas já publicadas no diário permanecem\.$/)).toBeTruthy()
+        fireEvent.click(dialog.getByRole("button", { name: "Despublicar" }))
         expect(state.command).toHaveBeenCalledWith("unpublish", 9, {}, expect.any(Function))
+    })
+
+    it("abre uma versão anterior do histórico, sem comandos", () => {
+        state.version.mockReturnValue({ data: { recordingId: "s", startedAt: 0, owner: true, status: "published", published: 1, items: [recap("v1", { section: "summary", content: { title: "Antes", text: "Texto da versão 1" }, review: undefined })] }, isError: false })
+        show([], { published: 2, versions: [{ version: 2, publishedAt: 2, title: "", live: true, items: { recap: 1 } }, { version: 1, publishedAt: 1, title: "", live: false, items: { recap: 1, feat: 2 } }] })
+        const versions = within(screen.getByRole("list", { name: "Versões publicadas", hidden: true }))
+        expect(versions.getByText("1 item do resumo, 2 feitos")).toBeTruthy()
+        fireEvent.click(versions.getByText("Abrir versão 1"))
+        expect(state.version).toHaveBeenCalledWith(c, "s", 1)
+        const dialog = within(screen.getByRole("dialog", { name: "Versão 1 da análise" }))
+        expect(dialog.getByText("Texto da versão 1")).toBeTruthy()
+        expect(dialog.queryByRole("button", { name: /Aprovar|Editar|Publicar/ })).toBeNull()
     })
 
     it("com a campanha arquivada, só mostra", () => {
