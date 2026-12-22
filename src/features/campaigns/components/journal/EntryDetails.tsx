@@ -2,17 +2,18 @@
 
 import type { ReactNode } from "react"
 import { CircleCheck, Circle, EyeOff } from "lucide-react"
-import { MentionBadge, MentionChip } from "@/features/rules/components/mention-badge"
+import { MentionChip } from "@/features/rules/components/mention-badge"
 import { cn } from "@/lib/utils"
 import { canShareDetail, JOURNAL_DETAIL_FIELDS, JOURNAL_DETAIL_LABELS, type JournalDetailField } from "../../journal/details"
 import type { JournalDetailsDto, JournalMentionDto } from "../../journal/types"
+import { CatalogMentionBadge } from "./entity/CatalogMentionBadge"
 import { JournalMentionsProvider } from "./entity/entity-context"
 import { JournalMentionBadge } from "./entity/JournalMentionBadge"
 
 const Text = ({ children }: { children: string }) => <span className="whitespace-pre-line break-words">{children}</span>
 
 /** Detalhes por tipo de uma entrada. Para o mestre, marca os campos que os jogadores não recebem. */
-export function EntryDetails({ campaignId, details, className }: { campaignId: string; details: JournalDetailsDto | null; className?: string }) {
+export function EntryDetails({ campaignId, details, catalogImages, className }: { campaignId: string; details: JournalDetailsDto | null; catalogImages?: Record<string, string>; className?: string }) {
     if (!details) return null
     const badge = (mention: JournalMentionDto) => <JournalMentionBadge campaignId={campaignId} id={mention.id} kind={mention.kind} label={mention.title} />
     const values: Record<JournalDetailField, ReactNode> = {
@@ -39,7 +40,7 @@ export function EntryDetails({ campaignId, details, className }: { campaignId: s
                 {details.participants.map((item) => (
                     <li key={"entry" in item ? item.entry.id : item.monster.id} className="inline-flex max-w-full items-center gap-0.5">
                         {item.count > 1 && <span className="font-semibold text-white/80">{item.count}×</span>}
-                        {"entry" in item ? badge(item.entry) : item.monster.name ? <MentionBadge id={item.monster.id} type="Monstro" label={item.monster.name} /> : <MentionChip label="Saiu do catálogo" type="Monstro" muted />}
+                        {"entry" in item ? badge(item.entry) : item.monster.name ? <CatalogMentionBadge id={item.monster.id} type="Monstro" label={item.monster.name} /> : <MentionChip label="Saiu do catálogo" type="Monstro" muted />}
                     </li>
                 ))}
             </ul>
@@ -49,7 +50,7 @@ export function EntryDetails({ campaignId, details, className }: { campaignId: s
     if (!shown.length) return null
     const mentions = [details.location, details.holder, ...details.participants.map((item) => ("entry" in item ? item.entry : null))].filter((mention): mention is JournalMentionDto => !!mention)
     return (
-        <JournalMentionsProvider mentions={mentions}>
+        <JournalMentionsProvider mentions={mentions} catalogImages={catalogImages}>
             <dl className={cn("space-y-2 text-xs text-white/85", className)} aria-label="Detalhes" data-testid="journal-entry-details">
                 {shown.map((field) => (
                     <div key={field}>

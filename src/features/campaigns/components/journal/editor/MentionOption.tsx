@@ -1,6 +1,7 @@
 "use client"
 
-import { BookOpen, RefreshCw } from "lucide-react"
+import { RefreshCw } from "lucide-react"
+import { entityIcons } from "@/features/rules/components/entity-icons"
 import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { KIND_ICONS, KIND_TONES } from "../../../journal/entity-visuals"
@@ -11,12 +12,13 @@ export const OPTION = "flex w-full cursor-pointer items-center gap-2 rounded-lg 
 /** Linha de resultado: retrato ou ícone, nome, tipo e o que distingue homônimos. */
 export function MentionOption({ choice }: { choice: MentionChoice }) {
     const { mention } = choice
-    const Icon = mention ? KIND_ICONS[mention.kind] : BookOpen
+    const Icon = mention ? KIND_ICONS[mention.kind] : (entityIcons[choice.type ?? ""] ?? entityIcons.Regra!)
+    const image = mention ? mention.portraitUrl : choice.image
     return (
         <>
-            {mention?.portraitUrl ? (
+            {image ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={mention.portraitUrl} alt="" className="size-8 shrink-0 rounded-md object-cover" />
+                <img src={image} alt="" className="size-8 shrink-0 rounded-md object-cover" />
             ) : (
                 <span className={cn("grid size-8 shrink-0 place-items-center rounded-md border border-white/10 bg-white/5 text-white/70", mention && KIND_TONES[mention.kind])}>
                     <Icon className="size-4" aria-hidden />

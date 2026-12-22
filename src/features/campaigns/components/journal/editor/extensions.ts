@@ -116,19 +116,22 @@ const JournalMention = Node.create({
     renderHTML: ({ node }) => ["a", { href: node.attrs.href, "data-mention-href": node.attrs.href, "data-mention-label": node.attrs.label }, String(node.attrs.label)],
     renderText: ({ node }) => String(node.attrs.label),
     addKeyboardShortcuts() {
-        const menu = () => {
+        // O badge responde à tecla como fora do editor. O foco que voltaria a ele volta ao texto, com a menção ainda selecionada.
+        const press = (init: KeyboardEventInit) => () => {
             const anchor = selectedMention(this.editor)
             if (!anchor) return false
-            anchor.focus()
-            anchor.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }))
+            anchor.addEventListener("focus", () => this.editor.view.focus(), { once: true })
+            anchor.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true }))
             return true
         }
+        const menu = press({ key: "F10", shiftKey: true })
         return {
             Enter: () => {
                 const anchor = selectedMention(this.editor)
                 anchor?.click()
                 return Boolean(anchor)
             },
+            ArrowDown: press({ key: "ArrowDown" }),
             "Shift-F10": menu,
             ContextMenu: menu,
         }

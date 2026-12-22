@@ -24,7 +24,8 @@ async function readableBodies(viewer: JournalViewer, docs: JournalEntryDoc[]): P
 /** O campo `search` já está sem acentos: o termo também. */
 export const searchPattern = (query: string) => escapeRegex(foldAccents(query.trim()))
 
-export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup): Promise<JournalSearchDto> {
+/** `onEntry` recebe o texto de cada entrada devolvida: quem guarda o resultado registra de que trechos ele depende. */
+export async function searchJournal(viewer: JournalViewer, query: string, limit: number = JOURNAL_LIMITS.searchGroup, onEntry?: (entryId: string, body: string) => void): Promise<JournalSearchDto> {
     const pattern = searchPattern(query)
     const field = viewer.owner ? "draft.search" : "publication.search"
     const [entries, notes, state] = await Promise.all([
@@ -46,6 +47,7 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
         // O índice é o da publicação: se o termo só estava num rótulo que hoje é secreto, a entrada não pode aparecer.
         return content && (viewer.owner || searchText({ ...content, body }).includes(term)) ? [{ doc, content, body }] : []
     })
+    hits.slice(0, limit).forEach(({ doc, body }) => onEntry?.(String(doc._id), body))
     const stateSource = viewer.owner && stateFields.draft ? stateFields.draft : stateFields
     const stateText = [stateSource.scene, stateSource.location, stateSource.situation, stateSource.pendingDecision].map(withoutJournalLinks).join("\n")
     return {

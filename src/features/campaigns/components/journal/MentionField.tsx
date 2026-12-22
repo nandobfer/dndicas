@@ -59,10 +59,13 @@ export function MentionField({ campaignId, kinds = NO_KINDS, exclude, label, pla
                         <li key={choice.href}>
                             <button
                                 type="button"
-                                className={cn(OPTION, "hover:bg-white/[0.07]")}
+                                aria-disabled={search.stale || undefined}
+                                className={cn(OPTION, "hover:bg-white/[0.07]", search.stale && "cursor-progress opacity-50")}
                                 // O Safari não dá foco ao botão clicado: sem isto a lista fecharia antes do clique.
                                 onMouseDown={(event) => event.preventDefault()}
                                 onClick={() => {
+                                    // A lista ainda é a do termo anterior.
+                                    if (search.stale) return
                                     onPick(choice.mention!)
                                     setTerm("")
                                     setOpen(false)

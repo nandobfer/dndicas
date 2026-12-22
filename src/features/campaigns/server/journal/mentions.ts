@@ -7,9 +7,10 @@ import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
 import type { JournalMentionOption } from "../../journal/types"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { Assets } from "../../models/media"
+import { catalogEntities } from "./catalog"
 import { linkTargets, mentionDtos } from "./dto"
-import { rewriteJournalLinks } from "./markdown"
-import { contentOf, journalVisibilityFilter, recentSort, type JournalViewer } from "./visibility"
+import { catalogRefs, rewriteCatalogRefs, rewriteJournalLinks, type CatalogRef } from "./markdown"
+import { contentOf, journalVisibilityFilter, kindField, recentSort, type JournalViewer } from "./visibility"
 
 /** Menções do diário (DND-125): busca do `@` e conferência das referências ao salvar. */
 
@@ -23,7 +24,7 @@ export async function searchMentions(viewer: JournalViewer, query: string, kinds
     const term = nameKey(query)
     const name = { $regex: accentInsensitivePattern(term), $options: "i" }
     const match = term ? { $and: [{ $or: [{ [`${root}.title`]: name }, { [`${root}.aliases.name`]: name }] }] } : {}
-    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), ...(kinds.length ? { kind: { $in: kinds } } : {}), ...match })
+    const docs = await JournalEntries.find({ ...journalVisibilityFilter(viewer), ...(kinds.length ? { [kindField(viewer)]: { $in: kinds } } : {}), ...match })
         .sort(recentSort(viewer))
         .limit(term ? 60 : limit)
         .select({ kind: 1, publication: 1, "draft.title": 1, "draft.aliases": 1, "draft.status": 1, "draft.subject": 1 })
@@ -46,8 +47,27 @@ export async function searchMentions(viewer: JournalViewer, query: string, kinds
 }
 
 /**
- * Referências novas têm de existir nesta campanha: a que não existe vira texto e o nome volta em `removed`. A que já estava
- * no rascunho fica, mesmo que a entrada tenha sido apagada depois.
+ * Menções novas ao catálogo têm de existir no tipo que dizem ter. O rótulo é o nome da entidade (ou o original): um link colado
+ * não mostra um nome e abre outro.
+ */
+async function normalizeCatalog(body: string, before: JournalEntryContent | null, removed: Set<string>, session: ClientSession): Promise<string> {
+    const keyOf = (ref: CatalogRef) => `${ref.type}:${ref.id}`
+    const known = new Set(before ? catalogRefs(before.body).map(keyOf) : [])
+    const added = catalogRefs(body).filter((ref) => !known.has(keyOf(ref)))
+    if (!added.length) return body
+    const entities = await catalogEntities(added, { session, active: true })
+    return rewriteCatalogRefs(body, (ref, label) => {
+        if (known.has(keyOf(ref))) return label
+        const entity = entities.get(ref)
+        if (entity) return [entity.name, entity.originalName].some((name) => name && nameKey(name) === nameKey(label)) ? label : entity.name
+        if (label) removed.add(label)
+        return null
+    })
+}
+
+/**
+ * Referências novas têm de existir nesta campanha ou no catálogo: a que não existe vira texto e o nome volta em `removed`. A que
+ * já estava no rascunho fica, mesmo que o alvo tenha sido apagado depois.
  */
 export async function normalizeBody(campaignId: string, body: string, before: JournalEntryContent | null, session: ClientSession): Promise<{ body: string; removed: string[] }> {
     const known = new Set(before ? linkTargets(before.body).entries : [])
@@ -55,7 +75,7 @@ export async function normalizeBody(campaignId: string, body: string, before: Jo
     const alive = new Set(added.length ? (await JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: added } }).select({ _id: 1 }).session(session).lean()).map((row) => String(row._id)) : [])
     const lost = new Set(added.filter((id) => !alive.has(id)))
     const removed = new Set<string>()
-    const kept = lost.size
+    const own = lost.size
         ? rewriteJournalLinks(body, (target, label) => {
               if ("noteId" in target) return `#diario-nota:${target.noteId}`
               if (!lost.has(target.entryId)) return `#diario:${target.kind ? `${target.kind}:` : ""}${target.entryId}`
@@ -63,6 +83,7 @@ export async function normalizeBody(campaignId: string, body: string, before: Jo
               return null
           })
         : body
+    const kept = await normalizeCatalog(own, before, removed, session)
     const old = new Set(before ? bodyImages(before.body) : [])
     const images = bodyImages(kept).filter((id) => !old.has(id))
     if (images.length && (await Assets.countDocuments({ campaignId, status: "ready", mime: /^image\//, _id: { $in: images } }).session(session)) !== images.length) throw new DomainError(400, "Uma imagem do texto não está mais na biblioteca da campanha.", "INVALID_REFERENCE")

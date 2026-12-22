@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { HIDDEN_ALIAS, hideAliases, mentions } from "../../journal/aliases"
-import { bodyImages, hasHiddenMarker, setBlockRevealed, setTaskChecked, withoutHiddenBlocks } from "../../journal/blocks"
+import { citedImages, hasHiddenMarker, setBlockRevealed, setTaskChecked, withoutHiddenBlocks, withoutUnusedDefinitions } from "../../journal/blocks"
 import type { JournalBlockAction } from "../../journal/schema"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalSealed } from "../../models/journal"
 import { missing } from "../access"
@@ -20,7 +20,7 @@ export function publicText(text: string, secrets: string[]): string {
     if (hasHiddenMarker(visible)) throw new DomainError(400, "Um bloco privado está num formato que não dá para retirar com segurança. Refaça o bloco pela barra do editor antes de publicar.", "HIDDEN_BLOCK")
     if (!secrets.length) return visible
     // "[oculto]" ligado a uma identidade diria quem é: o link cai junto com o nome.
-    return hideAliases(unlinkLabels(visible, (label) => secrets.some((name) => mentions(label, name))), secrets)
+    return hideAliases(withoutUnusedDefinitions(unlinkLabels(visible, (label) => secrets.some((name) => mentions(label, name)))), secrets)
 }
 
 /** Rótulo que é apelido secreto do próprio alvo vira `[oculto]`, com o link: a leitura põe o título publicado no lugar. */
@@ -33,10 +33,10 @@ export const maskLabels = (text: string, secretsOf: Map<string, string[]>) =>
           })
         : text
 
-/** Anexos sem as imagens que só aparecem em blocos ocultos. */
+/** Anexos sem as imagens que só aparecem em blocos ocultos (o texto visível já vem sem as definições que ele não usa). */
 export function publicAttachments(attachments: string[], body: string, visible: string): string[] {
-    const shown = new Set(bodyImages(visible))
-    const hidden = new Set(bodyImages(body).filter((id) => !shown.has(id)))
+    const shown = new Set(citedImages(visible))
+    const hidden = new Set(citedImages(withoutUnusedDefinitions(body)).filter((id) => !shown.has(id)))
     return attachments.filter((id) => !hidden.has(id))
 }
 

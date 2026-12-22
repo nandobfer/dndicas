@@ -15,6 +15,8 @@ export interface MentionChoice {
     mention?: JournalMentionDto
     /** Tipo no catálogo. */
     type?: string
+    /** Miniatura no catálogo. */
+    image?: string
 }
 
 export const fromCampaign = (options: readonly JournalMentionOption[]): MentionChoice[] => {
@@ -27,11 +29,12 @@ const fromCatalog = (entity: UnifiedEntity): MentionChoice => ({
     label: entity.label || entity.name,
     hint: entity.source ?? "",
     type: entity.type,
+    ...(entity.image ? { image: entity.image } : {}),
 })
 
 export function useMentionChoices(campaignId: string, term: string) {
-    const { query, campaign, catalog, pending } = useMentionSearch(campaignId, term)
+    const { query, campaign, catalog, stale } = useMentionSearch(campaignId, term)
     const own = useMemo(() => fromCampaign(campaign.data ?? []), [campaign.data])
     const others = useMemo(() => (query ? (catalog.data ?? []).map(fromCatalog) : []), [catalog.data, query])
-    return { query, pending, campaign: { choices: own, loading: campaign.isLoading, error: campaign.isError, retry: () => void campaign.refetch() }, catalog: { choices: others, loading: catalog.isLoading, error: catalog.isError, retry: () => void catalog.refetch() } }
+    return { query, campaign: { choices: own, stale: stale.campaign, loading: campaign.isLoading, error: campaign.isError, retry: () => void campaign.refetch() }, catalog: { choices: others, stale: stale.catalog, loading: catalog.isLoading, error: catalog.isError, retry: () => void catalog.refetch() } }
 }

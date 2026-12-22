@@ -53,7 +53,9 @@ export function useMentionSearch(campaignId: string, term: string) {
         staleTime: 60_000,
         retry: false,
     })
-    return { query, campaign, catalog, pending: term.trim() !== query || campaign.isFetching || catalog.isFetching }
+    const late = term.trim() !== query
+    // As opções à mostra podem ser as do termo anterior: cada grupo diz se as suas já são as do termo atual.
+    return { query, campaign, catalog, stale: { campaign: late || campaign.isPlaceholderData, catalog: late || catalog.isPlaceholderData } }
 }
 
 /** Busca dos campos que só aceitam alguns tipos (detalhes, relações): a mesma do `@`, sem o catálogo. */
@@ -68,7 +70,8 @@ export function useEntitySearch(campaignId: string, term: string, kinds: readonl
         staleTime: 15_000,
         retry: false,
     })
-    return { ...search, pending: term.trim() !== query || search.isFetching }
+    const late = term.trim() !== query
+    return { ...search, pending: late || search.isFetching, stale: late || search.isPlaceholderData }
 }
 
 /** Mapas ativos da preparação, para o detalhe "Mapa da campanha" (só o mestre). */

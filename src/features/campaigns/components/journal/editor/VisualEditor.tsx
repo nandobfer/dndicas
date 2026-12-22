@@ -27,11 +27,14 @@ export interface VisualEditorProps {
     mentions: readonly JournalMentionDto[]
     missing: ReadonlySet<string>
     images: readonly JournalAttachmentDto[]
+    catalogImages: Record<string, string>
     entryBlocks: boolean
     /** Campo curto (situação atual): menos altura vazia. */
     compact: boolean
     canCreate: boolean
     onMention: (mention: JournalMentionDto) => void
+    /** Miniatura de uma entidade do catálogo recém-escolhida. */
+    onCatalogImage: (href: string, image: string) => void
     /** O texto tem algo que o editor não representa sem perda. */
     onUnfit: () => void
 }
@@ -55,7 +58,7 @@ export default function VisualEditor(props: VisualEditorProps) {
 const PROSE =
     "max-h-[50dvh] overflow-y-auto p-3 text-sm leading-relaxed outline-none glass-scrollbar [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:mb-2 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mb-1 [&_h3]:font-semibold [&_p]:mb-2 [&_ul]:mb-2 [&_ul:not([data-type=taskList])]:list-disc [&_ul]:pl-5 [&_ul[data-type=taskList]]:pl-0 [&_ol]:mb-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_blockquote]:mb-2 [&_blockquote]:border-l-2 [&_blockquote]:border-md-quote/60 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_hr]:my-3 [&_hr]:border-white/15 [&_.tableWrapper]:my-2 [&_.tableWrapper]:overflow-x-auto [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-white/15 [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-white/15 [&_th]:bg-white/5 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_:is(td,th)_p]:mb-0 [&_.selectedCell]:bg-primary/20 [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1 [&_pre]:mb-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-black/30 [&_pre]:p-2 [&_pre_code]:bg-transparent [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:text-white/40 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]"
 
-function Surface({ campaignId, id, label, value, onChange, mentions, missing, images, entryBlocks, compact, canCreate, onMention, setup }: VisualEditorProps & { setup: NonNullable<ReturnType<typeof prepare>> }) {
+function Surface({ campaignId, id, label, value, onChange, mentions, missing, images, catalogImages, entryBlocks, compact, canCreate, onMention, onCatalogImage, setup }: VisualEditorProps & { setup: NonNullable<ReturnType<typeof prepare>> }) {
     const { bridge } = setup
     const [embed, setEmbed] = useState<{ value: EmbedValue; apply: (value: EmbedValue) => void } | null>(null)
     const container = useRef<HTMLDivElement>(null)
@@ -113,15 +116,15 @@ function Surface({ campaignId, id, label, value, onChange, mentions, missing, im
     if (!editor) return null
     return (
         <EditorUiContext.Provider value={ui}>
-            <JournalMentionsProvider mentions={mentions} images={images} missing={missing}>
+            <JournalMentionsProvider mentions={mentions} images={images} catalogImages={catalogImages} missing={missing}>
                 <div ref={container} className="relative rounded-lg border border-white/10 bg-white/[0.03] transition-colors focus-within:border-primary/50 motion-reduce:transition-none" data-testid="journal-visual-editor">
                     <EditorToolbar editor={editor} entryBlocks={entryBlocks} onEmbed={(current) => setEmbed({ value: current, apply: (next) => editor.chain().focus().insertContent({ type: "journalEmbed", attrs: next }).run() })} />
                     <EditorContent editor={editor} />
                     <TableBubbleMenu editor={editor} containerRef={container} />
-                    <MentionSuggestion campaignId={campaignId} editor={editor} bridge={bridge} canCreate={canCreate} onMention={onMention} />
+                    <MentionSuggestion campaignId={campaignId} editor={editor} bridge={bridge} canCreate={canCreate} onMention={onMention} onCatalogImage={onCatalogImage} />
                 </div>
             </JournalMentionsProvider>
-            {embed && <EmbedDialog campaignId={campaignId} value={embed.value} onApply={embed.apply} onMention={onMention} onClose={() => setEmbed(null)} />}
+            {embed && <EmbedDialog campaignId={campaignId} value={embed.value} onApply={embed.apply} onMention={onMention} onCatalogImage={onCatalogImage} onClose={() => setEmbed(null)} />}
         </EditorUiContext.Provider>
     )
 }

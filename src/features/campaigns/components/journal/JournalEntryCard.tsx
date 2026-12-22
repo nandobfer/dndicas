@@ -50,10 +50,10 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
                     <MasterBadges entry={entry} />
                 </div>
             </header>
-            <JournalBody campaignId={campaignId} mentions={entry.mentions} images={entry.images} entry={entry}>
+            <JournalBody campaignId={campaignId} mentions={entry.mentions} images={entry.images} catalogImages={entry.catalogImages} entry={entry}>
                 {entry.body}
             </JournalBody>
-            <EntryDetails campaignId={campaignId} details={entry.details} />
+            <EntryDetails campaignId={campaignId} details={entry.details} catalogImages={entry.catalogImages} />
             {entry.relations.length > 0 && (
                 <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Relações">
                     {entry.relations.map((relation) => (

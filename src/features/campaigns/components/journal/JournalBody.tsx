@@ -19,6 +19,7 @@ import type { JournalAttachmentDto, JournalEntryDto, JournalMentionDto } from ".
 import { toastJournalConflict } from "../../hooks/useCampaignJournal"
 import { useJournalBlockAction } from "../../hooks/useJournalMentions"
 import { CampaignJournalTargetLink } from "./journal-navigation"
+import { CatalogMentionBadge } from "./entity/CatalogMentionBadge"
 import { InsidePreviewContext, JournalMentionsProvider, useJournalMentions } from "./entity/entity-context"
 import { JournalEntityPreview } from "./entity/JournalEntityPreview"
 import { JournalMentionBadge, MentionCardsContext } from "./entity/JournalMentionBadge"
@@ -30,10 +31,12 @@ const PLUGINS = [remarkJournalBlocks]
 const labelOf = (children: ReactNode): string => (typeof children === "string" || typeof children === "number" ? String(children) : Array.isArray(children) ? children.map(labelOf).join("") : typeof children === "object" && children && "props" in children ? labelOf((children.props as { children?: ReactNode }).children) : "")
 
 /** Links do diário no Markdown viram badges; notas continuam links. O servidor já trocou por texto o que o leitor não vê. */
-export function JournalLinks({ campaignId, mentions, images = NONE, children }: { campaignId: string; mentions: readonly JournalMentionDto[]; images?: readonly JournalAttachmentDto[]; children: ReactNode }) {
+export function JournalLinks({ campaignId, mentions, images = NONE, catalogImages, children }: { campaignId: string; mentions: readonly JournalMentionDto[]; images?: readonly JournalAttachmentDto[]; catalogImages?: Record<string, string>; children: ReactNode }) {
     const resolver = useMemo<MarkdownLinkResolver>(
         () => ({
             render: (href, label) => {
+                const catalog = parseMentionHref(href)
+                if (catalog) return <CatalogMentionBadge id={catalog.id} type={catalog.type} label={labelOf(label)} />
                 const target = parseJournalLink(href)
                 if (!target) return null
                 if ("noteId" in target) {
@@ -49,7 +52,7 @@ export function JournalLinks({ campaignId, mentions, images = NONE, children }: 
         [campaignId],
     )
     return (
-        <JournalMentionsProvider mentions={mentions} images={images}>
+        <JournalMentionsProvider mentions={mentions} images={images} catalogImages={catalogImages}>
             <MarkdownLinkContext.Provider value={resolver}>{children}</MarkdownLinkContext.Provider>
         </JournalMentionsProvider>
     )
@@ -182,7 +185,7 @@ const MasterReader = createContext(false)
  * Texto do diário: Markdown com menções, imagens e blocos. Com `entry` e as ações do mestre, os blocos reveláveis e as
  * tarefas mudam direto na leitura.
  */
-export function JournalBody({ campaignId, mentions, images, entry, children }: { campaignId: string; mentions: readonly JournalMentionDto[]; images?: readonly JournalAttachmentDto[]; entry?: JournalEntryDto; children: string }) {
+export function JournalBody({ campaignId, mentions, images, catalogImages, entry, children }: { campaignId: string; mentions: readonly JournalMentionDto[]; images?: readonly JournalAttachmentDto[]; catalogImages?: Record<string, string>; entry?: JournalEntryDto; children: string }) {
     const master = useJournalMaster()
     const change = useJournalBlockAction(campaignId)
     const [revealing, setRevealing] = useState<string | null>(null)
@@ -203,7 +206,7 @@ export function JournalBody({ campaignId, mentions, images, entry, children }: {
         <CampaignContext.Provider value={campaignId}>
             <MasterReader.Provider value={Boolean(entry?.master)}>
                 <BodyActionsContext.Provider value={actions}>
-                    <JournalLinks campaignId={campaignId} mentions={mentions} images={images}>
+                    <JournalLinks campaignId={campaignId} mentions={mentions} images={images} catalogImages={catalogImages}>
                         <Markdown lineAction={null} components={COMPONENTS} remarkPlugins={PLUGINS}>
                             {children}
                         </Markdown>

@@ -21,8 +21,9 @@ export async function stateDto(viewer: JournalViewer, doc: JournalStateDoc | nul
     // O mestre edita o rascunho: os badges do que só está nele também vão, com o texto como ele escreveu.
     const draft = viewer.owner && doc?.draft ? (await projectTexts(viewer, KEYS.map((key) => fields(doc.draft)[key]))).items : []
     const mentions = new Map([...items, ...draft].flatMap((item) => item.mentions).map((mention) => [mention.id, mention]))
+    const catalogImages = Object.assign({}, ...[...items, ...draft].map((item) => item.catalogImages)) as Record<string, string>
     const texts = Object.fromEntries(KEYS.map((key, index) => [key, items[index]!.text])) as unknown as JournalStateFields
-    const dto: JournalStateDto = { ...texts, mentions: [...mentions.values()], publishedAt: doc?.publication?.publishedAt ? new Date(doc.publication.publishedAt).toISOString() : null }
+    const dto: JournalStateDto = { ...texts, mentions: [...mentions.values()], ...(Object.keys(catalogImages).length ? { catalogImages } : {}), publishedAt: doc?.publication?.publishedAt ? new Date(doc.publication.publishedAt).toISOString() : null }
     if (viewer.owner) dto.draft = { ...fields(doc?.draft), dirty: Boolean(doc?.dirty), revision: doc?.revision ?? 0 }
     return dto
 }

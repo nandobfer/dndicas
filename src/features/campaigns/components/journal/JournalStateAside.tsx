@@ -56,7 +56,7 @@ export function JournalStateAside({ summary, color, preparing = false }: { summa
                 state={working ?? summary.state}
                 color={color}
                 renderText={(text) => (
-                    <JournalBody campaignId={summary.campaignId} mentions={summary.state.mentions}>
+                    <JournalBody campaignId={summary.campaignId} mentions={summary.state.mentions} catalogImages={summary.state.catalogImages}>
                         {text}
                     </JournalBody>
                 )}
@@ -87,7 +87,7 @@ export function JournalStateAside({ summary, color, preparing = false }: { summa
                     ) : undefined
                 }
             />
-            {editing && draft && <JournalStateEditor campaignId={summary.campaignId} draft={draft} mentions={summary.state.mentions} onClose={() => setEditing(false)} />}
+            {editing && draft && <JournalStateEditor campaignId={summary.campaignId} draft={draft} mentions={summary.state.mentions} catalogImages={summary.state.catalogImages} onClose={() => setEditing(false)} />}
         </>
     )
 }
@@ -96,6 +96,7 @@ interface StateEditorProps {
     campaignId: string
     draft: NonNullable<JournalSummaryDto["state"]["draft"]>
     mentions: readonly JournalMentionDto[]
+    catalogImages?: Record<string, string>
     onClose: () => void
 }
 
@@ -107,7 +108,7 @@ export function JournalStateEditor(props: StateEditorProps) {
     )
 }
 
-function StateForm({ campaignId, draft, mentions, onClose }: StateEditorProps) {
+function StateForm({ campaignId, draft, mentions, catalogImages, onClose }: StateEditorProps) {
     const actions = useCampaignJournalActions(campaignId)
     const initial: JournalStateFieldsValue = { scene: draft.scene, location: draft.location, situation: draft.situation, pendingDecision: draft.pendingDecision }
     const [form, setForm] = useState(initial)
@@ -136,7 +137,7 @@ function StateForm({ campaignId, draft, mentions, onClose }: StateEditorProps) {
                 <GlassModalDescription>O grupo vê a versão publicada; o rascunho fica só com você até publicar.</GlassModalDescription>
                 <div className="mt-4 space-y-3">
                     {JOURNAL_STATE_FIELDS.map((field) => (
-                        <JournalMarkdownEditor key={field.key} campaignId={campaignId} id={`journal-state-${field.key}-input`} label={field.label} compact maxLength={JOURNAL_LIMITS.stateField} mentions={mentions} value={form[field.key]} onChange={(value) => setForm((current) => ({ ...current, [field.key]: value }))} />
+                        <JournalMarkdownEditor key={field.key} campaignId={campaignId} id={`journal-state-${field.key}-input`} label={field.label} compact maxLength={JOURNAL_LIMITS.stateField} mentions={mentions} catalogImages={catalogImages} value={form[field.key]} onChange={(value) => setForm((current) => ({ ...current, [field.key]: value }))} />
                     ))}
                     {conflict && (
                         <p className="text-xs text-amber-300" role="alert">

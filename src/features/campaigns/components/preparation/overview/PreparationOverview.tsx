@@ -130,7 +130,7 @@ function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: Pr
             {actions[data.next]()}
             {editing && draft && summary.data && (
                 <JournalMasterProvider summary={summary.data}>
-                    <JournalStateEditor campaignId={campaign.id} draft={draft} mentions={summary.data.state.mentions} onClose={() => setEditing(false)} />
+                    <JournalStateEditor campaignId={campaign.id} draft={draft} mentions={summary.data.state.mentions} catalogImages={summary.data.state.catalogImages} onClose={() => setEditing(false)} />
                 </JournalMasterProvider>
             )}
         </section>

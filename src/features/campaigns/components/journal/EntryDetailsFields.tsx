@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/opex/label"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { Checkbox } from "@/core/ui/checkbox"
 import { parseMentionHref } from "@/features/opex-agent/mentions"
-import { MentionBadge, MentionChip } from "@/features/rules/components/mention-badge"
+import { MentionChip } from "@/features/rules/components/mention-badge"
 import { cn } from "@/lib/utils"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../journal/constants"
 import { canShareDetail, DETAIL_TARGET_KINDS, detailFieldsOf, JOURNAL_DETAIL_LABELS, JOURNAL_DETAIL_LIMITS as L, type JournalDetailField, type JournalDetails } from "../../journal/details"
@@ -18,6 +18,7 @@ import type { JournalMentionDto } from "../../journal/types"
 import { useMapSearch } from "../../hooks/useJournalMentions"
 import { CatalogPicker } from "./CatalogPicker"
 import { SearchFailure } from "./editor/MentionOption"
+import { CatalogMentionBadge } from "./entity/CatalogMentionBadge"
 import { useJournalMentions } from "./entity/entity-context"
 import { JournalMentionBadge } from "./entity/JournalMentionBadge"
 import { MentionDrop, MentionField } from "./MentionField"
@@ -182,7 +183,7 @@ export function EntryDetailsFields({ campaignId, kind, self, value, onChange, on
                             const name = item.kind === "entry" ? (mentions?.find(item.id)?.title ?? "Registro removido") : names[item.id] || "Saiu do catálogo"
                             return (
                                 <li key={`${item.kind}:${item.id}`} className="flex items-center gap-2">
-                                    <span className="min-w-0 flex-1">{item.kind === "entry" ? badge(item.id) : names[item.id] ? <MentionBadge id={item.id} type={MONSTER} label={name} /> : <MentionChip label={name} type={MONSTER} muted />}</span>
+                                    <span className="min-w-0 flex-1">{item.kind === "entry" ? badge(item.id) : names[item.id] ? <CatalogMentionBadge id={item.id} type={MONSTER} label={name} /> : <MentionChip label={name} type={MONSTER} muted />}</span>
                                     <Input
                                         type="number"
                                         min={1}

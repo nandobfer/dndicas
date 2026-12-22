@@ -84,14 +84,16 @@ O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módu
 - **Privacidade.** `publicText` (`server/journal/blocks.ts`) retira os blocos ocultos antes de gerar corpo, busca e `refs`, e
   recusa a publicação (400 `HIDDEN_BLOCK`) se sobrar um marcador. Toda leitura nova do texto publicado parte de `publication`,
   nunca de `draft` nem de `sealed`. Imagem que só aparece em bloco oculto sai dos anexos, da galeria e da rota de arquivos.
+  Definições (`[x]: …`, notas de rodapé) que o texto visível não cita saem junto, e definição sem uso não conta como imagem.
 - **Revelar e ocultar** mudam só o bloco na publicação; as outras edições do rascunho esperam "Publicar correção". Tarefa
   marcada na leitura muda só o rascunho. Tudo com `If-Match`.
 - **Apelido secreto** usado como rótulo vira o título publicado do alvo. Se for o apelido da própria entrada, o link cai junto.
 - **Alvo que o leitor não vê** vira texto. `master.unseen` lista esses nomes na confirmação de publicação.
-- **Ao salvar** (`normalizeBody`): referência nova que não existe na campanha vira texto, com aviso; a que já estava no
-  rascunho fica, mesmo apagada.
+- **Ao salvar** (`normalizeBody`): referência nova que não existe na campanha ou no catálogo (`catalogEntities`, tipo e id) vira
+  texto, com aviso; no catálogo, rótulo diferente do nome vira o nome. A que já estava no rascunho fica, mesmo apagada.
 - **Notas e situação atual** aceitam menções, tarefas e tabelas, mas o servidor recusa blocos do mestre ali.
 - A resposta de cada entrada já traz `mentions` (tipo, título, situação, retrato): os badges não fazem consulta própria.
+  `catalogImages` (`Tipo:id` → miniatura) faz o mesmo pelas menções do catálogo; sem miniatura, o badge usa o ícone do tipo.
 - **Tooltip** (`entries/:id/preview`, `server/journal/preview.ts`): o DTO do leitor com o texto resumido, a última aparição
   (capítulo ou acontecimento visível mais recente) e a ficha. O jogador só recebe a ficha que já pode ler e cujo nome é o título
   ou um apelido público.
@@ -128,10 +130,12 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   "Trecho mantido como texto". Não troque pelo `@tiptap/markdown`: ele usa outro parser e descarta o que não conhece. Se o
   editor não carregar ou o texto não couber no esquema, fica o campo de texto simples ("Editar como texto").
 - **`@`** (`MentionSuggestion`): Campanha e depois Catálogo, cada um com a própria falha. Homônimos se distinguem por tipo,
-  situação e, no empate, pelo fim do id. "Criar" pede só o tipo e o registro nasce privado.
+  situação e, no empate, pelo fim do id. "Criar" pede só o tipo e o registro nasce privado. Enquanto a busca não alcança o
+  termo digitado, as opções do termo anterior ficam desativadas (`stale`), no clique e no teclado.
 - **Badge, tooltip e menu** (`entity/`): `JournalMentionBadge` sobre o `EntityPopover` das regras. Detalhes, ficha e edição
   abrem em janelas empilhadas no `JournalMasterProvider`, que também atende o jogador, sem as ações do mestre. O editor de baixo
-  continua montado, com texto e seleção.
+  continua montado, com texto e seleção. No editor, com a menção selecionada: seta para baixo abre a prévia, Enter os detalhes e
+  Shift+F10 o menu; Escape volta ao texto.
 - **Arrastar**: a menção leva `application/x-campaign-mention` e pode ser solta no texto, nas relações e nos campos de
   detalhe; com ficha vinculada, também na mesa. Todo destino tem um item equivalente no menu.
 - Fontes: `SourcePicker` no editor vincula uma sessão gravada real a uma entrada nova ou existente, com momento opcional.
@@ -153,6 +157,8 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts`, `list_campaign_sessions` e
   `get_campaign_session_analysis` (só o publicado, ver [Análise das sessões](campaign-session-analysis.md)). O `campaignId` vem sempre do escopo, nunca do
   modelo. O mestre também vê rascunhos (marcados como tal).
+- `journalRefs.blocks` (`<entrada>/<bloco>`) guarda os blocos revelados que o jogador recebeu: ocultar de novo redige as respostas
+  que os leram e interrompe o turno em andamento, mesmo com a entrada publicada.
 - Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos
   links do corpo, o item que sustenta `haMais` e cada entrada ou nota contada (`visibleSources`). Ferramenta nova segue a
   mesma regra. Consequência: despublicar, restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.

@@ -33,6 +33,7 @@ export async function noteDtos(viewer: JournalViewer, docs: JournalNoteDoc[]): P
             title: doc.title,
             body: items[index]!.text,
             mentions: items[index]!.mentions,
+            catalogImages: items[index]!.catalogImages,
             entry: entry && doc.entryId ? { id: doc.entryId, kind: entry.kind, title: entry.title } : null,
             sharedWithMaster: doc.sharedWithMaster,
             shared,

@@ -117,6 +117,59 @@ describe("menção com @", () => {
         await waitFor(() => expect(text).toContain("[Luz](#mention:Magia:s1)"))
     })
 
+    it("opção do termo anterior não pode ser escolhida enquanto a busca nova não chega", async () => {
+        const read = http.get.getMockImplementation()!
+        let finish = () => {}
+        http.get.mockImplementation(async (url: string, config?: { params?: { q?: string } }) => {
+            const term = config?.params?.q
+            if (!url.endsWith("/mentions") || !term) return read(url)
+            if (term === "dalva") return ok([option(ID(5), "Dalva")])
+            await new Promise<void>((resolve) => (finish = resolve))
+            return ok([option(ID(6), "Dario")])
+        })
+        const editor = await open()
+        type(editor, "@dalva")
+        const list = await screen.findByTestId("journal-mention-list")
+        await waitFor(() => expect(within(list).getByRole("option", { name: /Dalva/ }).getAttribute("aria-disabled")).toBeNull())
+
+        const to = editor.state.selection.to
+        act(() => void editor.chain().focus().insertContentAt({ from: to - 3, to }, "rio").run())
+        const tryStale = () => {
+            fireEvent.click(within(list).getByRole("option", { name: /Dalva/ }))
+            press(editor, "Enter")
+        }
+        // No intervalo da digitação e depois com a consulta nova em andamento.
+        await waitFor(() => expect(within(list).getByRole("option", { name: /Dalva/ }).getAttribute("aria-disabled")).toBe("true"))
+        expect(http.get.mock.calls.some(([, config]) => config?.params?.q === "dario")).toBe(false)
+        tryStale()
+        await waitFor(() => expect(http.get.mock.calls.some(([, config]) => config?.params?.q === "dario")).toBe(true))
+        tryStale()
+        expect(text).toBe("@dario")
+
+        await act(async () => finish())
+        fireEvent.click(await within(list).findByRole("option", { name: /Dario/ }))
+        await waitFor(() => expect(text).toContain(`[Dario](#diario:npc:${ID(6)})`))
+        expect(text).not.toContain(ID(5))
+    })
+
+    it("o catálogo mostra a miniatura, ou o ícone do tipo, na lista e no badge", async () => {
+        catalog.mockResolvedValue([
+            { id: "m1", type: "Monstro", name: "Lobo", label: "Lobo", image: "https://img.test/lobo.png" },
+            { id: "s1", type: "Magia", name: "Lobo espiritual", label: "Lobo espiritual" },
+        ])
+        const editor = await open()
+        type(editor, "@lobo")
+        const list = await screen.findByTestId("journal-mention-list")
+        const wolf = await within(list).findByRole("option", { name: /^Lobo ?Monstro/ })
+        const spell = within(list).getByRole("option", { name: /Lobo espiritual/ })
+        expect(wolf.querySelector("img")?.getAttribute("src")).toBe("https://img.test/lobo.png")
+        expect(spell.querySelector("img")).toBeNull()
+        expect(spell.querySelector("svg.lucide-wand")).toBeTruthy()
+        fireEvent.click(wolf)
+        await waitFor(() => expect(text).toContain("[Lobo](#mention:Monstro:m1)"))
+        await waitFor(() => expect(editor.view.dom.querySelector("[data-entity-trigger] img")?.getAttribute("src")).toBe("https://img.test/lobo.png"))
+    })
+
     it("Escape fecha só a lista e mantém o que foi digitado", async () => {
         const editor = await open()
         type(editor, "@ana")
@@ -300,6 +353,18 @@ describe("leitura dos blocos", () => {
         expect((screen.getByRole("checkbox") as HTMLButtonElement).disabled).toBe(true)
     })
 
+    it("a menção do catálogo leva a miniatura que veio com a entrada, ou o ícone do tipo", () => {
+        renderWithQueryClient(
+            <JournalBody campaignId="c1" mentions={[]} catalogImages={{ "Monstro:m1": "https://img.test/lobo.png" }}>
+                {"Um [Lobo](#mention:Monstro:m1) e a magia [Luz](#mention:Magia:s1)."}
+            </JournalBody>,
+        )
+        const badge = (name: string) => screen.getByText(name).closest("[data-entity-trigger]")!
+        expect(badge("Lobo").querySelector("img")?.getAttribute("src")).toBe("https://img.test/lobo.png")
+        expect(badge("Luz").querySelector("img")).toBeNull()
+        expect(badge("Luz").querySelector("svg.lucide-wand")).toBeTruthy()
+    })
+
     it("alvo que não existe mais fica como texto, sem link", () => {
         renderWithQueryClient(
             <JournalBody campaignId="c1" mentions={[]}>
@@ -343,5 +408,28 @@ describe("teclado no texto", () => {
         press(editor, "Enter")
         expect(await screen.findByTestId(`journal-entry-window-${CITY}`)).toBeTruthy()
         expect(editor.state.doc.childCount).toBe(1)
+    })
+
+    it("seta para baixo sobre a menção selecionada abre a prévia, e Escape volta ao mesmo ponto do texto", async () => {
+        const editor = await open(`Em [Porto Cinza](#diario:location:${CITY}) chove`)
+        act(() => {
+            editor.view.focus()
+            editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 4)))
+        })
+        press(editor, "ArrowDown")
+        const preview = await screen.findByText("Cidade fria.")
+        expect(screen.queryByTestId(`journal-entry-window-${CITY}`)).toBeNull()
+        fireEvent.keyDown(preview, { key: "Escape" })
+        await waitFor(() => expect(screen.queryByText("Cidade fria.")).toBeNull())
+        await waitFor(() => expect(document.activeElement).toBe(editor.view.dom))
+        expect(editor.state.selection).toBeInstanceOf(NodeSelection)
+        expect(editor.state.selection.from).toBe(4)
+    })
+
+    it("sem menção selecionada, a seta para baixo continua movendo o cursor", async () => {
+        const editor = await open("Só texto")
+        act(() => void editor.commands.focus("start"))
+        press(editor, "ArrowDown")
+        expect(http.get.mock.calls.some(([url]) => String(url).endsWith("/preview"))).toBe(false)
     })
 })

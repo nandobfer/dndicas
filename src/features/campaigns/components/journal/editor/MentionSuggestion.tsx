@@ -29,26 +29,28 @@ export function insertMention(editor: Editor, range: Range, { href, label }: Pic
     editor.view.dispatch(tr.replaceWith(from, to, [schema.nodes.journalMention!.create({ href, label }), ...(spaced ? [] : [schema.text(" ")])]).scrollIntoView())
 }
 
-type Row = { type: "choice"; choice: MentionChoice } | { type: "create" } | { type: "kind"; kind: WorldKind }
+/** `stale`: a opção ainda é a do termo anterior e não pode ser escolhida. */
+type Row = { type: "choice"; choice: MentionChoice; stale: boolean } | { type: "create" } | { type: "kind"; kind: WorldKind }
 
 function MentionList({ campaignId, editor, bridge, state, canCreate, onPick, onCreate }: { campaignId: string; editor: Editor; bridge: SuggestionBridge; state: MentionQuery; canCreate: boolean; onPick: (choice: MentionChoice) => void; onCreate: (title: string, kind: WorldKind) => void }) {
     const listId = useId()
     const title = state.query.replace(/\s+/g, " ").trim()
-    const { campaign, catalog, pending, query } = useMentionChoices(campaignId, title)
+    const { campaign, catalog, query } = useMentionChoices(campaignId, title)
     const [creating, setCreating] = useState<string | null>(null)
     const [active, setActive] = useState<{ scope: string; index: number } | null>(null)
     const choosing = creating === title
     const creatable = canCreate && title.length >= CREATE_MIN && title.length <= JOURNAL_LIMITS.title
     const rows: Row[] = choosing
         ? WORLD_KINDS.map((kind) => ({ type: "kind", kind }))
-        : [...[...campaign.choices, ...catalog.choices].map((choice): Row => ({ type: "choice", choice })), ...(creatable ? [{ type: "create" } as const] : [])]
+        : [...[campaign, catalog].flatMap(({ choices, stale }) => choices.map((choice): Row => ({ type: "choice", choice, stale }))), ...(creatable ? [{ type: "create" } as const] : [])]
     const scope = `${choosing}:${title}`
     // "Criar" nunca é a escolha automática: Enter depois de um "@" solto continua quebrando a linha.
     const index = active?.scope === scope ? Math.min(active.index, rows.length - 1) : rows[0] && rows[0].type !== "create" ? 0 : -1
     const activeId = index < 0 ? null : `${listId}-${index}`
     const select = (row: Row) => {
-        if (row.type === "choice") onPick(row.choice)
-        else if (row.type === "create") setCreating(title)
+        if (row.type === "choice") {
+            if (!row.stale) onPick(row.choice)
+        } else if (row.type === "create") setCreating(title)
         else onCreate(title, row.kind)
     }
     useEffect(() => {
@@ -62,8 +64,7 @@ function MentionList({ campaignId, editor, bridge, state, canCreate, onPick, onC
             if (event.key !== "Enter" && event.key !== "Tab") return false
             const row = rows[index]
             if (!row) return false
-            // A lista ainda é a do termo anterior: não escolhe o errado.
-            if (row.type !== "choice" || !pending) select(row)
+            select(row)
             return true
         })
         return () => bridge.onKey(() => false)
@@ -86,7 +87,8 @@ function MentionList({ campaignId, editor, bridge, state, canCreate, onPick, onC
             id={`${listId}-${position}`}
             role="option"
             aria-selected={position === index}
-            className={cn(OPTION, position === index ? "bg-white/15" : "hover:bg-white/[0.07]")}
+            aria-disabled={(row.type === "choice" && row.stale) || undefined}
+            className={cn(OPTION, position === index ? "bg-white/15" : "hover:bg-white/[0.07]", row.type === "choice" && row.stale && "cursor-progress opacity-50")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => select(row)}
         >
@@ -155,7 +157,7 @@ function KindLabel({ kind }: { kind: WorldKind }) {
 }
 
 /** Lista do `@`: o foco nunca sai do texto; a criação guarda o lugar enquanto o mestre continua escrevendo. */
-export function MentionSuggestion({ campaignId, editor, bridge, canCreate, onMention }: { campaignId: string; editor: Editor; bridge: SuggestionBridge; canCreate: boolean; onMention: (mention: JournalMentionDto) => void }) {
+export function MentionSuggestion({ campaignId, editor, bridge, canCreate, onMention, onCatalogImage }: { campaignId: string; editor: Editor; bridge: SuggestionBridge; canCreate: boolean; onMention: (mention: JournalMentionDto) => void; onCatalogImage: (href: string, image: string) => void }) {
     const [state, setState] = useState<MentionQuery | null>(null)
     const { createEntry } = useCampaignJournalActions(campaignId)
     useEffect(() => {
@@ -169,6 +171,7 @@ export function MentionSuggestion({ campaignId, editor, bridge, canCreate, onMen
     const pick = (choice: MentionChoice) => {
         if (!state) return
         if (choice.mention) onMention(choice.mention)
+        if (choice.image) onCatalogImage(choice.href, choice.image)
         insertMention(editor, state.range, choice)
     }
     const create = (title: string, kind: WorldKind) => {

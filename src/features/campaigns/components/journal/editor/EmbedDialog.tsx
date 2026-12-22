@@ -17,17 +17,19 @@ import { MentionOption, OPTION, SearchFailure } from "./MentionOption"
 
 function MentionPicker({ campaignId, chosen, onPick }: { campaignId: string; chosen: readonly string[]; onPick: (choice: MentionChoice) => void }) {
     const [term, setTerm] = useState("")
-    const { campaign, catalog, pending, query } = useMentionChoices(campaignId, term)
-    const choices = [...campaign.choices, ...catalog.choices].filter((choice) => !chosen.includes(choice.href))
+    const { campaign, catalog, query } = useMentionChoices(campaignId, term)
+    const pending = campaign.stale || catalog.stale || campaign.loading || catalog.loading
+    // Enquanto a busca não alcança o termo digitado, as opções do termo anterior aparecem, mas não podem ser escolhidas.
+    const choices = [campaign, catalog].flatMap(({ choices: found, stale }) => found.flatMap((choice) => (chosen.includes(choice.href) ? [] : { choice, stale })))
     return (
         <div className="space-y-1">
             <Input value={term} onChange={(event) => setTerm(event.target.value)} placeholder="Buscar na campanha e no catálogo…" aria-label="Buscar na campanha e no catálogo" maxLength={JOURNAL_LIMITS.queryMax} />
             {campaign.error && <SearchFailure onRetry={campaign.retry}>A busca na campanha falhou.</SearchFailure>}
             {catalog.error && <SearchFailure onRetry={catalog.retry}>A busca no catálogo falhou.</SearchFailure>}
             <ul className="max-h-60 overflow-auto rounded-lg border border-white/10 p-1 glass-scrollbar" aria-label="Resultados" aria-busy={pending}>
-                {choices.map((choice) => (
+                {choices.map(({ choice, stale }) => (
                     <li key={choice.href}>
-                        <button type="button" className={cn(OPTION, "hover:bg-white/[0.07]")} onClick={() => onPick(choice)}>
+                        <button type="button" aria-disabled={stale || undefined} className={cn(OPTION, "hover:bg-white/[0.07]", stale && "cursor-progress opacity-50")} onClick={() => !stale && onPick(choice)}>
                             <MentionOption choice={choice} />
                         </button>
                     </li>
@@ -46,7 +48,7 @@ const TEXTS = {
 }
 
 /** Conteúdo de um bloco visual: o que aparece, em que ordem e com que legenda. */
-export function EmbedDialog({ campaignId, value, onApply, onMention, onClose }: { campaignId: string; value: EmbedValue; onApply: (value: EmbedValue) => void; onMention: (mention: JournalMentionDto) => void; onClose: () => void }) {
+export function EmbedDialog({ campaignId, value, onApply, onMention, onCatalogImage, onClose }: { campaignId: string; value: EmbedValue; onApply: (value: EmbedValue) => void; onMention: (mention: JournalMentionDto) => void; onCatalogImage: (href: string, image: string) => void; onClose: () => void }) {
     const [title, setTitle] = useState(value.title)
     const [items, setItems] = useState<EmbedItem[]>(value.items)
     const images = value.kind === "imagem" || value.kind === "galeria"
@@ -59,6 +61,7 @@ export function EmbedDialog({ campaignId, value, onApply, onMention, onClose }: 
         })
     const pick = (choice: MentionChoice) => {
         if (choice.mention) onMention(choice.mention)
+        if (choice.image) onCatalogImage(choice.href, choice.image)
         const item = { ref: choice.href, label: choice.label }
         setItems((current) => (value.kind === "ficha" ? [item] : [...current, item]))
     }

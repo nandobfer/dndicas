@@ -60,6 +60,8 @@ interface Mentions {
     find: (id: string) => JournalMentionDto | undefined
     missing: (id: string) => boolean
     image: (id: string) => JournalAttachmentDto | undefined
+    /** Miniatura de uma entidade do catálogo. */
+    catalogImage: (type: string, id: string) => string | undefined
 }
 const MentionsContext = createContext<Mentions | null>(null)
 export const useJournalMentions = () => useContext(MentionsContext)
@@ -67,12 +69,13 @@ export const useJournalMentions = () => useContext(MentionsContext)
 const NONE: readonly never[] = []
 
 /** Dados dos badges e imagens de um texto já filtrado pelo servidor: o que não veio aqui não existe mais para o leitor. */
-export function JournalMentionsProvider({ mentions, images = NONE, missing, children }: { mentions: readonly JournalMentionDto[]; images?: readonly JournalAttachmentDto[]; /** No editor, só o que já faltava ao abrir conta como apagado. */ missing?: ReadonlySet<string>; children: ReactNode }) {
+export function JournalMentionsProvider({ mentions, images = NONE, catalogImages, missing, children }: { mentions: readonly JournalMentionDto[]; images?: readonly JournalAttachmentDto[]; /** Por `Tipo:id`; sem elas, valem as do texto em volta. */ catalogImages?: Readonly<Record<string, string>>; /** No editor, só o que já faltava ao abrir conta como apagado. */ missing?: ReadonlySet<string>; children: ReactNode }) {
+    const outer = useJournalMentions()?.catalogImage
     const value = useMemo<Mentions>(() => {
         const byId = new Map(mentions.map((mention) => [mention.id, mention]))
         const files = new Map(images.map((image) => [image.id, image]))
-        return { find: (id) => byId.get(id), missing: (id) => (missing ? missing.has(id) && !byId.has(id) : !byId.has(id)), image: (id) => files.get(id) }
-    }, [mentions, images, missing])
+        return { find: (id) => byId.get(id), missing: (id) => (missing ? missing.has(id) && !byId.has(id) : !byId.has(id)), image: (id) => files.get(id), catalogImage: (type, id) => catalogImages?.[`${type}:${id}`] ?? outer?.(type, id) }
+    }, [mentions, images, catalogImages, missing, outer])
     return <MentionsContext.Provider value={value}>{children}</MentionsContext.Provider>
 }
 

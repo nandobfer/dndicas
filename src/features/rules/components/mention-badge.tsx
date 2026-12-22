@@ -39,6 +39,8 @@ interface MentionBadgeProps {
     delayDuration?: number
     /** Fora da ordem do Tab dentro dos editores, onde a menção é parte do texto. */
     focusable?: boolean
+    icon?: React.ReactNode
+    imageUrl?: string | null
 }
 
 export function MentionContent({
@@ -377,11 +379,11 @@ export const MentionChip = React.forwardRef<HTMLSpanElement, MentionChipProps>(f
     )
 })
 
-export function MentionBadge({ id, label, type = "Regra", className, delayDuration = 400, focusable = true }: MentionBadgeProps) {
+export function MentionBadge({ id, label, type = "Regra", className, delayDuration = 400, focusable = true, icon, imageUrl }: MentionBadgeProps) {
     return (
         <span className={cn("inline-flex relative group/mention mx-0.5 align-middle", className)}>
             <EntityPreviewTooltip entityId={id} entityType={type} delayDuration={delayDuration} label={label.replace(PLAIN_LABEL, "")}>
-                <MentionChip label={label} type={type} delayDuration={delayDuration} role="button" tabIndex={focusable ? 0 : -1} />
+                <MentionChip label={label} type={type} icon={icon} imageUrl={imageUrl} delayDuration={delayDuration} role="button" tabIndex={focusable ? 0 : -1} />
             </EntityPreviewTooltip>
         </span>
     )

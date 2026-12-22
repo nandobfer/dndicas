@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Checkbox } from "@/core/ui/checkbox"
 import { parseMentionHref } from "@/features/opex-agent/mentions"
-import { MentionBadge, MentionChip } from "@/features/rules/components/mention-badge"
+import { MentionChip } from "@/features/rules/components/mention-badge"
 import { cn } from "@/lib/utils"
 import { JOURNAL_BLOCK_LABELS, type JournalBlockKind } from "../../../journal/blocks"
 import { MENTION_DRAG_TYPE, mentionMarkdown } from "../../../journal/entity-visuals"
 import { parseJournalLink } from "../../../journal/links"
 import { blockToMarkdown, type EmbedItem, type EmbedKind } from "../../../journal/markdown-doc"
 import type { JournalAttachmentDto, JournalMentionDto } from "../../../journal/types"
+import { CatalogMentionBadge } from "../entity/CatalogMentionBadge"
 import { JournalMentionBadge } from "../entity/JournalMentionBadge"
 import { BLOCK_ICONS, BLOCK_TONES, JournalBody } from "../JournalBody"
 
@@ -58,7 +59,7 @@ export function MentionView({ node, selected, getPos }: NodeViewProps) {
     return (
         <NodeViewWrapper as="span" className={cn("inline", selected && "rounded-md ring-2 ring-primary/70")}>
             <span draggable={!entry || "noteId" in entry} onDragStart={start} onDragEnd={() => ui.onMentionDrag(null)}>
-                {entry && "entryId" in entry ? <JournalMentionBadge campaignId={ui.campaignId} id={entry.entryId} kind={entry.kind} label={label} focusable={false} /> : catalog ? <MentionBadge id={catalog.id} type={catalog.type} label={label} focusable={false} /> : <MentionChip label={label} type="Nota" />}
+                {entry && "entryId" in entry ? <JournalMentionBadge campaignId={ui.campaignId} id={entry.entryId} kind={entry.kind} label={label} focusable={false} /> : catalog ? <CatalogMentionBadge id={catalog.id} type={catalog.type} label={label} focusable={false} /> : <MentionChip label={label} type="Nota" />}
             </span>
         </NodeViewWrapper>
     )

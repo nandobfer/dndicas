@@ -5,6 +5,8 @@ import { JournalEntries } from "@/features/campaigns/models/journal"
 import { Maps } from "@/features/campaigns/models/maps"
 import { Assets } from "@/features/campaigns/models/media"
 import { Npcs } from "@/features/campaigns/models/preparation"
+import { CharacterClass } from "@/features/classes/models/character-class"
+import { Spell } from "@/features/spells/models/spell"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalMentionOption, JournalPreviewDto } from "@/features/campaigns/journal/types"
 import { journalEntryRefs } from "@/lib/db/migrations/journal-entry-refs"
 import { addEntry, addNpc, editEntry, journal, op, publishEntry, read, setupWorld, world } from "../world/fixture"
@@ -49,6 +51,39 @@ describe("blocos privados e reveláveis", () => {
         expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
         // O mestre continua vendo tudo.
         expect((await seen(entry.id, U.gm)).body).toContain("traidor")
+    })
+
+    it.each([
+        ["solta no fim do texto", (id: string) => `[mapa]: #diario-imagem:${id} "Mapa do cofre"`],
+        ["dentro de uma nota de rodapé que só o bloco cita", (id: string) => `[^n]: Atrás do cofre. ![x](#diario-imagem:${id})\n\n[mapa]: #diario-imagem:${id}`],
+    ])("imagem de bloco oculto com a definição %s não chega ao jogador", async (_form, tail) => {
+        const hidden = await image("Mapa do cofre")
+        const entry = await published({ kind: "location", title: "Cripta", body: `A cripta.\n\n> [!segredo] O duque\n> ![Cofre][mapa] Veja.[^n]\n\n${tail(hidden)}`, attachments: [hidden] })
+        const all = await everything(entry.id)
+        expect(all).toContain("A cripta.")
+        expect(all).not.toContain(hidden)
+        expect(all).not.toMatch(/cofre|duque/i)
+        expect((await seen(entry.id)).images.map((file) => file.id)).not.toContain(hidden)
+        expect((await preview(entry.id)).entry.images.map((file) => file.id)).not.toContain(hidden)
+        expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
+        expect((await seen(entry.id, U.gm)).images.map((file) => file.id)).toContain(hidden)
+    })
+
+    it("definição repetida que nada usa também não sai", async () => {
+        const [open, hidden] = [await image("Fachada"), await image("Mapa do cofre")]
+        const entry = await published({ kind: "location", title: "Cripta", body: `![Fachada][mapa]\n\n[mapa]: #diario-imagem:${open}\n\n[mapa]: #diario-imagem:${hidden} "Mapa do cofre"` })
+        const all = await everything(entry.id)
+        expect(all).toContain(open)
+        expect(all).not.toContain(hidden)
+        expect(all).not.toMatch(/cofre/i)
+        expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
+    })
+
+    it("imagem por referência continua funcionando no texto visível", async () => {
+        const open = await image("Fachada")
+        const entry = await published({ kind: "location", title: "Cripta", body: `![Fachada][f]\n\n[f]: #diario-imagem:${open}` })
+        expect((await seen(entry.id)).images.map((file) => file.id)).toEqual([open])
+        expect((await journal(`entries/${entry.id}/attachments/${open}`, "GET", undefined, { as: U.A })).status).toBe(200)
     })
 
     it("revelar leva só o bloco: as outras edições do rascunho esperam a próxima publicação", async () => {
@@ -175,6 +210,34 @@ describe("menções", () => {
         expect(kept.removedLinks).toBeUndefined()
         expect(kept.body).toContain(`#diario:npc:${target.id}`)
         expect(kept.mentions).toEqual([])
+    })
+
+    it("o filtro por tipo usa o tipo que cada um vê", async () => {
+        const entry = await published({ kind: "npc", title: "Ireena" })
+        await editEntry(entry.id, entry.revision, { kind: "character", title: "Ireena", visibility: party })
+        const ids = async (kind: string, as: string) => ((await read(journal(`mentions?q=ireena&kind=${kind}`, "GET", undefined, { as }))) as JournalMentionOption[]).map((item) => item.id)
+        expect([await ids("npc", U.A), await ids("character", U.A)]).toEqual([[entry.id], []])
+        expect([await ids("npc", U.gm), await ids("character", U.gm)]).toEqual([[], [entry.id]])
+    })
+
+    it("menção nova ao catálogo confere tipo, identidade e rótulo; a antiga fica", async () => {
+        const spell = async (name: string, over = {}) => String((await Spell.collection.insertOne({ name, status: "active", ...over } as never)).insertedId)
+        const [light, off] = [await spell("Luz", { originalName: "Light", image: "https://img.test/luz.png" }), await spell("Rascunho", { status: "inactive" })]
+        const subclass = new mongoose.Types.ObjectId()
+        const owner = String((await CharacterClass.collection.insertOne({ name: "Mago", status: "active", subclasses: [{ _id: subclass, name: "Evocador" }] } as never)).insertedId)
+        const cite = (type: string, id: string, label: string) => `[${label}](#mention:${encodeURIComponent(type)}:${encodeURIComponent(id)})`
+        const missing = "0123456789abcdef01234567"
+        const valid = [cite("Magia", light, "Luz"), cite("Magia", light, "Light"), cite("Subclasse", `subclass:${owner}:${subclass}`, "Evocador")]
+        const body = [...valid, cite("Magia", light, "Bola de Fogo"), cite("Item", light, "Tipo errado"), cite("Magia", missing, "Fantasma"), cite("Magia", off, "Inativa"), cite("Nada", light, "Tipo inventado")].join(" / ")
+        const created = (await addEntry({ kind: "chapter", title: "Um", body })) as unknown as JournalEntryDraftDto
+        expect(created.body).toBe([...valid, cite("Magia", light, "Luz"), "Tipo errado", "Fantasma", "Inativa", "Tipo inventado"].join(" / "))
+        expect(created.removedLinks).toEqual(["Tipo errado", "Fantasma", "Inativa", "Tipo inventado"])
+        expect(created.catalogImages).toEqual({ [`Magia:${light}`]: "https://img.test/luz.png" })
+
+        await Spell.collection.deleteOne({ _id: new mongoose.Types.ObjectId(light) } as never)
+        const kept = (await editEntry(created.id, created.revision, { kind: "chapter", title: "Um", body: `${created.body} Fim.` })) as JournalEntryDraftDto
+        expect(kept.removedLinks).toBeUndefined()
+        expect(kept.body).toBe(`${created.body} Fim.`)
     })
 
     it("imagem do texto tem de estar na biblioteca desta campanha", async () => {

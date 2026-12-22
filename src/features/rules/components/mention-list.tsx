@@ -5,7 +5,8 @@ import { entityColors } from "@/lib/config/colors"
 import { DebounceProgress } from "@/components/ui/debounce-progress"
 import { GlassPopover, GlassPopoverAnchor, GlassPopoverContent } from "@/components/ui/glass-popover"
 import { EntityPreviewPanel } from "./entity-preview-tooltip"
-import { Scroll, Sparkles, Zap, Wand, Sword, ShieldCheck, Box, Fingerprint, GraduationCap, Skull, type LucideIcon } from "lucide-react"
+import { Scroll } from "lucide-react"
+import { entityIcons } from "./entity-icons"
 import { MONSTER_TYPE_LABELS } from "@/features/monsters/components/monster-options"
 import type { MonsterType } from "@/features/monsters/types/monsters.types"
 
@@ -28,19 +29,6 @@ interface MentionListItem {
         [key: string]: unknown
     }
     [key: string]: unknown
-}
-
-const entityIcons: Record<string, LucideIcon> = {
-    Regra: Scroll,
-    Habilidade: Sparkles,
-    Talento: Zap,
-    Magia: Wand,
-    Classe: Sword,
-    Subclasse: GraduationCap,
-    Origem: ShieldCheck,
-    Item: Box,
-    Raça: Fingerprint,
-    Monstro: Skull,
 }
 
 const getMonsterTypeLabel = (value: unknown) => {

@@ -1,8 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useState, type ComponentType } from "react"
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react"
 import { Label } from "@/components/ui/opex/label"
 import { Textarea } from "@/components/ui/opex/textarea"
+import { parseMentionHref } from "@/features/opex-agent/mentions"
 import { cn } from "@/lib/utils"
 import { hasHiddenMarker, nodesOf, parseMarkdown } from "../../../journal/blocks"
 import { parseJournalLink } from "../../../journal/links"
@@ -35,6 +36,8 @@ interface Props {
     /** Dados das menções que o texto já tinha; sem eles, nenhuma conta como apagada. */
     mentions?: readonly JournalMentionDto[]
     images?: readonly JournalAttachmentDto[]
+    /** Miniaturas do catálogo que o texto já citava, por `Tipo:id`. */
+    catalogImages?: Record<string, string>
     /** Avisa de uma menção nova; sem ele, o próprio editor guarda os dados dela. */
     onMention?: (mention: JournalMentionDto) => void
     /** Imagens e blocos privados: só nas entradas do diário. */
@@ -48,12 +51,13 @@ type Loaded = ComponentType<VisualEditorProps>
  * Texto do diário com menções e blocos (DND-125). O editor visual vem sob demanda; se ele não carregar ou não puder
  * representar o texto sem perda, o mesmo Markdown continua editável no campo simples.
  */
-export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, onMention, entryBlocks = false, compact = false }: Props) {
+export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, catalogImages, onMention, entryBlocks = false, compact = false }: Props) {
     const canCreate = useJournalMaster() !== null
     const [Visual, setVisual] = useState<Loaded | null>(null)
     const [plain, setPlain] = useState(false)
     const [notice, setNotice] = useState<"load" | "unfit" | null>(null)
     const [learned, setLearned] = useState<readonly JournalMentionDto[]>(NONE)
+    const [pictures, setPictures] = useState<Record<string, string>>({})
     const [missing] = useState(() => (mentions ? missingIn(value, mentions) : new Set<string>()))
 
     useEffect(() => {
@@ -79,6 +83,11 @@ export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, 
         },
         [onMention],
     )
+    const learnCatalog = useCallback((href: string, image: string) => {
+        const entity = parseMentionHref(href)
+        if (entity) setPictures((current) => ({ ...current, [`${entity.type}:${entity.id}`]: image }))
+    }, [])
+    const thumbnails = useMemo(() => ({ ...catalogImages, ...pictures }), [catalogImages, pictures])
     const unfit = useCallback(() => {
         setNotice("unfit")
         setPlain(true)
@@ -106,7 +115,7 @@ export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, 
             {plain ? (
                 <Textarea id={id} rows={compact ? 3 : 10} className="font-mono text-xs" value={value} onChange={(event) => onChange(event.target.value)} />
             ) : Visual ? (
-                <Visual campaignId={campaignId} id={id} label={label} value={value} onChange={onChange} mentions={known} missing={missing} images={images} entryBlocks={entryBlocks} compact={compact} canCreate={canCreate} onMention={learn} onUnfit={unfit} />
+                <Visual campaignId={campaignId} id={id} label={label} value={value} onChange={onChange} mentions={known} missing={missing} images={images} catalogImages={thumbnails} entryBlocks={entryBlocks} compact={compact} canCreate={canCreate} onMention={learn} onCatalogImage={learnCatalog} onUnfit={unfit} />
             ) : (
                 <EditorSkeleton compact={compact} />
             )}

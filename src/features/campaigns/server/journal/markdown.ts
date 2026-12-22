@@ -2,6 +2,7 @@ import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
 import { JOURNAL_BLOCK_KINDS, textOf } from "../../journal/blocks"
+import { MENTION_HREF_PREFIX, parseMentionHref } from "@/features/opex-agent/mentions"
 import { parseJournalLink } from "../../journal/links"
 
 /**
@@ -110,6 +111,39 @@ export function rewriteJournalLinks(text: string, resolve: Resolve): string {
         const next = rewriteOnce(text, resolve)
         if (next === text) break
         text = next
+    }
+    return text
+}
+
+export interface CatalogRef {
+    type: string
+    id: string
+}
+
+/** Entidades do catálogo citadas no texto (`#mention:Tipo:id`), com a mesma leitura da tela. */
+export function catalogRefs(text: string): CatalogRef[] {
+    if (!text.includes(MENTION_HREF_PREFIX)) return []
+    const { nodes, urlOf } = nodesOf(text)
+    return nodes.flatMap((node) => (node.type === "link" || node.type === "linkReference" ? (parseMentionHref(urlOf(node)) ?? []) : []))
+}
+
+/** Confere cada menção do catálogo: `null` deixa só o texto; um rótulo diferente do atual entra no lugar dele. */
+export function rewriteCatalogRefs(text: string, resolve: (ref: CatalogRef, label: string) => string | null): string {
+    for (let pass = 0; pass < MAX_PASSES && text.includes(MENTION_HREF_PREFIX); pass++) {
+        const { nodes, urlOf } = nodesOf(text)
+        const edits = nodes.flatMap((node) => {
+            const href = urlOf(node)
+            const ref = node.type === "link" || node.type === "linkReference" ? parseMentionHref(href) : null
+            const start = node.position?.start.offset
+            const end = node.position?.end.offset
+            if (!ref || start === undefined || end === undefined) return []
+            const label = textOf(node)
+            const next = resolve(ref, label)
+            if (next === label) return []
+            return [{ start, end, value: next === null ? escapeLabel(label) : `[${escapeLabel(next)}](${href})` }]
+        })
+        if (!edits.length) break
+        text = applied(text, edits)
     }
     return text
 }

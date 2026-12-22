@@ -12,7 +12,7 @@ import type { JournalEntryKind } from "../../journal/constants"
 import { detailEntries, detailsOf, detailTexts, type JournalDetails } from "../../journal/details"
 import { entryLink, noteLink } from "../../journal/links"
 import type { JournalAttachmentDto, JournalDetailsDto, JournalEntryDraftDto, JournalEntryDto, JournalMentionDto, JournalParticipantDto } from "../../journal/types"
-import { catalogNames } from "./catalog"
+import { catalogImages, catalogNames } from "./catalog"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "./markdown"
 import { subjectKey, subjectRef } from "./subjects"
 import { contentOf, kindOf, journalVisibilityFilter, noteVisibilityFilter, visibleRecordings, type JournalViewer } from "./visibility"
@@ -122,8 +122,12 @@ export async function projectTexts(viewer: JournalViewer, texts: string[], extra
     const secrets = hideSecrets && !viewer.owner ? await targetSecrets(viewer.campaignId, texts) : undefined
     const refs = await visibleRefs(viewer, [...extraEntries, ...targets.flatMap((target) => target.entries)], targets.flatMap((target) => target.notes))
     const badges = new Map((await mentionDtos(viewer, refs.docs)).map((mention) => [mention.id, mention]))
-    return { refs, items: texts.map((text, index) => ({ text: rewriteLinks(text, refs, secrets), mentions: [...new Set(targets[index]!.entries)].flatMap((id) => badges.get(id) ?? []) })) }
+    const images = await catalogImages(texts)
+    return { refs, items: texts.map((text, index) => ({ text: rewriteLinks(text, refs, secrets), mentions: [...new Set(targets[index]!.entries)].flatMap((id) => badges.get(id) ?? []), ...imagesDto(images[index]!) })) }
 }
+
+/** Só vai na resposta quando há miniatura. */
+const imagesDto = (images: Record<string, string>) => (Object.keys(images).length ? { catalogImages: images } : {})
 
 /** Arquivos de uma entrada: os anexos e as imagens do texto. */
 export const assetsOf = (content: Pick<JournalEntryContent, "attachments" | "body">) => [...new Set([...content.attachments, ...bodyImages(content.body)])]
@@ -154,6 +158,14 @@ const loadAssets = async (viewer: JournalViewer, ids: string[]) =>
 
 const monstersOf = (details: JournalDetails | null | undefined) => (details?.participants ?? []).flatMap((item) => (item.kind === "monster" ? [item.id] : []))
 
+const monsterImages = (details: JournalDetails | null | undefined, monsters: Awaited<ReturnType<typeof catalogNames>>) =>
+    Object.fromEntries(
+        monstersOf(details).flatMap((id) => {
+            const image = monsters.get(`monster:${id}`)?.image
+            return image ? [[`Monstro:${id}`, image]] : []
+        }),
+    )
+
 /** `shorten` encurta o texto antes de resolver o que ele cita (tooltip). */
 export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], shorten?: (body: string) => string): Promise<JournalEntryDto[]> {
     const rows = docs.flatMap((doc) => {
@@ -162,7 +174,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
     })
     const links = rows.map(({ body }) => linkTargets(body))
     const mapIds = viewer.owner ? rows.flatMap(({ content }) => content.details?.map ?? []) : []
-    const [refs, secrets, assets, recordings, monsters, maps] = await Promise.all([
+    const [refs, secrets, assets, recordings, monsters, maps, pictures] = await Promise.all([
         visibleRefs(viewer, rows.flatMap(({ content }, i) => [...links[i]!.entries, ...content.relations.map((relation) => relation.entryId), ...detailEntries(content.details)]), links.flatMap((link) => link.notes)),
         // O apelido pode ter virado secreto depois da publicação: o rótulo é conferido em toda leitura.
         viewer.owner ? undefined : targetSecrets(viewer.campaignId, rows.map(({ body }) => body)),
@@ -170,6 +182,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
         visibleRecordings(viewer, rows.flatMap(({ content }) => content.sources.map((source) => source.recordingId))),
         catalogNames(rows.flatMap(({ content }) => monstersOf(content.details).map((id) => ({ kind: "monster" as const, id })))),
         mapIds.length ? Maps.find({ campaignId: viewer.campaignId, status: "active", _id: { $in: mapIds } }).select({ name: 1 }).lean() : [],
+        catalogImages(rows.map(({ body }) => body)),
     ])
     const subjects = await loadSubjects(viewer, [...rows.map(({ doc }) => doc), ...refs.docs])
     const badges = new Map(refs.docs.map((doc) => [String(doc._id), mentionDto(viewer, doc, subjects)]))
@@ -220,6 +233,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
             attachments: content.attachments.flatMap(file),
             mentions: [...new Set([...links[index]!.entries, ...content.relations.map((relation) => relation.entryId)])].flatMap((target) => badges.get(target) ?? []),
             images: bodyImages(body).flatMap(file),
+            ...imagesDto({ ...pictures[index], ...monsterImages(content.details, monsters) }),
             details: detailsDto(content.details),
             subject: content.subject && sheet ? { ...subjectRef(content.subject), name: sheet.name } : null,
             portraitUrl: mentionDto(viewer, doc, subjects).portraitUrl,
@@ -247,11 +261,12 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
 export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc): Promise<JournalEntryDraftDto> {
     const d = doc.draft
     const details = detailsOf(doc.kind, d.details)
-    const [refs, assets, names, map] = await Promise.all([
+    const [refs, assets, names, map, [pictures]] = await Promise.all([
         visibleRefs(viewer, [...linkTargets(d.body).entries, ...d.relations.map((relation) => relation.entryId), ...detailEntries(details)], []),
         loadAssets(viewer, bodyImages(d.body)),
         catalogNames([...(d.catalog ? [d.catalog] : []), ...monstersOf(details).map((id) => ({ kind: "monster" as const, id }))]),
         details?.map ? Maps.findOne({ campaignId: viewer.campaignId, status: "active", _id: details.map }).select({ name: 1 }).lean() : null,
+        catalogImages([d.body]),
     ])
     const id = String(doc._id)
     return {
@@ -272,6 +287,7 @@ export async function entryDraftDto(viewer: JournalViewer, doc: JournalEntryDoc)
         mapName: map?.name ?? null,
         mentions: await mentionDtos(viewer, refs.docs),
         images: bodyImages(d.body).flatMap((assetId) => (assets.has(assetId) ? [attachmentDto(viewer, id, assets.get(assetId)!)] : [])),
+        ...imagesDto({ ...pictures, ...monsterImages(details, names) }),
         monsters: Object.fromEntries(monstersOf(details).map((monster) => [monster, names.get(`monster:${monster}`)?.name ?? ""])),
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
         revision: doc.revision,

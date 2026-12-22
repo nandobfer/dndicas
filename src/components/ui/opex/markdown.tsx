@@ -64,12 +64,12 @@ const components: Components = {
 
 function MarkdownAnchor(props: ComponentProps<"a"> & { node?: unknown }) {
     const resolver = useMarkdownLinkResolver()
-    // Menção de entidade do catálogo (`#mention:Tipo:id`, ver `features/opex-agent/mentions.ts`): vira o badge do DnDicas.
-    const mention = parseMentionHref(props.href)
-    if (mention) return <MentionBadge id={mention.id} type={mention.type} label={textOf(props.children)} />
     // Link interno resolvido pelo provedor (`MarkdownLinkContext`), ex.: entradas do diário da campanha.
     const internal = resolver && props.href ? resolver.render(props.href, props.children) : null
     if (internal) return <>{internal}</>
+    // Menção de entidade do catálogo (`#mention:Tipo:id`, ver `features/opex-agent/mentions.ts`): vira o badge do DnDicas.
+    const mention = parseMentionHref(props.href)
+    if (mention) return <MentionBadge id={mention.id} type={mention.type} label={textOf(props.children)} />
     return <a className="text-primary underline underline-offset-2 hover:text-primary/80" target="_blank" rel="noreferrer noopener" {...rest(props)} />
 }
 

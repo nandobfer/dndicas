@@ -43,7 +43,7 @@ function PreviewScope({ preview: { entry, lastSeen }, children }: { preview: Jou
     return (
         <InsidePreviewContext.Provider value={true}>
             <MentionCardsContext.Provider value={false}>
-                <JournalMentionsProvider mentions={mentions}>{children}</JournalMentionsProvider>
+                <JournalMentionsProvider mentions={mentions} catalogImages={entry.catalogImages}>{children}</JournalMentionsProvider>
             </MentionCardsContext.Provider>
         </InsidePreviewContext.Provider>
     )

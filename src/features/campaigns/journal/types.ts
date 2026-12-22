@@ -97,6 +97,8 @@ export interface JournalEntryDto {
     mentions: JournalMentionDto[]
     /** Imagens citadas no texto (`#diario-imagem:<id>`). */
     images: JournalAttachmentDto[]
+    /** Miniaturas do catálogo citado no texto e nos participantes, por `Tipo:id`; ausente quando não há nenhuma. */
+    catalogImages?: Record<string, string>
     details: JournalDetailsDto | null
     /** Ficha vinculada: só para o mestre; o jogador recebe sempre `null`, sem sinal de que ela existe. */
     subject: JournalSubjectDto | null
@@ -130,6 +132,8 @@ export interface JournalEntryDraftDto {
     /** Entradas citadas no texto, nas relações e nos detalhes, e as imagens do texto, para o editor mostrar os badges. */
     mentions: JournalMentionDto[]
     images: JournalAttachmentDto[]
+    /** Miniaturas do catálogo citado no texto e nos participantes, por `Tipo:id`; ausente quando não há nenhuma. */
+    catalogImages?: Record<string, string>
     /** Nome dos monstros do catálogo entre os participantes; vazio = saiu do catálogo. */
     monsters: Record<string, string>
     /** Nomes que viraram texto ao salvar: o destino não existe nesta campanha. */
@@ -157,6 +161,7 @@ export interface JournalStateDto {
     pendingDecision: string
     publishedAt: string | null
     mentions: JournalMentionDto[]
+    catalogImages?: Record<string, string>
     /** Só para o mestre: rascunho e se difere do publicado. */
     draft?: { scene: string; location: string; situation: string; pendingDecision: string; dirty: boolean; revision: number }
 }
@@ -166,6 +171,7 @@ export interface JournalNoteDto {
     title: string
     body: string
     mentions: JournalMentionDto[]
+    catalogImages?: Record<string, string>
     entry: { id: string; kind: JournalEntryKind; title: string } | null
     sharedWithMaster: boolean
     /** `true` quando é a nota de outro membro compartilhada com o mestre (somente leitura). */

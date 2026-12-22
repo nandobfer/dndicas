@@ -192,7 +192,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
         setError(null)
         const done = {
             onSuccess: ({ id, removedLinks }: JournalEntryDraftDto) => {
-                if (removedLinks?.length) toast.info(`Ficaram só como texto, porque o registro não existe nesta campanha: ${removedLinks.join(", ")}.`)
+                if (removedLinks?.length) toast.info(`Ficaram só como texto, porque não existem nesta campanha nem no catálogo: ${removedLinks.join(", ")}.`)
                 onClose()
                 onSaved?.(id)
             },
@@ -254,7 +254,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                     </div>
                     <div className="space-y-1 md:col-span-2">
                         <MentionTargetsContext.Provider value={targets}>
-                            <JournalMarkdownEditor campaignId={campaignId} id="journal-entry-body" label="Texto" value={form.body} maxLength={JOURNAL_LIMITS.body} mentions={mentions} images={draft?.images} entryBlocks onMention={learn} onChange={(body) => set("body", body)} />
+                            <JournalMarkdownEditor campaignId={campaignId} id="journal-entry-body" label="Texto" value={form.body} maxLength={JOURNAL_LIMITS.body} mentions={mentions} images={draft?.images} catalogImages={draft?.catalogImages} entryBlocks onMention={learn} onChange={(body) => set("body", body)} />
                         </MentionTargetsContext.Provider>
                         <p className="text-[11px] text-white/50">Quem não vê uma entrada citada lê só o nome dela, sem link.</p>
                     </div>
@@ -314,7 +314,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                             <CatalogPicker key={catalogKind} kind={catalogKind} value={form.catalog?.kind === catalogKind ? form.catalog : null} onChange={(value) => set("catalog", value)} />
                         </div>
                     )}
-                    <JournalMentionsProvider mentions={mentions}>
+                    <JournalMentionsProvider mentions={mentions} catalogImages={draft?.catalogImages}>
                         <EntryDetailsFields campaignId={campaignId} kind={form.kind} self={self} value={form.details} onChange={(change) => setForm((current) => ({ ...current, details: { ...current.details, ...change } }))} onMention={learn} monsters={draft?.monsters} mapName={draft?.mapName ?? null} />
                         <MentionDrop className="space-y-2 md:col-span-2" onDrop={({ entry }) => (entry ? targets.addRelation(entry) : toast.info("As relações aceitam só entradas da campanha."))}>
                             <Label>Relações</Label>

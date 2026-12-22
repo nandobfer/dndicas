@@ -124,7 +124,43 @@ function edited(source: string, edits: { start: number; end: number; value: stri
     return out + source.slice(last)
 }
 
-/** Blocos privados e ainda não revelados saem inteiros. */
+const DEFINITIONS: Record<string, string> = { definition: "link", footnoteDefinition: "note" }
+const REFERENCES: Record<string, string> = { linkReference: "link", imageReference: "link", footnoteReference: "note" }
+
+/** Chaves das definições (links, imagens e notas de rodapé) citadas por algo que aparece no texto. */
+function usedDefinitions(root: MdNode): Set<string> {
+    const notes = new Map(nodesOf(root).flatMap((node) => (node.type === "footnoteDefinition" ? [[node.identifier, node] as const] : [])))
+    const used = new Set<string>()
+    const walk = (node: MdNode) => {
+        const kind = REFERENCES[node.type]
+        const key = `${kind}:${node.identifier}`
+        if (kind && !used.has(key)) {
+            used.add(key)
+            if (kind === "note") notes.get(node.identifier)?.children?.forEach(walk)
+        }
+        // A nota de rodapé só aparece se algo visível a cita.
+        node.children?.forEach((child) => child.type !== "footnoteDefinition" && walk(child))
+    }
+    walk(root)
+    return used
+}
+
+/** Definições que nada cita não aparecem na tela, mas o conteúdo delas (destino, título, nota) seguiria no texto. */
+export function withoutUnusedDefinitions(source: string): string {
+    if (!source.includes("]:")) return source
+    const root = parseMarkdown(source)
+    const used = usedDefinitions(root)
+    const unused = nodesOf(root).filter((node) => {
+        // Só a primeira definição de cada nome vale: ao passar por ela, a chave sai e as repetidas contam como sem uso.
+        const kind = DEFINITIONS[node.type]
+        return kind && !used.delete(`${kind}:${node.identifier}`)
+    })
+    return unused.length ? tidy(edited(source, unused.map((node) => ({ ...spanOf(node), value: "" })))) : source
+}
+
+const tidy = (text: string) => text.replace(/\n{3,}/g, "\n\n").trim()
+
+/** Blocos privados e ainda não revelados saem inteiros, com as definições que só eles citavam. */
 export function withoutHiddenBlocks(source: string): string {
     let text = source
     for (let pass = 0; pass < 10 && text.includes(">"); pass++) {
@@ -132,7 +168,7 @@ export function withoutHiddenBlocks(source: string): string {
         if (!hidden.length) break
         text = edited(text, hidden.map((node) => ({ ...spanOf(node), value: "" })))
     }
-    return text === source ? source : text.replace(/\n{3,}/g, "\n\n").trim()
+    return withoutUnusedDefinitions(text === source ? source : tidy(text))
 }
 
 /** Sobrou um marcador privado que a remoção não reconheceu: o texto não pode ir para os jogadores. */
@@ -168,6 +204,9 @@ export function withBlockIds(source: string, nextId: () => string = newBlockId):
     )
 }
 
+/** Códigos dos blocos revelados que estão no texto. */
+export const revealedBlockIds = (source: string): string[] => (/\[!revelado/i.test(source) ? [...new Set(revealables(source).flatMap((block) => (block.revealed && block.id ? [block.id] : [])))] : [])
+
 /** Muda só o marcador do bloco pedido; `null` = o bloco não está neste texto. */
 export function setBlockRevealed(source: string, blockId: string, revealed: boolean): string | null {
     const found = revealables(source).filter((block) => block.id === blockId)
@@ -187,11 +226,17 @@ export function setTaskChecked(source: string, index: number, checked: boolean):
     return edited(source, [{ start, end: start + match[0].length, value: `${match[1]}[${checked ? "x" : " "}]` }])
 }
 
-/** Imagens do diário citadas no texto (`#diario-imagem:<id>`), sem repetir. */
+/** Imagens do diário que aparecem no texto (`#diario-imagem:<id>`), sem repetir. Definição que nenhuma imagem usa não conta. */
 export function bodyImages(source: string): string[] {
     if (!source.includes("#diario-imagem")) return []
-    return [...new Set(nodesOf(parseMarkdown(source)).flatMap((node) => parseJournalImage(node.url) ?? []))]
+    const nodes = nodesOf(parseMarkdown(source))
+    const definitions = new Map<string | undefined, string | undefined>()
+    for (const node of nodes) if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url)
+    return [...new Set(nodes.flatMap((node) => parseJournalImage(node.type === "image" ? node.url : node.type === "imageReference" ? definitions.get(node.identifier) : null) ?? []))]
 }
+
+/** Todo arquivo que o texto cita de algum jeito, apareça ou não. */
+export const citedImages = (source: string): string[] => [...new Set([...source.matchAll(/#diario-imagem:([a-f0-9]{24})/gi)].map((match) => match[1]!.toLowerCase()))]
 
 /** Plugin do `react-markdown`: entrega o bloco lido e o número de cada tarefa aos componentes da tela. */
 export function remarkJournalBlocks() {

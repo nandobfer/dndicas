@@ -66,7 +66,7 @@ export function JournalNotes({ campaignId, color, owner }: { campaignId: string;
                                         {note.shared && note.author && <RarityChip color={rarityColors.rare}>De {note.author}</RarityChip>}
                                         {!note.shared && note.sharedWithMaster && <RarityChip color={rarityColors.uncommon}>Compartilhada com o mestre</RarityChip>}
                                     </header>
-                                    <JournalBody campaignId={campaignId} mentions={note.mentions}>
+                                    <JournalBody campaignId={campaignId} mentions={note.mentions} catalogImages={note.catalogImages}>
                                         {note.body}
                                     </JournalBody>
                                     {note.entry && (
@@ -137,7 +137,7 @@ function NoteEditor({ campaignId, note, owner, onClose }: { campaignId: string; 
                         <Label htmlFor="journal-note-title">Título</Label>
                         <Input id="journal-note-title" value={title} maxLength={JOURNAL_LIMITS.noteTitle} onChange={(event) => setTitle(event.target.value)} />
                     </div>
-                    <JournalMarkdownEditor campaignId={campaignId} id="journal-note-body" label="Texto" value={body} maxLength={JOURNAL_LIMITS.noteBody} mentions={note?.mentions} onChange={setBody} />
+                    <JournalMarkdownEditor campaignId={campaignId} id="journal-note-body" label="Texto" value={body} maxLength={JOURNAL_LIMITS.noteBody} mentions={note?.mentions} catalogImages={note?.catalogImages} onChange={setBody} />
                     <div className="space-y-1">
                         <Label>Entrada ligada (opcional)</Label>
                         <EntryPicker campaignId={campaignId} value={entry} onChange={setEntry} />
