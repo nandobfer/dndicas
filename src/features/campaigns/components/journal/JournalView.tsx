@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Bot, CalendarClock, Image as ImageIcon, NotebookPen, BookOpen } from "lucide-react"
+import { Bot, CalendarClock, Image as ImageIcon, NotebookPen, BookOpen, ScrollText } from "lucide-react"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import type { IntegrationTabDef } from "@/features/integrations/components/tabs/IntegrationTabs"
 import { JournalLayout } from "@/features/campaign-shared/journal/JournalLayout"
@@ -15,6 +15,7 @@ import type { JournalEntryEditorStart } from "./JournalEntryEditor"
 import { JournalMasterProvider } from "./JournalMasterProvider"
 import { JournalNotes } from "./JournalNotes"
 import { JournalSearch } from "./JournalSearch"
+import { JournalSessions } from "./JournalSessions"
 import { JournalStateAside } from "./JournalStateAside"
 import { JournalGallery, JournalTimeline } from "./JournalTimeline"
 import { JournalMarkdownLinks } from "./journal-ui"
@@ -43,6 +44,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
 
     const tabs: IntegrationTabDef<CampaignJournalTab>[] = [
         { id: "capitulos", label: "Capítulos", icon: KIND_ICONS.chapter, badge: counts.chapter },
+        { id: "sessoes", label: "Sessões", icon: ScrollText },
         { id: "cronologia", label: "Cronologia", icon: CalendarClock },
         { id: "galeria", label: "Galeria", icon: ImageIcon, badge: counts.images },
         { id: "personagens", label: "Personagens", icon: KIND_ICONS.character, badge: counts.character },
@@ -94,6 +96,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                             <JournalEntryList key={noteKind} campaignId={campaignId} color={color} kinds={[noteKind]} createKind={noteKind} />
                         </div>
                     )}
+                    {active === "sessoes" && <JournalSessions campaignId={campaignId} />}
                     {active === "cronologia" && <JournalTimeline campaignId={campaignId} color={color} />}
                     {active === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}
                     {active === "notas" && <JournalNotes campaignId={campaignId} color={color} owner={summary.canEdit} />}

@@ -48,8 +48,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             maps = invalidate("maps"),
             editor = invalidate("editor"),
             npcs = invalidate("npcs"),
-            journal = invalidate("journal"),
-            analysis = invalidate("analysis")
+            analysis = invalidate("analysis"),
+            // A revisão compara as propostas com o diário de agora.
+            journal = (event: { campaignId: string }) => {
+                invalidate("journal")(event)
+                analysis(event)
+            }
         const control = ({ campaignId }: { campaignId: string }) => {
             const campaign = client.getQueryData<Campaign>(["campaigns", userId, campaignId])
             if (campaign?.me.role === "owner") npcs({ campaignId })
