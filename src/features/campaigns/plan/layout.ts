@@ -47,7 +47,7 @@ interface Flow {
 }
 const FLOWS: Record<"root" | "chapter" | "session" | "scene", Flow> = {
     root: { header: 0, pad: 0, gap: 120, lane: 64, min: { width: 0, height: 0 }, vertical: false },
-    chapter: { header: 112, pad: 32, gap: 72, lane: 40, min: { width: 420, height: 260 }, vertical: false },
+    chapter: { header: 112, pad: 32, gap: 72, lane: 40, min: { width: 640, height: 360 }, vertical: false },
     session: { header: 84, pad: 24, gap: 48, lane: 32, min: { width: 312, height: 220 }, vertical: true },
     scene: { header: 136, pad: 12, gap: 8, lane: 8, min: { width: 264, height: 136 }, vertical: true },
 }
@@ -215,4 +215,21 @@ export function planDrop(content: PlanContent, layout: PlanLayout, id: string, p
         if (before) index = i + 1
     })
     return { parentId: parent?.id ?? null, index }
+}
+
+const MARK = 6
+/** O traço que mostra onde o item solto vai entrar. */
+export function dropMark(content: PlanContent, layout: PlanLayout, id: string, { parentId, index }: PlanDrop): PlanBox | null {
+    const tree = planTree(content)
+    const parent = parentId ? tree.byId.get(parentId) : null
+    const flow = flowOf(parent?.kind ?? null)
+    if (!flow) return null
+    const siblings = tree.childrenOf(parentId).filter((sibling) => sibling.id !== id)
+    const [next, last] = [siblings[index], siblings.at(-1)]
+    const holder = parentId ? layout.boxes.get(parentId)! : layout.bounds
+    if (!next && !last) return flow.vertical ? { x: holder.x + flow.pad, y: holder.y + flow.header, width: holder.width - flow.pad * 2, height: MARK } : { x: holder.x + flow.pad, y: holder.y + flow.header, width: MARK, height: Math.max(MARK, holder.height - flow.header - flow.pad) }
+    const box = layout.boxes.get((next ?? last)!.id)!
+    const half = flow.gap / 2
+    if (flow.vertical) return { x: box.x, y: (next ? box.y - half : box.y + box.height + half) - MARK / 2, width: box.width, height: MARK }
+    return { x: (next ? box.x - half : box.x + box.width + half) - MARK / 2, y: box.y, width: MARK, height: box.height }
 }

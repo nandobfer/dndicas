@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, BookMarked, Compass, Globe2, Layers, Mic, Send, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowRight, BookMarked, CalendarDays, Compass, Globe2, Layers, Mic, Route, Send, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
@@ -57,6 +57,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                                 <Stopped campaignId={campaign.id} data={data} navigation={navigation} />
                             </div>
                             <div className="min-w-0 space-y-4">
+                                <NextSession data={data} navigation={navigation} />
                                 <World data={data} navigation={navigation} />
                                 <Entries icon={Send} title="Alterações não publicadas" campaignId={campaign.id} items={data.pending} />
                                 <Entries icon={Compass} title="Mexidos por último" campaignId={campaign.id} items={data.recent} />
@@ -190,6 +191,35 @@ function Stopped({ campaignId, data, navigation }: { campaignId: string; data: P
                     </dd>
                 </div>
             </dl>
+        </Block>
+    )
+}
+
+/** A sessão do plano em que a história está ou a que vem depois do momento atual. */
+function NextSession({ data, navigation }: { data: PreparationOverviewDto; navigation: PreparationNavigation }) {
+    const { nextSession: next, failed, status } = data
+    return (
+        <Block icon={CalendarDays} title="Próxima sessão">
+            {next ? (
+                <div className="space-y-0.5">
+                    <button type="button" onClick={() => navigation.go({ area: "linha-do-tempo", item: next.id })} className="text-left text-sm font-medium text-white underline-offset-2 hover:underline">
+                        {next.title}
+                    </button>
+                    <p className="text-xs text-white/50">{[next.chapter, next.prepared ? "Preparada" : "Ainda não preparada"].filter(Boolean).join(" · ")}</p>
+                    {next.summary && <p className="line-clamp-3 text-sm text-white/70">{next.summary}</p>}
+                </div>
+            ) : failed.includes("plan") ? (
+                <p className="text-sm text-white/60">Não foi possível consultar.</p>
+            ) : (
+                <>
+                    <p className="text-sm text-white/60">Nenhuma sessão planejada daqui em diante.</p>
+                    {status === "active" && (
+                        <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "linha-do-tempo" })}>
+                            <Route aria-hidden /> Planejar na linha do tempo
+                        </Button>
+                    )}
+                </>
+            )}
         </Block>
     )
 }

@@ -1,6 +1,6 @@
-import type { PlanKind } from "./constants"
+import { PLAN_KIND_LABELS, type PlanKind } from "./constants"
 import type { PlanBox, PlanLayout, PlanLine } from "./layout"
-import { planTree } from "./tree"
+import { planTree, type PlanTree } from "./tree"
 import type { PlanContent, PlanFactDto, PlanNode } from "./types"
 
 /** O que a tela mostra do plano (DND-126): estados, níveis de zoom, filtro e vizinhança. Módulo puro. */
@@ -75,6 +75,37 @@ export function visibleLines(lines: readonly PlanLine[], shown: ReadonlySet<stri
 export const entriesOf = (node: Pick<PlanNode, "involved" | "entryId" | "milestone">): string[] => [
     ...new Set([...node.involved, ...(node.entryId ? [node.entryId] : []), ...[...(node.milestone?.conditions ?? []), ...(node.milestone?.choices ?? []), ...(node.milestone?.consequences ?? [])].flatMap((item) => item.entryIds)]),
 ]
+
+export interface PlanSummary {
+    /** Quantos itens de cada tipo há lá dentro. */
+    counts: Partial<Record<PlanKind, number>>
+    /** Quem mais aparece ali, contando o próprio item. */
+    cast: string[]
+}
+
+/** O que cada lugar resume de tudo o que contém: é o que se lê de longe. */
+export function planSummaries(tree: PlanTree): Map<string, PlanSummary> {
+    const counts = new Map<string, PlanSummary["counts"]>()
+    const cast = new Map<string, Map<string, number>>()
+    for (const node of tree.sequence) {
+        const involved = [...new Set([...node.involved, ...entriesOf({ ...node, entryId: null })])]
+        for (const holder of [node, ...tree.ancestorsOf(node.id)]) {
+            const count = counts.get(holder.id) ?? {}
+            if (holder !== node) count[node.kind] = (count[node.kind] ?? 0) + 1
+            counts.set(holder.id, count)
+            const people = cast.get(holder.id) ?? new Map<string, number>()
+            for (const id of involved) people.set(id, (people.get(id) ?? 0) + 1)
+            cast.set(holder.id, people)
+        }
+    }
+    return new Map(tree.sequence.map(({ id }) => [id, { counts: counts.get(id)!, cast: [...cast.get(id)!].sort((a, b) => b[1] - a[1]).map(([entry]) => entry) }]))
+}
+
+/** Frase do item para o leitor de tela. */
+export function describeItem(node: PlanNode, tree: PlanTree, stage: PlanStage, { current = false, issues = 0 } = {}): string {
+    const parent = node.parentId ? tree.byId.get(node.parentId) : undefined
+    return [`${PLAN_KIND_LABELS[node.kind]} ${node.title}`, parent && `em ${parent.title}`, PLAN_STAGE_LABELS[stage], current && "momento atual", issues > 0 && `${issues} ${issues === 1 ? "aviso" : "avisos"}`].filter(Boolean).join(", ")
+}
 
 export interface PlanFilter {
     /** Itens que têm relação com a entidade. */
