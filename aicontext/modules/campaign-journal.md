@@ -86,7 +86,7 @@ O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módu
 
 - **Privacidade.** `publicText` (`server/journal/blocks.ts`) retira os blocos ocultos antes de gerar corpo, busca e `refs`, e
   recusa a publicação (400 `HIDDEN_BLOCK`) se sobrar um marcador. Toda leitura nova do texto publicado parte de `publication`,
-  nunca de `draft` nem de `sealed`. Anexo citado em bloco oculto sai da publicação, da galeria e da rota de
+  nunca de `draft` nem de `sealed`. Anexo citado em bloco oculto (ou em definição e nota de rodapé que só ele usa) sai da publicação, da galeria e da rota de
   arquivos, a menos que a imagem apareça mesmo no texto visível (`bodyImages`): o código dela solto no texto ou num link não conta.
   Definições (`[x]: …`, notas de rodapé) que o texto visível não cita saem junto, e definição sem uso não conta como imagem.
   Definição repetida sai junto com o bloco: ela não pode passar a valer porque a primeira estava no trecho oculto.

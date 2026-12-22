@@ -102,6 +102,29 @@ describe("blocos privados e reveláveis", () => {
         expect((await seen(entry.id, U.gm)).images.map((file) => file.id)).toEqual([hidden])
     })
 
+    it.each([
+        ["em código na nota", "O mapa[^m].", "[^m]: Arquivo `ID`."],
+        ["em texto com entidade na nota", "O mapa[^m].", "[^m]: Arquivo ENTIDADE."],
+        ["numa nota citada por outra nota", "O mapa[^m].", "[^m]: Veja[^n].\n\n[^n]: Arquivo `ID`."],
+        ["no título de uma definição", "O [mapa][m].", '[m]: https://exemplo.com "Arquivo ID"'],
+    ])("anexo citado %s que só o bloco oculto usa não chega ao jogador", async (_form, secret, notes) => {
+        const hidden = await image("Planta")
+        const text = notes.replace("ID", hidden).replace("ENTIDADE", `&#${hidden.charCodeAt(0)};${hidden.slice(1)}`)
+        const entry = await published({ kind: "location", title: "Cripta", body: `A cripta.\n\n> [!segredo] O duque\n> ${secret}\n\n${text}`, attachments: [hidden] })
+        expect(await seen(entry.id)).toMatchObject({ body: "A cripta.", images: [], attachments: [] })
+        expect(await everything(entry.id)).not.toContain(hidden)
+        expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toEqual([])
+        expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
+        expect((await seen(entry.id, U.gm)).attachments.map((file) => file.id)).toEqual([hidden])
+    })
+
+    it("anexo citado numa nota que o texto público também usa continua aberto", async () => {
+        const open = await image("Fachada")
+        const entry = await published({ kind: "location", title: "Cripta", body: `A cripta[^m].\n\n> [!segredo] O duque\n> Veja[^m].\n\n[^m]: Arquivo \`${open}\`.`, attachments: [open] })
+        expect((await seen(entry.id)).attachments.map((file) => file.id)).toEqual([open])
+        expect((await journal(`entries/${entry.id}/attachments/${open}`, "GET", undefined, { as: U.A })).status).toBe(200)
+    })
+
     it("anexo aberto continua público: o bloco oculto não o cita, ou a imagem também aparece por definição", async () => {
         const [linked, shown] = [await image("Planta"), await image("Fachada")]
         const body = `[planta](#diario-imagem:${linked}) ![Fachada][f]\n\n> [!segredo] O duque\n> ![x](#diario-imagem:${shown})\n\n[f]: #diario-imagem:${shown}`

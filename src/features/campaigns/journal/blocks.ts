@@ -161,14 +161,16 @@ export function withoutUnusedDefinitions(source: string): string {
 const tidy = (text: string) => text.replace(/\n{3,}/g, "\n\n").trim()
 
 /**
- * Separa os blocos privados e ainda não revelados do resto do texto. `hidden` traz o trecho de cada um e os destinos que ele cita,
- * lidos com as definições do texto original.
+ * Separa os blocos privados e ainda não revelados do resto do texto. `hidden` traz o trecho de cada um, os destinos que ele cita,
+ * lidos com as definições do texto original, e o trecho das definições e notas de rodapé que só eles citavam.
  */
 function splitHidden(source: string): { visible: string; hidden: string[] } {
     let text = source
     const hidden: string[] = []
-    const definitions = new Map<string, MdNode>()
+    const definitions = new Map<string, { node: MdNode; content: string }>()
     const cited = new Set<string>()
+    // Trecho cru e texto já lido (escapes e entidades).
+    const contentOf = (node: MdNode) => `${text.slice(spanOf(node).start, spanOf(node).end)}\n${textOf(node)}`
     const cite = (node: MdNode) => {
         for (const { type, identifier, url } of nodesOf(node)) {
             if (url) hidden.push(url, unescaped(url))
@@ -176,7 +178,7 @@ function splitHidden(source: string): { visible: string; hidden: string[] } {
             const definition = REFERENCES[type] && !cited.has(key) ? definitions.get(key) : undefined
             if (!definition) continue
             cited.add(key)
-            cite(definition)
+            cite(definition.node)
         }
     }
     for (let pass = 0; pass < 10 && text.includes(">"); pass++) {
@@ -188,23 +190,28 @@ function splitHidden(source: string): { visible: string; hidden: string[] } {
         const repeated = nodes.filter((node) => {
             const key = `${DEFINITIONS[node.type]}:${node.identifier}`
             if (!DEFINITIONS[node.type]) return false
-            if (!definitions.has(key)) definitions.set(key, node)
+            if (!definitions.has(key)) definitions.set(key, { node, content: contentOf(node) })
             return seen.has(key) || !seen.add(key)
         })
         for (const block of blocks) {
-            const { start, end } = spanOf(block)
-            hidden.push(text.slice(start, end))
+            hidden.push(contentOf(block))
             cite(block)
         }
         text = edited(text, [...blocks, ...repeated].map((node) => ({ ...spanOf(node), value: "" })))
     }
-    return { visible: withoutUnusedDefinitions(text === source ? source : tidy(text)), hidden }
+    const visible = withoutUnusedDefinitions(text === source ? source : tidy(text))
+    if (cited.size) {
+        // A definição que continua no texto visível não é do bloco: o que está escrito nela segue aberto.
+        const open = new Set(nodesOf(parseMarkdown(visible)).map((node) => `${DEFINITIONS[node.type]}:${node.identifier}`))
+        for (const key of cited) if (!open.has(key)) hidden.push(definitions.get(key)!.content)
+    }
+    return { visible, hidden }
 }
 
 /** Blocos privados e ainda não revelados saem inteiros, com as definições que só eles citavam. */
 export const withoutHiddenBlocks = (source: string): string => splitHidden(source).visible
 
-/** Confere se um bloco oculto cita um arquivo de algum jeito: no trecho cru ou nos destinos lidos (escapes, entidades e `%`). */
+/** Confere se um bloco oculto cita um arquivo de algum jeito: no texto dele e das notas que só ele cita, ou nos destinos lidos (escapes, entidades e `%`). */
 export function hiddenCitations(source: string): (assetId: string) => boolean {
     const text = splitHidden(source).hidden.join("\n").toLowerCase()
     return (assetId) => text.includes(assetId.toLowerCase())
