@@ -96,6 +96,12 @@ vi.mock("@/features/campaigns/server/checks", () => checks)
 const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
 const sound = vi.hoisted(() => ({ commitSound: vi.fn(), readSound: vi.fn() }))
 vi.mock("@/features/campaigns/server/sound/state", () => sound)
+const projection = vi.hoisted(() => ({ sequence: 1 }))
+vi.mock("@/features/campaigns/server/combat-dto", async (importOriginal) => {
+    const original: object = await importOriginal()
+    return { ...original, roomProjection: async () => () => ({ sequence: projection.sequence, revision: projection.sequence, encounter: "e", status: "active", round: projection.sequence, actors: [] }) }
+})
+import { refreshCombat } from "@/features/campaigns/server/combat-refresh"
 import { soundListeners } from "@/features/campaigns/server/sound/realtime"
 import { DomainError } from "@/lib/api/route"
 vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
@@ -772,6 +778,27 @@ it("descarta o cursor à espera do nome quando o mestre entra em Ver como", asyn
     finish("Lobo")
     await new Promise((r) => setTimeout(r, 20))
     expect(cursors()).toHaveLength(0)
+})
+it("devolve o identificador só na resposta ao pedido de combate, nunca na atualização espontânea", async () => {
+    await joined()
+    const states = (peer: string) => send.mock.calls.filter(([id, m]) => id === peer && m.type === "combat-state").map(([, m]) => m)
+    const [requestId, repeated] = [crypto.randomUUID(), crypto.randomUUID()]
+    message("1", { type: "combat-watch" })
+    message("2", { type: "combat-watch", requestId })
+    await vi.waitFor(() => expect(states("2")).toHaveLength(1))
+    expect(states("2")[0]).toMatchObject({ requestId })
+    expect(states("1")).toHaveLength(1)
+    expect(states("1")[0]).not.toHaveProperty("requestId")
+    projection.sequence++
+    refreshCombat(scope.id)
+    await vi.waitFor(() => expect(states("2")).toHaveLength(2))
+    expect(states("2")[1]).not.toHaveProperty("requestId")
+    // Mesmo com uma mudança ainda não distribuída, a confirmação vai só a quem pediu.
+    projection.sequence++
+    message("2", { type: "combat-watch", requestId: repeated })
+    await vi.waitFor(() => expect(states("2")).toHaveLength(3))
+    expect(states("2")[2]).toMatchObject({ requestId: repeated })
+    expect(states("1")).toHaveLength(2)
 })
 it("recusa operações de combate e dados na perspectiva observada", async () => {
     await joined()

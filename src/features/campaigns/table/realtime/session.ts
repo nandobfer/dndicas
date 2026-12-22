@@ -327,7 +327,7 @@ export class TableSession {
             return
         }
         if (m.type.startsWith("combat-")) {
-            if (m.type === "combat-state") this.alive?.()
+            if (m.type === "combat-state" && "requestId" in m && m.requestId && m.requestId === this.checking?.requestId) this.checking.stop()
             if (this.ready) this.combat?.(m as unknown as import("../../combat/schema").CombatEvent)
             return
         }
@@ -723,21 +723,27 @@ export class TableSession {
         this.visual?.()
         this.paint?.()
     }
-    private alive?: () => void
+    private checking?: { requestId: string; stop: () => void }
     /**
      * Confirma com a sala, e não só com o soquete, que esta conexão ainda vale. `combat-watch` já existe no protocolo:
-     * a sala confere o acesso e a cena antes de responder, e responde sempre a quem pediu.
+     * a sala confere o acesso e a cena antes de responder, e responde sempre a quem pediu. Só a resposta com o
+     * `requestId` desta checagem vale: uma atualização de combate pendente desde antes da volta não confirma nada.
      */
     private revalidate(renew: () => void) {
+        this.checking?.stop()
+        const requestId = crypto.randomUUID()
         const timer = setTimeout(() => {
-            this.alive = undefined
+            this.checking = undefined
             renew()
         }, REVALIDATE_WITHIN)
-        this.alive = () => {
-            clearTimeout(timer)
-            this.alive = undefined
+        this.checking = {
+            requestId,
+            stop: () => {
+                clearTimeout(timer)
+                this.checking = undefined
+            },
         }
-        this.send({ type: "combat-watch" })
+        this.send({ type: "combat-watch", requestId })
     }
     connect(cursor: boolean) {
         let stopped = false,
@@ -757,7 +763,7 @@ export class TableSession {
                 done = true
                 abort.abort()
                 clearTimeout(timer)
-                this.alive?.()
+                this.checking?.stop()
                 cleanup()
                 if (this.ready && !stopped) {
                     // Uma revogação pode chegar sem aviso Pusher. Confira o acesso
@@ -831,7 +837,7 @@ export class TableSession {
         const leave = () => {
             if (hiddenAt !== undefined) return
             hiddenAt = Date.now()
-            this.alive?.()
+            this.checking?.stop()
             this.suspend()
         }
         const resume = () => {

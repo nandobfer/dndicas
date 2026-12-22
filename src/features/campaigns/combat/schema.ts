@@ -90,6 +90,6 @@ export type Snapshot = {
     actors: ActorView[]
 }
 export type CombatEvent =
-    | { type: "combat-state"; snapshot: Snapshot }
+    | { type: "combat-state"; snapshot: Snapshot; requestId?: string }
     | { type: "combat-part"; actors: ActorView[] }
     | { type: "combat-ack" | "combat-refused"; operation: string; revision?: number }

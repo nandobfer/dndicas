@@ -10,11 +10,11 @@ import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Campaign } from "@/features/campaigns/types"
 import type { Control } from "@/features/campaigns/components/maps/MapViewport"
 
-const net = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), answer: true, sockets: [] as { onClose: () => void; destroy: () => void; sent: { type: string }[] }[] }))
+const net = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), answer: true, sockets: [] as { onClose: () => void; destroy: () => void; reply: (data: object) => void; sent: { type: string; requestId?: string }[] }[] }))
 vi.mock("@/lib/api", () => ({ api: { post: net.post, get: net.get } }))
 vi.mock("@hocuspocus/provider", () => ({
     HocuspocusProvider: class {
-        sent: { type: string }[] = []
+        sent: { type: string; requestId?: string }[] = []
         destroy = vi.fn()
         onClose: () => void
         reply: (data: object) => void
@@ -26,7 +26,8 @@ vi.mock("@hocuspocus/provider", () => ({
         }
         sendStateless(data: string) {
             this.sent.push(JSON.parse(data))
-            if (net.answer && this.sent.at(-1)!.type === "combat-watch") this.reply({ type: "combat-state", snapshot: { actors: [] } })
+            const { type, requestId } = this.sent.at(-1)!
+            if (net.answer && type === "combat-watch") this.reply({ type: "combat-state", snapshot: { actors: [] }, requestId })
         }
     },
 }))
@@ -73,7 +74,7 @@ it("ocultar encerra o gesto e apaga o cursor; voltar logo mantém a mesma conex�
     vi.advanceTimersByTime(STALE_AFTER - 1)
     show(false)
     await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN * 2)
-    expect(sent.slice(before)).toContainEqual({ type: "combat-watch" })
+    expect(sent.slice(before)).toContainEqual({ type: "combat-watch", requestId: expect.any(String) })
     expect(sent.slice(before).filter((m) => ["frame", "reserve"].includes(m.type))).toEqual([])
     expect(net.sockets).toHaveLength(1)
     expect(net.post).toHaveBeenCalledOnce()
@@ -109,6 +110,41 @@ it.each([true, false])("volta curta sem resposta da sala refaz a admissão uma v
     expect(room.ready).toBe(true)
     stop()
 })
+it.each([
+    ["uma atualização espontânea de combate", () => undefined],
+    ["a resposta a uma checagem anterior", (first?: string) => first],
+])("%s não confirma a volta: sem a resposta da checagem nova, refaz a admissão", async (_, requestId) => {
+    const { room, stop } = await connected(false)
+    const combat = (room.combat = vi.fn())
+    net.answer = false
+    const asked = () => net.sockets[0].sent.filter((m) => m.type === "combat-watch").map((m) => m.requestId)
+    show(true)
+    show(false)
+    show(true)
+    show(false)
+    expect(new Set(asked()).size).toBe(2)
+    net.sockets[0].reply({ type: "combat-state", snapshot: { actors: [] }, requestId: requestId(asked()[0]) })
+    // O estado continua chegando ao combate; só não vale como confirmação.
+    expect(combat).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN - 1)
+    expect(net.sockets).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(() => expect(net.sockets).toHaveLength(2))
+    expect(net.post).toHaveBeenCalledTimes(2)
+    stop()
+})
+it("a resposta da checagem confirma mesmo depois de uma atualização espontânea", async () => {
+    const { stop } = await connected(false)
+    net.answer = false
+    show(true)
+    show(false)
+    const [socket] = net.sockets
+    socket.reply({ type: "combat-state", snapshot: { actors: [] } })
+    socket.reply({ type: "combat-state", snapshot: { actors: [] }, requestId: socket.sent.at(-1)!.requestId })
+    await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN * 2)
+    expect(net.sockets).toHaveLength(1)
+    stop()
+})
 it("esconder de novo antes da resposta não derruba a conexão em segundo plano", async () => {
     const { stop } = await connected(false)
     net.answer = false
@@ -129,7 +165,7 @@ it("no computador, a aba em segundo plano confere a cena e mantém a conexão", 
     vi.advanceTimersByTime(STALE_AFTER * 4)
     show(false)
     await vi.advanceTimersByTimeAsync(REVALIDATE_WITHIN * 2)
-    expect(net.sockets[0].sent).toContainEqual({ type: "combat-watch" })
+    expect(net.sockets[0].sent).toContainEqual({ type: "combat-watch", requestId: expect.any(String) })
     expect(net.sockets).toHaveLength(1)
     stop()
 })
