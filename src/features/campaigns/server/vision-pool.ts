@@ -112,7 +112,7 @@ function createPool({ size = defaultVisionPoolSize(), timeoutMs = VISION_TASK_TI
     function requeue(job: Job) {
         if (job.task.kind === "tiles") job.task = { ...job.task, prepared: job.task.prepared.map(() => undefined) }
         job.transfer = []
-        ;(job.task.kind === "preview" ? previews : tiles).unshift(job)
+        ;(job.task.kind === "tiles" ? tiles : previews).unshift(job)
     }
     function start() {
         if (started || inline) return

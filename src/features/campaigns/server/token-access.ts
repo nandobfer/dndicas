@@ -70,6 +70,7 @@ export async function tokenAccess(
             revision,
             framing,
             kind,
+            ...(t.groupId ? { groupId: t.groupId } : {}),
             color: colors.get(char?.memberId ?? npc?.controllerMemberId ?? "") ?? fallback,
             ...capabilities(
                 t,

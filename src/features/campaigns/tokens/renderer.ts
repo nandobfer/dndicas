@@ -82,6 +82,18 @@ export function drawSelection(ctx: CanvasRenderingContext2D, t: View, f: Frame, 
         }
     }
 }
+/** Contorno tracejado dos membros do grupo da seleção, por fora do contorno de selecionado. */
+export function drawGroupMember(ctx: CanvasRenderingContext2D, t: View, f: Frame) {
+    const { min, max } = tokenBounds(t, f.grid.size),
+        u = 1 / f.camera.zoom,
+        gap = 5 * u
+    ctx.save()
+    ctx.setLineDash([6 * u, 4 * u])
+    ctx.strokeStyle = "#fbbf24"
+    ctx.lineWidth = 2 * u
+    ctx.strokeRect(min.x - gap, min.y - gap, max.x - min.x + 2 * gap, max.y - min.y + 2 * gap)
+    ctx.restore()
+}
 /** Valor do gesto das alças junto do cursor, no estilo do rótulo dos cursores. */
 export function drawGestureHint(ctx: CanvasRenderingContext2D, hint: { point: { x: number; y: number }; text: string }, f: Frame) {
     ctx.save()

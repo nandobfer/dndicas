@@ -1,5 +1,6 @@
 import type { Board, View, Command } from "./schema"
 import { add } from "../maps/geometry"
+import { followers } from "./groups"
 import type { Preview } from "../server/token-realtime"
 export function latestBoard(prev: Board | undefined, next: Board) {
     if (prev?.vision && (prev.sequence ?? 0) > (next.sequence ?? 0)) return prev
@@ -40,5 +41,12 @@ export function pendingBoard(board: Board | undefined, cmd?: Command, destinatio
     const anchor = group[0]
     if (!anchor || group.includes(undefined)) return board
     const delta = add(destination ?? cmd.position, anchor.position, -1)
-    return { ...board, items: board.items.map((t) => (group.includes(t) ? { ...t, position: add(t.position, delta) } : t)) }
+    const moving = new Set([
+        ...group,
+        ...followers(
+            board.items,
+            group.flatMap((t) => t ?? []),
+        ),
+    ])
+    return { ...board, items: board.items.map((t) => (moving.has(t) ? { ...t, position: add(t.position, delta) } : t)) }
 }
