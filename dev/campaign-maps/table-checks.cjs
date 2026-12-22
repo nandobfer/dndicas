@@ -63,6 +63,9 @@ exports.run = async ({ pages, route, base, out }) => {
     await press(q, "Jogar")
     await until(async () => (await rolls(q)).length === 1, "pública gravada")
     const open = (await rolls(q))[0].result.rollId
+    // A posição é a de cada leitor: a primeira que Ada lê é a 1, embora a mesa já tenha três.
+    const positions = await Promise.all(pages.map(async (page) => (await rolls(page)).find((r) => r.result.rollId === open).sequence))
+    assert.deepEqual(positions, [3, 2, 1])
     await until(() => received(0, open) && received(1, open) && received(2, open), "pública entregue às três contas")
     const ids = async (page) => (await rolls(page)).map((r) => r.result.rollId).sort()
     const readers = { gm: [secret, hidden, open].sort(), p: [hidden, open].sort(), q: [open] }
@@ -166,20 +169,58 @@ exports.run = async ({ pages, route, base, out }) => {
     assert(cuts().every((cut) => cut === 0 || cut === from[3]))
     await second.close()
 
-    // 7. Teste às cegas: a confirmação volta depois de recarregar, sem resultado.
-    await pick("Rui")
-    await gm.getByLabel("CD (opcional)").fill("73")
-    await gm.getByRole("form", { name: "Pedir teste" }).getByRole("button", { name: "Secreta", exact: true }).click()
-    await press(gm, "Pedir teste")
-    await roll(p).waitFor({ timeout: 12000 })
-    await roll(p).click()
-    await p.getByText("Resultado enviado ao mestre.").waitFor({ timeout: 12000 })
+    // 7. Teste às cegas antigo: 21 pedidos mais novos o tiram dos recentes, e a confirmação ainda volta numa página nova.
+    const latest = async () => (await json(gm, "/table/checks")).items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+    async function ask(blind) {
+        const last = (await latest()).id
+        await pick("Rui")
+        if (blind) {
+            await gm.getByLabel("CD (opcional)").fill("73")
+            await gm.getByRole("form", { name: "Pedir teste" }).getByRole("button", { name: "Secreta", exact: true }).click()
+        }
+        await press(gm, "Pedir teste")
+        await until(async () => (await latest()).id !== last, "pedido criado")
+        return (await latest()).id
+    }
+    const old = await ask(true)
+    for (let i = 0; i < 21; i++) {
+        const id = await ask(false)
+        await gm.getByRole("button", { name: /^Cancelar o teste de/ }).first().click()
+        await until(async () => (await latest()).targets[0].status === "cancelled", "pedido mais novo cancelado")
+        assert.equal((await latest()).id, id)
+    }
     await p.reload()
-    await p.getByText("Resultado enviado ao mestre.").waitFor({ timeout: 20000 })
+    const confirmed = (page) => page.getByText("Resultado enviado ao mestre.")
+    await roll(p).waitFor({ timeout: 20000 })
+    await roll(p).click()
+    await confirmed(p).waitFor({ timeout: 12000 })
+    await p.reload()
+    await confirmed(p).waitFor({ timeout: 20000 })
+    const kept = (await json(p, "/table/checks")).items
+    const newer = kept.filter((c) => c.createdAt > kept.find((k) => k.id === old).createdAt).length
+    assert(newer >= 20, "o pedido às cegas saiu dos recentes")
     await shot(p, "cegas-recarregado")
     await until(async () => (await rolls(gm))[0].visibility === "secret", "às cegas gravada")
-    assert.equal(received(1, (await rolls(gm))[0].result.rollId), 0)
-    await p.getByRole("button", { name: "Fechar Percepção", exact: true }).click()
+    const blinded = [(await rolls(gm))[0].result.rollId]
+    // Duas abas fecham confirmações diferentes ao mesmo tempo: nenhuma volta.
+    await ask(true)
+    await roll(p).click()
+    await until(async () => (await confirmed(p).count()) === 2, "duas confirmações")
+    blinded.push((await rolls(gm))[0].result.rollId)
+    const twin = await p.context().newPage()
+    listen(twin, 1)
+    await twin.goto(route)
+    await until(async () => (await confirmed(twin).count()) === 2, "duas confirmações na outra aba")
+    const dismiss = (page) => page.getByRole("button", { name: "Fechar Percepção", exact: true })
+    await Promise.all([dismiss(p).first().evaluate((x) => x.click()), dismiss(twin).last().evaluate((x) => x.click())])
+    await until(async () => (await confirmed(p).count()) + (await confirmed(twin).count()) === 0, "fechadas nas duas abas")
+    await Promise.all([p.reload(), twin.reload()])
+    await Promise.all([p, twin].map((page) => page.getByRole("button", { name: "Adicionar d20", exact: true }).waitFor({ timeout: 20000 })))
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    const back = (await confirmed(p).count()) + (await confirmed(twin).count())
+    assert.equal(back, 0)
+    await twin.close()
+    assert.deepEqual(blinded.map((id) => received(1, id)), [0, 0])
 
     // 8. Cancelamento: o jogador vê o encerramento e nada é rolado.
     const settled = (await rolls(gm)).length
@@ -223,11 +264,13 @@ exports.run = async ({ pages, route, base, out }) => {
     const report = {
         historico: { mestre: all.length, rui: rui.length, ada: ada.length },
         pacotesRecebidos: { rui: frames[1].length, ada: frames[2].length },
+        posicaoDaPublica: { mestre: positions[0], rui: positions[1], ada: positions[2] },
         secretaDoMestre: { rui: received(1, secret), ada: received(2, secret) },
         privadaDeRui: { ada: received(2, hidden) },
         rolagensComCliqueDuploEDuasAbas: single,
         rolagensComDoisRespondentes: double,
         revogacao: { http: denied, pacotesDaPrivada: { rui: leaked[0], ada: leaked[1] }, avancoVistoPorAda: { revisao: moved[0], sequencia: moved[1] } },
+        testeAsCegas: { pedidosMaisNovos: newer, confirmacoesDeVoltaAposFecharEmDuasAbas: back },
         mensagensComDificuldadeOuSucesso: { jogadores: hints, mestre: control },
     }
     fs.writeFileSync(`${out}/resultados.json`, JSON.stringify(report, null, 2) + "\n")

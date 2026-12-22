@@ -1,12 +1,17 @@
 {
   "historico": {
-    "mestre": 8,
+    "mestre": 9,
     "rui": 6,
     "ada": 4
   },
   "pacotesRecebidos": {
-    "rui": 110,
-    "ada": 52
+    "rui": 205,
+    "ada": 59
+  },
+  "posicaoDaPublica": {
+    "mestre": 3,
+    "rui": 2,
+    "ada": 1
   },
   "secretaDoMestre": {
     "rui": 0,
@@ -31,8 +36,12 @@
       "sequencia": 0
     }
   },
+  "testeAsCegas": {
+    "pedidosMaisNovos": 20,
+    "confirmacoesDeVoltaAposFecharEmDuasAbas": 0
+  },
   "mensagensComDificuldadeOuSucesso": {
     "jogadores": 0,
-    "mestre": 5
+    "mestre": 9
   }
 }

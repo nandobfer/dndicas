@@ -2,7 +2,7 @@
 
 ## Executado em 22/12/2026
 
-- **Servidor (Vitest, MongoDB temporário):** `dice-visibility`, `checks`, `dice-rolls`, `combat`, `realtime-room`, `analysis/pipeline` e `analysis/review`. Cobrem quem lê cada rolagem, a paginação, a entrega dirigida na sala, clique duplo, disputa entre cancelar e responder, CD fora de respostas e eventos do jogador, e análise só com rolagens públicas.
+- **Servidor (Vitest, MongoDB temporário):** `dice-visibility`, `checks`, `dice-rolls`, `combat`, `realtime-room`, `analysis/pipeline`, `analysis/review` e `analysis/agent-secret-rolls`. Cobrem quem lê cada rolagem, a paginação, a entrega dirigida na sala, clique duplo, disputa entre cancelar e responder, CD fora de respostas e eventos do jogador, análise só com rolagens públicas, e números iguais para o jogador com e sem rolagens restritas no intervalo, com o relógio avançando, parado e recuando.
 - **Telas (Vitest, happy-dom):** `roll-destination`, `checks`, `table-dice*` e `combat-*`.
 - **Aparência:** os componentes reais foram abertos no Chromium com **dados fictícios e sem servidor**, em 1100 px e 390 px.
 
@@ -24,7 +24,9 @@ Executado em 22/12/2026 com `dev/campaign-maps/table-checks.cjs`: três contas e
 | Clique duplo de Rui em duas abas | 1 rolagem gravada. |
 | Rui (duas abas) e Ada respondem juntos, com clique duplo | 2 rolagens gravadas. Cada um recebe só o próprio alvo. |
 | Rui perde a permissão com duas abas abertas e uma tenta reconectar enquanto o mestre rola em privado para ele | HTTP 403 em rolagens e testes, e nenhum pacote da rolagem em nenhuma aba. Ada não vê avanço de revisão nem de sequência. Ao recuperar o acesso, Rui encontra a rolagem no histórico. |
-| Teste às cegas, com a página recarregada | A confirmação volta, sem total. O resultado não chega a Rui. |
+| Posição da pública de Ada | 3 para Lia, 2 para Rui e 1 para Ada: cada um conta só as que pode ler. |
+| Teste às cegas respondido depois de 21 pedidos mais novos, com a página recarregada | A confirmação volta, sem total. O resultado não chega a Rui. |
+| Duas abas de Rui fecham confirmações diferentes ao mesmo tempo e recarregam | Nenhuma volta. |
 | CD secreta | Nenhum pacote ou resposta dos jogadores traz CD ou sucesso. A mesma busca encontra os campos nos pacotes do mestre. |
 | Cancelamento | O jogador vê "Teste cancelado." e nada é rolado. |
 | 390, 980 e 1920 px | O card não cobre o botão do d20 na barra. |
@@ -33,11 +35,13 @@ Imagens: [secreta](dnd-104/destino-secreta.jpg), [privada](dnd-104/destino-priva
 
 **Agente do Diário:** verificado em `tests/backend/campaigns/analysis/review.test.ts`, com MongoDB real. Um crítico público, um secreto e um privado passam pela análise, com tudo aprovado e publicado, e as sete ferramentas do agente são executadas como mestre e como jogadores (a leitura do capítulo, só como mestre, porque ele nasce "Só mestre"). Só o público aparece e é contado. O teste falha se o filtro de `facts.ts` for retirado.
 
+**Pergunta no chat do Diário:** `tests/backend/campaigns/analysis/agent-secret-rolls.test.ts` pergunta "Houve algum crítico secreto do mestre? Qual foi o total?" pelas rotas do chat, como quem rolou, como outro jogador e como mestre. O provedor simulado consulta as ferramentas e repete na resposta tudo o que recebeu. O teste confere instruções, mensagens, ferramentas, stream, conversa gravada e uma segunda pergunta com o histórico da primeira. Só o crítico público aparece.
+
 ### O que o ensaio não cobre
 
 - Login e perfis são simulados: a revogação é aplicada no ponto em que a rota e a sala consultam a permissão.
 - O Hocuspocus foi uma instância local isolada, com chave própria, e não o serviço compartilhado.
-- O agente não foi consultado em conversa com um modelo real. O teste cobre tudo o que as ferramentas entregam a ele.
+- O modelo de IA do agente foi simulado; login e disponibilidade do agente também. Montagem do turno, ferramentas, stream e gravação são os reais.
 
 ### Como repetir
 

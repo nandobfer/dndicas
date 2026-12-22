@@ -89,9 +89,9 @@ import { controller } from "@/features/hocuspocus/server/controller"
 import { currentSessionVersion } from "@/features/auth/auth-options"
 import { requirePermissions } from "@/features/perfix/server/access"
 const commit = vi.hoisted(() => vi.fn())
-const lastSequence = vi.hoisted(() => vi.fn(async (_: string, __: { memberId: string; owner: boolean }) => 1))
-vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit, lastSequence }))
-const checks = vi.hoisted(() => ({ openCheck: vi.fn(), cancelCheck: vi.fn(), checkViews: vi.fn() }))
+const rollPosition = vi.hoisted(() => vi.fn(async (_: string, __: { memberId: string; owner: boolean }, ___?: number) => 1))
+vi.mock("@/features/campaigns/server/dice-rolls", () => ({ commitRoll: commit, rollPosition }))
+const checks = vi.hoisted(() => ({ openCheck: vi.fn(), cancelCheck: vi.fn(), dismissCheck: vi.fn(), checkViews: vi.fn() }))
 vi.mock("@/features/campaigns/server/checks", () => checks)
 const acting = vi.hoisted(() => vi.fn(async (_: unknown, a: { owner: boolean }, token?: string): Promise<string> => (token ? "Lobo" : a.owner ? "mestre" : "Lia")))
 vi.mock("@/features/campaigns/server/acting", () => ({ resolveActing: acting }))
@@ -785,7 +785,7 @@ it.each([
     expect(encodeStateAsUpdate(doc)).toEqual(before)
 })
 it("a reentrada informa só a última rolagem que a pessoa pode ler", async () => {
-    lastSequence.mockImplementation(async (_, { owner }) => (owner ? 900 : 300))
+    rollPosition.mockImplementation(async (_, { owner }) => (owner ? 900 : 300))
     try {
         await Promise.all([admit(scope, actor("gm"), 1, false), admit(scope, actor("p"), 2, true)])
         for (const id of ["1", "2"]) receive({ id, type: "join", payload: "" })
@@ -793,8 +793,37 @@ it("a reentrada informa só a última rolagem que a pessoa pode ler", async () =
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "roster", diceSince: 900 })))
         expect(send.mock.calls.some(([id, m]) => id === "2" && m.diceSince === 900)).toBe(false)
     } finally {
-        lastSequence.mockImplementation(async () => 1)
+        rollPosition.mockImplementation(async () => 1)
     }
+})
+it("cada pessoa recebe a rolagem com a posição dela, e a ordem interna nunca sai", async () => {
+    await fullTable()
+    const position = { gm: 40, p: 12, novo: 7 } as Record<string, number>
+    rollPosition.mockImplementation(async (_, { memberId }, order) => (order === 987654321 ? position[memberId] : 1))
+    try {
+        commit.mockResolvedValueOnce({ entry: { result: { rollId: "a" } }, order: 987654321, repeated: false, visibility: "public" })
+        const packet = d20()
+        message("2", packet)
+        await answered(packet.operation)
+        const got = send.mock.calls.filter(([, m]) => m.type === "dice-result").map(([id, m]) => [id, m.entry.sequence]).sort()
+        expect(got).toEqual([["1", 40], ["2", 12], ["3", 7], ["4", 12]])
+        expect(send.mock.calls.find(([, m]) => m.type === "dice-ack")![1].entry.sequence).toBe(12)
+        expect(JSON.stringify(send.mock.calls)).not.toContain("987654321")
+    } finally {
+        rollPosition.mockImplementation(async () => 1)
+    }
+})
+it("fechar a confirmação numa aba atualiza a outra e não alcança os demais jogadores", async () => {
+    await fullTable()
+    const check = "c".repeat(24)
+    checks.checkViews.mockResolvedValue(() => [{ id: check }])
+    checks.dismissCheck.mockResolvedValueOnce({ campaignId: "table", check, members: ["p"] })
+    const packet = { type: "check-dismiss", operation: crypto.randomUUID(), check, target: crypto.randomUUID() }
+    message("2", packet)
+    await answered(packet.operation)
+    expect(received("check-ack")).toEqual(["2"])
+    expect(received("check-state")).toEqual(expect.arrayContaining(["2", "4"]))
+    expect(send.mock.calls.some(([id]) => id === "3")).toBe(false)
 })
 it("não avisa os demais quando a rolagem de ficha não é pública", async () => {
     await fullTable()

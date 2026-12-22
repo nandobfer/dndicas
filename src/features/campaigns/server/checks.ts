@@ -4,7 +4,7 @@ import { requirePermissionActor } from "@/features/auth/server/actor"
 import { recordAudit } from "@/lib/db"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
-import { checkCancel, checkOpen, knownChecks, MAX_KNOWN, type CheckView } from "../checks/schema"
+import { checkCancel, checkDismiss, checkOpen, knownChecks, MAX_KNOWN, type CheckView } from "../checks/schema"
 import { compose } from "../combat/rolls"
 import { intent, type Answer } from "../dice/schema"
 import { MemberModel } from "../models"
@@ -134,6 +134,24 @@ export async function cancelCheck(scope: Scope, actor: Actor, input: unknown): P
     return change
 }
 
+/**
+ * Fecha a confirmação de um alvo do próprio jogador. Fica no servidor, por alvo: vale em todas as abas e aparelhos,
+ * e a confirmação de um teste às cegas volta até ser fechada, por mais antigo que seja o pedido.
+ */
+export async function dismissCheck(scope: Scope, actor: Actor, input: unknown): Promise<CheckChange> {
+    const { check, target } = checkDismiss.parse(input)
+    const { campaign, member } = await requireCampaignMember(scope.id, actor.id)
+    const campaignId = String(campaign._id),
+        memberId = String(member._id)
+    const mine = { operation: target, memberId, status: "done" as const }
+    const { matchedCount } = await CheckRequests.updateOne(
+        { campaignId, _id: check, targets: { $elemMatch: { ...mine, dismissedAt: null } } },
+        { $set: { "targets.$.dismissedAt": new Date() } },
+    )
+    if (!matchedCount && !(await CheckRequests.exists({ campaignId, _id: check, targets: { $elemMatch: mine } }))) throw missing()
+    return { campaignId, check, members: [memberId] }
+}
+
 type Target = RecordCheck["targets"][number]
 /** Ficha de cada alvo pendente. Sem ela, o jogador saiu ou a ficha foi desativada ou trocou de responsável: ninguém mais pode responder. */
 async function sheetsOf(campaignId: string, targets: Target[], session: ClientSession | null = null) {
@@ -226,6 +244,7 @@ export async function checkViews(campaignId: string, filter: QueryFilter<RecordC
                     status: orphan ? ("cancelled" as const) : t.status,
                     ...(result ? { result } : {}),
                     ...(result && dc != null ? { success: result.result.total >= dc } : {}),
+                    ...(!owner && t.dismissedAt ? { dismissed: true } : {}),
                     ...(!owner && char ? { parts: preview(row, t, char) } : {}),
                 }
             })
@@ -233,7 +252,7 @@ export async function checkViews(campaignId: string, filter: QueryFilter<RecordC
                 {
                     id: String(row._id),
                     // A revisão do pedido contaria ao jogador que outras pessoas responderam: ele recebe só a do próprio alvo.
-                    revision: owner ? row.revision : 1 + mine.filter((t) => t.status !== "pending").length,
+                    revision: owner ? row.revision : 1 + mine.filter((t) => t.status !== "pending").length + mine.filter((t) => t.dismissedAt).length,
                     createdAt: row.createdAt.toISOString(),
                     kind: row.kind,
                     choice: row.choice,
@@ -267,7 +286,8 @@ async function reader(id: string) {
 }
 /**
  * Pedidos em aberto e os mais recentes, para a entrada na mesa e a reconexão. `known` traz os que a tela ainda mostra em aberto:
- * o desfecho deles volta mesmo fora dos recentes.
+ * o desfecho deles volta mesmo fora dos recentes. O teste às cegas respondido volta até o jogador fechar a confirmação, sem limite:
+ * ele não aparece no histórico de quem rolou.
  */
 export const checksRoute = withRoute<{ id: string }>(async ({ params, req }) => {
     const known = knownChecks.safeParse(new URL(req.url).searchParams.get("known") ?? undefined)
@@ -275,13 +295,15 @@ export const checksRoute = withRoute<{ id: string }>(async ({ params, req }) => 
     const who = await reader(params.id)
     const { campaignId, memberId, owner } = who
     const mine = owner ? {} : { "targets.memberId": memberId }
-    const [open, recent, followed] = await Promise.all([
+    const blind = { targets: { $elemMatch: { memberId, status: "done" as const, dismissedAt: null } } }
+    const [open, recent, followed, unseen] = await Promise.all([
         checkViews(campaignId, { targets: { $elemMatch: { status: "pending", ...(owner ? {} : { memberId }) } } }),
         checkViews(campaignId, mine, RECENT),
         checkViews(campaignId, { ...mine, _id: { $in: known.data } }, MAX_KNOWN),
+        owner ? () => [] : checkViews(campaignId, { ...blind, visibility: "secret" }, 0),
     ])
     const current = await reader(params.id)
     if (current.memberId !== memberId || current.owner !== owner) throw missing()
-    const items = new Map([...followed(who), ...recent(who), ...open(who)].map((c) => [c.id, c]))
+    const items = new Map([...unseen(who), ...followed(who), ...recent(who), ...open(who)].map((c) => [c.id, c]))
     return ok({ items: [...items.values()] }, { headers: privateHeaders })
 })

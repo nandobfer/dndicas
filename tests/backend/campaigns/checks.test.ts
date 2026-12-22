@@ -6,7 +6,7 @@ import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Characters } from "@/features/campaigns/models/preparation"
 import { CheckRequests } from "@/features/campaigns/models/check-requests"
 import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
-import { cancelCheck, checksRoute, checkViews, openCheck } from "@/features/campaigns/server/checks"
+import { cancelCheck, checksRoute, checkViews, dismissCheck, openCheck } from "@/features/campaigns/server/checks"
 import { commitRoll, historyRoute, lookupRoute } from "@/features/campaigns/server/dice-rolls"
 import type { CheckView } from "@/features/campaigns/checks/schema"
 import * as engine from "@/features/dice-roller/server/dice-engine"
@@ -135,6 +135,42 @@ describe("limite e reconexão", () => {
         expect(JSON.stringify(mine)).not.toMatch(leak)
         expect(await list("bia", `?known=${old}`)).toEqual([])
         for (const bad of ["x", "", Array(101).fill(old).join()]) expect(await list("ana", `?known=${bad}`)).toBeUndefined()
+    })
+})
+describe("confirmação do teste às cegas", () => {
+    const blind = () => open({ visibility: "secret", characters: [t.heroes.ana] })
+    const close = (user: string, input: { operation: string; check: string }) =>
+        dismissCheck(t.scope, who(user), { operation: uuid(), check: input.check, target: input.operation })
+    it("um pedido antigo, respondido depois de mais de 20 novos, volta na página nova até ser fechado", async () => {
+        const old = await blind()
+        for (let i = 0; i < 25; i++) await cancelCheck(t.scope, gm, { operation: uuid(), check: await open({ characters: [t.heroes.ana] }) })
+        const input = await answerOf("ana", old)
+        const { entry } = await commitRoll(t.scope, who("ana"), input)
+        // Página nova: sem `known` e sem nada guardado no navegador.
+        const mine = (await list("ana")).find((c) => c.id === old)!
+        expect(mine.targets).toEqual([{ operation: input.operation, memberId: t.members.ana, name: "Lia", status: "done" }])
+        expect(JSON.stringify(mine)).not.toMatch(leak)
+        expect(JSON.stringify(mine)).not.toContain(entry.result.rollId)
+        expect(await list("bia")).toEqual([])
+        await close("ana", input)
+        expect((await list("ana")).map((c) => c.id)).not.toContain(old)
+        expect((await list("ana", `?known=${old}`)).find((c) => c.id === old)).toMatchObject({ revision: 3, targets: [{ dismissed: true }] })
+    })
+    it("duas abas fecham confirmações diferentes ao mesmo tempo e nenhuma volta", async () => {
+        const inputs = [await answerOf("ana", await blind()), await answerOf("ana", await blind())]
+        for (const input of inputs) await commitRoll(t.scope, who("ana"), input)
+        await Promise.all(inputs.map((input) => close("ana", input)))
+        expect((await list("ana")).map((c) => c.targets[0].dismissed)).toEqual([true, true])
+        // Repetir não muda nada; o mestre não recebe a informação.
+        expect(await close("ana", inputs[0])).toMatchObject({ members: [t.members.ana] })
+        expect(JSON.stringify(await list("gm"))).not.toContain("dismissed")
+    })
+    it("só o próprio jogador fecha, e só depois de responder", async () => {
+        const input = await answerOf("ana", await blind())
+        await expect(close("ana", input)).rejects.toMatchObject({ status: 404 })
+        await commitRoll(t.scope, who("ana"), input)
+        for (const user of ["bia", "gm"]) await expect(close(user, input)).rejects.toMatchObject({ status: 404 })
+        expect((await list("ana"))[0].targets[0]).not.toHaveProperty("dismissed")
     })
 })
 describe("responder", () => {

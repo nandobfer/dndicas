@@ -20,8 +20,8 @@ export function CheckProvider({ campaign, children }: { campaign: Campaign; chil
 export function CheckPrompt({ campaign }: { campaign: Campaign }) {
     const checks = useContext(ChecksContext)
     const [folded, fold] = useState(false),
-        [seen, see] = useState<string[]>([])
-    const { closed, close } = useClosedChecks(campaign)
+        [seen, see] = useState<string[]>([]),
+        [closed, setClosed] = useState<string[]>([])
     const rows = campaign.me.role === "owner" ? [] : (checks?.items ?? []).flatMap((check) => check.targets.map((target) => ({ check, target })))
     const pending = rows.filter((r) => r.target.status === "pending")
     const open = pending.map((r) => r.target.operation).join()
@@ -31,11 +31,17 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
     }, [open])
     // O desfecho só aparece para quem acompanhou o pedido. Ao entrar de novo, os encerrados ficam no histórico,
     // menos o teste às cegas: o jogador não o vê no histórico, então a confirmação fica aqui até ser fechada.
-    const shown = rows.filter(({ check, target: { operation, status } }) => {
+    const shown = rows.filter(({ check, target }) => {
+        const { operation, status, dismissed } = target
         if (status === "pending") return true
-        const blind = check.visibility === "secret" && status === "done"
-        return (blind || seen.includes(operation)) && !closed.includes(operation)
+        return (isBlind(check, target) || seen.includes(operation)) && !dismissed && !closed.includes(operation)
     })
+    /** O fechamento do teste às cegas fica no servidor, para valer nas outras abas e ao recarregar. Os demais só voltam nesta tela. */
+    async function close(check: CheckView, target: CheckTargetView) {
+        const { operation } = target
+        setClosed((prev) => [...prev, operation])
+        if (isBlind(check, target) && !(await checks?.dismiss(check.id, operation))) setClosed((prev) => prev.filter((id) => id !== operation))
+    }
     if (!checks || !shown.length) return null
     return (
         <section
@@ -66,7 +72,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
                                     busy={checks.busy.includes(target.operation)}
                                     disabled={!checks.live}
                                     roll={() => void checks.roll(check.id, target.operation)}
-                                    close={() => close(target.operation)}
+                                    close={() => void close(check, target)}
                                 />
                             </motion.div>
                         ))}
@@ -77,28 +83,7 @@ export function CheckPrompt({ campaign }: { campaign: Campaign }) {
     )
 }
 
-/** Confirmações fechadas neste navegador, para não voltarem ao recarregar. */
-function useClosedChecks(c: Campaign) {
-    const key = `campaign-checks-closed:${c.me.userId}:${c.id}`
-    const [closed, set] = useState<string[]>(() => {
-        try {
-            const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
-            return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []
-        } catch {
-            return []
-        }
-    })
-    function close(operation: string) {
-        const next = [...closed, operation].slice(-200)
-        set(next)
-        try {
-            localStorage.setItem(key, JSON.stringify(next))
-        } catch {
-            // Sem armazenamento, vale só até recarregar.
-        }
-    }
-    return { closed, close }
-}
+const isBlind = (check: CheckView, target: CheckTargetView) => check.visibility === "secret" && target.status === "done"
 
 type CardProps = { check: CheckView; target: CheckTargetView; busy: boolean; disabled: boolean; roll: () => void; close: () => void }
 function CheckCard({ check, target, busy, disabled, roll, close }: CardProps) {
@@ -114,7 +99,7 @@ function CheckCard({ check, target, busy, disabled, roll, close }: CardProps) {
                     <span className="text-xs text-white/60">{target.name}</span>
                 </div>
                 {status !== "pending" && (
-                    <Button size="icon" variant="ghost" className="size-7" aria-label={`Fechar ${title}`} onClick={close}>
+                    <Button size="icon" variant="ghost" className="size-7" aria-label={`Fechar ${title}`} disabled={disabled && isBlind(check, target)} onClick={close}>
                         <X />
                     </Button>
                 )}

@@ -92,7 +92,7 @@ it("serializa repetições simultâneas e isola o autor real", async () => {
     expect(draw).toHaveBeenCalledOnce()
     expect(m.audit).toHaveBeenCalledOnce()
     expect(a.entry.result.modifierParts).toEqual(input.modifierParts)
-    expect(await lookup(input.operation)).toEqual(a.entry)
+    expect(await lookup(input.operation)).toEqual({ sequence: 1, ...a.entry })
     m.actor.mockResolvedValue({ ...actor, realUserId: "outro" })
     expect(await lookup(input.operation)).toBeNull()
     await expect(commitRoll(scope, actor, { ...input, mode: "normal" })).rejects.toMatchObject({ status: 409 })
@@ -101,7 +101,7 @@ it("serializa repetições simultâneas e isola o autor real", async () => {
     const res = await get(),
         data = (await res.json()).data
     expect(res.headers.get("cache-control")).toContain("no-store")
-    expect(data.items).toEqual([a.entry])
+    expect(data.items).toEqual([{ sequence: 1, ...a.entry }])
     expect(JSON.stringify(data)).not.toMatch(/signature|realUserId|original|operation/)
     expect(m.actor).toHaveBeenCalledWith("campaigns.play")
 })

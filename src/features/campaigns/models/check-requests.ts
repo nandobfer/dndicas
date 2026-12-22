@@ -3,7 +3,7 @@ import type { CheckKind, CheckStatus, Part } from "../checks/schema"
 import type { DiceRollMode } from "@/features/dice-roller/types"
 import type { Visibility } from "../dice/schema"
 
-export type CheckTarget = { operation: string; memberId: string; characterId: string; name: string; status: CheckStatus; closedAt?: Date }
+export type CheckTarget = { operation: string; memberId: string; characterId: string; name: string; status: CheckStatus; closedAt?: Date; dismissedAt?: Date }
 export type RecordCheck = {
     campaignId: string
     operation: string
@@ -23,7 +23,7 @@ export type RecordCheck = {
     createdAt: Date
 }
 const target = new Schema<CheckTarget>(
-    { operation: String, memberId: String, characterId: String, name: String, status: String, closedAt: Date },
+    { operation: String, memberId: String, characterId: String, name: String, status: String, closedAt: Date, dismissedAt: Date },
     { _id: false },
 )
 const schema = new Schema<RecordCheck>(

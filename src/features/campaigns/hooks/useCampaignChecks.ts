@@ -12,6 +12,7 @@ const refusals = {
     "check-open": "O pedido foi recusado. Confira os jogadores e os campos.",
     "check-cancel": "Não foi possível cancelar o teste. Confira o estado atual.",
     "check-roll": "Este teste mudou. Confira o estado atual.",
+    "check-dismiss": "Não foi possível fechar a confirmação. Tente de novo.",
 }
 const RETRY_MS = 9000
 export const ChecksContext = createContext<ReturnType<typeof useCampaignChecks> | null>(null)
@@ -123,6 +124,7 @@ export function useCampaignChecks(c: Campaign, room: TableSession | null) {
         },
         cancel: (check: string, target?: string) => send({ type: "check-cancel", operation: randomId(), check, ...(target ? { target } : {}) }),
         roll: (check: string, operation: string) => send({ type: "check-roll", operation, check }),
+        dismiss: (check: string, target: string) => send({ type: "check-dismiss", operation: randomId(), check, target }),
     }
 }
 export type TableChecks = ReturnType<typeof useCampaignChecks>

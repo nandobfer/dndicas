@@ -23,9 +23,9 @@ import { add, type Point } from "../../maps/geometry"
 import { DomainError } from "@/lib/api/route"
 import { ZodError } from "zod"
 import { MOVE_BLOCKED } from "../../barriers/blocked"
-import { commitRoll, lastSequence } from "../dice-rolls"
+import { commitRoll, rollPosition } from "../dice-rolls"
 import { canReadRoll } from "../dice-access"
-import { cancelCheck, checkViews, openCheck, type CheckChange } from "../checks"
+import { cancelCheck, checkViews, dismissCheck, openCheck, type CheckChange } from "../checks"
 import { resolveActing } from "../acting"
 import { listeners } from "../combat-refresh"
 import { presentations } from '../media/realtime'
@@ -771,12 +771,21 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     }
     /** Rolagem recém-gravada: só as conexões que podem lê-la recebem algo. Durante o "Ver como", o mestre vê só as públicas. */
     async function announce(id: string, saved: Awaited<ReturnType<typeof commitRoll>>, operation?: string) {
-        const { entry, repeated } = saved
+        const { repeated } = saved
         const reads = (q: Peer) => canReadRoll(saved, { memberId: q.member, owner: q.owner && !q.as })
+        // Cada pessoa recebe a rolagem com a posição dela, igual à do histórico: um número comum contaria as que ela não lê.
+        const positions = new Map<string, number>()
+        await Promise.all(
+            [...new Map([...peers].filter(([peer, q]) => reads(q) && (!repeated || peer === id)).map(([, q]) => [q.member, q])).values()].map(
+                async (q) => positions.set(q.member, await rollPosition(s.id, { memberId: q.member, owner: q.owner }, saved.order)),
+            ),
+        )
         await deliverTo(
             (q, peer) => (peer === id && !!operation) || (!repeated && reads(q)),
             (peer, q) => {
-                const allowed = reads(q)
+                const sequence = positions.get(q.member)
+                const allowed = reads(q) && sequence !== undefined
+                const entry = { sequence, ...saved.entry }
                 if (!repeated && allowed) link.send(peer, { type: "dice-result", entry })
                 if (peer === id && operation) link.send(peer, { type: "dice-ack", operation, ...(allowed ? { entry } : {}) })
             },
@@ -805,7 +814,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             try {
                 // A entrada e os lançamentos passam pela mesma fila. Congele o corte no join, não na emissão do token.
                 const { campaignId } = await verify(p)
-                p.diceSince = await lastSequence(campaignId, { memberId: p.member, owner: p.owner })
+                p.diceSince = await rollPosition(campaignId, { memberId: p.member, owner: p.owner })
                 await rebuild(id, p)
                 p.active = true
                 roster()
@@ -830,7 +839,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         if (p.as && m.type !== "combat-watch") {
             if (m.type === "combat") link.send(id, { type: "combat-refused", operation: m.operation })
             if (m.type === "dice-roll" || m.type === "sheet-roll") link.send(id, { type: "dice-refused", operation: m.operation })
-            if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll")
+            if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss")
                 link.send(id, { type: "check-refused", operation: m.operation })
             if (m.type === "command") link.send(id, { type: "refused", operation: m.operation })
             return discard?.()
@@ -898,7 +907,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             await announce(id, saved, operation)
             return
         }
-        if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll") {
+        if (m.type === "check-open" || m.type === "check-cancel" || m.type === "check-roll" || m.type === "check-dismiss") {
             const { type: kind, ...input } = m
             const { operation } = input
             let change: CheckChange | undefined, saved: Awaited<ReturnType<typeof commitRoll>> | undefined
@@ -906,7 +915,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 await verify(p)
                 if (closed || !valid(p) || peers.get(id) !== p) return
                 if (kind === "check-roll") saved = await commitRoll(s, p.actor, input)
-                else change = await (kind === "check-open" ? openCheck : cancelCheck)(s, p.actor, input)
+                else change = await { "check-open": openCheck, "check-cancel": cancelCheck, "check-dismiss": dismissCheck }[kind](s, p.actor, input)
             } catch (error) {
                 if (error instanceof DomainError || error instanceof ZodError) link.send(id, { type: "check-refused", operation })
                 else link.close()

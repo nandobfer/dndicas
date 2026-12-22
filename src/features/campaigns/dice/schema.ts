@@ -45,11 +45,14 @@ export type Entry = {
     visibility?: Exclude<Visibility, "public">
     /** Jogador que recebeu a rolagem privada do mestre. */
     with?: string
+    /** Posição entre as rolagens que o próprio leitor pode ver. Não é a ordem interna: ela contaria as restritas. */
     sequence: number
     author: { memberId: string; name: string; primaryColor: string }
     sessionId?: string
     result: DiceRollResponse
 }
+/** Rolagem sem posição, para quem não a coloca no histórico. */
+export type Roll = Omit<Entry, "sequence">
 export type DiceEvent =
     | { type: "dice-result"; entry: Entry }
     /** Sem `entry`, a rolagem foi registrada mas o autor não pode ver o resultado (teste às cegas). */

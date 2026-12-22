@@ -4,7 +4,7 @@ import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { NextRequest } from "next/server"
 import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
-import { commitRoll, historyRoute, lastSequence, lookupRoute } from "@/features/campaigns/server/dice-rolls"
+import { commitRoll, historyRoute, lookupRoute, rollPosition } from "@/features/campaigns/server/dice-rolls"
 import { canReadRoll, publicRolls, readableRolls } from "@/features/campaigns/server/dice-access"
 import { commitCombat } from "@/features/campaigns/server/combat"
 import { snapshot } from "@/features/campaigns/server/combat-dto"
@@ -72,34 +72,65 @@ describe("quem lê cada rolagem", () => {
         }
         expect((await history("gm")).more).toBe(true)
     })
-    it("rolagens restritas entre duas públicas não mudam nenhum número que o jogador recebe", async () => {
+    it.each([
+        ["avança", [0, 500, 1000]],
+        ["não anda", [0, 0, 0]],
+        ["recua", [0, -5000, -4000]],
+    ])("com o relógio que %s, rolagens restritas não mudam nenhum número que o jogador recebe", async (_, [first, middle, last]) => {
         const now = vi.spyOn(Date, "now")
         const start = 1_900_000_000_000
-        const bia = { memberId: t.members.bia, owner: false }
-        const revision = async () => (await CampaignModel.findById(t.scope.id).lean())!.revision
-        /** Duas públicas no mesmo intervalo de relógio, com ou sem restritas no meio. */
-        async function between(at: number, restricted: object[]) {
-            now.mockReturnValue(at)
-            await commitRoll(t.scope, who("ana"), roll())
-            const before = [await revision(), await lastSequence(t.scope.id, bia), await history("bia")]
-            now.mockReturnValue(at + 500)
-            for (const to of restricted) await commitRoll(t.scope, who("gm"), roll({ to }))
-            // Quadro, combate, corte da reconexão e histórico continuam iguais para Bia.
-            expect([await revision(), await lastSequence(t.scope.id, bia), await history("bia")]).toEqual(before)
-            now.mockReturnValue(at + 1000)
-            const { entry } = await commitRoll(t.scope, who("ana"), roll())
-            const [last, first] = (await history("bia")).items
-            expect(last).toEqual(entry)
-            return { step: last.sequence - first.sequence, revision: (await revision()) - (before[0] as number) }
+        /** Públicas antes e depois, com ou sem restritas no meio, numa campanha nova. */
+        async function numbers(restricted: boolean) {
+            t = await tableFixture()
+            const bia = { memberId: t.members.bia, owner: false }
+            const read = async () => ({
+                revision: (await CampaignModel.findById(t.scope.id).lean())!.revision,
+                cut: await rollPosition(t.scope.id, bia),
+                history: (await history("bia")).items.map((i) => i.sequence),
+                next: (await history("bia", "?after=2")).items.map((i) => i.sequence),
+                previous: (await history("bia", "?before=2")).items.map((i) => i.sequence),
+            })
+            now.mockReturnValue(start + first)
+            for (let i = 0; i < 2; i++) await commitRoll(t.scope, who("ana"), roll())
+            const before = await read()
+            now.mockReturnValue(start + middle)
+            if (restricted)
+                for (const to of [secret.to, secret.to, { visibility: "private", member: t.members.ana }]) await commitRoll(t.scope, who("gm"), roll({ to }))
+            expect(await read()).toEqual(before)
+            now.mockReturnValue(start + last)
+            const input = roll()
+            const saved = await commitRoll(t.scope, who("bia"), input)
+            const after = await read()
+            // Ao vivo, na consulta da operação e no histórico, a mesma posição.
+            const live = await rollPosition(t.scope.id, bia, saved.order)
+            expect((await lookup("bia", input.operation)).entry).toEqual({ sequence: live, ...saved.entry })
+            expect((await history("bia")).items[0]).toEqual({ sequence: live, ...saved.entry })
+            return { before, after, live }
         }
         try {
-            const secrets = [secret.to, secret.to, { visibility: "private", member: t.members.ana }]
-            const quiet = await between(start, [])
-            expect(await between(start + 10_000, secrets)).toEqual(quiet)
-            expect(await lastSequence(t.scope.id, { memberId: t.members.gm, owner: true })).toBe(await lastSequence(t.scope.id, bia))
+            const quiet = await numbers(false)
+            expect(quiet).toMatchObject({ live: 3, after: { cut: 3, history: [3, 2, 1], next: [3], previous: [1] } })
+            expect(await numbers(true)).toEqual(quiet)
+            expect((await history("gm")).items.map((i) => i.sequence)).toEqual([6, 5, 4, 3, 2, 1])
         } finally {
             now.mockRestore()
         }
+    })
+    it("pagina por posição nas duas direções sem pular nem repetir, com restritas intercaladas", async () => {
+        const mine: string[] = []
+        for (let i = 0; i < 35; i++) {
+            await commitRoll(t.scope, who("gm"), roll(secret))
+            mine.push((await commitRoll(t.scope, who("ana"), roll())).entry.result.rollId)
+        }
+        const newest = await history("bia"),
+            older = await history("bia", `?before=${newest.items.at(-1)!.sequence}`)
+        expect([newest.more, older.more]).toEqual([true, false])
+        expect([...ids(newest), ...ids(older)]).toEqual([...mine].reverse())
+        const oldest = await history("bia", "?after=0"),
+            newer = await history("bia", `?after=${oldest.items.at(-1)!.sequence}`)
+        expect([oldest.more, newer.more]).toEqual([true, false])
+        expect([...ids(oldest), ...ids(newer)]).toEqual(mine)
+        for (const search of ["?after=35", "?after=99", "?before=1", "?before=0"]) expect(await history("bia", search)).toEqual({ items: [], more: false })
     })
     it("a ordem continua crescente no mesmo instante e depois das sequências antigas", async () => {
         const now = vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000)
@@ -107,7 +138,7 @@ describe("quem lê cada rolagem", () => {
             const old = await commitRoll(t.scope, who("ana"), roll())
             await DiceRolls.collection.updateOne({ rollId: old.entry.result.rollId }, { $set: { sequence: 7 } })
             const saved = await Promise.all([1, 2, 3].map(() => commitRoll(t.scope, who("ana"), roll())))
-            const order = saved.map((s) => s.entry.sequence)
+            const order = saved.map((s) => s.order)
             expect(new Set(order).size).toBe(3)
             expect(ids(await history("gm")).at(-1)).toBe(old.entry.result.rollId)
         } finally {
@@ -154,7 +185,7 @@ describe("destino escolhido", () => {
         const saved = await commitRoll(t.scope, who("gm"), input)
         expect(await commitRoll(t.scope, who("gm"), input)).toMatchObject({ repeated: true, visibility: "secret", entry: saved.entry })
         await expect(commitRoll(t.scope, who("gm"), { ...input, to: undefined })).rejects.toMatchObject({ status: 409 })
-        expect((await lookup("gm", input.operation)).entry).toEqual(saved.entry)
+        expect((await lookup("gm", input.operation)).entry).toEqual({ sequence: 1, ...saved.entry })
         expect((await lookup("ana", input.operation)).entry).toBeNull()
     })
     it("audita a rolagem secreta sem total, autor nem token", async () => {

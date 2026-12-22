@@ -22,14 +22,14 @@ Limites: 12 personagens e 6 modificadores por pedido, motivo de 200 caracteres, 
 
 ## Tempo real
 
-Entrada: `check-open`, `check-cancel`, `check-roll`. Saída: `check-state` (estado para o mestre e os alvos afetados, cada um com a própria visão), `check-ack` e `check-refused`. Tudo por `link.send` depois de `verify`; nada em Yjs, Awareness ou Pusher. No "Ver como" as três entradas são recusadas.
+Entrada: `check-open`, `check-cancel`, `check-roll`, `check-dismiss`. Saída: `check-state` (estado para o mestre e os alvos afetados, cada um com a própria visão), `check-ack` e `check-refused`. Tudo por `link.send` depois de `verify`; nada em Yjs, Awareness ou Pusher. No "Ver como" as quatro entradas são recusadas.
 
-`GET /api/campaigns/[id]/table/checks` devolve os pedidos abertos e os 20 mais recentes de quem lê. Com `known`, devolve também os que a tela ainda mostra em aberto, mesmo fora dos recentes: sem isso, um pedido encerrado durante a queda continuaria pendente. `useCampaignChecks` consulta na entrada e em cada reconexão, junta os eventos por maior `revision` e reenvia a mesma operação enquanto não houver confirmação.
+`GET /api/campaigns/[id]/table/checks` devolve os pedidos abertos e os 20 mais recentes de quem lê. Com `known`, devolve também os que a tela ainda mostra em aberto, mesmo fora dos recentes: sem isso, um pedido encerrado durante a queda continuaria pendente. O jogador recebe ainda todo teste às cegas respondido cuja confirmação não fechou, por mais antigo que seja. `useCampaignChecks` consulta na entrada e em cada reconexão, junta os eventos por maior `revision` e reenvia a mesma operação enquanto não houver confirmação.
 
 ## Interface
 
 - `CheckPanel` + `CheckRequestForm`: botão **Testes** ao lado de Fichas e Combate, só para o mestre, com o total de pendentes. O cancelamento em lote informa quantos testes serão cancelados e quantos resultados serão mantidos.
-- `CheckPrompt`: cards do jogador no canto do mapa, recolhíveis. Pedidos encerrados antes da entrada não reaparecem; o resultado fica no histórico. A exceção é o teste às cegas respondido: como não aparece no histórico do jogador, "Resultado enviado ao mestre" volta após recarregar, até a pessoa fechar (guardado no navegador).
+- `CheckPrompt`: cards do jogador no canto do mapa, recolhíveis. Pedidos encerrados antes da entrada não reaparecem; o resultado fica no histórico. A exceção é o teste às cegas respondido: como não aparece no histórico do jogador, "Resultado enviado ao mestre" volta após recarregar, até a pessoa fechar. O fechamento (`dismissCheck`) grava `dismissedAt` no alvo, no servidor: vale para todas as abas e aparelhos, e fechar cartões diferentes ao mesmo tempo não desfaz nenhum. Só o jogador do alvo recebe `dismissed`.
 - `CheckModifierChips` (`campaign-shared/components/check-modifiers.tsx`) é compartilhado com o `GameCheckCard` do [Maddox](maddox.md).
 
 Veja o [roteiro de validação](../../docs/campaigns/validacao-dnd-104.md).

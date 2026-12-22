@@ -6,7 +6,7 @@ import { recordAudit } from "@/lib/db"
 import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
-import { answer, intent } from "../dice/schema"
+import { answer, intent, type Entry } from "../dice/schema"
 import { linked } from "../combat/schema"
 import { DiceRolls, type RecordRoll } from "../models/dice-rolls"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
@@ -57,7 +57,7 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
                     test?.access ??
                     (await resolveDestination(campaignId, { memberId: who.memberId, owner }, "to" in parsed ? parsed.to : undefined, session))
                 // Disputar a escrita antes de sortear. O perdedor relê a operação no retry do Mongo.
-                // A ordem segue o relógio, e não um contador: o intervalo entre duas rolagens públicas não conta as restritas.
+                // Ordem interna e única, que inclui as restritas: nunca sai do servidor. Cada leitor recebe `rollPosition`.
                 const sequence = Math.max(Date.now(), (campaign.rollSequence ?? 0) + 1)
                 campaign.rollSequence = sequence
                 // A revisão da mesa chega a todos (quadro e combate): só a rolagem pública pode avançá-la.
@@ -135,16 +135,16 @@ export async function commitRoll(scope: Scope, actor: { id: string; realUserId: 
 
 /** `visibility` e `readers` acompanham o resultado para a sala decidir cada entrega. */
 function saveOf(row: RecordRoll, repeated: boolean) {
-    return { entry: publicRoll(row), repeated, visibility: row.visibility ?? "public", readers: row.readers }
+    return { entry: publicRoll(row), order: row.sequence, repeated, visibility: row.visibility ?? "public", readers: row.readers }
 }
 
-/** Corte da entrada na sala: a última rolagem que a própria pessoa pode ler, para não revelar uma restrita mais recente. */
-export async function lastSequence(campaignId: string, who: RollReader) {
-    const row = await DiceRolls.findOne({ campaignId, ...readableRolls(who) })
-        .sort({ sequence: -1 })
-        .select("sequence")
-        .lean()
-    return row?.sequence ?? 0
+/**
+ * Posição da rolagem de ordem interna `order` entre as que a pessoa pode ler, começando em 1. É o único número entregue:
+ * não muda por causa de rolagens que ela não vê, seja qual for o relógio. Rolagens nunca são apagadas nem inseridas no meio.
+ * Sem `order`, é a posição da última, usada como corte da entrada na sala.
+ */
+export function rollPosition(campaignId: string, who: RollReader, order?: number) {
+    return DiceRolls.countDocuments({ campaignId, ...(order === undefined ? {} : { sequence: { $lte: order } }), ...readableRolls(who) })
 }
 
 async function reader(id: string) {
@@ -165,6 +165,7 @@ async function recheck(who: Awaited<ReturnType<typeof reader>>) {
     )
         throw missing()
 }
+const PAGE = 30
 const cursor = z.coerce.number().int().nonnegative().optional()
 const page = z.strictObject({ before: cursor, after: cursor }).refine((p) => p.before === undefined || p.after === undefined)
 export const historyRoute = withRoute<{ id: string }>(async ({ params, req }) => {
@@ -173,22 +174,32 @@ export const historyRoute = withRoute<{ id: string }>(async ({ params, req }) =>
     const parsed = page.safeParse(Object.fromEntries(new URL(req.url).searchParams))
     if (!parsed.success) throw new DomainError(400, "Página de rolagens inválida.")
     const { before, after } = parsed.data
-    const filter = after !== undefined ? { sequence: { $gt: after } } : before !== undefined ? { sequence: { $lt: before } } : {}
-    // O filtro entra na consulta: `more` não pode contar rolagens que o leitor não vê.
-    const rows = await DiceRolls.find({ campaignId, ...filter, ...readableRolls({ memberId, owner: who.owner }) })
-        .sort({ sequence: after !== undefined ? 1 : -1 })
-        .limit(31)
-        .lean()
+    const reading = { memberId, owner: who.owner }
+    // Os cursores são posições entre as rolagens legíveis: nem elas nem `more` contam o que o leitor não vê.
+    const total = await rollPosition(campaignId, reading)
+    const end = after !== undefined ? Math.min(after + PAGE, total) : Math.min((before ?? Infinity) - 1, total)
+    const start = after ?? Math.max(0, end - PAGE)
+    const rows =
+        end > start
+            ? await DiceRolls.find({ campaignId, ...readableRolls(reading) })
+                  .sort({ sequence: 1 })
+                  .skip(start)
+                  .limit(end - start)
+                  .lean()
+            : []
     await recheck(who)
-    return ok({ items: rows.slice(0, 30).map(publicRoll), more: rows.length > 30 }, { headers: privateHeaders })
+    const items: Entry[] = rows.map((row, i) => ({ sequence: start + i + 1, ...publicRoll(row) }))
+    if (after === undefined) items.reverse()
+    return ok({ items, more: after !== undefined ? end < total && end > start : start > 0 && end > start }, { headers: privateHeaders })
 })
 export const lookupRoute = withRoute<{ id: string; operationId: string }>(async ({ params }) => {
     const who = await reader(params.id)
     if (!z.uuid().safeParse(params.operationId).success) throw missing()
     const row = await DiceRolls.findOne({ ...who.author, operation: params.operationId }).lean()
+    const reading = { memberId: who.author.memberId, owner: who.owner }
+    const sequence = row && canReadRoll(row, reading) ? await rollPosition(who.author.campaignId, reading, row.sequence) : undefined
     await recheck(who)
     // No teste às cegas, o autor sabe que a rolagem foi registrada e não a reenvia, mas não recebe o resultado.
-    if (row && !canReadRoll(row, { memberId: who.author.memberId, owner: who.owner }))
-        return ok({ entry: null, recorded: true }, { headers: privateHeaders })
-    return ok({ entry: row ? publicRoll(row) : null }, { headers: privateHeaders })
+    if (row && sequence === undefined) return ok({ entry: null, recorded: true }, { headers: privateHeaders })
+    return ok({ entry: row ? { sequence, ...publicRoll(row) } : null }, { headers: privateHeaders })
 })

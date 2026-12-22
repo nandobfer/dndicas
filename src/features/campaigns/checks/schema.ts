@@ -3,7 +3,7 @@ import { DiceRollModeSchema } from "@/features/dice-roller/schemas"
 import type { DiceRollMode } from "@/features/dice-roller/types"
 import { SKILL_ATTRIBUTE_MAP } from "@/features/character-sheets/utils/dnd-calculations"
 import { abilities } from "../combat/rolls"
-import { answer, modifierPart, visibilities, type Entry, type Visibility } from "../dice/schema"
+import { answer, modifierPart, visibilities, type Roll, type Visibility } from "../dice/schema"
 
 export const MAX_TARGETS = 12
 /** Sobra espaço para as parcelas da própria ficha dentro do limite de uma rolagem. */
@@ -36,6 +36,8 @@ export const checkCancel = z.strictObject({
     target: z.uuid().optional(),
 })
 export const checkRoll = answer
+/** O jogador fecha a confirmação de um alvo seu já respondido. */
+export const checkDismiss = z.strictObject({ operation: z.uuid(), check: id, target: z.uuid() })
 /** Pedidos que a tela ainda mostra em aberto, reenviados na reconexão para receber o desfecho. */
 export const MAX_KNOWN = 100
 export const knownChecks = z
@@ -49,6 +51,7 @@ export type CheckMessage =
     | ({ type: "check-open" } & CheckOpen)
     | ({ type: "check-cancel" } & CheckCancel)
     | ({ type: "check-roll" } & z.infer<typeof checkRoll>)
+    | ({ type: "check-dismiss" } & z.infer<typeof checkDismiss>)
 
 export type Part = z.infer<typeof modifierPart>
 export type CheckStatus = "pending" | "done" | "cancelled"
@@ -59,8 +62,10 @@ export type CheckTargetView = {
     name: string
     status: CheckStatus
     /** Só para quem pode ler a rolagem. No teste às cegas, o jogador não o recebe. */
-    result?: Entry
+    result?: Roll
     success?: boolean
+    /** Só para o jogador: ele já fechou a confirmação, nesta ou em outra aba. */
+    dismissed?: boolean
     /** Parcelas atuais do teste, só para o jogador que vai rolar. */
     parts?: Part[]
 }
