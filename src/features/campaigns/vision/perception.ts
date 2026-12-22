@@ -17,7 +17,10 @@ export function eligible(t: Source, member: string, shared: boolean) {
         (t.kind === "character" || (t.kind === "npc" && s.member === t.responsible))
     )
 }
-const rgb = (color: string) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255)
+export const rgb = (color: string) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255)
+/** Claridade mínima do mapa para o mestre: ele enxerga também o que está no escuro. */
+export const ownerFloor = 0.42
+export const ambientBase = ({ level, intensity }: Ambient) => (level === "dark" ? 0 : intensity * (level === "dim" ? 0.48 : 1))
 export function lightFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number) {
     return items.flatMap((t) => {
         const l = t.light
@@ -42,7 +45,7 @@ export function perception(items: Source[], segments: Segment[], grid: Grid, amb
             return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
         })
     const lights = lightFields(items, tree, unit)
-    const base = ambient.level === "dark" ? 0 : ambient.intensity * (ambient.level === "dim" ? 0.48 : 1),
+    const base = ambientBase(ambient),
         tone = rgb(ambient.color)
     function sample(p: Point) {
         let seen = owner,
@@ -74,7 +77,7 @@ export function perception(items: Source[], segments: Segment[], grid: Grid, amb
             blue += w * l.color[2]
         }
         if (!power) return owner || dark ? [0.45, 0.45, 0.45, dark ? 1 : 0] : null
-        const v = (dark ? 1 : Math.max(owner ? 0.42 : 0.1, power)) / weight
+        const v = (dark ? 1 : Math.max(owner ? ownerFloor : 0.1, power)) / weight
         return [red * v, green * v, blue * v, 0]
     }
     const sees = (p: Point) => !!sample(p)

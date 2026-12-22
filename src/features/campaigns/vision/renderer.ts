@@ -4,6 +4,8 @@ import type { Graph } from "../barriers/schema"
 import { resolveBlockingSegments } from "../barriers/geometry"
 import { spatialIndex } from "../barriers/collision"
 import { field } from "./geometry"
+import { cssColor, lightStops, masterFloor } from "./master-light"
+import { rgb } from "./perception"
 import type { Grid } from "../maps/schema"
 import { daylight } from "./schema"
 import type { TableSession } from "../table/realtime/session"
@@ -21,26 +23,37 @@ export function mountVision(
     room: TableSession | null,
 ) {
     if (graph) {
-        const ambient = graph.ambient ?? daylight
+        const ambient = graph.ambient ?? daylight,
+            floor = masterFloor(ambient),
+            neutral = floor.every((channel) => channel === 1)
         const tree = spatialIndex(resolveBlockingSegments(graph)),
             unit = grid.size / grid.distance
         const paths = new Map<string, { key: string; path: Path2D }>()
-        const destroy = control.register("vision", (ctx) => {
-            ctx.fillStyle = ambient.color
-            ctx.globalAlpha = 0.14
-            ctx.globalCompositeOperation = "multiply"
-            ctx.fillRect(0, 0, width, height)
-            ctx.globalCompositeOperation = "source-over"
-            ctx.fillStyle = "#050819"
-            ctx.globalAlpha = 0.65 * (1 - (ambient.level === "bright" ? 1 : ambient.level === "dim" ? 0.5 : 0) * ambient.intensity)
-            ctx.fillRect(0, 0, width, height)
-            ctx.globalCompositeOperation = "screen"
-            const active = new Set<string>()
-            for (const t of items()) {
-                const l = t.light
-                if (!l?.enabled || !l.intensity || t.missing) continue
-                active.add(t.id)
-                const { x, y } = t.position,
+        let map: HTMLCanvasElement | undefined
+        // Monte a luz à parte e multiplique o mapa uma vez, como no recorte do jogador (`cropRaw`): somar cor lavaria a imagem.
+        const off = control.register("vision", (ctx) => {
+            const lights = items().filter((t) => t.light?.enabled && t.light.intensity && !t.missing),
+                active = new Set(lights.map((t) => t.id))
+            for (const id of paths.keys()) if (!active.has(id)) paths.delete(id)
+            if (neutral && !lights.length) return
+            map ??= document.createElement("canvas")
+            if (map.width !== ctx.canvas.width || map.height !== ctx.canvas.height) {
+                map.width = ctx.canvas.width
+                map.height = ctx.canvas.height
+            }
+            const shade = map.getContext("2d")!
+            shade.setTransform(1, 0, 0, 1, 0, 0)
+            shade.clearRect(0, 0, map.width, map.height)
+            shade.save()
+            shade.setTransform(ctx.getTransform())
+            shade.beginPath()
+            shade.rect(0, 0, width, height)
+            shade.clip()
+            shade.fillStyle = cssColor(floor)
+            shade.fillRect(0, 0, width, height)
+            for (const t of lights) {
+                const l = t.light!,
+                    { x, y } = t.position,
                     radius = (l.bright + l.dim) * unit,
                     direction = t.rotation + l.direction,
                     key = [x, y, radius, direction, l.angle].join(":")
@@ -52,16 +65,20 @@ export function mountVision(
                     cached = { key, path }
                     paths.set(t.id, cached)
                 }
-                const g = ctx.createRadialGradient(x, y, 0, x, y, radius)
-                g.addColorStop(0, l.color + "aa")
-                g.addColorStop((l.bright * unit) / radius, l.color + "60")
-                g.addColorStop(1, l.color + "00")
-                ctx.fillStyle = g
-                ctx.globalAlpha = l.intensity
-                ctx.fill(cached.path)
+                const gradient = shade.createRadialGradient(x, y, 0, x, y, radius)
+                for (const [at, opacity] of lightStops(l, ambient)) gradient.addColorStop(at, cssColor(rgb(l.color), opacity))
+                shade.fillStyle = gradient
+                shade.fill(cached.path)
             }
-            for (const id of paths.keys()) if (!active.has(id)) paths.delete(id)
+            shade.restore()
+            ctx.setTransform(1, 0, 0, 1, 0, 0)
+            ctx.globalCompositeOperation = "multiply"
+            ctx.drawImage(map, 0, 0)
         })
+        function destroy() {
+            off()
+            if (map) map.width = map.height = 1
+        }
         return { destroy, update: () => {} }
     }
     const map = document.createElement("canvas"),
