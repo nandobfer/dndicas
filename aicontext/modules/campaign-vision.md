@@ -32,8 +32,10 @@ O mestre recebe o mapa original e compõe a luz no Canvas (ramo `graph` de `moun
 
 - **Ordem:** o slot `vision` é pintado logo depois de `terrain`. Grade, desenhos, tokens, portas e seleção ficam acima da luz, sempre nítidos.
 - **Mistura única:** `vision/light-channels.ts` (`lightChannels`) soma cores, pesos e maior potência de cada ponto. O recorte do jogador (`server/vision-raster.ts`) e a luz do mestre (`masterTile`) usam essa mesma função. Dentro da luz, com intensidade parcial, penumbra ou várias fontes em qualquer ordem, os dois veem a mesma cor.
-- **Piso (`masterFloor`):** fora das luzes, cada canal vale ao menos `ownerFloor` (0,42). O mestre distingue claro, penumbra e escuridão sem perder o mapa de vista. Onde a luz é mais fraca que o piso, só o que falta vem dele: ali o mestre vê mais claro que o jogador, sem anel escuro na borda.
-- **Composição:** a luz fica num Canvas do tamanho do mapa, em blocos de 256 px, aplicado uma vez por quadro com `multiply`. Só os blocos visíveis cujas luzes mudaram são recalculados. Sem fontes acesas, basta o piso; em luz plena branca, nada é pintado.
+- **Piso (`masterFloor`):** fora das luzes, cada canal vale ao menos `ownerFloor` (0,42). O mestre distingue claro, penumbra e escuridão sem perder o mapa de vista. Dentro da luz vale o fator do jogador, mesmo abaixo do piso: uma luz fraca fica mais escura que o mapa em volta.
+- **Orla:** o piso volta aos poucos onde a queda da luz (`falloff`, sem a intensidade) fica abaixo dele. Só nessa faixa o mestre vê mais claro que o jogador; sem ela, toda luz teria um anel escuro.
+- **Composição:** a luz fica num Canvas que cobre só os blocos visíveis (256 px), aplicado uma vez por quadro com `multiply`. Só os blocos cujas luzes mudaram são recalculados; ao mover ou aproximar o mapa, `place` leva os prontos para o novo trecho. Sem fontes acesas, basta o piso; em luz plena branca, nada é pintado.
+- **Tamanho do Canvas:** `surface` limita a área a 8 milhões de pixels e reduz a escala acima disso. O Safari do iOS não desenha Canvas com mais de 16.777.216 pixels, e o mapa pode ter 32 milhões: não crie um Canvas do tamanho do mapa aqui.
 - **Desempenho:** `budget` limita os pontos calculados por quadro. Uma luz grande em movimento sai em resolução menor e é refinada quando para.
 - **Contorno:** raio, abertura, direção, paredes e portas vêm de `field().raster()`, também usado no recorte do jogador.
 
