@@ -391,13 +391,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const drags = [...active]
             const compose = (list: typeof drags) =>
                 view.preview(list.flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender })))) ?? view.lights
-            // Recortes desta atualização, ainda sem compressão: a composição escolhida reaproveita o que já foi comparado.
-            const known: PreviewRaster[] = []
-            const crop = async (list: typeof drags, frame?: Perspective["lights"][]) => {
-                const raster = await tiles.raster(view, compose(list), Object.keys(p.tiles ?? {}), measured, frame, known)
-                known.push(raster)
-                return raster
-            }
+            // Só o recorte da composição candidata fica na memória, ainda sem compressão, para ser reaproveitado no envio.
+            let raster: PreviewRaster | undefined
+            const crop = (list: typeof drags, frame?: Perspective["lights"][]) =>
+                tiles.raster(view, compose(list), Object.keys(p.tiles ?? {}), measured, frame, raster)
             const halted = () => {
                 if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return true
                 // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
@@ -409,16 +406,22 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             }
             // Repetir o mesmo recorte a cada quadro de um gesto oculto denunciaria o movimento.
             const recent = () => !p.renewLight && !!p.lit && Date.now() - p.lit.at < LIGHT_RENEWAL
-            let raster: PreviewRaster, text: string
+            let effective = drags,
+                text: string
+            // Um gesto oculto que não muda a composição dos demais fica fora: a caixa dele mudaria a grade do recorte.
+            // Compare com e sem ele, e não o gesto sozinho: duas luzes sobrepostas só escurecem a área se ambas saírem.
+            // Função própria: no corpo do laço, o recorte descartado ficaria retido durante os próximos `await`.
+            const weigh = async (drag: (typeof drags)[number]) => {
+                const rest = effective.filter((other) => other !== drag)
+                const frame = [compose(effective), compose(rest)]
+                raster = await crop(effective, frame)
+                const without = await crop(rest, frame)
+                if (raster.signature !== without.signature) return
+                effective = rest
+                raster = without
+            }
             try {
-                // Um gesto oculto que não muda a composição dos demais fica fora: a caixa dele mudaria a grade do recorte.
-                // Compare com e sem ele, e não o gesto sozinho: duas luzes sobrepostas só escurecem a área se ambas saírem.
-                let effective = drags
-                for (const drag of drags.length > 1 ? drags.filter(([, d]) => d.hidden) : []) {
-                    const rest = effective.filter((other) => other !== drag)
-                    const frame = [compose(effective), compose(rest)]
-                    if ((await crop(effective, frame)).signature === (await crop(rest, frame)).signature) effective = rest
-                }
+                if (drags.length > 1) for (const drag of drags.filter(([, d]) => d.hidden)) await weigh(drag)
                 raster = await crop(effective)
                 if (halted()) return
                 // Pixels iguais aos do último envio: nada a comprimir, só a renovar se for a hora.

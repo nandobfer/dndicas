@@ -108,7 +108,7 @@ export function changedLights(before: Perspective["lights"], after: Perspective[
  * Prévia de luz durante o gesto: só a região das luzes que mudaram, em resolução reduzida, recortada
  * aos pontos alterados. Blocos sem mudança ficam de fora; os pontos fora do recorte confirmado nunca aparecem.
  * `frame`: composições que definem a área e a grade; com o mesmo `frame`, recortes de luzes diferentes são comparáveis.
- * `known`: recortes já prontos da mesma perspectiva; com luzes, área e grade iguais, o pronto é devolvido.
+ * `known`: recorte já pronto da mesma perspectiva; com luzes, área e grade iguais, ele é devolvido.
  */
 export async function rasterPreview(
     image: Image,
@@ -117,7 +117,7 @@ export async function rasterPreview(
     keys: string[],
     metrics?: VisionMetrics,
     frame: Perspective["lights"][] = [lights],
-    known: PreviewRaster[] = [],
+    known?: PreviewRaster,
 ): Promise<PreviewRaster> {
     const next = { ...view, lights },
         framed = frame.map((lights) => ({ ...view, lights })),
@@ -143,10 +143,9 @@ export async function rasterPreview(
     }
     if (!regions.length) return empty
     const step = previewStep(regions.reduce((n, [, r]) => n + r[2] * r[3], 0)),
-        grid = JSON.stringify([step, regions]),
-        ready = known.find((r) => r.grid === grid && r.lights === empty.lights)
+        grid = JSON.stringify([step, regions])
     if (metrics) metrics.step = step
-    if (ready) return ready
+    if (known?.grid === grid && known.lights === empty.lights) return known
     const pool = visionPool(),
         id = pool.register(image),
         scene = sceneOf(view),
@@ -293,7 +292,7 @@ export function tileCache(campaignId: string) {
             keys: string[],
             metrics?: VisionMetrics,
             frame?: Perspective["lights"][],
-            known?: PreviewRaster[],
+            known?: PreviewRaster,
         ): Promise<PreviewRaster> {
             if (!source || disposed) return { lights: "", grid: "", signature: "[]", parts: {} }
             return rasterPreview(await source, view, lights, keys, metrics, frame, known)

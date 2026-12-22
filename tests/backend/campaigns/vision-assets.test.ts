@@ -136,14 +136,14 @@ it("reaproveita o recorte pronto só com luzes, área e grade iguais", async () 
     const far = [...torch, { ...torch[0], origin: { x: 165, y: 38 } }]
     const run = vi.spyOn(visionPool(), "run")
     try {
-        const cut = (lights: typeof torch, frame?: (typeof torch)[], known?: Awaited<ReturnType<typeof rasterPreview>>[]) =>
+        const cut = (lights: typeof torch, frame?: (typeof torch)[], known?: Awaited<ReturnType<typeof rasterPreview>>) =>
             rasterPreview(image, v, lights, ["0:0"], undefined, frame, known)
         const compared = await cut(torch, [torch, inside])
-        expect(await cut(torch, undefined, [compared])).toBe(compared)
+        expect(await cut(torch, undefined, compared)).toBe(compared)
         expect(run).toHaveBeenCalledOnce()
-        expect(await cut(inside, undefined, [compared])).not.toBe(compared)
+        expect(await cut(inside, undefined, compared)).not.toBe(compared)
         const wider = await cut(torch, [torch, far])
-        const own = await cut(torch, undefined, [wider])
+        const own = await cut(torch, undefined, wider)
         expect(own).not.toBe(wider)
         expect(own.parts).toEqual(compared.parts)
         // Comparar não comprime: só a prévia escolhida passa pelo WebP.

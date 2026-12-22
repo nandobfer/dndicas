@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
 import { corridor } from "./barrier-fixture"
 import { projectBarriers, readBarrierGeometry } from "@/features/campaigns/server/barrier-scenes"
@@ -499,6 +501,44 @@ it.each(["jogador", "mestre"])("escurece a área quando a tocha e a luz oculta s
     } finally {
         overlapped = false
         restore()
+    }
+})
+it.each([
+    ["sem efeito", "sem o gesto"],
+    ["com efeito", "com o gesto"],
+])("libera o recorte descartado antes do recorte final, com a luz oculta %s", async (effect, kept) => {
+    setFlagsFromString("--expose-gc")
+    const gc: () => void = runInNewContext("gc")
+    const refs: [string, WeakRef<object>][] = []
+    const final = Promise.withResolvers<object>()
+    let comparing = false
+    preview.mockImplementation(async (view, _lights, _keys, _metrics, frame) => {
+        const signature = effect === "com efeito" ? `${refs.length}` : "igual"
+        if (!comparing || view !== playerView) return { signature, parts: {} }
+        if (!frame) return final.promise
+        const cut = { signature, parts: {} }
+        refs.push([refs.length ? "sem o gesto" : "com o gesto", new WeakRef(cut)])
+        return cut
+    })
+    try {
+        const { reserve, move } = await torchRoom("both")
+        const player = await reserve("2"),
+            master = await reserve("1")
+        move("2", player, 21, 1)
+        await vi.waitFor(() => expect(preview).toHaveBeenCalled())
+        await new Promise((r) => setTimeout(r, 30))
+        comparing = true
+        move("1", master, 31, 1)
+        await vi.waitFor(() => expect(refs).toHaveLength(2))
+        await vi.waitFor(() => {
+            // O próprio mock guarda argumentos e resultados.
+            preview.mockClear()
+            gc()
+            expect(refs.filter(([, ref]) => ref.deref()).map(([name]) => name)).toEqual([kept])
+        })
+    } finally {
+        final.resolve({ signature: "[]", parts: {} })
+        preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
     }
 })
 it("compara os recortes sem comprimir e reaproveita o escolhido quando a luz oculta não tem efeito", async () => {
