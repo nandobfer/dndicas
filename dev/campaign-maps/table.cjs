@@ -311,7 +311,7 @@ async function main() {
             masterContext = await browser.newContext({ storageState: await master.context().storageState() })
         const ready = (page) =>
             page
-                .getByText(/Roda: zoom/)
+                .locator('canvas[aria-label="Mapa"][aria-busy="false"]')
                 .last()
                 .waitFor()
         async function command(path, data, revision = 1, version = 0, method = "POST") {
@@ -356,7 +356,7 @@ async function main() {
             pages.map(async (page) => {
                 await page.goto(route)
                 await page.getByText("Na mesa: Entrada").waitFor()
-                await page.getByText(/Roda: zoom/).waitFor()
+                await page.locator('canvas[aria-label="Mapa"][aria-busy="false"]').waitFor()
             }),
         )
         await p.getByLabel("Aproximar").click()
@@ -386,7 +386,7 @@ async function main() {
             .last()
             .click()
         await master
-            .getByText(/Roda: zoom/)
+            .locator('canvas[aria-label="Mapa"][aria-busy="false"]')
             .nth(1)
             .waitFor()
         await master

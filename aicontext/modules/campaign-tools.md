@@ -12,7 +12,11 @@ O controlador envia a geometria final validada antes da fila de gravações. A c
 
 `TokenWorkspace` conserva a câmera e reinicia a sessão por versão da publicação. A preparação privada usa apenas a barra de tokens. `useTableToolCanvas` registra a interação depois dos tokens com `addTool`; `toolScope` encaminha movimento, fim e cancelamento ao responsável pela captura. A camada `tools` desenha vetores antes dos gestos e `selection` destaca a seleção. Preserve a sobreposição `dice` livre de eventos.
 
-Com o mapa em foco: V seleciona tokens e desenhos, H move a câmera, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto e depois volta à seleção. Delete pede confirmação. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste. Veja o [editor da mesa](campaign-table-editor.md).
+Com o mapa em foco: V seleciona tokens e desenhos, H move a câmera, P aponta (clique breve para ping), R mede, D desenha, T insere texto, N cria anotação, E inspeciona desenhos. C é exclusivo do mestre. Espaço ou botão central movem o mapa. Shift suspende o encaixe. Esc interrompe o gesto e depois volta à seleção. Delete exclui tokens na hora e pede confirmação quando há desenho na seleção. Para trajetória e polígono, F fixa o ponto atual e Backspace remove o último vértice durante o arraste. Veja o [editor da mesa](campaign-table-editor.md).
+
+A barra vertical (`TableToolbar`) não rola (DND-121). `useToolbarGrid` mede a altura do mapa e abre outra coluna para os botões que não cabem. As medidas são em `rem`, as mesmas das classes da barra, para acompanhar a fonte padrão da pessoa. O espaço ocupado fica em `--toolbar-space`, no elemento pai: painel novo que abra ao lado da barra usa `left-[var(--toolbar-space,4rem)]`, nunca `left-16`.
+
+O mapa não mostra mais a dica “Roda: zoom · Espaço + arrastar: mover”. `MapViewport` só exibe dicas próprias da ferramenta (alinhamento e encaixe). Para saber se o mapa carregou, em roteiros de navegador, use `canvas[aria-label="Mapa"][aria-busy="false"]`.
 
 ## Coordenadas e medidas
 

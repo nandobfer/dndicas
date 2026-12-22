@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
-import { it, expect, vi } from "vitest"
-import { render, fireEvent, screen } from "@testing-library/react"
+import { it, expect, vi, afterEach } from "vitest"
+import { act, render, fireEvent, screen } from "@testing-library/react"
 import { TableToolbar } from "@/features/campaigns/components/tools/TableToolbar"
 import { useTableTools } from "@/features/campaigns/hooks/useTableTools"
 import { shortcutMode } from "@/features/campaigns/tools/shortcuts"
@@ -16,6 +16,63 @@ it("destaca o modo ativo e reserva a câmera ao mestre", () => {
     expect(screen.queryByLabelText("Chamar atenção")).toBeNull()
     view.rerender(<Bar owner />)
     expect(screen.getByLabelText("Chamar atenção")).toBeTruthy()
+})
+afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+})
+it("quebra em colunas pela altura do mapa, sem rolagem, e informa o espaço ocupado aos painéis", () => {
+    const resized: (() => void)[] = []
+    vi.stubGlobal(
+        "ResizeObserver",
+        class {
+            constructor(callback: () => void) {
+                resized.push(callback)
+            }
+            observe() {}
+            disconnect() {}
+        },
+    )
+    let height = 900
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => height)
+    const { container, unmount } = render(<Bar owner />)
+    const bar = screen.getByRole("toolbar"),
+        buttons = bar.children.length
+    const rows = () => Number(/repeat\((\d+)/.exec(bar.style.gridTemplateRows)![1])
+    const space = () => container.style.getPropertyValue("--toolbar-space")
+    expect(bar.className).not.toMatch(/overflow|max-h/)
+    expect(rows()).toBe(buttons)
+    expect(space()).toBe("4rem")
+    const resize = (value: number) => {
+        height = value
+        act(() => resized.forEach((run) => run()))
+    }
+    resize(320)
+    expect(rows()).toBe(7)
+    expect(rows() * 40 - 4 + 14).toBeLessThanOrEqual(320 - 16)
+    expect(space()).toBe("6.5rem")
+    resize(200)
+    expect(space()).toBe(`${4 + (Math.ceil(buttons / rows()) - 1) * 2.5}rem`)
+    expect(Math.ceil(buttons / rows())).toBeGreaterThan(2)
+    resize(900)
+    expect(space()).toBe("4rem")
+    unmount()
+    expect(space()).toBe("")
+})
+it.each([16, 20, 24])("com fonte padrão de %i px, a barra inteira cabe na altura do mapa", (font) => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320)
+    document.documentElement.style.fontSize = `${font}px`
+    try {
+        render(<Bar owner />)
+        const bar = screen.getByRole("toolbar"),
+            [, rows, cell] = /repeat\((\d+), ([\d.]+)rem/.exec(bar.style.gridTemplateRows)!.map(Number)
+        // Classes da barra: top-2 e folga igual embaixo, p-1.5, gap-1 e borda de 1 px.
+        const used = (0.5 * 2 + 0.375 * 2 + rows * cell + (rows - 1) * 0.25) * font + 2
+        expect(used).toBeLessThanOrEqual(320)
+        expect(used + (cell + 0.25) * font).toBeGreaterThan(320)
+    } finally {
+        document.documentElement.style.fontSize = ""
+    }
 })
 it("preserva atalhos de editores e diálogos", () => {
     for (const tag of ["textarea", "input", "select", "div", "canvas"]) {

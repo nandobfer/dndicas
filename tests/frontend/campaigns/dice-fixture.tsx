@@ -1,12 +1,18 @@
 import { vi } from "vitest"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { act, render, screen, fireEvent } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { useState } from "react"
+import { DiceRollerFab } from "@/features/dice-roller/components/dice-roller-fab"
 import { useCampaignDice } from "@/features/campaigns/hooks/useCampaignDice"
 import { TableDiceBar } from "@/features/campaigns/components/dice/TableDiceBar"
 import { TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Campaign } from "@/features/campaigns/types"
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn().mockResolvedValue({ data: { data: { items: [], more: false } } }) } }))
 export const update = vi.fn()
+export const openManual = vi.fn()
+vi.mock("@/features/dice-roller/components/dice-roll-context", () => ({ useDiceRoller: () => ({ openManual }) }))
+/** Retira só a barra, com o botão global ainda na tela. */
+export const view = { hide: () => {} }
 vi.mock("@/features/dice-roller/visual/preview-surface", () => ({
     mountPreview: (_: unknown, ready: (state: string) => void) => {
         ready("failed")
@@ -24,9 +30,19 @@ export function mount() {
     function Bar() {
         return <TableDiceBar d={useCampaignDice(campaign, room)} active={false} history={false} toggleHistory={vi.fn()} />
     }
+    function Page() {
+        const [shown, show] = useState(true)
+        view.hide = () => act(() => show(false))
+        return (
+            <>
+                {shown && <Bar />}
+                <DiceRollerFab />
+            </>
+        )
+    }
     render(
         <QueryClientProvider client={client}>
-            <Bar />
+            <Page />
         </QueryClientProvider>,
     )
     return send

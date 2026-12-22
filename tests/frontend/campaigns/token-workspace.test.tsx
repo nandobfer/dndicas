@@ -488,14 +488,44 @@ it("preserva o campo local ao sincronizar a grade e oculta o portal ao minimizar
     // Sem botão flutuante no token: as propriedades abrem pelo botão direito.
     expect(screen.queryByRole("button", { name: /^(Propriedades|Enquadrar)$/ })).toBeNull()
     fireEvent.contextMenu(screen.getByLabelText("/novo"))
+    for (let n = 0; n < 2; n++) fireEvent.keyDown(screen.getByRole("slider"), { key: "PageUp" })
     fireEvent.change(screen.getByDisplayValue("Lobo"), { target: { value: "Lobo cinza" } })
-    fireEvent.change(screen.getByRole("slider"), { target: { value: "2" } })
     fireEvent.click(screen.getByText("Preparando: Local").closest("[data-glass-window]")!.querySelector("button:has(.lucide-minus)")!)
     expect(screen.getByDisplayValue("Lobo cinza").closest("fieldset:disabled")).toBeTruthy()
     expect(screen.queryByRole("slider")).toBeNull()
     fireEvent.click(screen.getByText(/Restaurar · Preparando/))
     expect(screen.getByDisplayValue("Lobo cinza").closest("[hidden]")).toBeNull()
-    expect(screen.getByRole("slider")).toHaveProperty("value", "2")
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "2")
+})
+it("remove o token da preparação sem confirmação e fecha as propriedades", async () => {
+    const pet = { ...newToken({ kind: "npc", name: "Lobo", npcId: "n" }, "a", 1, { x: 0, y: 0 }, 1), canFrame: false, canMove: true }
+    get.mockResolvedValue({ data: { ...board(2).data, items: [pet] } })
+    post.mockClear()
+    post.mockResolvedValue({ data: { data: {} } })
+    render(
+        <QueryClientProvider client={new QueryClient()}>
+            <SceneEditorWindow
+                campaign={campaign}
+                initial={scene}
+                close={vi.fn()}
+                save={vi.fn()}
+                locked={false}
+                busy={false}
+                maps={vi.fn()}
+                reload={async () => scene}
+                visible
+            />
+        </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getByLabelText("Camadas")).toBeEnabled())
+    fireEvent.click(screen.getByLabelText("Camadas"))
+    fireEvent.click(screen.getByText("Lobo"))
+    fireEvent.contextMenu(screen.getByLabelText("/map"))
+    fireEvent.click(await screen.findByRole("button", { name: "Remover" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    await waitFor(() => expect(post).toHaveBeenCalledOnce())
+    expect(JSON.stringify(post.mock.calls[0])).toContain('"action":"delete"')
+    expect(screen.queryByRole("heading", { name: "Ações" })).toBeNull()
 })
 it("guarda o GIF enviado com a preparação minimizada até o mestre pedir para posicionar", async () => {
     get.mockResolvedValue(board(2))

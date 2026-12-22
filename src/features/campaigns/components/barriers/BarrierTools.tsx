@@ -16,7 +16,7 @@ import type { Grid } from "../../maps/schema"
 import type { View } from "../../tokens/schema"
 
 const panel =
-    "absolute left-16 top-16 z-20 max-h-[calc(100%-5rem)] w-72 max-w-[calc(100%-5rem)] space-y-3 overflow-auto rounded-2xl border border-white/15 bg-slate-950/85 p-3 text-sm text-white shadow-xl backdrop-blur-xl"
+    "absolute left-[var(--toolbar-space,4rem)] top-16 z-20 max-h-[calc(100%-5rem)] w-72 max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_1rem)] space-y-3 overflow-auto rounded-2xl border border-white/15 bg-slate-950/85 p-3 text-sm text-white shadow-xl backdrop-blur-xl"
 const modes: Mode[] = ["Selecionar", "Parede", "Porta", "Dividir", "Excluir"]
 export function BarrierTools({
     control,

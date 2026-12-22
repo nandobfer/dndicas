@@ -285,7 +285,7 @@ it("só prepara o token ao confirmar a troca", async () => {
     fireEvent.click(await screen.findByText("Castelo"))
     expect(token).not.toHaveBeenCalled()
     fetcher.mockResolvedValueOnce(reply({ id: "token-2" }))
-    fireEvent.change(screen.getByRole("slider"), { target: { value: "2" } })
+    for (let n = 0; n < 2; n++) fireEvent.keyDown(screen.getByRole("slider"), { key: "PageUp" })
     fireEvent.click(screen.getByText("Posicionar na mesa"))
     await waitFor(() =>
         expect(token).toHaveBeenCalledWith("token-2", "Castelo", expect.stringContaining("/file/file"), expect.objectContaining({ scale: 2 })),

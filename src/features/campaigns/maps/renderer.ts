@@ -22,7 +22,8 @@ export type Frame = {
     view: Dimensions
     map: Dimensions
 }
-const order = ["terrain", "objects", "tokens", "vision", "tools", "selection", "mask", "self"] as const
+// A luz do mestre (`vision`) altera só o mapa: grade, tokens e marcações ficam por cima dela.
+const order = ["terrain", "vision", "objects", "tokens", "tools", "selection", "mask", "self"] as const
 type Layer = (ctx: CanvasRenderingContext2D, frame: Frame) => void
 export interface Renderer {
     draw: (frame: Frame) => void

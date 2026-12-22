@@ -65,10 +65,10 @@ it.each([
 it("salva o recorte separado da imagem e restaura os valores", () => {
     const save = vi.fn()
     render(<TokenFramingEditor item={t} save={save} />)
-    fireEvent.change(screen.getByRole("slider"), { target: { value: "2" } })
+    for (let n = 0; n < 2; n++) fireEvent.keyDown(screen.getByRole("slider"), { key: "PageUp" })
     fireEvent.click(screen.getByText("Salvar enquadramento"))
     expect(save).toHaveBeenCalledWith({ ...t.framing, scale: 2 })
     expect(t.framing.scale).toBe(1)
     fireEvent.click(screen.getByText("Restaurar enquadramento"))
-    expect(screen.getByRole("slider")).toHaveProperty("value", "1")
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "1")
 })

@@ -12,11 +12,17 @@ Na mesa publicada, `Stage` em `TableDiceOverlay` controla a abertura de um únic
 
 Com o editor de modificadores aberto, confirme ou cancele antes de jogar. Enquanto a confirmação estiver pendente, as parcelas enviadas ficam bloqueadas. Adicionar um dado abre outra composição, cujos campos em edição sobrevivem à confirmação anterior. Com resultados simultâneos, os espaços entre os cartões e nas laterais deixam os gestos chegar ao mapa.
 
-`src/features/campaigns/components/dice/` contém a barra, o palco e o histórico. Em `?mesa=1`, a barra substitui o FAB geral de dados. O rascunho de `useCampaignDice` é local. Clique nas miniaturas para somar até 20 dados lógicos; o X remove uma unidade. Cada uma das 12 parcelas aceita nome de até 60 caracteres e inteiro não nulo de −100 a +100. Nomes vazios recebem numeração. Apenas 1d20 admite vantagem ou desvantagem; alterar o bônus preserva o modo. Adicionar outro dado volta a Normal.
+`src/features/campaigns/components/dice/` contém a barra, o palco e o histórico. Em `?mesa=1`, a barra expandida substitui o FAB geral de dados; recolhida, ela dá lugar a ele (veja abaixo). O rascunho de `useCampaignDice` é local. Clique nas miniaturas para somar até 20 dados lógicos; o X remove uma unidade. Cada uma das 12 parcelas aceita nome de até 60 caracteres e inteiro não nulo de −100 a +100. Nomes vazios recebem numeração. Apenas 1d20 admite vantagem ou desvantagem; alterar o bônus preserva o modo. Adicionar outro dado volta a Normal.
 
 O seletor exibe as sete miniaturas do [motor](dice-roller.md) com a cor atual do participante e um contador por tipo. `draft.dice` contém `{ id, die }`; o id sobrevive à remoção de uma unidade vizinha. `physicalUnits` e `previewLayout` expandem vantagem/desvantagem e percentis em pares, mantendo uma área de clique e um X por unidade. `groupDice` recebe apenas os tipos lógicos. Clique em qualquer dado preparado ou em **Jogar** para enviar a mesma intenção. A primeira inclusão enquanto há confirmação pendente inicia outro rascunho.
 
 **+ Modificador** abre um formulário com estado temporário: ajustes ±1, inversão do sinal, valores rápidos, Enter para confirmar e Escape para cancelar. Um chip abre edição e seu X remove diretamente. A fórmula usa a soma; as parcelas continuam no envio quando a soma é zero. Recolher mantém o rascunho.
+
+### Barra recolhida (DND-121)
+
+Recolhida, a barra some e o próprio `DiceRollerFab` aparece no `GlobalFabGroup`, na ordem escolhida pela pessoa. `TableDiceBar` registra `expand` e `shown` em `dice-roller/components/table-dice-fab.ts` (`registerTableDice`); enquanto houver registro, o FAB chama `expand` em vez de abrir a janela do roller. A barra cresce do centro do FAB e volta a ele, medido na hora, em qualquer ordem dos botões. O foco vai para **Recolher dados** ao expandir e para o FAB ao recolher. Expandir ou desmontar a barra apaga o registro. Não crie outro botão de dados para a mesa.
+
+A barra abre no canto inferior direito, acima dos botões flutuantes (`--dice-bottom`), crescendo a partir do canto. Rolagem pendente e erro com **Tentar novamente** continuam visíveis com a barra recolhida.
 
 `useTableDicePreview` mede a região livre e sincroniza somente o palco local. A barra usa as máscaras mesmo sem WebGL. O palco local também pode usar essas máscaras em caso de falha. O palco oficial recebe `surface.roll` com a cor histórica, independente da câmera do mapa. `settled` libera a conta e inicia a retirada individual após 5 s. Falha de WebGL ou preferência de movimento reduzido permitem apresentação numérica direta. O histórico abre sem pausar o palco e cada total usa `DiceResultTooltip`. Veja o [ensaio visual](../../docs/campaigns/validacao-dnd-91.md).
 

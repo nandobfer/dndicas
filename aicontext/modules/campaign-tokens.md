@@ -20,7 +20,19 @@ Edições de rascunho preservam a sala e seus gestos. Na publicação, alteraç�
 
 O mestre escolhe um personagem ou uma instância de NPC na biblioteca e clica na posição do mapa ou arrasta o cartão. Também pode enviar uma imagem avulsa ou colocar um pseudo-token privado. Duplicar uma representação preserva o vínculo e os PV da instância. Para PV independentes, prepare outro NPC no lobby.
 
-Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no menu de contexto), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete pede confirmação, Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
+Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no menu de contexto), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete exclui na hora (desde a DND-121, na mesa e na preparação), Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
+
+### Janela de propriedades (DND-121)
+
+`TokenInspector` reúne tudo num só rascunho, com grupos `InspectorSection`: Geral, Imagem, Tamanho e rotação, Camada e ordem, Visibilidade e trava, Luz, Visão e Ações.
+
+- **Aplicar e Descartar:** o rodapé fixo envia um único `edit` só com os campos alterados, portanto uma entrada no desfazer. `tokens/inspector-draft.ts` calcula as diferenças com a mesma igualdade do servidor e valida pelo schema do comando; campo inválido bloqueia **Aplicar** e mostra o erro.
+- **Ações imediatas:** ordem, duplicar, trocar imagem e enquadramento gravam na hora e ficam desabilitadas, com o motivo escrito, enquanto houver rascunho. **Remover** fica sempre disponível.
+- **Luz e Visão:** cada grupo tem interruptor próprio e predefinidos sempre visíveis (`vision/presets.ts`); escolher um predefinido liga o recurso. Os ajustes finos só aparecem com o recurso ligado. Visão existe apenas para personagem e NPC; seus predefinidos não mexem em compartilhamento nem em autorização.
+- **Unidades:** todo número usa `UnitField`, com a unidade ao lado (m ou ft da cena, graus, casas, px). A intensidade aparece em %.
+- **Contorno:** o alcance do rascunho aparece tracejado no mapa enquanto a janela está aberta, já com a rotação ainda não aplicada.
+- **Seleção múltipla:** só camada, visibilidade, trava, espelhar e ações. Valores diferentes ficam avisados e só mudam se forem tocados.
+- **Jogador:** vê apenas o enquadramento do próprio token.
 
 ## Persistência e acesso
 
