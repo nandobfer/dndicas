@@ -120,7 +120,7 @@ async function startTurn(sessionId: string, followUp: OpexFollowUp, actorId: str
     }
     const assistantId = new Types.ObjectId()
     const controller = new AbortController()
-    const journalRefs: TurnArgs["journalRefs"] = { entries: new Set(), notes: new Set(), recordings: new Set() }
+    const journalRefs: TurnArgs["journalRefs"] = { entries: new Set(), notes: new Set(), recordings: new Set(), analyses: new Set() }
     beginTurn(sessionId, assistantId.toString(), controller, campaignOf(scope) ? journalRefs : null)
 
     const text = followUp.display ?? followUp.text
@@ -452,7 +452,7 @@ async function finishTurn(args: TurnArgs, outcome: TurnOutcome): Promise<void> {
         }
     }
     const text = partsText(parts)
-    const storedRefs = { entries: [...args.journalRefs.entries], notes: [...args.journalRefs.notes], recordings: [...args.journalRefs.recordings] }
+    const storedRefs = { entries: [...args.journalRefs.entries], notes: [...args.journalRefs.notes], recordings: [...args.journalRefs.recordings], analyses: [...args.journalRefs.analyses] }
     let pendingConfirmation = false
     try {
         parts = await refreshConfirmations(parts)

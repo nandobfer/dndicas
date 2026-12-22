@@ -10,10 +10,14 @@ import { publishAnalysis, unpublishAnalysis } from "@/features/campaigns/server/
 import { readAnalysis, readSessions } from "@/features/campaigns/server/analysis/queries"
 import { reviewCommand, reviewItems } from "@/features/campaigns/server/analysis/review"
 import { holdAnalysisWorker, queueAnalysis, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
+import { emptyJournalRefs, journalRefsLost } from "@/features/campaigns/server/journal/agent-refs"
+import { campaignJournalTools } from "@/features/campaigns/server/journal/agent-tools"
 import { createEntry, getEntry, publishEntry } from "@/features/campaigns/server/journal/entries"
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { journalEntryInputSchema } from "@/features/campaigns/journal/schema"
 import { removeMember } from "@/features/campaigns/server/members"
+import type { OpexServerScope } from "@/features/opex-agent/server/scope"
+import type { OpexToolContext } from "@/features/opex-agent/server/tools/define"
 import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
 import { answerFor, codeOf, op, resetWorld, seedSession, wikiGroupOfPrompt, type World } from "./fixture"
 
@@ -250,5 +254,67 @@ describe("revisão e publicação", () => {
         expect((await read("c")).items).toHaveLength(1)
         await sessions().deleteMany({})
         await expect(read("c")).rejects.toMatchObject({ status: 404 })
+    })
+})
+
+describe("agente do diário", () => {
+    const publish = async () => {
+        const list = (await read()).items.filter((item) => item.group !== "wiki")
+        const [summary, ...rest] = [list.find((item) => item.section === "summary")!, ...list.filter((item) => item.section !== "summary")]
+        await review({ kind: "visibility", items: listOf([summary]), visibility: { mode: "party", memberIds: [] } })
+        const fresh = (await read()).items.filter((item) => [summary.id, rest[0]!.id].includes(item.id))
+        await review({ kind: "approve", items: listOf(fresh) })
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        return { shown: summary.id, hidden: rest[0]!.id }
+    }
+    const contextOf = async (user: string): Promise<OpexToolContext> => {
+        const { memberId, owner } = await loadViewer(world.campaignId, user)
+        return { sessionId: "x", actorId: user, scope: { kind: "user", actor: { id: user }, campaign: { id: world.campaignId, memberId, owner } } as unknown as OpexServerScope, journalRefs: emptyJournalRefs() }
+    }
+    const use = async (name: string, input: Row, context: OpexToolContext) => {
+        const tool = campaignJournalTools.find((item) => item.name === name)!
+        return (await tool.execute(tool.input.parse(input), context)) as Row
+    }
+
+    it("lê só o publicado, inclusive para o mestre, e cita a página da análise", async () => {
+        await run()
+        expect(await use("list_campaign_sessions", {}, await contextOf("a"))).toEqual({ sessoes: [], haMais: false })
+        await expect(use("get_campaign_session_analysis", { id: "s1" }, await contextOf("a"))).rejects.toThrow("não tem análise publicada")
+        const { shown, hidden } = await publish()
+        for (const user of ["a", "b"]) {
+            const context = await contextOf(user)
+            expect((await use("list_campaign_sessions", {}, context)).sessoes).toMatchObject([{ id: "s1", titulo: "A ponte e o portão", link: `/campanhas/${world.campaignId}/sessoes/s1/analise` }])
+            expect((await use("get_campaign_session_analysis", { id: "s1" }, context)).resumo).toHaveLength(1)
+            // O item aprovado como "Só mestre" fica fora do que o agente lê.
+            expect([...context.journalRefs!.analyses]).toEqual([`s1/${shown}`])
+            expect(context.journalRefs!.analyses.has(`s1/${hidden}`)).toBe(false)
+        }
+        await expect(use("list_campaign_sessions", {}, { ...(await contextOf("b")), scope: { kind: "user", actor: { id: "z" }, campaign: { id: world.campaignId } } as unknown as OpexServerScope })).rejects.toThrow("não tem mais acesso")
+    })
+
+    it("despublicar ou restringir redige a resposta que dependia da análise", async () => {
+        await run()
+        const { shown } = await publish()
+        const context = await contextOf("b")
+        await use("get_campaign_session_analysis", { id: "s1" }, context)
+        const lost = () => journalRefsLost(context.scope!, context.journalRefs!)
+        expect(await lost()).toBe(false)
+        const item = (await read()).items.find((row) => row.id === shown)!
+        await review({ kind: "visibility", items: listOf([item]), visibility: { mode: "members", memberIds: [world.members.c] } })
+        await publishAnalysis(world.campaignId, "a", "s1", await command())
+        expect(await lost()).toBe(true)
+        const other = await contextOf("c")
+        await use("list_campaign_sessions", {}, other)
+        await unpublishAnalysis(world.campaignId, "a", "s1", await command())
+        expect(await journalRefsLost(other.scope!, other.journalRefs!)).toBe(true)
+    })
+
+    it("o link do diário colado num item não leva o id escondido ao jogador", async () => {
+        await run()
+        const id = await entry({ visibility: { mode: "master", memberIds: [] } })
+        const summary = (await read()).items.find((item) => item.section === "summary")!
+        await review({ kind: "edit", ...refOf(summary), content: { text: `O [duque](#diario:npc:${id}) fugiu.` } })
+        await publish()
+        expect((await read("b")).items[0]!.content.text).toBe("O duque fugiu.")
     })
 })

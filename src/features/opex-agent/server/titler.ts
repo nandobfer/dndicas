@@ -69,8 +69,8 @@ export async function refreshSessionTitle(sessionId: string, settings: OpexAgent
     if (session.titleSource !== "manual") $set.title = parsed.title.slice(0, OPEX_TITLE_MAX)
     if (turn.journalRefs) {
         // O título e o resumo atuais entram no prompt: as fontes deles seguem valendo.
-        const merge = (key: keyof IOpexJournalRefs) => [...new Set([...(session.journalRefs?.[key] ?? []), ...turn.journalRefs![key]])]
-        $set.journalRefs = { entries: merge("entries"), notes: merge("notes"), recordings: merge("recordings") }
+        const merge = (key: keyof IOpexJournalRefs) => [...new Set([...(session.journalRefs?.[key] ?? []), ...(turn.journalRefs![key] ?? [])])]
+        $set.journalRefs = { entries: merge("entries"), notes: merge("notes"), recordings: merge("recordings"), analyses: merge("analyses") }
     }
     await OpexSession.updateOne({ _id: session._id }, { $set })
     await publishSessionUpdated(sessionId)

@@ -1,10 +1,11 @@
 import { deployment } from "@/lib/integrations/deployment"
 import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/session-analysis"
 import { ANALYSIS_PLAYER_MESSAGE, STAGE_ORDER, stageKindOf } from "../../analysis/constants"
-import type { AnalysisItem, SessionAnalysis, SessionsOverview } from "../../analysis/types"
+import type { AnalysisContent, AnalysisItem, SessionAnalysis, SessionsOverview } from "../../analysis/types"
 import { sessions } from "../../models/recordings"
 import { analyses, items, stages, versions, type AnalysisVersionDoc } from "../../models/session-analysis"
 import { missing, requireCampaignMember } from "../access"
+import { withoutJournalLinks } from "../journal/markdown"
 import { contentOf, evidenceOf, masterItem } from "./dto"
 import { sensitiveNames } from "./proposals"
 import { loadRecords } from "./records"
@@ -14,6 +15,12 @@ type Viewer = { campaignId: string; memberId: string; owner: boolean }
 export const visible = (viewer: Viewer, item: AnalysisVersionDoc["items"][number]) =>
     viewer.owner || item.visibility.mode === "party" || (item.visibility.mode === "members" && item.visibility.memberIds.includes(viewer.memberId))
 
+/** O destino de um link do diário colado pelo mestre pode ser invisível ao leitor: fica só o texto. */
+const withoutLinks = (content: AnalysisContent): AnalysisContent => ({
+    ...content,
+    ...Object.fromEntries((["title", "text", "about", "reason"] as const).flatMap((key) => (content[key] ? [[key, withoutJournalLinks(content[key])]] : []))),
+})
+
 export function publishedItems(viewer: Viewer, version: AnalysisVersionDoc, linked: boolean): AnalysisItem[] {
     return version.items
         .filter((item) => visible(viewer, item))
@@ -22,7 +29,7 @@ export function publishedItems(viewer: Viewer, version: AnalysisVersionDoc, link
             group: item.group,
             section: item.section,
             ...(item.nature ? { nature: item.nature } : {}),
-            content: contentOf(item.content),
+            content: withoutLinks(contentOf(item.content)),
             evidence: evidenceOf(viewer.campaignId, version.session, item.evidence, linked),
             ...(item.image ? { image: { assetId: item.image.assetId } } : {}),
         }))
@@ -81,7 +88,10 @@ export async function readAnalysis(id: string, user: string, rid: string, publis
 }
 
 export type PublishedSession = { recordingId: string; startedAt: number; version: number; publishedAt: number; items: AnalysisItem[] }
-/** Versões no ar, da sessão mais recente à mais antiga, só com o que o leitor vê; sessão sem nada para ele não aparece. */
+/**
+ * Versões no ar, da sessão mais recente à mais antiga, só com o que o leitor vê; sessão sem nada para ele não aparece. O
+ * que foi aprovado como "Só mestre" não conta como publicado, nem para o mestre.
+ */
 export async function publishedSessions(viewer: Viewer, ids?: string[]): Promise<PublishedSession[]> {
     const instance = deployment("livekit").instance
     const live = await analyses()
@@ -100,7 +110,8 @@ export async function publishedSessions(viewer: Viewer, ids?: string[]): Promise
     return rows
         .flatMap((version) => {
             const r = byId.get(version.session)
-            const list = r ? publishedItems(viewer, version, viewer.owner || r.visibility === "campaign") : []
+            const shared = { ...version, items: version.items.filter((item) => item.visibility.mode !== "master") }
+            const list = r ? publishedItems(viewer, shared, viewer.owner || r.visibility === "campaign") : []
             return r && list.length ? [{ recordingId: r._id, startedAt: r.startedAt, version: version.version, publishedAt: version.publishedAt, items: list }] : []
         })
         .sort((a, b) => b.startedAt - a.startedAt)

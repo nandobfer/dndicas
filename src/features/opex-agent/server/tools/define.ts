@@ -18,7 +18,7 @@ export interface OpexToolContext {
     /** Escopo do turno (usuário revalidado ou visitante); as ferramentas que dependem do usuário leem daqui. */
     scope: OpexServerScope
     /** Agente do diário (DND-102): ids citados pelos resultados das ferramentas, gravados com a resposta. */
-    journalRefs?: { entries: Set<string>; notes: Set<string>; recordings: Set<string> }
+    journalRefs?: { entries: Set<string>; notes: Set<string>; recordings: Set<string>; analyses: Set<string> }
 }
 
 export interface OpexToolDef<I = unknown> {

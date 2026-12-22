@@ -81,7 +81,7 @@ describe("escopo e lista fechada de ferramentas", () => {
     it("o escopo de campanha só recebe as ferramentas de consulta do diário e do catálogo", async () => {
         const scope = await scopeFor(U.A)
         const names = enabledOpexTools([], "user", scope).map((item) => item.name).sort()
-        expect(names).toEqual(["get_campaign_journal_entry", "get_campaign_state", "get_entity", "list_campaign_journal", "search_campaign_journal", "search_campaign_transcripts", "search_catalog"])
+        expect(names).toEqual(["get_campaign_journal_entry", "get_campaign_session_analysis", "get_campaign_state", "get_entity", "list_campaign_journal", "list_campaign_sessions", "search_campaign_journal", "search_campaign_transcripts", "search_catalog"])
         expect(enabledOpexTools([], "user", scope).every((item) => item.risk === "read")).toBe(true)
         const global = enabledOpexTools([], "admin", userOpexScope({ ...actor(U.gm, ["*"]), role: "admin" })).map((item) => item.group)
         expect(global).not.toContain("campaign-journal")

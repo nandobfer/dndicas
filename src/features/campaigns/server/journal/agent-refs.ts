@@ -10,8 +10,8 @@ import { linkTargets, rewriteLinks, visibleRefs } from "./dto"
 import { loadViewer } from "./visibility"
 
 /**
- * Referências das respostas do agente do diário (DND-102). Cada resposta guarda os ids de entradas, notas e sessões
- * gravadas que as ferramentas trouxeram e os herdados do histórico e do resumo enviados ao modelo; o título e o resumo
+ * Referências das respostas do agente do diário (DND-102). Cada resposta guarda os ids de entradas, notas, sessões
+ * gravadas e itens de análises publicadas (DND-103) que as ferramentas trouxeram e os herdados do histórico e do resumo enviados ao modelo; o título e o resumo
  * guardam os seus. Perdida uma fonte, tudo o que depende dela sai redigido, na tela, no stream e no histórico do modelo;
  * links internos inventados viram texto puro antes de gravar.
  */
@@ -23,30 +23,42 @@ export interface JournalRefs {
     entries: Set<string>
     notes: Set<string>
     recordings: Set<string>
+    analyses: Set<string>
 }
 
-export const emptyJournalRefs = (): JournalRefs => ({ entries: new Set(), notes: new Set(), recordings: new Set() })
+export const emptyJournalRefs = (): JournalRefs => ({ entries: new Set(), notes: new Set(), recordings: new Set(), analyses: new Set() })
 
-export const storedRefs = (refs: JournalRefs) => ({ entries: [...refs.entries], notes: [...refs.notes], recordings: [...refs.recordings] })
+export const storedRefs = (refs: JournalRefs) => ({ entries: [...refs.entries], notes: [...refs.notes], recordings: [...refs.recordings], analyses: [...refs.analyses] })
 
 export async function journalViewerOf(scope: OpexServerScope): Promise<JournalViewer> {
     if (scope.kind !== "user" || !scope.campaign) throw new Error("Escopo sem campanha")
     return loadViewer(scope.campaign.id, scope.actor.id)
 }
 
+/** Itens de análises que o leitor ainda vê: despublicar ou restringir um item o tira daqui. */
+async function visibleAnalyses(viewer: JournalViewer, refs: string[]): Promise<Set<string>> {
+    if (!refs.length) return new Set()
+    const { publishedSessions } = await import("../analysis/queries")
+    const list = await publishedSessions(viewer, [...new Set(refs.map((ref) => ref.split("/")[0]!))])
+    return new Set(list.flatMap(({ recordingId, items }) => items.map((item) => analysisRef(recordingId, item.id))))
+}
+export const analysisRef = (recordingId: string, itemId: string) => `${recordingId}/${itemId}`
+
 /** Quais listas de fontes têm algo que o leitor não vê mais (`true` = redigir). */
 async function lostRefs(viewer: JournalViewer, list: (IOpexJournalRefs | null | undefined)[]): Promise<boolean[]> {
     const entries = [...new Set(list.flatMap((refs) => refs?.entries ?? []))]
     const notes = [...new Set(list.flatMap((refs) => refs?.notes ?? []))]
     const recordings = [...new Set(list.flatMap((refs) => refs?.recordings ?? []))]
-    const [entryRows, noteRows, recordingRows] = await Promise.all([
+    const analyses = [...new Set(list.flatMap((refs) => refs?.analyses ?? []))]
+    const [entryRows, noteRows, recordingRows, okAnalyses] = await Promise.all([
         entries.length ? JournalEntries.find({ ...journalVisibilityFilter(viewer), _id: { $in: entries } }).select({ _id: 1 }).lean() : [],
         notes.length ? JournalNotes.find({ ...noteVisibilityFilter(viewer), _id: { $in: notes } }).select({ _id: 1 }).lean() : [],
         visibleRecordings(viewer, recordings),
+        visibleAnalyses(viewer, analyses),
     ])
     const okEntries = new Set(entryRows.map((row) => String(row._id)))
     const okNotes = new Set(noteRows.map((row) => String(row._id)))
-    return list.map((refs) => Boolean(refs) && (refs!.entries.some((id) => !okEntries.has(id)) || refs!.notes.some((id) => !okNotes.has(id)) || refs!.recordings.some((id) => !recordingRows.has(id))))
+    return list.map((refs) => Boolean(refs) && (refs!.entries.some((id) => !okEntries.has(id)) || refs!.notes.some((id) => !okNotes.has(id)) || refs!.recordings.some((id) => !recordingRows.has(id)) || !!refs!.analyses?.some((id) => !okAnalyses.has(id))))
 }
 
 /** O leitor perdeu alguma das fontes de que o turno depende? */
@@ -59,6 +71,7 @@ export function inheritJournalRefs(into: JournalRefs, refs: IOpexJournalRefs | n
     refs?.entries.forEach((id) => into.entries.add(id))
     refs?.notes.forEach((id) => into.notes.add(id))
     refs?.recordings.forEach((id) => into.recordings.add(id))
+    refs?.analyses?.forEach((id) => into.analyses.add(id))
 }
 
 /** DTO da sessão: mensagens que dependem de fonte perdida saem só com o aviso. */
