@@ -4,6 +4,8 @@ import { CONNECT_PAGE_HEADER_SOURCES, CONNECT_PAGE_SECURITY_HEADERS } from "./sr
 
 const nextConfig: NextConfig = {
     basePath: BASE_PATH,
+    // DND-127: os leitores de materiais usam as fontes, os CMaps e o canvas nativo do pacote instalado.
+    serverExternalPackages: ["pdfjs-dist"],
     images: {
         unoptimized: true,
         remotePatterns: [

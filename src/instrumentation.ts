@@ -7,7 +7,7 @@
  *    primeiro acesso;
  * 2. inicia o agendador interno das rotinas (Integrações › Crons) com tick a cada minuto. A rota
  *    `/api/routines/scheduler-tick` executa o MESMO motor sob demanda;
- * 3. retoma as preparações de combate do Maddox que o reinício deixou sem job (DND-75).
+ * 3. retoma as preparações de combate do Maddox que o reinício deixou sem job (DND-75) e as leituras de materiais (DND-127).
  */
 export async function register() {
     if (process.env.NEXT_RUNTIME !== "nodejs") return
@@ -35,4 +35,9 @@ export async function register() {
     void import("@/features/maddox/server/harness-recovery")
         .then(({ recoverHarnessTasks }) => recoverHarnessTasks())
         .catch((error: unknown) => logger.error({ err: error }, "[boot] Falha ao recuperar as tarefas do mestre pelo terminal"))
+
+    // DND-127: leituras de materiais das campanhas que o reinício interrompeu (a fila e a posse ficam no banco).
+    void import("@/features/campaigns/server/materials/recovery")
+        .then(({ recoverMaterials }) => recoverMaterials())
+        .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura dos materiais"))
 }

@@ -64,6 +64,22 @@ export function splitRegion(region: Range, inner: readonly Range[]): Range[] {
     return speechRegions(local, region.end, 1).filter((r) => r.end > region.start).map((r) => ({ start: Math.max(r.start, region.start), end: r.end }))
 }
 
+type Analyze = (window?: Range, silence?: number) => Promise<{ silences: Range[]; volume: number | null }>
+/** Plano de um áudio inteiro: silêncios, segunda passada nas falas longas e os trechos do `planChunks`. */
+export async function planAudio(analyze: Analyze, length: number): Promise<{ chunks: PlannedChunk[]; volume: number | null }> {
+    const { silences, volume } = await analyze()
+    const regions: Range[] = []
+    for (const region of speechRegions(silences, length)) {
+        if (region.end - region.start <= CHUNKING.max) {
+            regions.push(region)
+            continue
+        }
+        const inner = await analyze(region, CHUNKING.refineSilence)
+        regions.push(...splitRegion(region, inner.silences))
+    }
+    return { chunks: planChunks(regions, length), volume }
+}
+
 /** Agrupa as regiões em trechos, com margem no silêncio e corte forçado nas falas contínuas acima do máximo. */
 export function planChunks(regions: readonly Range[], length: number, options: Partial<typeof CHUNKING> = {}): PlannedChunk[] {
     const o = { ...CHUNKING, ...options }

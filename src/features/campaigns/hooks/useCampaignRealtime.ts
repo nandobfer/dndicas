@@ -65,6 +65,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             editor = invalidate("editor"),
             npcs = invalidate("npcs"),
             analysis = invalidate("analysis"),
+            materials = invalidate("materials"),
             // A revisão compara as propostas com o diário de agora.
             journal = (event: { campaignId: string }) => {
                 invalidate("journal")(event)
@@ -84,6 +85,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.control, control)
         channel.bind(CAMPAIGN_EVENTS.journal, journal)
         channel.bind(CAMPAIGN_EVENTS.analysis, analysis)
+        channel.bind(CAMPAIGN_EVENTS.materials, materials)
         overviewEvents.forEach((event) => channel.bind(event, overview))
         planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
@@ -137,6 +139,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.control, control)
             channel.unbind(CAMPAIGN_EVENTS.journal, journal)
             channel.unbind(CAMPAIGN_EVENTS.analysis, analysis)
+            channel.unbind(CAMPAIGN_EVENTS.materials, materials)
             releaseChannel(name)
         }
     }, [userId, client, revoke])

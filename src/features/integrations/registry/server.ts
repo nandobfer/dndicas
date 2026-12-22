@@ -9,6 +9,7 @@ import { smtpServer } from "@nandobfer/integracoes/smtp/server"
 import { storageS3Server } from "@nandobfer/integracoes/storage-s3/server"
 import { termosAiSettingsRoutes, termosServer } from "@nandobfer/integracoes/termos/server"
 import {
+    CAMPAIGN_MATERIALS_JOB_ID,
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
     INTEGRATION_IDS,
     LIVEKIT_JOB,
@@ -44,6 +45,10 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     [MADDOX_SESSIONS_CLEANUP_JOB_ID]: async () => (await import("@/features/maddox/server/opencode-sessions")).processPendingMaddoxSessionDeletions(),
     [MADDOX_COMBAT_PREP_RECOVERY_JOB_ID]: async () => (await import("@/features/maddox/server/combat-prep-recovery")).runCombatPrepRecovery(),
     [MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID]: async () => (await import("@/features/maddox/server/harness-recovery")).runHarnessTaskRecovery(),
+    [CAMPAIGN_MATERIALS_JOB_ID]: async () => {
+        const { removed, resumed } = await (await import("@/features/campaigns/server/materials/recovery")).recoverMaterials()
+        return `${resumed} leitura(s) retomada(s) · ${removed} envio(s) removido(s)`
+    },
     [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID]: async () => (await import("@/features/engramind/server/campaign-sync")).syncCampaignMemories("system:cron"),
 }
 
