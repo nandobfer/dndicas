@@ -92,7 +92,7 @@ export async function updateNote(campaignId: string, userId: string, noteId: str
         if (!doc) throw missing()
         if (doc.revision !== revision) throw conflict()
         await checkEntry(viewer, input.entryId)
-        const updated = await JournalNotes.findOneAndUpdate({ _id: noteId, revision }, { $set: { ...input, search: searchOf(input) }, $inc: { revision: 1 } }, { session, new: true }).lean<JournalNoteDoc>()
+        const updated = await JournalNotes.findOneAndUpdate({ _id: noteId, revision }, { $set: { ...input, search: searchOf(input) }, $inc: { revision: 1 } }, { session, returnDocument: "after" }).lean<JournalNoteDoc>()
         if (!updated) throw conflict()
         return { viewer, doc: updated, wasShared: doc.sharedWithMaster }
     })

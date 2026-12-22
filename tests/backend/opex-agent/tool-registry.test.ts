@@ -21,8 +21,9 @@ describe("ferramentas do Agente Opex por papel", () => {
         }
     })
 
-    it("administradores recebem tudo", () => {
-        expect(names("admin")).toHaveLength(opexToolMetas().length)
+    it("administradores recebem tudo, menos o diário da campanha (só no escopo de uma campanha)", () => {
+        expect(names("admin")).toHaveLength(opexToolMetas().filter((tool) => tool.group !== "campaign-journal").length)
+        expect(names("admin")).not.toContain("search_campaign_journal")
         expect(names("admin")).not.toContain("create_feedback")
         expect(names("admin")).not.toContain("list_feedbacks")
     })

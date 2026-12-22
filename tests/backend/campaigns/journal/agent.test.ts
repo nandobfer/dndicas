@@ -1,0 +1,196 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import mongoose, { Types } from "mongoose"
+import { MongoMemoryReplSet } from "mongodb-memory-server"
+import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
+import { ensureCampaignIndexes } from "@/lib/db/migrations/ensure-campaign-indexes"
+import { foldAccents } from "@/features/campaign-shared/journal/search"
+import type { Actor } from "@/features/auth/server/actor"
+import type { JournalEntryKind } from "@/features/campaigns/journal/constants"
+import { userOpexScope, type OpexServerScope } from "@/features/opex-agent/server/scope"
+import { enabledOpexTools } from "@/features/opex-agent/server/tools/registry"
+import { OpexToolError, type OpexToolContext } from "@/features/opex-agent/server/tools/define"
+import { createSession, getSessionDetail, listSessions } from "@/features/opex-agent/server/sessions"
+import { OpexMessage, OpexSession } from "@/lib/db/models/Opex"
+import { campaignJournalTools } from "@/features/campaigns/server/journal/agent-tools"
+import { campaignJournalScope } from "@/features/campaigns/server/journal/agent-scope"
+import { JOURNAL_REDACTED_TEXT, emptyJournalRefs, redactJournalHistory, sanitizeJournalLinks } from "@/features/campaigns/server/journal/agent-refs"
+import { AccessAudit, AccessRole } from "@/features/perfix/server/models"
+import { grantCampaignsJournalAgent } from "@/lib/db/migrations/grant-campaigns-journal-agent"
+
+vi.mock("@/lib/db", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/db")>()), dbConnect: vi.fn(), recordAudit: vi.fn() }))
+vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
+
+const U = { gm: "b00000000000000000000001", A: "b00000000000000000000002", B: "b00000000000000000000003", out: "b00000000000000000000004" }
+const PERMISSIONS = ["campaigns.play", "campaigns.journal.agent"]
+const actor = (id: string, permissions = PERMISSIONS): Actor => ({ id, name: id, role: "user", permissions })
+
+let db: MongoMemoryReplSet
+let id: string, other: string, a: string
+
+beforeAll(async () => {
+    db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+    await mongoose.connect(db.getUri())
+    await ensureCampaignIndexes()
+}, 180000)
+afterAll(async () => {
+    await mongoose.disconnect()
+    await db.stop()
+}, 30000)
+
+beforeEach(async () => {
+    id = String((await CampaignModel.create({ name: "Mesa", ownerId: U.gm }))._id)
+    other = String((await CampaignModel.create({ name: "Outra", ownerId: U.gm }))._id)
+    const members = await MemberModel.create([U.gm, U.A, U.B].map((userId) => ({ userId, campaignId: id, role: userId === U.gm ? ("owner" as const) : ("player" as const), primaryColor: "#eeeeee" })))
+    await MemberModel.create([U.gm, U.A].map((userId) => ({ userId, campaignId: other, role: userId === U.gm ? ("owner" as const) : ("player" as const), primaryColor: "#eeeeee" })))
+    a = String(members[1]._id)
+})
+
+type Visibility = { mode: "party" | "members" | "master"; memberIds: string[] }
+
+async function seed(title: string, options: { visibility?: Visibility; published?: boolean; body?: string; campaign?: string; kind?: JournalEntryKind } = {}) {
+    const content = { status: null, title, body: options.body ?? `${title} no diário.`, tags: [], relations: [], attachments: [], subject: null, sources: [], timeline: null, search: foldAccents(`${title}\n${options.body ?? `${title} no diário.`}`) }
+    const doc = await JournalEntries.create({
+        campaignId: options.campaign ?? id,
+        kind: options.kind ?? "npc",
+        draft: content,
+        publication: options.published === false ? null : { ...content, version: 1, publishedAt: new Date() },
+        visibility: options.visibility ?? { mode: "party", memberIds: [] },
+        createdBy: U.gm,
+        updatedBy: U.gm,
+        operation: crypto.randomUUID(),
+    })
+    return String(doc._id)
+}
+
+async function scopeFor(userId: string, campaign = id) {
+    return campaignJournalScope(campaign, actor(userId))
+}
+
+function contextFor(scope: OpexServerScope): OpexToolContext {
+    return { sessionId: new Types.ObjectId().toString(), actorId: scope.kind === "user" ? scope.actor.id : "", scope, journalRefs: emptyJournalRefs() }
+}
+
+const tool = (name: string) => campaignJournalTools.find((item) => item.name === name)!
+
+async function run(name: string, input: unknown, context: OpexToolContext) {
+    return (await tool(name).execute(tool(name).input.parse(input), context)) as Record<string, unknown>
+}
+
+describe("escopo e lista fechada de ferramentas", () => {
+    it("o escopo de campanha só recebe as ferramentas de consulta do diário e do catálogo", async () => {
+        const scope = await scopeFor(U.A)
+        const names = enabledOpexTools([], "user", scope).map((item) => item.name).sort()
+        expect(names).toEqual(["get_campaign_journal_entry", "get_campaign_state", "get_entity", "list_campaign_journal", "search_campaign_journal", "search_campaign_transcripts", "search_catalog"])
+        expect(enabledOpexTools([], "user", scope).every((item) => item.risk === "read")).toBe(true)
+        const global = enabledOpexTools([], "admin", userOpexScope({ ...actor(U.gm, ["*"]), role: "admin" })).map((item) => item.group)
+        expect(global).not.toContain("campaign-journal")
+    })
+
+    it("sem a permissão do agente = 403; sem vínculo com a campanha = 404", async () => {
+        await expect(campaignJournalScope(id, actor(U.A, ["campaigns.play"]))).rejects.toMatchObject({ status: 403 })
+        await expect(campaignJournalScope(id, actor(U.out))).rejects.toMatchObject({ status: 404 })
+        expect(await scopeFor(U.gm)).toMatchObject({ campaign: { id, owner: true } })
+    })
+
+    it("sessões do diário ficam presas ao usuário e à campanha", async () => {
+        const player = await scopeFor(U.A)
+        const created = await createSession(U.A, player)
+        expect((await listSessions(player)).map((row) => row.id)).toEqual([created.id])
+        expect(await listSessions(userOpexScope(actor(U.A)))).toEqual([])
+        expect(await listSessions(await scopeFor(U.A, other))).toEqual([])
+        await expect(getSessionDetail(created.id, userOpexScope(actor(U.A)))).rejects.toMatchObject({ status: 404 })
+        await expect(getSessionDetail(created.id, await scopeFor(U.B))).rejects.toMatchObject({ status: 404 })
+    })
+})
+
+describe("ferramentas de consulta", () => {
+    it("jogador só encontra o que foi publicado para ele e as referências ficam registradas", async () => {
+        const party = await seed("Dragão da Ponte")
+        await seed("Dragão Secreto", { visibility: { mode: "master", memberIds: [] } })
+        await seed("Dragão Rascunho", { published: false })
+        await seed("Dragão de Outra Mesa", { campaign: other })
+        const context = contextFor(await scopeFor(U.A))
+        const result = await run("search_campaign_journal", { consulta: "dragao" }, context)
+        expect((result.entradas as { titulo: string; link: string }[]).map((row) => [row.titulo, row.link])).toEqual([["Dragão da Ponte", `#diario:npc:${party}`]])
+        expect([...context.journalRefs!.entries]).toEqual([party])
+        expect(JSON.stringify(result)).not.toMatch(/Secreto|Rascunho|Outra Mesa/)
+    })
+
+    it("entrada invisível ou de outra campanha = não encontrada (sem revelar existência)", async () => {
+        const hidden = await seed("Covil", { visibility: { mode: "members", memberIds: ["000000000000000000000000"] } })
+        const foreign = await seed("Estrangeira", { campaign: other })
+        const context = contextFor(await scopeFor(U.A))
+        await expect(run("get_campaign_journal_entry", { id: hidden }, context)).rejects.toThrow(OpexToolError)
+        await expect(run("get_campaign_journal_entry", { id: foreign }, context)).rejects.toThrow("Entrada não encontrada no diário da campanha.")
+        expect(context.journalRefs!.entries.size).toBe(0)
+    })
+
+    it("mestre enxerga rascunhos marcados; jogador não recebe o rascunho do estado", async () => {
+        await seed("Plano do vilão", { published: false })
+        await JournalStates.create({ campaignId: id, draft: { scene: "Emboscada", location: "", situation: "", pendingDecision: "" }, publication: null, revision: 1, dirty: true, updatedBy: U.gm })
+        const master = await run("search_campaign_journal", { consulta: "vilao" }, contextFor(await scopeFor(U.gm)))
+        expect(master.entradas).toEqual([expect.objectContaining({ titulo: "Plano do vilão", rascunho: true })])
+        expect(await run("get_campaign_state", {}, contextFor(await scopeFor(U.gm)))).toMatchObject({ rascunhoDoMestre: { cena: "Emboscada" } })
+        const player = await run("get_campaign_state", {}, contextFor(await scopeFor(U.A)))
+        expect(player.rascunhoDoMestre).toBeUndefined()
+        expect(JSON.stringify(player)).not.toContain("Emboscada")
+        const list = await run("list_campaign_journal", { tipo: "npc" }, contextFor(await scopeFor(U.A)))
+        expect(list.entradas).toEqual([])
+    })
+
+    it("perdeu o vínculo no meio da conversa: a ferramenta recusa", async () => {
+        const context = contextFor(await scopeFor(U.A))
+        await MemberModel.updateOne({ _id: a }, { $set: { status: "removed" } })
+        await expect(run("search_campaign_journal", { consulta: "dragao" }, context)).rejects.toThrow("Você não tem mais acesso a esta campanha.")
+    })
+})
+
+describe("retomada da conversa", () => {
+    it("mensagem que cita fonte perdida sai redigida na tela, no histórico do modelo e no título automático", async () => {
+        const entry = await seed("Pista do mapa", { visibility: { mode: "members", memberIds: [a] } })
+        const scope = await scopeFor(U.A)
+        const session = await createSession(U.A, scope)
+        await OpexSession.updateOne({ _id: session.id }, { $set: { title: "Pista do mapa" } })
+        const sessionId = new Types.ObjectId(session.id)
+        await OpexMessage.create([
+            { sessionId, seq: 1, role: "user", text: "Qual a pista?", modelMessages: "[]" },
+            { sessionId, seq: 2, role: "assistant", text: "A pista está no [mapa](#diario:npc:" + entry + ").", parts: [{ type: "text", text: "A pista…" }], modelMessages: JSON.stringify([{ role: "assistant", content: "A pista…" }]), journalRefs: { entries: [entry], notes: [], recordings: [] } },
+        ])
+        expect((await getSessionDetail(session.id, scope)).messages[1]!.text).toContain("A pista está")
+
+        await JournalEntries.updateOne({ _id: entry }, { $set: { "visibility.mode": "master", "visibility.memberIds": [] } })
+        const detail = await getSessionDetail(session.id, scope)
+        expect(detail.messages[1]!.text).toBe(JOURNAL_REDACTED_TEXT)
+        expect(JSON.stringify(detail)).not.toContain("Pista do mapa")
+        expect(detail.messages[0]!.text).toBe("Qual a pista?")
+        const history = await redactJournalHistory(scope, await OpexMessage.find({ sessionId }).sort({ seq: 1 }).lean())
+        expect(history[1]!.modelMessages).toBe(JSON.stringify([{ role: "assistant", content: JOURNAL_REDACTED_TEXT }]))
+    })
+
+    it("links inventados na resposta viram texto puro antes de gravar", async () => {
+        const visible = await seed("Vila")
+        const scope = await scopeFor(U.A)
+        const invented = new Types.ObjectId().toString()
+        const text = `Veja [Vila](#diario:location:${visible}) e [Torre](#diario:${invented}).`
+        const sanitize = await sanitizeJournalLinks(scope, [text])
+        expect(sanitize(text)).toBe(`Veja [Vila](#diario:npc:${visible}) e Torre.`)
+    })
+})
+
+describe("concessão inicial no Perfix", () => {
+    it("concede uma única vez a quem tem campaigns.play explícito e respeita revogação posterior", async () => {
+        await Promise.all([AccessRole.init(), AccessAudit.init()])
+        const key = "campaigns.journal.agent"
+        const roles = await AccessRole.create(
+            [["campaigns.play"], [], ["*"], ["campaigns.play", key]].map((permissoes, index) => ({ slug: `perfil-${index}`, nome: "Perfil", permissoes })),
+        )
+        const read = async () => Promise.all(roles.map(async (role) => (await AccessRole.findById(role._id))!.permissoes))
+        await grantCampaignsJournalAgent()
+        expect(await read()).toEqual([["campaigns.play", key], [], ["*"], ["campaigns.play", key]])
+        expect((await AccessAudit.findOne({ action: "migration.grant-campaigns-journal-agent" }))?.after.roles).toEqual([String(roles[0]._id)])
+        await AccessRole.updateOne({ _id: roles[0]._id }, { $pull: { permissoes: key } })
+        await grantCampaignsJournalAgent()
+        expect((await read())[0]).toEqual(["campaigns.play"])
+    })
+})

@@ -29,7 +29,6 @@ export interface OpexCampaignScope {
 
 export const userOpexScope = (actor: Actor, campaign?: OpexCampaignScope): OpexServerScope => (campaign ? { kind: "user", actor, campaign } : { kind: "user", actor })
 
-export const campaignOf = (scope: OpexServerScope): OpexCampaignScope | null => (scope.kind === "user" ? (scope.campaign ?? null) : null)
 export const anonymousOpexScope = (anonymousId: string): OpexServerScope => ({ kind: "anonymous", anonymousId })
 
 /** Escopo da requisição atual: o usuário logado ou o visitante (cria o cookie anônimo se faltar). */

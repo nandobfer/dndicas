@@ -24,13 +24,16 @@ import { memoriesSection } from "@/features/ai/memories-prompt"
 import { memoryBlock } from "@/features/ai/server/memory-block"
 import { buildToolRuntime, stringifyForDisplay } from "./tool-runtime"
 import { assertAnonymousTurnAllowed } from "./rate-limit"
-import { actorIdOf, actorNameOf, campaignOf, loadActor, roleOf, sessionScopeOf, userOpexScope, type OpexServerScope } from "./scope"
+import { actorIdOf, actorNameOf, loadActor, roleOf, sessionScopeOf, userOpexScope, type OpexCampaignScope, type OpexServerScope } from "./scope"
 import { anonymousExpiry } from "./sessions"
 import { nowContext } from "./tools/context"
 import { enabledOpexTools, findOpexTool, toolPermittedFor } from "./tools/registry"
 import { OpexToolError } from "./tools/define"
 
 const log = loggerFor({ module: "opex-agent" })
+
+/** Campanha do escopo (agente do diário, DND-102) ou `null` no Agente Opex global. */
+const campaignOf = (scope: OpexServerScope): OpexCampaignScope | null => (scope.kind === "user" ? (scope.campaign ?? null) : null)
 const INTERRUPTED = "Interrompido pelo usuário"
 
 const ROLE_DESCRIPTIONS = {
