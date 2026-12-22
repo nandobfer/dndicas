@@ -1,0 +1,146 @@
+/** @vitest-environment happy-dom */
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { QueryClient } from "@tanstack/react-query"
+import { renderHook } from "@testing-library/react"
+import { STALE_AFTER, TableSession } from "@/features/campaigns/table/realtime/session"
+import { useTokenInteraction } from "@/features/campaigns/hooks/useTokenInteraction"
+import { TableContext } from "@/features/campaigns/table/realtime/session"
+import { createElement } from "react"
+import { initialGrid } from "@/features/campaigns/maps/schema"
+import type { Campaign } from "@/features/campaigns/types"
+import type { Control } from "@/features/campaigns/components/maps/MapViewport"
+
+const net = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), sockets: [] as { onClose: () => void; destroy: () => void; sent: { type: string }[] }[] }))
+vi.mock("@/lib/api", () => ({ api: { post: net.post, get: net.get } }))
+vi.mock("@hocuspocus/provider", () => ({
+    HocuspocusProvider: class {
+        sent: { type: string }[] = []
+        destroy = vi.fn()
+        onClose: () => void
+        constructor(options: { onClose: () => void; onStateless: (m: { payload: string }) => void }) {
+            this.onClose = options.onClose
+            net.sockets.push(this)
+            options.onStateless({ payload: JSON.stringify({ type: "roster", members: [{ id: "x", member: "m" }], diceSince: 0 }) })
+        }
+        sendStateless(data: string) {
+            this.sent.push(JSON.parse(data))
+        }
+    },
+}))
+let hidden = false
+const show = (value: boolean) => {
+    hidden = value
+    document.dispatchEvent(new Event("visibilitychange"))
+}
+beforeEach(() => {
+    vi.useFakeTimers()
+    hidden = false
+    net.sockets.length = 0
+    net.post.mockReset().mockResolvedValue({ data: { data: { url: "ws://mesa", name: "n", token: "t" } } })
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden)
+})
+afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+})
+async function connected(coarse = true) {
+    vi.stubGlobal("matchMedia", () => ({ matches: coarse, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const room = new TableSession({ id: "c", me: { id: "m", userId: "u" } } as Campaign, "s", 1, new QueryClient(), vi.fn())
+    const stop = room.connect(true)
+    await vi.waitFor(() => expect(net.sockets).toHaveLength(1))
+    expect(room.ready).toBe(true)
+    return { room, stop }
+}
+const visual = { kind: "pointer" as const, at: { x: 1, y: 1 } }
+
+it("ocultar encerra o gesto e apaga o cursor; voltar logo mantém a mesma conexão sem repetir quadros", async () => {
+    const { room, stop } = await connected()
+    const cancel = (room.cancelCapture = vi.fn())
+    room.begin(visual)
+    room.gesture!.session = "g"
+    room.update({ ...visual, at: { x: 9, y: 9 } })
+    show(true)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(room.gesture).toBeUndefined()
+    const sent = net.sockets[0].sent
+    expect(sent.at(-1)).toMatchObject({ type: "cursor", point: null })
+    const before = sent.length
+    vi.advanceTimersByTime(STALE_AFTER - 1)
+    show(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sent.slice(before).filter((m) => ["frame", "reserve"].includes(m.type))).toEqual([])
+    expect(net.sockets).toHaveLength(1)
+    expect(net.post).toHaveBeenCalledOnce()
+    stop()
+})
+it("depois de 15 s oculta no aparelho de toque, renova o acesso com uma única conexão", async () => {
+    const { stop } = await connected()
+    show(true)
+    vi.advanceTimersByTime(STALE_AFTER)
+    show(false)
+    window.dispatchEvent(new Event("pageshow"))
+    await vi.waitFor(() => expect(net.sockets).toHaveLength(2))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(net.sockets).toHaveLength(2)
+    expect(net.sockets[0].destroy).toHaveBeenCalledOnce()
+    expect(net.post).toHaveBeenCalledTimes(2)
+    stop()
+})
+it("no computador, a aba em segundo plano mantém a conexão", async () => {
+    const { stop } = await connected(false)
+    show(true)
+    vi.advanceTimersByTime(STALE_AFTER * 4)
+    show(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(net.sockets).toHaveLength(1)
+    stop()
+})
+it("se a sala caiu enquanto oculta, reconecta na hora em vez de esperar o intervalo", async () => {
+    const { stop } = await connected()
+    net.post.mockRejectedValue(new Error("offline"))
+    show(true)
+    net.sockets[0].onClose()
+    await vi.advanceTimersByTimeAsync(10000)
+    const tries = net.post.mock.calls.length
+    net.post.mockResolvedValue({ data: { data: { url: "ws://mesa", name: "n", token: "t" } } })
+    show(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(net.post).toHaveBeenCalledTimes(tries + 1)
+    await vi.waitFor(() => expect(net.sockets).toHaveLength(2))
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(net.sockets).toHaveLength(2)
+    stop()
+    show(true)
+    show(false)
+    expect(net.post).toHaveBeenCalledTimes(tries + 1)
+})
+it("o toque não publica cursor e apaga uma vez o do mouse", () => {
+    const canvas = document.createElement("canvas")
+    const control = {
+        element: () => canvas,
+        camera: () => ({ x: 0, y: 0, zoom: 1 }),
+        toWorldClient: (x: number, y: number) => ({ x, y }),
+        invalidate: vi.fn(),
+        register: () => vi.fn(),
+        addTool: () => vi.fn(),
+        focused: () => true,
+    } as unknown as Control
+    const room = new TableSession({ id: "c", me: { id: "m", userId: "u" }, members: [] } as unknown as Campaign, "s", 1, new QueryClient(), vi.fn())
+    room.ready = true
+    const cursor = vi.spyOn(room, "cursor")
+    const actions = { items: [], selected: [], grid: initialGrid, owner: false, blocked: false, pan: false, select: vi.fn(), send: vi.fn(), commit: vi.fn(), escape: vi.fn(), shortcut: vi.fn() }
+    const { unmount } = renderHook(() => useTokenInteraction(control, actions as unknown as Parameters<typeof useTokenInteraction>[1], () => []), {
+        wrapper: ({ children }) => createElement(TableContext.Provider, { value: room }, children),
+    })
+    const move = (pointerType: string) => canvas.dispatchEvent(new PointerEvent("pointermove", { pointerType, clientX: 5, clientY: 6 }))
+    move("touch")
+    expect(cursor).not.toHaveBeenCalled()
+    move("mouse")
+    expect(cursor).toHaveBeenLastCalledWith({ x: 5, y: 6 })
+    move("touch")
+    move("touch")
+    expect(cursor).toHaveBeenCalledTimes(2)
+    expect(cursor).toHaveBeenLastCalledWith(null)
+    unmount()
+})
