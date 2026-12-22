@@ -87,6 +87,21 @@ describe("blocos privados e reveláveis", () => {
         expect((await seen(entry.id, U.gm)).images.map((file) => file.id)).toEqual([hidden])
     })
 
+    it.each([
+        // O código solto no bloco iguala o número de citações de antes e depois da remoção.
+        ["num link", "[Planta][p]", "ID ID"],
+        ["numa imagem", "![Planta][p]", ""],
+    ])("definição repetida não passa a valer %s quando a primeira sai com o bloco oculto", async (_form, text, extra) => {
+        const hidden = await image("Planta")
+        const body = `> [!segredo] O duque\n> ![Cofre](#diario-imagem:ID) ${extra}\n>\n> [p]: https://exemplo.com/planta.png\n\n${text}\n\n[p]: #diario-imagem:ID`.replaceAll("ID", hidden)
+        const entry = await published({ kind: "location", title: "Cripta", body, attachments: [hidden] })
+        expect(await seen(entry.id)).toMatchObject({ images: [], attachments: [] })
+        expect(await everything(entry.id)).not.toContain(hidden)
+        expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toEqual([])
+        expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
+        expect((await seen(entry.id, U.gm)).images.map((file) => file.id)).toEqual([hidden])
+    })
+
     it("anexo aberto continua público: o bloco oculto não o cita, ou a imagem também aparece por definição", async () => {
         const [linked, shown] = [await image("Planta"), await image("Fachada")]
         const body = `[planta](#diario-imagem:${linked}) ![Fachada][f]\n\n> [!segredo] O duque\n> ![x](#diario-imagem:${shown})\n\n[f]: #diario-imagem:${shown}`
@@ -101,22 +116,32 @@ describe("blocos privados e reveláveis", () => {
         const [first, second] = [await image("Fachada"), await image("Porão")]
         const oldest = await published({ kind: "location", title: "Cripta", body: `![Fachada](#diario-imagem:${first})` })
         const newest = await published({ kind: "location", title: "Torre", body: `![Porão](#diario-imagem:${second})` })
+        const pdf = String((await Assets.collection.insertOne({ campaignId: world.id, name: "Regras", mime: "application/pdf", size: 1, status: "ready", key: `k/${op()}`, revision: 1, createdBy: U.gm, operation: op(), hash: op() })).insertedId)
         const base = (await JournalEntries.findById(newest.id).lean())!
-        // Todas no mesmo instante: a paginação depende do desempate pelo id.
         const later = new Date(Date.now() + 60_000)
         const copy = (index: number) => {
             const body = index % 2 ? "![x](https://exemplo.com/x.png)" : "`![x](#diario-imagem:y)`"
-            return { ...base, _id: new mongoose.Types.ObjectId(), operation: op(), updatedAt: later, draft: { ...base.draft, body }, publication: { ...base.publication!, body, publishedAt: later } }
+            const content = { body, attachments: index % 3 ? [] : [pdf], images: undefined }
+            return { ...base, _id: new mongoose.Types.ObjectId(), operation: op(), updatedAt: later, draft: { ...base.draft, ...content }, publication: { ...base.publication!, ...content, publishedAt: later } }
         }
-        await JournalEntries.collection.insertMany(Array.from({ length: 410 }, (_, index) => copy(index)) as never)
+        await JournalEntries.collection.insertMany(Array.from({ length: 410 }, (_, index) => copy(index)) as never, { ignoreUndefined: true })
+        // Gravadas antes do campo `images`: a migração preenche em lotes.
+        expect((await journalEntryRefs()).updated).toBe(410)
         for (const as of [U.A, U.gm]) {
+            const find = vi.spyOn(JournalEntries, "find")
             const items = (await read(journal("gallery", "GET", undefined, { as }))) as { id: string }[]
             expect(items.map((item) => item.id)).toEqual([`${newest.id}-${second}`, `${oldest.id}-${first}`])
+            // Uma leitura só, e apenas das entradas com imagem da campanha.
+            expect(find).toHaveBeenCalledTimes(1)
+            expect(await find.mock.results[0]!.value.clone()).toHaveLength(2)
+            find.mockRestore()
+            expect(await read(journal("summary", "GET", undefined, { as }))).toMatchObject({ counts: { images: 2 } })
         }
 
-        // Com 201 entradas ilustradas, o limite vale para elas.
+        // Com mais de 200 entradas ilustradas, o limite vale para elas.
         const body = `![x](#diario-imagem:${first})`
-        await JournalEntries.updateMany({ campaignId: base.campaignId, updatedAt: later }, { $set: { "publication.body": body } }, { timestamps: false })
+        await JournalEntries.updateMany({ campaignId: base.campaignId, updatedAt: later }, { $set: { "publication.body": body, "publication.attachments": [] }, $unset: { "publication.images": 1 } }, { timestamps: false })
+        expect((await journalEntryRefs()).updated).toBe(410)
         expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toHaveLength(200)
     })
 
@@ -157,11 +182,13 @@ describe("blocos privados e reveláveis", () => {
         const player = await seen(entry.id)
         expect(player.body).toContain("> [!revelado:ab12cd34] Cofre")
         expect(player.images.map((file) => file.id)).toEqual([hidden])
+        expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toHaveLength(1)
         expect(player.body).not.toMatch(/porão|ainda não saiu/i)
         expect(player.master).toBeUndefined()
 
         await block(entry.id, result.revision, { action: "hide", blockId: "ab12cd34" })
         expect((await seen(entry.id)).body).toBe("A cripta.")
+        expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toEqual([])
         expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
         expect(JSON.stringify(audit.mock.calls)).not.toMatch(/cofre/i)
     })

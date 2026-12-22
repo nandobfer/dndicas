@@ -26,9 +26,10 @@ import { contentOf, kindOf, journalVisibilityFilter, noteVisibilityFilter, visib
 export const searchText = (content: Pick<JournalEntryContent, "title" | "body" | "tags" | "aliases" | "details">) =>
     foldAccents([content.title, withoutJournalLinks(content.body), ...detailTexts(content.details), ...content.tags, ...(content.aliases ?? []).map((alias) => alias.name)].join("\n"))
 
-/** Campos calculados de um conteúdo: a busca e as entradas que ele cita. */
-export const bodyIndex = (content: Pick<JournalEntryContent, "title" | "body" | "tags" | "aliases" | "details" | "relations">) => ({
+/** Campos calculados de um conteúdo: a busca, as entradas que ele cita e os arquivos dele (candidatos à galeria). */
+export const bodyIndex = (content: Pick<JournalEntryContent, "title" | "body" | "tags" | "aliases" | "details" | "relations" | "attachments">) => ({
     search: searchText(content),
+    images: assetsOf(content),
     refs: [...new Set([...linkTargets(content.body).entries, ...content.relations.map((relation) => relation.entryId), ...detailEntries(content.details)])],
 })
 

@@ -160,15 +160,54 @@ export function withoutUnusedDefinitions(source: string): string {
 
 const tidy = (text: string) => text.replace(/\n{3,}/g, "\n\n").trim()
 
-/** Blocos privados e ainda não revelados saem inteiros, com as definições que só eles citavam. */
-export function withoutHiddenBlocks(source: string): string {
+/**
+ * Separa os blocos privados e ainda não revelados do resto do texto. `hidden` traz o trecho de cada um e os destinos que ele cita,
+ * lidos com as definições do texto original.
+ */
+function splitHidden(source: string): { visible: string; hidden: string[] } {
     let text = source
-    for (let pass = 0; pass < 10 && text.includes(">"); pass++) {
-        const hidden = nodesOf(parseMarkdown(text)).filter((node) => isHidden(node, text))
-        if (!hidden.length) break
-        text = edited(text, hidden.map((node) => ({ ...spanOf(node), value: "" })))
+    const hidden: string[] = []
+    const definitions = new Map<string, MdNode>()
+    const cited = new Set<string>()
+    const cite = (node: MdNode) => {
+        for (const { type, identifier, url } of nodesOf(node)) {
+            if (url) hidden.push(url, unescaped(url))
+            const key = `${REFERENCES[type]}:${identifier}`
+            const definition = REFERENCES[type] && !cited.has(key) ? definitions.get(key) : undefined
+            if (!definition) continue
+            cited.add(key)
+            cite(definition)
+        }
     }
-    return withoutUnusedDefinitions(text === source ? source : tidy(text))
+    for (let pass = 0; pass < 10 && text.includes(">"); pass++) {
+        const nodes = nodesOf(parseMarkdown(text))
+        const blocks = nodes.filter((node) => isHidden(node, text))
+        if (!blocks.length) break
+        const seen = new Set<string>()
+        // A definição repetida sai na mesma passada: sem a primeira, que pode estar no bloco, ela passaria a valer no texto visível.
+        const repeated = nodes.filter((node) => {
+            const key = `${DEFINITIONS[node.type]}:${node.identifier}`
+            if (!DEFINITIONS[node.type]) return false
+            if (!definitions.has(key)) definitions.set(key, node)
+            return seen.has(key) || !seen.add(key)
+        })
+        for (const block of blocks) {
+            const { start, end } = spanOf(block)
+            hidden.push(text.slice(start, end))
+            cite(block)
+        }
+        text = edited(text, [...blocks, ...repeated].map((node) => ({ ...spanOf(node), value: "" })))
+    }
+    return { visible: withoutUnusedDefinitions(text === source ? source : tidy(text)), hidden }
+}
+
+/** Blocos privados e ainda não revelados saem inteiros, com as definições que só eles citavam. */
+export const withoutHiddenBlocks = (source: string): string => splitHidden(source).visible
+
+/** Confere se um bloco oculto cita um arquivo de algum jeito: no trecho cru ou nos destinos lidos (escapes, entidades e `%`). */
+export function hiddenCitations(source: string): (assetId: string) => boolean {
+    const text = splitHidden(source).hidden.join("\n").toLowerCase()
+    return (assetId) => text.includes(assetId.toLowerCase())
 }
 
 /** Sobrou um marcador privado que a remoção não reconheceu: o texto não pode ir para os jogadores. */
@@ -261,21 +300,13 @@ export function setTaskChecked(source: string, index: number, checked: boolean):
     return edited(source, [{ start, end: start + match[0].length, value: `${match[1]}[${checked ? "x" : " "}]` }])
 }
 
-/** Destino de cada nó que tem um; a referência recebe o da definição que ela usa. */
-function destinations(source: string): { type: string; url: string }[] {
-    const nodes = nodesOf(parseMarkdown(source))
-    const definitions = new Map<string | undefined, string | undefined>()
-    for (const node of nodes) if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url)
-    return nodes.flatMap((node) => {
-        const url = node.type === "imageReference" || node.type === "linkReference" ? definitions.get(node.identifier) : node.url
-        return url ? [{ type: node.type, url }] : []
-    })
-}
-
 /** Imagens do diário que aparecem no texto (`#diario-imagem:<id>`), sem repetir. Definição que nenhuma imagem usa não conta. */
 export function bodyImages(source: string): string[] {
     if (!source.includes("![")) return []
-    return [...new Set(destinations(source).flatMap(({ type, url }) => (type === "image" || type === "imageReference" ? (parseJournalImage(url) ?? []) : [])))]
+    const nodes = nodesOf(parseMarkdown(source))
+    const definitions = new Map<string | undefined, string | undefined>()
+    for (const node of nodes) if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url)
+    return [...new Set(nodes.flatMap((node) => parseJournalImage(node.type === "image" ? node.url : node.type === "imageReference" ? definitions.get(node.identifier) : null) ?? []))]
 }
 
 function unescaped(url: string) {
@@ -284,15 +315,6 @@ function unescaped(url: string) {
     } catch {
         return url
     }
-}
-
-/**
- * Quantas vezes o texto cita um arquivo, apareça ou não: no texto cru e nos destinos já lidos (escapes, entidades e `%`). Serve
- * para comparar dois textos; para saber se a imagem aparece, use `bodyImages`.
- */
-export function assetCitations(source: string): (assetId: string) => number {
-    const text = [source, ...destinations(source).flatMap(({ url }) => [url, unescaped(url)])].join("\n").toLowerCase()
-    return (assetId) => text.split(assetId.toLowerCase()).length - 1
 }
 
 /** Plugin do `react-markdown`: entrega o bloco lido e o número de cada tarefa aos componentes da tela. */

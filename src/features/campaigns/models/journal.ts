@@ -34,6 +34,8 @@ export interface JournalEntryContent {
     details?: JournalDetails | null
     /** Entradas citadas no texto, nas relações e nos detalhes (DND-125). */
     refs?: string[]
+    /** Arquivos dos anexos e das imagens do texto: candidatos à galeria, que confere quais são imagens da campanha (DND-125). */
+    images?: string[]
     /** Título, corpo, tags e apelidos sem acentos, para a busca. */
     search: string
 }
@@ -86,6 +88,7 @@ const content = {
     details: { type: Schema.Types.Mixed, default: null },
     // Sem valor padrão: a migração `journal-entry-refs` preenche o que falta.
     refs: { type: [String], default: undefined },
+    images: { type: [String], default: undefined },
     search: { type: String, default: "" },
 }
 
@@ -112,6 +115,8 @@ entry.index({ campaignId: 1, "draft.subject.id": 1 })
 entry.index({ campaignId: 1, "draft.relations.entryId": 1 })
 entry.index({ campaignId: 1, "draft.refs": 1 })
 entry.index({ campaignId: 1, "publication.refs": 1 })
+entry.index({ campaignId: 1, "draft.images": 1 })
+entry.index({ campaignId: 1, "publication.images": 1 })
 entry.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
 
 export interface JournalVersionDoc {

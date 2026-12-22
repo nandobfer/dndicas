@@ -169,3 +169,14 @@ describe("blocos revelados", () => {
         expect(revealedBlocks("> [!revelado:ab12cd34] A\n> x[^n]\n\n[^n]: volta[^n]")).toHaveLength(1)
     })
 })
+
+describe("remoção de blocos ocultos", () => {
+    it("marcador privado lido como definição não se perde, mesmo repetido", () => {
+        const block = (text: string) => `> [!segredo]: x\n> ${text}`
+        expect(withoutHiddenBlocks(`A cripta.\n\n${block("duque")}\n\n${block("cofre")}`)).toBe("A cripta.")
+    })
+
+    it("a definição do bloco não é trocada pela repetida do texto visível", () => {
+        expect(withoutHiddenBlocks("> [!segredo] x\n>\n> [p]: https://a.com\n\nVeja [a planta][p].\n\n[P]: https://b.com")).toBe("Veja [a planta][p].")
+    })
+})

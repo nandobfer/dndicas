@@ -43,7 +43,10 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
 - `draft.details` / `publication.details` (DND-125): campos próprios por tipo, em `journal/details.ts` (NPC e personagem: local,
   relação com o grupo, motivação, interpretação; missão: etapas, recompensa; item: raridade, posse; local: mapa; encontro:
   participantes). Cada campo nasce só do mestre; a publicação leva apenas os que estão em `details.shared`, e o mapa nunca.
-- `refs`: ids das entradas citadas no texto, para a "última aparição". A migração `journal-entry-refs` preenche onde falta.
+- `refs`: ids das entradas citadas no texto, para a "última aparição".
+- `images`: ids dos anexos e das imagens do texto. A galeria e a contagem do resumo consultam este campo, sem ler o corpo, e conferem
+  na biblioteca quais são imagens prontas da campanha. Quem grava corpo ou anexos grava também `bodyIndex` (`search`, `refs`,
+  `images`). A migração `journal-entry-refs` preenche `refs` e `images` onde faltam.
 - `publication.sealed`: só do mestre. É o texto publicado com os blocos ainda ocultos, de onde "Revelar" parte.
 - `campaign_journal_entry_versions`: um registro por publicação, com `correction` (nota da correção). A numeração segue o
   histórico e não reinicia ao despublicar.
@@ -86,6 +89,7 @@ O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módu
   nunca de `draft` nem de `sealed`. Anexo citado em bloco oculto sai da publicação, da galeria e da rota de
   arquivos, a menos que a imagem apareça mesmo no texto visível (`bodyImages`): o código dela solto no texto ou num link não conta.
   Definições (`[x]: …`, notas de rodapé) que o texto visível não cita saem junto, e definição sem uso não conta como imagem.
+  Definição repetida sai junto com o bloco: ela não pode passar a valer porque a primeira estava no trecho oculto.
   Destinos e marcadores são decididos pelo que o parser leu, nunca por busca literal no Markdown: escapes e entidades também valem.
 - **Revelar e ocultar** mudam só o bloco na publicação; as outras edições do rascunho esperam "Publicar correção". Tarefa
   marcada na leitura muda só o rascunho. Tudo com `If-Match`.

@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { HIDDEN_ALIAS, hideAliases, mentions } from "../../journal/aliases"
-import { assetCitations, bodyImages, hasHiddenMarker, hasRevealable, setBlockRevealed, setTaskChecked, withoutHiddenBlocks, withoutUnusedDefinitions } from "../../journal/blocks"
+import { bodyImages, hasHiddenMarker, hasRevealable, hiddenCitations, setBlockRevealed, setTaskChecked, withoutHiddenBlocks, withoutUnusedDefinitions } from "../../journal/blocks"
 import type { JournalBlockAction } from "../../journal/schema"
 import { JournalEntries, type JournalEntryContent, type JournalEntryDoc, type JournalSealed } from "../../models/journal"
 import { missing } from "../access"
@@ -35,10 +35,9 @@ export const maskLabels = (text: string, secretsOf: Map<string, string[]>) =>
 
 /** Anexos sem os que um bloco oculto cita, a menos que a imagem também apareça no texto visível: o código solto nele não conta. */
 export function publicAttachments(attachments: string[], body: string, visible: string): string[] {
-    const all = assetCitations(withoutUnusedDefinitions(body))
-    const open = assetCitations(withoutHiddenBlocks(body))
+    const hidden = hiddenCitations(body)
     const shown = new Set(bodyImages(visible))
-    return attachments.filter((id) => shown.has(id.toLowerCase()) || all(id) === open(id))
+    return attachments.filter((id) => shown.has(id.toLowerCase()) || !hidden(id))
 }
 
 export const secretNames = (content: Pick<JournalEntryContent, "aliases">) => (content.aliases ?? []).flatMap((alias) => (alias.secret ? [alias.name] : []))
@@ -58,16 +57,16 @@ export async function changeBlock(campaignId: string, userId: string, entryId: s
         const sealedBody = action.action !== "task" && publication?.sealed ? change(publication.sealed.body) : null
         if (draftBody === null && sealedBody === null) throw new DomainError(404, "Este trecho não está mais no texto. Atualize e tente de novo.", "NOT_FOUND")
         if (draftBody !== null) {
-            const { search, refs } = bodyIndex({ ...doc.draft, body: draftBody })
-            Object.assign(set, { "draft.body": draftBody, "draft.search": search, "draft.refs": refs })
+            const { search, refs, images } = bodyIndex({ ...doc.draft, body: draftBody })
+            Object.assign(set, { "draft.body": draftBody, "draft.search": search, "draft.refs": refs, "draft.images": images })
         }
         if (publication?.sealed && sealedBody !== null) {
-            const { attachments } = publication.sealed
             const secrets = [...new Set([...publication.sealed.secrets, ...secretNames(doc.draft)])]
             const visible = publicText(sealedBody, secrets)
             const body = maskLabels(visible, await targetSecrets(viewer.campaignId, visible, session))
-            const { search, refs } = bodyIndex({ ...publication, body })
-            Object.assign(set, { "publication.body": body, "publication.search": search, "publication.refs": refs, "publication.attachments": publicAttachments(attachments, sealedBody, visible), "publication.sealed": { ...publication.sealed, body: sealedBody } })
+            const attachments = publicAttachments(publication.sealed.attachments, sealedBody, visible)
+            const { search, refs, images } = bodyIndex({ ...publication, body, attachments })
+            Object.assign(set, { "publication.body": body, "publication.search": search, "publication.refs": refs, "publication.images": images, "publication.attachments": attachments, "publication.sealed": { ...publication.sealed, body: sealedBody } })
         } else if (publication) {
             // Marcou uma tarefa ou mexeu num bloco que só existe no rascunho: os jogadores veem ao publicar.
             set.dirty = true

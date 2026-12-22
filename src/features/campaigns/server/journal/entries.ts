@@ -261,9 +261,11 @@ async function publicContent(campaignId: string, draft: JournalEntryContent, ses
     const hide = (text: string) => hideAliases(text, secrets)
     const visible = publicText(draft.body, secrets)
     const details = sharedDetails(draft.details)
+    const body = maskLabels(visible, await targetSecrets(campaignId, visible, session))
     const base = {
         title: draft.title,
-        body: maskLabels(visible, await targetSecrets(campaignId, visible, session)),
+        body,
+        attachments: publicAttachments(draft.attachments, draft.body, body),
         tags: draft.tags.filter((tag) => hide(tag) === tag),
         aliases,
         // Os detalhes são texto simples: um link colado ali não pode levar o destino.
@@ -276,7 +278,6 @@ async function publicContent(campaignId: string, draft: JournalEntryContent, ses
         ...bodyIndex(base),
         // De onde o mestre tirou a criatura ou o item pode ser spoiler: fica só no rascunho.
         catalog: undefined,
-        attachments: publicAttachments(draft.attachments, draft.body, base.body),
         timeline: draft.timeline ? { order: draft.timeline.order, label: hide(draft.timeline.label ?? "") } : null,
     }
 }
@@ -371,7 +372,8 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         const { kind = doc.kind, ...content } = snapshot.snapshot
         // A origem no catálogo não tem versões: fica a de hoje, se ainda combina com o tipo restaurado.
         const catalog = doc.draft.catalog && catalogKindOf(kind) === doc.draft.catalog.kind ? doc.draft.catalog : null
-        const draft: JournalEntryContent = { ...content, subject: content.subject ? subjectRef(content.subject) : null, catalog, details: detailsOf(kind, content.details), refs: bodyIndex(content).refs }
+        const { refs, images } = bodyIndex(content)
+        const draft: JournalEntryContent = { ...content, subject: content.subject ? subjectRef(content.subject) : null, catalog, details: detailsOf(kind, content.details), refs, images }
         if (draft.subject && !sameSubject(draft.subject, doc.draft.subject)) await claimSubject(viewer, draft.subject, entryId, session)
         await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind, draft, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return viewer
