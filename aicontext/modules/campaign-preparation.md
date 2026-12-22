@@ -15,9 +15,11 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
 | Indivíduo da campanha | a entrada do diário |
 | Ficha jogável | personagem ou NPC da mesa, em `draft.subject` |
 
-- Tipos do mundo (`WORLD_KINDS`): personagem, NPC, facção, local, item, missão, acontecimento, **pista** e **segredo**. Os dois
-  últimos nascem "Só mestre", aparecem em Anotações no diário e o estado deles é a própria publicação. Ficam fora de
-  `wikiGroups`: a análise das sessões não os propõe.
+- Tipos do mundo (`WORLD_KINDS`): personagem, NPC, facção, local, item, missão, acontecimento, **encontro**, **pista** e **segredo**. Os dois
+  últimos nascem "Só mestre", aparecem em Anotações no diário e o estado deles é a própria publicação. Eles e o encontro (só
+  participantes e descrição, DND-125) ficam fora de `wikiGroups`: a análise das sessões não os propõe.
+- Os campos próprios de cada tipo ficam em `details`, privados até o mestre marcar "Jogadores veem": ver
+  [Texto, blocos e menções](campaign-journal.md#texto-blocos-e-menções-dnd-125).
 - `draft.catalog` é privado. `publicContent` o remove da publicação, `publishEntry` o tira da versão e só o rascunho do mestre o
   devolve; restaurar uma versão mantém a origem de hoje (ou nenhuma, se não combina com o tipo restaurado). Todo
   campo novo do rascunho que não for do jogador segue essa regra, com teste que inspeciona a resposta inteira.
@@ -43,7 +45,8 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
   não muda). Marca alterações pendentes e avisa só o mestre. Renomear o registro não muda a ficha: o nome dela aparece nos
   tokens e para quem a controla, então isso exige "Usar este nome na ficha", com confirmação.
 - **O jogador nunca recebe o vínculo com a ficha** de um registro publicado, nem sinal de que ele existe (`subject` é sempre
-  `null`): só o título publicado e o retrato (`portraitUrl`).
+  `null`): só o título publicado e o retrato (`portraitUrl`). A única exceção é o tooltip (DND-125): quem já pode ler a ficha
+  recebe o atalho para ela, e só se o nome da ficha é o título ou um apelido público do registro.
 - Nomes escritos à mão no texto não acompanham a mudança.
 
 ## Acesso

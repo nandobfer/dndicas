@@ -28,7 +28,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
 
 ## Modelo (`models/journal.ts`)
 
-- `campaign_journal_entries`: `kind` (chapter, character, npc, location, faction, quest, item, event, relation, reference, clue, secret),
+- `campaign_journal_entries`: `kind` (chapter, character, npc, location, faction, quest, item, event, encounter, relation, reference, clue, secret),
   `draft` (cópia de trabalho do mestre), `publication` (snapshot lido pelos jogadores, com `version`/`publishedAt`),
   `visibility {mode: party|members|master, memberIds}`, `revision`, `dirty`, `deletedAt` (exclusão lógica), `operation`
   (idempotência). O conteúdo tem `status`, `title`, `body` (Markdown), `tags`, `relations`, `attachments` (ids da Biblioteca
@@ -40,6 +40,11 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   A publicação guarda o próprio `kind` e uma cópia do retrato do vínculo: mudar o tipo no rascunho ou o NPC na preparação só
   chega ao jogador ao publicar de novo. O vínculo (`subject`) é só do mestre (DND-124): até a existência da ficha pode revelar
   quem é. O jogador recebe apenas o retrato, em `portraitUrl`, salvo quando o nome da ficha é apelido secreto.
+- `draft.details` / `publication.details` (DND-125): campos próprios por tipo, em `journal/details.ts` (NPC e personagem: local,
+  relação com o grupo, motivação, interpretação; missão: etapas, recompensa; item: raridade, posse; local: mapa; encontro:
+  participantes). Cada campo nasce só do mestre; a publicação leva apenas os que estão em `details.shared`, e o mapa nunca.
+- `refs`: ids das entradas citadas no texto, para a "última aparição". A migração `journal-entry-refs` preenche onde falta.
+- `publication.sealed`: só do mestre. É o texto publicado com os blocos ainda ocultos, de onde "Revelar" parte.
 - `campaign_journal_entry_versions`: um registro por publicação, com `correction` (nota da correção). A numeração segue o
   histórico e não reinicia ao despublicar.
 - `campaign_journal_state`: situação atual da campanha (cena, local, situação, decisão pendente), rascunho + publicado para o grupo.
@@ -61,13 +66,43 @@ leitor. Mudar a visibilidade vale na hora também para a
 versão publicada. Sair ou ser removido da campanha faz `$pull` do `memberId` em `visibility.memberIds` na mesma transação
 (voltar por convite não devolve as concessões).
 
+## Texto, blocos e menções (DND-125)
+
+O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módulo puro, a mesma na tela, no editor e no servidor):
+
+| Conteúdo | Markdown |
+|---|---|
+| Entrada da campanha | `[Nome](#diario:npc:<id>)` |
+| Catálogo | `[Nome](#mention:Magia:<id>)` |
+| Imagem, galeria | `![legenda](#diario-imagem:<assetId>)`, agrupadas em `> [!galeria]` |
+| Leitura em voz alta | `> [!leitura] Título` |
+| Só para o mestre | `> [!segredo] Título` |
+| Revelável | `> [!revelar:<código>] Título`; depois de liberado, `> [!revelado:<código>]` |
+| Cartões, ficha | `> [!cartoes]`, `> [!ficha]`, com menções dentro |
+| Tarefas, tabela | GFM |
+
+- **Privacidade.** `publicText` (`server/journal/blocks.ts`) retira os blocos ocultos antes de gerar corpo, busca e `refs`, e
+  recusa a publicação (400 `HIDDEN_BLOCK`) se sobrar um marcador. Toda leitura nova do texto publicado parte de `publication`,
+  nunca de `draft` nem de `sealed`. Imagem que só aparece em bloco oculto sai dos anexos, da galeria e da rota de arquivos.
+- **Revelar e ocultar** mudam só o bloco na publicação; as outras edições do rascunho esperam "Publicar correção". Tarefa
+  marcada na leitura muda só o rascunho. Tudo com `If-Match`.
+- **Apelido secreto** usado como rótulo vira o título publicado do alvo. Se for o apelido da própria entrada, o link cai junto.
+- **Alvo que o leitor não vê** vira texto. `master.unseen` lista esses nomes na confirmação de publicação.
+- **Ao salvar** (`normalizeBody`): referência nova que não existe na campanha vira texto, com aviso; a que já estava no
+  rascunho fica, mesmo apagada.
+- **Notas e situação atual** aceitam menções, tarefas e tabelas, mas o servidor recusa blocos do mestre ali.
+- A resposta de cada entrada já traz `mentions` (tipo, título, situação, retrato): os badges não fazem consulta própria.
+- **Tooltip** (`entries/:id/preview`, `server/journal/preview.ts`): o DTO do leitor com o texto resumido, a última aparição
+  (capítulo ou acontecimento visível mais recente) e a ficha. O jogador só recebe a ficha que já pode ler e cujo nome é o título
+  ou um apelido público.
+
 Notas: só o autor lê e edita; o mestre lê (somente leitura) as compartilhadas. Uma nota não se vincula a entrada que o
 autor não vê.
 
 ## API (`/api/campaigns/[id]/journal/[[...path]]` → `server/journal/route.ts`)
 
 `summary`, `entries` (GET com `kind`, `status`, `cursor`; POST com `X-Operation`), `entries/:id` (GET, PATCH, DELETE),
-`entries/:id/{draft,publish,unpublish,versions,versions/:v/restore,attachments/:assetId,portrait}`, `timeline`, `gallery`,
+`entries/:id/{draft,publish,unpublish,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `timeline`, `gallery`,
 `subjects`, `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
 Escritas usam `If-Match` (revisão; 409 em conflito), transação e auditoria `EntradaDiarioCampanha`/`NotaDiarioCampanha`
 sem título nem corpo. Arquivos: `private, no-store`, revalidação depois de abrir o objeto (acesso revogado = 404 e o
@@ -88,6 +123,17 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. Publicar,
   publicar correção, despublicar, versões (restaurar no rascunho) e excluir. Conflito (409) nessas confirmações mantém o
   diálogo e a nota, e o botão passa a "Carregar a versão atual" antes de confirmar de novo.
+- **Editor visual** (`editor/`, carregado sob demanda por `JournalMarkdownEditor`): TipTap sobre o conversor próprio
+  `journal/markdown-doc.ts`. Bloco de primeiro nível que não mudou volta idêntico; HTML cru ou sintaxe sem representação vira
+  "Trecho mantido como texto". Não troque pelo `@tiptap/markdown`: ele usa outro parser e descarta o que não conhece. Se o
+  editor não carregar ou o texto não couber no esquema, fica o campo de texto simples ("Editar como texto").
+- **`@`** (`MentionSuggestion`): Campanha e depois Catálogo, cada um com a própria falha. Homônimos se distinguem por tipo,
+  situação e, no empate, pelo fim do id. "Criar" pede só o tipo e o registro nasce privado.
+- **Badge, tooltip e menu** (`entity/`): `JournalMentionBadge` sobre o `EntityPopover` das regras. Detalhes, ficha e edição
+  abrem em janelas empilhadas no `JournalMasterProvider`, que também atende o jogador, sem as ações do mestre. O editor de baixo
+  continua montado, com texto e seleção.
+- **Arrastar**: a menção leva `application/x-campaign-mention` e pode ser solta no texto, nas relações e nos campos de
+  detalhe; com ficha vinculada, também na mesa. Todo destino tem um item equivalente no menu.
 - Fontes: `SourcePicker` no editor vincula uma sessão gravada real a uma entrada nova ou existente, com momento opcional.
 - Sessão gravada (`recordings/SessionPage.tsx`): "Documentar no diário" (só mestre) abre o editor com a fonte preenchida.
 
@@ -130,6 +176,10 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   acento, correção/versões, links e relações invisíveis, eventos só para afetados, fontes gravadas, idempotência e 409,
   isolamento entre campanhas, arquivada, exclusão, anexos (inclusive revogação durante a leitura), saída da campanha,
   estado e notas.
+- `tests/backend/campaigns/journal/markdown-doc.test.ts` (ida e volta do texto e blocos) e `mentions.test.ts` (blocos ocultos em
+  todas as leituras, revelar, menções, detalhes, tooltip e migração).
+- `tests/frontend/campaigns/journal/editor.test.tsx` (`@`, criação, colar, arrastar, janela empilhada, revelar) e
+  `tests/frontend/rules/entity-popover.test.tsx` (mouse, teclado, toque, limite de níveis e ciclo).
 - `tests/backend/campaigns/journal/agent.test.ts`: ferramentas só com campanha no escopo, acesso negado, conversa única dentro e
   fora da campanha, ferramentas filtradas, revogação no meio da conversa, redação na retomada, links inventados e a migração do Perfix.
 - `tests/backend/campaigns/journal/agent-turn.test.ts`: turnos reais pelas rotas do chat com o modelo simulado (ferramentas conforme

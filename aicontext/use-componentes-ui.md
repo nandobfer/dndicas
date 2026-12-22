@@ -508,6 +508,22 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/core
 
 **IMPORTANTE**: Envolva os tooltips com `<TooltipProvider>` uma vez no nível superior ou por grupo.
 
+#### EntityPopover (tooltip de entidade, DND-125)
+Comportamento comum do `EntityPreviewTooltip` (catálogo) e das menções das campanhas. Use-o em todo tooltip rico de entidade em vez de montar abertura e fechamento à mão.
+
+```tsx
+<EntityPopover entityKey="Magia:abc" onOpen={abrirDetalhes} menu={<GlassDropdownMenuItem>…</GlassDropdownMenuItem>} content={({ close }) => <Resumo close={close} />}>
+  <button type="button">Bola de Fogo</button>
+</EntityPopover>
+```
+
+- O gatilho é um único elemento que aceita foco, eventos e `ref`.
+- Mouse: passar abre, clique chama `onOpen`, botão direito abre `menu`. Teclado: seta para baixo entra, Enter abre, Shift+F10 mostra o menu. Toque: tocar abre o tooltip, toque longo abre o menu; inclua `EntityPopoverActions` no conteúdo para dar os botões "Abrir" e "Mais".
+- Até 3 níveis abertos (`ENTITY_POPOVER_MAX_LEVELS`), sem reabrir uma entidade dentro dela mesma. Escape fecha um nível por vez e devolve o foco ao gatilho.
+- `MentionChip` é só a aparência do badge (ícone, miniatura, `muted`), sem tooltip.
+
+**Localização**: `src/features/rules/components/entity-popover.tsx`
+
 ### Seleção e Escolha
 
 #### Radio Group

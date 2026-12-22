@@ -20,6 +20,8 @@ Edições de rascunho preservam a sala e seus gestos. Na publicação, alteraç�
 
 O mestre escolhe um personagem ou uma instância de NPC na biblioteca e clica na posição do mapa ou arrasta o cartão. Também pode enviar uma imagem avulsa ou colocar um pseudo-token privado. Duplicar uma representação preserva o vínculo e os PV da instância. Para PV independentes, prepare outro NPC no lobby.
 
+O diário e o mundo também colocam tokens (DND-125): "Colocar na mesa" no menu de uma menção com ficha vinculada, ou arrastar a menção até o mapa. Todo pedido de fora da mesa passa por `requestPlaceToken` (`tokens/place-token.ts`), que devolve `false` quando não há cena pronta. As janelas de consulta saem da frente ao posicionar, e durante o arraste ficam transparentes ao ponteiro (`data-token-drag`).
+
 Selecione com clique, Ctrl/Cmd + clique ou retângulo. Use o botão direito para editar (o token não mostra botão flutuante de **Propriedades** ou **Enquadrar** desde a DND-114; as duas opções ficam no menu de contexto), **Camadas** para alcançar itens sobrepostos e as alças para redimensionar e girar. Desbloqueie antes de mover. Esc cancela, Delete exclui na hora (desde a DND-121, na mesa e na preparação), Ctrl/Cmd + D duplica, Ctrl/Cmd + Z desfaz e Ctrl/Cmd + Shift + Z refaz. O foco deve estar no mapa. A roda altera o zoom; o botão central ou Espaço + arrasto move a câmera.
 
 ### Janela de propriedades (DND-121)
