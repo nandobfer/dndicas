@@ -59,7 +59,7 @@ export function MeasurementOptions({
                 </label>
             )}
             {options.mode === "path" && (
-                <p>{touch ? "Arraste até cada ponto e use Adicionar ponto" : "F adiciona um ponto · Backspace remove o último"}</p>
+                <p>{touch ? "Toque ou arraste até cada ponto e use Concluir" : "F adiciona um ponto · Backspace remove o último"}</p>
             )}
             {options.mode === "cone" && (
                 <div className="flex flex-wrap items-center gap-2">

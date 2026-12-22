@@ -20,7 +20,7 @@ exports.run = async ({ pages, base, out }) => {
     }
     try {
         for (const p of pages) p.setDefaultTimeout(7000)
-        const box = await gm.locator("canvas").boundingBox(),
+        const box = await gm.locator('canvas[aria-label="Mapa"]').boundingBox(),
             z = 0.91 * Math.min(box.width / 1600, box.height / 1000),
             token = (await get("tokens")).items[0]
         const x = box.x + box.width / 2 + (token.position.x - 800) * z,
@@ -81,6 +81,8 @@ exports.run = async ({ pages, base, out }) => {
         await button("Selecionar").click()
         await count(2)
         await small.setViewportSize({ width: 460, height: 550 })
+        // Em tela estreita as ferramentas são um painel do dock (DND-106).
+        await button("Ferramentas", small).click()
         await button("Refazer", small).scrollIntoViewIfNeeded()
         await button("Medir", small).waitFor()
         await shot("estreita", small)

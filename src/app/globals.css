@@ -354,13 +354,6 @@ button {
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* Escala de fonte para telas Ultrawide (maior que 1920px) */
-@media (min-width: 1921px) {
-  html {
-    font-size: 120%;
-  }
-}
-
 /*
  * Mesa das campanhas em telas pequenas e de toque. Os atributos ficam no <html> porque as janelas saem em portal
  * (veja `useTableShell`); sem eles, nada aqui se aplica e o desktop segue igual.
@@ -373,7 +366,7 @@ html[data-table-compact] {
   --table-aside: var(--safe-left);
 }
 html[data-table-compact=side] {
-  --table-dock: 4.25rem;
+  --table-dock: 5.25rem;
   --table-below: var(--safe-bottom);
   --table-aside: calc(var(--safe-left) + var(--table-dock));
 }
@@ -397,10 +390,10 @@ html[data-table-compact] [data-table-panel-of] {
 }
 html[data-table-compact] [data-table-header] [data-table-panel-of] {
   display: flex; flex-wrap: wrap; justify-content: flex-start; gap: .5rem; margin: 0; padding: .75rem;
-  bottom: calc(var(--table-dock) + .5rem); max-height: 70%;
+  bottom: calc(var(--table-dock) + var(--table-mode) + .5rem); max-height: 65%;
   border: 1px solid rgb(255 255 255 / .15); border-radius: 1rem; background: rgb(2 6 23 / .97); color: white;
 }
-html[data-table-compact=side] [data-table-header] [data-table-panel-of] { left: calc(var(--table-dock) + .5rem); bottom: .5rem; }
+html[data-table-compact=side] [data-table-header] [data-table-panel-of] { left: calc(var(--table-dock) + .5rem); bottom: calc(var(--table-mode) + .5rem); }
 html[data-table-compact]:not([data-table-panel=tools]) [data-table-panel-of=tools],
 html[data-table-compact]:not([data-table-panel=options]) [data-table-panel-of=options],
 html[data-table-compact]:not([data-table-panel=call]) [data-table-panel-of=call],
@@ -444,6 +437,15 @@ html[data-table-large] :is([data-campaign-table], [data-touch-targets], [data-ta
 html[data-table-large] [data-window-resize] { width: 2.25rem; height: 2.25rem; }
 /* Abaixo de 16 px o iOS amplia a página ao focar o campo. */
 html[data-table-large] :is([data-campaign-table], [data-glass-window], [data-table-tool-panel], [role=dialog]) :is(input, textarea, select, [contenteditable=true]) { font-size: 1rem; }
+/* O menu abre já no contato e bloqueia a página: o clique do mesmo toque não pode cair no controle que está atrás. */
+html[data-table-large] body[style*="pointer-events: none"] [data-campaign-table] .pointer-events-auto { pointer-events: none; }
 /* Qualidade Média e Baixa: sem desfoque. */
 html[data-table-lite] :is([data-campaign-table], [data-glass-window], [data-table-tool-panel]),
 html[data-table-lite] :is([data-campaign-table], [data-glass-window], [data-table-tool-panel]) * { backdrop-filter: none !important; }
+
+/* Escala de fonte para telas Ultrawide (maior que 1920px) */
+@media (min-width: 1921px) {
+  html {
+    font-size: 120%;
+  }
+}

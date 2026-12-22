@@ -12,6 +12,7 @@ Em **Cenas → Preparar**, no lobby ou na preparação privada durante a partida
 - **Selecionar**: arraste o vértice ou a parede. Um vértice compartilhado desloca todas as conexões. Encaixar no interior de um segmento cria uma divisão. **Dividir** recusa cortes dentro de um vão. **Excluir** pede confirmação com o número de segmentos e portas atingidos.
 - **Porta**: arraste sobre uma parede. O trecho vermelho indica fechamento e o verde indica abertura. Clique no ícone para operar. Em **Selecionar**, clique no trecho para editar posição e largura (percentuais da parede), tranca, abertura e sigilo. Duplo clique no ícone solicita remoção. Trancar também fecha. Desmarcar **Secreta** revela a passagem ao grupo.
 - Ctrl/Cmd+Z desfaz; Ctrl/Cmd+Shift+Z ou Ctrl+Y refaz. Histórico de até 50 edições por participante e publicação. Operar como jogador não entra nessa pilha.
+- **No toque** (DND-106): cada toque põe um ponto da parede e **Concluir**, **Remover último** e **Cancelar** ficam na faixa de modo. A porta responde a até 22 px do ícone, e segurar sobre ela abre o menu.
 
 Ao arrastar uma parede, o encaixe parte de uma extremidade e aplica o mesmo deslocamento às duas. Shift suspende o encaixe. Fora da edição, soltar sobre o ícone com deslocamento de até 3 px opera a porta. Acima desse limite, o arraste começa no token móvel sob o ícone, mantendo o ponto de pega original.
 

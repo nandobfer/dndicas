@@ -56,7 +56,7 @@ export function DrawingOptions({
                 </div>
             )}
             {mode === "draw" && drawKind === "polygon" && (
-                <p>{touch ? "Arraste até cada vértice e use Adicionar ponto" : "F adiciona um vértice · Backspace remove o último"}</p>
+                <p>{touch ? "Toque ou arraste até cada vértice e use Concluir" : "F adiciona um vértice · Backspace remove o último"}</p>
             )}
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">Cor</span>

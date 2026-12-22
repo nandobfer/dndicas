@@ -1,0 +1,161 @@
+{
+  "alvos": {
+    "celular em pé": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular · ferramentas": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular · dados": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular · combate": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular · chamada": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular · mais": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular · participantes": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular · fichas": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular deitado": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular deitado · ferramentas": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular pequeno · ferramentas": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "celular pequeno": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "tablet em pé": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    },
+    "tablet deitado": {
+      "small": [],
+      "outside": [],
+      "scroll": 0
+    }
+  },
+  "pinca": {
+    "antes": 0.22181250154972076,
+    "depois": 0.5175625085830688
+  },
+  "httpNoArraste": [
+    [],
+    [],
+    []
+  ],
+  "trajetoria": [
+    "15 m",
+    "6 m",
+    "21 m"
+  ],
+  "httpNoCone": [
+    [],
+    [],
+    []
+  ],
+  "cone": "12.09 m · 60°",
+  "qualidade": {
+    "antes": {
+      "zoom": 0.24516119062900543,
+      "x": 65.18684387207031,
+      "y": 194.8667755126953,
+      "density": 3
+    },
+    "depois": {
+      "zoom": 0.24516119062900543,
+      "x": 65.18684387207031,
+      "y": 194.8667755126953,
+      "density": 1
+    }
+  },
+  "giro": {
+    "selecao": "Ações · 1",
+    "antes": {
+      "zoom": 0.6274449825286865,
+      "x": -103.95600128173828,
+      "y": 202.87750244140625,
+      "density": 2
+    },
+    "girou": {
+      "zoom": 0.6274449825286865,
+      "x": 68.04399871826172,
+      "y": 14.8774995803833,
+      "density": 2
+    },
+    "depois": {
+      "zoom": 0.6274449825286865,
+      "x": 68.04399871826172,
+      "y": 14.8774995803833,
+      "density": 2
+    },
+    "arraste": {
+      "de": {
+        "x": 1225,
+        "y": 385
+      },
+      "para": {
+        "x": 1155,
+        "y": 455
+      }
+    }
+  },
+  "presenca": [
+    "L",
+    "",
+    "Lia",
+    "",
+    "Na mesa",
+    "R",
+    "",
+    "Rui",
+    "",
+    "Na mesa",
+    "A",
+    "",
+    "Ada",
+    "",
+    "Na mesa"
+  ],
+  "conexoes": [
+    1,
+    2,
+    1
+  ]
+}

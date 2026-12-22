@@ -210,10 +210,13 @@ describe("faixa de modo", () => {
         const draft = { points: 1, floating: true, ready: false, add: vi.fn(), undo: vi.fn(), finish: vi.fn(), cancel: vi.fn() }
         act(() => tools.setTouchDraft(draft))
         expect(button("Concluir")).toHaveProperty("disabled", true)
-        click("Adicionar ponto")
+        // Com um dedo no mapa o navegador não gera clique para o outro: o contato já adiciona, uma vez só.
+        fireEvent.pointerDown(button("Adicionar ponto"))
+        fireEvent.click(button("Adicionar ponto"), { detail: 1 })
         click("Remover último ponto")
         click("Cancelar traçado")
-        act(() => tools.setTouchDraft({ ...draft, points: 3, ready: true }))
+        act(() => tools.setTouchDraft({ ...draft, points: 3, floating: false, ready: true }))
+        expect(screen.queryByRole("button", { name: "Adicionar ponto" })).toBeNull()
         click("Concluir")
         for (const run of [draft.add, draft.undo, draft.cancel, draft.finish]) expect(run).toHaveBeenCalledTimes(1)
         act(() => tools.setTouchDraft(undefined))

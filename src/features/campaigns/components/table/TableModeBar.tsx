@@ -1,5 +1,5 @@
 import { useRef } from "react"
-import { Check, CirclePlus, Ellipsis, SlidersHorizontal, Undo2, X } from "lucide-react"
+import { CirclePlus, Ellipsis, SlidersHorizontal, Undo2, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import type { Point } from "../../maps/geometry"
 import type { TableTools } from "../../hooks/useTableTools"
@@ -60,29 +60,28 @@ export function TableModeBar({ tools, walls, compact, draft: preparing, grid, se
             data-table-mode-bar
             className={`pointer-events-none absolute z-30 flex items-center gap-1 text-white ${compact ? "inset-x-0 bottom-0 h-[var(--table-mode)] px-1.5" : "bottom-2 left-[var(--toolbar-space,4rem)] max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_14rem)]"}`}
         >
-            <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto overscroll-contain rounded-xl border border-white/15 bg-slate-950/90 px-1.5 [scrollbar-width:none]">
+            <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto overscroll-contain rounded-xl [&>button]:shrink-0 border border-white/15 bg-slate-950/90 px-1.5 [scrollbar-width:none]">
                 <span role="status" className="max-w-36 shrink-0 truncate px-1 text-xs font-semibold">
-                    {walls ? "Paredes e portas" : names[mode]}
-                    {detail && ` · ${detail}`}
+                    {walls ? "Paredes e portas" : compact && draft && detail ? detail : [names[mode], detail].filter(Boolean).join(" · ")}
                 </span>
                 {draft ? (
                     <>
-                        {draft.add && (
-                            <Button size="sm" variant="outline" disabled={!draft.floating} onClick={draft.add}>
-                                <CirclePlus />
-                                Adicionar ponto
-                            </Button>
-                        )}
                         <Button size="sm" variant="outline" aria-label="Remover último ponto" disabled={!draft.points} onClick={draft.undo}>
                             <Undo2 />
                         </Button>
                         <Button size="sm" disabled={!draft.ready} onClick={draft.finish}>
-                            <Check />
                             Concluir
                         </Button>
                         <Button size="sm" variant="ghost" aria-label="Cancelar traçado" onClick={draft.cancel}>
                             <X />
                         </Button>
+                        {draft.add && draft.floating && (
+                            // Usado com o outro dedo ainda no mapa: nesse caso o navegador não gera clique.
+                            <Button size="sm" variant="outline" onPointerDown={draft.add} onClick={(e) => e.detail === 0 && draft.add?.()}>
+                                <CirclePlus />
+                                Adicionar ponto
+                            </Button>
+                        )}
                     </>
                 ) : (
                     <>

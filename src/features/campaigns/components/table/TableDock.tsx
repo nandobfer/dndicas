@@ -5,7 +5,7 @@ import { toggleDock, useDock, type DockPanel, type Offer } from "../../table/doc
 import { CallContext } from "../call/CampaignCallProvider"
 import { CallMicrophone } from "../call/CallMicrophone"
 
-const tab = "h-full min-w-0 flex-1 flex-col gap-0.5 rounded-xl px-1 py-1 text-[11px] leading-none"
+const tab = "h-full min-w-0 flex-auto flex-col gap-0.5 rounded-xl px-0 py-1 text-[10px] leading-none tracking-tight min-[390px]:text-[11px]"
 
 function Tab({ panel, label, detail, disabled, children }: { panel: DockPanel; label: string; detail?: string; disabled?: boolean; children: ReactNode }) {
     const open = useDock().panel === panel
@@ -36,7 +36,7 @@ export function TableDock({ side }: { side: boolean }) {
     return (
         <nav
             aria-label="Acesso rápido da mesa"
-            className={`absolute z-30 flex gap-1 bg-slate-950/90 p-1 text-white ${side ? "inset-y-0 left-0 w-[var(--table-dock)] flex-col border-r border-white/15" : "inset-x-0 bottom-0 h-[var(--table-dock)] border-t border-white/15"}`}
+            className={`absolute z-30 flex gap-0.5 bg-slate-950/90 p-1 text-white ${side ? "inset-y-0 left-0 w-[var(--table-dock)] flex-col border-r border-white/15" : "inset-x-0 bottom-0 h-[var(--table-dock)] border-t border-white/15"}`}
         >
             <Tab {...offered("tools")} label="Ferramentas">
                 <Shapes />
