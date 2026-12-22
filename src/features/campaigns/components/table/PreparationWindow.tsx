@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode,
 import { createPortal } from "react-dom"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
-import { soundFront, useWindowLayer } from "./window-layer"
+import { soundFront, useCovered, useWindowLayer } from "./window-layer"
 
 const positions = { editor: { x: 72, y: 0 }, preparation: { x: 8, y: 0 } }
 type CloseGuard = (close: () => void) => void
@@ -36,10 +36,12 @@ export function PreparationWindow({
         answer(attention)
         minimize(false)
     }
-    const visible = useContext(PreparationVisible) && !hidden && !mini
+    const present = useContext(PreparationVisible) && !hidden,
+        visible = present && !mini
     const guard = useRef<CloseGuard | null>(null)
     const root = useRef<HTMLDivElement>(null)
     const { behind, layer } = useWindowLayer(compact)
+    const covered = useCovered()
     useEffect(() => {
         if (!visible) return
         if (!compact) return soundFront.cover()
@@ -55,6 +57,17 @@ export function PreparationWindow({
             soundFront.set(false)
         }
     }, [visible, compact, attention])
+    useEffect(() => {
+        if (compact || !present) return
+        return soundFront.offer({
+            title,
+            visible: !mini,
+            show() {
+                minimize(false)
+                soundFront.set(false)
+            },
+        })
+    }, [compact, present, mini, title])
     return createPortal(
         <>
             <div ref={root} hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
@@ -73,7 +86,23 @@ export function PreparationWindow({
                     minSize={{ width: compact ? 320 : 360, height: 300 }}
                 >
                     <PreparationVisible.Provider value={visible}>
-                        <PreparationCloseGuard.Provider value={guard}>{children}</PreparationCloseGuard.Provider>
+                        <PreparationCloseGuard.Provider value={guard}>
+                            {compact ? (
+                                <div>
+                                    {children}
+                                    {/* Em tela estreita o som encobre a outra janela e o botão dela no cabeçalho. */}
+                                    {covered && !behind && (
+                                        <div className="sticky -bottom-4 z-10 bg-background px-3 py-2">
+                                            <Button variant="outline" className="w-full" onClick={covered.show}>
+                                                <span className="truncate">Mostrar · {covered.title}</span>
+                                            </Button>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                children
+                            )}
+                        </PreparationCloseGuard.Provider>
                     </PreparationVisible.Provider>
                 </GlassWindow>
             </div>

@@ -2,13 +2,18 @@ import { useSyncExternalStore } from "react"
 
 let front = false,
     others = 0
+type Covered = { title: string; visible: boolean; show: () => void }
+let covered: Covered[] = []
 const listeners = new Set<() => void>()
+const notify = () => {
+    for (const listener of listeners) listener()
+}
 /** Quem está à frente quando se sobrepõem: a janela do som ou as da preparação. */
 export const soundFront = {
     set(next: boolean) {
         if (front === next) return
         front = next
-        for (const listener of listeners) listener()
+        notify()
     },
     /** Uma janela da preparação apareceu à frente. Sem nenhuma aberta, nada encobre o som. */
     cover() {
@@ -16,6 +21,15 @@ export const soundFront = {
         soundFront.set(false)
         return () => {
             if (!--others) soundFront.set(true)
+        }
+    },
+    /** Janela da preparação, aberta ou minimizada, que o som pode encobrir junto com o próprio botão dela. */
+    offer(entry: Covered) {
+        covered = [...covered, entry]
+        notify()
+        return () => {
+            covered = covered.filter((other) => other !== entry)
+            notify()
         }
     },
 }
@@ -35,4 +49,14 @@ export function useWindowLayer(sound = false) {
     )
     const behind = raised !== sound
     return { behind, layer: behind ? "z-[47]" : "z-[48]" }
+}
+const none: Covered[] = []
+/** A janela a que o som oferece a volta. Basta uma: as da preparação vêm à frente juntas. */
+export function useCovered() {
+    const all = useSyncExternalStore(
+        subscribe,
+        () => covered,
+        () => none,
+    )
+    return all.filter(({ visible }) => visible).at(-1) ?? all.at(-1)
 }

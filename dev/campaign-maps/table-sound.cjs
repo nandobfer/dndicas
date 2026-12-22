@@ -268,37 +268,53 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     await button(m, "Disparar Trovão").click()
     await Promise.all(pages.map((page, i) => until(page, (h) => h.effects === counts[i] + 1, `efeito em ${i}`)))
     await shot(m, "efeitos")
-    // 6. Som e Preparação se sobrepõem: o botão Som, ou o atalho quando ele também está coberto, traz os controles de volta.
+    // 6. Som e Preparação se sobrepõem. A troca usa só cliques reais, nos dois sentidos: nada de teclado em botão coberto.
     await button(m, "Preparação").click()
     const preparation = m.locator("[data-glass-window]").filter({ hasText: /^Preparação ·/ })
     await preparation.waitFor()
     const pause = button(m, "Pausar Música"),
+        area = preparation.getByText("Visão geral", { exact: true }).first(),
+        toPreparation = panel(m).getByRole("button", { name: /^Mostrar · Preparação ·/ }),
         size = m.viewportSize()
-    for (const [name, viewport] of [["computador", size], ["celular", { width: 390, height: 844 }]]) {
-        await m.setViewportSize(viewport)
-        await button(m, "Preparação").press("Enter")
+    const swap = async (control, front, covered) => {
+        await visible(control)
+        await control.click()
         await m.waitForTimeout(400)
-        report[`Preparação cobre o som (${name})`] = !(await reachable(pause))
-        await button(m, "Som").press("Enter")
-        await m.waitForTimeout(400)
-        await visible(pause)
-        await button(m, "Preparação").press("Enter")
-        await m.waitForTimeout(400)
-        await shot(m, `som-atras-${name}`)
-        await button(m, "Mostrar · Som da mesa").click()
-        await m.waitForTimeout(400)
-        await visible(pause)
+        await visible(front)
+        assert.ok(!covered || !(await reachable(covered)))
         assert.ok(await preparation.isVisible(), "a Preparação continua aberta")
     }
+    for (const [name, viewport] of [["computador", size], ["celular", { width: 390, height: 844 }]]) {
+        await m.setViewportSize(viewport)
+        await m.waitForTimeout(600)
+        report[`Preparação cobre o som (${name})`] = !(await reachable(pause))
+        await shot(m, `som-atras-${name}`)
+        await swap(button(m, "Mostrar · Som da mesa"), pause)
+        report[`Som cobre a Preparação e o botão dela (${name})`] = !(await reachable(area)) && !(await reachable(button(m, "Preparação")))
+        await shot(m, `som-a-frente-${name}`)
+        await swap(toPreparation, area, pause)
+    }
     assert.ok(report["Preparação cobre o som (computador)"] && report["Preparação cobre o som (celular)"])
-    await shot(m, "som-a-frente")
+    assert.ok(report["Som cobre a Preparação e o botão dela (celular)"])
+    // Minimizada no celular, a Preparação também volta com um clique.
+    await preparation.locator("button:has(svg.lucide-minus)").first().click()
+    await preparation.waitFor({ state: "hidden" })
+    await swap(toPreparation, area, pause)
+    await swap(button(m, "Mostrar · Som da mesa"), pause)
+    // Com a lista inteira rolada, a volta continua à mão.
+    await pick("Acervo")
+    await panel(m).getByRole("button", { name: /^Tocar .+ em (Música|Ambiente)$/ }).last().scrollIntoViewIfNeeded()
+    await visible(toPreparation)
+    await shot(m, "som-a-frente-acervo")
+    await pick("Efeitos")
     await m.setViewportSize(size)
+    await m.waitForTimeout(600)
     // O clique chega ao controle, e não à janela de baixo.
     await pause.click()
     await until(a, (h) => !h.musica && h.ambiente, "pausa com as duas janelas abertas")
     await button(m, "Retomar Música").click()
     await until(a, both, "retomada com as duas janelas abertas")
-    await button(m, "Preparação").press("Enter")
+    await swap(toPreparation, area)
     await preparation.locator("button:has(svg.lucide-x)").first().click()
     await preparation.waitFor({ state: "hidden" })
     // 7. Queda real da sala em B, com o ambiente pausado e a música em repetição.
