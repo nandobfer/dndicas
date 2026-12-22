@@ -130,7 +130,7 @@ it("o toque não publica cursor e apaga uma vez o do mouse", () => {
     room.ready = true
     const cursor = vi.spyOn(room, "cursor")
     const actions = { items: [], selected: [], grid: initialGrid, owner: false, blocked: false, pan: false, select: vi.fn(), send: vi.fn(), commit: vi.fn(), escape: vi.fn(), shortcut: vi.fn() }
-    const { unmount } = renderHook(() => useTokenInteraction(control, actions as unknown as Parameters<typeof useTokenInteraction>[1], () => []), {
+    const { unmount } = renderHook(() => useTokenInteraction(control, actions as unknown as Parameters<typeof useTokenInteraction>[1], []), {
         wrapper: ({ children }) => createElement(TableContext.Provider, { value: room }, children),
     })
     const move = (pointerType: string) => canvas.dispatchEvent(new PointerEvent("pointermove", { pointerType, clientX: 5, clientY: 6 }))

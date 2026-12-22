@@ -44,6 +44,7 @@ export function VisionTools({
                 createPortal(
                     <section
                         aria-label="Iluminação e visão"
+                        data-table-tool-panel
                         className="fixed left-16 top-[max(4rem,env(safe-area-inset-top))] z-[1000] max-h-[calc(100dvh-6rem-env(safe-area-inset-bottom))] w-[min(22rem,calc(100vw-5rem))] touch-pan-y space-y-3 overflow-y-auto overscroll-contain rounded-2xl border border-white/20 bg-background/95 p-4 text-sm text-foreground shadow-xl backdrop-blur-xl"
                         onClick={(e) => e.stopPropagation()}
                     >

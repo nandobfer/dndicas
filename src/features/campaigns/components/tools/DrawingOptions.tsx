@@ -3,6 +3,7 @@ import { drawShortcuts } from "../../tools/shortcuts"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { Checkbox } from "@/core/ui/checkbox"
+import { useTableLayout } from "../../hooks/useTableLayout"
 import { drawKinds, drawTitles, type DrawKind } from "../../drawings/geometry"
 import type { ShapeStyle } from "../../tools/interaction"
 import type { ToolMode } from "../../tools/shortcuts"
@@ -23,6 +24,7 @@ export function DrawingOptions({
     snap?: SnapProps
     onChange: (patch: Partial<ShapeStyle>) => void
 }) {
+    const { touch } = useTableLayout()
     const textOnly = mode === "text" || mode === "note",
         number = (value: string, min: number, max: number) => {
             const n = Number(value)
@@ -31,6 +33,7 @@ export function DrawingOptions({
     return (
         <section
             aria-label="Opções de desenho"
+            data-table-panel-of="options"
             className="pointer-events-auto absolute left-[var(--toolbar-space,4rem)] top-2 z-20 max-h-[calc(100%-2rem)] w-80 overflow-auto max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_2rem)] space-y-2 rounded-xl border border-white/15 bg-slate-950/85 p-2 text-xs text-white shadow-xl backdrop-blur-lg"
         >
             {snap && <SnapOptions {...snap} />}
@@ -52,7 +55,9 @@ export function DrawingOptions({
                     ))}
                 </div>
             )}
-            {mode === "draw" && drawKind === "polygon" && <p>F adiciona um vértice · Backspace remove o último</p>}
+            {mode === "draw" && drawKind === "polygon" && (
+                <p>{touch ? "Arraste até cada vértice e use Adicionar ponto" : "F adiciona um vértice · Backspace remove o último"}</p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">Cor</span>
                 {palette.map((color) => (

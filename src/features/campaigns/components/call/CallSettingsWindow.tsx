@@ -3,6 +3,7 @@ import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/core/ui/select"
 import { Checkbox } from "@/core/ui/checkbox"
+import { useCompactWindows } from "../../hooks/useTableShell"
 import { labels } from "../../hooks/useCallDevices"
 import { useCall } from "./CampaignCallProvider"
 import { ParticipantMenu } from "./CallParticipant"
@@ -11,9 +12,11 @@ export function CallSettingsWindow({ close, table }: { close: () => void; table:
     const c = useCall(),
         d = c.devices,
         disabled = c.busy || d.pending || c.snapshot?.reconnecting
+    const docked = useCompactWindows()
     return createPortal(
-        <div className="pointer-events-none fixed inset-0 z-[48]">
+        <div data-touch-targets className={`pointer-events-none fixed inset-0 z-[48] ${docked ? "safe-window-layer" : ""}`}>
             <GlassWindow
+                docked={docked}
                 id="call-settings"
                 title="Configurações da chamada"
                 onClose={close}

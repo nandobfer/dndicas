@@ -3,7 +3,10 @@ type Point = { x: number; y: number }
 export function clampCard(p: Point, w: number, h: number, width: number, height: number) {
     return { x: Math.max(0, Math.min(w - width, p.x)), y: Math.max(0, Math.min(h - height, p.y)) }
 }
-export function arrange(ids: string[], prefs: Preferences, w: number, h: number) {
+/** Altura do vídeo recolhido, com o ponteiro e com o dedo (alvos de 44 px). */
+export const SMALL_HEIGHT = 38,
+    SMALL_TOUCH_HEIGHT = 48
+export function arrange(ids: string[], prefs: Preferences, w: number, h: number, low = SMALL_HEIGHT) {
     const compact = w < 660 || h < 300
     const width = Math.min(w, compact ? 196 : 184)
     const order = [...new Set([...prefs.order.filter((id) => ids.includes(id)), ...ids])]
@@ -12,7 +15,7 @@ export function arrange(ids: string[], prefs: Preferences, w: number, h: number)
         .sort((a, b) => Number(!!prefs.positions[b]) - Number(!!prefs.positions[a]))
         .map((id) => {
             const small = prefs.small[id] ?? (compact || ids.length * 112 > h)
-            const height = Math.min(h, small ? 38 : 104)
+            const height = Math.min(h, small ? low : 104)
             const preferred = clampCard(prefs.positions[id] ?? { x: w - width, y: 0 }, w, h, width, height)
             const fits = (p: Point) =>
                 p.y + height <= h &&

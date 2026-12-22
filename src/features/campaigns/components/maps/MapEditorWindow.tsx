@@ -13,6 +13,7 @@ import type { Camera } from "../../maps/geometry"
 import type { Tool } from "../../maps/renderer"
 import { MapViewport, type Control } from "./MapViewport"
 import { GridSettings } from "./GridSettings"
+import { useCompactWindows } from "../../hooks/useTableShell"
 import { soundFront, useCoverable, useWindowLayer } from "../table/window-layer"
 
 export type { Control } from "./MapViewport"
@@ -163,10 +164,12 @@ export default function MapEditorWindow({
             fail((e as Error).message)
         }
     }
+    const docked = useCompactWindows()
     return createPortal(
         <>
-            <div ref={root} className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer}`}>
+            <div ref={root} data-touch-targets className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer} ${docked ? "safe-window-layer" : ""}`}>
                 <GlassWindow
+                    docked={docked && !mini}
                     id={map.id}
                     title={`Mapa · ${name}`}
                     onClose={leave}

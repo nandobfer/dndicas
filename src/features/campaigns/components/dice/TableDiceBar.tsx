@@ -1,8 +1,10 @@
-import { useState, useLayoutEffect, useRef } from "react"
+import { useState, useEffect, useLayoutEffect, useRef } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { ChevronDown, History } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { registerTableDice } from "@/features/dice-roller/components/table-dice-fab"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import { closeDock, offerDock, showDock, useDock } from "../../table/dock"
 import type { TableDice } from "../../hooks/useCampaignDice"
 import { TableDicePicker } from "./TableDicePicker"
 import { TableDiceComposition } from "./TableDiceComposition"
@@ -16,8 +18,24 @@ const panel =
 type Props = { d: TableDice; active: boolean; history: boolean; toggleHistory: () => void }
 
 export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
-    const [fold, toggle] = useState(true),
+    const { compact } = useTableLayout(),
+        docked = useDock().panel === "dice"
+    const [folded, collapse] = useState(true),
         [editor, open] = useState<number | null>(null)
+    // Em tela pequena quem abre os dados é o dock, e o botão flutuante sai da tela.
+    const fold = compact ? !docked : folded
+    const toggle = (closed: boolean) => {
+        if (!compact) collapse(closed)
+        else if (closed) closeDock("dice")
+        else showDock("dice")
+    }
+    useEffect(() => {
+        const withdraw = offerDock("dice")
+        return () => {
+            withdraw()
+            closeDock("dice")
+        }
+    }, [])
     const ref = useRef<HTMLDivElement>(null),
         [height, measure] = useState(0)
     useLayoutEffect(() => {
@@ -50,11 +68,12 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
                 y = button.top + button.height / 2 - box.top - bar.offsetTop
             bar.style.transformOrigin = `${x}px ${y}px`
         }
+        if (fold && compact) return
         if (fold)
             return registerTableDice({
                 expand(button) {
                     origin.current = button.getBoundingClientRect()
-                    toggle(false)
+                    collapse(false)
                 },
                 shown(button) {
                     // Ao entrar na mesa já recolhida não há barra de onde voltar: o foco fica onde está.
@@ -67,7 +86,7 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
         aim(origin.current)
         origin.current = null
         folder.current?.focus({ preventScroll: true })
-    }, [fold])
+    }, [fold, compact])
     useLayoutEffect(() => {
         open(null)
     }, [d.draft, fold, history])
@@ -85,7 +104,7 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
     )
     return (
         // `--dice-bottom` deixa livre o canto dos botões flutuantes: coluna no celular, linha nas demais telas.
-        <div className="contents [--dice-bottom:8.5rem] sm:[--dice-bottom:4rem]">
+        <div className="contents [--dice-bottom:8.5rem] sm:[--dice-bottom:4rem] [html[data-table-compact]_&]:[--dice-bottom:calc(var(--table-mode)_+_0.5rem)]">
             <div
                 className="absolute right-2 w-[31rem] max-w-[calc(100%_-_var(--toolbar-space,4rem)_-_0.5rem)]"
                 style={{
@@ -163,7 +182,7 @@ export function TableDiceBar({ d, active, history, toggleHistory }: Props) {
                         )}
                     </AnimatePresence>
                     {/* No celular, sobe para não cobrir o botão de dados, que volta ao topo da coluna. */}
-                    {fold && status && <div className={`${panel} ${tone} max-sm:mb-16`}>{status}</div>}
+                    {fold && status && <div className={`${panel} ${tone} ${compact ? "mr-16" : "max-sm:mb-16"}`}>{status}</div>}
                 </div>
             </div>
         </div>

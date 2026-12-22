@@ -145,7 +145,8 @@ describe("mapa no toque", () => {
         finger.up(300, 300)
         expect(tool.cancel).toHaveBeenCalled()
         expect(tool.finish).not.toHaveBeenCalled()
-        expect(control.toWorldClient(...(how === "giro" ? ([300, 400] as const) : ([400, 300] as const)))).toEqual(center)
+        const middle = how === "giro" ? { x: 300, y: 400 } : { x: 400, y: 300 }
+        expect(control.toWorldClient(middle.x, middle.y)).toEqual(center)
     })
     it("girar no meio da pinça mantém o zoom alcançado, sem salto", () => {
         const { control, finger, turn } = mount()

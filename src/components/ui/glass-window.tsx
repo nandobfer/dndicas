@@ -21,6 +21,14 @@ const MOBILE_MARGIN = 12
 const MOBILE_HEADER_HEIGHT = 64
 const MOBILE_TOP_MARGIN = MOBILE_HEADER_HEIGHT + MOBILE_MARGIN
 
+const MOBILE = {
+    x: MOBILE_MARGIN,
+    y: MOBILE_TOP_MARGIN,
+    width: `calc(var(--safe-width) - ${MOBILE_MARGIN * 2}px)`,
+    height: `calc(var(--safe-height) - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)`,
+}
+const DOCKED = { x: 8, y: 8, width: "calc(100% - 16px)", height: "calc(100% - var(--safe-top) - 16px)" }
+
 interface GlassWindowProps {
     id: string
     title: string
@@ -37,6 +45,8 @@ interface GlassWindowProps {
     isMinimized?: boolean
     initialSize?: { width: number | string, height: number | string }
     minSize?: { width: number, height: number }
+    /** Ocupa a camada onde está, em qualquer largura de tela. A mesa usa em telas pequenas, acima do dock. */
+    docked?: boolean
 }
 
 export function GlassWindow({ 
@@ -53,13 +63,16 @@ export function GlassWindow({
     initialPosition,
     isMinimized = false,
     initialSize,
-    minSize
+    minSize,
+    docked = false
 }: GlassWindowProps) {
     const dragControls = useDragControls()
     const windowRef = React.useRef<HTMLDivElement>(null)
-    const [isMobile, setIsMobile] = React.useState(() => (
+    const [isNarrow, setIsNarrow] = React.useState(() => (
         typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT
     ))
+    const isMobile = docked || isNarrow
+    const mobile = docked ? DOCKED : MOBILE
     // Limites medidos: X de 0 até (tela − largura real da janela); Y travado no fim do header.
     const [bounds, setBounds] = React.useState<WindowDragBounds>(() => getWindowDragBounds({
         viewportWidth: typeof window === "undefined" ? 0 : window.innerWidth,
@@ -85,7 +98,7 @@ export function GlassWindow({
         if (typeof window === "undefined") return
 
         const updateViewportMode = () => {
-            setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
+            setIsNarrow(window.innerWidth < MOBILE_BREAKPOINT)
         }
 
         window.addEventListener("resize", updateViewportMode)
@@ -216,6 +229,7 @@ export function GlassWindow({
             document.body.style.cursor = ''
             document.removeEventListener("pointermove", onPointerMove)
             document.removeEventListener("pointerup", onPointerUp)
+            document.removeEventListener("pointercancel", onPointerUp)
             if (corner === "bl" && lastPosX !== startPosX) {
                 // Limite com a largura final pretendida: o offsetWidth medido ainda pode estar no meio da animação.
                 const finalBounds = getWindowDragBounds({ viewportWidth, windowWidth: lastWidth, headerBottom: boundsRef.current.top })
@@ -226,6 +240,8 @@ export function GlassWindow({
 
         document.addEventListener("pointermove", onPointerMove)
         document.addEventListener("pointerup", onPointerUp)
+        // O sistema interrompeu o toque: encerra como se o dedo tivesse soltado.
+        document.addEventListener("pointercancel", onPointerUp)
     }
 
     return (
@@ -257,8 +273,8 @@ export function GlassWindow({
             initial={isMinimized ? false : { 
                 scale: 0, 
                 opacity: 0, 
-                x: isMobile ? MOBILE_MARGIN : pos.x,
-                y: isMobile ? MOBILE_TOP_MARGIN : bounds.top,
+                x: isMobile ? mobile.x : pos.x,
+                y: isMobile ? mobile.y : bounds.top,
             }}
             animate={isMinimized ? { 
                 scale: 1, 
@@ -270,10 +286,10 @@ export function GlassWindow({
             } : { 
                 scale: 1, 
                 opacity: 1,
-                width: isMobile ? `calc(var(--safe-width) - ${MOBILE_MARGIN * 2}px)` : size.width,
-                height: isMobile ? `calc(var(--safe-height) - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)` : size.height,
-                x: isMobile ? MOBILE_MARGIN : pos.x,
-                y: isMobile ? MOBILE_TOP_MARGIN : bounds.top,
+                width: isMobile ? mobile.width : size.width,
+                height: isMobile ? mobile.height : size.height,
+                x: isMobile ? mobile.x : pos.x,
+                y: isMobile ? mobile.y : bounds.top,
             }}
             exit={{ scale: 0, opacity: 0 }}
             transition={{ 
@@ -285,8 +301,8 @@ export function GlassWindow({
                 zIndex, 
                 position: isMinimized ? "static" : "absolute",
                 top: isMobile && !isMinimized ? 'var(--safe-top)' : undefined,
-                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "fit-content" : isMobile ? `calc(var(--safe-width) - ${MOBILE_MARGIN * 2}px)` : "min(90vw, var(--safe-width))",
-                maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? `calc(var(--safe-height) - ${MOBILE_TOP_MARGIN + MOBILE_MARGIN}px)` : getMaxWindowHeight(bounds.top),
+                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "fit-content" : isMobile ? mobile.width : "min(90vw, var(--safe-width))",
+                maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? mobile.height : getMaxWindowHeight(bounds.top),
                 pointerEvents: "auto",
                 userSelect: isResizing ? 'none' : 'auto'
             }}
@@ -307,7 +323,7 @@ export function GlassWindow({
                     className={cn(
                         "flex items-center justify-between border-b border-white/10 shrink-0 select-none bg-white/5",
                         isMobileMinimized ? "h-8 gap-1 px-2 py-1" : "p-2 pl-4",
-                        !isMinimized && !isMobile ? "cursor-grab active:cursor-grabbing" : "cursor-default"
+                        !isMinimized && !isMobile ? "touch-none cursor-grab active:cursor-grabbing" : "cursor-default"
                     )}
                 >
                     <div className="flex items-center gap-2 overflow-hidden flex-1">
@@ -319,24 +335,26 @@ export function GlassWindow({
                     </div>
                     <div className={cn("flex items-center gap-1 shrink-0", isMobileMinimized ? "ml-0" : "ml-2")}>
                         <button 
+                            data-window-action
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onMinimize();
                             }}
                             className={cn(
-                                "rounded-md hover:bg-white/10 text-white/40 hover:text-white transition-colors",
+                                "grid place-items-center rounded-md hover:bg-white/10 text-white/40 hover:text-white transition-colors",
                                 isMobileMinimized ? "p-0.5" : "p-1"
                             )}
                         >
                             {isMinimized ? <Maximize2 className={cn(isMobileMinimized ? "w-3 h-3" : "w-3.5 h-3.5")} /> : <Minus className="w-3.5 h-3.5" />}
                         </button>
                         <button 
+                            data-window-action
                             onClick={(e) => {
                                 e.stopPropagation();
                                 onClose();
                             }}
                             className={cn(
-                                "rounded-md hover:bg-red-500/20 text-white/40 hover:text-red-400 transition-colors",
+                                "grid place-items-center rounded-md hover:bg-red-500/20 text-white/40 hover:text-red-400 transition-colors",
                                 isMobileMinimized ? "p-0.5" : "p-1"
                             )}
                         >
@@ -360,13 +378,15 @@ export function GlassWindow({
                 {!isMinimized && !isMobile && (
                     <>
                         <div 
-                            className="absolute bottom-1 right-1 w-6 h-6 cursor-nwse-resize flex items-end justify-end p-1 z-50 group-hover:opacity-100 transition-opacity"
+                            data-window-resize
+                            className="touch-none absolute bottom-1 right-1 w-6 h-6 cursor-nwse-resize flex items-end justify-end p-1 z-50 group-hover:opacity-100 transition-opacity"
                             onPointerDown={(e) => handleResize(e, "br")}
                         >
                             <div className="w-3 h-3 border-r-2 border-b-2 border-white/30 rounded-br-sm" />
                         </div>
                         <div 
-                            className="absolute bottom-1 left-1 w-6 h-6 cursor-nesw-resize flex items-end justify-start p-1 z-50 group-hover:opacity-100 transition-opacity"
+                            data-window-resize
+                            className="touch-none absolute bottom-1 left-1 w-6 h-6 cursor-nesw-resize flex items-end justify-start p-1 z-50 group-hover:opacity-100 transition-opacity"
                             onPointerDown={(e) => handleResize(e, "bl")}
                         >
                             <div className="w-3 h-3 border-l-2 border-b-2 border-white/30 rounded-bl-sm" />

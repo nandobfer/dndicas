@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode,
 import { createPortal } from "react-dom"
 import { GlassWindow } from "@/components/ui/glass-window"
 import { Button } from "@/components/ui/opex/button"
+import { useCompactWindows } from "../../hooks/useTableShell"
 import { reveal, soundFront, useCoverable, useCovered, useWindowLayer } from "./window-layer"
 
 const positions = { editor: { x: 72, y: 0 }, preparation: { x: 8, y: 0 } }
@@ -41,7 +42,8 @@ export function PreparationWindow({
     const guard = useRef<CloseGuard | null>(null)
     const root = useRef<HTMLDivElement>(null)
     const { behind, layer } = useWindowLayer(compact)
-    const covered = useCovered()
+    const covered = useCovered(),
+        docked = useCompactWindows()
     useEffect(() => {
         if (!visible) return
         if (!compact) return soundFront.cover()
@@ -60,8 +62,9 @@ export function PreparationWindow({
     useCoverable(root, title, present && !compact, mini, () => minimize(false))
     return createPortal(
         <>
-            <div ref={root} hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
+            <div ref={root} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
                 <GlassWindow
+                    docked={docked}
                     id={wide ? "battlemap-editor" : compact ? "sound" : editor ? "scene-editor" : "preparation"}
                     title={title}
                     onClose={() => (guard.current ? guard.current(close) : close())}

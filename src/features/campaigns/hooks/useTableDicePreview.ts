@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useReducedMotion } from "framer-motion"
+import { useQuality } from "../table/quality"
 import { mountPreview } from "@/features/dice-roller/visual/preview-surface"
 import { previewLayout } from "@/features/dice-roller/visual/preview-layout"
 import { physicalUnits } from "../dice/preview"
@@ -11,7 +12,8 @@ export function useTableDicePreview(d: TableDice) {
     const [size, setSize] = useState([0, 0]),
         [status, set] = useState<"loading" | "ready" | "failed">("loading"),
         [hover, highlight] = useState("")
-    const reduced = useReducedMotion(),
+    const { effects } = useQuality()
+    const reduced = useReducedMotion() || !effects.dice,
         { dice, mode } = d.draft
     const groups = useMemo(() => previewLayout(physicalUnits(dice, mode), size[0], size[1]), [dice, mode, size])
     useLayoutEffect(() => {

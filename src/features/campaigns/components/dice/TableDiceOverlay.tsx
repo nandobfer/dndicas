@@ -5,6 +5,8 @@ import { createPortal } from "react-dom"
 import { HistoryButton, TableDiceHistory } from "./TableDiceHistory"
 import { TableDiceResults } from "./TableDiceResults"
 import { DiceContext, useCampaignDice, type TableDice } from "../../hooks/useCampaignDice"
+import { closeDock } from "../../table/dock"
+import { useQuality } from "../../table/quality"
 import { useRoom } from "../../table/realtime/session"
 import type { Campaign } from "../../types"
 import type { Entry } from "../../dice/schema"
@@ -34,8 +36,13 @@ function Stage({ d }: { d: TableDice }) {
     const [history, show] = useState(false)
     const [target, setTarget] = useState<HTMLElement | null>(null)
     useLayoutEffect(() => setTarget(document.getElementById("campaign-history-controls")), [])
-    const toggle = () => show((open) => !open)
-    const reduced = useReducedMotion()
+    const toggle = () => {
+        closeDock("more")
+        show((open) => !open)
+    }
+    const { effects } = useQuality(),
+        // Qualidade Baixa usa o mesmo caminho de "reduzir movimento": o resultado oficial aparece na hora.
+        reduced = useReducedMotion() || !effects.dice
     const instant = useRef(reduced)
     useLayoutEffect(() => {
         instant.current = reduced
@@ -73,7 +80,7 @@ function Stage({ d }: { d: TableDice }) {
     }, [play, mark])
     return (
         <>
-            <div ref={host} data-official className="absolute inset-x-16 top-[18%] bottom-[min(36%,14rem)]" />
+            <div ref={host} data-official className="absolute inset-x-16 [html[data-table-compact]_&]:inset-x-2 top-[18%] bottom-[min(36%,14rem)]" />
             <TableDiceResults rows={rows} error={error} rolling={d.rolling} reduced={!!reduced} secrecy={d.secrecy} />
             {target && createPortal(<HistoryButton open={history} toggle={toggle} />, target)}
             <TableDiceBar d={d} active={!!rows.length} history={history} toggleHistory={toggle} />

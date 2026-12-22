@@ -33,6 +33,7 @@ export function AnnotationEditor({
     return (
         <section
             role="dialog"
+            data-table-annotation
             aria-label={editor.kind === "note" ? "Editar anotação" : "Inserir texto no mapa"}
             className="pointer-events-auto absolute bottom-4 left-1/2 z-30 w-[min(360px,calc(100%-1rem))] -translate-x-1/2 space-y-2 rounded-xl border border-white/15 bg-slate-950/95 p-3 text-white shadow-xl backdrop-blur-lg"
         >

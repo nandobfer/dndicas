@@ -2,7 +2,10 @@ import { MousePointer2, Hand, Undo2, Redo2, Plus, Shapes, MapPin, Ruler, Pencil,
 import { Button } from "@/components/ui/opex/button"
 import { type Panel } from "../tokens/TokenToolbar"
 import type { ToolMode } from "../../tools/shortcuts"
-import { cell, useToolbarGrid } from "../../hooks/useToolbarGrid"
+import { useEffect } from "react"
+import { cell, largeCell, useToolbarGrid } from "../../hooks/useToolbarGrid"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import { closeDock, offerDock } from "../../table/dock"
 import type { TableTools } from "../../hooks/useTableTools"
 
 /** Linha acima do primeiro botão de cada grupo; não ocupa célula da grade. */
@@ -51,15 +54,30 @@ export function TableToolbar({
             ownerOnly: true,
         },
     ]
-    const { ref, rows } = useToolbarGrid()
+    const { compact, large } = useTableLayout(),
+        size = large ? largeCell : cell
+    const { ref, rows } = useToolbarGrid(size, compact)
+    useEffect(() => {
+        const withdraw = offerDock("tools")
+        return () => {
+            withdraw()
+            closeDock("tools", "options")
+        }
+    }, [])
     return (
         <div
             role="toolbar"
             aria-label="Ferramentas da mesa"
             aria-orientation="vertical"
             ref={ref}
-            style={{ gridTemplateRows: `repeat(${rows}, ${cell}rem)` }}
-            onClick={() => focus?.()}
+            style={{ gridTemplateRows: `repeat(${rows}, ${size}rem)` }}
+            data-table-panel-of="tools"
+            onClick={(e) => {
+                focus?.()
+                // Escolher devolve o mapa; desfazer e refazer se repetem com o painel aberto.
+                const button = e.target instanceof Element && e.target.closest("button")
+                if (compact && button && !button.hasAttribute("data-keep")) closeDock("tools")
+            }}
             className="absolute left-2 top-2 z-20 grid grid-flow-col gap-1 rounded-2xl border border-white/15 bg-slate-950/80 p-1.5 text-white shadow-xl backdrop-blur-xl [&>button]:size-9 [&>button]:shrink-0 [&>button]:rounded-xl [&>button]:p-0"
         >
             {items
@@ -115,12 +133,13 @@ export function TableToolbar({
                 variant="ghost"
                 title="Desfazer (Ctrl+Z)"
                 aria-label="Desfazer"
+                data-keep
                 disabled={disabled || !undo}
                 onClick={undo}
             >
                 <Undo2 />
             </Button>
-            <Button variant="ghost" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer" disabled={disabled || !redo} onClick={redo}>
+            <Button data-keep variant="ghost" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer" disabled={disabled || !redo} onClick={redo}>
                 <Redo2 />
             </Button>
         </div>

@@ -12,6 +12,8 @@ import { abilities } from "../../combat/rolls"
 import type { Action } from "../../table/editor/commands"
 import type { Campaign } from "../../types"
 import { DiceContext } from "../../hooks/useCampaignDice"
+import { useTableLayout } from "../../hooks/useTableLayout"
+import { closeDock, isWindow, offerDock, showDock, useDock } from "../../table/dock"
 import { useCampaignCombat } from "../../hooks/useCampaignCombat"
 import { ChecksContext } from "../../hooks/useCampaignChecks"
 import { CheckPanel, pendingTargets } from "../checks/CheckPanel"
@@ -30,11 +32,28 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
         dice = useContext(DiceContext),
         checks = useContext(ChecksContext),
         client = useQueryClient()
-    const [panel, show] = useState<"fight" | "sheets" | "prepare" | "checks">(),
+    const { compact } = useTableLayout(),
+        docked = useDock().panel
+    const [local, setLocal] = useState<"prepare" | "checks">(),
         [key, select] = useState<string>(),
         [mode, setMode] = useState<Linked["mode"]>("normal")
     const [queue, batch] = useState<{ encounter: string; keys: string[] }>(),
         [adjust, expand] = useState(false)
+    // Fichas e Combate também abrem pelo dock da tela pequena, então o estado delas fica com ele.
+    const panel = isWindow(docked) ? docked : local
+    function show(next?: "fight" | "sheets" | "prepare" | "checks") {
+        setLocal(isWindow(next) ? undefined : next)
+        if (isWindow(next)) showDock(next)
+        else showDock()
+    }
+    const available = !!view && !!dice && !suspended,
+        round = view?.round ? String(view.round) : ""
+    useEffect(() => {
+        if (!available) return
+        const withdraw = [offerDock("sheets"), offerDock("fight", round)]
+        return () => withdraw.forEach((undo) => undo())
+    }, [available, round])
+    useEffect(() => () => closeDock("sheets", "fight"), [])
     const current = key && view?.actors.find((a) => a.key === key),
         owner = campaign.me.role === "owner"
     const open = (a: ActorView) => {
@@ -43,6 +62,8 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
             return
         }
         select(a.key)
+        // Em tela pequena a ficha ocupa a mesa: a lista de onde ela veio sai de trás.
+        if (compact) show(undefined)
     }
     // Sem token público, a criatura só pode ser rolada pelo mestre em segredo. O servidor confere de novo.
     const rollable = (a: ActorView) => a.public || (owner && dice?.to.visibility === "secret")
@@ -178,13 +199,17 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
             {view && dice && (
                 <>
                     {createPortal(
-                        <div hidden={suspended} className="flex gap-1 rounded-xl bg-slate-950/85 p-1">
-                            <Button size="sm" variant="ghost" onClick={() => show("sheets")}>
-                                <Files /> Fichas
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => show("fight")}>
-                                <Swords /> Combate{view.round > 0 && ` · ${view.round}`}
-                            </Button>
+                        <div hidden={suspended} className="flex gap-1 rounded-xl bg-slate-950/85 p-1 empty:hidden">
+                            {!compact && (
+                                <>
+                                    <Button size="sm" variant="ghost" onClick={() => show("sheets")}>
+                                        <Files /> Fichas
+                                    </Button>
+                                    <Button size="sm" variant="ghost" onClick={() => show("fight")}>
+                                        <Swords /> Combate{view.round > 0 && ` · ${view.round}`}
+                                    </Button>
+                                </>
+                            )}
                             {owner && checks && (
                                 <Button size="sm" variant="ghost" onClick={() => show("checks")}>
                                     <ClipboardCheck /> Testes{pendingTargets(checks.items) > 0 && ` · ${pendingTargets(checks.items)}`}

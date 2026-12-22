@@ -360,3 +360,90 @@ button {
     font-size: 120%;
   }
 }
+
+/*
+ * Mesa das campanhas em telas pequenas e de toque. Os atributos ficam no <html> porque as janelas saem em portal
+ * (veja `useTableShell`); sem eles, nada aqui se aplica e o desktop segue igual.
+ */
+html[data-table-compact] {
+  --table-dock: 3.5rem;
+  --table-mode: 3.25rem;
+  /* Base e lateral ocupadas pelo dock, já com a área segura. */
+  --table-below: calc(var(--safe-bottom) + var(--table-dock));
+  --table-aside: var(--safe-left);
+}
+html[data-table-compact=side] {
+  --table-dock: 4.25rem;
+  --table-below: var(--safe-bottom);
+  --table-aside: calc(var(--safe-left) + var(--table-dock));
+}
+html[data-table-large]:not([data-table-compact]) { --table-mode: 3.25rem; }
+html[data-table-compact] [data-campaign-table] {
+  margin: -1rem; gap: 0; min-height: 0; padding-bottom: var(--table-dock);
+  height: calc(var(--safe-height) - var(--view-as-banner-height, 0px) - var(--legal-notice-height, 0px));
+}
+html[data-table-compact=side] [data-campaign-table] { padding: 0 0 0 var(--table-dock); }
+@media (min-width: 64rem) {
+  html[data-table-compact] [data-campaign-table] { margin: -1.5rem; }
+}
+/* Sem o desfoque, o cabeçalho deixa de ser a referência de posição dos painéis que nascem dentro dele. */
+html[data-table-compact] [data-table-header] {
+  flex-wrap: nowrap; gap: .25rem; padding: 0 .25rem; border-width: 0 0 1px; border-radius: 0; backdrop-filter: none;
+}
+/* Um painel por vez, acima do dock e da faixa de modo. */
+html[data-table-compact] [data-table-panel-of] {
+  position: absolute; z-index: 40; right: .5rem; bottom: calc(var(--table-mode) + .5rem); left: .5rem; top: auto;
+  width: auto; max-width: none; max-height: min(24rem, max(50%, 12rem)); overflow: auto; overscroll-behavior: contain;
+}
+html[data-table-compact] [data-table-header] [data-table-panel-of] {
+  display: flex; flex-wrap: wrap; justify-content: flex-start; gap: .5rem; margin: 0; padding: .75rem;
+  bottom: calc(var(--table-dock) + .5rem); max-height: 70%;
+  border: 1px solid rgb(255 255 255 / .15); border-radius: 1rem; background: rgb(2 6 23 / .97); color: white;
+}
+html[data-table-compact=side] [data-table-header] [data-table-panel-of] { left: calc(var(--table-dock) + .5rem); bottom: .5rem; }
+html[data-table-compact]:not([data-table-panel=tools]) [data-table-panel-of=tools],
+html[data-table-compact]:not([data-table-panel=options]) [data-table-panel-of=options],
+html[data-table-compact]:not([data-table-panel=call]) [data-table-panel-of=call],
+html[data-table-compact]:not([data-table-panel=more]) [data-table-panel-of=more],
+html[data-table-compact]:not([data-table-panel=people]) [data-table-panel-of=people] { display: none; }
+/* Com um painel do dock aberto, as janelas esperam atrás dele e voltam ao fechar. */
+html[data-table-compact][data-table-panel] :is([data-glass-window], .safe-window-layer, [data-table-tool-panel]) { visibility: hidden; }
+html[data-table-compact] [data-table-panel-of=tools] {
+  grid-auto-flow: row; grid-template: none / repeat(auto-fill, minmax(4.25rem, 1fr)) !important;
+}
+/* Sem ponteiro parado não há dica: o nome de cada ferramenta fica à vista. */
+html[data-table-compact] [data-table-panel-of=tools] > button {
+  width: auto; height: auto; min-height: 3.25rem; flex-direction: column; gap: .25rem; padding: .25rem; white-space: normal;
+}
+html[data-table-compact] [data-table-panel-of=tools] > button::after { content: attr(aria-label); font-size: .625rem; line-height: 1.1; }
+html[data-table-compact] [data-table-panel-of=tools] > button::before { display: none; }
+/* Painéis fixos das ferramentas do mestre (luz e névoa). */
+[data-table-tool-panel] { padding-bottom: calc(1rem + var(--keyboard, 0px)); }
+html[data-table-compact] [data-table-tool-panel] {
+  top: auto; right: calc(var(--safe-right) + .5rem); left: calc(var(--table-aside) + .5rem); width: auto;
+  bottom: calc(var(--table-below) + var(--table-mode) + .5rem); max-height: 45dvh;
+}
+html[data-table-compact] .safe-window-layer { left: var(--table-aside); bottom: max(var(--table-below), var(--keyboard, 0px)); }
+html[data-table-compact] .safe-window-layer > button { margin-bottom: var(--table-mode); }
+html[data-table-keyboard]:not([data-table-compact]) [data-glass-window] { max-height: calc(100dvh - 4rem - var(--keyboard, 0px)) !important; }
+/* Vídeos entre o cabeçalho e a faixa de modo, sem cobrir o zoom. */
+html[data-table-compact] [data-call-overlay] { left: .5rem; right: 4rem; bottom: calc(var(--table-dock) + var(--table-mode) + .5rem); }
+html[data-table-compact=side] [data-call-overlay] { left: calc(var(--table-dock) + .5rem); bottom: calc(var(--table-mode) + .5rem); }
+/* Os botões globais sobem acima do dock e dão lugar a painel aberto ou ao teclado. */
+html[data-table-compact] .safe-floating { right: calc(.5rem + var(--safe-right)); bottom: calc(var(--table-below) + var(--table-mode) + .5rem); }
+html[data-table-compact]:is([data-table-panel], [data-table-keyboard]) .safe-floating { display: none; }
+html[data-table-large] [data-table-annotation] {
+  position: fixed; bottom: max(var(--keyboard, 0px) + .5rem, var(--table-below, var(--safe-bottom)) + var(--table-mode, 0px) + .5rem);
+}
+/* Alvos de 44 px. Marcadores de lista e caixas ficam do tamanho normal, com o rótulo inteiro como alvo. */
+html[data-table-large] :is([data-campaign-table], [data-touch-targets], [data-table-tool-panel]) button:not([role=checkbox], [role=switch], [role=slider], [data-small-target]),
+html[data-table-large] [data-campaign-table] a[data-touch-link],
+html[data-table-large] :is([data-window-action], [data-touch-target]),
+html[data-table-large] [role=menuitem] { min-width: 2.75rem; min-height: 2.75rem; }
+html[data-table-large] :is([data-campaign-table], [data-touch-targets], [data-table-tool-panel]) :is(label:has([role=checkbox], [role=switch]), input:not([type=range])) { min-height: 2.75rem; }
+html[data-table-large] [data-window-resize] { width: 2.25rem; height: 2.25rem; }
+/* Abaixo de 16 px o iOS amplia a página ao focar o campo. */
+html[data-table-large] :is([data-campaign-table], [data-glass-window], [data-table-tool-panel], [role=dialog]) :is(input, textarea, select, [contenteditable=true]) { font-size: 1rem; }
+/* Qualidade Média e Baixa: sem desfoque. */
+html[data-table-lite] :is([data-campaign-table], [data-glass-window], [data-table-tool-panel]),
+html[data-table-lite] :is([data-campaign-table], [data-glass-window], [data-table-tool-panel]) * { backdrop-filter: none !important; }

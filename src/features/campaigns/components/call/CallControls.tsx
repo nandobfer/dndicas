@@ -1,7 +1,9 @@
 import { useContext, useEffect, useState } from "react"
-import { Phone, PhoneOff, Mic, MicOff, Video, VideoOff, Settings2, Headphones, PanelTopClose, PanelTopOpen } from "lucide-react"
+import { Phone, PhoneOff, Video, VideoOff, Settings2, Headphones, PanelTopClose, PanelTopOpen } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { CallContext, useCall } from "./CampaignCallProvider"
+import { closeDock } from "../../table/dock"
+import { CallMicrophone } from "./CallMicrophone"
 import { CallSettingsWindow } from "./CallSettingsWindow"
 
 export function TableCallControls() {
@@ -13,8 +15,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
     const { me, hold, prefs } = c
     useEffect(() => hold.release, [hold.release])
     const disabled = c.busy || c.devices.pending || c.snapshot?.reconnecting
-    const mic = me?.mic ? "Desligar microfone" : "Ligar microfone",
-        camera = me?.video ? "Desligar câmera" : "Ligar câmera"
+    const camera = me?.video ? "Desligar câmera" : "Ligar câmera"
     const collapse = prefs.hidden ? "Mostrar vídeos" : "Recolher vídeos"
     return (
         <div className="flex max-w-full flex-wrap items-center gap-1">
@@ -32,46 +33,7 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                     )}
                     {me && (
                         <>
-                            {c.ptt ? (
-                                <Button
-                                    size="sm"
-                                    className="touch-none select-none"
-                                    variant={me.mic ? "default" : "outline"}
-                                    disabled={disabled}
-                                    onPointerDown={(e) => {
-                                        if (e.button === 0) {
-                                            e.currentTarget.setPointerCapture(e.pointerId)
-                                            hold.press()
-                                        }
-                                    }}
-                                    onLostPointerCapture={hold.release}
-                                    onPointerUp={hold.release}
-                                    onPointerCancel={hold.release}
-                                    onKeyDown={(e) => {
-                                        if (!e.repeat && e.key === "Enter") hold.press()
-                                    }}
-                                    onKeyUp={(e) => {
-                                        if (e.key === "Enter") hold.release()
-                                    }}
-                                    onBlur={hold.release}
-                                >
-                                    <Mic />
-                                    Segure para falar (M)
-                                </Button>
-                            ) : (
-                                <Button
-                                    size="sm"
-                                    title={mic}
-                                    aria-label={mic}
-                                    variant="outline"
-                                    disabled={disabled}
-                                    aria-pressed={me.mic}
-                                    onClick={() => void c.toggle("microfone")}
-                                >
-                                    {me.mic ? <Mic /> : <MicOff />}
-                                    {!compact && mic}
-                                </Button>
-                            )}
+                            <CallMicrophone compact={compact} />
                             <Button
                                 size="sm"
                                 title={camera}
@@ -100,7 +62,10 @@ export function CallControls({ compact = false }: { compact?: boolean }) {
                                 variant="outline"
                                 title="Configurar chamada"
                                 aria-label="Configurar chamada"
-                                onClick={() => open(true)}
+                                onClick={() => {
+                                    open(true)
+                                    closeDock("call")
+                                }}
                             >
                                 <Settings2 />
                                 {!compact && "Configurar chamada"}
