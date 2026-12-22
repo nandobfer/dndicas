@@ -5,7 +5,7 @@ import { Handle, Position, type NodeProps, type NodeTypes } from "@xyflow/react"
 import { GripVertical, MoreHorizontal, Waypoints } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { PLAN_KIND_LABELS } from "../../../plan/constants"
-import { isVertical, type PlanBox } from "../../../plan/layout"
+import { headerOf, isVertical, type PlanBox } from "../../../plan/layout"
 import type { PlanNode } from "../../../plan/types"
 import type { PlanLevel } from "../../../plan/view"
 import { useTimeline, useTimelineActions } from "./timeline-context"
@@ -54,9 +54,16 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
     const leaf = node.kind === "event" || node.kind === "milestone"
     const image = level === "detail" && node.kind === "scene" ? ((node.imageId && images.get(node.imageId)?.thumbnailUrl) ?? (node.sceneId && scenes.get(node.sceneId)?.thumbnailUrl)) : null
     const anchors = anchorsOf(node, node.parentId ? (tree.byId.get(node.parentId)?.kind ?? null) : null, box)
-    const header = closed || leaf ? box.height : { chapter: 112, session: 84, scene: 136 }[node.kind as "chapter" | "session" | "scene"]
+    const header = closed || leaf ? box.height : headerOf(node.kind)
     const counts = countsText(summary.counts)
     const small = level === "medium" && node.kind !== "chapter"
+    const marks = (
+        <>
+            {current && <NowBadge />}
+            {stage === "lived" && <StageBadge stage={stage} />}
+            <IssueMark count={issues.get(id)?.length ?? 0} />
+        </>
+    )
     const handle = cn("!rounded-full !border-2 !border-background !bg-primary transition-opacity", editable ? "opacity-0 group-hover:opacity-100 pointer-coarse:!pointer-events-none pointer-coarse:!opacity-0" : "!pointer-events-none !opacity-0")
     return (
         <div
@@ -86,8 +93,8 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                         aria-hidden
                         data-testid={`plan-grip-${id}`}
                         title="Arraste para mudar de lugar"
-                        className="nopan nodrag shrink-0 cursor-grab touch-none text-white/40 hover:text-white pointer-coarse:hidden"
-                        style={closed && level === "far" ? { position: "absolute", top: px(4), left: px(4) } : undefined}
+                        className={cn("nopan nodrag shrink-0 cursor-grab touch-none text-white/40 hover:text-white pointer-coarse:hidden", (closed || leaf) && node.kind !== "event" && "absolute z-10 opacity-0 group-hover:opacity-100")}
+                        style={(closed || leaf) && node.kind !== "event" ? { bottom: px(4), right: px(4) } : undefined}
                         onPointerDown={(event) => grip(event, id)}
                         onClick={(event) => event.stopPropagation()}
                     >
@@ -99,23 +106,28 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                     <img src={image} alt="" draggable={false} className="h-full w-20 shrink-0 rounded-lg object-cover" />
                 )}
                 <div className="min-w-0 flex-1" style={{ width: closed && level === "far" ? "100%" : undefined }}>
-                    {node.kind !== "event" && (
-                        <p className={cn("flex items-center truncate uppercase tracking-wide text-white/55", closed && level === "far" && "justify-center")} style={{ gap: px(4), fontSize: px(small ? 8 : 9) }}>
+                    {node.kind !== "event" && !small && level !== "far" && (
+                        <p className={cn("flex items-center truncate uppercase tracking-wide text-white/55")} style={{ gap: px(4), fontSize: px(small ? 8 : 9) }}>
                             <Icon className="shrink-0 text-primary" style={{ width: px(11), height: px(11) }} aria-hidden /> {PLAN_KIND_LABELS[node.kind]}
+                            {level === "medium" && marks}
                         </p>
                     )}
-                    <p className={cn("break-words font-semibold leading-tight", node.kind === "event" ? "truncate" : closed ? "line-clamp-3" : node.kind === "scene" ? "line-clamp-2" : "line-clamp-1")} style={{ fontSize: px(small ? 11 : node.kind === "chapter" ? 15 : node.kind === "event" ? 11 : 13) }}>
+                    <p className={cn("break-words font-semibold leading-tight", node.kind === "event" ? "truncate" : level === "far" ? "line-clamp-2" : closed ? "line-clamp-3" : node.kind === "scene" ? "line-clamp-2" : "line-clamp-1")} style={{ fontSize: px(small ? 11 : level === "far" ? 12 : node.kind === "chapter" ? 15 : node.kind === "event" ? 11 : 13) }}>
+                        {(small || level === "far") && <Icon className="mr-[0.35em] inline shrink-0 align-[-0.1em] text-primary" style={{ width: px(11), height: px(11) }} aria-label={PLAN_KIND_LABELS[node.kind]} />}
                         {node.title}
                     </p>
-                    {node.kind !== "event" && (
+                    {node.kind !== "event" && (level !== "medium" || small) && (
                         <div className={cn("flex min-w-0 flex-wrap items-center overflow-hidden text-white/65", closed && level === "far" && "justify-center")} style={{ gap: px(5), marginTop: px(3) }}>
-                            {current && <NowBadge />}
-                            {stage === "lived" && <StageBadge stage={stage} />}
-                            <IssueMark count={issues.get(id)?.length ?? 0} />
+                            {marks}
                             {unsaved.has(id) && <span className="text-amber-200">não salvo</span>}
-                            {counts && node.kind !== "scene" && <span className="truncate">{counts}</span>}
-                            {(level === "far" || level === "detail" || node.kind === "milestone") && <Cast ids={summary.cast} max={level === "far" ? 4 : 5} />}
+                            {counts && level !== "far" && node.kind !== "scene" && <span className="truncate">{counts}</span>}
+                            {(level === "far" || level === "detail" || (node.kind === "milestone" && !small)) && <Cast ids={summary.cast} max={level === "far" ? 3 : 5} />}
                         </div>
+                    )}
+                    {node.summary && (node.kind === "scene" || (small && node.kind === "session")) && (
+                        <p className={cn("text-white/55", small ? "line-clamp-3" : "line-clamp-2")} style={{ marginTop: px(3), fontSize: px(10) }}>
+                            {node.summary}
+                        </p>
                     )}
                 </div>
                 {node.kind === "event" && (current || stage === "lived") && (current ? <NowBadge /> : <StageBadge stage={stage} />)}
@@ -124,7 +136,7 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                     type="button"
                     tabIndex={-1}
                     aria-label={`Ações de ${node.title}`}
-                    className={cn("nopan shrink-0 rounded-md text-white/60 opacity-0 transition-opacity hover:bg-white/10 hover:text-white group-hover:opacity-100 pointer-coarse:opacity-100", closed && level === "far" && "absolute right-0 top-0")}
+                    className={cn("nopan absolute right-0 top-0 rounded-lg bg-zinc-900/90 text-white/60 opacity-0 transition-opacity hover:text-white group-hover:opacity-100 pointer-coarse:opacity-100")}
                     style={{ padding: px(3) }}
                     onClick={(event) => {
                         event.stopPropagation()
@@ -153,7 +165,7 @@ const ArcBand = memo(function ArcBand({ id }: NodeProps) {
             {band.segments.map((segment) => (
                 <span key={segment.x} aria-hidden className="absolute inset-y-0 rounded-2xl border-2" style={{ left: segment.x, width: segment.width, borderColor: arc.color, background: `color-mix(in srgb, ${arc.color} 28%, #0b0b12)` }} />
             ))}
-            <div className="relative flex h-full items-center overflow-hidden" style={{ gap: px(8), padding: `0 ${px(8)}`, fontSize: px(11), maxWidth: band.segments[0]?.width }}>
+            <div className="relative flex h-full items-center overflow-hidden" style={{ gap: px(8), padding: `0 ${px(8)}`, fontSize: px(11) }}>
                 <Waypoints className="shrink-0" style={{ width: px(14), height: px(14) }} aria-hidden />
                 <span className="truncate font-semibold" style={{ fontSize: px(13) }}>
                     {arc.title}

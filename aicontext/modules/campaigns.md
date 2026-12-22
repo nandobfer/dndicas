@@ -26,7 +26,7 @@ Em `/campanhas/[id]`, o lobby e a mesa usam a navegação da própria campanha. 
 
 O mestre tem a aba [Mapas](campaign-maps.md) após Personagens e NPCs. A mudança de campanha, vínculo ou estado de arquivamento recria a preparação.
 
-A [central de preparação](campaign-preparation.md) (`/campanhas/[id]/preparacao` e janela da mesa, só para o mestre) usa este mesmo componente com `navigation` e acrescenta Visão geral e Mundo. O lobby e o combate não passam `navigation` e ficam com as abas abaixo.
+A [central de preparação](campaign-preparation.md) (`/campanhas/[id]/preparacao` e janela da mesa, só para o mestre) usa este mesmo componente com `navigation` e acrescenta Visão geral, [Linha do tempo](campaign-timeline.md) e Mundo. O lobby e o combate não passam `navigation` e ficam com as abas abaixo.
 
 Desde a DND-116, as cinco abas (Personagens, NPCs, Mapas, Cenas e Biblioteca; Mapas e Cenas só para o mestre) seguem o mesmo padrão em `components/preparation/`:
 

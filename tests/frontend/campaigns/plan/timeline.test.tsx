@@ -384,5 +384,6 @@ describe("Linha do tempo — mapa", () => {
         server = { ...server, ...content }
         await open("visao=mapa")
         expect(screen.getByText("Se fugirem")).toBeTruthy()
+        expect(screen.getByText("Volta a um ponto anterior")).toBeTruthy()
     })
 })

@@ -130,7 +130,11 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
         const from = selected
         open(null)
         // Quem fechou pelo teclado volta para o item na lista ou para o mapa.
-        requestAnimationFrame(() => (root.current?.querySelector<HTMLElement>(`[data-plan-row="${from}"]`) ?? root.current?.querySelector<HTMLElement>("[role=application]"))?.focus({ preventScroll: true }))
+        requestAnimationFrame(() => {
+            const row = root.current?.querySelector<HTMLElement>(`[data-plan-row="${from}"]`)
+            ;(row ?? root.current?.querySelector<HTMLElement>("[role=application]"))?.focus({ preventScroll: true })
+            row?.scrollIntoView({ block: "nearest" })
+        })
     }
     const unsaved = useMemo<ReadonlySet<string>>(() => new Set(drafts.keys()), [drafts])
     const actions = useMemo<TimelineActions>(() => {

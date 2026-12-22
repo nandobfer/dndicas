@@ -52,6 +52,8 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
             title.current?.focus({ preventScroll: true })
             title.current?.select()
         }
+        // Em tela estreita o painel toma o lugar da lista, que podia estar rolada até longe.
+        if (focus) heading.current?.scrollIntoView({ block: "nearest" })
         // Só ao abrir o item.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
@@ -67,7 +69,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
         <section
             aria-labelledby={id("heading")}
             data-testid="plan-item-panel"
-            className={cn("flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/95 text-sm text-white", className)}
+            className={cn("flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-950 text-sm text-white", className)}
             onKeyDown={(event) => {
                 if (event.key !== "Escape" || event.defaultPrevented) return
                 event.stopPropagation()
@@ -90,7 +92,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                             ))}
                         {PLAN_KIND_LABELS[node.kind]}
                     </nav>
-                    <h3 ref={heading} id={id("heading")} tabIndex={-1} className="flex items-start gap-2 text-base font-semibold outline-none">
+                    <h3 ref={heading} id={id("heading")} tabIndex={-1} className="flex scroll-mt-28 items-start gap-2 text-base font-semibold outline-none">
                         <Icon className="mt-1 size-4 shrink-0 text-primary" aria-hidden />
                         <span className="min-w-0 break-words">{node.title}</span>
                     </h3>

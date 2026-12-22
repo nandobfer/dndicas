@@ -46,11 +46,13 @@ interface Flow {
     vertical: boolean
 }
 const FLOWS: Record<"root" | "chapter" | "session" | "scene", Flow> = {
-    root: { header: 0, pad: 0, gap: 120, lane: 64, min: { width: 0, height: 0 }, vertical: false },
-    chapter: { header: 112, pad: 32, gap: 72, lane: 40, min: { width: 640, height: 360 }, vertical: false },
+    root: { header: 0, pad: 0, gap: 240, lane: 64, min: { width: 0, height: 0 }, vertical: false },
+    chapter: { header: 144, pad: 32, gap: 88, lane: 40, min: { width: 640, height: 360 }, vertical: false },
     session: { header: 84, pad: 24, gap: 48, lane: 32, min: { width: 312, height: 220 }, vertical: true },
     scene: { header: 136, pad: 12, gap: 8, lane: 8, min: { width: 264, height: 136 }, vertical: true },
 }
+/** Altura do cabeçalho, onde ficam o título e o resumo do que há dentro. */
+export const headerOf = (kind: PlanKind) => (kind === "event" || kind === "milestone" ? LEAVES[kind].height : FLOWS[kind].header)
 const LEAVES = { event: { width: 240, height: 48 }, milestone: { width: 264, height: 112 } }
 const ARC = { height: 160, gap: 24, offset: 72 }
 

@@ -3,6 +3,7 @@
 - [Diário da campanha](modules/campaign-journal.md): diário vivo e wiki do mestre, visibilidade por grupo, destinatários ou só mestre, notas pessoais e consulta pelo Agente Opex (DND-102).
 
 - [Preparação da campanha](modules/campaign-preparation.md): central do mestre com visão geral e mundo da campanha, vínculo entre registro, ficha e catálogo, e sigilo da preparação (DND-124).
+- [Linha do tempo da campanha](modules/campaign-timeline.md): plano do mestre em mapa e lista, passado confirmado pelo diário, dependências e versões (DND-126).
 
 - [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução, retenção e transcrição por participante (DND-101).
 
