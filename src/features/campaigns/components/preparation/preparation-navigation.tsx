@@ -7,7 +7,8 @@ import { parsePreparation, preparationQuery, type PreparationLocation } from "..
 /** Onde o mestre está na central de preparação (DND-124): na URL da página ou guardado por sessão na janela da mesa. */
 export interface PreparationNavigation {
     location: PreparationLocation
-    go: (next: Partial<PreparationLocation>) => void
+    /** `replace`: não cria um passo no histórico (virar a página de um livro). */
+    go: (next: Partial<PreparationLocation>, options?: { replace?: boolean }) => void
     /** `true` na janela da mesa: nenhuma ação tira o mestre do jogo. */
     windowed: boolean
 }
@@ -18,7 +19,7 @@ export const usePreparationNavigation = () => useContext(Context)
 
 /**
  * O estado é local e a URL o acompanha (a History API do navegador, que o Next integra): a tela responde na hora e a busca
- * não disputa com uma navegação pendente. Trocar de área ou de registro cria um passo no histórico; filtros, não.
+ * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou de lugar num material cria um passo no histórico; filtros, não.
  */
 export function useUrlPreparationNavigation(): PreparationNavigation {
     const params = useSearchParams()
@@ -34,13 +35,14 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
         return () => window.removeEventListener("popstate", back)
     }, [show])
     const go = useCallback(
-        (change: Partial<PreparationLocation>) => {
+        (change: Partial<PreparationLocation>, { replace = false }: { replace?: boolean } = {}) => {
             const before = current.current
             const next = { ...before, ...change }
             const query = preparationQuery(next)
             if (query === preparationQuery(before)) return
             const url = `${window.location.pathname}${query ? `?${query}` : ""}`
-            if (next.area !== before.area || next.record !== before.record) window.history.pushState(null, "", url)
+            const step = (["area", "record", "item", "material", "version", "place"] as const).some((field) => next[field] !== before[field])
+            if (step && !replace) window.history.pushState(null, "", url)
             else window.history.replaceState(null, "", url)
             show(next)
         },

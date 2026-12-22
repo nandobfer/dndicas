@@ -9,15 +9,16 @@ import { normalizeSearch } from "../../recordings/transcript-types"
 import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../journal/constants"
 import { entryLink, noteLink } from "../../journal/links"
 import type { JournalEntryDto, JournalStateDto } from "../../journal/types"
+import type { JournalEntryDoc } from "../../models/journal"
 import { publishedSessions, type PublishedSession } from "../analysis/queries"
 import { effectiveText } from "../recordings/transcription/queries"
-import { analysisRef, journalViewerOf } from "./agent-refs"
+import { analysisRef, blockRefs, journalViewerOf } from "./agent-refs"
 import { linkTargets, recordingLink } from "./dto"
 import { getEntry, listEntries } from "./entries"
 import { searchJournal, summary, visibleSources } from "./search"
 import { withoutJournalLinks } from "./markdown"
 import { readState } from "./state"
-import { recordingFilter } from "./visibility"
+import { recordingFilter, type JournalViewer } from "./visibility"
 
 /**
  * Ferramentas do Agente Opex para o diário da campanha aberta (DND-102): somente leitura, sempre com o leitor revalidado e o `campaignId`
@@ -39,6 +40,10 @@ async function viewerOf(context: OpexToolContext) {
 }
 
 const note = (context: OpexToolContext, kind: "entries" | "notes" | "recordings" | "analyses", id: string) => context.journalRefs?.[kind].add(id)
+/** Blocos revelados do texto que o jogador recebeu: a resposta vale enquanto eles continuarem à vista com o mesmo conteúdo. O mestre lê o rascunho inteiro. */
+const noteBlocks = (context: OpexToolContext, viewer: JournalViewer, doc: JournalEntryDoc) => {
+    if (!viewer.owner) blockRefs(doc).forEach((ref) => context.journalRefs?.blocks.add(ref))
+}
 
 function entrySummary(entry: Pick<JournalEntryDto, "id" | "kind" | "title" | "status" | "master">) {
     return {
@@ -62,7 +67,7 @@ const searchTool = defineTool({
         const viewer = await viewerOf(context)
         // Um item além do limite: `haMais` depende dele, então ele também entra nas referências.
         const limit = JOURNAL_LIMITS.searchGroup
-        const result = await searchJournal(viewer, input.consulta, limit + 1)
+        const result = await searchJournal(viewer, input.consulta, limit + 1, (doc) => noteBlocks(context, viewer, doc))
         result.entries.items.forEach((item) => note(context, "entries", item.id))
         result.notes.items.forEach((item) => note(context, "notes", item.id))
         return {
@@ -82,7 +87,7 @@ const getTool = defineTool({
     input: z.strictObject({ id: z.string().regex(/^[a-f0-9]{24}$/i, "Id inválido.") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
-        const entry = await getEntry(viewer, input.id.toLowerCase()).catch(() => {
+        const entry = await getEntry(viewer, input.id.toLowerCase(), (doc) => noteBlocks(context, viewer, doc)).catch(() => {
             throw new OpexToolError("Entrada não encontrada no diário da campanha.")
         })
         note(context, "entries", entry.id)
@@ -110,7 +115,7 @@ const listTool = defineTool({
     name: "list_campaign_journal",
     label: "Listar o diário",
     description: "Seções do diário desta campanha com as contagens e, se pedir um tipo, as entradas mais recentes dele (título e `link`).",
-    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista) ou secret (segredo)") }),
+    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation, reference, clue (pista), secret (segredo) ou encounter (encontro)") }),
     async execute(input, context) {
         const viewer = await viewerOf(context)
         // As contagens saem dos próprios ids registrados: perder qualquer entrada ou nota contada invalida a resposta.
@@ -274,6 +279,6 @@ export function campaignJournalInstructions(campaignName: string, owner: boolean
         '- Se as ferramentas não trouxerem a informação, responda: "Não encontrei isso no diário da campanha."',
         "- Nas análises das sessões, o que vem com `natureza` é plano ou hipótese: nunca apresente como fato. Diga quando um feito foi sugerido pela IA.",
         "- No diário você só consulta: não narra, não joga, não decide pelo mestre e não promete alterar o diário.",
-        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). Deixe claro quando a fonte não foi publicada aos jogadores. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
+        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). No texto, os blocos que começam com `[!segredo]` ou `[!revelar]` são só do mestre: avise sempre que usar algo deles. Deixe claro quando a fonte não foi publicada aos jogadores. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
     ].join("\n")
 }

@@ -304,6 +304,7 @@ function Session({
             place(origin)
             show(image)
             control?.focus()
+            event.preventDefault()
         }
         window.addEventListener('campaign-place',start);return()=>window.removeEventListener('campaign-place',start)
     })

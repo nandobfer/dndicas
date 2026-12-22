@@ -1,11 +1,15 @@
 import { z } from "zod"
 import { nameKey } from "./aliases"
+import { hasHiddenMarker } from "./blocks"
+import { journalDetailsSchema } from "./details"
 import { JOURNAL_CATALOG_KINDS, JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS as L, JOURNAL_QUEST_STATUSES, JOURNAL_VISIBILITY_MODES, catalogKindOf, statusesOf } from "./constants"
 
 /** Sempre em minúsculas, como o banco devolve: ids são comparados como texto. */
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i, "Identificador inválido.").toLowerCase()
 const uuidLike = z.string().min(1).max(80)
 const text = (max: number) => z.string().trim().max(max, `Use até ${max} caracteres.`)
+/** Notas e situação atual não têm publicação que retire os blocos do mestre: eles só existem nas entradas (DND-125). */
+const plainText = (max: number) => text(max).refine((value) => !hasHiddenMarker(value), "Blocos privados e reveláveis só funcionam nas entradas do diário.")
 
 export const journalVisibilitySchema = z.strictObject({
     mode: z.enum(JOURNAL_VISIBILITY_MODES),
@@ -33,6 +37,7 @@ export const journalEntryInputSchema = z
         catalog: z.strictObject({ kind: z.enum(JOURNAL_CATALOG_KINDS), id: objectId }).nullable().default(null),
         sources: z.array(journalSourceSchema).max(L.sources).default([]),
         timeline: z.strictObject({ order: z.number().int().min(-1_000_000).max(1_000_000), label: text(L.timelineLabel).default("") }).nullable().default(null),
+        details: journalDetailsSchema.nullable().default(null),
         visibility: journalVisibilitySchema.default({ mode: "master", memberIds: [] }),
     })
     .superRefine((value, ctx) => {
@@ -46,20 +51,27 @@ export type JournalEntryInput = z.infer<typeof journalEntryInputSchema>
 export const journalPublishSchema = z.strictObject({ correction: text(L.correction).default("") })
 
 export const journalStateInputSchema = z.strictObject({
-    scene: text(L.stateField).default(""),
-    location: text(L.stateField).default(""),
-    situation: text(L.stateField).default(""),
-    pendingDecision: text(L.stateField).default(""),
+    scene: plainText(L.stateField).default(""),
+    location: plainText(L.stateField).default(""),
+    situation: plainText(L.stateField).default(""),
+    pendingDecision: plainText(L.stateField).default(""),
 })
 export type JournalStateInput = z.infer<typeof journalStateInputSchema>
 
 export const journalNoteInputSchema = z.strictObject({
     title: text(L.noteTitle).min(1, "Dê um título à nota."),
-    body: text(L.noteBody).default(""),
+    body: plainText(L.noteBody).default(""),
     entryId: objectId.nullable().default(null),
     sharedWithMaster: z.boolean().default(false),
 })
 export type JournalNoteInput = z.infer<typeof journalNoteInputSchema>
+
+/** Ação do mestre num bloco do texto já salvo: revelar, ocultar de novo ou marcar uma tarefa. */
+export const journalBlockSchema = z.discriminatedUnion("action", [
+    z.strictObject({ action: z.enum(["reveal", "hide"]), blockId: z.string().regex(/^[a-z0-9]{4,32}$/i, "Bloco inválido.").toLowerCase() }),
+    z.strictObject({ action: z.literal("task"), index: z.number().int().min(0).max(2000), checked: z.boolean() }),
+])
+export type JournalBlockAction = z.infer<typeof journalBlockSchema>
 
 export const journalQuerySchema = z
     .string()

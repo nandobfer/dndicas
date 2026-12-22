@@ -1,0 +1,65 @@
+import { z } from "zod"
+import { PLAN_KINDS, PLAN_LIMITS as L, PLAN_STATUSES } from "./constants"
+
+/** Contratos do plano (DND-126). O conteúdo gravado tem exatamente esta forma: `applyPlan` parte dele e devolve outro igual. */
+
+const planId = z.uuid()
+const objectId = z.string().regex(/^[a-f0-9]{24}$/)
+const title = z.string().trim().min(1).max(L.title)
+const text = z.string().trim().max(L.text)
+const entries = z.array(objectId).max(L.involved)
+
+export const planRequirementSchema = z.strictObject({ mode: z.enum(["all", "any"]), nodeIds: z.array(planId).min(1).max(L.requires) })
+const clause = z.strictObject({ id: planId, text: text.min(1), entryIds: entries })
+const choice = z.strictObject({ ...clause.shape, targetId: planId.nullable() })
+export const planMilestoneSchema = z.strictObject({ conditions: z.array(clause).max(L.clauses), choices: z.array(choice).max(L.clauses), consequences: z.array(clause).max(L.clauses) })
+
+const fields = {
+    title,
+    summary: text,
+    status: z.enum(PLAN_STATUSES),
+    arcIds: z.array(planId).max(L.arcs),
+    involved: entries,
+    sceneId: objectId.nullable(),
+    imageId: objectId.nullable(),
+    /** Entrada publicada do diário em que isto aconteceu. */
+    entryId: objectId.nullable(),
+    requires: z.array(planRequirementSchema).max(L.groups),
+    milestone: planMilestoneSchema.nullable(),
+}
+export const planChangesSchema = z.strictObject(fields).partial()
+
+const place = { parentId: planId.nullable(), index: z.number().int().min(0).max(L.nodes).nullable() }
+const path = z.strictObject({ id: planId, from: planId, to: planId, label: z.string().trim().max(L.label) })
+const arc = z.strictObject({ id: planId, title, color: z.string().regex(/^#[0-9a-fA-F]{6}$/), summary: text })
+
+export const planCommandSchema = z.discriminatedUnion("type", [
+    /** `index` nulo põe no fim. */
+    z.strictObject({ type: z.literal("add"), id: planId, kind: z.enum(PLAN_KINDS), ...place, changes: planChangesSchema.extend({ title }) }),
+    z.strictObject({ type: z.literal("update"), id: planId, changes: planChangesSchema }),
+    z.strictObject({ type: z.literal("move"), id: planId, ...place }),
+    z.strictObject({ type: z.literal("remove"), id: planId }),
+    /** Com o `id` de um caminho que já existe, muda as pontas e o rótulo dele. */
+    z.strictObject({ type: z.literal("connect"), path }),
+    z.strictObject({ type: z.literal("disconnect"), id: planId }),
+    z.strictObject({ type: z.literal("arc-add"), arc }),
+    z.strictObject({ type: z.literal("arc-update"), arc }),
+    z.strictObject({ type: z.literal("arc-remove"), id: planId }),
+    z.strictObject({ type: z.literal("set-current"), id: planId.nullable() }),
+])
+export const planCommandsSchema = z.strictObject({ commands: z.array(planCommandSchema).min(1).max(L.commands) })
+
+export const planVersionSchema = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("original") }),
+    z.strictObject({ kind: z.literal("manual"), name: z.string().trim().min(1).max(L.versionName) }),
+])
+
+export type PlanRequirement = z.infer<typeof planRequirementSchema>
+export type PlanClause = z.infer<typeof clause>
+export type PlanChoice = z.infer<typeof choice>
+export type PlanMilestone = z.infer<typeof planMilestoneSchema>
+export type PlanChanges = z.infer<typeof planChangesSchema>
+export type PlanCommand = z.infer<typeof planCommandSchema>
+export type PlanVersionInput = z.infer<typeof planVersionSchema>
+export type PlanPath = z.infer<typeof path>
+export type PlanArc = z.infer<typeof arc>

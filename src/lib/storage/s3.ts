@@ -134,6 +134,12 @@ export const uploadFile = async (key: string, body: Buffer | Uint8Array | Blob |
     }
 }
 
+/** Envia um arquivo do disco, sem carregá-lo inteiro na memória. */
+export const uploadPath = async (key: string, path: string, size: number, mimeType: string): Promise<void> => {
+    const { client, bucket } = await getStorage()
+    await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, ContentLength: size, Body: createReadStream(path), ContentType: mimeType }))
+}
+
 /**
  * URL assinada de GET. `downloadName` força o download com esse nome (Content-Disposition).
  * `audience` padrão `browser`; use `server` quando quem baixa é outro serviço do servidor.

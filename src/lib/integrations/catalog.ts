@@ -148,6 +148,8 @@ export const MADDOX_SESSIONS_CLEANUP_JOB_ID = "maddox-opencode-sessions-cleanup"
 export const MADDOX_COMBAT_PREP_RECOVERY_JOB_ID = "maddox-combat-prep-recovery"
 /** Agente Maddox (DND-28): tarefas do mestre pelo terminal órfãs ou paradas — expira, libera o lease e reverte ao servidor. */
 export const MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID = "maddox-harness-tasks"
+/** Materiais da campanha (DND-127): retoma as leituras paradas e limpa os envios abandonados. */
+export const CAMPAIGN_MATERIALS_JOB_ID = "campaign-materials-recovery"
 /** Reconciliação das memórias das campanhas Maddox com o Engramind (DND-21). */
 export const ENGRAMIND_CAMPAIGN_SYNC_JOB_ID = "engramind-campaign-memories-sync"
 
@@ -186,6 +188,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID,
         label: "Recuperar as tarefas do mestre pelo terminal (campanhas Maddox pelo MCP)",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_MATERIALS_JOB_ID,
+        label: "Retomar a leitura dos materiais das campanhas",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

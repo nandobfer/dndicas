@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { analysisSections, recapSections, NATURES, type AnalysisSection, type RecapSection } from "./constants"
-import { JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS } from "../journal/constants"
+import { JOURNAL_LIMITS, JOURNAL_PROPOSAL_KINDS } from "../journal/constants"
 
 /** Respostas da IA na análise (DND-103). Item fora do formato é descartado; resposta sem JSON utilizável é inválida. */
 const text = (max: number) => z.string().trim().min(1).transform((value) => value.slice(0, max))
@@ -29,7 +29,7 @@ const optional = (max: number) =>
         .transform((value) => (value ? value.slice(0, max) : null))
 const wikiItem = z.object({
     target: z.string().trim().max(12).default("new"),
-    kind: z.enum(JOURNAL_ENTRY_KINDS),
+    kind: z.enum(JOURNAL_PROPOSAL_KINDS),
     name: text(JOURNAL_LIMITS.title),
     aliases: z.array(z.string().trim().min(2).max(JOURNAL_LIMITS.alias)).max(8).default([]),
     text: text(4000),

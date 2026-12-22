@@ -1,0 +1,96 @@
+import type { ClientSession } from "mongoose"
+import { recordAudit } from "@/lib/db"
+import { DomainError } from "@/lib/api/route"
+import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
+import { applyPlan, EMPTY_PLAN, PlanError } from "../../plan/commands"
+import { PLAN_LIMITS } from "../../plan/constants"
+import { planIssues } from "../../plan/reachability"
+import type { PlanCommand } from "../../plan/schema"
+import type { CampaignPlanDto, PlanContent, PlanEditDto } from "../../plan/types"
+import { ownerTransaction } from "../journal/entries"
+import type { JournalViewer } from "../journal/visibility"
+import { readFacts } from "./facts"
+import { notifyPlan } from "./realtime"
+import { checkReferences, readReferences } from "./references"
+import { snapshot } from "./versions"
+
+/** Leitura e edição do plano da campanha (DND-126). Só o mestre passa por aqui. */
+
+export const planConflict = () => new DomainError(409, "O plano mudou em outra aba. Confira o plano atual antes de salvar.", "REVISION_CONFLICT")
+/** O plano é um documento só, e o MongoDB recusa mais de 16 MB: folga para o plano e a cópia dele. */
+const MAX_BYTES = 6_000_000
+
+export const contentOf = (doc: PlanContent | null | undefined): PlanContent => (doc ? { nodes: doc.nodes, paths: doc.paths, arcs: doc.arcs, currentNodeId: doc.currentNodeId } : EMPTY_PLAN)
+
+export async function readPlan(viewer: JournalViewer): Promise<CampaignPlanDto> {
+    const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).lean<CampaignPlanDoc>()
+    const content = contentOf(doc)
+    const facts = await readFacts(viewer.campaignId, content)
+    return {
+        campaignId: viewer.campaignId,
+        revision: doc?.revision ?? 0,
+        canEdit: viewer.status === "active",
+        originalVersion: doc?.originalVersion ?? null,
+        ...content,
+        facts,
+        ...(await readReferences(viewer, content, facts)),
+        issues: planIssues(content),
+    }
+}
+
+interface Stored {
+    operation: string
+    lastVersion: number
+    originalVersion?: number | null
+}
+
+export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: Pick<CampaignPlanDoc, "revision"> | null, content: PlanContent, { operation, ...versions }: Stored, session: ClientSession) {
+    if (Buffer.byteLength(JSON.stringify(content)) > MAX_BYTES) throw new DomainError(400, "O plano ficou grande demais. Encurte alguns textos.", "PLAN_LIMIT")
+    const { campaignId, userId } = viewer
+    const fields = { ...content, ...versions, lastOperation: operation, editedAt: new Date(), updatedBy: userId }
+    if (before) await CampaignPlans.updateOne({ campaignId, revision: before.revision }, { $set: fields, $inc: { revision: 1 } }, { session })
+    else await CampaignPlans.create([{ campaignId, ...fields, revision: 1 }], { session })
+}
+
+/** Marcar "Agora" ou "Aconteceu" é o que separa o plano da história: antes da primeira vez, o original é guardado. */
+const marks = (command: PlanCommand) => (command.type === "set-current" && command.id !== null) || ((command.type === "add" || command.type === "update") && Boolean(command.changes.entryId))
+
+const applied = (content: PlanContent, commands: PlanCommand[]) => {
+    try {
+        return applyPlan(content, commands)
+    } catch (error) {
+        if (error instanceof PlanError) throw new DomainError(400, error.message, error.code)
+        throw error
+    }
+}
+
+export async function editPlan(campaignId: string, userId: string, revision: number, operation: string, commands: PlanCommand[]): Promise<PlanEditDto> {
+    const saving = ownerTransaction(campaignId, userId, async (viewer, session) => {
+        const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).session(session).lean<CampaignPlanDoc>()
+        if (doc?.lastOperation === operation) return { viewer, done: false, savedRevision: doc.revision }
+        if ((doc?.revision ?? 0) !== revision) throw planConflict()
+        const before = contentOf(doc)
+        const after = applied(before, commands)
+        await checkReferences(viewer.campaignId, before, after, session)
+        let lastVersion = doc?.lastVersion ?? 0
+        let originalVersion = doc?.originalVersion ?? null
+        if (doc && before.nodes.length) {
+            if (originalVersion === null && commands.some(marks)) originalVersion = lastVersion = await snapshot(viewer, lastVersion + 1, "original", before, session)
+            else if (commands.some((command) => command.type === "remove") || Date.now() - doc.editedAt.getTime() > PLAN_LIMITS.idleMs) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
+        }
+        await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion }, session)
+        return { viewer, done: true, savedRevision: revision + 1 }
+    })
+    const { viewer, done, savedRevision } = await saving.catch((error: { code?: number }) => {
+        // Duas primeiras gravações ao mesmo tempo: a segunda esbarra na unicidade do plano.
+        throw error.code === 11000 ? planConflict() : error
+    })
+    if (done) {
+        const actions: Record<string, number> = {}
+        for (const { type } of commands) actions[type] = (actions[type] ?? 0) + 1
+        // Só ação, contagem e revisão: nenhum texto do plano vai para a auditoria nem para os logs.
+        await recordAudit({ userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "ATUALIZAR", depois: { action: "editar", actions, revision: savedRevision } })
+        await notifyPlan(viewer.campaignId, viewer.ownerId)
+    }
+    return { ...(await readPlan(viewer)), savedRevision }
+}

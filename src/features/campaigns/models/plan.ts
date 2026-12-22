@@ -1,0 +1,69 @@
+import { Schema, model, models, type Model } from "mongoose"
+import type { PlanKind, PlanVersionKind } from "../plan/constants"
+import type { PlanContent } from "../plan/types"
+
+/**
+ * Plano da campanha (DND-126): um documento por campanha, para que mover ou reunir caminhos valha inteiro ou não valha nada. O
+ * conteúdo passa sempre por `applyPlan`; NPCs, locais e acontecimentos entram só pelo `_id` da entrada do diário.
+ */
+export interface CampaignPlanDoc extends PlanContent {
+    campaignId: string
+    revision: number
+    originalVersion: number | null
+    lastVersion: number
+    /** A última gravação, para não repetir a mesma quando a resposta se perde. */
+    lastOperation: string
+    /** Última edição do conteúdo; salvar uma versão não conta. */
+    editedAt: Date
+    updatedBy: string
+}
+
+const content = {
+    nodes: { type: Schema.Types.Mixed, default: () => [] },
+    paths: { type: Schema.Types.Mixed, default: () => [] },
+    arcs: { type: Schema.Types.Mixed, default: () => [] },
+    currentNodeId: { type: String, default: null },
+}
+const plan = new Schema<CampaignPlanDoc>(
+    {
+        campaignId: { type: String, required: true, unique: true },
+        ...content,
+        revision: { type: Number, required: true },
+        originalVersion: { type: Number, default: null },
+        lastVersion: { type: Number, default: 0 },
+        lastOperation: { type: String, default: "" },
+        editedAt: { type: Date, required: true },
+        updatedBy: { type: String, required: true },
+    },
+    { timestamps: true, collection: "campaign_plans", minimize: false },
+)
+
+export interface CampaignPlanVersionDoc {
+    campaignId: string
+    version: number
+    kind: PlanVersionKind
+    name: string
+    content: PlanContent
+    counts: Partial<Record<PlanKind, number>>
+    createdBy: string
+    createdAt: Date
+}
+
+const version = new Schema<CampaignPlanVersionDoc>(
+    {
+        campaignId: { type: String, required: true },
+        version: { type: Number, required: true },
+        kind: { type: String, required: true },
+        name: { type: String, default: "" },
+        content: { type: Schema.Types.Mixed, required: true },
+        counts: { type: Schema.Types.Mixed, default: {} },
+        createdBy: { type: String, required: true },
+        createdAt: { type: Date, required: true },
+    },
+    { collection: "campaign_plan_versions", minimize: false },
+)
+version.index({ campaignId: 1, version: -1 }, { unique: true })
+version.index({ campaignId: 1, kind: 1, version: -1 })
+
+export const CampaignPlans = (models.CampaignPlan as Model<CampaignPlanDoc>) || model<CampaignPlanDoc>("CampaignPlan", plan)
+export const CampaignPlanVersions = (models.CampaignPlanVersion as Model<CampaignPlanVersionDoc>) || model<CampaignPlanVersionDoc>("CampaignPlanVersion", version)

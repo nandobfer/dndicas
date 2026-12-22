@@ -454,3 +454,9 @@ html[data-table-lite] :is([data-campaign-table], [data-glass-window], [data-tabl
     font-size: 120%;
   }
 }
+
+/* Token da campanha sendo arrastado para a mesa: as janelas por cima dela deixam o ponteiro passar até soltar. */
+html[data-token-drag] :is([role="dialog"], [data-glass-overlay], .safe-window-layer, .safe-window-layer *, [data-radix-popper-content-wrapper]) {
+  pointer-events: none !important;
+  opacity: 0.35;
+}

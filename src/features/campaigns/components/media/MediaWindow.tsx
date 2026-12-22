@@ -5,6 +5,7 @@ import type { Campaign } from "../../types"
 import type { Presentation } from "../../media/schema"
 import type { useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import { useMediaEvent } from "../../hooks/useCampaignMedia"
+import { requestPlaceToken } from "../../tokens/place-token"
 import { PreparationWindow } from "../table/PreparationWindow"
 import { Library } from "./ImageSourcePicker"
 const Viewer = lazy(() => import("./MediaViewer").then((m) => ({ default: m.MediaViewer })))
@@ -59,11 +60,7 @@ export function MediaWindow({
                                 place && campaign.me.role === "owner"
                                     ? (assetId, name, image, framing) => {
                                           if (room?.observing) return
-                                          window.dispatchEvent(
-                                              new CustomEvent("campaign-place", {
-                                                  detail: { id: campaign.id, origin: { kind: "image", assetId, name, framing }, image },
-                                              }),
-                                          )
+                                          requestPlaceToken({ campaignId: campaign.id, origin: { kind: "image", assetId, name, framing }, image })
                                           show(false)
                                       }
                                     : undefined

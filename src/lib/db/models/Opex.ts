@@ -17,6 +17,8 @@ export interface IOpexJournalRefs {
     recordings: string[]
     /** Itens publicados das análises, `<sessão>/<item>/<hash do conteúdo>` (DND-103); ausente nas respostas anteriores. */
     analyses?: string[]
+    /** Blocos revelados que o jogador leu, `<entrada>/<bloco>` (DND-125): ocultar de novo redige a resposta. */
+    blocks?: string[]
 }
 
 export interface IOpexSession {

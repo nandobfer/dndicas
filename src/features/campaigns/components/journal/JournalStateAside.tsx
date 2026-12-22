@@ -5,15 +5,16 @@ import { motion } from "framer-motion"
 import { Pencil, ScrollText, Send } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
-import { Label } from "@/components/ui/opex/label"
-import { Textarea } from "@/components/ui/opex/textarea"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { hasStateFields, JOURNAL_STATE_FIELDS, StateCard, useStateItemVariants, type JournalStateFieldsValue } from "@/features/campaign-shared/journal/StateCard"
 import { rarityColors } from "@/lib/config/colors"
 import { JOURNAL_LIMITS } from "../../journal/constants"
-import type { JournalSummaryDto } from "../../journal/types"
+import type { JournalMentionDto, JournalSummaryDto } from "../../journal/types"
 import { isJournalConflict, toastJournalConflict, useCampaignJournalActions } from "../../hooks/useCampaignJournal"
+import { JournalMarkdownEditor } from "./editor/JournalMarkdownEditor"
+import { StackedDetails } from "./entity/entity-context"
+import { JournalBody } from "./JournalBody"
 import { CampaignJournalTargetLink } from "./journal-navigation"
 
 /**
@@ -54,6 +55,11 @@ export function JournalStateAside({ summary, color, preparing = false }: { summa
             <StateCard
                 state={working ?? summary.state}
                 color={color}
+                renderText={(text) => (
+                    <JournalBody campaignId={summary.campaignId} mentions={summary.state.mentions} catalogImages={summary.state.catalogImages}>
+                        {text}
+                    </JournalBody>
+                )}
                 emptyText={
                     working && published
                         ? "O rascunho está vazio, mas o grupo ainda vê a situação publicada."
@@ -81,12 +87,28 @@ export function JournalStateAside({ summary, color, preparing = false }: { summa
                     ) : undefined
                 }
             />
-            {editing && draft && <JournalStateEditor campaignId={summary.campaignId} draft={draft} onClose={() => setEditing(false)} />}
+            {editing && draft && <JournalStateEditor campaignId={summary.campaignId} draft={draft} mentions={summary.state.mentions} catalogImages={summary.state.catalogImages} onClose={() => setEditing(false)} />}
         </>
     )
 }
 
-export function JournalStateEditor({ campaignId, draft, onClose }: { campaignId: string; draft: NonNullable<JournalSummaryDto["state"]["draft"]>; onClose: () => void }) {
+interface StateEditorProps {
+    campaignId: string
+    draft: NonNullable<JournalSummaryDto["state"]["draft"]>
+    mentions: readonly JournalMentionDto[]
+    catalogImages?: Record<string, string>
+    onClose: () => void
+}
+
+export function JournalStateEditor(props: StateEditorProps) {
+    return (
+        <StackedDetails editing>
+            <StateForm {...props} />
+        </StackedDetails>
+    )
+}
+
+function StateForm({ campaignId, draft, mentions, catalogImages, onClose }: StateEditorProps) {
     const actions = useCampaignJournalActions(campaignId)
     const initial: JournalStateFieldsValue = { scene: draft.scene, location: draft.location, situation: draft.situation, pendingDecision: draft.pendingDecision }
     const [form, setForm] = useState(initial)
@@ -106,18 +128,16 @@ export function JournalStateEditor({ campaignId, draft, onClose }: { campaignId:
                 onError: (error) => setConflict(isJournalConflict(error)),
             },
         )
+    const tooLong = JOURNAL_STATE_FIELDS.some((field) => form[field.key].length > JOURNAL_LIMITS.stateField)
     const pending = actions.saveState.isPending || actions.publishState.isPending
     return (
         <GlassModal open onOpenChange={(open) => !open && close()}>
-            <GlassModalContent size="lg" data-testid="journal-state-editor">
+            <GlassModalContent size="lg" className="max-h-[90dvh] overflow-auto" data-testid="journal-state-editor">
                 <GlassModalTitle>Situação atual</GlassModalTitle>
                 <GlassModalDescription>O grupo vê a versão publicada; o rascunho fica só com você até publicar.</GlassModalDescription>
                 <div className="mt-4 space-y-3">
                     {JOURNAL_STATE_FIELDS.map((field) => (
-                        <div key={field.key} className="space-y-1">
-                            <Label htmlFor={`journal-state-${field.key}-input`}>{field.label}</Label>
-                            <Textarea id={`journal-state-${field.key}-input`} rows={field.key === "situation" ? 4 : 2} maxLength={JOURNAL_LIMITS.stateField} value={form[field.key]} onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))} />
-                        </div>
+                        <JournalMarkdownEditor key={field.key} campaignId={campaignId} id={`journal-state-${field.key}-input`} label={field.label} compact maxLength={JOURNAL_LIMITS.stateField} mentions={mentions} catalogImages={catalogImages} value={form[field.key]} onChange={(value) => setForm((current) => ({ ...current, [field.key]: value }))} />
                     ))}
                     {conflict && (
                         <p className="text-xs text-amber-300" role="alert">
@@ -132,10 +152,10 @@ export function JournalStateEditor({ campaignId, draft, onClose }: { campaignId:
                     <Button variant="ghost" onClick={close} disabled={pending}>
                         Cancelar
                     </Button>
-                    <Button variant="outline" onClick={() => save(false)} disabled={pending}>
+                    <Button variant="outline" onClick={() => save(false)} disabled={pending || tooLong}>
                         Salvar rascunho
                     </Button>
-                    <Button onClick={() => save(true)} disabled={pending}>
+                    <Button onClick={() => save(true)} disabled={pending || tooLong}>
                         Salvar e publicar
                     </Button>
                 </GlassModalFooter>

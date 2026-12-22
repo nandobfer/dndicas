@@ -7,7 +7,7 @@ import { transcribeAudio } from "@/lib/ai/transcribe"
 import { loadSessionTranscription, attributionAvailability, transcriptionAvailability } from "@/features/ai/server/session-transcription"
 import type { SessionTranscriptionSettings } from "@/features/ai/session-transcription"
 import { sessions, segments, transcripts, tracks, chunks, lines, type ChunkDoc, type LineDoc, type Recording, type Segment, type TrackDoc } from "../../../models/recordings"
-import { CHUNKING, chunkLines, needsBridge, planChunks, sharedAudio, speechRegions, splitRegion, trimHead, trimTail, type BorderSide, type Range } from "../../../recordings/transcript-chunking"
+import { chunkLines, needsBridge, planAudio, sharedAudio, trimHead, trimTail, type BorderSide, type Range } from "../../../recordings/transcript-chunking"
 import { normalizeSearch, type FailureCode, type TranscriptStatus, type Uncertain } from "../../../recordings/transcript-types"
 import { pathFor } from "../reconciliation"
 import { notify } from "../realtime"
@@ -256,21 +256,6 @@ async function expireTrack(track: TrackDoc, claim: string) {
     await tracks().updateOne({ _id: track._id, claim }, { $set: { state: track.state === "pending" ? "expired" : "partial" } })
 }
 
-/** Trechos da faixa (ms relativos): silêncios, segunda passada nas falas longas e o corte forçado do `planChunks`. */
-async function plan(file: string, length: number) {
-    const { silences, volume } = await analyze(file, length)
-    const regions: Range[] = []
-    for (const region of speechRegions(silences, length)) {
-        if (region.end - region.start <= CHUNKING.max) {
-            regions.push(region)
-            continue
-        }
-        const inner = await analyze(file, length, region, CHUNKING.refineSilence)
-        regions.push(...splitRegion(region, inner.silences))
-    }
-    return { chunks: planChunks(regions, length), volume }
-}
-
 async function processTrack(track: TrackDoc, claim: string, settings: SessionTranscriptionSettings, dir: string, signal: AbortSignal) {
     const [r, s] = await Promise.all([sessions().findOne({ _id: track.session }), segments().findOne({ _id: track._id, state: "ready" })])
     if (!r || !s || s.start === undefined || s.end === undefined || !mediaAvailable(r)) return expireTrack(track, claim)
@@ -285,7 +270,8 @@ async function processTrack(track: TrackDoc, claim: string, settings: SessionTra
     // Com a faixa já planejada, as falhas seguintes são contadas por trecho; o download voltou a funcionar.
     if (track.state === "planned" && track.attempts) await tracks().updateOne({ _id: track._id, claim }, { $set: { attempts: 0 } })
     if (track.state === "pending") {
-        const planned = await plan(file, s.end - s.start)
+        const length = s.end - s.start
+        const planned = await planAudio((window, silence) => (window ? analyze(file, length, window, silence) : analyze(file, length)), length)
         const docs: ChunkDoc[] = planned.chunks.map((c, n) => ({
             _id: `${track._id}:${n}`,
             session: r._id,

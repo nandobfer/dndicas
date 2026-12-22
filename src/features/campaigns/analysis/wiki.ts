@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { mergeAliases, nameKey, type JournalAlias } from "../journal/aliases"
-import { JOURNAL_ENTRY_KINDS, JOURNAL_LIMITS as L, statusesOf, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
+import { JOURNAL_LIMITS as L, JOURNAL_PROPOSAL_KINDS, statusesOf, type JournalEntryKind, type JournalEntryStatus } from "../journal/constants"
 
 /** Proposta de mudança no diário (DND-103): o que a máquina sugere e o que o mestre pode corrigir. Módulo puro. */
 export const wikiGroups = {
@@ -41,7 +41,7 @@ const line = (max: number) => z.string().trim().max(max, `Use até ${max} caract
 export const wikiEditSchema = z
     .strictObject({
         title: line(L.title).min(1, "Dê um título à entrada."),
-        kind: z.enum(JOURNAL_ENTRY_KINDS),
+        kind: z.enum(JOURNAL_PROPOSAL_KINDS),
         text: line(L.body),
         status: z.string().nullable(),
         aliases: z.array(z.strictObject({ name: line(L.alias).min(2, "Use ao menos 2 caracteres no apelido."), secret: z.boolean() })).max(L.aliases),

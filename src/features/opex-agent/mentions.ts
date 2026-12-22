@@ -32,5 +32,10 @@ export function parseMentionHref(href: string | undefined): { type: string; id: 
     if (!href?.startsWith(MENTION_HREF_PREFIX)) return null
     const [type, id] = href.slice(MENTION_HREF_PREFIX.length).split(":")
     if (!type || !id) return null
-    return { type: decodeURIComponent(type), id: decodeURIComponent(id) }
+    try {
+        return { type: decodeURIComponent(type), id: decodeURIComponent(id) }
+    } catch {
+        // Percentual malformado num link colado.
+        return null
+    }
 }

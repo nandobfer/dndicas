@@ -12,6 +12,7 @@ import { campaignRoutes } from "../routes"
 import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
 import { campaignJournalKey } from "./useCampaignJournal"
+import { campaignPlanKey } from "./useCampaignPlan"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
@@ -50,15 +51,21 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         const world = ({ campaignId }: { campaignId: string }) => {
             for (const section of ["world", "subjects"]) void client.invalidateQueries({ queryKey: [...campaignJournalKey(userId, campaignId), section] })
         }
-        const overviewEvents = [CAMPAIGN_EVENTS.table, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory, CAMPAIGN_EVENTS.analysis]
+        const overviewEvents = [CAMPAIGN_EVENTS.table, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory, CAMPAIGN_EVENTS.analysis, CAMPAIGN_EVENTS.plan]
         const overview = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: preparationOverviewKey(userId, campaignId) })
+        }
+        // O plano mostra o que o diário publicou e as cenas que cita.
+        const planEvents = [CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.scenes]
+        const plan = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignPlanKey(userId, campaignId) })
         }
         const characters = invalidate("characters"),
             maps = invalidate("maps"),
             editor = invalidate("editor"),
             npcs = invalidate("npcs"),
             analysis = invalidate("analysis"),
+            materials = invalidate("materials"),
             // A revisão compara as propostas com o diário de agora.
             journal = (event: { campaignId: string }) => {
                 invalidate("journal")(event)
@@ -78,7 +85,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.control, control)
         channel.bind(CAMPAIGN_EVENTS.journal, journal)
         channel.bind(CAMPAIGN_EVENTS.analysis, analysis)
+        channel.bind(CAMPAIGN_EVENTS.materials, materials)
         overviewEvents.forEach((event) => channel.bind(event, overview))
+        planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
         channel.bind(CAMPAIGN_EVENTS.revoked, lost)
         const unbindTable = bindTable(channel, client, userId)
@@ -118,6 +127,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
             channel.unbind(CAMPAIGN_EVENTS.recordingRevoked, revokeRecording)
             overviewEvents.forEach((event) => channel.unbind(event, overview))
+            planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))
             channel.unbind(CAMPAIGN_EVENTS.revoked, lost)
             channel.unbind(CAMPAIGN_EVENTS.characters, characters)
@@ -129,6 +139,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.control, control)
             channel.unbind(CAMPAIGN_EVENTS.journal, journal)
             channel.unbind(CAMPAIGN_EVENTS.analysis, analysis)
+            channel.unbind(CAMPAIGN_EVENTS.materials, materials)
             releaseChannel(name)
         }
     }, [userId, client, revoke])

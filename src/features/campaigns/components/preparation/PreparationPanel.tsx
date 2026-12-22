@@ -7,7 +7,7 @@ const variants: Variants = {
     shown: { opacity: 1, x: 0, transition: { duration: 0.2, ease: "easeOut" } },
 }
 
-export type PreparationTab = "overview" | "world" | "characters" | "npcs" | "maps" | "scenes" | "media"
+export type PreparationTab = "overview" | "timeline" | "world" | "materials" | "characters" | "npcs" | "maps" | "scenes" | "media"
 
 /** `scope` é o prefixo de IDs da instância de `CampaignPreparation`; a aba correspondente é `{scope}-tab-{id}`. */
 export function PreparationPanel({

@@ -1,8 +1,43 @@
 import type { JournalSearchGroup } from "@/features/campaign-shared/journal/SearchResults"
 import type { JournalAlias } from "./aliases"
+import type { JournalDetailField, JournalDetails } from "./details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "./constants"
 
 /** DTOs do diário das campanhas com mestre humano (DND-102). O jogador só recebe o que foi publicado para ele. */
+
+/** Dados do badge de uma entrada citada, já filtrados para o leitor (DND-125). */
+export interface JournalMentionDto {
+    id: string
+    kind: JournalEntryKind
+    title: string
+    status: JournalEntryStatus | null
+    portraitUrl: string | null
+}
+
+/** Opção do `@`: `alias` é o apelido que casou com a busca. */
+export interface JournalMentionOption extends JournalMentionDto {
+    alias: string | null
+}
+
+export type JournalParticipantDto = { count: number } & ({ entry: JournalMentionDto } | { monster: { id: string; name: string } })
+
+export interface JournalDetailsDto extends Pick<JournalDetails, "bond" | "motivation" | "roleplay" | "steps" | "reward" | "rarity"> {
+    location: JournalMentionDto | null
+    holder: JournalMentionDto | null
+    /** Só para o mestre. */
+    map: { id: string; name: string } | null
+    participants: JournalParticipantDto[]
+    /** Só para o mestre: os campos que vão para os jogadores. */
+    shared?: JournalDetailField[]
+}
+
+/** Tooltip de uma entrada: a própria entrada, com o começo do texto, a última aparição e a ficha que o leitor pode abrir. */
+export interface JournalPreviewDto {
+    entry: JournalEntryDto
+    imageUrl: string | null
+    lastSeen: { id: string; kind: JournalEntryKind; title: string } | null
+    sheet: { kind: "character" | "npc"; id: string; name: string; detail: string; revision: number } | null
+}
 
 export interface JournalRelationDto {
     entryId: string
@@ -43,6 +78,8 @@ export interface JournalEntryMasterDto {
     revision: number
     /** Apelidos que os jogadores nunca recebem. */
     secretAliases: string[]
+    /** Nomes citados que algum destinatário lerá sem ver a entrada: a confirmação de publicação avisa. */
+    unseen: string[]
 }
 
 export interface JournalEntryDto {
@@ -56,6 +93,13 @@ export interface JournalEntryDto {
     aliases: string[]
     relations: JournalRelationDto[]
     attachments: JournalAttachmentDto[]
+    /** Entradas citadas no texto, para os badges. */
+    mentions: JournalMentionDto[]
+    /** Imagens citadas no texto (`#diario-imagem:<id>`). */
+    images: JournalAttachmentDto[]
+    /** Miniaturas do catálogo citado no texto e nos participantes, por `Tipo:id`; ausente quando não há nenhuma. */
+    catalogImages?: Record<string, string>
+    details: JournalDetailsDto | null
     /** Ficha vinculada: só para o mestre; o jogador recebe sempre `null`, sem sinal de que ela existe. */
     subject: JournalSubjectDto | null
     /** Retrato da ficha para o mestre; para o jogador, a cópia feita na publicação. */
@@ -82,6 +126,18 @@ export interface JournalEntryDraftDto {
     catalog: { kind: JournalCatalogKind; id: string; name: string | null } | null
     sources: { kind: "recording"; recordingId: string; at: number | null; lineId: string | null }[]
     timeline: { order: number; label: string } | null
+    details: JournalDetails | null
+    /** Nome do mapa escolhido nos detalhes; nulo quando não há mapa ou ele foi arquivado. */
+    mapName: string | null
+    /** Entradas citadas no texto, nas relações e nos detalhes, e as imagens do texto, para o editor mostrar os badges. */
+    mentions: JournalMentionDto[]
+    images: JournalAttachmentDto[]
+    /** Miniaturas do catálogo citado no texto e nos participantes, por `Tipo:id`; ausente quando não há nenhuma. */
+    catalogImages?: Record<string, string>
+    /** Nome dos monstros do catálogo entre os participantes; vazio = saiu do catálogo. */
+    monsters: Record<string, string>
+    /** Nomes que viraram texto ao salvar: o destino não existe nesta campanha. */
+    removedLinks?: string[]
     visibility: { mode: JournalVisibilityMode; memberIds: string[] }
     revision: number
 }
@@ -104,6 +160,8 @@ export interface JournalStateDto {
     situation: string
     pendingDecision: string
     publishedAt: string | null
+    mentions: JournalMentionDto[]
+    catalogImages?: Record<string, string>
     /** Só para o mestre: rascunho e se difere do publicado. */
     draft?: { scene: string; location: string; situation: string; pendingDecision: string; dirty: boolean; revision: number }
 }
@@ -112,6 +170,8 @@ export interface JournalNoteDto {
     id: string
     title: string
     body: string
+    mentions: JournalMentionDto[]
+    catalogImages?: Record<string, string>
     entry: { id: string; kind: JournalEntryKind; title: string } | null
     sharedWithMaster: boolean
     /** `true` quando é a nota de outro membro compartilhada com o mestre (somente leitura). */

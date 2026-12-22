@@ -131,6 +131,7 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
             ...item.evidence.map(({ at, lineId }) => ({ kind: "recording" as const, recordingId: item.session, at, lineId })),
         ]),
         timeline: draft?.timeline ? { order: draft.timeline.order, label: draft.timeline.label ?? "" } : content.timeline ? { order: content.timeline.order ?? (await nextOrder(viewer.campaignId, session)), label: content.timeline.label } : null,
+        details: draft?.details ?? null,
         // A entrada que já existe mantém quem a vê; a nova segue a escolha feita na revisão.
         visibility: before ? { mode: before.visibility.mode, memberIds: [...before.visibility.memberIds] } : { mode: item.visibility.mode, memberIds: item.visibility.memberIds },
     })

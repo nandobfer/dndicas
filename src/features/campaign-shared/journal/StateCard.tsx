@@ -51,10 +51,14 @@ interface Props {
     footer?: ReactNode
     className?: string
     headerActions?: ReactNode
+    /** Texto dos campos com recursos próprios da campanha (menções, blocos); sem ele, Markdown comum. */
+    renderText?: (text: string) => ReactNode
 }
 
+const plainMarkdown = (text: string) => <Markdown lineAction={null}>{text}</Markdown>
+
 /** Card "Situação atual": cena, local, situação e a decisão aguardada em destaque. */
-export function StateCard({ state, color, emptyText, badge, extra, collapsible = false, footer, className, headerActions }: Props) {
+export function StateCard({ state, color, emptyText, badge, extra, collapsible = false, footer, className, headerActions, renderText = plainMarkdown }: Props) {
     const itemVariants = useStateItemVariants()
     const filled = JOURNAL_STATE_FIELDS.filter((field) => state[field.key].trim())
     const byKey = (key: StateField) => filled.find((field) => field.key === key)
@@ -81,7 +85,7 @@ export function StateCard({ state, color, emptyText, badge, extra, collapsible =
                                         {field.label}
                                     </dt>
                                     <dd className={cn("text-sm leading-relaxed text-white/90", key === "location" && "font-medium text-white")}>
-                                        <Markdown lineAction={null}>{state[key]}</Markdown>
+                                        {renderText(state[key])}
                                     </dd>
                                 </div>
                             </motion.div>
@@ -98,7 +102,7 @@ export function StateCard({ state, color, emptyText, badge, extra, collapsible =
                                 <Signpost className="h-3.5 w-3.5" aria-hidden /> Decisão aguardada
                             </dt>
                             <dd className="mt-1 text-sm font-medium leading-relaxed text-white">
-                                <Markdown lineAction={null}>{state.pendingDecision}</Markdown>
+                                {renderText(state.pendingDecision)}
                             </dd>
                         </motion.div>
                     )}

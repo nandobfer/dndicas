@@ -1,13 +1,9 @@
 "use client"
 
-import { useMemo, type ReactNode } from "react"
-import { MarkdownLinkContext, type MarkdownLinkResolver } from "@/components/ui/opex/markdown-links"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { rarityColors } from "@/lib/config/colors"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, type JournalEntryStatus } from "../../journal/constants"
-import { parseJournalLink } from "../../journal/links"
 import type { JournalEntryDto } from "../../journal/types"
-import { CampaignJournalTargetLink } from "./journal-navigation"
 
 const STATUS_COLORS: Record<JournalEntryStatus, string> = {
     active: rarityColors.rare,
@@ -60,34 +56,4 @@ export function TagList({ tags }: { tags: string[] }) {
             ))}
         </ul>
     )
-}
-
-/**
- * Links internos do Markdown do diário (`#diario:<tipo>:<id>`, `#diario-nota:<id>`): viram o link do diário (na janela,
- * trocam a aba sem sair da mesa). O servidor já trocou por texto puro o que o leitor não vê.
- */
-export function JournalMarkdownLinks({ campaignId, children }: { campaignId: string; children: ReactNode }) {
-    const resolver = useMemo<MarkdownLinkResolver>(
-        () => ({
-            render: (href, label) => {
-                const target = parseJournalLink(href)
-                if (!target) return null
-                const className = "text-primary underline underline-offset-2 hover:text-primary/80"
-                if ("noteId" in target) {
-                    return (
-                        <CampaignJournalTargetLink campaignId={campaignId} target={{ noteId: target.noteId }} className={className} data-testid="journal-internal-link">
-                            {label}
-                        </CampaignJournalTargetLink>
-                    )
-                }
-                return (
-                    <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: target.entryId, kind: target.kind ?? "reference" }} className={className} data-testid="journal-internal-link">
-                        {label}
-                    </CampaignJournalTargetLink>
-                )
-            },
-        }),
-        [campaignId],
-    )
-    return <MarkdownLinkContext.Provider value={resolver}>{children}</MarkdownLinkContext.Provider>
 }

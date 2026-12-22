@@ -46,11 +46,11 @@ const failure = (status: number, error = "falhou") => Object.assign(new Error(er
 
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
-const zero = { character: 0, npc: 0, faction: 0, location: 0, item: 0, quest: 0, event: 0, clue: 0, secret: 0 }
-const master = { visibility: { mode: "master" as const, memberIds: [] }, published: false, dirty: true, version: 0, revision: 3, secretAliases: [] }
+const zero = { character: 0, npc: 0, faction: 0, location: 0, item: 0, quest: 0, event: 0, clue: 0, secret: 0, encounter: 0 }
+const master = { visibility: { mode: "master" as const, memberIds: [] }, published: false, dirty: true, version: 0, revision: 3, secretAliases: [], unseen: [] }
 
 const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
-    id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, sources: [], timeline: null, publishedAt: null, master, ...over,
+    id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, sources: [], timeline: null, publishedAt: null, mentions: [], images: [], details: null, master, ...over,
 })
 const record = (over: Partial<WorldRecordDto> = {}): WorldRecordDto => ({ entry: entry(), imageUrl: null, catalog: null, sheet: null, sheetRemoved: false, removedRelations: [], duplicates: [], ...over })
 const faction = record({ entry: entry({ id: ID(2), kind: "faction", status: null, title: "Mão Negra", body: "Guilda secreta." }) })
@@ -70,9 +70,9 @@ beforeEach(() => {
     vi.clearAllMocks()
     window.sessionStorage.clear()
     window.history.replaceState(null, "", "/campanhas/c1/preparacao")
-    const state = { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", publishedAt: null, draft: { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", dirty: false, revision: 1 } }
+    const state = { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", mentions: [], publishedAt: null, draft: { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", dirty: false, revision: 1 } }
     summary = { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: true, myMemberId: "m1", counts: { ...zero, chapter: 0, relation: 0, reference: 0, notes: 0, images: 0 }, state, activeQuests: [], members: [] }
-    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", published: true }, scene: { id: "s1", name: "Porto" }, counts: { ...zero, npc: 1 }, pending: [], recent: [], next: "record" }
+    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", published: true }, scene: { id: "s1", name: "Porto" }, nextSession: null, counts: { ...zero, npc: 1 }, pending: [], recent: [], next: "record" }
     records = [record(), faction]
     detail = { ...record(), incoming: [] }
     unlinked = []
@@ -96,7 +96,7 @@ beforeEach(() => {
         if (url === "/campaigns/c1/world/unlinked") return ok(unlinked)
         if (url === "/campaigns/c1/world/matches") return ok(matches)
         if (url === `/campaigns/c1/journal/entries/${ID(1)}/draft`)
-            return ok({ id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, visibility: { mode: "master", memberIds: [] }, revision: 3 } satisfies JournalEntryDraftDto)
+            return ok({ id: ID(1), kind: "npc", status: "alive", title: "Bartolomeu", body: "Taverneiro gordo.", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "master", memberIds: [] }, revision: 3 } satisfies JournalEntryDraftDto)
         if (url === "/campaigns/c1/journal/entries" || url === "/campaigns/c1/journal/recordings") return ok({ items: [], next: null })
         throw failure(500, `rota inesperada ${url}`)
     })
@@ -125,11 +125,10 @@ const openWorld = async (ui: ReactElement = <Windowed />) => {
 }
 
 describe("áreas da central", () => {
-    it("o mestre recebe Visão geral e Mundo antes das áreas de sempre, sem áreas que ainda não existem", async () => {
+    it("o mestre recebe Visão geral, Linha do tempo, Mundo e Materiais antes das áreas de sempre, sem áreas que ainda não existem", async () => {
         renderWithQueryClient(<Windowed />)
-        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Mundo", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
+        expect(screen.getAllByRole("tab").map((element) => element.textContent)).toEqual(["Visão geral", "Linha do tempo", "Mundo", "Materiais", "Personagens", "NPCs", "Mapas", "Cenas", "Biblioteca"])
         expect(await screen.findByText("Registre alguém do seu mundo")).toBeTruthy()
-        expect(screen.queryByText(/Próxima sessão|Linha do tempo|Materiais/)).toBeNull()
     })
 
     it("sem navegação (lobby e combate) continuam as cinco abas e nada do mundo é consultado", () => {
@@ -200,6 +199,22 @@ describe("área atual com registro guardado", () => {
 })
 
 describe("visão geral", () => {
+    it("mostra a próxima sessão planejada e a abre na linha do tempo; sem plano, convida a planejar", async () => {
+        const item = "00000000-0000-4000-8000-000000000001"
+        overview = { ...overview, nextSession: { id: item, title: "Baile de máscaras", summary: "O duque chega.", chapter: "A corte", prepared: true } }
+        renderWithQueryClient(<Windowed />)
+        const block = await screen.findByRole("region", { name: "Próxima sessão" })
+        expect(within(block).getByText("A corte · Preparada")).toBeTruthy()
+        fireEvent.click(within(block).getByRole("button", { name: "Baile de máscaras" }))
+        await waitFor(() => expect(screen.getByRole("tab", { name: "Linha do tempo" }).getAttribute("aria-selected")).toBe("true"))
+        cleanup()
+        window.sessionStorage.clear()
+
+        overview = { ...overview, nextSession: null }
+        renderWithQueryClient(<Windowed />)
+        expect(await screen.findByRole("button", { name: "Planejar na linha do tempo" })).toBeTruthy()
+    })
+
     it("mostra o rascunho do mestre, e não a situação publicada, dizendo o que o grupo vê", async () => {
         const published = { ...summary.state, scene: "O grupo está na taverna.", publishedAt: "2026-01-01T00:00:00.000Z" }
         const draft = { ...summary.state.draft!, scene: "O grupo está no porto.", dirty: true }
