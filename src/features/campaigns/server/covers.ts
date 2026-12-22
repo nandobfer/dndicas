@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { lookup } from "node:dns/promises"
-import { BlockList, isIP } from "node:net"
-import axios from "axios"
 import mongoose from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
+import { safeFetch, SafeFetchError } from "@/lib/net/safe-fetch"
 import { deleteFile, uploadFile, getFileObject } from "@/lib/storage/s3"
 import { requireCampaignMember, requireCampaignOwner } from "./access"
 import { changed } from "./realtime"
@@ -78,28 +76,12 @@ async function storeCampaignImage(key: string, bytes: Buffer, contentType: strin
     await uploadFile(key, bytes, type)
 }
 
-const reserved = new BlockList()
-for (const cidr of ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
-    "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3"]) {
-    const [address, bits] = cidr.split("/")
-    reserved.addSubnet(address, Number(bits))
-}
-
 export async function copyCatalogPortrait(url: string, key: string) {
-    const limit = 5 * 1024 * 1024
     try {
-        const remote = new URL(url)
-        if (!/^https?:$/.test(remote.protocol) || remote.port || remote.username || remote.password || isIP(remote.hostname) || remote.hostname.startsWith("[")) throw invalid()
-        // Fixe o IP público validado na própria conexão, sem segunda resolução ou redirecionamento.
-        const target = await lookup(remote.hostname, { family: 4 })
-        if (target.family !== 4 || reserved.check(target.address)) throw invalid()
-        const response = await axios.get<Buffer>(remote.href, {
-            adapter: "http", proxy: false, maxRedirects: 0, family: 4, lookup: async () => target,
-            signal: AbortSignal.timeout(10000), responseType: "arraybuffer", maxContentLength: limit,
-        })
-        await storeCampaignImage(key, response.data, String(response.headers["content-type"]).split(";")[0].trim().toLowerCase())
+        const { bytes, contentType } = await safeFetch(url, { maxBytes: 5 * 1024 * 1024, timeoutMs: 10000 })
+        await storeCampaignImage(key, bytes, contentType)
     } catch (err) {
-        logger.warn({ reason: err instanceof Error ? err.name : "erro", status: axios.isAxiosError(err) ? err.response?.status : undefined }, "Falha ao copiar retrato do catálogo para a campanha")
+        logger.warn({ reason: err instanceof SafeFetchError ? err.code : err instanceof Error ? err.name : "erro", status: err instanceof SafeFetchError ? err.status : undefined }, "Falha ao copiar retrato do catálogo para a campanha")
         throw new DomainError(502, "Não foi possível copiar o retrato do catálogo.", "PORTRAIT_UNAVAILABLE")
     }
 }
