@@ -4,6 +4,7 @@ import {
     AI_INTEGRATION_IDS,
     AI_PERMISSIONS,
     CAMPAIGN_MATERIALS_JOB_ID,
+    CAMPAIGN_STRUCTURE_JOB_ID,
     DEFAULT_CRON_JOBS,
     ENGRAMIND_AGENT_TOKEN_FIELDS,
     ENGRAMIND_CAMPAIGN_SYNC_JOB_ID,
@@ -109,6 +110,7 @@ describe("catálogo das integrações do DnDicas sobre @nandobfer/integracoes (D
             [MADDOX_COMBAT_PREP_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
             [MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID, { type: "interval", minutes: 1 }],
             [CAMPAIGN_MATERIALS_JOB_ID, { type: "interval", minutes: 1 }],
+            [CAMPAIGN_STRUCTURE_JOB_ID, { type: "interval", minutes: 1 }],
         ])
         expect(DEFAULT_CRON_JOBS.find((job) => job.id === MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID)?.enabled).toBe(true)
     })

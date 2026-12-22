@@ -9,7 +9,7 @@ import { loadCast } from "../recordings/transcription/attribution"
  * Registros da campanha com que a análise compara nomes (DND-103): entradas do diário e, sem entrada, personagens e NPCs.
  * Da preparação sai só o nome: ficha, estatísticas e notas do mestre nunca entram aqui.
  */
-export async function loadRecords(campaignId: string, recording: string, session: ClientSession | null = null): Promise<WikiRecord[]> {
+export async function loadRecords(campaignId: string, recording: string | null, session: ClientSession | null = null): Promise<WikiRecord[]> {
     const [docs, cast] = await Promise.all([
         // O encontro é preparado pelo mestre: a análise não o propõe nem o usa como destino.
         JournalEntries.find({ campaignId, deletedAt: null, kind: { $ne: "encounter" } })
@@ -18,7 +18,8 @@ export async function loadRecords(campaignId: string, recording: string, session
             .limit(2000)
             .session(session)
             .lean<JournalEntryDoc[]>(),
-        loadCast(campaignId, recording),
+        // Sem gravação (DND-128), só não há os papéis de quem participou dela.
+        loadCast(campaignId, recording ?? ""),
     ])
     const people = [...cast.characters.map((c) => ({ kind: "character" as const, id: c.id, label: c.label })), ...cast.npcs.map((n) => ({ kind: "npc" as const, id: n.id, label: n.label }))]
     const linked = new Set<string>()

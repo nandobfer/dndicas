@@ -47,6 +47,34 @@ export type StructureItemStatus = (typeof STRUCTURE_ITEM_STATUSES)[number]
 export const STRUCTURE_ALERTS = ["reference", "gone"] as const
 export type StructureAlert = (typeof STRUCTURE_ALERTS)[number]
 
+/** `canceled`: o mestre parou; o que já tinha sido lido fica guardado e não é pago de novo. */
+export const STRUCTURE_STATES = ["running", "ready", "failed", "canceled"] as const
+export type StructureState = (typeof STRUCTURE_STATES)[number]
+
+/** Etapas na ordem em que o mestre as vê. */
+export const STRUCTURE_STAGES = ["read", "foundation", "cast", "outline", "milestones", "check"] as const
+export type StructureStage = (typeof STRUCTURE_STAGES)[number]
+export const STRUCTURE_STAGE_LABELS: Record<StructureStage, string> = {
+    read: "Lendo os materiais",
+    foundation: "Escrevendo a história",
+    cast: "Montando o elenco",
+    outline: "Organizando os capítulos",
+    milestones: "Definindo os marcos",
+    check: "Conferindo tudo",
+}
+
+/** Motivos fixos de falha: a mensagem do provedor nunca aparece. */
+export const STRUCTURE_FAILURES = {
+    unavailable: "O Estruturador de campanhas está desligado ou sem conexão. Peça a quem administra o Dndicas para conferir em Integrações › Agentes.",
+    provider: "O serviço de IA falhou. Tente de novo: o que já ficou pronto é aproveitado.",
+    timeout: "A IA demorou demais. Tente de novo: o que já ficou pronto é aproveitado.",
+    invalid: "A IA respondeu de um jeito que não dá para usar. Tente de novo.",
+    access: "A estruturação parou porque a campanha foi arquivada ou o acesso mudou.",
+    empty: "Os materiais escolhidos não têm texto lido e não há uma ideia escrita. Escolha outro material ou escreva uma ideia.",
+    internal: "Algo deu errado. Tente de novo.",
+} as const
+export type StructureFailure = keyof typeof STRUCTURE_FAILURES
+
 export const STRUCTURE_LIMITS = {
     idea: 12_000,
     houseRules: 8000,
@@ -69,4 +97,7 @@ export const STRUCTURE_LIMITS = {
     milestones: 6,
     cast: 150,
     level: 20,
+    contradictions: 20,
+    /** Texto do diário enviado para identificar quem é citado. */
+    identify: 20_000,
 } as const
