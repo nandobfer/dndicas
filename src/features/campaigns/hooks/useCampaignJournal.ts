@@ -124,8 +124,11 @@ export function useCampaignJournalSearch(campaignId: string, term: string) {
 
 const operation = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(16)}-0000-4000-8000-${Math.random().toString(16).slice(2, 14).padEnd(12, "0")}`)
 
+const responseOf = (error: unknown) => (error as { response?: { status?: number; data?: { code?: string } } } | null)?.response
+/** A ficha escolhida já é de outro registro (409 que salvar por cima não resolve). */
+const isSubjectLinked = (error: unknown) => responseOf(error)?.data?.code === "SUBJECT_LINKED"
 /** Conflito de revisão (409): o editor mantém o rascunho e avisa. */
-export const isJournalConflict = (error: unknown) => (error as { response?: { status?: number } } | null)?.response?.status === 409
+export const isJournalConflict = (error: unknown) => responseOf(error)?.status === 409 && !isSubjectLinked(error)
 
 /** Para as ações sem diálogo próprio de conflito: o 409 nunca passa em silêncio. */
 export const toastJournalConflict = (error: unknown) => {

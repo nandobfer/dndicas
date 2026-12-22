@@ -4,7 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { dbConnect, recordAudit } from "@/lib/db"
 import type { AcaoAuditoriaTipo } from "@/lib/audit/record"
 import { copyFile } from "@/lib/storage/s3"
-import { MemberModel } from "../../models"
+import { CampaignModel, MemberModel } from "../../models"
 import { Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
 import { sessions } from "../../models/recordings"
@@ -15,6 +15,7 @@ import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryPage, JournalVersionDto } from "../../journal/types"
 import { missing, requireActiveCampaign } from "../access"
 import { cleanup } from "../covers"
+import { catalogNames } from "./catalog"
 import { entryDraftDto, entryDtos, searchText } from "./dto"
 import { notifyJournal } from "./realtime"
 import { journalVisibilityFilter, kindField, loadViewer, recentSort, recordingFilter, type JournalViewer } from "./visibility"
@@ -45,23 +46,49 @@ function contentFrom(input: JournalEntryInput): JournalEntryContent {
         relations: input.relations,
         attachments: [...new Set(input.attachments)],
         subject: input.subject,
+        catalog: input.catalog,
         sources: input.sources,
         timeline: input.timeline,
         search: searchText(base),
     }
 }
 
-/** Confere que as referências do rascunho existem nesta campanha (outra campanha nunca passa). */
-async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, selfId: string | null, session: ClientSession) {
+type Subject = JournalEntryContent["subject"]
+const sameSubject = (a: Subject | undefined, b: Subject | undefined) => (a ? `${a.kind}:${a.id}` : null) === (b ? `${b.kind}:${b.id}` : null)
+
+/**
+ * Uma ficha da mesa pertence a um só registro. Roda quando o vínculo muda e incrementa a revisão da campanha: duas gravações
+ * simultâneas da mesma ficha colidem, e a segunda, refeita, encontra a primeira.
+ */
+export async function claimSubject(viewer: Pick<JournalViewer, "campaignId">, subject: NonNullable<Subject>, selfId: string | null, session: ClientSession) {
+    const other = await JournalEntries.findOne({ campaignId: viewer.campaignId, deletedAt: null, "draft.subject.id": subject.id, "draft.subject.kind": subject.kind, ...(selfId ? { _id: { $ne: selfId } } : {}) })
+        .select({ "draft.title": 1 })
+        .session(session)
+        .lean<Pick<JournalEntryDoc, "_id" | "draft">>()
+    if (other) throw new DomainError(409, `Esta ficha já pertence ao registro “${other.draft.title}”.`, "SUBJECT_LINKED", { entryId: String(other._id) })
+    await CampaignModel.updateOne({ _id: viewer.campaignId }, { $inc: { revision: 1 } }, { session })
+}
+
+/**
+ * Confere que as referências do rascunho existem nesta campanha (outra campanha nunca passa). Relação, vínculo e origem que
+ * já estavam no rascunho podem ter sido removidos depois: não impedem salvar outra alteração.
+ */
+async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, before: JournalEntryDoc | null, session: ClientSession) {
+    const selfId = before ? String(before._id) : null
     const relations = [...new Set(input.relations.map((relation) => relation.entryId))].filter((id) => id !== selfId)
     if (relations.length !== input.relations.filter((relation) => relation.entryId !== selfId).length) throw invalid("Há relações repetidas.")
-    if (relations.length && (await JournalEntries.countDocuments({ campaignId: viewer.campaignId, deletedAt: null, _id: { $in: relations } }).session(session)) !== relations.length) throw invalid("Uma relação aponta para uma entrada que não existe mais.")
+    const kept = new Set(before?.draft.relations.map((relation) => relation.entryId))
+    const added = relations.filter((id) => !kept.has(id))
+    if (added.length && (await JournalEntries.countDocuments({ campaignId: viewer.campaignId, deletedAt: null, _id: { $in: added } }).session(session)) !== added.length) throw invalid("Uma relação aponta para uma entrada que não existe mais.")
     const assets = [...new Set(input.attachments)]
     if (assets.length && (await Assets.countDocuments({ campaignId: viewer.campaignId, status: "ready", _id: { $in: assets } }).session(session)) !== assets.length) throw invalid("Um anexo não está mais na biblioteca da campanha.")
-    if (input.subject) {
+    if (input.subject && !sameSubject(input.subject, before?.draft.subject)) {
         const model = input.subject.kind === "character" ? Characters : Npcs
         if (!(await (model as typeof Npcs).exists({ _id: input.subject.id, campaignId: viewer.campaignId, active: true }).session(session))) throw invalid("O personagem ou NPC vinculado não existe mais.")
+        await claimSubject(viewer, input.subject, selfId, session)
     }
+    const catalog = input.catalog
+    if (catalog && (catalog.kind !== before?.draft.catalog?.kind || catalog.id !== before.draft.catalog.id) && !(await catalogNames([catalog], session)).size) throw invalid("Esta origem não está mais no catálogo.")
     const recordings = [...new Set(input.sources.map((source) => source.recordingId))]
     if (recordings.length && (await sessions().countDocuments({ ...recordingFilter(viewer), _id: { $in: recordings } }, { session })) !== recordings.length) throw invalid("Uma sessão gravada citada não está disponível.")
     const members = [...new Set(input.visibility.memberIds)]
@@ -110,7 +137,9 @@ export async function getEntry(viewer: JournalViewer, entryId: string) {
 
 export async function getEntryDraft(viewer: JournalViewer, entryId: string) {
     if (!viewer.owner) throw missing()
-    return entryDraftDto(await findVisibleEntry(viewer, entryId))
+    const doc = await findVisibleEntry(viewer, entryId)
+    const { catalog } = doc.draft
+    return entryDraftDto(doc, catalog ? ((await catalogNames([catalog])).get(`${catalog.kind}:${catalog.id}`)?.name ?? null) : null)
 }
 
 /** Cria dentro de uma transação do mestre já aberta. A mesma operação devolve a entrada já criada. */
@@ -143,7 +172,7 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
     const before = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
     if (!before) throw missing()
     if (before.revision !== revision) throw conflict()
-    await checkReferences(viewer, input, entryId, session)
+    await checkReferences(viewer, input, before, session)
     const visibility = visibilityOf(input)
     const updated = await JournalEntries.updateOne(
         { _id: entryId, revision },
@@ -202,6 +231,8 @@ function publicContent(draft: JournalEntryContent): JournalEntryContent {
     return {
         ...draft,
         ...base,
+        // De onde o mestre tirou a criatura ou o item pode ser spoiler: fica só no rascunho.
+        catalog: undefined,
         relations: draft.relations.map((relation) => ({ entryId: relation.entryId, label: hide(relation.label ?? "") })),
         timeline: draft.timeline ? { order: draft.timeline.order, label: hide(draft.timeline.label ?? "") } : null,
         search: searchText(base),
@@ -293,6 +324,7 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         const snapshot = await JournalVersions.findOne({ campaignId: viewer.campaignId, entryId, version }).session(session).lean()
         if (!snapshot) throw missing()
         const { kind, ...draft } = snapshot.snapshot
+        if (draft.subject && !sameSubject(draft.subject, doc.draft.subject)) await claimSubject(viewer, draft.subject, entryId, session)
         await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind: kind ?? doc.kind, draft, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         return viewer
     })

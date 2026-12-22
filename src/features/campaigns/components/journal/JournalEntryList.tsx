@@ -1,6 +1,6 @@
 "use client"
 
-import { BookMarked, BookOpen, Gem, MapPin, Plus, ScrollText, Shield, UserRound, Users, type LucideIcon } from "lucide-react"
+import { BookMarked, BookOpen, Gem, KeyRound, MapPin, Plus, ScrollText, Search, Shield, UserRound, Users, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { JournalListState, LoadMore, SeekNotice } from "@/features/campaign-shared/journal/JournalLists"
@@ -23,6 +23,8 @@ export const KIND_ICONS: Record<JournalEntryKind, LucideIcon> = {
     item: Gem,
     relation: BookOpen,
     reference: BookOpen,
+    clue: Search,
+    secret: KeyRound,
 }
 
 const EMPTY_TEXTS: Record<JournalEntryKind, string> = {
@@ -36,6 +38,8 @@ const EMPTY_TEXTS: Record<JournalEntryKind, string> = {
     item: "Nenhum item documentado ainda.",
     relation: "Nenhuma relação anotada ainda.",
     reference: "Nenhuma referência anotada ainda.",
+    clue: "Nenhuma pista revelada ainda.",
+    secret: "Nenhum segredo revelado ainda.",
 }
 
 export function StatusFilter({ kind, value, onChange }: { kind: JournalEntryKind; value: JournalStatusFilter; onChange: (value: JournalStatusFilter) => void }) {

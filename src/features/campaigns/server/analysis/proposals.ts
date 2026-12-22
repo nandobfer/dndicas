@@ -124,6 +124,7 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
         relations: merged.filter((relation, i) => merged.findIndex((other) => other.entryId === relation.entryId) === i).slice(0, L.relations),
         attachments: [...new Set([...(draft?.attachments ?? []), ...content.attachments])].slice(0, L.attachments),
         subject: draft ? (draft.subject ? { kind: draft.subject.kind, id: draft.subject.id } : null) : (record?.subject ?? null),
+        catalog: draft?.catalog ? { kind: draft.catalog.kind, id: draft.catalog.id } : null,
         sources: uniqueSources([
             ...(draft?.sources ?? []).map((s) => ({ kind: "recording" as const, recordingId: s.recordingId, at: s.at ?? null, lineId: s.lineId ?? null })),
             ...item.evidence.map(({ at, lineId }) => ({ kind: "recording" as const, recordingId: item.session, at, lineId })),

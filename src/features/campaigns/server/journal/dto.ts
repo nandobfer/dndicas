@@ -130,7 +130,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[]):
 }
 
 /** Rascunho cru para o editor do mestre. */
-export function entryDraftDto(doc: JournalEntryDoc): JournalEntryDraftDto {
+export function entryDraftDto(doc: JournalEntryDoc, catalogName: string | null = null): JournalEntryDraftDto {
     const d = doc.draft
     return {
         id: String(doc._id),
@@ -143,6 +143,7 @@ export function entryDraftDto(doc: JournalEntryDoc): JournalEntryDraftDto {
         relations: d.relations.map((relation) => ({ entryId: relation.entryId, label: relation.label ?? "" })),
         attachments: [...d.attachments],
         subject: d.subject ? { kind: d.subject.kind, id: d.subject.id } : null,
+        catalog: d.catalog ? { kind: d.catalog.kind, id: d.catalog.id, name: catalogName } : null,
         sources: d.sources.map((source) => ({ kind: "recording", recordingId: source.recordingId, at: source.at ?? null, lineId: source.lineId ?? null })),
         timeline: d.timeline ? { order: d.timeline.order, label: d.timeline.label ?? "" } : null,
         visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },

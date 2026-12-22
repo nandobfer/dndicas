@@ -1,6 +1,6 @@
 /** Diário das campanhas com mestre humano (DND-102): tipos de entrada, situações, abas e limites. */
 
-export const JOURNAL_ENTRY_KINDS = ["chapter", "event", "character", "npc", "location", "faction", "quest", "item", "relation", "reference"] as const
+export const JOURNAL_ENTRY_KINDS = ["chapter", "event", "character", "npc", "location", "faction", "quest", "item", "relation", "reference", "clue", "secret"] as const
 export type JournalEntryKind = (typeof JOURNAL_ENTRY_KINDS)[number]
 
 export const JOURNAL_ENTRY_KIND_LABELS: Record<JournalEntryKind, string> = {
@@ -14,6 +14,8 @@ export const JOURNAL_ENTRY_KIND_LABELS: Record<JournalEntryKind, string> = {
     item: "Item",
     relation: "Relação",
     reference: "Referência",
+    clue: "Pista",
+    secret: "Segredo",
 }
 
 /** Situação: missões e personagens/NPCs; os demais tipos não usam. */
@@ -40,6 +42,14 @@ export function statusesOf(kind: JournalEntryKind): readonly JournalEntryStatus[
     return []
 }
 
+/** Origem no catálogo de regras (só o mestre a conhece): qual catálogo serve a cada tipo de registro. */
+export const JOURNAL_CATALOG_KINDS = ["monster", "item"] as const
+export type JournalCatalogKind = (typeof JOURNAL_CATALOG_KINDS)[number]
+export function catalogKindOf(kind: JournalEntryKind): JournalCatalogKind | null {
+    if (kind === "npc" || kind === "character") return "monster"
+    return kind === "item" ? "item" : null
+}
+
 /** Visibilidade da entrada: o grupo todo, destinatários escolhidos ou só o mestre. */
 export const JOURNAL_VISIBILITY_MODES = ["party", "members", "master"] as const
 export type JournalVisibilityMode = (typeof JOURNAL_VISIBILITY_MODES)[number]
@@ -62,10 +72,12 @@ export const JOURNAL_KIND_TAB: Record<JournalEntryKind, CampaignJournalTab> = {
     item: "itens",
     relation: "anotacoes",
     reference: "anotacoes",
+    clue: "anotacoes",
+    secret: "anotacoes",
 }
 
-/** Tipos listados na aba Anotações (acontecimentos, relações e referências). */
-export const JOURNAL_NOTE_KINDS = ["event", "relation", "reference"] as const satisfies readonly JournalEntryKind[]
+/** Tipos listados na aba Anotações (acontecimentos, relações, referências, pistas e segredos). */
+export const JOURNAL_NOTE_KINDS = ["event", "relation", "reference", "clue", "secret"] as const satisfies readonly JournalEntryKind[]
 export type JournalNoteKind = (typeof JOURNAL_NOTE_KINDS)[number]
 
 export const JOURNAL_LIMITS = {

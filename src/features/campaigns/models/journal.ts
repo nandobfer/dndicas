@@ -1,6 +1,6 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { JournalAlias } from "../journal/aliases"
-import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
+import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 
 /**
  * Diário das campanhas com mestre humano (DND-102). A entrada tem o rascunho do mestre (`draft`) e o snapshot publicado
@@ -25,6 +25,8 @@ export interface JournalEntryContent {
     attachments: string[]
     /** `name` e `portraitKey` só existem na publicação: cópia do momento em que o mestre publicou, nunca os dados atuais. */
     subject: { kind: "character" | "npc"; id: string; name?: string; portraitKey?: string | null } | null
+    /** Origem no catálogo de regras: privada do mestre, nunca vai para a publicação. Ausente nas entradas anteriores à DND-124. */
+    catalog?: { kind: JournalCatalogKind; id: string } | null
     sources: JournalSource[]
     timeline: { order: number; label: string } | null
     /** Título, corpo, tags e apelidos sem acentos, para a busca. */
@@ -74,7 +76,7 @@ const entry = new Schema<JournalEntryDoc>(
     {
         campaignId: { type: String, required: true },
         kind: { type: String, required: true },
-        draft: { type: new Schema(content, { _id: false }), required: true },
+        draft: { type: new Schema({ ...content, catalog: { type: { _id: false, kind: String, id: String }, default: null } }, { _id: false }), required: true },
         publication: { type: new Schema({ ...content, kind: String, version: Number, publishedAt: Date }, { _id: false }), default: null },
         visibility: { type: new Schema({ mode: { type: String, required: true }, memberIds: { type: [String], default: [] } }, { _id: false }), required: true },
         revision: { type: Number, default: 1 },
@@ -89,6 +91,8 @@ const entry = new Schema<JournalEntryDoc>(
 entry.index({ campaignId: 1, kind: 1, deletedAt: 1, "publication.publishedAt": -1 })
 entry.index({ campaignId: 1, "publication.kind": 1, deletedAt: 1, "publication.publishedAt": -1 })
 entry.index({ campaignId: 1, "visibility.memberIds": 1 })
+entry.index({ campaignId: 1, "draft.subject.id": 1 })
+entry.index({ campaignId: 1, "draft.relations.entryId": 1 })
 entry.index({ campaignId: 1, createdBy: 1, operation: 1 }, { unique: true })
 
 export interface JournalVersionDoc {

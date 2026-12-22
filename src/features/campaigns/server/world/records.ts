@@ -1,0 +1,162 @@
+import mongoose, { type QueryFilter } from "mongoose"
+import { foldAccents } from "@/features/campaign-shared/journal/search"
+import { nameScore } from "../../analysis/matching"
+import { catalogKindOf, type JournalCatalogKind } from "../../journal/constants"
+import { nameKey } from "../../journal/aliases"
+import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
+import { Characters, Npcs } from "../../models/preparation"
+import { WORLD_KINDS, WORLD_LIMITS, type WorldKind } from "../../world/constants"
+import type { WorldFilters } from "../../world/schema"
+import type { WorldMatchDto, WorldPage, WorldRecordDetailDto, WorldRecordDto, WorldSheetDto, WorldUnlinkedDto } from "../../world/types"
+import { catalogNames } from "../journal/catalog"
+import { entryDtos } from "../journal/dto"
+import { findVisibleEntry } from "../journal/entries"
+import { withoutJournalLinks } from "../journal/markdown"
+import type { JournalViewer } from "../journal/visibility"
+
+/** Registros do mundo para o mestre (DND-124). A rota confere a propriedade da campanha antes de chamar qualquer leitura. */
+
+const key = (kind: string, id: string) => `${kind}:${id}`
+const base = (viewer: JournalViewer) => ({ campaignId: viewer.campaignId, deletedAt: null })
+export const excerptOf = (body: string, max = 160) => withoutJournalLinks(body).replace(/[#*_>`]+/g, "").replace(/\s+/g, " ").trim().slice(0, max)
+
+interface Sheet extends WorldSheetDto {
+    monster: string | null
+}
+
+async function loadSheets(campaignId: string, only?: { characters: string[]; npcs: string[] }): Promise<Sheet[]> {
+    const filter = { campaignId, active: true }
+    const [characters, npcs] = await Promise.all([
+        only && !only.characters.length ? [] : Characters.find(only ? { ...filter, _id: { $in: only.characters } } : filter).select({ "sheet.name": 1, revision: 1 }).sort({ _id: 1 }).limit(WORLD_LIMITS.unlinked).lean(),
+        only && !only.npcs.length ? [] : Npcs.find(only ? { ...filter, _id: { $in: only.npcs } } : filter).select({ "statBlock.name": 1, revision: 1, instanceNumber: 1, sourceKind: 1, sourceId: 1 }).sort({ _id: 1 }).limit(WORLD_LIMITS.unlinked).lean(),
+    ])
+    return [
+        ...characters.map((row) => ({ kind: "character" as const, id: String(row._id), name: String((row.sheet as { name?: string } | undefined)?.name || "Personagem"), revision: row.revision, instanceNumber: null, monster: null })),
+        ...npcs.map((row) => ({ kind: "npc" as const, id: String(row._id), name: String((row.statBlock as { name?: string } | undefined)?.name || "NPC"), revision: row.revision, instanceNumber: row.instanceNumber ?? null, monster: row.sourceKind === "monster" ? (row.sourceId ?? null) : null })),
+    ]
+}
+
+async function recordDtos(viewer: JournalViewer, docs: JournalEntryDoc[]): Promise<WorldRecordDto[]> {
+    const subjects = docs.flatMap((doc) => (doc.draft.subject ? [doc.draft.subject] : []))
+    const relations = [...new Set(docs.flatMap((doc) => doc.draft.relations.map((relation) => relation.entryId)))]
+    const [entries, sheets, twins, existing] = await Promise.all([
+        entryDtos(viewer, docs),
+        loadSheets(viewer.campaignId, { characters: subjects.flatMap((s) => (s.kind === "character" ? [s.id] : [])), npcs: subjects.flatMap((s) => (s.kind === "npc" ? [s.id] : [])) }),
+        subjects.length ? JournalEntries.find({ ...base(viewer), "draft.subject.id": { $in: subjects.map((s) => s.id) } }).select({ "draft.subject": 1, "draft.title": 1 }).lean() : [],
+        relations.length ? JournalEntries.find({ ...base(viewer), _id: { $in: relations } }).distinct("_id") : [],
+    ])
+    const sheetOf = new Map(sheets.map((sheet) => [key(sheet.kind, sheet.id), sheet]))
+    const alive = new Set(existing.map(String))
+    // A origem anotada no registro vale antes da origem da ficha.
+    const originOf = (doc: JournalEntryDoc): { kind: JournalCatalogKind; id: string } | null => {
+        if (doc.draft.catalog) return { kind: doc.draft.catalog.kind, id: doc.draft.catalog.id }
+        const subject = doc.draft.subject
+        const monster = subject && sheetOf.get(key(subject.kind, subject.id))?.monster
+        return monster && catalogKindOf(doc.kind) === "monster" ? { kind: "monster", id: monster } : null
+    }
+    const names = await catalogNames(docs.flatMap((doc) => originOf(doc) ?? []))
+    return docs.map((doc, i) => {
+        const entry = entries[i]!
+        const subject = doc.draft.subject
+        const found = subject ? sheetOf.get(key(subject.kind, subject.id)) : undefined
+        const origin = originOf(doc)
+        const image = entry.attachments.find((file) => file.mime.startsWith("image/"))
+        return {
+            entry,
+            imageUrl: entry.subject?.portraitUrl ?? image?.thumbnailUrl ?? image?.url ?? null,
+            catalog: origin ? { ...origin, name: names.get(key(origin.kind, origin.id))?.name ?? null } : null,
+            sheet: found ? { kind: found.kind, id: found.id, name: found.name, revision: found.revision, instanceNumber: found.instanceNumber } : null,
+            sheetRemoved: Boolean(subject && !found),
+            removedRelations: doc.draft.relations.flatMap((relation) => (alive.has(relation.entryId) ? [] : [{ entryId: relation.entryId, label: relation.label ?? "" }])),
+            duplicates: subject ? twins.flatMap((row) => (row.draft.subject?.kind === subject.kind && row.draft.subject.id === subject.id && String(row._id) !== entry.id ? [{ id: String(row._id), title: row.draft.title }] : [])) : [],
+        }
+    })
+}
+
+export async function worldCounts(viewer: JournalViewer): Promise<Record<WorldKind, number>> {
+    const rows = await JournalEntries.aggregate<{ _id: string; count: number }>([{ $match: base(viewer) }, { $group: { _id: "$kind", count: { $sum: 1 } } }])
+    return Object.fromEntries(WORLD_KINDS.map((kind) => [kind, rows.find((row) => row._id === kind)?.count ?? 0])) as Record<WorldKind, number>
+}
+
+const PUBLICATION_FILTER = { private: { publication: null }, changed: { publication: { $ne: null }, dirty: true }, published: { publication: { $ne: null }, dirty: false } } as const
+
+export async function listRecords(viewer: JournalViewer, { kind, status, publication, q, cursor }: WorldFilters): Promise<WorldPage> {
+    const filter: QueryFilter<JournalEntryDoc> = {
+        ...base(viewer),
+        kind: kind ?? { $in: [...WORLD_KINDS] },
+        ...(status ? { "draft.status": status } : {}),
+        ...(publication ? PUBLICATION_FILTER[publication] : {}),
+        ...(q ? { "draft.search": { $regex: foldAccents(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") } } : {}),
+    }
+    const [docs, counts] = await Promise.all([
+        JournalEntries.find(filter)
+            .sort({ updatedAt: -1, _id: -1 })
+            .skip(cursor)
+            .limit(WORLD_LIMITS.page + 1)
+            .lean<JournalEntryDoc[]>(),
+        worldCounts(viewer),
+    ])
+    return { items: await recordDtos(viewer, docs.slice(0, WORLD_LIMITS.page)), next: docs.length > WORLD_LIMITS.page ? String(cursor + WORLD_LIMITS.page) : null, counts }
+}
+
+export async function getRecord(viewer: JournalViewer, id: string): Promise<WorldRecordDetailDto> {
+    const doc = await findVisibleEntry(viewer, id)
+    const [[record], sources] = await Promise.all([
+        recordDtos(viewer, [doc]),
+        JournalEntries.find({ ...base(viewer), "draft.relations.entryId": id, _id: { $ne: new mongoose.Types.ObjectId(id) } })
+            .select({ kind: 1, "draft.title": 1, "draft.relations": 1 })
+            .sort({ "draft.title": 1, _id: 1 })
+            .limit(100)
+            .lean(),
+    ])
+    return { ...record!, incoming: sources.map((row) => ({ entryId: String(row._id), kind: row.kind, title: row.draft.title, label: row.draft.relations.find((relation) => relation.entryId === id)?.label ?? "" })) }
+}
+
+interface Named {
+    names: string[]
+    linked: boolean
+    match: Omit<WorldMatchDto, "linkable">
+}
+
+/** Todos os registros com os nomes por que são conhecidos: título, apelidos e nome da ficha. */
+async function loadNames(viewer: JournalViewer, sheets: Sheet[]): Promise<Named[]> {
+    const names = new Map(sheets.map((sheet) => [key(sheet.kind, sheet.id), sheet.name]))
+    const docs = await JournalEntries.find({ ...base(viewer), kind: { $in: [...WORLD_KINDS] } })
+        .select({ kind: 1, revision: 1, "draft.title": 1, "draft.aliases": 1, "draft.subject": 1, "draft.body": 1 })
+        .sort({ updatedAt: -1 })
+        .limit(WORLD_LIMITS.names)
+        .lean<JournalEntryDoc[]>()
+    return docs.map(({ _id, kind, revision, draft }) => {
+        const sheet = draft.subject ? names.get(key(draft.subject.kind, draft.subject.id)) : undefined
+        return { names: [draft.title, ...(draft.aliases ?? []).map((alias) => alias.name), ...(sheet ? [sheet] : [])], linked: Boolean(sheet), match: { id: String(_id), kind, title: draft.title, excerpt: excerptOf(draft.body, 120), revision } }
+    })
+}
+
+const matching = (rows: Named[], name: string): WorldMatchDto[] =>
+    rows
+        .filter((row) => nameScore(name, row) === 1)
+        .slice(0, WORLD_LIMITS.matches)
+        .map((row) => ({ ...row.match, linkable: !row.linked && (row.match.kind === "character" || row.match.kind === "npc") }))
+
+/** Registros que já atendem por este nome; a decisão de ser ou não o mesmo é do mestre. */
+export async function findMatches(viewer: JournalViewer, name: string): Promise<WorldMatchDto[]> {
+    if (nameKey(name).length < 2) return []
+    return matching(await loadNames(viewer, await loadSheets(viewer.campaignId)), name)
+}
+
+/** Fichas da mesa fora do mundo. Cinco cópias de "Goblin" aparecem como um grupo; nada é criado sozinho. */
+export async function listUnlinked(viewer: JournalViewer): Promise<WorldUnlinkedDto[]> {
+    const [sheets, linked] = await Promise.all([loadSheets(viewer.campaignId), JournalEntries.find({ ...base(viewer), "draft.subject": { $ne: null } }).select({ "draft.subject": 1 }).lean()])
+    const taken = new Set(linked.map((row) => key(row.draft.subject!.kind, row.draft.subject!.id)))
+    const free = sheets.filter((sheet) => !taken.has(key(sheet.kind, sheet.id)))
+    if (!free.length) return []
+    const names = await loadNames(viewer, sheets)
+    const groups = new Map<string, WorldUnlinkedDto>()
+    for (const sheet of free) {
+        const id = key(sheet.kind, nameKey(sheet.name))
+        const group = groups.get(id) ?? { kind: sheet.kind, name: sheet.name, sheets: [], matches: matching(names, sheet.name) }
+        group.sheets.push({ id: sheet.id, instanceNumber: sheet.instanceNumber })
+        groups.set(id, group)
+    }
+    return [...groups.values()]
+}

@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from "vitest"
+import { CampaignModel } from "@/features/campaigns/models"
+import { JournalEntries } from "@/features/campaigns/models/journal"
+import { Npcs } from "@/features/campaigns/models/preparation"
+import type { WorldUnlinkedDto } from "@/features/campaigns/world/types"
+import { addCharacter, addEntry, addNpc, editEntry, journal, link, op, prep, publishEntry, read, record, useWorld, world } from "./fixture"
+
+vi.mock("@/lib/db", async () => (await import("./mocks")).db)
+vi.mock("@/core/database/db", async () => (await import("./mocks")).coreDb)
+vi.mock("@/lib/pusher/channels", async () => (await import("./mocks")).pusher)
+vi.mock("@/lib/storage/s3", async () => (await import("./mocks")).storage)
+vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).actor)
+
+useWorld()
+
+const unlinked = () => read(prep("unlinked")) as Promise<WorldUnlinkedDto[]>
+
+describe("fichas da mesa no mundo", () => {
+    it("leva o NPC já cadastrado para o mundo uma vez só, mesmo com o pedido repetido", async () => {
+        const npc = await addNpc("Izek")
+        const operation = op()
+        const first = await read(link("npc", npc.id, null, { operation }), 201)
+        expect(await read(link("npc", npc.id, null, { operation }), 201)).toEqual(first)
+        const error = await read(link("npc", npc.id), 409)
+        expect(error).toMatchObject({ code: "SUBJECT_LINKED", details: { entryId: first.id } })
+        expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(1)
+        expect((await record(first.id)).entry).toMatchObject({ title: "Izek", status: null })
+        expect(await unlinked()).toEqual([])
+    })
+
+    it("agrupa as cópias e aponta o homônimo sem decidir por ele", async () => {
+        await Promise.all([addNpc("Lobo"), addCharacter("Ezmerelda")])
+        for (let i = 0; i < 2; i++) await addNpc("Lobo")
+        const namesake = await addEntry({ title: "Ezmerelda", kind: "character" })
+        const place = await addEntry({ kind: "location", title: "Lobo", body: "Uma **taverna**." })
+        const groups = await unlinked()
+        expect(groups).toHaveLength(2)
+        const wolves = groups.find((group) => group.name === "Lobo")!
+        expect(wolves.sheets).toHaveLength(3)
+        expect(wolves.matches).toEqual([expect.objectContaining({ id: place.id, linkable: false, excerpt: "Uma taverna." })])
+
+        const person = groups.find((group) => group.name === "Ezmerelda")!
+        expect(person.matches).toEqual([expect.objectContaining({ id: namesake.id, linkable: true })])
+        await read(link("character", person.sheets[0]!.id, { id: namesake.id, revision: namesake.revision }), 201)
+        expect((await record(namesake.id)).sheet).toMatchObject({ kind: "character", name: "Ezmerelda" })
+        expect((await read(prep("matches?name=ezmerelda")))).toEqual([expect.objectContaining({ id: namesake.id, linkable: false })])
+        expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(2)
+    })
+
+    it("duas vinculações simultâneas da mesma ficha: uma vence e a outra recebe o registro existente", async () => {
+        const npc = await addNpc("Izek")
+        const results = await Promise.all([link("npc", npc.id), link("npc", npc.id), addEntryRaw(npc.id)])
+        expect(results.map((res) => res.status).sort()).toEqual([201, 409, 409])
+        expect(await JournalEntries.countDocuments({ campaignId: world.id, "draft.subject.id": npc.id })).toBe(1)
+    })
+
+    it("exige a revisão vista e não troca a ficha de quem já tem uma", async () => {
+        const [first, second] = [await addNpc("Izek"), await addNpc("Outro")]
+        const entry = await addEntry({ title: "Izek" })
+        await read(link("npc", first.id, { id: entry.id, revision: entry.revision + 1 }), 409)
+        await read(link("npc", first.id, { id: entry.id, revision: entry.revision }), 201)
+        expect(await read(link("npc", second.id, { id: entry.id, revision: entry.revision + 1 }), 409)).toMatchObject({ code: "RECORD_LINKED" })
+        const place = await addEntry({ kind: "location", title: "Torre" })
+        await read(link("npc", second.id, { id: place.id, revision: place.revision }), 400)
+    })
+
+    it("duplicata antiga continua editável, com aviso, mas não ganha uma terceira", async () => {
+        const npc = await addNpc("Izek")
+        const subject = { kind: "npc", id: npc.id }
+        const one = await addEntry({ title: "Izek", subject })
+        const two = await addEntry({ title: "O Ajudante" })
+        await JournalEntries.updateOne({ _id: two.id }, { $set: { "draft.subject": subject } })
+        await editEntry(two.id, two.revision, { title: "O Ajudante", body: "Editado.", subject })
+        expect((await record(one.id)).duplicates).toEqual([{ id: two.id, title: "O Ajudante" }])
+        await read(journal("entries", "POST", { kind: "npc", title: "Terceiro", subject }), 409)
+    })
+
+    it("restaurar uma versão não rouba a ficha que hoje é de outro registro", async () => {
+        const npc = await addNpc("Izek")
+        const subject = { kind: "npc", id: npc.id }
+        const old = await addEntry({ title: "Izek", subject })
+        const published = await publishEntry(old.id, old.revision)
+        const freed = await editEntry(old.id, published.revision, { title: "Izek", subject: null })
+        await addEntry({ title: "Novo dono", subject })
+        await read(journal(`entries/${old.id}/versions/1/restore`, "POST", {}, { rev: freed.revision }), 409)
+    })
+
+    it("cria a ficha a partir do registro, e desfaz tudo se o vínculo for recusado", async () => {
+        const entry = await addEntry({ title: "Baba Lysaga" })
+        const npc = await addNpc("Baba Lysaga", { entryId: entry.id })
+        expect((await record(entry.id)).sheet?.id).toBe(npc.id)
+        const place = await addEntry({ kind: "location", title: "Cabana" })
+        await addNpc("Cabana", { entryId: place.id }, 400)
+        expect(await Npcs.countDocuments({ campaignId: world.id })).toBe(1)
+    })
+
+    it("campanha arquivada e ficha de outra campanha são recusadas", async () => {
+        const npc = await addNpc("Izek")
+        await read(link("npc", npc.id, null, { campaign: world.other }), 404)
+        await CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })
+        const res = await link("npc", npc.id)
+        expect(res.status).toBeGreaterThanOrEqual(400)
+        expect(await JournalEntries.countDocuments({ campaignId: world.id })).toBe(0)
+    })
+})
+
+const addEntryRaw = (id: string) => journal("entries", "POST", { kind: "npc", title: "Izek", subject: { kind: "npc", id } })

@@ -12,6 +12,7 @@ import { missing } from "./access"
 import { adjust } from "../combat/rules"
 import { lifeOf, recordHp } from "./combat-facts"
 import type { HpSource } from "../models/combat-facts"
+import { linkRecord, renameRecords } from "./world/links"
 
 const life = z.number().int().min(0).max(1000000)
 const hp = z.strictObject({
@@ -27,6 +28,8 @@ const create = z.strictObject({
     method: z.enum(["manual", "roll", "average"]),
     preview: z.literal(true).optional(),
     skipPortrait: z.literal(true).optional(),
+    /** Registro do mundo que passa a ter esta ficha. */
+    entryId: objectId.optional(),
     rollId: objectId.optional(),
     value: life.optional(),
     hpTemp: life.optional(),
@@ -153,8 +156,10 @@ async function add(ctx: Context): Promise<Result> {
         doc.statBlock.image = `/api/campaigns/${ctx.id}/npcs/${doc._id}/portrait?v=1`
     }
     await doc.save({ session: ctx.session })
+    if (input.entryId) await linkRecord({ campaignId: ctx.id, userId: ctx.userId }, input.entryId, { kind: "npc", id: String(doc._id) }, null, ctx.session)
     return {
         data: dto(doc, ctx),
+        records: input.entryId ? { ids: [input.entryId], action: "vincular" } : undefined,
         effect: { id: String(doc._id), members: [], revision: doc.revision, after: { sourceKind, sourceId, instanceNumber, hpMax: value } },
     }
 }
@@ -196,7 +201,8 @@ export async function npcs(ctx: Context): Promise<Result> {
         permissions: doc.toObject().permissions,
     })
     const before = summary(),
-        lifeBefore = lifeOf(doc)
+        lifeBefore = lifeOf(doc),
+        nameBefore = String(doc.statBlock.name ?? "")
     let previous: string | null | undefined
     let source: HpSource = "set"
     if (action === "hp" && method === "PATCH") {
@@ -256,7 +262,9 @@ export async function npcs(ctx: Context): Promise<Result> {
     doc.revision++
     await doc.save({ session })
     await recordHp(campaignId, { key: `npc:${resource}`, name: String(doc.statBlock.name ?? "") }, source, lifeBefore, lifeOf(doc), session)
+    const renamed = await renameRecords({ campaignId, userId: ctx.userId }, { kind: "npc", id: resource }, nameBefore, String(doc.statBlock.name ?? ""), session)
     return {
+        records: { ids: renamed, action: "renomear" },
         data: doc.active ? dto(doc, ctx) : { success: true },
         effect: {
             id: resource,
