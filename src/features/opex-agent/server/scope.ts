@@ -15,9 +15,21 @@ import { ensureAnonymousId } from "./anonymous"
  * atual) a cada turno, a cada ferramenta e na confirmação. A sessão guarda só `userId` ou
  * `anonymousId`, nunca o ator pronto.
  */
-export type OpexServerScope = { kind: "user"; actor: Actor } | { kind: "anonymous"; anonymousId: string }
+export type OpexServerScope = { kind: "user"; actor: Actor; campaign?: OpexCampaignScope } | { kind: "anonymous"; anonymousId: string }
 
-export const userOpexScope = (actor: Actor): OpexServerScope => ({ kind: "user", actor })
+/**
+ * Agente de consulta do diário de uma campanha (DND-102): só lê o que o usuário vê na campanha, com a lista fechada de
+ * ferramentas do grupo `campaign-journal`. O vínculo e as permissões são revalidados a cada turno e a cada ferramenta.
+ */
+export interface OpexCampaignScope {
+    id: string
+    memberId: string
+    owner: boolean
+}
+
+export const userOpexScope = (actor: Actor, campaign?: OpexCampaignScope): OpexServerScope => (campaign ? { kind: "user", actor, campaign } : { kind: "user", actor })
+
+export const campaignOf = (scope: OpexServerScope): OpexCampaignScope | null => (scope.kind === "user" ? (scope.campaign ?? null) : null)
 export const anonymousOpexScope = (anonymousId: string): OpexServerScope => ({ kind: "anonymous", anonymousId })
 
 /** Escopo da requisição atual: o usuário logado ou o visitante (cria o cookie anônimo se faltar). */
@@ -46,7 +58,7 @@ export function ownerKeyOf(scope: OpexServerScope): OpexOwnerKey {
 
 /** Filtro das sessões visíveis no escopo. */
 export function sessionFilterOf(scope: OpexServerScope): Record<string, unknown> {
-    return scope.kind === "user" ? { userId: scope.actor.id, anonymousId: null } : { anonymousId: scope.anonymousId, userId: null }
+    return scope.kind === "user" ? { userId: scope.actor.id, anonymousId: null, campaignId: scope.campaign?.id ?? null } : { anonymousId: scope.anonymousId, userId: null, campaignId: null }
 }
 
 /** Usuário revalidado no banco (ativo e não excluído), com o papel atual. */
@@ -60,7 +72,11 @@ export async function loadActor(userId: string): Promise<Actor> {
 }
 
 /** Reconstrói o escopo de uma sessão gravada (follow-ups, confirmações e jobs), revalidando o usuário. */
-export async function sessionScopeOf(session: Pick<IOpexSession, "userId" | "anonymousId">): Promise<OpexServerScope> {
+export async function sessionScopeOf(session: Pick<IOpexSession, "userId" | "anonymousId" | "campaignId">): Promise<OpexServerScope> {
+    if (session.userId && session.campaignId) {
+        const { campaignJournalScope } = await import("@/features/campaigns/server/journal/agent-scope")
+        return campaignJournalScope(session.campaignId, await loadActor(session.userId))
+    }
     if (session.userId) return userOpexScope(await loadActor(session.userId))
     if (session.anonymousId) return anonymousOpexScope(session.anonymousId)
     throw new DomainError(404, "Sessão sem dono", "OPEX_SESSION_NOT_FOUND")

@@ -6,6 +6,7 @@ import { registerMigrations } from "./index"
 import { dropLegacyClerkIndex } from "./drop-legacy-clerk-index"
 import { migratePerfix } from "./migrate-perfix"
 import { grantCampaignsPlay } from "./grant-campaigns-play"
+import { grantCampaignsJournalAgent } from "./grant-campaigns-journal-agent"
 import { grantMaddoxPlay } from "./grant-maddox-play"
 import { grantMaddoxOpex } from "./grant-maddox-opex"
 import { grantMemories } from "./grant-memories"
@@ -29,6 +30,7 @@ registerMigrations(
     { name: "migrate-perfix", run: migratePerfix },
     { name: "grant-maddox-play", run: () => grantMaddoxPlay() },
     { name: "grant-campaigns-play", run: () => grantCampaignsPlay() },
+    { name: "grant-campaigns-journal-agent", run: () => grantCampaignsJournalAgent() },
     { name: "grant-maddox-opex", run: () => grantMaddoxOpex() },
     { name: "grant-memories", run: () => grantMemories() },
     // DND-79: pontes para a biblioteca `@nandobfer/integracoes` (antes do seed, para o banco vencer o `.env`).

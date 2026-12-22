@@ -1,0 +1,180 @@
+import { z } from "zod"
+import { defineTool, OpexToolError, type OpexToolContext, type OpexToolDef } from "@/features/opex-agent/server/tools/define"
+import { excerptAround } from "@/features/campaign-shared/journal/search"
+import { lines, sessions, transcripts } from "../../models/recordings"
+import { normalizeSearch } from "../../recordings/transcript-types"
+import { CAMPAIGNS_JOURNAL_AGENT_PERMISSION, JOURNAL_ENTRY_KINDS, JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS } from "../../journal/constants"
+import { entryLink, noteLink } from "../../journal/links"
+import type { JournalEntryDto } from "../../journal/types"
+import { effectiveText } from "../recordings/transcription/queries"
+import { journalViewerOf } from "./agent-refs"
+import { recordingLink } from "./dto"
+import { getEntry, listEntries } from "./entries"
+import { searchJournal, summary } from "./search"
+import { readState } from "./state"
+import { recordingFilter } from "./visibility"
+
+/**
+ * Ferramentas do agente de consulta do diário (DND-102): somente leitura, sempre com o leitor revalidado e o `campaignId`
+ * do contexto (nunca da entrada). Cada resultado traz o `link` que o modelo deve citar e registra os ids em
+ * `context.journalRefs` para a redação na retomada.
+ */
+
+const common = { group: "campaign-journal" as const, risk: "read" as const, minRole: "user" as const, permission: CAMPAIGNS_JOURNAL_AGENT_PERMISSION }
+
+async function viewerOf(context: OpexToolContext) {
+    try {
+        return await journalViewerOf(context.scope)
+    } catch {
+        throw new OpexToolError("Você não tem mais acesso a esta campanha.")
+    }
+}
+
+const note = (context: OpexToolContext, kind: "entries" | "notes" | "recordings", id: string) => context.journalRefs?.[kind].add(id)
+
+function entrySummary(entry: Pick<JournalEntryDto, "id" | "kind" | "title" | "status" | "master">) {
+    return {
+        id: entry.id,
+        tipo: JOURNAL_ENTRY_KIND_LABELS[entry.kind],
+        titulo: entry.title,
+        link: entryLink(entry.kind, entry.id),
+        ...(entry.status ? { situacao: JOURNAL_STATUS_LABELS[entry.status] } : {}),
+        ...(entry.master ? { mestre: { publicada: entry.master.published, visibilidade: JOURNAL_VISIBILITY_LABELS[entry.master.visibility.mode], alteracoesNaoPublicadas: entry.master.dirty } } : {}),
+    }
+}
+
+const searchTool = defineTool({
+    ...common,
+    name: "search_campaign_journal",
+    label: "Buscar no diário",
+    description:
+        "Busca (sem distinção de acentos) nas entradas do diário desta campanha e nas notas pessoais visíveis a quem conversa. Devolve título, tipo, trecho e o `link` de cada resultado: cite sempre como [Título](link). Sem resultado = o diário não tem essa informação.",
+    input: z.strictObject({ consulta: z.string().trim().min(JOURNAL_LIMITS.queryMin).max(JOURNAL_LIMITS.queryMax).describe("Termo ou frase a buscar") }),
+    async execute(input, context) {
+        const viewer = await viewerOf(context)
+        const result = await searchJournal(viewer, input.consulta, JOURNAL_LIMITS.searchGroup)
+        result.entries.items.forEach((item) => note(context, "entries", item.id))
+        result.notes.items.forEach((item) => note(context, "notes", item.id))
+        return {
+            entradas: result.entries.items.map((item) => ({ ...entrySummary({ ...item, master: undefined }), trecho: item.excerpt, ...(item.draft ? { rascunho: true } : {}) })),
+            notas: result.notes.items.map((item) => ({ id: item.id, titulo: item.title, trecho: item.excerpt, link: noteLink(item.id), ...(item.shared ? { compartilhadaComOMestre: true } : {}) })),
+            estadoAtual: result.state?.excerpt ?? null,
+            haMais: result.entries.hasMore || result.notes.hasMore,
+        }
+    },
+})
+
+const getTool = defineTool({
+    ...common,
+    name: "get_campaign_journal_entry",
+    label: "Ler entrada do diário",
+    description: "Lê uma entrada do diário desta campanha pelo id (de search_campaign_journal ou list_campaign_journal): corpo, relações, fontes gravadas e o `link` para citar.",
+    input: z.strictObject({ id: z.string().regex(/^[a-f0-9]{24}$/i, "Id inválido.") }),
+    async execute(input, context) {
+        const viewer = await viewerOf(context)
+        const entry = await getEntry(viewer, input.id.toLowerCase()).catch(() => {
+            throw new OpexToolError("Entrada não encontrada no diário da campanha.")
+        })
+        note(context, "entries", entry.id)
+        entry.relations.forEach((relation) => note(context, "entries", relation.entryId))
+        entry.sources.forEach((source) => note(context, "recordings", source.recordingId))
+        return {
+            ...entrySummary(entry),
+            texto: entry.body,
+            tags: entry.tags,
+            relacoes: entry.relations.map((relation) => ({ titulo: relation.title, tipo: JOURNAL_ENTRY_KIND_LABELS[relation.kind], rotulo: relation.label, link: entryLink(relation.kind, relation.entryId) })),
+            vinculo: entry.subject ? { tipo: entry.subject.kind === "npc" ? "NPC" : "Personagem", nome: entry.subject.name } : null,
+            fontes: entry.sources.map((source) => ({ sessaoGravada: source.recordingId, link: source.link })),
+            cronologia: entry.timeline,
+            publicadaEm: entry.publishedAt,
+        }
+    },
+})
+
+const listTool = defineTool({
+    ...common,
+    name: "list_campaign_journal",
+    label: "Listar o diário",
+    description: "Seções do diário desta campanha com as contagens e, se pedir um tipo, as entradas mais recentes dele (título e `link`).",
+    input: z.strictObject({ tipo: z.enum(JOURNAL_ENTRY_KINDS).optional().describe("chapter, event, character, npc, location, faction, quest, item, relation ou reference") }),
+    async execute(input, context) {
+        const viewer = await viewerOf(context)
+        const overview = await summary(viewer, true)
+        const contagens = Object.fromEntries(JOURNAL_ENTRY_KINDS.map((kind) => [JOURNAL_ENTRY_KIND_LABELS[kind], overview.counts[kind]]))
+        const page = input.tipo ? await listEntries(viewer, { kinds: [input.tipo] }) : null
+        page?.items.forEach((item) => note(context, "entries", item.id))
+        overview.activeQuests.forEach((quest) => note(context, "entries", quest.id))
+        return {
+            campanha: overview.name,
+            contagens,
+            notasPessoais: overview.counts.notes,
+            missoesAtivas: overview.activeQuests.map((quest) => ({ titulo: quest.title, link: entryLink("quest", quest.id) })),
+            ...(page ? { entradas: page.items.map(entrySummary), haMais: Boolean(page.next) } : {}),
+        }
+    },
+})
+
+const stateTool = defineTool({
+    ...common,
+    name: "get_campaign_state",
+    label: "Situação atual",
+    description: "Situação atual publicada da campanha: cena, local, situação e a decisão aguardada.",
+    input: z.strictObject({}),
+    async execute(_input, context) {
+        const viewer = await viewerOf(context)
+        const state = await readState(viewer)
+        return {
+            cena: state.scene,
+            local: state.location,
+            situacao: state.situation,
+            decisaoAguardada: state.pendingDecision,
+            publicadaEm: state.publishedAt,
+            ...(state.draft?.dirty ? { rascunhoDoMestre: { cena: state.draft.scene, local: state.draft.location, situacao: state.draft.situation, decisaoAguardada: state.draft.pendingDecision } } : {}),
+        }
+    },
+})
+
+const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+const transcriptTool = defineTool({
+    ...common,
+    name: "search_campaign_transcripts",
+    label: "Buscar nas transcrições",
+    description: "Busca falas nas transcrições das sessões gravadas desta campanha que quem conversa pode abrir. Devolve o trecho, o horário e o `link` para ouvir a sessão naquele ponto.",
+    input: z.strictObject({ consulta: z.string().trim().min(JOURNAL_LIMITS.queryMin).max(JOURNAL_LIMITS.queryMax) }),
+    async execute(input, context) {
+        const viewer = await viewerOf(context)
+        const allowed = await sessions()
+            .find(recordingFilter(viewer), { projection: { _id: 1, startedAt: 1 } })
+            .sort({ startedAt: -1 })
+            .limit(200)
+            .toArray()
+        const ready = new Set((await transcripts().find({ _id: { $in: allowed.map((row) => row._id) }, status: { $in: ["done", "partial"] } }, { projection: { _id: 1 } }).toArray()).map((row) => row._id))
+        const ids = allowed.filter((row) => ready.has(row._id)).map((row) => row._id)
+        const term = normalizeSearch(input.consulta).trim()
+        if (!ids.length || term.length < JOURNAL_LIMITS.queryMin) return { falas: [] }
+        const rows = await lines()
+            .find({ session: { $in: ids }, search: { $regex: escape(term) } })
+            .sort({ at: -1, _id: -1 })
+            .limit(12)
+            .toArray()
+        rows.forEach((row) => note(context, "recordings", row.session))
+        return {
+            falas: rows.map((row) => ({ sessao: row.session, quando: new Date(row.at).toISOString(), trecho: excerptAround(effectiveText(row), input.consulta), link: recordingLink(viewer.campaignId, row.session, row.at) })),
+        }
+    },
+})
+
+export const campaignJournalTools = [searchTool, getTool, listTool, stateTool, transcriptTool] as OpexToolDef<unknown>[]
+
+/** Instruções fixas do escopo de campanha (entram no prompt de sistema; estáveis entre os turnos). */
+export function campaignJournalInstructions(campaignName: string, owner: boolean): string {
+    return [
+        `Você está na aba Consultar do diário da campanha "${campaignName}". Sua única função é CONSULTAR o diário, o estado atual e as transcrições desta campanha (e, como complemento, as regras do catálogo).`,
+        "- Use as ferramentas antes de responder sobre a campanha. Nunca invente fatos, nomes, ids ou links.",
+        "- Cite cada informação da campanha como [Título](link), usando exatamente o `link` devolvido pela ferramenta.",
+        '- Se as ferramentas não trouxerem a informação, responda: "Não encontrei isso no diário da campanha."',
+        "- Você não narra, não joga, não decide pelo mestre e não promete alterações: não há ferramenta de escrita.",
+        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). Deixe claro quando a fonte não foi publicada aos jogadores." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
+    ].join("\n")
+}

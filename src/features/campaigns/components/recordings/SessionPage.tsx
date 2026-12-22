@@ -1,5 +1,6 @@
 "use client"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import { useContext, useState } from "react"
 import { GlassCard } from "@/components/ui/glass-card"
 import { Button } from "@/components/ui/opex/button"
@@ -18,11 +19,13 @@ export function SessionPage({ rid }: { rid: string }) {
     return <Session c={q.data} rid={rid} key={rid + q.data.me.id} />
 }
 function Session({ c, rid }: { c: Campaign; rid: string }) {
+    // `?at=` (ms): trecho citado no diário da campanha (DND-102); posiciona o player nesse horário.
+    const initialAt = Number(useSearchParams().get("at"))
     const q = useRecordings<Detail>(c, "/" + encodeURIComponent(rid)),
         r = q.data?.value,
         { pending, send } = useCommand(c),
         [confirm, set] = useState(false),
-        [request, ask] = useState<PlayRequest>(),
+        [request, ask] = useState<PlayRequest | undefined>(() => (Number.isFinite(initialAt) && initialAt > 0 ? { at: initialAt, nonce: 0 } : undefined)),
         [time, tick] = useState(0)
     const back = (
         <Link className="text-primary" href={campaignRoutes.detail(c.id)}>

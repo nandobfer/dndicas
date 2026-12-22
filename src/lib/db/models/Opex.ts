@@ -24,6 +24,11 @@ export interface IOpexSession {
     anonymousId: string | null
     /** Sessões de visitantes expiram (TTL configurável); as de usuários ficam (`null`). */
     expiresAt: Date | null
+    /**
+     * Agente de consulta do diário de uma campanha (DND-102): a sessão fica presa ao usuário e à campanha. `null` (ou
+     * ausente) = sessão do Opex global; uma nunca aparece na lista da outra.
+     */
+    campaignId?: string | null
     lastMessageAt: Date
     createdAt: Date
     updatedAt: Date
@@ -57,6 +62,11 @@ export interface IOpexMessage {
     usage: OpexUsageDto | null
     durationMs: number | null
     model: string | null
+    /**
+     * Agente do diário (DND-102): entradas, notas e sessões gravadas que os resultados das ferramentas trouxeram para a
+     * resposta. Na retomada, a mensagem que cita algo que o leitor não vê mais é redigida (tela e histórico do modelo).
+     */
+    journalRefs?: { entries: string[]; notes: string[]; recordings: string[] } | null
     createdAt: Date
 }
 
@@ -110,6 +120,7 @@ const OpexSessionSchema = new Schema<IOpexSession>(
         userId: { type: String, default: null },
         anonymousId: { type: String, default: null },
         expiresAt: { type: Date, default: null },
+        campaignId: { type: String, default: null },
         lastMessageAt: { type: Date, default: () => new Date() },
     },
     { collection: "opex_sessions", versionKey: false, timestamps: true },
@@ -119,6 +130,7 @@ const OpexSessionSchema = new Schema<IOpexSession>(
 OpexSessionSchema.index({ userId: 1, archived: 1, lastMessageAt: -1 })
 OpexSessionSchema.index({ anonymousId: 1, archived: 1, lastMessageAt: -1 })
 OpexSessionSchema.index({ expiresAt: 1 })
+OpexSessionSchema.index({ userId: 1, campaignId: 1, lastMessageAt: -1 })
 
 const OpexMessageSchema = new Schema<IOpexMessage>(
     {
@@ -136,6 +148,7 @@ const OpexMessageSchema = new Schema<IOpexMessage>(
         usage: { type: Schema.Types.Mixed, default: null },
         durationMs: { type: Number, default: null },
         model: { type: String, default: null },
+        journalRefs: { type: Schema.Types.Mixed, default: undefined },
     },
     { collection: "opex_messages", versionKey: false, timestamps: { createdAt: true, updatedAt: false } },
 )

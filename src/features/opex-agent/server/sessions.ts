@@ -117,6 +117,12 @@ export async function listSessions(scope: OpexServerScope): Promise<OpexSessionD
 export async function getSessionDetail(id: string, scope: OpexServerScope): Promise<OpexSessionDetailDto> {
     const session = await loadSession(id, scope)
     const messages = await OpexMessage.find({ sessionId: session._id }).sort({ seq: 1 }).select({ modelMessages: 0 }).lean<MessageDoc[]>()
+    if (scope.kind === "user" && scope.campaign) {
+        // Agente do diário (DND-102): mensagens que citam algo que o leitor não vê mais saem redigidas.
+        const { redactJournalMessages } = await import("@/features/campaigns/server/journal/agent-refs")
+        const redacted = await redactJournalMessages(scope, messages, id)
+        return { session: toSessionDto(redacted.session ?? session), messages: redacted.messages.map(toMessageDto) }
+    }
     return { session: toSessionDto(session), messages: messages.map(toMessageDto) }
 }
 
@@ -135,6 +141,7 @@ export async function createSession(actorId: string, scope: OpexServerScope): Pr
         lastMessageAt: new Date(),
         userId: scope.kind === "user" ? scope.actor.id : null,
         anonymousId: scope.kind === "anonymous" ? scope.anonymousId : null,
+        campaignId: scope.kind === "user" ? (scope.campaign?.id ?? null) : null,
         expiresAt: scope.kind === "anonymous" ? await anonymousExpiry() : null,
     })
     await recordAudit({ userId: actorId, entidade: OPEX_AUDIT_ENTITY, entidadeId: doc._id.toString(), acao: AcaoAuditoria.CRIAR, depois: { titulo: doc.title } })

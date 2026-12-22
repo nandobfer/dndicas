@@ -7,6 +7,7 @@ import { LINE_CODE_PROP, LINE_END_PROP, LINE_PROP, rehypeLogicalLines } from "@/
 import { cn } from "@/lib/utils"
 import { LineRenderContext, MarkdownLine } from "./markdown-line"
 import { useInheritedLineAction, type MarkdownLineAction } from "./markdown-line-action"
+import { useMarkdownLinkResolver } from "./markdown-links"
 import { MarkdownMedia } from "./markdown-media"
 import { MarkdownSelectionLayer } from "./markdown-selection"
 import { MentionBadge } from "@/features/rules/components/mention-badge"
@@ -43,12 +44,7 @@ const components: Components = {
     ul: (props) => <ul className="mb-2 list-disc space-y-1 pl-5 marker:text-md-strong/70 last:mb-0" {...rest(props)} />,
     ol: (props) => <ol className="mb-2 list-decimal space-y-1 pl-5 marker:text-md-strong/70 last:mb-0" {...rest(props)} />,
     li: (props) => <li className="leading-relaxed [&>input]:mr-1.5 [&>input]:accent-md-strong" {...rest(props)} />,
-    a: (props) => {
-        // Menção de entidade do catálogo (`#mention:Tipo:id`, ver `features/opex-agent/mentions.ts`): vira o badge do DnDicas.
-        const mention = parseMentionHref(props.href)
-        if (mention) return <MentionBadge id={mention.id} type={mention.type} label={textOf(props.children)} />
-        return <a className="text-primary underline underline-offset-2 hover:text-primary/80" target="_blank" rel="noreferrer noopener" {...rest(props)} />
-    },
+    a: (props) => <MarkdownAnchor {...props} />,
     // Imagens: anexos do app vêm da rota autenticada e podem ser áudio/vídeo (ver `markdown-media`).
     img: (props) => <MarkdownMedia {...rest(props)} />,
     blockquote: (props) => <blockquote className="mb-2 border-l-2 border-md-quote/60 pl-3 text-muted-foreground" {...rest(props)} />,
@@ -62,6 +58,17 @@ const components: Components = {
     th: (props) => <th className="border px-2 py-1 text-left font-semibold" {...rest(props)} />,
     td: (props) => <td className="border px-2 py-1 align-top" {...rest(props)} />,
     hr: () => <hr className="my-3 border-border" />,
+}
+
+function MarkdownAnchor(props: ComponentProps<"a"> & { node?: unknown }) {
+    const resolver = useMarkdownLinkResolver()
+    // Menção de entidade do catálogo (`#mention:Tipo:id`, ver `features/opex-agent/mentions.ts`): vira o badge do DnDicas.
+    const mention = parseMentionHref(props.href)
+    if (mention) return <MentionBadge id={mention.id} type={mention.type} label={textOf(props.children)} />
+    // Link interno resolvido pelo provedor (`MarkdownLinkContext`), ex.: entradas do diário da campanha.
+    const internal = resolver && props.href ? resolver.render(props.href, props.children) : null
+    if (internal) return <>{internal}</>
+    return <a className="text-primary underline underline-offset-2 hover:text-primary/80" target="_blank" rel="noreferrer noopener" {...rest(props)} />
 }
 
 /** Prop do hast em kebab-case (o react-markdown repassa `data-*` assim). */

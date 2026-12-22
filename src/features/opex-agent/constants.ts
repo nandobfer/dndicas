@@ -46,6 +46,7 @@ export const OPEX_TOOL_GROUPS = [
     "integrations",
     "routines",
     "ai-settings",
+    "campaign-journal",
 ] as const
 export type OpexToolGroup = (typeof OPEX_TOOL_GROUPS)[number]
 
@@ -61,6 +62,7 @@ export const OPEX_TOOL_GROUP_LABELS: Record<OpexToolGroup, { label: string; desc
     integrations: { label: "Integrações", description: "Ler (sem segredos), configurar e testar integrações (só administradores)" },
     routines: { label: "Rotinas", description: "Crons do agendador interno (só administradores)" },
     "ai-settings": { label: "Agentes de IA", description: "Configuração dos agentes de IA do DnDicas (Gerador de imagens, Entender com IA, Importador 5etools) (só administradores)" },
+    "campaign-journal": { label: "Diário da campanha", description: "Consultar o diário, o estado atual e as transcrições de uma campanha (só na aba Consultar do diário, com o que a pessoa pode ver)" },
 }
 
 /** Papel mínimo de cada grupo (o servidor também confere por ferramenta). Sem papel: vale para visitantes. */
@@ -73,6 +75,7 @@ export const OPEX_GROUP_MIN_ROLE: Partial<Record<OpexToolGroup, "user" | "admin"
     integrations: "admin",
     routines: "admin",
     "ai-settings": "admin",
+    "campaign-journal": "user",
 }
 
 /** Eventos no canal do dono da sessão (`private-opex-{u|a}-{id}`). Payload: `{ id }` (sessão). */
@@ -84,6 +87,11 @@ export const OPEX_AUDIT_ENTITY = "AgenteOpex"
 export const OPEX_CONSUMPTION_ORIGIN = "opex-agent"
 export const OPEX_TITLE_CONSUMPTION_ORIGIN = "opex-title"
 export const OPEX_ANONYMOUS_CONSUMPTION_ORIGIN = "opex-anonymous-agent"
+/** Agente de consulta do diário de uma campanha (DND-102). */
+export const OPEX_CAMPAIGN_CONSUMPTION_ORIGIN = "opex-agent-campaign"
+
+/** Ferramentas do escopo de campanha (lista fechada): o grupo `campaign-journal` e a consulta ao catálogo. */
+export const OPEX_CAMPAIGN_CATALOG_TOOLS = ["search_catalog", "get_entity"] as const
 
 /** Visitantes anônimos: limites padrão (configuráveis na aba do agente). */
 export const OPEX_ANONYMOUS_TURNS_PER_HOUR_DEFAULT = 20
