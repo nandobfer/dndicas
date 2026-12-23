@@ -15,6 +15,7 @@ import type { Shape } from "../drawings/schema"
 import type { Visual } from "../tools/schema"
 import type { Point } from "../maps/geometry"
 import { followers, type Member } from "../tokens/groups"
+import { encodeWalls, sceneView } from "../vision/scene"
 export function visibleShape(view: Perspective, shape: Shape) {
     if (!view.path(shape.points) || !view.path(shapeWorldPoints(shape))) return false
     if (shape.kind === "circle" || shape.kind === "ellipse" || shape.kind === "measure" || shape.fill) {
@@ -42,6 +43,7 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
     })
     const byId = new Map(sources.map((t) => [t.id, t]))
     let previewIndex: ReturnType<typeof spatialIndex> | undefined
+    let encoded: ReturnType<typeof encodeWalls> | undefined
     // Compare a parede inteira e cada vão separadamente: uma porta distante pode
     // dividir um segmento longo que passa junto do observador.
     const walls = wallsOf(graph)
@@ -132,6 +134,10 @@ export function projectScene(list: Token[], access: Awaited<ReturnType<typeof to
                     sources,
                     picked.flatMap((t) => byId.get(t.id) ?? []),
                 ).map(({ id, revision, position }) => ({ id, revision, position })),
+            /** Luzes e observadores para o navegador do destinatário. `keyOf` troca o id por um código opaco. */
+            scene: (keyOf: (id: string) => string) =>
+                sceneView(sources, ambient, v.ids, (id) => !owner && eligible(byId.get(id)!, member, ambient.shared), keyOf),
+            walls: () => (encoded ??= encodeWalls(segments)),
             scopeKey,
             grid,
             ambient,

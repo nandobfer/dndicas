@@ -1501,6 +1501,33 @@ it("esconde e devolve as portas ao jogador conectado quando o mestre alterna a o
         expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "1"))).toContain(door)
     }
 })
+it("entrega a cena de luz ao jogador na entrada e, ao abrir a porta, reenvia só as paredes", async () => {
+    geometry = corridor(false, true)
+    vi.mocked(readBarrierGeometry).mockImplementation(async () => ({ graph: geometry!, stamp: "opaque", segments: resolveBlockingSegments(geometry!) }))
+    const vision = (id: string) =>
+        JSON.parse(
+            send.mock.calls
+                .filter(([peer, m]) => peer === id && m.type === "perspective")
+                .map(([, m]) => m.chunk)
+                .join(""),
+        ).board.vision
+    await joined()
+    const first = vision("2")
+    expect(first.walls).toHaveLength(resolveBlockingSegments(geometry).length)
+    expect(first.scene.sources).toEqual([
+        expect.objectContaining({ key: expect.stringMatching(/^[0-9a-f-]{36}$/), id: "a".repeat(24), sight: expect.anything() }),
+    ])
+    // O mestre calcula com o próprio quadro: não recebe a cena do jogador.
+    expect(JSON.stringify(send.mock.calls.filter(([id]) => id === "1"))).not.toContain('\\"scene\\"')
+    geometry = { ...geometry, doors: geometry.doors.map((d) => ({ ...d, open: true })) }
+    send.mockClear()
+    const operation = crypto.randomUUID()
+    message("1", { type: "command", kind: "barriers", operation, cmd: { action: "replace", stamp: "opaque", graph: geometry } })
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith("1", expect.objectContaining({ type: "ack", operation })))
+    const second = vision("2")
+    expect(second.walls).not.toEqual(first.walls)
+    expect(second).not.toHaveProperty("scene")
+})
 it("retira o adversário sem enviar cobertura se o terreno continua autorizado", async () => {
     enemy = true
     await joined()

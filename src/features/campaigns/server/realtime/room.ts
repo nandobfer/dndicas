@@ -3,6 +3,7 @@ import { tileCache, type PreviewRaster, type VisionMetrics } from "../vision-ass
 import { loggerFor } from "@/lib/logger"
 import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
 import { fragments, memoryDelta } from "../../vision/reconciliation"
+import { sceneDelta } from "../../vision/scene"
 import { encodeDrawings } from "./vision-drawings"
 import { performance } from "node:perf_hooks"
 import { readBarrierGeometry } from "../barrier-scenes"
@@ -164,6 +165,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     }
     const peers = new Map<string, Peer>(),
         gestures = new Gestures()
+    /** Código de cada fonte de luz ou visão nesta sala: o id de um token oculto não sai do servidor. */
+    const sourceKeys = new Map<string, string>()
+    function sourceKey(id: string) {
+        let key = sourceKeys.get(id)
+        if (!key) sourceKeys.set(id, (key = crypto.randomUUID()))
+        return key
+    }
     const watching = new Map<string, string>()
     async function distribute(only?: string, scene?: RoomScene, requestId?: string) {
         let project: Awaited<ReturnType<typeof roomProjection>> | undefined
@@ -760,6 +768,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         }
         if (board.vision?.ambient && (board.vision.ambient.manualFog || board.vision.ambient.persistent))
             board.vision = { ...board.vision, fogRevision: board.sequence }
+        if (board.vision && p.perspective && drawingSequence === undefined)
+            Object.assign(board.vision, { scene: p.perspective.scene(sourceKey), walls: p.perspective.walls() })
         const sameScope = previous && previous.vision?.as === board.vision?.as && oldView?.scopeKey === p.perspective?.scopeKey
         const measured = metrics()
         const next = sameScope && p.tiles ? p.tiles : p.perspective && p.map ? await tiles(p.perspective, p.map, measured) : {}
@@ -827,6 +837,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 vision: {
                     ...board.vision,
                     memory: memoryDelta(replace ? undefined : previous?.vision?.memory, board.vision.memory),
+                    ...sceneDelta(replace ? undefined : previous?.vision, board.vision),
                     tiles: replace ? next : diff,
                 },
             },

@@ -5,6 +5,7 @@ import type { Point } from "../maps/geometry"
 import type { Shape } from "../tokens/schema"
 import { normal, type Ambient } from "./schema"
 import { field } from "./geometry"
+import type { Eye } from "./scene"
 export type Source = Shape & { responsible?: string | null; public: boolean; missing?: boolean }
 export function eligible(t: Source, member: string, shared: boolean) {
     const s = t.sight ?? normal
@@ -39,7 +40,7 @@ export function lightFields(items: Source[], tree: ReturnType<typeof spatialInde
 export function observerFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number, member: string, shared: boolean) {
     return items.filter((t) => eligible(t, member, shared)).map((t) => observerField(t, tree, unit))
 }
-export function observerField(t: Pick<Source, "position" | "rotation" | "sight">, tree: ReturnType<typeof spatialIndex>, unit: number) {
+export function observerField(t: Pick<Source, "position" | "rotation"> & { sight?: Eye }, tree: ReturnType<typeof spatialIndex>, unit: number) {
     const s = t.sight ?? normal
     return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
 }

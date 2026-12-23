@@ -15,6 +15,7 @@ import type { DiceEvent } from "../../dice/schema"
 import type { PlaybackEvent, PlaybackRequest, MapPlaybackView } from "../../maps/playback"
 import type { SoundEvent, SoundRequest } from "../../sound/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
+import { mergeScene } from "../../vision/scene"
 import { TerrainFrame } from "../../vision/terrain-frame"
 import { decodeMask, type LightMask } from "../../vision/light-mask"
 import { Doc, applyUpdate } from "yjs"
@@ -102,6 +103,8 @@ export class TableSession {
     private assembly = new Assembly()
     private tiles: Record<string, string> = {}
     private memory?: import("../../exploration/schema").Manifest
+    /** Paredes, luzes e observadores já recebidos: a sala só reenvia o que muda. */
+    private scenery: ReturnType<typeof mergeScene> = {}
     private visibleDrawings: Drawing[] = []
     /** Prévia de luz: retângulos do mapa com a máscara reduzida, esticada no desenho (sem máscara = escuro). */
     terrainPreview?: { at: number; parts: { x: number; y: number; w: number; h: number; mask?: LightMask }[] }
@@ -135,6 +138,7 @@ export class TableSession {
         this.observing = member
         this.presentation++
         this.memory = undefined
+        this.scenery = {}
         this.tiles = {}
         this.occupants.clear()
         this.visibleDrawings = []
@@ -441,6 +445,8 @@ export class TableSession {
             }
             this.memory = mergeMemory(batch.replace ? undefined : this.memory, board.vision?.memory)
             if (board.vision && this.memory) board.vision.memory = this.memory
+            this.scenery = mergeScene(batch.replace ? undefined : this.scenery, board.vision)
+            if (board.vision) Object.assign(board.vision, this.scenery)
             const tiles =
                 batch.removed.length || Object.keys(board.vision?.tiles ?? {}).length
                     ? { ...this.tiles, ...board.vision?.tiles }
@@ -713,6 +719,7 @@ export class TableSession {
     disconnect() {
         this.presentation++
         this.memory = undefined
+        this.scenery = {}
         this.confirming.clear()
         this.terrain.reset()
         this.presented = false
