@@ -2,10 +2,10 @@ import mongoose from "mongoose"
 import { expect, it, vi } from "vitest"
 import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
 import { JournalEntries } from "@/features/campaigns/models/journal"
-import { Npcs } from "@/features/campaigns/models/preparation"
+import { Characters, Npcs } from "@/features/campaigns/models/preparation"
 import { followSheet } from "@/features/campaigns/server/world/links"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
-import { addEntry, addNpc, editEntry, journal, npcs, party, read, record, recordTitles, setupWorld, link, world } from "./fixture"
+import { addCharacter, addEntry, addNpc, characters, editEntry, journal, npcs, party, read, record, recordTitles, setupWorld, link, world } from "./fixture"
 import { publish, storage, U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
@@ -33,6 +33,23 @@ it("nomes iguais acompanham a ficha na hora, também para os jogadores", async (
     expect(told()).toContain(campaignsUserChannel(U.A))
 })
 
+it("o jogador que renomeia a própria ficha não muda o que os outros leem no diário", async () => {
+    const sheet = await addCharacter("Kael")
+    await Characters.updateOne({ _id: sheet._id }, { $set: { memberId: world.a } })
+    const subject = { kind: "character", id: sheet._id }
+    const entry = await addEntry({ kind: "character", title: "Kael", subject, ...visible })
+    publish.mockClear()
+    await read(characters(sheet._id, "PATCH", { name: "Rei dos Tolos" }, { as: U.A, rev: sheet.revision }))
+
+    for (const as of [U.A, U.B]) expect(JSON.stringify(await read(journal(`entries/${entry.id}`, "GET", undefined, { as })))).not.toContain("Rei dos Tolos")
+    expect(told()).toEqual([campaignsUserChannel(U.gm)])
+    const now = (await record(entry.id)).entry
+    expect(now).toMatchObject({ title: "Rei dos Tolos", master: { pending: true } })
+    // O mestre decide: ao salvar, o nome novo passa a valer.
+    await editEntry(entry.id, now.master!.revision, { kind: "character", title: "Rei dos Tolos", subject, ...visible })
+    expect((await seen(entry.id)).title).toBe("Rei dos Tolos")
+})
+
 it("nome novo que é apelido secreto da entrada não chega aos jogadores, e a troca não falha", async () => {
     const npc = await addNpc("Capitão")
     const input = { title: "Capitão", subject: { kind: "npc", id: npc.id }, aliases: [{ name: "Duque Varn", secret: true }], ...visible }
@@ -56,7 +73,7 @@ it("o retrato novo da ficha só chega sozinho à entrada com o mesmo nome", asyn
     const same = await addEntry({ title: "Duque Varn", subject, ...visible })
     const change = async (title: string) => {
         await JournalEntries.updateOne({ _id: same.id }, { $set: { "draft.title": title } })
-        return mongoose.connection.transaction((session) => followSheet({ campaignId: world.id, userId: U.gm }, subject, { name: "Duque Varn", portraitKey: "npc/velho" }, { name: "Duque Varn", portraitKey: "npc/novo" }, session))
+        return mongoose.connection.transaction((session) => followSheet({ campaignId: world.id, userId: U.gm, owner: true }, subject, { name: "Duque Varn", portraitKey: "npc/velho" }, { name: "Duque Varn", portraitKey: "npc/novo" }, session))
     }
     expect(await change("O Encapuzado")).toEqual([])
     expect(await change("Duque Varn")).toHaveLength(1)

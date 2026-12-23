@@ -22,7 +22,7 @@ import { publicOf } from "./visibility"
  */
 
 type Subject = JournalEntryContent["subject"]
-type Before = Pick<JournalEntryDoc, "publication" | "visibility">
+type Before = Pick<JournalEntryDoc, "publication" | "visibility" | "dirty">
 
 export interface PublicCopy {
     publication: JournalPublication | null
@@ -100,11 +100,15 @@ async function publicContent(campaignId: string, draft: JournalEntryContent, ses
     }
 }
 
+/** A ficha que os jogadores já conhecem, a menos que o nome dela tenha virado apelido secreto. */
+const knownSubject = (subject: Subject, draft: JournalEntryContent): Subject => (subject && secretNames(draft).some((name) => mentions(subject.name ?? "", name)) ? null : subject)
+
 const sameReaders = (a: Before["visibility"], b: Before["visibility"]) => a.mode === b.mode && [...a.memberIds].sort().join() === [...b.memberIds].sort().join()
 
 /**
- * A cópia dos jogadores para o que vai ser gravado. `review`: quem escreveu não foi o mestre (estruturação por IA), então o que
- * mudaria para os jogadores espera ele salvar. `keepSubject`: o retrato que eles veem não muda nesta gravação.
+ * A cópia dos jogadores para o que vai ser gravado. `review`: o mestre aprovou uma proposta sem abrir a entrada. Vale na hora, mas o
+ * retrato que eles veem não muda, e uma entrada que já estava pendente continua assim: a aprovação não libera alterações antigas que
+ * ele ainda não salvou. `keepSubject`: o retrato que eles veem não muda nesta gravação.
  */
 export async function nextPublication(campaignId: string, before: Before | null, next: Pick<JournalEntryDoc, "kind" | "draft" | "visibility">, session: ClientSession, { review = false, keepSubject = false }: { review?: boolean; keepSubject?: boolean } = {}): Promise<PublicCopy> {
     const old = before?.publication ?? null
@@ -112,13 +116,14 @@ export async function nextPublication(campaignId: string, before: Before | null,
     const droppedBy = (kept: JournalPublication | null) => (old?.subject?.portraitKey && old.subject.portraitKey !== kept?.subject?.portraitKey ? old.subject.portraitKey : null)
     if (next.visibility.mode === "master") return { publication: null, dirty: false, audience: was ? { kind: "visibility", before: before!.visibility, after: null } : { kind: "owner" }, dropped: droppedBy(null) }
 
+    if (review && was && before!.dirty) return { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
+
     const content = await publicContent(campaignId, next.draft, session)
-    const subject = (keepSubject || review) && was ? was.subject : await subjectCopy(campaignId, next.draft, was?.subject, session)
+    const subject = was && review ? knownSubject(was.subject, next.draft) : was && keepSubject ? was.subject : await subjectCopy(campaignId, next.draft, was?.subject, session)
     const built: JournalPublication = { ...content, kind: next.kind, subject, sealed: sealedOf(next.draft), version: (old?.version ?? 0) + 1, publishedAt: new Date() }
     // Cópias de antes da DND-153 não dizem de que imagem vieram: o retrato delas não conta como mudança.
     const portrait = !was?.subject?.portraitKey || Boolean(was.subject.portraitSource)
     const changed = !was || readKey(was, portrait) !== readKey(built, portrait)
-    if (review && was && changed) return { publication: was, dirty: true, audience: { kind: "owner" }, dropped: null }
     // Mudou só o que é do mestre: a ordem da lista dos jogadores continua a mesma e ninguém é avisado.
     const publication = changed ? built : { ...built, version: was.version, publishedAt: was.publishedAt }
     const audience: JournalAudience = !changed && sameReaders(before!.visibility, next.visibility) ? { kind: "owner" } : { kind: "visibility", before: was ? before!.visibility : null, after: next.visibility }
@@ -133,7 +138,7 @@ export async function syncPortrait(campaignId: string, entryId: string, dropped:
     if (dropped) await cleanup(dropped)
     let key: string | null = null
     try {
-        const doc = await JournalEntries.findOne({ campaignId, _id: entryId, deletedAt: null }).select({ visibility: 1, "publication.subject": 1 }).lean<Before>()
+        const doc = await JournalEntries.findOne({ campaignId, _id: entryId, deletedAt: null }).select({ visibility: 1, "publication.subject": 1 }).lean<Pick<JournalEntryDoc, "publication" | "visibility">>()
         const subject = doc && publicOf(doc)?.subject
         if (!subject?.portraitSource || subject.portraitKey) return
         key = `campaigns/${campaignId}/journal/${randomUUID()}`

@@ -73,9 +73,10 @@ interface SheetFace {
 
 /**
  * A ficha mudou de nome ou de retrato: o registro acompanha na hora só se tinha o mesmo nome. Um título diferente ("O Encapuzado",
- * ligado à ficha do Duque) é escolha do mestre: o que é da ficha só chega aos jogadores quando ele salvar a entrada.
+ * ligado à ficha do Duque) é escolha do mestre: o que é da ficha só chega aos jogadores quando ele salvar a entrada. Quando quem
+ * mexeu na ficha foi um jogador, só o texto do mestre acompanha: ninguém além dele muda o que os outros leem no diário.
  */
-export async function followSheet({ campaignId, userId }: Author, subject: Subject, before: SheetFace, after: SheetFace, session: ClientSession): Promise<EntryChange[]> {
+export async function followSheet({ campaignId, userId, owner }: Author & { owner: boolean }, subject: Subject, before: SheetFace, after: SheetFace, session: ClientSession): Promise<EntryChange[]> {
     const from = titleOf(before.name)
     const to = titleOf(after.name) || from
     if (!from || (from === to && (before.portraitKey ?? null) === (after.portraitKey ?? null))) return []
@@ -85,7 +86,7 @@ export async function followSheet({ campaignId, userId }: Author, subject: Subje
         // Só o retrato mudou: a entrada que ninguém mais lê não tem o que atualizar.
         if (from === to && !publicOf(doc)) continue
         const draft = { ...doc.draft, title: to }
-        changes.push(await rewrite(doc, { ...draft, search: searchText(draft) }, { userId }, session))
+        changes.push(await rewrite(doc, { ...draft, search: searchText(draft) }, { userId, hold: !owner }, session))
     }
     return changes
 }

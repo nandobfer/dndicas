@@ -11,7 +11,7 @@ import { PLAN_KIND_LABELS, PLAN_SECTION_LABELS } from "../../plan/constants"
 import { STORY_PART_LABELS, STORY_PARTS } from "../../plan/story"
 import { planTree } from "../../plan/tree"
 import type { PlanNode } from "../../plan/types"
-import { entriesOf } from "../../plan/view"
+import { entriesOf, hasHappened } from "../../plan/view"
 import { loadRecords } from "../analysis/records"
 import { withoutJournalLinks } from "../journal/markdown"
 import { readFacts } from "../plan/facts"
@@ -73,11 +73,12 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
     const content = contentOf(plan)
     const tree = planTree(content)
     const chapter = tree.byId.get(chapterId)
-    if (chapter?.kind !== "chapter" || chapter.entryId) throw new StageError("access", true)
     const facts = await readFacts(campaignId, content)
+    const lived = new Set(facts.map((fact) => fact.entryId))
+    if (chapter?.kind !== "chapter" || hasHappened(chapter, lived)) throw new StageError("access", true)
     // O texto que o mestre mudou no plano é o que a IA lê, e não o que a preparação tinha escrito.
-    const { parts, places } = partsNow(stored, content, chapterId)
-    const held = heldUnits(content, chapterId)
+    const { parts, places } = partsNow(stored, content, chapterId, lived)
+    const held = heldUnits(content, chapterId, lived)
     const inside = tree.subtreeOf(chapterId).slice(1)
 
     const chapters = tree.childrenOf(null).filter((node) => node.kind === "chapter")
@@ -89,7 +90,7 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
     // O que o mestre escreveu, travou ou mudou no plano; e o que ele criou dentro do capítulo sem a preparação.
     const byMaster = parts.filter((part) => part.status !== "rejected" && places.get(part.id) !== "removed" && !held.has(part.id) && (part.locked || part.edit || places.get(part.id) === "changed"))
     const known = new Set(parts.map((part) => part.id))
-    const manual = inside.filter((node) => !known.has(node.id) && !isLived(content, node.id) && !node.session)
+    const manual = inside.filter((node) => !known.has(node.id) && !isLived(content, node.id, lived) && !node.session)
 
     const cited = new Set(tree.subtreeOf(chapterId).flatMap(entriesOf))
     const usable = records.filter((record) => CHAPTER_RECORDS.has(record.kind))
@@ -102,7 +103,7 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
         chapter: { title: chapter.title, summary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
         happened: rows([
             fitRows(facts.map((fact) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}${fact.masterOnly ? " (os jogadores não sabem)" : ""}: ${fact.excerpt}`), SIZE.happened, true),
-            ...inside.filter((node) => held.has(node.id) || isLived(content, node.id)).map((node) => `Já jogado neste capítulo: ${nodeLine(node, 300)}`),
+            ...inside.filter((node) => held.has(node.id) || isLived(content, node.id, lived)).map((node) => `Já jogado neste capítulo: ${nodeLine(node, 300)}`),
         ]),
         now: stateText(state?.publication),
         draft: state?.dirty ? stateText(state.draft) : "",

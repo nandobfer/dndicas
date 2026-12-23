@@ -80,8 +80,6 @@ export interface PreparationOverviewDto {
     /** Próxima sessão do plano (DND-126); nula sem plano ou quando todas já aconteceram. */
     nextSession: { id: string; title: string; summary: string; chapter: string; prepared: boolean } | null
     counts: Record<WorldKind, number> | null
-    /** Entradas que os jogadores ainda leem com o texto anterior: salvar resolve. */
-    pending: { id: string; kind: JournalEntryKind; title: string }[]
     recent: { id: string; kind: JournalEntryKind; title: string }[]
     /** Nulo na campanha arquivada ou quando um bloco necessário não carregou. */
     next: NextAction | null

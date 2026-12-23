@@ -194,7 +194,7 @@ export function ProposalPanel({ item, focus, onClose, className }: { item: Struc
                     <>
                         {item.update && (
                             <section aria-label="Atualização sugerida" className="space-y-3 rounded-xl border border-amber-400/25 p-3">
-                                <p className="text-xs text-white/70">As fontes mudaram depois da aprovação. Confira o que muda antes de aplicar.</p>
+                                <p className="text-xs text-white/70">As fontes mudaram depois da aprovação. Confira o que muda antes de aplicar.{isSheet(item.kind) && " Se os jogadores já veem esta ficha, eles leem o texto novo na hora."}</p>
                                 <ProposalCompare fields={Object.keys(item.update) as (keyof StructureContent)[]} before={item.content} after={{ ...item.content, ...item.update }} labels={["Aprovado", "Novo"]} />
                                 {editable && (
                                     <div className="flex flex-wrap gap-2">

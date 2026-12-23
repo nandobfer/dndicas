@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { PLAN_LIMITS } from "../../plan/constants"
 import type { PlanContent, PlanFactDto } from "../../plan/types"
@@ -37,7 +38,7 @@ export async function readFacts(campaignId: string, content: Pick<PlanContent, "
 }
 
 /** Só quais itens do plano já aconteceram. */
-export async function livedEntries(campaignId: string, content: Pick<PlanContent, "nodes">): Promise<Set<string>> {
+export async function livedEntries(campaignId: string, content: Pick<PlanContent, "nodes">, session?: ClientSession): Promise<Set<string>> {
     const ids = linked(content)
-    return new Set(ids.length ? (await JournalEntries.distinct("_id", { ...happened(campaignId), _id: { $in: ids } })).map(String) : [])
+    return new Set(ids.length ? (await JournalEntries.distinct("_id", { ...happened(campaignId), _id: { $in: ids } }).session(session ?? null)).map(String) : [])
 }

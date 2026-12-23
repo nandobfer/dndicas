@@ -44,6 +44,8 @@ passa por `applyEdit`, que aplica o lote e recusa o que põe uma situação ante
 - Desmarcar ou excluir a entrada devolve o item à intenção dele. Quem vê a entrada não importa: mostrar um lugar ao grupo não o torna
   acontecido, e um acontecimento "Só mestre" conta. O texto do fato é o que os jogadores leem; se ninguém lê, é o do mestre e vem com
   `masterOnly`: não o use em nada que se leia ao grupo.
+- **A ligação sozinha não diz nada**: toda regra de "já aconteceu" (bloqueios de capítulo, sessão e cena, prévia, impactos, estruturação) usa
+  `hasHappened(node, lived)` (`plan/view.ts`), com `livedEntries` no servidor e os fatos do plano na tela. Nunca teste só `entryId`.
 - Item ligado a uma entrada não marcada oferece "Marcar como aconteceu" no painel (`POST entries/:id/happened`).
 - Entradas marcadas e sem lugar no plano aparecem em "Vivido fora do plano" (até 300).
 - Sem datas, vale a ordem da história: a do plano (`planTree(...).sequence`) e, nos fatos, a da cronologia do diário.

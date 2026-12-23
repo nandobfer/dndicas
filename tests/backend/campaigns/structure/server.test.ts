@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import mongoose from "mongoose"
 import AuditLog from "@/core/database/audit-log"
 import { CampaignModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
@@ -20,6 +19,8 @@ import type { StructureItem } from "@/features/campaigns/structure/types"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { logger } from "@/lib/logger"
 import { audit, publish, state, U } from "../world/mocks"
+import { CAMPAIGN_EVENTS } from "@/features/campaigns/constants"
+import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { addEntry, addNpc, caller, editEntry, journal, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion, ai, BOOK, calls, claimsOf, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
 
@@ -552,14 +553,27 @@ describe("aprovação", () => {
         expect((await entry(item(dto, "Mira").id))!.draft.subject).toMatchObject({ kind: "npc", id: npc.id })
     })
 
-    it("o acréscimo numa entrada que os jogadores veem espera o mestre salvar", async () => {
+    it("o acréscimo numa entrada que os jogadores veem vale na aprovação, sem os segredos e avisando quem a lê", async () => {
         const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
+        const { book, note } = await library()
+        await run({ materials: [book, note] })
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": "A guia.\n\n> [!segredo]\n> Ela é a traidora." } })
+        publish.mockClear()
+        await approve(["Mira"])
+        const doc = (await entry(made.id))!
+        expect(doc).toMatchObject({ dirty: false, draft: { body: expect.stringContaining("traidora") }, publication: { body: expect.stringContaining("Sobrinha") } })
+        expect(JSON.stringify(doc.publication)).not.toContain("traidora")
+        expect(publish.mock.calls.filter(([, event]) => event === CAMPAIGN_EVENTS.journal).flatMap(([channels]) => channels as string[])).toContain(campaignsUserChannel(U.A))
+    })
+
+    it("a entrada que já estava com o texto anterior continua assim: a aprovação não libera o que o mestre não salvou", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
+        await JournalEntries.updateOne({ _id: made.id }, { $set: { "draft.body": "A guia. Ainda não contei.", dirty: true } })
         const { book, note } = await library()
         await run({ materials: [book, note] })
         await approve(["Mira"])
         const doc = (await entry(made.id))!
-        expect(doc.publication!.body).toBe("A guia.")
-        expect(doc).toMatchObject({ dirty: true, draft: { body: expect.stringContaining("Sobrinha") } })
+        expect(doc).toMatchObject({ dirty: true, draft: { body: expect.stringContaining("Sobrinha") }, publication: { body: "A guia." } })
         await editEntry(made.id, doc.revision, { title: "Mira", body: doc.draft.body, visibility: party })
         expect(await entry(made.id)).toMatchObject({ dirty: false, publication: { body: expect.stringContaining("Sobrinha") } })
     })
@@ -727,7 +741,7 @@ describe("aprovação confirmada", () => {
         const dto = await run({ materials: [book, note] })
         await approve(["A ponte"])
         const bridge = item(dto, "A ponte").id
-        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": bridge }, { $set: { "nodes.$.entryId": new mongoose.Types.ObjectId() } })
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": bridge }, { $set: { "nodes.$.entryId": (await addEntry({ kind: "event", title: "A travessia", happened: true })).id } })
         const node = async () => (await CampaignPlans.findOne({ campaignId: world.id }).lean())!.nodes.find((row) => row.id === bridge)
         const before = await node()
         await approve(["O túmulo"])
@@ -858,10 +872,12 @@ describe("refazer sem perder decisões", () => {
         expect((await entry(city.id))!.draft.body).toBe("Cidade da ponte caída.")
 
         // O mestre aceita a atualização: troca só aquele texto.
-        await editEntry(city.id, (await entry(city.id))!.revision, { kind: "location", title: "Ravena", body: "Cidade da ponte caída.\n\nMinha observação." })
+        await editEntry(city.id, (await entry(city.id))!.revision, { kind: "location", title: "Ravena", body: "Cidade da ponte caída.\n\nMinha observação.", visibility: party })
         await approve(["Ravena"])
         expect((await entry(city.id))!.draft.body).toBe("Cidade reconstruída.\n\nMinha observação.")
         expect(item(await load(), "Ravena").update).toBeNull()
+        // Quem já via a ficha lê o texto novo sem o mestre precisar abri-la e salvar.
+        expect(await entry(city.id)).toMatchObject({ dirty: false, publication: { body: "Cidade reconstruída.\n\nMinha observação." } })
     })
 
     it("atualização dispensada não volta, e item vivido não muda por sugestão", async () => {

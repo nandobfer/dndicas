@@ -96,8 +96,8 @@ escolha do mestre (`picked`) resiste a um homônimo novo. Só o que depende da f
 - Quem já estava aprovado ganha link para o que entrou depois (`applied.relink`, e a história no plano). Esse link é **opcional**: se não
   couber, o nome continua em texto e nada muda no que já estava aprovado.
 - Cada lote grava a sua auditoria **na mesma transação**, com o id da operação: uma aprovação parcial também deixa rastro.
-- Ficha que já existia só **recebe acréscimo**: texto no fim e campos vazios preenchidos. O texto vem do livro e pode ter segredo: numa entrada
-  que os jogadores veem, eles seguem no texto anterior até o mestre abrir e salvar (`review: true`, DND-153).
+- Ficha que já existia só **recebe acréscimo**: texto no fim e campos vazios preenchidos. Numa entrada que os jogadores
+  veem, a aprovação vale na hora para eles, pela mesma limpeza de segredos (`review: true`, DND-153); se ela já estava pendente, segue assim.
   Apelido vindo da proposta nasce secreto.
 - Item já vivido, ou o do "Agora", não muda por sugestão (409 `PLAN_LIVED`), nem quando o destino de uma alternativa dele é aprovado
   depois.

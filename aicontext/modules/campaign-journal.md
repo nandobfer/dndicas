@@ -63,9 +63,11 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
 - Não dá para limpar com segurança (apelido secreto no título, bloco malformado): 400 só se a entrada for de jogadores. "Só mestre"
   salva sempre.
 - **Pendente** (`dirty`, `master.pending`): os jogadores ainda leem o texto anterior. Só acontece quando quem escreveu não foi o mestre
-  ao salvar: entradas publicadas com alterações antes da DND-153, acréscimo da estruturação por IA numa entrada visível (`review: true`), ficha
-  ligada a uma entrada de outro título e nome de ficha que a limpeza recusa. Abrir e salvar resolve, mesmo sem mudar nada. O mestre vê o selo
-  "Jogadores ainda leem o texto anterior".
+  ao salvar: entradas publicadas com alterações antes da DND-153, ficha ligada a uma entrada de outro título, nome de ficha que a limpeza
+  recusa e nome ou retrato trocado pelo **jogador** na própria ficha. Abrir e salvar resolve, mesmo sem mudar nada. O mestre vê o selo
+  "Jogadores ainda leem o texto anterior" na entrada; não há filtro nem lista disso.
+- **Aprovar uma proposta da estruturação** (`review: true`) vale na hora numa entrada visível, sem os segredos e avisando quem a lê. O retrato
+  não muda, e a entrada que já estava pendente continua assim: aprovar não libera o que o mestre não salvou.
 - **Já aconteceu na história** (`happened`, só do mestre): marca própria, independente de quem vê. É o que o
   [plano](campaign-timeline.md) conta como acontecido. Nasce ligada em capítulo, acontecimento e item com cronologia criados no Diário ou vindos da
   análise de uma sessão; no Mundo, no `@`, na estruturação e nos capítulos nasce desligada. Salvar sem informar mantém o valor.

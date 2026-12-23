@@ -7,7 +7,7 @@ import { analyses, type AnalysisDoc } from "@/features/campaigns/models/session-
 import { nextAction, type NextActionInput } from "@/features/campaigns/world/next-action"
 import type { PreparationOverviewDto } from "@/features/campaigns/world/types"
 import { recording } from "../analysis/fixture"
-import { addEntry, editEntry, journal, op, party, prep, read, setupWorld, world } from "./fixture"
+import { addEntry, journal, op, party, prep, read, setupWorld, world } from "./fixture"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./mocks")).coreDb)
@@ -18,15 +18,15 @@ vi.mock("@/features/auth/server/actor", async () => (await import("./mocks")).ac
 setupWorld()
 
 const overview = () => read(prep("overview")) as Promise<PreparationOverviewDto>
-const ready: NextActionInput = { archived: false, players: 2, review: false, lastSessionAt: 100, stateAt: 200, pending: 0, scenes: 1, records: 1 }
+const ready: NextActionInput = { archived: false, players: 2, review: false, lastSessionAt: 100, stateAt: 200, stateDirty: false, scenes: 1, records: 1 }
 
 describe("próxima ação", () => {
     it.each([
         ["invite", { players: 0, review: true }],
         ["review", { review: true, stateAt: null }],
-        ["state", { stateAt: 50, pending: 3 }],
+        ["state", { stateAt: 50, stateDirty: true }],
         ["state", { stateAt: null }],
-        ["publish", { pending: 1, scenes: 0 }],
+        ["publish", { stateDirty: true, scenes: 0 }],
         ["scene", { scenes: 0, records: 0 }],
         ["record", { records: 0 }],
         ["play", {}],
@@ -37,7 +37,7 @@ describe("próxima ação", () => {
 
 describe("visão geral", () => {
     it("campanha vazia orienta o primeiro passo sem inventar histórico", async () => {
-        expect(await overview()).toMatchObject({ failed: [], session: null, chapter: null, scene: null, pending: [], recent: [], next: "scene" })
+        expect(await overview()).toMatchObject({ failed: [], session: null, chapter: null, scene: null, recent: [], next: "scene" })
         await MemberModel.deleteMany({ campaignId: world.id, role: "player" })
         expect((await overview()).next).toBe("invite")
     })
@@ -65,13 +65,9 @@ describe("visão geral", () => {
         await read(journal("state/publish", "POST", {}, { rev: saved.revision }))
 
         const npc = await addEntry({ title: "Ismark", visibility: party })
-        expect((await overview()).pending).toEqual([])
+        // Entrada nenhuma vira pendência de publicação, nem a que veio da migração com o texto anterior.
         await JournalEntries.updateOne({ _id: npc.id }, { $set: { dirty: true } })
-        now = await overview()
-        expect(now.pending).toEqual([{ id: npc.id, kind: "npc", title: "Ismark" }])
-        expect(now.next).toBe("publish")
-        await editEntry(npc.id, npc.revision, { title: "Ismark", visibility: party })
-
+        expect(await overview()).not.toHaveProperty("pending")
         expect((await overview()).next).toBe("scene")
         await Scenes.create({ campaignId: world.id, name: "Taverna", revision: 1, createdBy: "x", updatedBy: "x" })
         await CampaignModel.updateOne({ _id: world.id }, { $set: { table: { version: 1, activeScene: { sceneId: op(), name: "Taverna" } } } }, { strict: false })

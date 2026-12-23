@@ -15,6 +15,7 @@ import { storePrepBlocks } from "./blocks"
 import { commit, type PrepJob } from "./job"
 import type { Generated, Rewritten } from "./stages"
 import { existingEntries, readScript, snapshotPrep } from "./versions"
+import { livedEntries } from "../plan/facts"
 
 /** Põe o resultado da IA no roteiro como ele está agora (DND-130): o que o mestre decidiu enquanto ela corria continua valendo. */
 
@@ -22,7 +23,8 @@ import { existingEntries, readScript, snapshotPrep } from "./versions"
 async function openPlan({ doc: { campaignId, _id, ownerId } }: PrepJob, session: ClientSession): Promise<{ plan: CampaignPlanDoc; content: PlanContent }> {
     const plan = (await mayRead(campaignId, ownerId)) ? await planDocOf(campaignId, session) : null
     const content = contentOf(plan)
-    if (!plan || content.nodes.find((node) => node.id === _id)?.kind !== "session" || isLived(content, _id)) throw new StageError("access", true)
+    const lived = await livedEntries(campaignId, content, session)
+    if (!plan || content.nodes.find((node) => node.id === _id)?.kind !== "session" || isLived(content, _id, lived)) throw new StageError("access", true)
     return { plan, content }
 }
 

@@ -72,7 +72,7 @@ beforeEach(() => {
     window.history.replaceState(null, "", "/campanhas/c1/preparacao")
     const state = { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", mentions: [], publishedAt: null, draft: { scene: "A ponte em chamas.", location: "", situation: "", pendingDecision: "", dirty: false, revision: 1 } }
     summary = { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: true, myMemberId: "m1", counts: { ...zero, chapter: 0, relation: 0, reference: 0, notes: 0, images: 0 }, state, activeQuests: [], members: [] }
-    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", masterOnly: false }, scene: { id: "s1", name: "Porto" }, nextSession: null, counts: { ...zero, npc: 1 }, pending: [], recent: [], next: "record" }
+    overview = { campaignId: "c1", status: "active", failed: [], state, session: null, chapter: { id: ID(9), title: "A taverna", excerpt: "O grupo fugiu.", masterOnly: false }, scene: { id: "s1", name: "Porto" }, nextSession: null, counts: { ...zero, npc: 1 }, recent: [], next: "record" }
     records = [record(), faction]
     detail = { ...record(), incoming: [] }
     unlinked = []

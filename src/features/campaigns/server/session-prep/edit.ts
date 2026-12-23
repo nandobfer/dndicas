@@ -25,6 +25,8 @@ import { blockMissing, isPlayed, livedSession, playedScene, prepConflict, requir
 import { storePrepBlocks } from "./blocks"
 import { announce } from "./commands"
 import { beforeEdit, ensurePrep, existingEntries, readScript } from "./versions"
+import { hasHappened } from "../../plan/view"
+import { livedEntries } from "../plan/facts"
 
 /** Edição do roteiro pelo mestre (DND-130). Cada trecho tem a sua revisão: mexer num não atrapalha quem mexe em outro. */
 
@@ -33,6 +35,8 @@ export interface Editing {
     session: ClientSession
     plan: CampaignPlanDoc
     content: PlanContent
+    /** Entradas ligadas ao plano que estão marcadas como acontecidas. */
+    lived: ReadonlySet<string>
     prep: SessionPrepDoc
     scenes: Awaited<ReturnType<typeof readScript>>["scenes"]
     blocks: PrepBlock[]
@@ -43,11 +47,12 @@ export async function editScript<T>(master: Master, sessionId: string, fn: (edit
         const plan = await planDocOf(viewer.campaignId, session)
         const content = contentOf(plan)
         const node = requireSession(content, sessionId)
-        if (node.entryId) throw livedSession()
+        const lived = await livedEntries(viewer.campaignId, content, session)
+        if (hasHappened(node, lived)) throw livedSession()
         const prep = await ensurePrep(viewer.campaignId, viewer.ownerId, sessionId, session)
         const script = await readScript(viewer.campaignId, sessionId, content, session)
         await beforeEdit(prep, script, session, keep)
-        return fn({ viewer, session, plan: plan!, content, prep, ...script })
+        return fn({ viewer, session, plan: plan!, content, lived, prep, ...script })
     })
     return editing.catch((error: { code?: number }) => {
         throw error.code === 11000 ? prepConflict() : error
@@ -74,9 +79,9 @@ async function checkContent({ viewer, session, scenes }: Editing, content: PrepC
 }
 const alertsOf = (content: PrepContent): PrepAlert[] => (content.kind === "clue" && content.important && independentRoutes(content.ways) < L.routes ? ["single"] : [])
 
-function checkPlace({ content, scenes, blocks }: Editing, kind: PrepContent["kind"], sceneId: string | null, id: string) {
+function checkPlace({ content, lived, scenes, blocks }: Editing, kind: PrepContent["kind"], sceneId: string | null, id: string) {
     if (sceneId && !scenes.some((scene) => scene.id === sceneId)) throw wrong("Esta cena não está mais na sessão.")
-    if (sceneId && isPlayed(content, sceneId)) throw playedScene()
+    if (sceneId && isPlayed(content, sceneId, lived)) throw playedScene()
     if (!fitsPlace(kind, Boolean(sceneId))) throw wrong(`${PREP_BLOCK_LABELS[kind]} não fica ${sceneId ? "dentro de uma cena" : "fora das cenas"}.`)
     const there = aliveIn(blocks, sceneId).filter((block) => block.id !== id)
     if (there.length >= L.blocks) throw full()
@@ -100,11 +105,11 @@ export async function commandBlock(master: Master, sessionId: string, blockId: s
         master,
         sessionId,
         async (editing) => {
-            const { viewer, session, blocks, content } = editing
+            const { viewer, session, blocks, content, lived } = editing
             const block = blocks.find((row) => row.id === blockId && !row.removed)
             if (!block) throw blockMissing()
             if (block.revision !== revision) throw prepConflict()
-            if (block.sceneId && isPlayed(content, block.sceneId)) throw playedScene()
+            if (block.sceneId && isPlayed(content, block.sceneId, lived)) throw playedScene()
             const next = await changed(editing, block, command)
             await storePrepBlocks(viewer.campaignId, blocks, next, session)
             return block.content.kind
@@ -160,14 +165,14 @@ export async function commandScene(master: Master, sessionId: string, planRevisi
         master,
         sessionId,
         async (editing) => {
-            const { content, scenes } = editing
+            const { content, lived, scenes } = editing
             const { id } = command
             if (command.type === "add") {
                 if (scenes.length >= L.scenes * 2) throw new DomainError(400, `Uma sessão aceita até ${L.scenes * 2} cenas.`, "PREP_LIMIT")
                 return changePlan(editing, planRevision, [{ type: "add", id, kind: "scene", parentId: sessionId, index: sceneIndex(content, sessionId, id, command.index), changes: { title: command.title } }])
             }
             if (!scenes.some((scene) => scene.id === id)) throw wrong("Esta cena não está mais na sessão.")
-            if (isPlayed(content, id)) throw playedScene()
+            if (isPlayed(content, id, lived)) throw playedScene()
             if (command.type === "edit") return changePlan(editing, planRevision, [{ type: "update", id, changes: { title: command.title, summary: command.summary } }])
             if (command.type === "move") return changePlan(editing, planRevision, [{ type: "move", id, parentId: sessionId, index: sceneIndex(content, sessionId, id, command.index) }])
             return changePlan(editing, planRevision, [{ type: "remove", id }])

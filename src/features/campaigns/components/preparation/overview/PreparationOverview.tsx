@@ -2,20 +2,20 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, EyeOff, Globe2, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, usePreparationOverview } from "../../../hooks/useCampaignWorld"
 import { campaignRoutes } from "../../../routes"
 import type { Campaign } from "../../../types"
-import { isWorldKind, WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
+import { WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
 import { NEXT_ACTIONS } from "../../../world/next-action"
 import type { PreparationOverviewDto } from "../../../world/types"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
 import { JournalMasterProvider } from "../../journal/JournalMasterProvider"
 import { JournalStateAside, JournalStateEditor } from "../../journal/JournalStateAside"
-import { CampaignJournalTargetLink, useCampaignJournalNavigation } from "../../journal/journal-navigation"
+import { CampaignJournalTargetLink } from "../../journal/journal-navigation"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { OverviewSkeleton } from "../world/WorldSkeletons"
@@ -59,7 +59,6 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                             <div className="min-w-0 space-y-4">
                                 <NextSession data={data} navigation={navigation} />
                                 <World data={data} navigation={navigation} />
-                                <Entries icon={EyeOff} title="Jogadores ainda leem o texto anterior" campaignId={campaign.id} items={data.pending} />
                                 <Entries icon={Compass} title="Mexidos por último" campaignId={campaign.id} items={data.recent} />
                             </div>
                         </div>
@@ -83,7 +82,6 @@ function Block({ icon: Icon, title, children }: { icon: LucideIcon; title: strin
 
 function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: PreparationOverviewDto; navigation: PreparationNavigation }) {
     const summary = useCampaignJournalSummary(campaign.id)
-    const journal = useCampaignJournalNavigation()
     const [editing, setEditing] = useState(false)
     if (data.status === "archived")
         return (
@@ -111,12 +109,7 @@ function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: Pr
         invite: () => link(campaignRoutes.detail(campaign.id)),
         review: () => (data.session ? link(campaignRoutes.analysis(campaign.id, data.session.id)) : null),
         state: () => (draft ? button(() => setEditing(true)) : null),
-        publish: () => {
-            const [first] = data.pending
-            if (data.pending.some((item) => isWorldKind(item.kind))) return button(() => navigation.go({ area: "mundo", kind: null, status: null, q: "", audience: "pending", record: null }))
-            if (first) return button(() => journal?.go({ entryId: first.id, kind: first.kind }))
-            return draft ? button(() => setEditing(true)) : null
-        },
+        publish: () => (draft ? button(() => setEditing(true)) : null),
         scene: () => button(() => navigation.go({ area: "cenas" })),
         record: () => button(() => navigation.go({ area: "mundo", kind: null, status: null, audience: null, q: "", record: null })),
         play: () => (navigation.windowed ? null : link(campaignRoutes.table(campaign.id))),

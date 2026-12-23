@@ -15,7 +15,7 @@ import { entryDtos } from "../journal/dto"
 import { findVisibleEntry } from "../journal/entries"
 import { withoutJournalLinks } from "../journal/markdown"
 import { subjectIds, subjectKey } from "../journal/subjects"
-import { PENDING_FILTER, type JournalViewer } from "../journal/visibility"
+import type { JournalViewer } from "../journal/visibility"
 
 /** Registros do mundo para o mestre (DND-124). A rota confere a propriedade da campanha antes de chamar qualquer leitura. */
 
@@ -106,7 +106,7 @@ export async function listRecords(viewer: JournalViewer, { kind, status, audienc
         ...base(viewer),
         kind: kind ?? { $in: [...WORLD_KINDS] },
         ...(status ? { "draft.status": status } : {}),
-        ...(audience === "pending" ? PENDING_FILTER : audience ? { "visibility.mode": audience } : {}),
+        ...(audience ? { "visibility.mode": audience } : {}),
         ...(q ? { "draft.search": { $regex: foldAccents(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") } } : {}),
     }
     const [docs, counts] = await Promise.all([

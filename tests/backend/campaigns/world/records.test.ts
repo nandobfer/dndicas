@@ -73,7 +73,7 @@ describe("pesquisa e filtros", () => {
         expect(await recordTitles("?kind=quest&status=active")).toEqual(["Achar o sol"])
         expect(await recordTitles("?audience=party")).toEqual(["Diário rasgado"])
         expect(await recordTitles("?audience=members")).toEqual(["Bilhete"])
-        expect(await recordTitles("?audience=pending")).toEqual(["Bilhete"])
+        await read(prep("records?audience=pending"), 400)
         expect((await recordTitles("?audience=master")).sort()).toEqual(["Achar o sol", "Enterrar o pai", "Ireena é Tatyana"])
         await read(prep("records?audience=qualquer"), 400)
         expect(await recordTitles("?q=diario")).toEqual(["Diário rasgado"])

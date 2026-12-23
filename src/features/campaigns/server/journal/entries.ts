@@ -209,7 +209,7 @@ async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next:
 }
 
 export interface UpdateOptions {
-    /** Quem escreveu não foi o mestre: o que mudaria para os jogadores espera ele salvar. */
+    /** O mestre aprovou uma proposta sem abrir a entrada: vale na hora, sem liberar o que já estava pendente nem mudar o retrato. */
     review?: boolean
     /** `false` na segunda passada de uma ficha recém-criada: o texto vazio não vira versão. */
     history?: boolean

@@ -1,7 +1,7 @@
-import { statusesOf, type JournalEntryStatus } from "../journal/constants"
+import { JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryStatus, type JournalVisibilityMode } from "../journal/constants"
 import { formatPlace, isMaterialId, parsePlace } from "../materials/references"
 import { campaignRoutes } from "../routes"
-import { isWorldKind, PREPARATION_AREAS, PREPARATION_DEFAULT_AREA, WORLD_AUDIENCES, type PreparationArea, type WorldAudience, type WorldKind } from "./constants"
+import { isWorldKind, PREPARATION_AREAS, PREPARATION_DEFAULT_AREA, type PreparationArea, type WorldKind } from "./constants"
 
 /** Onde o mestre está na preparação: vira a URL da página e a posição guardada para retomar. */
 export interface PreparationLocation {
@@ -9,7 +9,7 @@ export interface PreparationLocation {
     kind: WorldKind | null
     status: JournalEntryStatus | null
     /** Filtro "Quem vê" do Mundo. */
-    audience: WorldAudience | null
+    audience: JournalVisibilityMode | null
     q: string
     /** Registro aberto. */
     record: string | null
@@ -69,7 +69,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         area: (PREPARATION_AREAS as readonly string[]).includes(area ?? "") ? (area as PreparationArea) : record ? "mundo" : opened ? "materiais" : PREPARATION_DEFAULT_AREA,
         kind: known,
         status: known && (statusesOf(known) as readonly string[]).includes(status ?? "") ? (status as JournalEntryStatus) : null,
-        audience: (WORLD_AUDIENCES as readonly string[]).includes(audience ?? "") ? (audience as WorldAudience) : null,
+        audience: (JOURNAL_VISIBILITY_MODES as readonly string[]).includes(audience ?? "") ? (audience as JournalVisibilityMode) : null,
         q: (params.get("busca") ?? "").slice(0, 100),
         record: record && /^[a-f0-9]{24}$/.test(record) ? record : null,
         item: item && /^[0-9a-f-]{36}$/.test(item) ? item : null,

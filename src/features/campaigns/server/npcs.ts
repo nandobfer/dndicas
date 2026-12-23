@@ -264,7 +264,7 @@ export async function npcs(ctx: Context): Promise<Result> {
     await doc.save({ session })
     await recordHp(campaignId, { key: `npc:${resource}`, name: String(doc.statBlock.name ?? "") }, source, lifeBefore, lifeOf(doc), session)
     // A ficha que saiu da mesa não mexe no que os jogadores já leem.
-    const followed = doc.active ? await followSheet({ campaignId, userId: ctx.userId }, { kind: "npc", id: resource }, faceBefore, face(), session) : []
+    const followed = doc.active ? await followSheet({ campaignId, userId: ctx.userId, owner: ctx.owner }, { kind: "npc", id: resource }, faceBefore, face(), session) : []
     return {
         records: { changes: followed, action: "acompanhar" },
         data: doc.active ? dto(doc, ctx) : { success: true },

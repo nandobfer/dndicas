@@ -14,10 +14,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/core/utils"
 import { LoadMore } from "@/features/campaign-shared/journal/JournalLists"
 import { apiErrorMessage } from "@/lib/api"
-import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_STATUS_LABELS, statusesOf, type JournalEntryStatus } from "../../../journal/constants"
+import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, statusesOf, type JournalEntryStatus, type JournalVisibilityMode } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, useWorldRecords } from "../../../hooks/useCampaignWorld"
-import { WORLD_AUDIENCE_LABELS, WORLD_AUDIENCES, WORLD_KIND_PLURALS, WORLD_KINDS, WORLD_LIMITS, type WorldAudience, type WorldKind } from "../../../world/constants"
+import { WORLD_KIND_PLURALS, WORLD_KINDS, WORLD_LIMITS, type WorldKind } from "../../../world/constants"
 import type { Campaign } from "../../../types"
 import { useJournalMaster } from "../../journal/JournalEntryCard"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
@@ -174,15 +174,15 @@ function WorldList({ campaign, navigation, active }: { campaign: Campaign; navig
                             </SelectContent>
                         </Select>
                     )}
-                    <Select value={audience ?? ALL} onValueChange={(value) => go({ audience: value === ALL ? null : (value as WorldAudience) })}>
+                    <Select value={audience ?? ALL} onValueChange={(value) => go({ audience: value === ALL ? null : (value as JournalVisibilityMode) })}>
                         <SelectTrigger className="h-9 w-52" aria-label="Quem vê">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value={ALL}>Quem vê: qualquer um</SelectItem>
-                            {WORLD_AUDIENCES.map((value) => (
+                            {JOURNAL_VISIBILITY_MODES.map((value) => (
                                 <SelectItem key={value} value={value}>
-                                    {WORLD_AUDIENCE_LABELS[value]}
+                                    {JOURNAL_VISIBILITY_LABELS[value]}
                                 </SelectItem>
                             ))}
                         </SelectContent>

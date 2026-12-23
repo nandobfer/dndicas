@@ -72,7 +72,7 @@ Uma transação: fichas, plano, proposta e auditoria. Confere a revisão da prep
 (`expected`); se algo mudou, 409 e nada é gravado. `assertOnlyChapter` recusa se algo fora do capítulo mudaria. O plano de antes vira cópia
 automática. Homônimo sem escolha impede aplicar. Até 30 fichas novas por vez.
 
-Capítulo que já aconteceu não é preparado. No capítulo do "Agora", só o que ainda não aconteceu entra na proposta.
+Capítulo que já aconteceu (entrada ligada **e** marcada) não é preparado; desmarcar no diário o libera. No capítulo do "Agora", só o que ainda não aconteceu entra na proposta.
 
 ## API (`/api/campaigns/[id]/chapters/[[...path]]` → `server/chapters/route.ts`)
 

@@ -100,12 +100,17 @@ describe("acesso", () => {
     })
 
     it("recusa lote grande, duração impossível, capítulo inexistente ou já vivido e IA desligada", async () => {
-        const lived = await addEntry({ kind: "event", title: "Chegamos" })
+        const lived = await addEntry({ kind: "event", title: "Chegamos", happened: true })
         await seed(update("Chegada", { entryId: lived.id }))
         await start({ chapters: Array.from({ length: 11 }, (_, i) => ({ id: P(`x${i}`), revision: 0, scopes: null })) }, 400)
         await start({ minutes: 5 }, 400)
         await start({ chapters: [{ id: P("nada"), revision: 0, scopes: null }] }, 404)
         expect((await start({ chapters: [{ id: P("Chegada"), revision: 0, scopes: null }] }, 409)).code).toBe("PLAN_LIVED")
+        // Desmarcada no diário, a ligação sozinha não prende mais o capítulo.
+        await JournalEntries.updateOne({ _id: lived.id }, { $set: { happened: false } })
+        const chapters = { chapters: [{ id: P("Chegada"), revision: 0, scopes: null }] }
+        await read(api("estimate", "POST", { ...input(), ...chapters }))
+        await JournalEntries.updateOne({ _id: lived.id }, { $set: { happened: true } })
         ai.available = false
         expect((await start({}, 409)).code).toBe("AI_UNAVAILABLE")
         expect(await chapterPreps().countDocuments({})).toBe(0)
@@ -583,7 +588,7 @@ describe("sessões", () => {
         const brief = planTree(now).byId.get(CRYPT)!.brief
         expect(brief.find((row) => row.title === "O guardião")!.requires).toEqual([item(dto, "A porta selada").id])
         const second = planTree(now).childrenOf(CRYPT)[1]!
-        expect(() => moveCommands(now, second.id, -1)).toThrow("“O guardião” depende de “A porta selada”")
+        expect(() => moveCommands(now, second.id, -1, new Set())).toThrow("“O guardião” depende de “A porta selada”")
         // O menu e o arraste da linha do tempo mandam o comando comum do plano: o servidor recusa a mesma troca.
         const rev = (await load()).planRevision
         const move = (parentId: string, index: number | null, status: number) => read(planApi("commands", "POST", { commands: [{ type: "move", id: second.id, parentId, index }] }, { rev }), status)

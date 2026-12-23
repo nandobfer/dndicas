@@ -35,6 +35,8 @@ import { requireOpenSession, requireSession, isPlayed } from "./access"
 import { scenesOf } from "./blocks"
 import { scopesOf } from "./commands"
 import { listPrepVersions, loadPrepVersion, readScript } from "./versions"
+import { hasHappened } from "../../plan/view"
+import { livedEntries } from "../plan/facts"
 
 /** Leituras da preparação de sessões (DND-130), montadas campo a campo; posse, contexto e estado interno não saem do servidor. */
 const ORIGIN = "campaign-sessions"
@@ -75,6 +77,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     ])
     const content = contentOf(plan)
     const tree = planTree(content)
+    const lived = await livedEntries(campaignId, content)
     // A leitura da lista não traz o contexto: aqui ele só diz se a sessão já saiu da espera.
     const started = new Set((await sessionPreps().find({ campaignId, context: { $ne: null } }, { projection: { _id: 1 } }).toArray()).map((doc) => doc._id))
     const byId = new Map(docs.map((doc) => [doc._id, doc]))
@@ -102,7 +105,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
                 title: node.title,
                 summary: node.summary,
                 chapter: { id: chapter.id, title: chapter.title },
-                lived: isLived(content, node.id),
+                lived: isLived(content, node.id, lived),
                 scenes: scenes.length,
                 blocks: own.length,
                 timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: doc?.config.minutes ?? plan?.pacing?.minutes ?? null }),
@@ -150,6 +153,7 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
     const content = contentOf(plan)
     const session = requireSession(content, sessionId)
     const chapter = content.nodes.find((node) => node.id === session.parentId)
+    const lived = await livedEntries(campaignId, content)
     const { scenes, blocks: stored } = await readScript(campaignId, sessionId, content)
     const blocks = stored.filter((block) => !block.removed)
     const [paid, mates, cited] = await Promise.all([doc ? paidRows(ORIGIN, campaignId) : [], doc ? sessionPreps().find({ campaignId, batch: doc.batch }, { projection: { state: 1, batch: 1 } }).toArray() : [], citedOf(master, blocks, scenes.flatMap((scene) => scene.involved))])
@@ -162,12 +166,12 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
         campaignId,
         canEdit: master.status === "active",
         planRevision: plan!.revision,
-        session: { id: session.id, title: session.title, summary: session.summary, chapter: { id: chapter?.id ?? "", title: chapter?.title ?? "" }, lived: isLived(content, sessionId), happened: Boolean(session.entryId) },
+        session: { id: session.id, title: session.title, summary: session.summary, chapter: { id: chapter?.id ?? "", title: chapter?.title ?? "" }, lived: isLived(content, sessionId, lived), happened: hasHappened(session, lived) },
         run: doc ? runDto(doc, paid, runningIn(mates, doc.batch)) : null,
         config: { minutes: config.minutes, pace: config.pace, freedom: config.freedom, guidance: config.guidance, scopes: await scopeDtos(campaignId, config.scopes) },
         gaps: gaps.map((gap) => ({ ...gap, title: titles.get(gap.materialId) ?? "Material excluído" })),
         trimmed: doc?.trimmed ?? 0,
-        scenes: scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: scene.summary, involved: scene.involved, played: isPlayed(content, scene.id), resources: resourcesOf(scene, blocks, stock) })),
+        scenes: scenes.map((scene) => ({ id: scene.id, title: scene.title, summary: scene.summary, involved: scene.involved, played: isPlayed(content, scene.id, lived), resources: resourcesOf(scene, blocks, stock) })),
         blocks: blocks.map(blockDto),
         timing: timingOf(scenes.map((scene) => scene.id), blocks, config),
         entries: cited.entries,
@@ -204,10 +208,11 @@ export async function estimatePreps(master: Master, input: PrepStartInput): Prom
     const { campaignId } = master
     const [{ settings }, plan] = await Promise.all([loadCampaignStructurer(), planDocOf(campaignId)])
     const content = contentOf(plan)
+    const lived = await livedEntries(campaignId, content)
     const instructions = readInstructions(settings.structurer.instructions)
     const rows = await Promise.all(
         input.sessions.map(async (row) => {
-            requireOpenSession(content, row.id)
+            requireOpenSession(content, row.id, lived)
             const scopes = await scopesOf(campaignId, content, row)
             const { blocks } = await scopeBlocks(campaignId, scopes)
             const requests = blocks.map((block) => readPrompt(block)).map((prompt) => ({ id: stageId(campaignId, "scope", { instructions, prompt }), size: instructions.length + prompt.length }))

@@ -19,6 +19,8 @@ import { planDocOf } from "../chapters/round"
 import { blockMissing, isPlayed, livedSession, playedScene, prepRunning, requireSession, sessionMissing } from "./access"
 import { blocksElsewhere, loadPrepBlocks, scenesOf, storePrepBlocks } from "./blocks"
 import { auditPrep, notifyPreps } from "./realtime"
+import { hasHappened, type LivedEntries } from "../../plan/view"
+import { livedEntries } from "../plan/facts"
 
 /** Versões do roteiro (DND-130): as que o mestre salva com nome e as cópias automáticas, com as cenas como estavam. */
 
@@ -96,12 +98,12 @@ const linksOf = (scene: SessionVersionDoc["scenes"][number], alive: ReadonlySet<
     Object.fromEntries((["sceneId", "imageId"] as const).flatMap((key) => (scene[key] === null || (scene[key] && alive.has(scene[key])) ? [[key, scene[key]]] : []))) as { sceneId?: string | null; imageId?: string | null }
 
 /** As cenas como na versão. A que foi para outra sessão fica lá, e a que já foi jogada não muda. */
-function restoredScenes(before: PlanContent, sessionId: string, saved: SessionVersionDoc["scenes"], alive: ReadonlySet<string>): { plan: PlanContent; scenes: Set<string> } {
+function restoredScenes(before: PlanContent, sessionId: string, saved: SessionVersionDoc["scenes"], alive: ReadonlySet<string>, lived: LivedEntries): { plan: PlanContent; scenes: Set<string> } {
     let plan = before
     const scenes = new Set<string>()
     const wanted = new Set(saved.map((scene) => scene.id))
     for (const node of scenesOf(before, sessionId)) {
-        if (isPlayed(before, node.id)) continue
+        if (isPlayed(before, node.id, lived)) continue
         if (!wanted.has(node.id)) plan = applyPlan(plan, [{ type: "remove", id: node.id }])
     }
     let previous: string | null = null
@@ -113,7 +115,7 @@ function restoredScenes(before: PlanContent, sessionId: string, saved: SessionVe
         const siblings = planTree(plan).childrenOf(sessionId).filter((row) => row.id !== id)
         const index = previous ? siblings.findIndex((row) => row.id === previous) + 1 : Math.max(0, siblings.findIndex((row) => row.kind === "scene"))
         previous = id
-        if (node && isPlayed(before, id)) continue
+        if (node && isPlayed(before, id, lived)) continue
         scenes.add(id)
         if (node) plan = applyPlan(plan, [{ type: "move", id, parentId: sessionId, index }, { type: "update", id, changes: { title, summary, involved, ...links } }])
         else plan = applyPlan(plan, [{ type: "add", id, kind: "scene", parentId: sessionId, index, changes: { title, summary, involved, ...links, status: "prepared" } }])
@@ -131,6 +133,7 @@ export async function restorePrepVersion(master: Master, sessionId: string, vers
         const [prep, saved] = [await sessionPreps().findOne({ _id: sessionId, campaignId }, { session }), await loadPrepVersion(campaignId, sessionId, version, session)]
         if (!doc || !prep) throw versionMissing()
         if (prep.state === "running") throw prepRunning()
+        const lived = await livedEntries(campaignId, content, session)
         const script = await readScript(campaignId, sessionId, content, session)
         await snapshotPrep(campaignId, sessionId, "restore", script, session)
         await sessionPreps().updateOne({ _id: sessionId, campaignId }, { $set: { editedAt: Date.now() } }, { session })
@@ -143,16 +146,16 @@ export async function restorePrepVersion(master: Master, sessionId: string, vers
             const now = script.blocks.find((block) => block.id === blockId)
             const sceneId = now ? now.sceneId : old.sceneId
             if (sceneId && !script.scenes.some((scene) => scene.id === sceneId)) throw new DomainError(409, "A cena deste trecho não está mais na sessão. Restaure a sessão inteira.", "INVALID_STATE")
-            if (sceneId && isPlayed(content, sceneId)) throw playedScene()
+            if (sceneId && isPlayed(content, sceneId, lived)) throw playedScene()
             const back: PrepBlock = { ...(now ?? { ...old, order: script.blocks.filter((block) => block.sceneId === sceneId).length }), content: old.content, trace: old.trace, alerts: old.alerts, edited: true, removed: false, suggestion: null }
             await storePrepBlocks(campaignId, script.blocks, now ? script.blocks.map((block) => (block.id === blockId ? back : block)) : [...script.blocks, back], session)
             return { viewer }
         }
-        if (content.nodes.some((node) => node.id === sessionId && node.entryId)) throw livedSession()
+        if (hasHappened(content.nodes.find((node) => node.id === sessionId), lived)) throw livedSession()
         const resources = await aliveResources(campaignId, { scenes: saved.scenes.flatMap((scene) => scene.sceneId ?? []), images: saved.scenes.flatMap((scene) => scene.imageId ?? []) }, session)
         const { plan, scenes } = (() => {
             try {
-                return restoredScenes(content, sessionId, saved.scenes, resources)
+                return restoredScenes(content, sessionId, saved.scenes, resources, lived)
             } catch (error) {
                 throw error instanceof PlanError ? new DomainError(400, error.message, error.code) : error
             }
@@ -163,7 +166,7 @@ export async function restorePrepVersion(master: Master, sessionId: string, vers
         const lastVersion = await snapshot(viewer, doc.lastVersion + 1, "auto", content, session)
         await storePlan(viewer, doc, clean, { operation: `session:${randomUUID()}`, lastVersion, originalVersion: doc.originalVersion }, session)
         // Fica como está o que é de uma cena já jogada ou que hoje está em outra sessão; o resto volta inteiro.
-        const fixed = script.blocks.filter((block) => block.sceneId && isPlayed(content, block.sceneId))
+        const fixed = script.blocks.filter((block) => block.sceneId && isPlayed(content, block.sceneId, lived))
         const kept = new Set([...elsewhere, ...fixed.map((block) => block.id)])
         const back = saved.blocks.filter((block) => !kept.has(block.id) && (!block.sceneId || scenes.has(block.sceneId)))
         await storePrepBlocks(campaignId, script.blocks, [...fixed, ...back], session)

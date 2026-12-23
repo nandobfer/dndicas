@@ -43,6 +43,7 @@ coleção nem cópia do mundo. Escrever, versionar e excluir continuam em `serve
 - **Referência removida** que já estava no texto não impede salvar outra alteração; uma referência nova inválida é recusada.
   O mestre vê "Registro removido" ou "Ficha removida"; o jogador não vê nada.
 - **Renomear a ficha** (ou trocar o retrato dela) muda o registro na hora, também para os jogadores, só quando os dois nomes eram iguais.
+  Se quem mudou foi o jogador, na própria ficha, só o texto do mestre acompanha: os outros leem o nome novo quando o mestre salvar.
   "O Encapuzado" ligado à ficha do Duque não muda, e ligar a ficha a ele deixa a entrada pendente: o rosto do Duque só chega aos jogadores
   quando o mestre salvar. Renomear o registro não muda a ficha: o nome dela aparece nos
   tokens e para quem a controla, então isso exige "Usar este nome na ficha", com confirmação.

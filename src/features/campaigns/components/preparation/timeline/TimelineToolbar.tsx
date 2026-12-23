@@ -21,7 +21,7 @@ const MODES = [
 const KEYS: (keyof JournalMentionDto)[] = ["title"]
 
 export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEntity, onPick }: { mode: TimelineViewMode; entity: string | null; saving: boolean; refreshing: boolean; onMode: (mode: TimelineViewMode) => void; onEntity: (id: string | null) => void; /** Começa a escolha dos capítulos a preparar. */ onPick: () => void }) {
-    const { content, entries, filter } = useTimeline()
+    const { content, facts, entries, filter } = useTimeline()
     const { editable, add, ask, open } = useTimelineActions()
     const chapters = useTimelineChapters()
     const options = useMemo(() => [...entries.values()].sort((a, b) => a.title.localeCompare(b.title, "pt-BR")), [entries])
@@ -84,7 +84,7 @@ export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEn
                     <Button size="sm" variant="ghost" onClick={() => ask({ type: "versions" })}>
                         <History aria-hidden /> Versões
                     </Button>
-                    {chapters?.editable && !chapters.picking && content.nodes.some(canPrepare) && (
+                    {chapters?.editable && !chapters.picking && content.nodes.some((node) => canPrepare(node, facts)) && (
                         <Button size="sm" variant="outline" onClick={onPick}>
                             <Sparkles aria-hidden /> Preparar capítulos
                         </Button>

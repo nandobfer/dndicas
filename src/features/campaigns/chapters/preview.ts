@@ -1,6 +1,7 @@
 import type { PlanBlock, PlanSession } from "../plan/schema"
 import { planTree } from "../plan/tree"
 import type { PlanContent, PlanNode } from "../plan/types"
+import type { LivedEntries } from "../plan/view"
 import { isCast } from "./constants"
 import { heldUnits, isLived, type SessionUnit } from "./sessions"
 import { effectivePart, updatedPart, type ChapterPart, type PartContent, type SessionDraft } from "./types"
@@ -28,9 +29,9 @@ export function marksOf(content: Pick<PlanContent, "nodes">, chapterId: string):
     return new Map([...chapter.brief.map((block) => [block.id, blockMark(block)] as const), ...tree.subtreeOf(chapterId).flatMap((node) => (node.kind === "milestone" ? [[node.id, milestoneMark(node)] as const] : []))])
 }
 
-export function placesOf(parts: readonly ChapterPart[], content: PlanContent, chapterId: string): Map<string, PartPlace> {
+export function placesOf(parts: readonly ChapterPart[], content: PlanContent, chapterId: string, lived: LivedEntries): Map<string, PartPlace> {
     const marks = marksOf(content, chapterId)
-    const held = heldUnits(content, chapterId)
+    const held = heldUnits(content, chapterId, lived)
     return new Map(
         parts.map((part): [string, PartPlace] => {
             if (part.status !== "approved") return [part.id, "new"]
@@ -82,19 +83,19 @@ export interface ChapterPreview {
 }
 
 /** Sessões que a preparação pode reorganizar: as que ela criou e que ainda não aconteceram. */
-export const openSessions = (content: PlanContent, chapterId: string) =>
+export const openSessions = (content: PlanContent, chapterId: string, lived: LivedEntries) =>
     planTree(content)
         .childrenOf(chapterId)
-        .filter((node) => node.kind === "session" && node.session && !isLived(content, node.id))
+        .filter((node) => node.kind === "session" && node.session && !isLived(content, node.id, lived))
 
 /** `estimates`: o que cada sessão passa a prever; sem isso, só a divisão é comparada. `scripts`: sessões com roteiro. */
-export function previewChapter(content: PlanContent, chapterId: string, parts: readonly ChapterPart[], sessions: readonly SessionDraft[], estimates: ReadonlyMap<string, PlanSession> = new Map(), scripts: ReadonlySet<string> = new Set()): ChapterPreview {
-    const places = placesOf(parts, content, chapterId)
+export function previewChapter(content: PlanContent, chapterId: string, parts: readonly ChapterPart[], sessions: readonly SessionDraft[], lived: LivedEntries, estimates: ReadonlyMap<string, PlanSession> = new Map(), scripts: ReadonlySet<string> = new Set()): ChapterPreview {
+    const places = placesOf(parts, content, chapterId, lived)
     const pending = parts.filter((part) => part.status === "pending")
     const sheets = pending.filter((part) => isCast(part.kind))
     const added = pending.filter((part) => !isCast(part.kind))
     const updated = parts.filter((part) => part.status === "approved" && takesUpdate(part, places.get(part.id)!))
-    const open = new Map(openSessions(content, chapterId).map((node) => [node.id, node]))
+    const open = new Map(openSessions(content, chapterId, lived).map((node) => [node.id, node]))
     const wanted = new Set(sessions.map((session) => session.id))
     // A mesma conta da aplicação: vai para outro lugar a que, no plano, está antes da que passou a precedê-la.
     const moved = new Set<string>()

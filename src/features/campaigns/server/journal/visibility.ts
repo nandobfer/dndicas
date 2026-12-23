@@ -54,7 +54,6 @@ export function noteVisibilityFilter(viewer: Pick<JournalViewer, "campaignId" | 
 export const publicOf = (doc: Pick<JournalEntryDoc, "publication" | "visibility">) => (doc.visibility.mode === "master" ? null : doc.publication)
 /** Os jogadores ainda leem o texto anterior: salvar a entrada resolve. */
 export const isPending = (doc: Pick<JournalEntryDoc, "publication" | "visibility" | "dirty">) => Boolean(doc.dirty && publicOf(doc))
-export const PENDING_FILTER = { dirty: true, publication: { $ne: null }, "visibility.mode": { $ne: "master" } } as const
 
 /** Conteúdo que o leitor recebe: o texto do mestre para ele, a cópia pública para o jogador. */
 export const contentOf = (doc: Pick<JournalEntryDoc, "draft" | "publication">, viewer: Pick<JournalViewer, "owner">) => (viewer.owner ? doc.draft : doc.publication)

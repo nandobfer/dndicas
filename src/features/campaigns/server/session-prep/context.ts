@@ -18,7 +18,7 @@ import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { loadRecords } from "../analysis/records"
 import { CHAPTER_RECORDS, clean, cut, fitRows, nodeLine, rows, stateText } from "../chapters/context"
 import { freezeSources } from "../chapters/scope"
-import { readFacts } from "../plan/facts"
+import { readFacts, livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
 import { excerptOf } from "../world/records"
@@ -73,7 +73,7 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
     const tree = planTree(content)
     const session = tree.byId.get(sessionId)
     const chapter = tree.byId.get(session?.parentId ?? "")
-    if (session?.kind !== "session" || !chapter || isLived(content, sessionId)) throw new StageError("access", true)
+    if (session?.kind !== "session" || !chapter || isLived(content, sessionId, await livedEntries(campaignId, content))) throw new StageError("access", true)
 
     const scenes = scenesOf(content, sessionId)
     const sessions = tree.sequence.filter((node) => node.kind === "session")
