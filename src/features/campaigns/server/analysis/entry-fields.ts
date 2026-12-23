@@ -5,10 +5,11 @@ import type { JournalEntryKind } from "../../journal/constants"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import { sourceOf } from "../../journal/sources"
 import { JournalEntries, type JournalEntryDoc, type JournalSource } from "../../models/journal"
-import type { Applied, Evidence, ItemDoc } from "../../models/session-analysis"
+import { items, type Applied, type Evidence, type ItemDoc } from "../../models/session-analysis"
 import { createEntryIn, entryCreated, entryUpdated, updateEntryIn } from "../journal/entries"
 import { subjectRef } from "../journal/subjects"
-import type { JournalViewer } from "../journal/visibility"
+import { isPending, type JournalViewer } from "../journal/visibility"
+import { readersInput } from "../structure/sheets"
 import { editWith, recordEpoch, type Epoch } from "./epochs"
 import type { Later } from "./later"
 import { recordingOf, type AnalysisSource } from "./source"
@@ -39,8 +40,18 @@ const parsed = (input: Record<string, unknown>): JournalEntryInput => {
     return result.data
 }
 
-/** Grava os campos numa entrada que já existe, sem mexer em quem a vê, e a época da sessão junto. */
-export async function saveFields(viewer: JournalViewer, session: ClientSession, before: JournalEntryDoc, fields: EntryFields, epoch: Epoch): Promise<Done> {
+/** Numa entrada pendente, só o que a revisão mudou chega aos jogadores: o que o mestre ainda não salvou continua com ele (DND-153). */
+function reviewOf(before: JournalEntryDoc, input: JournalEntryInput): JournalEntryInput | undefined {
+    if (!isPending(before)) return undefined
+    const shared = readersInput(before).details?.shared ?? []
+    return { ...input, details: input.details && { ...input.details, shared: input.details.shared.filter((field) => shared.includes(field)) } }
+}
+
+/**
+ * Grava os campos numa entrada que já existe, sem mexer em quem a vê, e a época da sessão junto. `release`: o mestre comparou esta
+ * entrada e foi avisado de que os jogadores passam a ler o texto de agora, inclusive o que estava pendente.
+ */
+export async function saveFields(viewer: JournalViewer, session: ClientSession, before: JournalEntryDoc, fields: EntryFields, epoch: Epoch, { release = false } = {}): Promise<Done> {
     const { draft, visibility } = before
     const input = parsed({
         ...fields,
@@ -50,7 +61,9 @@ export async function saveFields(viewer: JournalViewer, session: ClientSession, 
         visibility: { mode: visibility.mode, memberIds: [...visibility.memberIds] },
     })
     const id = String(before._id)
-    const change = await updateEntryIn(viewer, session, id, before.revision, input)
+    const change = await updateEntryIn(viewer, session, id, before.revision, input, release ? {} : { review: reviewOf(before, input) })
+    // A entrada que nasceu de um item e em que só a revisão mexeu continua sendo dele, e sai com ele.
+    await items().updateMany({ campaignId: viewer.campaignId, "applied.entryId": id, "applied.created": true, "applied.revision": before.revision }, { $set: { "applied.revision": before.revision + 1 } }, { session })
     await recordEpoch(viewer.campaignId, id, before, epoch, session)
     return () => entryUpdated(viewer, id, change)
 }

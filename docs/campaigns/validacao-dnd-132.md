@@ -24,7 +24,7 @@ Cenário: uma partida conduzida pelo Escudo, sem gravação, com resumo do mestr
 ## Corrigido durante a conferência
 
 - Depois de encerrar, o Escudo voltava ao estado inicial e o botão da revisão não aparecia.
-- A caixa de seleção dentro de um rótulo marcava e desmarcava no mesmo clique.
+- A caixa de seleção dentro de um rótulo marcava e desmarcava no mesmo clique. Resolvido em `components/CheckboxField.tsx`, com o texto ao lado da caixa; o componente do core não muda.
 - Os filtros da revisão ficavam cortados.
 - "Corrigir" com o filtro "Aprovados" fazia o cartão sumir.
 - A sessão sem gravação não tinha caminho até a revisão pela aba Sessões.

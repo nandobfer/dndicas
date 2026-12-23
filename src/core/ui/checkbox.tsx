@@ -23,9 +23,8 @@ const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
       props.onChange?.(e)
     }
 
-    const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-      // Dentro de um <label>, o navegador já repassa o clique ao input: tratar aqui também desfaria a marca.
-      if (!props.disabled && !e.currentTarget.closest("label")) {
+    const handleClick = () => {
+      if (!props.disabled) {
         const newChecked = !isChecked
         setIsChecked(newChecked)
         onCheckedChange?.(newChecked)

@@ -19,6 +19,7 @@ import { analysisImageUrl } from "../../hooks/useSessionAnalysis"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, statusesOf, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import { detailFieldsOf, JOURNAL_DETAIL_LABELS, JOURNAL_DETAIL_LIMITS } from "../../journal/details"
 import type { Campaign } from "../../types"
+import { CheckboxField } from "../CheckboxField"
 import type { Review } from "./ReviewItem"
 
 const statusName = (status: JournalEntryStatus | null) => (status ? JOURNAL_STATUS_LABELS[status] : "sem situação")
@@ -271,9 +272,9 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
                 {form.aliases.map((alias, i) => (
                     <div key={i} className="flex flex-wrap items-center gap-2">
                         <Input className="h-8 max-w-64" aria-label={`Apelido ${i + 1}`} value={alias.name} maxLength={JOURNAL_LIMITS.alias} onChange={(e) => set({ aliases: form.aliases.map((other, at) => (at === i ? { ...other, name: e.target.value } : other)) })} />
-                        <label className="flex items-center gap-2 text-xs">
-                            <Checkbox checked={alias.secret} onCheckedChange={(secret) => set({ aliases: form.aliases.map((other, at) => (at === i ? { ...other, secret } : other)) })} aria-label={`Apelido ${i + 1} só para o mestre`} /> Só mestre
-                        </label>
+                        <CheckboxField className="text-xs" checked={alias.secret} onChange={(secret) => set({ aliases: form.aliases.map((other, at) => (at === i ? { ...other, secret } : other)) })} label={`Apelido ${i + 1} só para o mestre`}>
+                            Só mestre
+                        </CheckboxField>
                         <Button type="button" size="icon" variant="ghost" aria-label={`Remover apelido ${i + 1}`} onClick={() => set({ aliases: form.aliases.filter((_, at) => at !== i) })}>
                             <X aria-hidden />
                         </Button>
@@ -300,9 +301,9 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
                 </fieldset>
             )}
             <div className="space-y-2">
-                <label className="flex items-center gap-2">
-                    <Checkbox checked={!!form.timeline} onCheckedChange={(on) => set({ timeline: on ? { order: null, label: "" } : null })} aria-label="Mostrar na cronologia" /> Mostrar na cronologia
-                </label>
+                <CheckboxField checked={!!form.timeline} onChange={(on) => set({ timeline: on ? { order: null, label: "" } : null })}>
+                    Mostrar na cronologia
+                </CheckboxField>
                 {form.timeline && (
                     <div className="grid gap-2 sm:grid-cols-[10rem_1fr]">
                         <Input type="number" placeholder="Ordem (vazio = fim)" aria-label="Ordem na cronologia" value={form.timeline.order ?? ""} onChange={(e) => set({ timeline: { label: form.timeline!.label, order: e.target.value === "" ? null : Number.parseInt(e.target.value, 10) || 0 } })} />

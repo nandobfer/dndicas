@@ -22,6 +22,7 @@ import { AnalysisPlay } from "./AnalysisPlay"
 import { AnalysisProgress, analysisHeadline } from "./AnalysisProgress"
 import { AnalysisReview, pendingCount } from "./AnalysisReview"
 import { AnalysisSections, FeatSections, RecapSections } from "./AnalysisSections"
+import { FactButton } from "./OutsideStory"
 
 type Tab = "resumo" | "analise" | "feitos" | "galeria" | "revisao"
 
@@ -76,6 +77,7 @@ function Analysis({ c, rid }: { c: Campaign; rid: string }) {
 
 function Content({ c, analysis: a, command }: { c: Campaign; analysis: SessionAnalysis; command: ReturnType<typeof useAnalysisCommand> }) {
     const [tab, setTab] = useState<Tab>("resumo")
+    const editable = c.status === "active"
     const of = (group: AnalysisItem["group"]) => a.items.filter((item) => item.group === group)
     const recap = of("recap"),
         speech = a.items.find((item) => item.content.key === "speech"),
@@ -84,7 +86,11 @@ function Content({ c, analysis: a, command }: { c: Campaign; analysis: SessionAn
         highlights = of("highlight")
     if (!a.items.length) {
         const running = ACTIVE_ANALYSIS.includes(a.status as AnalysisStatus)
-        return <EmptyState icon={ScrollText} title={running ? "A análise está em andamento" : "Nada para mostrar ainda"} description={a.message ?? (a.owner ? "Os resultados aparecem aqui conforme cada etapa termina." : ANALYSIS_PLAYER_MESSAGE)} />
+        return (
+            <EmptyState icon={ScrollText} title={running ? "A análise está em andamento" : "Nada para mostrar ainda"} description={a.message ?? (a.owner ? "Os resultados aparecem aqui conforme cada etapa termina. Você também pode contar o que aconteceu." : ANALYSIS_PLAYER_MESSAGE)}>
+                {a.owner && editable && <FactButton c={c} rid={a.recordingId} onDone={() => setTab("revisao")} />}
+            </EmptyState>
+        )
     }
     const tabs: IntegrationTabDef<Tab>[] = [
         { id: "resumo", label: "Resumo", icon: ScrollText, badge: recap.length },
@@ -98,8 +104,8 @@ function Content({ c, analysis: a, command }: { c: Campaign; analysis: SessionAn
         resumo: recap.length ? <RecapSections items={recap} startedAt={a.startedAt} /> : empty("Sem resumo desta sessão"),
         analise: analysis.length || speech ? <AnalysisSections items={analysis} speech={speech} startedAt={a.startedAt} /> : empty("Sem análise desta sessão"),
         feitos: feats.length ? <FeatSections items={feats} startedAt={a.startedAt} /> : empty("Nenhum feito nesta sessão"),
-        galeria: highlights.length ? <AnalysisGallery c={c} analysis={a} items={highlights} editable={a.owner && c.status === "active"} /> : empty("Nenhum destaque nesta sessão"),
-        revisao: <AnalysisReview c={c} analysis={a} editable={c.status === "active"} command={command} />,
+        galeria: highlights.length ? <AnalysisGallery c={c} analysis={a} items={highlights} editable={a.owner && editable} /> : empty("Nenhum destaque nesta sessão"),
+        revisao: <AnalysisReview c={c} analysis={a} editable={editable} command={command} />,
     }
     return (
         <IntegrationTabs tabs={tabs} active={tab} onSelect={setTab} pendingTab={null} onConfirmDiscard={() => undefined} onCancelDiscard={() => undefined} label="Seções da análise">

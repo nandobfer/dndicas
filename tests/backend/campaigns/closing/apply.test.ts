@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { NextRequest } from "next/server"
 import type { AnalysisItem, BatchResult, SessionAnalysis } from "@/features/campaigns/analysis/types"
 import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
+import { JournalMoments } from "@/features/campaigns/models/journal-moments"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { plays } from "@/features/campaigns/models/plays"
 import { analyses, items } from "@/features/campaigns/models/session-analysis"
@@ -13,7 +14,7 @@ import { readState } from "@/features/campaigns/server/journal/state"
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { add, P, plan } from "../plan/build"
-import { caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { U } from "../world/mocks"
 import { answer, codeOf, drain, generateCount, resetAnalysis, type Answers } from "./ai"
 
@@ -208,6 +209,84 @@ describe("corrigir e retirar", () => {
         await read(api(`${id}/reprocess`, "POST", { operation: op(), revision }))
         await drain()
         expect((await view(id)).items.filter((item) => item.proposal?.title === "Mirella").map((item) => item.review!.status)).toEqual(["rejected"])
+    })
+})
+
+describe("o que a correção e a retirada não podem apagar", () => {
+    const correct = async (id: string, title: string, over: object) => {
+        const item = find(await view(id), title)
+        if (item.review!.status !== "pending") await post(id, { kind: "reopen", items: [{ id: item.id, revision: item.review!.revision }] })
+        const open = find(await view(id), title)
+        await post(id, { kind: "edit-proposal", ...refOf(open), content: contentOf(open, over) })
+    }
+    const change = async (title: string, set: object) => JournalEntries.updateOne({ campaignId: world.id, "draft.title": title, deletedAt: null }, { $set: set, $inc: { revision: 1 } })
+    const drop = async (id: string, title: string) => post(id, { kind: "withdraw", ...refOf(find(await view(id), title)) })
+
+    it.each([
+        ["o nome", { "draft.title": "Mirella de Varn" }],
+        ["uma etiqueta", { "draft.tags": ["aliada"] }],
+    ])("retirar não exclui a entrada em que o mestre mudou %s", async (_, set) => {
+        const id = await play()
+        await apply(id, "Mirella")
+        const { _id } = (await entry("Mirella"))!
+        await change("Mirella", set)
+        await drop(id, "Mirella")
+        expect(await JournalEntries.findById(_id).lean()).toMatchObject({ deletedAt: null, draft: { body: "", title: (set as Record<string, unknown>)["draft.title"] ?? "Mirella" } })
+    })
+
+    it("a ligação completada pela revisão não conta como mudança do mestre", async () => {
+        const id = await play()
+        await apply(id, "Cetro Solar")
+        await apply(id, "Mirella")
+        expect((await entry("Cetro Solar"))!.draft.details!.holder).toBeTruthy()
+        await drop(id, "Cetro Solar")
+        expect(await entry("Cetro Solar")).toBeNull()
+    })
+
+    it("corrigir uma proposta que substituiu o texto mantém o parágrafo que o mestre escreveu depois", async () => {
+        await addEntry({ title: "Mirella", body: "Texto antigo." })
+        const id = await play()
+        const target = find(await view(id), "Mirella").proposal!.options.find((option) => option.title === "Mirella")!.id
+        await correct(id, "Mirella", { target, mode: "replace", text: "Aliada do grupo." })
+        await apply(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe("Aliada do grupo.")
+        await change("Mirella", { "draft.body": "Aliada do grupo.\n\nTeme o duque." })
+        await correct(id, "Mirella", { target, mode: "replace", text: "Aliada fiel do grupo." })
+        expect(find(await view(id), "Mirella").proposal!.applied!.next).toBe("Aliada fiel do grupo.\n\nTeme o duque.")
+        await apply(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe("Aliada fiel do grupo.\n\nTeme o duque.")
+    })
+
+    it.each(["Aliada que o grupo salvou da cripta.", "Aliada"])("item aprovado antes da DND-132: corrigir para “%s” troca o fato, sem deixar as duas versões", async (text) => {
+        const id = await play()
+        await apply(id, "Mirella")
+        await items().updateMany({}, { $unset: { "applied.made": 1, "applied.created": 1 } })
+        await change("Mirella", { "draft.body": "Aliada salva pelo grupo.\n\nNota do mestre." })
+        await correct(id, "Mirella", { text })
+        const next = `${text}\n\nNota do mestre.`
+        expect(find(await view(id), "Mirella").proposal!.applied!.next).toBe(next)
+        await apply(id, "Mirella")
+        expect((await entry("Mirella"))!.draft.body).toBe(next)
+        expect((await JournalMoments.findOne({ campaignId: world.id, entryId: String((await entry("Mirella"))!._id) }).lean())!.now.draft.body).not.toContain("salva pelo grupo")
+    })
+
+    it("completar a ligação de outra entrada não leva aos jogadores o que o mestre não salvou nela", async () => {
+        const id = await play()
+        for (const title of ["Resgatar o irmão", "Mirella"]) {
+            const item = find(await view(id), title)
+            await post(id, { kind: "visibility", items: [{ id: item.id, revision: item.review!.revision }], visibility: party })
+        }
+        await apply(id, "Resgatar o irmão")
+        const { draft } = (await entry("Resgatar o irmão"))!
+        await change("Resgatar o irmão", { "draft.body": `${draft.body}\n\nO irmão é o traidor.`, dirty: true })
+        await apply(id, "Mirella")
+        const quest = (await entry("Resgatar o irmão"))!
+        expect(quest.dirty).toBe(true)
+        expect(quest.draft.relations).toHaveLength(1)
+        const dto = JSON.stringify(await getEntry(await loadViewer(world.id, U.A), String(quest._id)))
+        expect(dto).toContain("O grupo aceitou o resgate.")
+        expect(dto).toContain(String((await entry("Mirella"))!._id))
+        expect(dto).not.toContain("traidor")
     })
 })
 

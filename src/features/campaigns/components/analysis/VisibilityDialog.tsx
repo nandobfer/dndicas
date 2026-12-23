@@ -3,9 +3,9 @@
 import { useState } from "react"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
-import { Checkbox } from "@/core/ui/checkbox"
 import { JOURNAL_VISIBILITY_LABELS, JOURNAL_VISIBILITY_MODES, type JournalVisibilityMode } from "../../journal/constants"
 import type { CampaignMember } from "../../types"
+import { CheckboxField } from "../CheckboxField"
 
 export type ItemVisibility = { mode: JournalVisibilityMode; memberIds: string[] }
 
@@ -32,10 +32,9 @@ export function VisibilityDialog({ members, initial, count, pending, onClose, on
                 <div className="grid gap-1.5 sm:grid-cols-2" role="group" aria-label="Destinatários">
                     {!members.length && <p className="text-xs text-muted-foreground">Nenhum jogador na campanha ainda.</p>}
                     {members.map((m) => (
-                        <label key={m.id} className="flex items-center gap-2 text-sm">
-                            <Checkbox checked={memberIds.includes(m.id)} onCheckedChange={(on) => setMemberIds(on ? [...memberIds, m.id] : memberIds.filter((id) => id !== m.id))} aria-label={m.name} />
+                        <CheckboxField key={m.id} checked={memberIds.includes(m.id)} onChange={(on) => setMemberIds(on ? [...memberIds, m.id] : memberIds.filter((id) => id !== m.id))}>
                             {m.name}
-                        </label>
+                        </CheckboxField>
                     ))}
                 </div>
             )}

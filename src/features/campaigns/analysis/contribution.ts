@@ -63,6 +63,13 @@ export interface Contribution {
     happened?: true
 }
 
+/**
+ * O trecho aprovado num texto que não guardou a contribuição (aprovação de antes da DND-132, ou época em que o item não consta). Só o
+ * texto: o que havia antes dele é de outro momento.
+ */
+export const textIn = (body: string, { text, replaced }: Pick<Contribution, "text" | "replaced">): Contribution | undefined =>
+    text && body.includes(text) ? { text, ...(replaced === undefined ? {} : { replaced: "" }), aliases: [], relations: [], attachments: [], sources: [] } : undefined
+
 export function contribute(entry: EntryFields, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
     const next = { ...entry }
     const made: Contribution = { text: "", aliases: [], relations: [], attachments: [], sources: [] }
@@ -160,16 +167,17 @@ export function withdraw(entry: EntryFields, made: Contribution): EntryFields {
     }
 }
 
-/** Troca uma contribuição pela corrigida, com o texto no mesmo lugar. */
+/** Troca uma contribuição pela corrigida, com o texto no mesmo lugar: o que foi escrito em volta dele fica, mesmo que ele tenha substituído o corpo. */
 export function revise(entry: EntryFields, made: Contribution, add: Addition, locked: ReadonlySet<SingleField> = new Set()): { entry: EntryFields; contribution: Contribution } {
     const bare = withdraw(entry, made)
     // Um valor que já não é o da proposta foi mudado depois: a correção não passa por cima dele.
     const moved = SINGLE_FIELDS.filter((field) => made[field] && (field === "status" ? entry.status : entry.details?.[field]) !== made[field]!.after)
     const held = new Set([...locked, ...moved])
-    const at = made.text && made.replaced === undefined && add.mode === "append" && add.text ? entry.body.lastIndexOf(made.text) : -1
+    const same = (made.replaced === undefined) === (add.mode === "append")
+    const at = made.text && add.text && same ? entry.body.lastIndexOf(made.text) : -1
     if (at < 0) return contribute(bare, add, held)
-    const { entry: next, contribution } = contribute(bare, { ...add, text: "" }, held)
-    return { entry: { ...next, body: entry.body.slice(0, at) + add.text + entry.body.slice(at + made.text.length) }, contribution: { ...contribution, text: add.text } }
+    const { entry: next, contribution } = contribute(bare, { ...add, mode: "append", text: "" }, held)
+    return { entry: { ...next, body: entry.body.slice(0, at) + add.text + entry.body.slice(at + made.text.length) }, contribution: { ...contribution, text: add.text, ...(made.replaced === undefined ? {} : { replaced: made.replaced }) } }
 }
 
 /** O texto da entrada depois de trocar a contribuição pela proposta corrigida, para o mestre comparar antes. */

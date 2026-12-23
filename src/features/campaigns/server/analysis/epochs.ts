@@ -1,6 +1,6 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
-import { contribute, isIntact, revise, SINGLE_FIELDS, type Addition, type Contribution, type EntryFields, type SingleField } from "../../analysis/contribution"
+import { contribute, isIntact, revise, SINGLE_FIELDS, textIn, type Addition, type Contribution, type EntryFields, type SingleField } from "../../analysis/contribution"
 import { MemberModel } from "../../models"
 import type { JournalEntryDoc, JournalPublication } from "../../models/journal"
 import { JournalMoments, type JournalMomentDoc, type MomentLayer } from "../../models/journal-moments"
@@ -23,11 +23,17 @@ export interface Epoch {
     edit: (fields: EntryFields, made: Contribution | undefined, held: ReadonlySet<SingleField>) => Edit
 }
 
-/** Aprovar ou corrigir. Um trecho que o mestre já tinha mudado naquela época fica como está, a menos que ele peça para acrescentar. */
+/**
+ * Aprovar ou corrigir. Um trecho que o mestre já tinha mudado naquela época fica como está, a menos que ele peça para acrescentar.
+ * `approved`: o que a aprovação anterior pôs na entrada, para achar o trecho numa época que não o registrou.
+ */
 export const editWith =
-    (add: Addition, append = false): Epoch["edit"] =>
-    (fields, made, held) =>
-        made ? revise(fields, made, !append && !isIntact(fields.body, made) ? { ...add, text: "", mode: "append" } : add, held) : contribute(fields, add, held)
+    (add: Addition, append = false, approved?: Contribution): Epoch["edit"] =>
+    (fields, known, held) => {
+        const made = known ?? (approved && textIn(fields.body, approved))
+        if (!made) return contribute(fields, approved ? { ...add, mode: "append" } : add, held)
+        return revise(fields, made, isIntact(fields.body, made) ? add : { ...add, mode: "append", text: append ? add.text : "" }, held)
+    }
 
 const LAYER = (doc: Pick<JournalEntryDoc, "kind" | "draft" | "happened">, made: MomentLayer["made"]): MomentLayer => {
     // A busca e os índices são refeitos quando a época é lida; a origem no catálogo não faz parte da história.
@@ -96,16 +102,17 @@ export async function recordEpoch(campaignId: string, entryId: string, before: J
         const known = own?.now.made ?? older.at(-1)?.now.made ?? {}
         const { [item]: _, ...others } = known
         now = LAYER(live, made ? { ...others, [item]: { at: source.startedAt, made } } : others)
-        if (own && !Object.values(now.made).some(({ at }) => at === source.startedAt)) return void (await JournalMoments.deleteOne({ campaignId, entryId, session: source.id }, { session }))
+        if (own && !own.closed && !Object.values(now.made).some(({ at }) => at === source.startedAt)) return void (await JournalMoments.deleteOne({ campaignId, entryId, session: source.id }, { session }))
         // Retirar um fato não cria uma época para a sessão.
         if (!own && !made) return
-        const readers = await readersOf(campaignId, live.visibility, session)
+        // A época que já existe continua com quem a via e, se foi fechada, fechada: revisar a sessão de novo não a mostra a mais ninguém.
+        const readers = own?.readers ?? (await readersOf(campaignId, live.visibility, session))
         await put(source.id, source.startedAt, {
             now,
             before: own ? own.before : before && { ...LAYER(before, known), readers: await readersOf(campaignId, before.visibility, session) },
             publication: readers.length ? copyOf(live.publication) : null,
             readers,
-            closed: false,
+            closed: own?.closed ?? false,
             dirty: live.dirty,
         })
         return
@@ -114,7 +121,8 @@ export async function recordEpoch(campaignId: string, entryId: string, before: J
     const next = later[0]
     const from = own?.now ?? next?.before ?? blank(next!.now)
     now = editLayer(from, epoch)
-    if (Object.values(now.made).some(({ at }) => at === source.startedAt)) {
+    // A fechada fica guardada mesmo vazia: aprovar o item outra vez não pode criar uma nova, aberta.
+    if (own?.closed || Object.values(now.made).some(({ at }) => at === source.startedAt)) {
         // O que não foi salvo para os jogadores naquela época não chega a eles por uma correção.
         const readers = own ? (own.dirty ? [] : own.readers) : (next!.before?.readers ?? (await readersOf(campaignId, live.visibility, session)))
         await put(source.id, source.startedAt, { now, before: own ? own.before : next!.before && { ...next!.before }, publication: await publicCopy(campaignId, now, readers, session), readers, closed: own?.closed ?? next!.closed, dirty: own?.dirty ?? false })

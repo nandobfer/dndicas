@@ -5,6 +5,7 @@ import { JournalNotes, type JournalNoteDoc } from "../../models/journal"
 import { MemberModel } from "../../models"
 import { plays, type PlayDoc } from "../../models/plays"
 import { analyses, stages } from "../../models/session-analysis"
+import { ACTIVE_ANALYSIS } from "../../analysis/constants"
 import { emptyClosing } from "../../play/closing"
 import type { ClosingInput, ManualPlayInput } from "../../play/closing-schema"
 import { PLAY_LIMITS as L } from "../../play/constants"
@@ -147,14 +148,21 @@ export async function linkPlan(master: Master, id: string, sessionId: string | n
     await announcePlan(master.campaignId, id)
 }
 
-async function redoPlan({ analysisId }: Pick<PlayDoc, "analysisId">, session: ClientSession) {
-    if (!analysisId) return
-    const redo = await stages().updateOne({ _id: `${analysisId}:plan` }, { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
-    if (redo.matchedCount) await analyses().updateOne({ _id: analysisId }, { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $inc: { revision: 1 } }, { session })
+/**
+ * A comparação com o roteiro volta à fila. A posse também cai: uma passada em andamento leu a partida de antes, e o que ela gravasse agora
+ * seria do outro roteiro.
+ */
+async function redoPlan(play: PlayDoc, session: ClientSession) {
+    const id = await analysisIdOf(play, session)
+    const redo = await stages().updateOne({ _id: `${id}:plan` }, { $set: { state: "pending", attempts: 0, next: 0, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
+    await analyses().updateOne(
+        { _id: id, campaignId: play.campaignId, ...(redo.matchedCount ? {} : { status: { $in: ACTIVE_ANALYSIS } }) },
+        { $set: { status: "queued", next: 0, updatedAt: Date.now() }, $unset: { claim: 1, until: 1 }, $inc: { revision: 1 } },
+        { session },
+    )
 }
 async function announcePlan(campaignId: string, id: string) {
-    const { analysisId } = await loadPlay(campaignId, id)
-    const analysis = analysisId ? await analyses().findOne({ _id: analysisId, status: "queued" }) : null
+    const analysis = await analyses().findOne({ _id: await analysisIdOf(await loadPlay(campaignId, id)), campaignId, status: "queued" })
     if (!analysis) return
     await notifyAnalysis(analysis)
     wakeAnalyses()

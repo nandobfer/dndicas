@@ -159,6 +159,35 @@ describe("na época × hoje", () => {
         expect((await moments()).moments).toHaveLength(1)
     })
 
+    const correct = async (id: string, text: string) => {
+        let item = await proposal(id)
+        await post(id, { kind: "reopen", items: [{ id: item.id, revision: item.review!.revision }] })
+        item = await proposal(id)
+        const p = item.proposal!
+        await post(id, { kind: "edit-proposal", item: item.id, revision: item.review!.revision, content: { title: p.title, kind: p.kind, text, status: p.status, aliases: [], relations: [], timeline: p.timeline, attachments: [], mode: "append", target: p.target } })
+        await approve(id)
+    }
+
+    it("corrigir a última sessão não reabre a época que o mestre escondeu", async () => {
+        const id = await play(1, "Mirella chegou.")
+        await approve(id, true)
+        await read(journal(`entries/${(await mirella())._id}/moments/hide`, "POST"))
+        await correct(id, "Mirella chegou ferida.")
+        expect(await bodies()).toEqual({ 1: "Mirella chegou ferida." })
+        expect((await moments()).open).toBe(false)
+        expect(await bodies(U.A)).toEqual({})
+    })
+
+    it("corrigir não mostra a época a quem só passou a ver a entrada depois", async () => {
+        const id = await play(1, "Mirella chegou.")
+        await approve(id)
+        const { _id, revision } = await mirella()
+        await editEntry(String(_id), revision, { title: "Mirella", body: "Mirella chegou.", visibility: party })
+        await correct(id, "Mirella chegou ferida.")
+        expect((await mirella()).draft.body).toBe("Mirella chegou ferida.")
+        expect(await bodies(U.A)).toEqual({})
+    })
+
     it("uma edição comum não fecha nada; o botão do mestre fecha, e o jogador não pode usá-lo", async () => {
         await approve(await play(1, "Mirella chegou."), true)
         const { _id, revision } = await mirella()

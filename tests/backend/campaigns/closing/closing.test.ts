@@ -12,8 +12,8 @@ import { playsRoute } from "@/features/campaigns/server/plays/route"
 import { add, P, plan } from "../plan/build"
 import { caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { state, U } from "../world/mocks"
-import { addPeople, addRecording, answer, codeOf, drain, prompts, resetAnalysis, settings } from "./ai"
-import { ai } from "./mocks"
+import { addPeople, addRecording, answer, codeOf, drain, prompts, resetAnalysis, settings, stageOf } from "./ai"
+import { ai, generate } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -89,6 +89,29 @@ describe("registrar a sessão", () => {
         await read(api(`${play.id}/plan`, "POST", { sessionId: null }))
         expect((await closing(play.id)).play.sessionId).toBeNull()
     })
+})
+
+it("trocar o roteiro com a comparação em andamento descarta o resultado do roteiro antigo", async () => {
+    answer({
+        digest: (prompt) => ({ events: [{ type: "event", nature: "ocorreu", text: "O portão se abriu", about: [], refs: [codeOf(prompt, "O portão")] }] }),
+        recap: (prompt) => ({ title: "Portão", summary: [{ text: "O portão se abriu.", refs: [codeOf(prompt, "O portão se abriu")] }] }),
+        plan: (prompt) => ({ items: [{ target: codeOf(prompt, "Portão"), text: "O portão foi aberto.", refs: [codeOf(prompt, "O portão se abriu")] }] }),
+    })
+    const respond = generate.getMockImplementation()!
+    let swapped = false
+    const { play } = await manual({ sessionId: S, title: "", summary: "O portão foi aberto.", finished: true })
+    generate.mockImplementation(async (request: { prompt: string }) => {
+        if (stageOf(request.prompt) === "plan" && !swapped) {
+            swapped = true
+            await read(api(`${play.id}/plan`, "POST", { sessionId: P("Ritual") }))
+        }
+        return respond(request)
+    })
+    await drain()
+    expect(swapped).toBe(true)
+    const view = await readAnalysis(world.id, U.gm, play.id)
+    expect(view.status).toBe("review")
+    expect(view.items.filter((item) => item.group === "plan").map((item) => item.plan!.nodeId)).toEqual([P("Ritual")])
 })
 
 describe("encerrar e esperar as fontes", () => {

@@ -1,12 +1,12 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { AnalysisPage, SessionAnalysisCard } from "@/features/campaigns/components/analysis/AnalysisPage"
 import type { AnalysisItem, SessionAnalysis } from "@/features/campaigns/analysis/types"
 import type { Campaign } from "@/features/campaigns/types"
 
-const state = vi.hoisted(() => ({ query: {} as Record<string, unknown>, send: vi.fn(), campaign: {} as unknown }))
-vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useSessionAnalysis: () => state.query, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), useAnalysisCommand: () => ({ pending: false, send: state.send }) }))
+const state = vi.hoisted(() => ({ query: {} as Record<string, unknown>, send: vi.fn(), fact: vi.fn(), campaign: {} as unknown }))
+vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useSessionAnalysis: () => state.query, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), useAnalysisCommand: () => ({ pending: false, send: state.send }), useAnalysisReview: () => ({ pending: false, send: vi.fn(), conflict: null }), useBatchApply: () => ({ isPending: false, mutate: vi.fn() }), useFact: () => ({ isPending: false, mutateAsync: state.fact }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignRealtime", () => ({ useCampaignRealtime: () => ({}) }))
 vi.mock("@/features/campaigns/components/call/CampaignCallProvider", async () => {
     const { createContext } = await import("react")
@@ -51,6 +51,45 @@ const campaign = (status = "active") => ({ id: "c", status, me: { id: "m", userI
 beforeEach(() => {
     state.send.mockReset()
     state.campaign = campaign()
+})
+
+describe("sessão sem nenhum item", () => {
+    const fill = () => {
+        fireEvent.click(screen.getByRole("button", { name: "Registrar um fato" }))
+        const dialog = within(screen.getByRole("alertdialog"))
+        fireEvent.change(dialog.getByLabelText("Título"), { target: { value: "A aliança" } })
+        fireEvent.change(dialog.getByLabelText("O que aconteceu"), { target: { value: "Mira aceitou." } })
+        fireEvent.click(dialog.getByRole("button", { name: "Registrar" }))
+    }
+
+    it("o mestre registra o primeiro fato e cai na revisão, mesmo sem IA", async () => {
+        const fact = item({ id: "f", group: "highlight", section: "highlight", content: { title: "A aliança" }, review: { status: "pending", revision: 1, alerts: [], visibility: { mode: "master", memberIds: [] }, machine: null } })
+        const saved = Promise.withResolvers<void>()
+        state.fact.mockReturnValue(saved.promise)
+        const { rerender } = show(master({ items: [], agent: { available: false, reason: null } }))
+        fill()
+        // A lista recarregada chega antes de o pedido terminar: o botão do estado vazio já saiu da tela.
+        state.query = { ...state.query, data: master({ items: [fact] }) }
+        rerender(<AnalysisPage rid="s" />)
+        await act(async () => saved.resolve())
+        expect(state.fact.mock.calls[0]![0]).toMatchObject({ title: "A aliança", text: "Mira aceitou." })
+        expect(screen.getByRole("tab", { name: /Revisão/ }).getAttribute("aria-selected")).toBe("true")
+    })
+
+    it("se falhar, o texto digitado fica no formulário", async () => {
+        state.fact.mockRejectedValue(new Error("rede"))
+        show(master({ items: [] }))
+        fill()
+        await act(async () => {})
+        expect(within(screen.getByRole("alertdialog")).getByLabelText<HTMLTextAreaElement>("O que aconteceu").value).toBe("Mira aceitou.")
+    })
+
+    it("jogador e campanha arquivada não têm o botão", () => {
+        show(master({ items: [], owner: false })).unmount()
+        state.campaign = campaign("archived")
+        show(master({ items: [] }))
+        expect(screen.queryByRole("button", { name: "Registrar um fato" })).toBeNull()
+    })
 })
 
 describe("mestre", () => {

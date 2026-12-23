@@ -8,12 +8,12 @@ import { GlassSelector } from "@/components/ui/glass-selector"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
-import { Checkbox } from "@/core/ui/checkbox"
 import { ACTIVE_ANALYSIS, type AnalysisStatus, type ItemStatus } from "../../analysis/constants"
 import { isPublishable, REVIEW_GROUPS, reviewGroupOf, reviewGroups, type ReviewGroup } from "../../analysis/review-groups"
 import type { AnalysisItem, SessionAnalysis } from "../../analysis/types"
 import { useAnalysisReview, type OnChanged, type useAnalysisCommand } from "../../hooks/useSessionAnalysis"
 import type { Campaign } from "../../types"
+import { CheckboxField } from "../CheckboxField"
 import { AnalysisHistory, versionContents } from "./AnalysisHistory"
 import { BatchApplyDialog } from "./BatchApplyDialog"
 import { FactButton } from "./OutsideStory"
@@ -64,17 +64,16 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
                     onChange={setGroup}
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-sm">
-                        <Checkbox checked={flagged} onCheckedChange={setFlagged} aria-label="Só com alertas" /> Só com alertas
-                    </label>
+                    <CheckboxField checked={flagged} onChange={setFlagged}>
+                        Só com alertas
+                    </CheckboxField>
                     {editable && <FactButton c={c} rid={a.recordingId} />}
                 </div>
                 {editable && pickable.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
-                        <label className="flex items-center gap-2 text-sm">
-                            <Checkbox checked={chosen.length === pickable.length} onCheckedChange={(on) => setPicked(on ? pickable.map((item) => item.id) : [])} aria-label="Selecionar todos" />
+                        <CheckboxField checked={chosen.length === pickable.length} onChange={(on) => setPicked(on ? pickable.map((item) => item.id) : [])} label="Selecionar todos">
                             {chosen.length ? `${chosen.length} de ${pickable.length}` : "Selecionar todos"}
-                        </label>
+                        </CheckboxField>
                         <Button size="sm" disabled={review.pending || !pending.length} onClick={() => setBatch(pending)}>
                             Aprovar ({pending.length})
                         </Button>

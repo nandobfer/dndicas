@@ -22,7 +22,7 @@ export async function completeLinks(viewer: JournalViewer, session: ClientSessio
         const target = (field: "holder" | "location") => (found.some((link) => link.field === field) ? entryId : null)
         const add: Addition = { ...EMPTY_ADDITION, relations: found.flatMap((link) => (link.field === "relation" ? [{ entryId, label: link.label }] : [])), details: { holder: target("holder"), location: target("location"), bond: "", steps: [] } }
         const { entry, contribution } = contribute(fieldsOf(doc), add, later.fields.get(applied.entryId))
-        const made = joinContributions(madeOf(item), contribution)
+        const made = joinContributions(madeOf(item, doc.draft.body), contribution)
         const edit: Epoch["edit"] = (fields, was, held) => {
             const next = contribute(fields, add, held)
             return { entry: next.entry, contribution: was ? joinContributions(was, next.contribution) : next.contribution }
@@ -31,7 +31,7 @@ export async function completeLinks(viewer: JournalViewer, session: ClientSessio
         await items().updateOne(
             { _id: item._id },
             {
-                $set: { waiting: item.waiting!.filter((link) => !found.includes(link)), applied: { ...applied, made, ...(applied.revision === doc.revision ? { revision: doc.revision + 1 } : {}) }, updatedAt: Date.now() },
+                $set: { waiting: item.waiting!.filter((link) => !found.includes(link)), "applied.made": made, updatedAt: Date.now() },
                 $inc: { revision: 1 },
             },
             { session },

@@ -78,7 +78,7 @@ export type Applied = {
     title?: string
     /** A entrada nasceu desta aprovação. */
     created?: boolean
-    /** Revisão em que a aprovação a deixou: igual à de agora, ninguém mexeu depois. */
+    /** Última revisão em que só a análise tinha gravado a entrada: igual à de agora, o mestre não mexeu nela. */
     revision?: number
 }
 /** Nome citado que ainda não tem entrada: a ligação é completada quando a proposta dele for aprovada. */

@@ -35,8 +35,8 @@ export function HappenedAction({ item, review }: { item: AnalysisItem; review: R
     )
 }
 
-/** Fato escrito pelo mestre: funciona mesmo sem IA e com a análise parada. */
-export function FactButton({ c, rid }: { c: Campaign; rid: string }) {
+/** Fato escrito pelo mestre: funciona mesmo sem IA, com a análise parada e antes de haver qualquer item. */
+export function FactButton({ c, rid, onDone }: { c: Campaign; rid: string; onDone?: () => void }) {
     const id = useId()
     const fact = useFact(c, rid)
     const [open, setOpen] = useState(false)
@@ -56,15 +56,15 @@ export function FactButton({ c, rid }: { c: Campaign; rid: string }) {
                 description="O que aconteceu e nenhuma fonte trouxe. Entra na revisão como proposta."
                 confirmLabel="Registrar"
                 pending={fact.isPending}
-                onConfirm={() =>
-                    ready &&
-                    fact.mutate(form, {
-                        onSuccess: () => {
-                            setOpen(false)
-                            setForm(empty())
-                        },
-                    })
-                }
+                onConfirm={() => {
+                    if (!ready) return
+                    // A promessa resolve mesmo se o botão sair da tela com a chegada do primeiro item; no erro, o texto digitado fica.
+                    fact.mutateAsync(form).then(() => {
+                        setOpen(false)
+                        setForm(empty())
+                        onDone?.()
+                    }, () => undefined)
+                }}
             >
                 <div className="space-y-3 text-sm">
                     <div className="space-y-1">

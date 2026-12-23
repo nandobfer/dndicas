@@ -3,7 +3,7 @@ import { DomainError } from "@/lib/api/route"
 import type { AnalysisAlert } from "../../analysis/constants"
 import { nameScore, type WikiRecord } from "../../analysis/matching"
 import type { WikiProposal } from "../../analysis/types"
-import { type Addition, contribute, type Contribution, correctedBody, isIntact, revise } from "../../analysis/contribution"
+import { type Addition, contribute, type Contribution, correctedBody, isIntact, revise, textIn } from "../../analysis/contribution"
 import { contradicts, wikiDetailsOf, wikiGroupOf, type WikiContent } from "../../analysis/wiki"
 import { mentions, nameKey } from "../../journal/aliases"
 import { isStoryFact, type JournalEntryKind } from "../../journal/constants"
@@ -42,6 +42,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later)
     const { content, record, target, options } = settleProposal(item, records)
     const entry = record?.entry ?? null
     const open = item.status === "pending"
+    const made = item.applied && entry ? madeOf(item, entry.body) : null
     const alerts: AnalysisAlert[] = [
         ...item.alerts.filter((alert) => alert === "evidence" || alert === "private"),
         ...(open && !target ? (["ambiguous"] as const) : []),
@@ -67,7 +68,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[], later?: Later)
             }),
             conflict: content.conflict,
             current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, details: entry.details ?? null, pending: entry.pending, visibility: entry.visibility.mode } : null,
-            applied: item.applied ? { entryId: item.applied.entryId, intact: !entry || isIntact(entry.body, madeOf(item)), created: !!item.applied.created, ...(open && entry ? { next: correctedBody(entry.body, madeOf(item), content) } : {}) } : null,
+            applied: item.applied ? { entryId: item.applied.entryId, intact: !entry || !made || isIntact(entry.body, made), created: !!item.applied.created, ...(open && entry && made ? { next: correctedBody(entry.body, made, content) } : {}) } : null,
             waiting: (item.waiting ?? []).map((link) => link.name),
             locked: entry ? [...(later?.fields.get(entry.id) ?? [])] : [],
         },
@@ -153,8 +154,17 @@ function resolveNames(records: WikiRecord[], { relations, details = null }: Pick
 }
 export const acceptsKind = (field: "holder" | "location", kind: JournalEntryKind) => (DETAIL_TARGET_KINDS[field] as readonly JournalEntryKind[]).includes(kind)
 
-/** Trecho de antes da DND-132, quando a aprovação ainda não guardava o que acrescentou. */
-export const madeOf = (item: Pick<ItemDoc, "machine" | "edit" | "applied">): Contribution => item.applied?.made ?? { text: wikiOf(item).mode === "replace" ? "" : wikiOf(item).text, aliases: [], relations: [], attachments: [], sources: [] }
+type Approved = Pick<ItemDoc, "machine" | "edit" | "applied">
+/**
+ * Aprovação de antes da DND-132, que não guardava o que acrescentou: o trecho da proposta que ainda está no corpo. A edição de agora pode
+ * ser só uma parte dele, então vale o maior.
+ */
+export function legacyMade(item: Approved, body: string): Contribution | undefined {
+    const [found] = [wikiOf(item), item.machine as unknown as WikiContent].filter(({ text }) => text && body.includes(text)).sort((a, b) => b.text.length - a.text.length)
+    return found && textIn(body, { text: found.text, ...(found.mode === "replace" ? { replaced: "" } : {}) })
+}
+/** O que a aprovação pôs na entrada, cujo texto agora é `body`. */
+export const madeOf = (item: Approved, body: string): Contribution => item.applied?.made ?? legacyMade(item, body) ?? { text: wikiOf(item).text, aliases: [], relations: [], attachments: [], sources: [] }
 
 /** Só troca o título da entrada quando o mestre escreveu outro na proposta. */
 function titleFor(item: ItemDoc, current: string): string | null {
@@ -195,18 +205,20 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
         const created = await createFrom(viewer, session, source, item, kind, content.title, add, record?.subject ?? null)
         return { ...created, waiting, names, kind }
     }
-    const edit = editWith({ ...add }, changed === "append")
     const fields = fieldsOf(before)
     const held = later.fields.get(String(before._id)) ?? new Set()
     const again = item.applied?.entryId === String(before._id) ? item.applied : undefined
-    if (again?.made && !isIntact(fields.body, again.made)) {
+    const made = again && madeOf(item, fields.body)
+    const edit = editWith({ ...add }, changed === "append", made)
+    if (made && !isIntact(fields.body, made)) {
         if (!changed) throw textChanged()
-        if (changed === "keep") Object.assign(add, { text: "", mode: "append" })
+        // Nenhuma das escolhas apaga o que o mestre escreveu no lugar do trecho.
+        Object.assign(add, { mode: "append", ...(changed === "keep" ? { text: "" } : {}) })
     }
     // A cronologia que veio desta proposta sai junto com ela e volta no mesmo lugar.
-    if (again?.made?.timeline && fields.timeline) Object.assign(add, { timeline: { order: fields.timeline.order, label: content.timeline?.label || fields.timeline.label }, happened: true })
-    const { entry, contribution } = again?.made ? revise(fields, again.made, add, held) : contribute(fields, add, held)
-    const done = await saveFields(viewer, session, before, entry, { source, item: item._id, made: contribution, edit })
+    if (made?.timeline && fields.timeline) Object.assign(add, { timeline: { order: fields.timeline.order, label: content.timeline?.label || fields.timeline.label }, happened: true })
+    const { entry, contribution } = made ? revise(fields, made, add, held) : contribute(fields, add, held)
+    const done = await saveFields(viewer, session, before, entry, { source, item: item._id, made: contribution, edit }, { release: true })
     const revision = before.revision + 1
     return { applied: { entryId: String(before._id), at: Date.now(), made: contribution, title: entry.title, ...(again?.created ? { created: true, ...(again.revision === before.revision ? { revision } : {}) } : { revision }) }, waiting, done, names, kind }
 }

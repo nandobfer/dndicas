@@ -2,13 +2,13 @@
 
 import { useId, type ReactNode } from "react"
 import { Disc, ListChecks, NotebookPen, Users } from "lucide-react"
-import { Checkbox } from "@/core/ui/checkbox"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
 import { Textarea } from "@/components/ui/opex/textarea"
 import { CLOSING_LIMITS } from "../../play/closing"
 import type { ClosingInput } from "../../play/closing-schema"
 import { SCENE_MARK_LABELS } from "../../play/constants"
 import type { ClosingDto } from "../../play/dto"
+import { CheckboxField } from "../CheckboxField"
 import { shortDate } from "../preparation/materials/materials-ui"
 import { WindowSection } from "../window"
 
@@ -49,10 +49,9 @@ export function SummaryField({ value, onChange, disabled }: { value: string; onC
 function Choice({ checked, onChange, disabled, label, children }: { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; label: string; children: ReactNode }) {
     return (
         <li>
-            <label className="flex min-h-9 cursor-pointer items-start gap-2 rounded-md py-1.5 text-sm hover:bg-white/5 pointer-coarse:min-h-11">
-                <Checkbox className="mt-0.5" checked={checked} disabled={disabled} aria-label={label} onCheckedChange={(next) => onChange(next === true)} />
-                <span className="min-w-0 break-words text-white/80">{children}</span>
-            </label>
+            <CheckboxField className="items-start rounded-md hover:bg-white/5" boxClassName="mt-2" labelClassName="min-h-9 flex-1 break-words py-1.5 text-white/80 pointer-coarse:min-h-11" checked={checked} disabled={disabled} label={label} onChange={onChange}>
+                {children}
+            </CheckboxField>
         </li>
     )
 }

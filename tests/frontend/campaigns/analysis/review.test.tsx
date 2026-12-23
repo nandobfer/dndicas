@@ -6,7 +6,7 @@ import type { AnalysisItem, SessionAnalysis, WikiProposal } from "@/features/cam
 import type { Campaign } from "@/features/campaigns/types"
 
 const state = vi.hoisted(() => ({ review: vi.fn(), command: vi.fn(), version: vi.fn(), batch: vi.fn(), fact: vi.fn(), resolve: vi.fn(), conflict: null as null | { command: { kind: string } } }))
-vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review, conflict: state.conflict, resolve: state.resolve }), useBatchApply: () => ({ isPending: false, mutate: state.batch }), useFact: () => ({ isPending: false, mutate: state.fact }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
+vi.mock("@/features/campaigns/hooks/useSessionAnalysis", () => ({ useAnalysisReview: () => ({ pending: false, send: state.review, conflict: state.conflict, resolve: state.resolve }), useBatchApply: () => ({ isPending: false, mutate: state.batch }), useFact: () => ({ isPending: false, mutateAsync: state.fact }), useAnalysisVersion: state.version, useAnalysisImage: () => ({ pending: false, send: vi.fn() }), analysisImageUrl: () => "/img" }))
 
 vi.mock("@/components/ui/glass-window", () => ({ GlassWindow: ({ children }: { children: React.ReactNode }) => children }))
 
@@ -52,6 +52,7 @@ const card = (id: string) => within(screen.getByTestId(`review-item-${id}`))
 
 beforeEach(() => {
     for (const fn of [state.review, state.batch, state.fact, state.resolve]) fn.mockReset()
+    state.fact.mockResolvedValue({ item: "f" })
     state.conflict = null
     state.command.mockReset()
 })

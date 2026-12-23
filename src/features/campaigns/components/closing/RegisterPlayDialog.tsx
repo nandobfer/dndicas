@@ -2,7 +2,6 @@
 
 import { useId, useState } from "react"
 import { Loader2 } from "lucide-react"
-import { Checkbox } from "@/core/ui/checkbox"
 import { Button } from "@/components/ui/opex/button"
 import { DatePicker } from "@/components/ui/opex/date-picker"
 import { Input } from "@/components/ui/opex/input"
@@ -15,6 +14,7 @@ import { useClosingActions } from "../../hooks/useSessionClosing"
 import { CLOSING_LIMITS } from "../../play/closing"
 import type { ClosingDto } from "../../play/dto"
 import { clockOf, dayOf, periodOf } from "../../play/period"
+import { CheckboxField } from "../CheckboxField"
 import { DialogActions, FormError, GuardedModal, ReviewStep } from "./ClosingDialog"
 import { dateOf, FinishedField, SummaryField } from "./ClosingSources"
 
@@ -118,14 +118,15 @@ export function RegisterPlayDialog({ campaignId, from, onClose }: { campaignId: 
                                 <ul className="max-h-48 overflow-y-auto">
                                     {recordings.map((recording) => (
                                         <li key={recording.id}>
-                                            <label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md py-1 text-white/80 hover:bg-white/5 pointer-coarse:min-h-11">
-                                                <Checkbox
-                                                    checked={form.recordings.includes(recording.id)}
-                                                    aria-label={`Gravação de ${dateOf(recording.startedAt)}`}
-                                                    onCheckedChange={(on) => set({ recordings: on === true ? [...form.recordings, recording.id] : form.recordings.filter((row) => row !== recording.id) })}
-                                                />
+                                            <CheckboxField
+                                                className="rounded-md hover:bg-white/5"
+                                                labelClassName="flex min-h-9 flex-1 items-center py-1 text-white/80 pointer-coarse:min-h-11"
+                                                checked={form.recordings.includes(recording.id)}
+                                                label={`Gravação de ${dateOf(recording.startedAt)}`}
+                                                onChange={(on) => set({ recordings: on ? [...form.recordings, recording.id] : form.recordings.filter((row) => row !== recording.id) })}
+                                            >
                                                 {dateOf(recording.startedAt)}
-                                            </label>
+                                            </CheckboxField>
                                         </li>
                                     ))}
                                 </ul>

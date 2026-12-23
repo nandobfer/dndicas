@@ -97,7 +97,8 @@ quem a via. O cartão troca entre "Hoje" e "Na sessão de…".
   estava antes da seguinte, sem trazer fatos posteriores. Só há época do que foi revisado desta entrega em diante.
 - O jogador recebe uma época só se via a entrada naquele momento **e** ainda a vê hoje. Apelidos, links e anexos passam pelas regras de agora.
 - Restringir fecha as épocas anteriores para os jogadores (`closeIfNarrowed`): menos gente vendo, apelido que virou secreto, detalhe
-  desmarcado ou trecho ocultado. Um caminho novo que esconda algo precisa chamá-la. Mostrar de novo não reabre. O mestre também pode escondê-las à mão.
+  desmarcado ou trecho ocultado. Um caminho novo que esconda algo precisa chamá-la. Mostrar de novo não reabre, e corrigir
+  a sessão também não: a época que já existe mantém quem a via e continua fechada. O mestre também pode escondê-las à mão.
 
 ## Regra única de leitura (`server/journal/visibility.ts`)
 

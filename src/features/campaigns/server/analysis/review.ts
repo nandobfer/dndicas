@@ -18,10 +18,10 @@ import { applyPlan, planReviewOf, withdrawPlan } from "./apply-plan"
 import { applyState, withdrawState, type StateContext } from "./apply-state"
 import { analysisConflict, auditAnalysis, operationKey } from "./commands"
 import { withdrawEntry } from "./corrections"
-import type { Done } from "./entry-fields"
+import { liveEntry, type Done } from "./entry-fields"
 import { hashOf } from "./items"
 import { completeLinks } from "./links"
-import { applyContext, applyProposal, settleProposal } from "./proposals"
+import { applyContext, applyProposal, legacyMade, settleProposal } from "./proposals"
 import { notifyAnalysis } from "./realtime"
 import { loadRecords } from "./records"
 import { canonicalId, fixAnalysisId, loadSource } from "./source"
@@ -165,10 +165,10 @@ async function change(viewer: JournalViewer, session: ClientSession, item: ItemD
         return { set: { status: "approved", applied, waiting }, applied: { id: applied.entryId, revision: applied.revision ?? 0 }, done: [done, ...links] }
     }
     if (item.status === "rejected" || (own && item.status === "approved")) throw refuse("Reabra o item antes de editar.")
-    if (input.kind === "restore") return { set: {}, unset: { edit: 1 } }
+    if (input.kind === "restore") return { set: await keepApproved(viewer, session, item), unset: { edit: 1 } }
     if (input.kind === "edit-proposal") {
         if (!wiki) throw refuse("Este item não é uma proposta para o diário.")
-        return { set: { edit: await proposalEdit(viewer, session, item, input.content) } }
+        return { set: { ...(await keepApproved(viewer, session, item)), edit: await proposalEdit(viewer, session, item, input.content) } }
     }
     if (input.kind === "edit-plan") {
         if (group !== "plan") throw refuse("Este item não é do roteiro.")
@@ -243,6 +243,13 @@ export async function addFact(id: string, user: string, target: string, { operat
         await notifyAnalysis({ _id: result.rid, campaignId: result.campaignId, createdBy: user })
     }
     return { item: result.item }
+}
+
+/** Aprovação de antes da DND-132: guarda o trecho que ela pôs no diário antes que a edição da proposta o faça se perder. */
+async function keepApproved(viewer: JournalViewer, session: ClientSession, item: ItemDoc): Promise<Partial<ItemDoc>> {
+    if (item.group !== "wiki" || !item.applied || item.applied.made) return {}
+    const made = legacyMade(item, (await liveEntry(viewer.campaignId, item.applied.entryId, session))?.draft.body ?? "")
+    return made ? { applied: { ...item.applied, made } } : {}
 }
 
 async function proposalEdit(viewer: JournalViewer, session: ClientSession, item: ItemDoc, content: z.infer<typeof wikiEditSchema>) {
