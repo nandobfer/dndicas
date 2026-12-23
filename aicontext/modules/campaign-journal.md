@@ -64,7 +64,7 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
   salva sempre.
 - **Pendente** (`dirty`, `master.pending`): os jogadores ainda leem o texto anterior. Só acontece quando quem escreveu não foi o mestre
   ao salvar: entradas publicadas com alterações antes da DND-153, ficha ligada a uma entrada de outro título, nome de ficha que a limpeza
-  recusa e nome ou retrato trocado pelo **jogador** na própria ficha. Abrir e salvar resolve, mesmo sem mudar nada. O mestre vê o selo
+  recusa, nome ou retrato trocado pelo **jogador** na própria ficha e retrato aplicado pelo [elenco](campaign-cast.md). Abrir e salvar resolve, mesmo sem mudar nada. O mestre vê o selo
   "Jogadores ainda leem o texto anterior" na entrada; não há filtro nem lista disso.
 - **Aprovar uma proposta da estruturação** (`review: true`) vale na hora numa entrada visível, sem os segredos e avisando quem a lê. O retrato
   não muda. Numa entrada pendente, `approvedDraft` (`server/journal/approval.ts`) leva aos jogadores só o que a proposta mudou, por cima do

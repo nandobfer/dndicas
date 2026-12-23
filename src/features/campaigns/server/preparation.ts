@@ -8,12 +8,13 @@ import { dbConnect, recordAudit } from "@/lib/db"
 import { logger } from "@/lib/logger"
 import { publishToChannels } from "@/lib/pusher/channels"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
-import { getFileObject, copyFile } from "@/lib/storage/s3"
+import { getFileObject } from "@/lib/storage/s3"
 import { isPrivateUploadKey, publicProxyContentType } from "@/lib/storage/public-proxy"
 import { CAMPAIGNS_PLAY_PERMISSION, CAMPAIGN_EVENTS } from "../constants"
 import { MemberModel } from "../models"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
-import { cleanup, copyCatalogPortrait, uploadCampaignImage } from "./covers"
+import { cleanup, uploadCampaignImage } from "./covers"
+import { copyPortrait } from "./npc-create"
 import type { EntryChange } from "./journal/publication"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
 
@@ -147,8 +148,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                         ? `campaigns/${check.id}/media/${choice.data.assetId}/variants/${randomUUID()}`
                         : `campaigns/${check.id}/${randomUUID()}`
                     if (choice?.data) await (await import("./media/files")).crop({ ...check, campaignId: check.id }, choice.data, portraitKey)
-                    else if (originalKey && /^https?:\/\//i.test(originalKey)) await copyCatalogPortrait(originalKey, portraitKey)
-                    else if (originalKey) await copyFile(originalKey, portraitKey)
+                    else if (originalKey) await copyPortrait(originalKey, portraitKey)
                     else await uploadCampaignImage(req, portraitKey)
                 }
             }

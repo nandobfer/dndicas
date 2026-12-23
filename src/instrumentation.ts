@@ -58,5 +58,10 @@ export async function register() {
         void import("@/features/campaigns/server/session-prep/recovery")
             .then(({ recoverPreps }) => recoverPreps())
             .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação das sessões"))
+
+        // DND-135: fichas e retratos do elenco que o reinício interrompeu.
+        void import("@/features/campaigns/server/cast/recovery")
+            .then(({ recoverCast }) => recoverCast())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar o preparo do elenco"))
     }
 }

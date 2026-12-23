@@ -91,6 +91,12 @@ const edit = z
 export const command = z.discriminatedUnion("action", [
     move,
     z.strictObject({ action: z.literal("create"), origin, position: point, free: z.boolean() }),
+    /** Várias fichas de uma vez, juntas em volta de um ponto (DND-135). Só no rascunho da cena. */
+    z.strictObject({
+        action: z.literal("place"),
+        position: point,
+        items: z.array(z.strictObject({ npcId: objectId, name, side: z.number().min(0.1).max(100), hidden: z.boolean() })).min(1).max(100),
+    }),
     edit,
     z.strictObject({ action: z.literal("replaceImage"), target: ref, assetId: objectId, framing: framing.optional() }),
     z.strictObject({ action: z.literal("frame"), target: ref, framing }),
