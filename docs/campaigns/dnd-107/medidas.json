@@ -1,11 +1,11 @@
 {
-  "envio e preparo do vídeo (ms)": 3001,
+  "envio e preparo do vídeo (ms)": 5312,
   "faixas guardadas (webm)": "video",
   "faixas guardadas (mp4)": "video",
-  "travessia até o nome do andar (ms)": 1075,
-  "travessia até o mapa pronto (ms)": 2600,
-  "diferença entre mestre e jogador tocando (ms)": 15,
-  "diferença depois de repetir (ms)": 125,
+  "travessia até o nome do andar (ms)": 1868,
+  "travessia até o mapa pronto (ms)": 3517,
+  "diferença entre mestre e jogador tocando (ms)": 34,
+  "diferença depois de repetir (ms)": 17,
   "diferença em pausa (ms)": 0,
   "variação da pausa ao recarregar (ms)": 0,
   "H.264 neste Chromium": "probably"

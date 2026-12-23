@@ -195,6 +195,9 @@ export function mountVision(
      */
     let baked: { source: MapSource; map: HTMLCanvasElement } | undefined,
         live: { light: HTMLCanvasElement; night?: HTMLCanvasElement } | undefined
+    /** Pedaços da prévia já iluminados. Com mapa parado, valem até a próxima prévia; os Canvas são reaproveitados. */
+    let lit: { frame: object; source: MapSource } | undefined
+    const previews: HTMLCanvasElement[] = []
     const drawn = new Map<string, LightMask>()
     const memory = room ? memoryLayer(room, control.invalidate, size, control.still) : undefined
     const painted = new Map<string, HTMLCanvasElement>()
@@ -279,11 +282,15 @@ export function mountVision(
         }
         const frame = room?.terrainPreview
         if (!frame) return
+        const ready = !!baked && lit?.frame === frame && lit.source === source
         ctx.fillStyle = VEIL
-        for (const { x, y, w, h, mask } of frame.parts) {
+        for (const [i, { x, y, w, h, mask }] of frame.parts.entries()) {
             ctx.fillRect(x, y, w, h)
-            if (mask) ctx.drawImage(cut(scratch, source, size, [x, y, w, h], mask), x, y)
+            if (!mask) continue
+            const canvas = (previews[i] ??= document.createElement("canvas"))
+            ctx.drawImage(ready ? canvas : cut(canvas, source, size, [x, y, w, h], mask), x, y)
         }
+        lit = { frame, source }
     })
     // A cobertura deve continuar ocultando entidades inclusive sobre lembranças.
     // Pinte a lembrança só nos pixels opacos da máscara, antes de sobrepor à mesa.
@@ -297,7 +304,7 @@ export function mountVision(
         end()
         memory?.reset()
         discard()
-        mask.width = scratch.width = 1
+        for (const canvas of [mask, scratch, ...previews]) canvas.width = 1
     }
     return { destroy, update }
 }

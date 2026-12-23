@@ -53,6 +53,14 @@ it("aplica a prévia de luz ao mapa só no retângulo enviado, esticando a másc
     ])
     expect(ctx.drawImage).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), 10, 20)
     expect(ctx.drawImage).toHaveBeenCalledTimes(2)
+    // Redesenhar a mesma prévia não ilumina o trecho de novo; uma prévia nova, sim.
+    const draw = () => layers.get("terrain")!(ctx as unknown as CanvasRenderingContext2D)
+    draw()
+    expect(ctx.drawImage).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), 10, 20)
+    expect(scratch.drawImage).toHaveBeenCalledTimes(3)
+    room.terrainPreview = { ...room.terrainPreview! }
+    draw()
+    expect(scratch.drawImage).toHaveBeenCalledTimes(6)
     vision.destroy()
     vi.restoreAllMocks()
 })
