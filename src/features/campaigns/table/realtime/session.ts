@@ -343,27 +343,29 @@ export class TableSession {
         // Pelas alças, posição e tamanho mudam juntos: suavizar só um deles deslocaria o canto oposto.
         if (items.some((i) => i.size)) return from
         const motion = this.motion(now),
-            shown = [...(this.client.getQueryData<Board>(this.key)?.items ?? []), ...(this.glimpse?.items ?? [])],
+            confirmed = this.client.getQueryData<Board>(this.key)?.items ?? [],
+            revealed = this.glimpse?.items ?? [],
             lamps = this.scenery.scene?.sources ?? []
         const token = (id?: string) => (id ? motion.flatMap((f) => f.items).find((t) => t.id === id)?.position : undefined),
             lamp = (key?: string) => (key ? motion.flatMap((f) => f.sources ?? []).find((s) => s.key === key)?.position : undefined),
-            gone = new Set(motion.flatMap((f) => f.gone ?? []))
+            gone = new Set(motion.flatMap((f) => f.gone ?? [])),
+            still = (list: Board["items"], id: string) => (gone.has(id) ? undefined : list.find((t) => t.id === id)?.position)
+        // `at`, por prioridade: em movimento na tela, confirmada e, por último, a do revelado, que a sala já envia na posição nova.
         // Ao sair da visão, o token passa a andar só como fonte anônima; ao voltar, retoma como token. A posição é uma só.
         const tokens = items.map(({ id, position: to }) => ({
             id,
             to,
-            at: token(id) ?? lamp(lamps.find((s) => s.id === id)?.key) ?? (gone.has(id) ? undefined : shown.find((t) => t.id === id)?.position),
+            at: [token(id) ?? lamp(lamps.find((s) => s.id === id)?.key), still(confirmed, id), still(revealed, id)],
             led: false,
         }))
         const lights = sources.map(({ key, position: to }) => {
             const known = lamps.find((s) => s.key === key)
-            return { id: key, to, at: lamp(key) ?? token(known?.id) ?? known?.position, led: items.some((i) => i.id === known?.lead?.id) }
+            return { id: key, to, at: [lamp(key) ?? token(known?.id), known?.position], led: items.some((i) => i.id === known?.lead?.id) }
         })
         const all = [...tokens, ...lights],
-            first = all.find((i) => i.at)
-        if (!first) return from
-        const lag = add(first.at!, first.to, -1),
-            starts = all.map((i) => ({ ...i, at: add(i.to, lag) }))
+            [lag] = [0, 1, 2].flatMap((rank) => all.flatMap(({ at, to }) => (at[rank] ? [add(at[rank], to, -1)] : [])))
+        if (!lag) return from
+        const starts = all.map((i) => ({ ...i, at: add(i.to, lag) }))
         // A sala validou o caminho, não a reta entre dois quadros: se ela cruza uma parede, o conjunto vai direto ao destino.
         // A luz conduzida não conta: quem só acompanha o grupo atravessa paredes, e ela segue o token.
         if ((lag.x || lag.y) && !starts.some((i) => !i.led && this.crosses(i.at, i.to))) for (const { id, at } of starts) from.set(id, at)

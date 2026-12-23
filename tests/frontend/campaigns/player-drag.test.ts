@@ -304,6 +304,55 @@ it("quem volta à visão sem luz própria reaparece junto da tocha que conduz", 
     expect(Math.round(room.movedSources().get("k-tocha")!.x)).toBe(153)
 })
 
+it("um token recém-revelado, primeiro no quadro, não faz saltar o token e a luz que já vinham sendo suavizados", () => {
+    const own = { kind: "character", self: true } as Partial<View>
+    const { room, receive, paint } = table([hero(), token("visto", 110, own)], [eye, carried("visto", 110)])
+    const seen = () => [...paint().filter(([id]) => id !== "hero"), ["tocha", Math.round(room.movedSources().get("k-tocha")!.x)]]
+    const step = (x: number, revealed: boolean) => {
+        // A sala avisa o revelado, já na posição nova, antes do quadro que o move.
+        if (revealed) receive(reveal({ items: [token("novo", x - 20, own)], drawings: [] }))
+        const items = [...(revealed ? [{ id: "novo", x: x - 20 }] : []), { id: "visto", x }]
+        receive(
+            move({
+                items: items.map(({ id, x }) => ({ id, revision: 1, position: { x, y: 100 } })),
+                sources: [{ key: "k-tocha", position: { x, y: 120 } }],
+            }),
+        )
+    }
+    step(136, false)
+    vi.advanceTimersByTime(32.5)
+    expect(seen()).toEqual([["visto", 123], ["tocha", 123]])
+    step(149, true)
+    expect(Object.fromEntries(seen())).toEqual({ novo: 103, visto: 123, tocha: 123 })
+    vi.advanceTimersByTime(32.5)
+    expect(Object.fromEntries(seen())).toEqual({ novo: 116, visto: 136, tocha: 136 })
+    vi.advanceTimersByTime(32.5)
+    expect(Object.fromEntries(seen())).toEqual({ novo: 129, visto: 149, tocha: 149 })
+})
+
+it("no primeiro quadro do gesto, a posição confirmada vale mais que a do token recém-revelado", () => {
+    const own = { kind: "character", self: true } as Partial<View>
+    const { receive, paint } = table([hero(), token("visto", 110, own)])
+    receive(reveal({ items: [token("novo", 116, own)], drawings: [] }))
+    receive(
+        move({
+            items: [
+                { id: "novo", revision: 1, position: { x: 116, y: 100 } },
+                { id: "visto", revision: 1, position: { x: 136, y: 100 } },
+            ],
+        }),
+    )
+    expect(Object.fromEntries(paint())).toEqual({ hero: 100, novo: 90, visto: 110 })
+})
+
+it("sem nada em movimento no quadro, o token revelado parte da posição em que foi revelado", () => {
+    const { receive, paint } = table([hero()])
+    receive(reveal({ items: [token("novo", 110, { kind: "character", self: true } as Partial<View>)], drawings: [] }))
+    receive(move({ items: [{ id: "novo", revision: 1, position: { x: 136, y: 100 } }] }))
+    vi.advanceTimersByTime(32.5)
+    expect(Object.fromEntries(paint())).toEqual({ hero: 100, novo: 123 })
+})
+
 it("a luz continua do ponto em que o token estava quando ele sai da visão, e o token do ponto da luz quando volta", () => {
     const { room, receive, paint } = table([hero(), token("inimigo", 110)], [eye, { key: "k-inimigo", id: "inimigo", position: { x: 110, y: 100 }, rotation: 0, light: torch }])
     const light = () => (paint(), Math.round(room.movedSources().get("k-inimigo")!.x))
