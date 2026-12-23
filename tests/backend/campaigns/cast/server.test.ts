@@ -681,6 +681,81 @@ describe("levar à cena", () => {
         await tokenService(true, { id: world.id, sceneId, path: ["commands"] }, undo as never, { id: U.gm })
         expect((await Tokens.find({ sceneId }).lean()).filter((row) => row.draft)).toHaveLength(0)
     })
+    describe("a linha ligada a um registro quando já tinha uma ficha", () => {
+        const line = (dto: CastDto) => dto.members.find((row) => row.listed)!
+        const relink = async (blockId: string, entry: string) => {
+            const block = ((await read(script(ONE))) as SessionPrepDto).blocks.find((row) => row.id === blockId)!
+            const content = block.content as Extract<PrepContent, { kind: "encounter" }>
+            await read(script(`${ONE}/blocks/${blockId}`, "POST", { type: "edit", content: { ...content, participants: [{ ...content.participants[0]!, ref: { type: "entry", id: entry } }] } }, { rev: block.revision }))
+        }
+        /** Registro "Tobias" com a própria ficha, ferida para não ser confundida. */
+        const known = async () => {
+            const [entry, npc] = [await addEntry({ title: "Tobias" }), await addNpc("Tobias")]
+            await read(link("npc", npc.id, { id: entry.id, revision: entry.revision }), 201)
+            await Npcs.updateOne({ _id: npc.id }, { $set: { hpCurrent: 3 } })
+            return { entry: entry.id, npc: npc.id }
+        }
+        const placed = async (dto: CastDto) => {
+            const sceneId = await scene()
+            await read(api(`${ONE}/place`, "POST", { sceneId, members: [line(dto).id] }))
+            return (await Tokens.find({ sceneId }).lean()).map((row) => String((row.draft as unknown as { npcId: string }).npcId))
+        }
+
+        it("usa a ficha do registro, e a de outro NPC escolhida antes fica como estava", async () => {
+            const other = await addNpc("Tobias")
+            const b = await known()
+            const block = await write("Fosso", fight(1, "Tobias"))
+            const chosen = line(await on(line(await load()), "update", { sheet: { kind: "linked", npcId: other.id } }))
+            expect(chosen.sheets[0]!.npcId).toBe(other.id)
+            const untouched = await Npcs.findById(other.id).lean()
+            await relink(block, b.entry)
+            const dto = await load()
+            expect(line(dto)).toMatchObject({ entry: { id: b.entry }, sheet: { choice: { kind: "linked", npcId: b.npc } }, sheets: [{ npcId: b.npc }] })
+            expect(await placed(dto)).toEqual([b.npc])
+            expect(await Npcs.findById(other.id).lean()).toEqual(untouched)
+        })
+        it("a ficha que o elenco criou para a linha fica guardada fora da lista", async () => {
+            const b = await known()
+            const block = await write("Fosso", fight(1, "Tobias"))
+            const own = line(await run((await load()).members)).sheets[0]!.npcId!
+            expect(own).not.toBe(b.npc)
+            await relink(block, b.entry)
+            const dto = await load()
+            expect(line(dto)).toMatchObject({ entry: { id: b.entry }, sheets: [{ npcId: b.npc }] })
+            expect(dto.members.filter((row) => !row.listed).map((row) => row.sheets[0]!.npcId)).toEqual([own])
+            expect(await placed(dto)).toEqual([b.npc])
+            expect((await load()).members.map((row) => row.id).sort()).toEqual(dto.members.map((row) => row.id).sort())
+        })
+        it("o registro que ganha outra ficha antes do preparo fica com ela, sem perder a da linha", async () => {
+            const entry = await addEntry({ title: "Tobias" })
+            const block = await write("Fosso", fight(1, "Tobias"))
+            const own = line(await run((await load()).members)).sheets[0]!.npcId!
+            await relink(block, entry.id)
+            const seen = line(await load())
+            const npc = await addNpc("Tobias")
+            await read(link("npc", npc.id, { id: entry.id, revision: entry.revision }), 201)
+            await prepare([seen], "none", 409)
+            const dto = await load()
+            expect(line(dto)).toMatchObject({ entry: { id: entry.id }, sheets: [{ npcId: npc.id }] })
+            expect(dto.members.filter((row) => !row.listed).map((row) => row.sheets[0]!.npcId)).toEqual([own])
+        })
+        it.each(["escolhida", "criada"])("registro sem ficha: a %s para a linha continua, e preparar liga as duas", async (kind) => {
+            const entry = await addEntry({ title: "Tobias" })
+            const block = await write("Fosso", fight(1, "Tobias"))
+            const first = await load()
+            const before = kind === "criada" ? await run(first.members) : await on(line(first), "update", { sheet: { kind: "linked", npcId: (await addNpc("Tobias")).id } })
+            const own = line(before).sheets[0]!.npcId!
+            await relink(block, entry.id)
+            const dto = await load()
+            expect(line(dto)).toMatchObject({ entry: { id: entry.id }, sheets: [{ npcId: own }] })
+            await run([line(dto)])
+            expect((await JournalEntries.findById(entry.id).lean())!.draft.subject).toMatchObject({ kind: "npc", id: own })
+            await prepare([line(await load())], "none", 400)
+            await write("Salão", { ...emptyBlock("npc", "Tobias"), ref: { type: "entry", id: entry.id } } as PrepContent, TWO)
+            expect((await load(TWO)).members[0]!.sheets[0]!.npcId).toBe(own)
+            expect(await sheets()).toHaveLength(1)
+        })
+    })
     it("recusa cena de outra campanha e quem ainda não tem ficha", async () => {
         await write("Portão", guide)
         const mira = of(await load(), "Mira")

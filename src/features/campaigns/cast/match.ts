@@ -59,6 +59,8 @@ export interface CastRecord extends Pick<WikiRecord, "id" | "names"> {
     entryId: string | null
     /** Ficha de NPC da mesa ligada ao registro. */
     npcId: string | null
+    /** A ficha é deduzida pelo nome igual: ninguém gravou a ligação. */
+    guessed?: boolean
     /** Personagem de jogador: já tem a própria ficha e não entra na preparação. */
     character: boolean
 }

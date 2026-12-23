@@ -25,7 +25,7 @@ import { notifyPreps } from "../session-prep/realtime"
 import { bindRecord } from "../session-prep/records"
 import { linkRecord, recordsChanged } from "../world/links"
 import { auditCast, notifyCast } from "./realtime"
-import { castRecords, castStock, catalogPortrait, countOf, isBound, needsRecord, ownSheets, recognize, seedOf, settleMember, syncCast } from "./sync"
+import { castRecords, castStock, catalogPortrait, countOf, foreignSheet, isBound, needsRecord, ownSheets, recognize, seedOf, settleMember, syncCast } from "./sync"
 import { wakeCast } from "./wake"
 
 /** Decisões do mestre sobre o elenco (DND-135). Cada uma leva a revisão que ele viu. */
@@ -69,7 +69,7 @@ export function planOf(doc: CastMemberDoc, images: PrepareImages) {
     const sheets = linked ? 0 : doc.slots.filter((slot) => slot.state === "pending").length
     const rewriting = doc.sheet.state === "failed" && doc.sheet.task === "rewrite"
     const image = imageWanted(doc, images) && (unpictured(doc) || doc.image.state === "failed")
-    const record = needsRecord(doc) && !isBound(doc)
+    const record = (needsRecord(doc) && !isBound(doc)) || (Boolean(doc.owes) && countOf(doc) === 1)
     if (!sheets && !rewriting && !image && !record) return null
     return { sheets, rewriting, image, record, writes: (sheets > 0 || rewriting) && doc.sheet.choice.kind !== "catalog" && (!doc.written || rewriting) }
 }
@@ -129,11 +129,13 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
         if (wanted.some(({ doc }) => !sameSeed(doc, seeds.get(doc.key)))) throw rewritten()
         let stored = 0
         for (const { doc: seen } of wanted) {
+            // O registro ganhou outra ficha enquanto isso: o elenco separa as duas na próxima leitura.
+            if (ownSheets(seen) && foreignSheet(seen, world.records)) throw conflict()
             const person = recognize(seen, world)
             if (!person) continue
             const doc = settleMember(person, world)
             const plan = planOf(doc, images)
-            if (plan?.sheets && (await madeElsewhere(doc, editing.session))) continue
+            if ((plan?.sheets || doc.owes) && (await madeElsewhere(doc, editing.session))) continue
             stored++
             if (!plan) {
                 await store(doc, editing.session)
@@ -151,6 +153,7 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
                 }
                 blocks = bound.blocks
                 next.entryId = bound.entryId
+                next.owes = false
                 if (bound.created) world = { ...world, records: await castRecords(master.campaignId, editing.session) }
             }
             await store(next, editing.session)
@@ -252,7 +255,7 @@ export async function updateCast(master: Master, sessionId: string, id: string, 
         const choose = (choice: CastMemberDoc["sheet"]["choice"]) => {
             if (JSON.stringify(choice) === JSON.stringify(doc.sheet.choice)) return
             if (doc.sheet.choice?.kind === "linked") doc.slots = []
-            Object.assign(doc, { written: null, trace: [], warnings: [], suggestion: null, review: false, round: doc.round + 1 })
+            Object.assign(doc, { written: null, trace: [], warnings: [], suggestion: null, review: false, owes: false, round: doc.round + 1 })
             doc.sheet = { ...doc.sheet, choice, state: "idle", failure: null, task: null }
         }
         if (input.entry !== undefined) {

@@ -26,6 +26,8 @@ export type CastMemberDoc = {
     count: number | null
     /** Registro do mundo: a própria pessoa ou, no grupo, só quem ele cita. */
     entryId: string | null
+    /** O roteiro foi ligado a um registro sem ficha quando a linha já tinha uma: preparar liga as duas. */
+    owes?: boolean
     /** Sem registro, cria um ao preparar. */
     keep: boolean
     doubt: CastDoubt | null

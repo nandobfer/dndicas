@@ -32,6 +32,9 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
     Guardar a escolha no roteiro muda só os lugares daquele participante (`places`): os outros encontros com o mesmo nome continuam esperando a deles.
     Preparar confere, na transação, se nome, vínculo e lugares ainda são os que o mestre viu (`sameSeed`): se o roteiro mudou, responde 409 e
     nada é gravado. Um lugar que o mestre ligou a outro registro no roteiro passa a ser daquela pessoa; o preparo nunca troca esse vínculo.
+    A ficha que a linha já tinha é conferida com o registro novo (`foreignSheet`): se ele tem a própria, ou se ela é de outro registro, vale a
+    dele e a anterior fica guardada (em NPCs; a que o elenco criou aparece fora da lista). Se o registro não tem ficha, a da linha continua e
+    preparar liga as duas (`owes`).
   - Registro com quantidade maior que 1 vira grupo: cita o registro, mas não o liga, porque ele só aceita uma ficha.
   - Personagem de jogador não entra no elenco.
 - `fitSlots`: a vaga que o mestre removeu continua contando e só volta com "Criar de novo". Diminuir a quantidade só retira sozinho quem está

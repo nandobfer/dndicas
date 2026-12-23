@@ -39,7 +39,7 @@ async function peopleOf(campaignId: string, session: ClientSession | null) {
     }
     return records
         .filter((record) => record.kind === "npc" || record.kind === "character")
-        .map((record) => ({ attachments: record.entry?.attachments ?? [], person: { id: record.id, names: record.names, entryId: record.entry?.id ?? null, npcId: sheetOf(record), character: record.kind === "character" || record.subject?.kind === "character" } satisfies CastRecord }))
+        .map((record) => ({ attachments: record.entry?.attachments ?? [], person: { id: record.id, names: record.names, entryId: record.entry?.id ?? null, npcId: sheetOf(record), guessed: !record.subject, character: record.kind === "character" || record.subject?.kind === "character" } satisfies CastRecord }))
 }
 /** Quem está no mundo agora, lido na transação de quem vai decidir. */
 export const castRecords = async (campaignId: string, session: ClientSession): Promise<CastRecord[]> => (await peopleOf(campaignId, session)).map((row) => row.person)
@@ -130,12 +130,38 @@ export const isBound = (doc: Pick<CastMemberDoc, "ref" | "entryId">) => doc.entr
 export const ownSheets = (doc: Pick<CastMemberDoc, "slots" | "sheet">) => doc.sheet.choice?.kind !== "linked" && doc.slots.some((slot) => slot.state === "ready")
 export const seedOf = (doc: CastMemberDoc) => ({ name: doc.name, ref: doc.ref, count: countOf(doc), person: doc.person || doc.keep, among: doc.among })
 
+/** Fichas que a linha usa agora, próprias ou de alguém que já existia. */
+const heldSheets = ({ sheet: { choice }, slots }: Pick<CastMemberDoc, "slots" | "sheet">) => (choice?.kind === "linked" ? [choice.npcId] : slots.flatMap((slot) => (slot.state === "ready" && slot.npcId ? [slot.npcId] : [])))
+
+/** A ficha da linha é de outra pessoa: o registro já tem a sua, ou ela pertence a outro registro. */
+export function foreignSheet(doc: CastMemberDoc, records: readonly CastRecord[]): boolean {
+    const held = heldSheets(doc)
+    const record = doc.entryId === null ? undefined : records.find((row) => row.entryId === doc.entryId)
+    if (!record || !held.length || countOf(doc) !== 1 || (record.npcId && held.includes(record.npcId))) return false
+    return record.character || record.npcId !== null || records.some((row) => row.entryId !== null && row.npcId !== null && held.includes(row.npcId))
+}
+
+/** Ligado no roteiro depois da escolha: a pessoa é aquele registro, e não um novo com o mesmo nome. */
+function cited(before: CastMemberDoc, seed: CastSeed, records: readonly CastRecord[]): CastMemberDoc {
+    const doc = { ...before, scripted: seed.count }
+    const { ref } = seed
+    if (ref?.type !== "entry" || ref.id === before.ref?.id) return doc
+    const held = heldSheets(before)
+    const loose = (row: CastRecord) => row.npcId === null || (Boolean(row.guessed) && held.includes(row.npcId))
+    return { ...doc, entryId: ref.id, other: false, owes: held.length > 0 && records.some((row) => row.entryId === ref.id && loose(row)) }
+}
+
 /**
  * Quem esta pessoa é no mundo de agora, sem mudar de onde vem a ficha: outra sessão pode ter criado o registro ou a ficha dela depois
  * que o mestre abriu o elenco. Quem ele disse ser outra pessoa não é procurado pelo nome. Nulo: é personagem de jogador.
  */
 export function recognize(before: CastMemberDoc, stock: Pick<CastStock, "records" | "creatures">): CastMemberDoc | null {
     const { choice } = before.sheet
+    if (choice?.kind === "linked" && foreignSheet(before, stock.records)) {
+        // A ficha escolhida antes continua em NPCs; aqui vale a do registro, ou a que falta criar para ele.
+        const match = matchSeed({ ...seedOf(before), ref: { type: "entry", id: before.entryId! } }, stock.records, stock.creatures)
+        return match && { ...before, ...match, chosen: false, owes: false, slots: [], written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, choice: match.choice, state: "idle", failure: null, task: null } }
+    }
     if (choice?.kind === "linked") {
         const record = before.entryId ? undefined : stock.records.find((row) => row.npcId === choice.npcId && row.entryId)
         return record ? { ...before, entryId: record.entryId } : before
@@ -173,9 +199,7 @@ export function settleMember(before: CastMemberDoc, stock: CastStock): CastMembe
 }
 
 function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order: number, active: ReadonlySet<string>, stock: CastStock): CastMemberDoc | null {
-    const doc = structuredClone({ ...before, sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, among: seed.among, places: seed.places, scripted: seed.count, order, listed: true })
-    // Ligado no roteiro depois da escolha: a pessoa é aquele registro, e não um novo com o mesmo nome.
-    if (seed.ref?.type === "entry" && doc.entryId === null && seed.ref.id !== before.ref?.id) Object.assign(doc, { entryId: seed.ref.id, other: false })
+    const doc = structuredClone({ ...cited(before, seed, stock.records), sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, among: seed.among, places: seed.places, scripted: seed.count, order, listed: true })
     // A ficha removida pelo mestre não volta sozinha; a ligada que sumiu volta a ser uma pergunta.
     if (doc.sheet.choice?.kind === "linked" && !active.has(doc.sheet.choice.npcId)) Object.assign(doc, { chosen: false, slots: [], sheet: { ...doc.sheet, choice: null, state: "idle", failure: null } })
     doc.slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
@@ -186,9 +210,13 @@ function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order:
         if (doc.sheet.choice?.kind !== "linked") doc.slots = doc.slots.filter((slot) => slot.state !== "ready")
         doc.entryId = match.entryId
         doc.doubt = match.doubt
+        doc.owes = false
         return settleMember(doc, stock)
     }
-    return settleMember(recognize(doc, stock) ?? doc, stock)
+    const known = recognize(doc, stock)
+    // Ligada a um personagem de jogador: ele já tem a própria ficha.
+    if (!known && foreignSheet(doc, stock.records)) return null
+    return settleMember(known ?? doc, stock)
 }
 
 const plain = ({ updatedAt: _updated, revision: _revision, ...doc }: CastMemberDoc) => JSON.stringify(doc, (_key, value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value))
@@ -209,7 +237,9 @@ export async function syncCast(master: Master, sessionId: string): Promise<{ mem
     const kept = new Map(before.map((doc) => [doc._id, doc]))
     const next: CastMemberDoc[] = []
     pairSeeds(seeds, before.map((doc) => ({ id: doc._id, key: doc.key, name: doc.name, entryId: doc.entryId, places: doc.places }))).forEach(({ seed, member }, order) => {
-        const old = member && kept.get(member.id)
+        const paired = member && kept.get(member.id)
+        // As fichas feitas para esta linha não são da pessoa que ela cita agora: ficam guardadas, fora da lista.
+        const old = paired && !paired.busy && ownSheets(paired) && foreignSheet(cited(paired, seed, stock.records), stock.records) ? null : paired
         // Em preparo, o participante só acompanha o roteiro quando terminar.
         const doc = old?.busy ? old : follow(old ?? fresh(campaignId, master.userId, sessionId, seed), seed, sessionId, order, active, stock)
         if (old) kept.delete(old._id)
@@ -217,17 +247,18 @@ export async function syncCast(master: Master, sessionId: string): Promise<{ mem
         else if (old) kept.set(old._id, old)
     })
     const gone: CastMemberDoc[] = []
+    const keys = new Set(seeds.map((seed) => seed.key))
     for (const doc of kept.values()) {
         const slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
         if (doc.busy) next.push(doc)
-        else if (ownSheets({ ...doc, slots })) next.push({ ...doc, slots, listed: false })
+        else if (ownSheets({ ...doc, slots })) next.push({ ...doc, slots, listed: false, key: keys.has(doc.key) ? `gone:${doc._id}` : doc.key })
         else gone.push(doc)
     }
     if (master.status !== "active") return { members: next, content, stock, scenes }
     const known = new Map(before.map((doc) => [doc._id, doc]))
     // Primeiro quem saiu: a chave dele pode ser de outro agora.
     if (gone.length) await castMembers().deleteMany({ campaignId, busy: false, $or: gone.map((doc) => ({ _id: doc._id, revision: doc.revision })) })
-    for (const doc of next) {
+    for (const doc of [...next].sort((a, b) => Number(a.listed) - Number(b.listed))) {
         const old = known.get(doc._id)
         if (old && plain(old) === plain(doc)) continue
         const { _id, revision, ...set } = { ...doc, updatedAt: Date.now() }
