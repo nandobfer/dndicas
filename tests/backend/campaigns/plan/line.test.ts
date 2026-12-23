@@ -48,7 +48,7 @@ function randomPlan(seed: number, size: number): PlanContent {
         const id = P(`r${nodes.length}`)
         const order = orders.get(parentId) ?? 0
         orders.set(parentId, order + 1)
-        nodes.push({ id, kind, parentId, order, title: id, summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null, levels: null })
+        nodes.push({ id, kind, parentId, order, title: id, summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null, levels: null, brief: [], session: null })
         return id
     }
     let [chapter, session, scene] = [put("chapter", null), "", ""]

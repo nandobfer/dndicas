@@ -1,5 +1,7 @@
 import { PLAN_KIND_LABELS, type PlanKind } from "./constants"
+import { ENTRY_LINK_PREFIX } from "../journal/links"
 import type { PlanBox, PlanLayout, PlanLine } from "./layout"
+import type { PlanBlock } from "./schema"
 import { planTree, type PlanTree } from "./tree"
 import type { PlanContent, PlanFactDto, PlanNode } from "./types"
 
@@ -71,9 +73,13 @@ export function visibleLines(lines: readonly PlanLine[], shown: ReadonlySet<stri
     return [...result.values()]
 }
 
+const LINKED = new RegExp(`\\]\\(${ENTRY_LINK_PREFIX}(?:[a-z-]+:)?([a-f0-9]{24})\\)`, "g")
+/** O que o capítulo preparado cita (DND-129): quem cada bloco nomeia e os links dos textos. */
+export const briefEntries = (brief: readonly PlanBlock[] = []): string[] => brief.flatMap((block) => [block, ...block.ways].flatMap((part) => [...(part.entryId ? [part.entryId] : []), ...[...part.text.matchAll(LINKED)].map((match) => match[1]!)]))
+
 /** Toda entrada do diário que o item cita ou em que ele aconteceu. */
-export const entriesOf = (node: Pick<PlanNode, "involved" | "entryId" | "milestone">): string[] => [
-    ...new Set([...node.involved, ...(node.entryId ? [node.entryId] : []), ...[...(node.milestone?.conditions ?? []), ...(node.milestone?.choices ?? []), ...(node.milestone?.consequences ?? [])].flatMap((item) => item.entryIds)]),
+export const entriesOf = (node: Pick<PlanNode, "involved" | "entryId" | "milestone" | "brief">): string[] => [
+    ...new Set([...node.involved, ...(node.entryId ? [node.entryId] : []), ...[...(node.milestone?.conditions ?? []), ...(node.milestone?.choices ?? []), ...(node.milestone?.consequences ?? [])].flatMap((item) => item.entryIds), ...briefEntries(node.brief)]),
 ]
 
 export interface PlanSummary {

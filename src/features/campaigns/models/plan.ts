@@ -1,5 +1,6 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { PlanKind, PlanVersionKind } from "../plan/constants"
+import type { PlanPacing } from "../chapters/types"
 import type { StoredPlanContent } from "../plan/types"
 
 /**
@@ -16,6 +17,8 @@ export interface CampaignPlanDoc extends StoredPlanContent {
     /** Última edição do conteúdo; salvar uma versão não conta. */
     editedAt: Date
     updatedBy: string
+    /** Quanto o grupo costuma jogar (DND-129): preferência do mestre, fora das versões do plano. */
+    pacing?: PlanPacing | null
 }
 
 const content = {
@@ -36,6 +39,7 @@ const plan = new Schema<CampaignPlanDoc>(
         lastOperation: { type: String, default: "" },
         editedAt: { type: Date, required: true },
         updatedBy: { type: String, required: true },
+        pacing: { type: Schema.Types.Mixed },
     },
     { timestamps: true, collection: "campaign_plans", minimize: false },
 )
