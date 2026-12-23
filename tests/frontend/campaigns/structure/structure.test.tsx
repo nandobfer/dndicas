@@ -268,6 +268,19 @@ describe("editar", () => {
         await waitFor(() => expect(sent("commands").at(-1)!.seen).toBe("8"))
     })
 
+    it("item mudado em outra janela: o primeiro salvar só avisa, o segundo é escolha do mestre", async () => {
+        await edit()
+        patch(CITY, { content: { ...find(CITY).content, title: "Porto Alegre" } })
+        // Qualquer resposta traz o item como ficou.
+        click(await panel(), /^Bloquear/)
+        expect(await screen.findByText(/Este item mudou depois que você começou/)).toBeTruthy()
+        click(await panel(), "Salvar")
+        expect((await screen.findByText(/A proposta mudou enquanto você escrevia/)).getAttribute("role")).toBe("alert")
+        expect(sent("commands").filter((row) => (row.body as StructureCommand).type === "edit")).toHaveLength(0)
+        click(await panel(), "Salvar")
+        expect(await (await panel()).findByRole("heading", { name: "Porto Negro" })).toBeTruthy()
+    })
+
     it("o texto não salvo sobrevive à troca de aba e segura o fechamento da janela", async () => {
         await edit()
         fireEvent.click(screen.getByRole("radio", { name: "História" }))

@@ -1,16 +1,18 @@
 # Módulo: Linha do tempo da campanha (DND-126)
 
 Área "Linha do tempo" da [central de preparação](campaign-preparation.md): o roteiro que o mestre planeja, com capítulos, sessões,
-cenas, acontecimentos e marcos, num mapa com zoom semântico e numa lista equivalente. Só o mestre vê. Geração por IA e comparação
-automática entre plano e história são etapas seguintes.
+cenas, acontecimentos e marcos, num mapa com zoom semântico e numa lista equivalente. Só o mestre vê. A geração por IA é da
+[estruturação](campaign-structure.md) (DND-128); a comparação automática entre plano e história é etapa seguinte.
 
 ## Dados
 
-- `campaign_plans`: **um documento por campanha** (`nodes`, `paths`, `arcs`, `currentNodeId`, `revision`), para que mover ou reunir
+- `campaign_plans`: **um documento por campanha** (`nodes`, `paths`, `arcs`, `story`, `currentNodeId`, `revision`), para que mover ou reunir
   caminhos valha inteiro ou não valha nada. `campaign_plan_versions`: cópias do conteúdo.
 - NPC, local, pista e acontecimento do mundo **nunca são copiados**: entram pelo `_id` da entrada do [diário](campaign-journal.md)
   (`involved`, `entryIds` das cláusulas do marco, `entryId`). Cena da mesa e imagem da biblioteca entram por `sceneId` e `imageId`.
 - O `id` de um item (UUID do cliente) é permanente: sobrevive a mover, renomear e restaurar.
+- `story` (DND-128): sinopse, premissa, contexto, tom, conflito e desfechos, com menções do diário, editada por `set-story`. O capítulo tem
+  `levels` (faixa de níveis). Plano e versão de antes não têm os campos: são completados na leitura (`contentOf`), sem migração.
 - Hierarquia em `PLAN_PARENTS`, limites em `PLAN_LIMITS` (`plan/constants.ts`).
 
 ## Uma regra só para a tela e o servidor
@@ -51,6 +53,7 @@ usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de ed
 - `manual`: com nome. `auto`: antes de excluir e quando a edição volta depois de 10 minutos parada. `restore`: antes de restaurar. As
   duas últimas guardam as 50 mais recentes; o original e as com nome nunca são apagadas.
 - Restaurar troca a intenção, não a história (`restoredContent`): "Aconteceu" e "Agora" ficam nos itens que continuam existindo.
+  Versão sem `story` mantém a história de hoje.
 - Abrir uma versão lê os fatos pelos vínculos **dela**, não pelos do plano de hoje.
 
 ## Acesso

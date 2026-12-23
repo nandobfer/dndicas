@@ -278,7 +278,7 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
         const { title, parent } = effective(item)
         if (item.kind === "milestone" && (!parent || !exists(parent))) throw new DomainError(400, `“${title}” precisa de um capítulo que esteja no plano.`, "INVALID_PLAN")
         const parentId = item.kind === "milestone" ? parent : null
-        run({ type: "add", id: item.id, kind: item.kind as "chapter" | "milestone", parentId, index: indexOf(plan, item, parentId, orders), changes: { title } })
+        run({ type: "add", id: item.id, kind: item.kind as "chapter" | "milestone", parentId, index: indexOf(plan, item, parentId, orders), changes: { title, status: "prepared" } })
     }
     for (const item of nodes) run({ type: "update", id: item.id, changes: onlyNews(item, nodeChanges(item, settle(item), plan, resolve), plan) })
     // Alternativa de um marco aprovado antes, cujo destino só entrou agora.

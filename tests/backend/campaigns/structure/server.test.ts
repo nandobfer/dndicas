@@ -230,7 +230,7 @@ describe("aprovação", () => {
         const bridge = stored.nodes.find((node) => node.title === "A ponte")!
         // O alvo ainda não existe no plano: a alternativa entra sem destino.
         expect(bridge.milestone!.choices).toMatchObject([{ text: "Descer ao rio.", targetId: null }])
-        expect(bridge).toMatchObject({ id: item(dto, "A ponte").id, status: "suggested", involved: [item(dto, "Ravena").id] })
+        expect(bridge).toMatchObject({ id: item(dto, "A ponte").id, status: "prepared", involved: [item(dto, "Ravena").id] })
         expect(bridge.milestone!.consequences[0]).toMatchObject({ text: "Mira passa a confiar no grupo.", entryIds: [item(dto, "Mira").id] })
         // O duque não foi aprovado: na ficha da Mira ele é só texto.
         const mira = (await entry(item(dto, "Mira").id))!
@@ -477,6 +477,13 @@ describe("identificar num texto do diário", () => {
         expect(done.relations).toEqual([{ entryId: duke.id, kind: "npc", title: "Duque Varn", label: "viu" }])
         expect((await entry(own.id))!.revision).toBe(own.revision)
         await read(api(`identify/${first.id}`, "GET", undefined, { as: U.A }), 403)
+    })
+
+    it("na própria ficha, o nome dela não vira link sozinho para outra de mesmo nome", async () => {
+        const own = await addEntry({ title: "Mira", body: "A taverneira." })
+        const other = await addEntry({ title: "Mira", body: "A ladina." })
+        const reply = await ask("Mira atende no balcão.", own.id)
+        expect(reply.mentions).toMatchObject([{ text: "Mira", chosen: null, options: [{ href: `#diario:npc:${other.id}` }] }])
     })
 
     it("sem o agente, os nomes conhecidos ainda aparecem", async () => {

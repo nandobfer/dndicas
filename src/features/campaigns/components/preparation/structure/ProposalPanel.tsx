@@ -21,6 +21,7 @@ const ALERTS: Record<StructureAlert, string> = {
     reference: "A IA citou algo que não existe na proposta. O trecho virou texto simples: confira e salve.",
     gone: "Este item não aparece mais nas fontes. Ele ficou porque você já tinha mexido nele.",
 }
+const CHANGED = "A proposta mudou enquanto você escrevia. Seu texto continua aqui: confira e salve de novo."
 const notice = "flex items-start gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-xs text-amber-100"
 const differs = (a: StructureContent, b: StructureContent) => (Object.keys(a) as (keyof StructureContent)[]).filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]))
 
@@ -111,6 +112,11 @@ export function ProposalPanel({ item, focus, onClose, className }: { item: Struc
     }
     const save = async () => {
         if (!draft || saving) return
+        // Outra janela mudou este item: a primeira vez só avisa, e salvar de novo é escolha dele.
+        if (draft.base && draft.base !== base) {
+            setDraft(item.id, { ...draft, base })
+            return setError(CHANGED)
+        }
         const parsed = structureEditSchema.safeParse(formEdit(draft.form, item.content))
         if (!parsed.success) {
             const issue = parsed.error.issues[0]!
@@ -123,7 +129,11 @@ export function ProposalPanel({ item, focus, onClose, className }: { item: Struc
         const result = await actions.command({ type: "edit", id: item.id, changes: parsed.data })
         setSaving(false)
         if (result === "saved") leave()
-        else if (result === "conflict") setError("A proposta mudou enquanto você escrevia. Seu texto continua aqui: confira e salve de novo.")
+        else if (result === "conflict") {
+            // O aviso já saiu: o conteúdo que chegar agora não recusa de novo.
+            setDraft(item.id, { ...draft, base: "" })
+            setError(CHANGED)
+        }
     }
     const goTo = () => navigation?.go(item.entryId ? { area: "mundo", record: item.entryId } : { area: "linha-do-tempo", item: item.kind === "chapter" || item.kind === "milestone" ? item.id : null })
     const news = pending && item.news && item.original
@@ -156,9 +166,9 @@ export function ProposalPanel({ item, focus, onClose, className }: { item: Struc
                 </Button>
             </header>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3" inert={saving}>
-                {draft && draft.base !== base && (
+                {draft && draft.base && draft.base !== base && (
                     <p role="alert" className={notice}>
-                        <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Este item mudou depois que você começou a escrever. Ao salvar, vale o seu texto.
+                        <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Este item mudou depois que você começou a escrever. Seu texto continua aqui.
                     </p>
                 )}
                 {item.alerts.map((alert) => (

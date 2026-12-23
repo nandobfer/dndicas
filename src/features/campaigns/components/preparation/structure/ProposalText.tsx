@@ -74,7 +74,7 @@ function Source({ source }: { source: SourceRef }) {
     const title = dto.sources.titles[source.materialId]
     const label = dto.sources.labels[sourceKey(source)] ?? `Parte ${source.part}`
     return (
-        <li className="space-y-1.5 rounded-lg border border-white/10 bg-white/[0.03] p-2">
+        <li className="space-y-1.5 border-white/10 not-first:border-t not-first:pt-2">
             <p className="text-xs font-medium text-white">
                 {title ?? "Material excluído"} <span className="font-normal text-white/60">· {label}</span>
             </p>
@@ -107,7 +107,7 @@ export function OriginBadge({ segment: { origin, sources } }: { segment: Pick<Se
                     <span className="text-white/60">· {sources.length === 1 ? "1 fonte" : `${sources.length} fontes`}</span>
                 </button>
             </GlassPopoverTrigger>
-            <GlassPopoverContent align="start" className="w-80 max-w-[90vw] p-2">
+            <GlassPopoverContent align="start" className="w-80 max-w-[90vw]">
                 <ul aria-label="Fontes deste trecho" className="max-h-80 space-y-2 overflow-y-auto">
                     {sources.map((source) => (
                         <Source key={`${sourceKey(source)}:${source.start ?? ""}`} source={source} />

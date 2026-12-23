@@ -41,7 +41,7 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
   chega ao jogador ao publicar de novo. O vínculo (`subject`) é só do mestre (DND-124): até a existência da ficha pode revelar
   quem é. O jogador recebe apenas o retrato, em `portraitUrl`, salvo quando o nome da ficha é apelido secreto.
 - `draft.details` / `publication.details` (DND-125): campos próprios por tipo, em `journal/details.ts` (NPC e personagem: local,
-  relação com o grupo, motivação, interpretação; missão: etapas, recompensa; item: raridade, posse; local: mapa; encontro:
+  relação com o grupo, motivação, interpretação; facção: motivação (DND-128); missão: etapas, recompensa; item: raridade, posse; local: mapa; encontro:
   participantes). Cada campo nasce só do mestre; a publicação leva apenas os que estão em `details.shared`, e o mapa nunca.
 - `refs`: ids das entradas citadas no texto, para a "última aparição".
 - `images`: ids dos anexos e das imagens do texto. A galeria e a contagem do resumo consultam este campo, sem ler o corpo, e conferem
@@ -98,6 +98,8 @@ O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módu
 - **Ao salvar** (`normalizeBody`): referência nova que não existe na campanha ou no catálogo (`catalogEntities`, tipo e id) vira
   texto, com aviso; no catálogo, rótulo diferente do nome vira o nome. A que já estava no rascunho fica, mesmo apagada.
 - **Notas e situação atual** aceitam menções, tarefas e tabelas, mas o servidor recusa blocos do mestre ali.
+- **Identificar nomes** (DND-128): o mestre pede ao editor os nomes citados que ainda não são links, escolhe os homônimos e aplica. Ver
+  [estruturação](campaign-structure.md#identificar-nomes).
 - A resposta de cada entrada já traz `mentions` (tipo, título, situação, retrato): os badges não fazem consulta própria.
   `catalogImages` (`Tipo:id` → miniatura) faz o mesmo pelas menções do catálogo; sem miniatura, o badge usa o ícone do tipo.
 - **Tooltip** (`entries/:id/preview`, `server/journal/preview.ts`): o DTO do leitor com o texto resumido, a última aparição

@@ -220,7 +220,7 @@ function Review({ campaign, navigation: { location, go }, focused, onUpdate }: {
             <div ref={root} className="space-y-4" data-testid="structure-review">
                 <OptionTabs
                     aria-label="Partes da proposta"
-                    className="overflow-x-auto"
+                    className="flex-wrap sm:flex-nowrap"
                     value={section}
                     options={STRUCTURE_SECTIONS.map((value) => ({ value, label: value === "decisoes" && decisions.count ? `${REVIEW_SECTIONS[value]} (${decisions.count})` : REVIEW_SECTIONS[value] }))}
                     onChange={(value) => go({ section: value, proposal: null })}

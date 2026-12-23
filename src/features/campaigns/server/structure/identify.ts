@@ -35,8 +35,11 @@ const stored = z.object({
 })
 type Stored = z.infer<typeof stored>
 
-/** Registros que podem virar link. O próprio texto analisado nunca é sugerido nele mesmo. */
-const linkable = async (doc: Pick<IdentifyDoc, "campaignId" | "entryId">) => (await loadRecords(doc.campaignId, null)).filter((record) => KINDS.includes(record.kind) && record.entry && record.entry.id !== doc.entryId)
+/** Registros que podem virar link, e o dono do texto, que nunca é sugerido nele mesmo. */
+async function linkable(doc: Pick<IdentifyDoc, "campaignId" | "entryId">) {
+    const all = (await loadRecords(doc.campaignId, null)).filter((record) => KINDS.includes(record.kind) && record.entry)
+    return { records: all.filter((record) => record.entry!.id !== doc.entryId), own: all.find((record) => record.entry!.id === doc.entryId) }
+}
 
 export async function startIdentification(master: Master, input: z.infer<typeof structureIdentifySchema>): Promise<IdentificationDto> {
     const { settings } = await loadCampaignStructurer()
@@ -102,7 +105,9 @@ const namesIn = (text: string) => [...new Set(text.match(/\p{Lu}[\p{L}'’-]+(?:
 const optionOf = (record: WikiRecord): IdentifyOptionDto => ({ href: entryLink(record.kind, record.entry!.id), title: record.title, kind: record.kind, excerpt: excerptOf(record.entry!.body, 80) })
 
 async function identificationDto(doc: IdentifyDoc): Promise<IdentificationDto> {
-    const records = await linkable(doc)
+    const { records, own } = await linkable(doc)
+    // Na ficha da Mira, “Mira” costuma ser ela mesma: ligar a outra de mesmo nome é escolha do mestre.
+    const isOwn = (...names: string[]) => Boolean(own && names.some((name) => name && nameScore(name, own) === 1))
     const output = stored.safeParse(doc.output).data
     const rows = new Map<string, IdentifiedDto>()
     const add = (text: string, kind: JournalEntryKind | "catalog", name: string, found: { chosen: IdentifyOptionDto | null; options: IdentifyOptionDto[] }) => {
@@ -115,7 +120,7 @@ async function identificationDto(doc: IdentifyDoc): Promise<IdentificationDto> {
             const written = findWritten(doc.text, name)
             if (!written) continue
             const twins = records.filter((other) => nameScore(name, other) === 1)
-            add(written, record.kind, record.title, { chosen: twins.length === 1 ? optionOf(record) : null, options: twins.map(optionOf) })
+            add(written, record.kind, record.title, { chosen: twins.length === 1 && !isOwn(name) ? optionOf(record) : null, options: twins.map(optionOf) })
         }
     }
     const fresh = (output?.mentions ?? []).filter((row) => !rows.has(row.text))
@@ -131,7 +136,7 @@ async function identificationDto(doc: IdentifyDoc): Promise<IdentificationDto> {
         const claimed = row.claimed && peers.find((record) => record.entry!.id === row.claimed)
         const { target, options } = resolveTarget({ name: row.text, aliases: row.name ? [row.name] : [], claimed: claimed ? claimed.id : null }, peers)
         const list = [...new Set([...(target && target !== "new" ? [target] : []), ...options])].flatMap((id) => peers.find((record) => record.id === id) ?? []).map(optionOf)
-        add(row.text, row.kind as JournalEntryKind, row.name, { chosen: target && target !== "new" ? list[0]! : null, options: list })
+        add(row.text, row.kind as JournalEntryKind, row.name, { chosen: target && target !== "new" && !isOwn(row.text, row.name) ? list[0]! : null, options: list })
     }
     const byEntry = new Map(records.map((record) => [record.entry!.id, record]))
     return {
