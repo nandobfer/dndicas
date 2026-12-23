@@ -51,6 +51,8 @@ export interface PlaceDescriptionDto {
     /** A cena mudou depois da última descrição gerada. */
     changed: boolean
     generating: boolean
+    /** Qual geração está em curso: parar vale só para ela. */
+    generation: string | null
     failure: string | null
 }
 

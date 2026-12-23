@@ -15,15 +15,17 @@ const LIMITS = { rooms: 100, openings: 500, lights: 100, paths: 40, features: 20
 const label = z.string().trim().min(1).transform((value) => value.slice(0, 120)),
     number = z.number().finite()
 const box = z.object({ name: label, x: number, y: number, w: number.positive(), h: number.positive() })
-/** Tolerante com o que não muda a geometria, para não perder uma geração já paga por um detalhe. */
-const answer = z.object({
-    rooms: z.array(z.unknown()).default([]),
-    openings: z.array(z.unknown()).default([]),
+/**
+ * Tolerante com o que não muda a geometria, para não perder uma geração já paga por um detalhe. As listas que formam a planta
+ * podem vir vazias, mas precisam vir: sem elas, um objeto de erro passaria por terreno vazio.
+ */
+const outdoorAnswer = z.object({
     lights: z.array(z.unknown()).default([]),
-    paths: z.array(z.object({ name: label.catch("caminho"), width: number.positive(), points: z.array(z.object({ x: number, y: number })).min(2) })).default([]),
-    features: z.array(box.extend({ kind: featureKind.catch("object") })).default([]),
-    solids: z.array(box.extend({ kind: solidKind.catch("building") })).default([]),
+    paths: z.array(z.object({ name: label.catch("caminho"), width: number.positive(), points: z.array(z.object({ x: number, y: number })).min(2) })),
+    features: z.array(box.extend({ kind: featureKind.catch("object") })),
+    solids: z.array(box.extend({ kind: solidKind.catch("building") })),
 })
+const mixedAnswer = outdoorAnswer.extend({ rooms: z.array(z.unknown()), openings: z.array(z.unknown()) })
 
 const within = (value: number, max: number) => Math.min(max, Math.max(0, value))
 /** Recorta pela área do mapa; fora dela ou sem área, sai. */
@@ -39,12 +41,11 @@ function clip<T extends { x: number; y: number; w: number; h: number }>(row: T, 
 
 /** Lê a resposta da IA para um ambiente aberto. Em exterior, salas e portas são descartadas. */
 export function readOpenPlan(json: unknown, environment: Environment, columns: number, rows: number): Layout {
-    const raw = answer.parse(json),
-        inside = environment === "mixed"
+    const raw = environment === "mixed" ? mixedAnswer.parse(json) : { ...outdoorAnswer.parse(json), rooms: [], openings: [] }
     return layout.parse({
         environment,
-        rooms: inside ? raw.rooms.slice(0, LIMITS.rooms) : [],
-        openings: inside ? raw.openings.slice(0, LIMITS.openings) : [],
+        rooms: raw.rooms.slice(0, LIMITS.rooms),
+        openings: raw.openings.slice(0, LIMITS.openings),
         lights: raw.lights
             .flatMap((row) => light.safeParse(row).data ?? [])
             .filter(({ x, y }) => x >= 0 && y >= 0 && x <= columns && y <= rows)

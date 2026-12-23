@@ -25,8 +25,8 @@ export type SceneDescriptionDoc = {
         sent?: boolean
         until: number
     } | null
-    /** Última geração pedida: repetir o mesmo pedido não paga outra. */
-    operation?: string
+    /** Todas as gerações aceitas nesta cena: repetir qualquer uma delas, mesmo antiga, não paga outra chamada. */
+    operations?: string[]
     failure: DescriptionFailure | null
     createdAt: number
     updatedAt: number

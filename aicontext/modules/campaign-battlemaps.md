@@ -26,9 +26,9 @@
   - `paths`: linhas com largura, curvas e diagonais livres;
   - `features`: desenhados e sem bloqueio (objeto, vegetação, água, desnível);
   - `solids`: construção fechada, rochedo ou muro. São os únicos obstáculos que viram parede, porque as paredes da mesa bloqueiam movimento e visão juntos. Um caminho sempre abre passagem por eles;
-  - `rooms` e `openings`: só no Misto, com porta entre o cômodo e o terreno. Num Exterior, o que a IA devolver é descartado (`readOpenPlan`, em `battlemaps/open-plan.ts`) sem perder a geração paga.
+  - `rooms` e `openings`: só no Misto, com porta entre o cômodo e o terreno. Num Exterior, o que a IA devolver é descartado (`readOpenPlan`, em `battlemaps/open-plan.ts`) sem perder a geração paga. As listas da planta podem vir vazias, mas precisam vir (`paths`, `features` e `solids`; no Misto, também `rooms` e `openings`): sem elas a etapa falha, para um objeto de erro não virar terreno vazio.
 - `server/battlemaps/prompts.ts` monta os pedidos da planta e da arte por ambiente. O ambiente confirmado prevalece sobre as instruções do agente. **O nome do mapa não vai à IA**: "A estrada até a cervejaria" traria o destino para o mapa.
-- A referência da arte desenha terreno, caminhos, elementos e sólidos. O reforço de paredes ignora rochedos e não faz nada quando a planta não tem paredes.
+- A referência da arte desenha terreno, caminhos, elementos e sólidos. A grade fica centralizada numa imagem de outra proporção e só essa faixa é recortada (`frame`); em terreno aberto, o pedido informa a faixa e as posições em porcentagem da imagem inteira. O reforço de paredes ignora rochedos e não faz nada quando a planta não tem paredes.
 - `POST /:id/describe` ajusta texto, estilo e ambiente de um rascunho, na etapa **Solicitar**, sem recomeçar. Planta, arte, mapa salvo e cena vinculada não mudam. Mudar o texto só avisa (`planned` guarda o pedido que gerou a planta). Mudar o ambiente exige repetir a planta antes de gerar arte (409 `BATTLEMAP_ENVIRONMENT_CHANGED`); um mapa já aprovado continua podendo ser salvo.
 
 ## Contratos e isolamento

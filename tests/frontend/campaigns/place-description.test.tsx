@@ -1,7 +1,8 @@
 /** @vitest-environment happy-dom */
 import type { ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within, type RenderOptions } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderWithQueryClient } from "../test-utils"
 import type { Availability } from "@/features/campaigns/battlemaps/schema"
 import BattlemapWindow from "@/features/campaigns/components/battlemaps/BattlemapWindow"
@@ -31,26 +32,29 @@ let server: { dto: PlaceDescriptionDto; fail?: Error }
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const refused = (error: string, code: string, status = 409) => Object.assign(new Error(error), { isAxiosError: true, response: { status, data: { success: false, error, code } } })
 const set = (over: Partial<PlaceDescriptionDto>) => (server.dto = { ...server.dto, ...over })
-const finish = () => set({ generating: false, suggestion, revision: server.dto.revision + 1, request: { ...server.dto.request, description: suggestion.description, environment: suggestion.environment } })
+const finish = () => set({ generating: false, generation: null, suggestion, revision: server.dto.revision + 1, request: { ...server.dto.request, description: suggestion.description, environment: suggestion.environment } })
 const calls = (action: string) => http.post.mock.calls.filter(([url]) => url === `${path}/${action}`)
 
 beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     m.capacity = { plan: { available: true }, image: { available: true }, vision: { available: true }, configurable: true }
     m.request.mockImplementation((_setup: unknown, o: RunOptions) => o.onSuccess?.({} as never))
-    server = { dto: { sceneId: "estrada", revision: 0, canEdit: true, source: { title: "A estrada até a cervejaria", summary: "O grupo sobe a colina." }, request: blank, suggestion: null, changed: false, generating: false, failure: null } }
+    server = { dto: { sceneId: "estrada", revision: 0, canEdit: true, source: { title: "A estrada até a cervejaria", summary: "O grupo sobe a colina." }, request: blank, suggestion: null, changed: false, generating: false, generation: null, failure: null } }
     http.get.mockImplementation(async () => ok(server.dto))
     http.post.mockImplementation(async (url: string, body: PlaceRequest, { headers }: { headers: Record<string, number> }) => {
         if (server.fail) throw server.fail
         if (!url.endsWith("/stop") && headers["If-Match"] !== server.dto.revision) throw refused("Mudou em outra janela.", "REVISION_CONFLICT")
         if (url.endsWith("/save")) set({ request: body, revision: server.dto.revision + 1 })
-        else set({ generating: url.endsWith("/generate"), revision: Math.max(1, server.dto.revision) })
+        else if (url.endsWith("/generate")) set({ generating: true, generation: String(headers["X-Operation"]), revision: Math.max(1, server.dto.revision) })
+        else if (server.dto.generation !== String(headers["X-Operation"])) throw refused("Essa geração já terminou e outra começou.", "DESCRIPTION_CHANGED")
+        else set({ generating: false, generation: null })
         return ok(server.dto)
     })
 })
-const open = async () => {
+const open = async (options?: RenderOptions) => {
     const close = vi.fn()
-    const ui = renderWithQueryClient(<BattlemapWindow campaign={{ id: "c" } as Campaign} sceneId="estrada" close={close} />)
+    const ui = renderWithQueryClient(<BattlemapWindow campaign={{ id: "c" } as Campaign} sceneId="estrada" close={close} />, options)
     await screen.findByLabelText("Descrição")
     return { close, ui }
 }
@@ -103,6 +107,38 @@ describe("descrição vinda da cena", () => {
         expect(calls("generate")).toHaveLength(0)
         expect(text()).toHaveValue("Meu texto.")
     })
+    it("texto que chega de outra janela com o aviso aberto pede nova confirmação", async () => {
+        const client = new QueryClient()
+        await open({ wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+        click("Gerar descrição com IA")
+        expect(screen.getByRole("alertdialog").textContent).not.toMatch(/será substituído/)
+        set({ revision: 1, request: { ...blank, description: "Da outra janela." } })
+        // Como ao voltar o foco para a janela: a consulta atualiza por trás do aviso.
+        await act(() => client.refetchQueries())
+        await waitFor(() => expect(text()).toHaveValue("Da outra janela."))
+        confirm("Gerar descrição")
+        expect((await within(screen.getByRole("alertdialog")).findByRole("alert")).textContent).toContain("mudou em outra janela")
+        // Insistir no mesmo aviso continua sem enviar.
+        confirm("Gerar descrição")
+        await within(screen.getByRole("alertdialog")).findByRole("alert")
+        expect(calls("generate")).toHaveLength(0)
+        confirm("Voltar")
+        click("Gerar descrição com IA")
+        expect(screen.getByRole("alertdialog").textContent).toMatch(/será substituído/)
+        confirm("Gerar descrição")
+        await screen.findByText(/Gerando a descrição/)
+        expect(calls("generate")).toHaveLength(1)
+    })
+    it("parar vale só para a geração que estava na tela", async () => {
+        set({ revision: 1, generating: true, generation: "primeira" })
+        await open()
+        click(/Parar/)
+        set({ generation: "segunda" })
+        confirm("Parar geração")
+        expect((await within(screen.getByRole("alertdialog")).findByRole("alert")).textContent).toContain("outra começou")
+        expect(calls("stop")[0]![2].headers["X-Operation"]).toBe("primeira")
+        expect(server.dto.generation).toBe("segunda")
+    })
     it("o texto escrito durante a geração fica, e a sugestão só entra com o aceite", async () => {
         set({ revision: 3, request: { ...blank, description: "Meu texto." }, suggestion })
         await open()
@@ -142,6 +178,46 @@ describe("descrição vinda da cena", () => {
         expect(close).not.toHaveBeenCalled()
         confirm("Sair sem salvar")
         expect(close).toHaveBeenCalled()
+        // Descarte explícito: nada fica guardado.
+        expect(localStorage).toHaveLength(0)
+    })
+    /** Escreve, falha ao salvar e perde a tela, como numa recarga. */
+    const lose = async () => {
+        const { ui } = await open()
+        write("Meu texto.")
+        server.fail = refused("Sem conexão.", "INTERNAL", 500)
+        await screen.findByRole("button", { name: "Salvar de novo" })
+        ui.unmount()
+        await waitFor(() => expect(calls("save")).toHaveLength(2))
+        server.fail = undefined
+    }
+    it("recupera ao reabrir o texto que não chegou ao servidor e só o esquece depois de salvo", async () => {
+        await lose()
+        expect(server.dto.request.description).toBe("")
+        await open()
+        await waitFor(() => expect(text()).toHaveValue("Meu texto."))
+        await waitFor(() => expect(server.dto.request.description).toBe("Meu texto."))
+        await waitFor(() => expect(localStorage).toHaveLength(0))
+    })
+    it("se a cena mudou enquanto isso, o texto recuperado não passa por cima: o mestre escolhe", async () => {
+        await lose()
+        set({ revision: 5, request: { ...blank, description: "Da outra janela." } })
+        await open()
+        await screen.findByRole("button", { name: "Manter o meu texto" })
+        expect(text()).toHaveValue("Meu texto.")
+        expect(server.dto.request.description).toBe("Da outra janela.")
+        click("Usar o texto salvo")
+        expect(text()).toHaveValue("Da outra janela.")
+        expect(localStorage).toHaveLength(0)
+    })
+    it("se só a resposta do salvamento se perdeu, reabrir não acusa conflito", async () => {
+        await lose()
+        set({ revision: 1, request: { ...blank, description: "Meu texto." } })
+        await open()
+        await waitFor(() => expect(localStorage).toHaveLength(0))
+        expect(text()).toHaveValue("Meu texto.")
+        expect(calls("save")).toHaveLength(2)
+        expect(screen.queryByRole("button", { name: "Manter o meu texto" })).toBeNull()
     })
     it.each([
         ["Manter o meu texto", "Meu texto."],

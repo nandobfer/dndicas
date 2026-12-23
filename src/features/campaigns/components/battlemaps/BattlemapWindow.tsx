@@ -27,23 +27,24 @@ import { useBattlemapConfirm, type Ask } from "./BattlemapConfirm"
  */
 function LeaveGuard({ dirty, place, ask }: { dirty: boolean; place?: PlaceDescriptionState; ask: Ask }) {
     const guard = useContext(PreparationCloseGuard)
-    const flush = place?.pending ? place.flush : undefined
+    const unsaved = place?.pending ? place : undefined
     useEffect(() => {
         if (!guard) return
-        const leave = (confirmation: Confirmation, close: () => void) =>
+        const leave = (confirmation: Confirmation, close: () => void, discard?: () => void) =>
             ask(confirmation, (o) => {
+                discard?.()
                 o.onSuccess()
                 close()
             })
         guard.current = dirty
             ? (close) => leave(confirmations.leave(), close)
-            : flush
-              ? (close) => void flush().then((failed) => (failed ? leave(confirmations.leaveUnsaved(failed), close) : close()))
+            : unsaved
+              ? (close) => void unsaved.flush().then((failed) => (failed ? leave(confirmations.leaveUnsaved(failed), close, unsaved.useSaved) : close()))
               : null
         return () => {
             guard.current = null
         }
-    }, [guard, dirty, flush, ask])
+    }, [guard, dirty, unsaved, ask])
     return null
 }
 

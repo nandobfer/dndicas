@@ -24,7 +24,8 @@ const confirmed =
 export function PlaceDescription({ place, plan, ask }: { place: PlaceDescriptionState; plan?: StageAvailability; ask: Ask }) {
     const { dto, request, problem } = place
     if (!dto || !request) return null
-    const { suggestion, source, canEdit, generating } = dto
+    const { suggestion, source, canEdit, generation } = dto
+    const generating = !!generation
     const manual = isManual(request.description, suggestion)
     const differs = !!suggestion && (suggestion.description !== request.description.trim() || suggestion.environment !== request.environment)
     const apply = () => suggestion && place.update({ ...request, description: suggestion.description, environment: suggestion.environment })
@@ -37,18 +38,18 @@ export function PlaceDescription({ place, plan, ask }: { place: PlaceDescription
                     <p className="mt-2 whitespace-pre-wrap">{source.summary}</p>
                 </details>
             )}
-            {generating ? (
+            {generation ? (
                 <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-3">
                     <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" aria-hidden />
                     <span className="mr-auto">Gerando a descrição… Se você mudar o texto agora, o resultado vira só uma sugestão.</span>
-                    <Button size="sm" variant="ghost" onClick={() => ask(confirmations.stopDescription(), confirmed(place.stop))}>
+                    <Button size="sm" variant="ghost" onClick={() => ask(confirmations.stopDescription(), confirmed(() => place.stop(generation)))}>
                         <Square aria-hidden /> Parar
                     </Button>
                 </div>
             ) : (
                 canEdit && (
                     <div className="flex flex-wrap items-center gap-3">
-                        <Button variant="outline" disabled={!plan?.available || problem?.type === "conflict"} onClick={() => ask(confirmations.describe(manual), confirmed(place.generate))}>
+                        <Button variant="outline" disabled={!plan?.available || problem?.type === "conflict"} onClick={() => ask(confirmations.describe(manual), confirmed(() => place.generate(request)))}>
                             <Sparkles aria-hidden /> {suggestion ? "Gerar outra descrição" : "Gerar descrição com IA"}
                         </Button>
                         <p className="min-w-0 flex-1 text-xs text-muted-foreground">

@@ -56,6 +56,7 @@ const api = caller("scene-prep", scenePrepRoute as unknown as Handler)
 const load = (id = ROAD) => read(api(`${id}/description`)) as Promise<PlaceDescriptionDto>
 const save = (request: Partial<PlaceRequest>, seen: PlaceDescriptionDto, status = 200) => read(api(`${seen.sceneId}/description/save`, "POST", { ...seen.request, ...request }, { rev: seen.revision }), status) as Promise<PlaceDescriptionDto>
 const generate = (seen: PlaceDescriptionDto, status = 202, operation = op()) => read(api(`${seen.sceneId}/description/generate`, "POST", {}, { rev: seen.revision, operation }), status)
+const stop = (generation: string, status = 200) => read(api(`${ROAD}/description/stop`, "POST", {}, { operation: generation }), status)
 const generated = async (id = ROAD) => {
     await generate(await load(id))
     await settleDescriptions()
@@ -134,6 +135,14 @@ describe("gerar", () => {
         await settleDescriptions()
         expect(ai.generate).toHaveBeenCalledTimes(1)
     })
+    it("repetir uma operação antiga não paga de novo, mesmo depois de outra geração", async () => {
+        const [first, second] = [op(), op()]
+        for (const operation of [first, second, first, second]) {
+            await generate(await load(), 202, operation)
+            await settleDescriptions()
+        }
+        expect(ai.generate).toHaveBeenCalledTimes(2)
+    })
     it("guarda a edição feita durante a geração e deixa o resultado como sugestão", async () => {
         const gate = hold()
         await generate(await load())
@@ -193,12 +202,46 @@ describe("falhas", () => {
         const gate = hold()
         await generate(await save({ description: "Meu texto." }, await load()))
         await gate.sent.promise
-        const stopped = (await read(api(`${ROAD}/description/stop`, "POST", {}))) as PlaceDescriptionDto
+        const stopped = (await stop((await load()).generation!)) as PlaceDescriptionDto
         expect(stopped).toMatchObject({ generating: false, request: { description: "Meu texto." }, suggestion: null })
         expect(stopped.failure).toMatch(/pode ter sido cobrada/)
         gate.free.resolve()
         await settleDescriptions()
         expect(await load()).toEqual(stopped)
+    })
+    it("parar uma geração que já terminou não cancela a seguinte", async () => {
+        const old = hold()
+        await generate(await load())
+        await old.sent.promise
+        const { generation } = await load()
+        old.free.resolve()
+        await settleDescriptions()
+        expect(await stop(generation!)).toMatchObject({ generating: false, failure: null, request: { description: good.description } })
+        const next = hold({ ...good, description: "Segunda descrição." })
+        await generate(await load())
+        await next.sent.promise
+        expect((await stop(generation!, 409)).code).toBe("DESCRIPTION_CHANGED")
+        expect(await load()).toMatchObject({ generating: true, failure: null })
+        next.free.resolve()
+        await settleDescriptions()
+        expect(await load()).toMatchObject({ generating: false, failure: null, request: { description: "Segunda descrição." } })
+    })
+    it.each([
+        ["a campanha é arquivada", async () => void (await CampaignModel.updateOne({ _id: world.id }, { status: "archived" }))],
+        ["a cena é jogada", async (entry: { id: string; revision: number }) => void (await happen(entry.id, entry.revision))],
+    ])("depois do envio, se %s, a resposta não muda o pedido", async (_name, change) => {
+        const entry = await addEntry({ kind: "event", title: "A estrada ficou para trás" })
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": ROAD }, { $set: { "nodes.$.entryId": entry.id } })
+        const seen = await load()
+        const gate = hold()
+        await generate(seen)
+        await gate.sent.promise
+        await change(entry)
+        gate.free.resolve()
+        await settleDescriptions()
+        const dto = await load()
+        expect(dto).toMatchObject({ canEdit: false, generating: false, request: seen.request, suggestion: null })
+        expect(dto.failure).toMatch(/mudou durante a geração/)
     })
     it.each([
         ["subida e rotina", () => recoverPlaces()],

@@ -1,5 +1,8 @@
 import { DEFAULT_ENVIRONMENT, ENVIRONMENT_LABELS, isOpen, type Environment } from "../../battlemaps/environment"
+import { frame } from "../../battlemaps/geometry"
 import type { Draft, Feature } from "../../battlemaps/schema"
+import type { CampaignRatio } from "@/lib/ai/providers"
+import { dimensions } from "./artwork"
 
 /** Pedidos da planta e da arte conforme o ambiente que o mestre confirmou (DND-154). */
 const environmentOf = (d: Draft): Environment => d.settings.environment ?? DEFAULT_ENVIRONMENT
@@ -9,8 +12,8 @@ const CLOSED = `JSON {"rooms":[{"name":"salão","x":0,"y":0,"w":8,"h":8}],"openi
 const TERRAIN = `O mapa inteiro é terreno contínuo até a borda. paths são caminhos, ruas e trilhas: linhas com pontos em células (aceitam frações, curvas e diagonais) e width em células; o que sai do mapa termina exatamente na borda. features são elementos desenhados que não bloqueiam ninguém: kind object, vegetation, water ou slope. solids são só obstáculos físicos altos que impedem a passagem e a visão: kind building (construção fechada, vista por fora), rock ou wall (muro), em células inteiras. Deixe circulação livre em volta deles e nunca coloque um solid sobre um caminho. Não represente lugares fora do enquadramento, nem o interior de construções vistas por fora. Não acrescente construções que a descrição não cita. Respeite columns e rows.`
 const LIGHTS = `"lights":[{"x":3,"y":3,"range":6,"description":"fogueira"}]`
 const NATURE = `"paths":[{"name":"estrada de terra","width":2,"points":[{"x":0,"y":3},{"x":12,"y":2}]}],"features":[{"name":"quadro de avisos","kind":"object","x":6,"y":1,"w":1,"h":0.5}],"solids":[{"name":"rochedo","kind":"rock","x":13,"y":0,"w":2,"h":2}]`
-const OUTDOOR = `JSON {${NATURE},${LIGHTS}}. Não há salas, corredores, portas nem paredes de contorno: não os inclua. Listas podem ficar vazias. ${TERRAIN}`
-const MIXED = `JSON {${NATURE},"rooms":[{"name":"estábulo","x":1,"y":5,"w":4,"h":3}],"openings":[{"axis":"x","x":2,"y":5,"width":2,"kind":"door"}],${LIGHTS}}. rooms são só os cômodos de construções em que se pode entrar: retângulos em células inteiras, lados mínimos 2, sem sobreposição. Cada construção precisa de ao menos uma abertura para o terreno. openings começam em x,y, crescem no eixo axis e ficam na borda entre um cômodo e o terreno ou entre dois cômodos: kind passage, door, locked ou secret. Nenhum cômodo fica sobre um caminho. ${TERRAIN}`
+const OUTDOOR = `JSON {${NATURE},${LIGHTS}}. Não há salas, corredores, portas nem paredes de contorno: não os inclua. Envie sempre paths, features e solids, mesmo vazias. ${TERRAIN}`
+const MIXED = `JSON {${NATURE},"rooms":[{"name":"estábulo","x":1,"y":5,"w":4,"h":3}],"openings":[{"axis":"x","x":2,"y":5,"width":2,"kind":"door"}],${LIGHTS}}. rooms são só os cômodos de construções em que se pode entrar: retângulos em células inteiras, lados mínimos 2, sem sobreposição. Cada construção precisa de ao menos uma abertura para o terreno. openings começam em x,y, crescem no eixo axis e ficam na borda entre um cômodo e o terreno ou entre dois cômodos: kind passage, door, locked ou secret. Nenhum cômodo fica sobre um caminho. Envie sempre paths, features, solids, rooms e openings, mesmo vazias. ${TERRAIN}`
 
 /** O nome do mapa não vai: "A estrada até a cervejaria" traria o destino para dentro da planta. */
 export function planPrompt(d: Draft) {
@@ -29,20 +32,24 @@ export const planFailure = (d: Draft) =>
           ? "Não foi possível obter uma planta válida. Confira a descrição das construções e dos acessos a elas e tente novamente."
           : "Não foi possível obter uma planta válida. Confira conexões, dimensões e entradas e tente novamente."
 
-/** Onde cada forma da referência está, já que ela não tem legenda. */
-function places(d: Draft) {
-    const { columns, rows } = d.settings,
-        plan = d.current.plan
-    const at = ({ name, x, y, w, h }: Pick<Feature, "name" | "x" | "y" | "w" | "h">) => `${name} (${Math.round(((x + w / 2) / columns) * 100)}% da largura, ${Math.round(((y + h / 2) / rows) * 100)}% da altura)`
+/** Onde fica a faixa que será recortada e cada forma da referência, em porcentagem da imagem inteira que a IA recebe e devolve. */
+function places(d: Draft, ratio: CampaignRatio) {
+    const plan = d.current.plan,
+        image = dimensions(ratio),
+        box = frame(d.settings.columns, d.settings.rows, image),
+        across = (x: number) => Math.round(((box.left + x * box.size) / image.width) * 100),
+        down = (y: number) => Math.round(((box.top + y * box.size) / image.height) * 100)
+    const at = ({ name, x, y, w, h }: Pick<Feature, "name" | "x" | "y" | "w" | "h">) => `${name} (${across(x + w / 2)}% da largura, ${down(y + h / 2)}% da altura)`
     const list = (title: string, items: string[]) => (items.length ? ` ${title}: ${items.join("; ")}.` : "")
     return (
+        ` Área do mapa: de ${across(0)}% a ${across(d.settings.columns)}% da largura e de ${down(0)}% a ${down(d.settings.rows)}% da altura da imagem inteira. Só ela será aproveitada: o resto será cortado. Mantenha dentro dela todos os caminhos, elementos e obstáculos, sem ampliar nem deslocar a cena; fora dela, apenas continue o terreno. As posições a seguir são da imagem inteira.` +
         list("Caminhos em ocre", plan?.paths?.map((row) => row.name) ?? []) +
         list("Elementos", plan?.features?.map(at) ?? []) +
         list("Obstáculos sólidos", plan?.solids?.map(at) ?? []) +
         list("Cômodos em bege, vistos sem telhado", plan?.rooms.map(at) ?? [])
     )
 }
-export function imagePrompt(d: Draft) {
+export function imagePrompt(d: Draft, ratio: CampaignRatio) {
     const { description, style, controlled } = d.settings,
         base = `${description}\n${style}\nBattlemap ortográfico visto de cima.`,
         never = "Sem grade, letras, legendas, símbolos, portas secretas visíveis, criaturas ou perspectiva."
@@ -54,5 +61,5 @@ export function imagePrompt(d: Draft) {
         chosen === "outdoor"
             ? "Lugar ao ar livre: não desenhe salas, interiores, porões, corredores nem paredes de contorno. Construções aparecem só por fora, com telhado."
             : "Lugar ao ar livre com construções: só os cômodos da referência aparecem por dentro. As demais construções aparecem por fora, com telhado. Não desenhe paredes de contorno no mapa."
-    return `${base} Preserve exatamente a posição e o tamanho dos caminhos, elementos e obstáculos da referência. O terreno em verde continua sem interrupção até a borda da imagem, sem moldura nem margem escura; troque a cor chapada pela textura do lugar descrito. ${limit}${places(d)} ${never}`
+    return `${base} Preserve exatamente a posição e o tamanho dos caminhos, elementos e obstáculos da referência. O terreno em verde continua sem interrupção até a borda da imagem, sem moldura nem margem escura; troque a cor chapada pela textura do lugar descrito. ${limit}${places(d, ratio)} ${never}`
 }

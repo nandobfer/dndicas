@@ -71,8 +71,14 @@ mão ou pede à IA; nada é gerado ao abrir a janela.
 - **O texto do mestre nunca é trocado em silêncio.** A resposta só preenche o pedido se o texto e o ambiente não mudaram desde a solicitação; senão, fica
   como sugestão, com **Usar sugestão**. `filled` guarda a revisão que a IA preencheu: quem escreveu sobre ela ainda salva, e o texto dele vale.
 - Reabrir usa o que está salvo, sem outra chamada. Se a cena mudou depois da sugestão, a tela avisa.
-- **A chamada paga não é repetida sozinha.** Repetir o pedido com o mesmo `X-Operation` não paga de novo. A posse dura 1 minuto e é renovada enquanto o
+- **A chamada paga não é repetida sozinha.** `operations` guarda toda geração aceita na cena: repetir um `X-Operation`, mesmo antigo, não paga de novo. A posse dura 1 minuto e é renovada enquanto o
   processo vive; vencida, a leitura ou a rotina `campaign-scene-prep-recovery` a transforma em falha, e o mestre decide.
+- **Confirmar e parar valem para o que estava na tela.** Se o texto ou o ambiente mudou com o aviso aberto, a tela pede nova confirmação. `stop` leva em
+  `X-Operation` a geração exibida (`generation` no DTO); se outra já começou, responde 409 `DESCRIPTION_CHANGED` e ela segue.
+- Acesso e cena são conferidos antes de pagar e de novo antes de gravar a resposta. Se a campanha foi arquivada ou a cena foi jogada nesse meio-tempo, o
+  pedido fica como estava e a geração termina em falha.
+- O texto ainda não salvo fica no `localStorage`, por usuário, campanha e cena, até o servidor confirmar aquele texto ou o mestre o descartar. Reabrir o
+  traz de volta sobre a revisão em que foi escrito.
 - A tela (`usePlaceDescription`) salva sozinha e antes de pedir a planta ou de fechar. Se outra janela mudou o texto, mostra os dois e o mestre
   escolhe. Cena já jogada ou campanha arquivada: só consulta.
 
@@ -98,7 +104,7 @@ Um caminho novo que mostre imagem ou mapa aos jogadores precisa chamar `requireE
 
 `/api/campaigns/[id]/scene-prep/[[...path]]`: `GET sessions/:sessão`, `source`, `maps/:id/scenes`, `:cena/description`; `POST estimate`, `start`, `exposure`,
 `:cena/choose`, `inspect`, `retry`, `cancel`, `review`, `link`,
-`:cena/description/save`, `generate` (com `X-Operation`) e `stop`, e `maps/:id/correct` (com `X-Operation`). `If-Match` leva a revisão vista; 409
+`:cena/description/save`, `generate` e `stop` (com `X-Operation`), e `maps/:id/correct` (com `X-Operation`). `If-Match` leva a revisão vista; 409
 se mudou. `GET /api/campaigns/[id]/scenes/[sceneId]/preview` responde a prévia.
 
 ## Acesso e sigilo

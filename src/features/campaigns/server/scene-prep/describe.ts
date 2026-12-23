@@ -117,6 +117,7 @@ export async function readDescription(master: Master, sceneId: string): Promise<
         suggestion: suggestion ? { description: suggestion.description, environment: suggestion.environment, outside: suggestion.outside } : null,
         changed: !!suggestion && suggestion.source !== stampOf(scene),
         generating: !!doc?.job,
+        generation: doc?.job?.operation ?? null,
         failure: doc?.failure ? DESCRIPTION_FAILURES[doc.failure] : null,
     }
 }
@@ -164,7 +165,7 @@ export async function generateDescription(master: Master, sceneId: string, revis
     const { campaignId } = master
     const place = await placeNode(campaignId, sceneId, { open: true })
     const known = await sceneDescriptions().findOne({ _id: sceneId, campaignId })
-    if (known?.operation === operation) return
+    if (known?.operations?.includes(operation)) return
     if (known?.job && known.job.until > Date.now()) throw running()
     const settings = await planner()
     if (!known) {
@@ -174,11 +175,18 @@ export async function generateDescription(master: Master, sceneId: string, revis
     const { request } = known ?? { request: blank(place.node.title) }
     // O pedido visto e nenhuma outra geração em curso, numa escrita só: dois cliques nunca pagam duas chamadas.
     const doc = await sceneDescriptions().findOneAndUpdate(
-        { _id: sceneId, campaignId, revision: known ? revision : 1, $or: [{ job: null }, { "job.until": { $lte: Date.now() } }] },
-        { $set: { job: { operation, description: request.description, environment: request.environment, until: Date.now() + LEASE }, operation, failure: null, createdBy: master.userId, updatedAt: Date.now() } },
+        { _id: sceneId, campaignId, revision: known ? revision : 1, operations: { $ne: operation }, $or: [{ job: null }, { "job.until": { $lte: Date.now() } }] },
+        {
+            $set: { job: { operation, description: request.description, environment: request.environment, until: Date.now() + LEASE }, failure: null, createdBy: master.userId, updatedAt: Date.now() },
+            $push: { operations: operation },
+        },
         { returnDocument: "after" },
     )
-    if (!doc) throw (await sceneDescriptions().findOne({ _id: sceneId, "job.until": { $gt: Date.now() } })) ? running() : placeConflict()
+    if (!doc) {
+        const now = await sceneDescriptions().findOne({ _id: sceneId, campaignId })
+        if (now?.operations?.includes(operation)) return
+        throw now?.job && now.job.until > Date.now() ? running() : placeConflict()
+    }
     const controller = new AbortController()
     const done = run(doc, settings, controller).finally(() => live.delete(operation))
     live.set(operation, { controller, done })
@@ -198,6 +206,8 @@ async function run(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"]
         const place = await placeNode(campaignId, _id, { open: true })
         const input = await descriptionInput(campaignId, place)
         const suggestion = await ask(doc, settings, input, controller.signal)
+        // A campanha ou a cena pode ter mudado enquanto a IA respondia: em modo de consulta, nada é preenchido.
+        await requireOpen(doc)
         await finish(doc, { ...suggestion, source: stampOf(input.scene), createdAt: Date.now() })
     } catch (error) {
         const code = error instanceof Refused ? error.code : error instanceof DomainError ? "access" : "failed"
@@ -212,16 +222,21 @@ async function run(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"]
     await notifyPlaces(campaignId, createdBy)
 }
 
+/** O mestre ainda tem acesso e a cena ainda não foi jogada. */
+async function requireOpen({ _id, campaignId, createdBy }: SceneDescriptionDoc) {
+    if (!(await mayRead(campaignId, createdBy))) throw new Refused("access")
+    await placeNode(campaignId, _id, { open: true }).catch(() => {
+        throw new Refused("access")
+    })
+}
+
 /** Uma chamada. Acesso, cena e posse são conferidos de novo logo antes de pagar. */
 async function ask(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"], input: DescriptionInput, signal: AbortSignal): Promise<PlaceSuggestion> {
     const { _id, campaignId, createdBy, request } = doc
     const operation = doc.job!.operation
     let refused: Refused | undefined
     const check = async () => {
-        if (!(await mayRead(campaignId, createdBy))) throw new Refused("access")
-        await placeNode(campaignId, _id, { open: true }).catch(() => {
-            throw new Refused("access")
-        })
+        await requireOpen(doc)
         const marked = await sceneDescriptions().updateOne({ _id, campaignId, "job.operation": operation }, { $set: { "job.sent": true, "job.until": Date.now() + LEASE } })
         if (!marked.matchedCount) throw new Refused(null)
     }
@@ -277,13 +292,15 @@ async function finish({ _id, campaignId, job }: SceneDescriptionDoc, suggestion:
 /** Num pipeline, texto que começa com `$` seria lido como campo. */
 const literal = (values: Record<string, unknown>) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { $literal: value }]))
 
-export async function stopDescription(master: Master, sceneId: string) {
+/** Para só a geração que o mestre viu. Se ela já terminou, não há o que parar; a de outra janela segue. */
+export async function stopDescription(master: Master, sceneId: string, operation: string) {
     const { campaignId } = master
-    const doc = await sceneDescriptions().findOne({ _id: sceneId, campaignId })
-    if (!doc?.job) return
-    const { operation } = doc.job
     // Quem diz se a chamada saiu é o documento no instante da parada.
-    await sceneDescriptions().updateOne({ _id: sceneId, campaignId, "job.operation": operation }, [{ $set: { failure: { $cond: ["$job.sent", "stopped", null] }, job: null, updatedAt: Date.now() } }])
+    const stopped = await sceneDescriptions().updateOne({ _id: sceneId, campaignId, "job.operation": operation }, [{ $set: { failure: { $cond: ["$job.sent", "stopped", null] }, job: null, updatedAt: Date.now() } }])
+    if (!stopped.matchedCount) {
+        if (await sceneDescriptions().findOne({ _id: sceneId, campaignId, job: { $ne: null } })) throw new DomainError(409, "Essa geração já terminou e outra começou. A nova continua em andamento.", "DESCRIPTION_CHANGED")
+        return
+    }
     live.get(operation)?.controller.abort()
     await auditPlace(master.userId, sceneId, { campaignId, action: "descrição-parar" })
 }

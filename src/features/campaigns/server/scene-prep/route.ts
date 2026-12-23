@@ -65,7 +65,7 @@ export const scenePrepRoute = withRoute<{ id: string }>(async ({ req, params }) 
             const seen = () => z.coerce.number().int().min(0).parse(req.headers.get("If-Match") ?? undefined)
             if (third === "save") await saveDescription(master, scene, seen(), placeRequest.parse(await body()))
             else if (third === "generate") await generateDescription(master, scene, seen(), uuid.parse(req.headers.get("X-Operation")))
-            else if (third === "stop") await stopDescription(master, scene)
+            else if (third === "stop") await stopDescription(master, scene, uuid.parse(req.headers.get("X-Operation")))
             else throw missing()
             return reply(await readDescription(master, scene), third === "generate" ? 202 : 200)
         }

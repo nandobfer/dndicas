@@ -8,14 +8,15 @@ import { readOpenPlan } from "@/features/campaigns/battlemaps/open-plan"
 import { validate } from "@/features/campaigns/battlemaps/validation"
 import { compare } from "@/features/campaigns/battlemaps/alignment"
 import { describe as adjust } from "@/features/campaigns/server/battlemaps/service"
-import { normalize, reference } from "@/features/campaigns/server/battlemaps/artwork"
+import { dimensions, normalize, reference } from "@/features/campaigns/server/battlemaps/artwork"
 import { imagePrompt, planInstructions, planPrompt } from "@/features/campaigns/server/battlemaps/prompts"
 import { sweepToken } from "@/features/campaigns/barriers/collision"
 import { resolveBlockingSegments } from "@/features/campaigns/barriers/geometry"
 
 const S = 70
-function draft(environment: Environment, columns: number, rows: number, answer: unknown, text = { name: "Mapa", description: "Um lugar" }): Draft {
-    const plan = environment === "outdoor" || environment === "mixed" ? readOpenPlan(answer, environment, columns, rows) : { ...closedAnswer.parse(answer), environment }
+const lists = { paths: [], features: [], solids: [], rooms: [], openings: [] }
+function draft(environment: Environment, columns: number, rows: number, answer: object, text = { name: "Mapa", description: "Um lugar" }): Draft {
+    const plan = environment === "outdoor" || environment === "mixed" ? readOpenPlan({ ...lists, ...answer }, environment, columns, rows) : { ...closedAnswer.parse(answer), environment }
     return {
         id: "d",
         revision: 1,
@@ -31,6 +32,8 @@ const cell = (x: number, y: number) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S })
 const blocked = (d: Draft, from: [number, number], to: [number, number]) =>
     sweepToken({ size: { width: 1, height: 1 }, circle: true, rotation: 0, position: cell(...from) }, cell(...from), cell(...to), S, resolveBlockingSegments(d.current.graph))
 const pixel = async (bytes: Buffer, x: number, y: number) => [...(await sharp(bytes).removeAlpha().extract({ left: Math.round(x), top: Math.round(y), width: 1, height: 1 }).raw().toBuffer())]
+/** A IA que segue a posição escrita no pedido, em porcentagem da imagem inteira. */
+const placed = (prompt: string, name: string) => new RegExp(`${name} \\((\\d+)% da largura, (\\d+)% da altura\\)`).exec(prompt)!.slice(1).map((value) => Number(value) / 100)
 const GREEN = [0x7f, 0x9a, 0x5b],
     OCHRE = [0xc3, 0x9a, 0x5f]
 
@@ -60,6 +63,11 @@ describe("praça", () => {
         const insisted = draft("outdoor", 14, 10, { ...square, ...yard })
         expect(insisted.current.plan).toMatchObject({ rooms: [], openings: [] })
         expect(insisted.current.graph.walls).toEqual([])
+    })
+    it.each(["outdoor", "mixed"] as const)("%s: exige as listas da planta, mas aceita todas vazias", (environment) => {
+        expect(() => readOpenPlan({ error: "não consegui montar a planta" }, environment, 14, 10)).toThrow()
+        for (const missing of environment === "mixed" ? Object.keys(lists) : ["paths", "features", "solids"]) expect(() => readOpenPlan({ ...lists, [missing]: undefined }, environment, 14, 10), missing).toThrow()
+        expect(readOpenPlan(lists, environment, 14, 10)).toMatchObject({ ...lists, environment })
     })
     it("não vira pendência por não haver paredes; o porão, sim", () => {
         const none = { grid: false, walls: [] }
@@ -111,6 +119,26 @@ describe("estrada de 15 × 5", () => {
         const masonry = [0x17, 0x14, 0x13]
         expect(await pixel(await reference(pair), 2 * S, 2 * S)).toEqual(masonry)
         expect(await pixel(await reference(rock), 2 * S - 2, 2 * S)).toEqual(GREEN)
+    })
+    it("referência, pedido e recorte concordam sobre a faixa jogável da imagem 3:2", async () => {
+        const board = draft("outdoor", 15, 5, { features: [{ name: "quadro", kind: "object", x: 3, y: 0, w: 1, h: 1 }], solids: [{ name: "rochedo", kind: "rock", x: 10, y: 4, w: 1, h: 1 }] })
+        const { width, height } = dimensions("3:2"),
+            prompt = imagePrompt(board, "3:2"),
+            sent = await reference(board, "3:2")
+        expect([width, height]).toEqual([1536, 1024])
+        // A grade ocupa 1530 × 510 no meio da imagem.
+        expect(prompt).toContain("de 0% a 100% da largura e de 25% a 75% da altura da imagem inteira")
+        const at = Object.fromEntries(["quadro", "rochedo"].map((name) => [name, placed(prompt, name)]))
+        expect(await pixel(sent, at.quadro[0] * width, at.quadro[1] * height)).toEqual([0x8a, 0x5a, 0x2b])
+        expect(await pixel(sent, at.rochedo[0] * width, at.rochedo[1] * height)).toEqual([0x77, 0x73, 0x6c])
+        // Uma arte pintada exatamente onde o pedido mandou fica na casa certa depois do recorte.
+        const marks = Object.values(at).map(([x, y]) => `<circle cx="${x * width}" cy="${y * height}" r="25" fill="#ff0000"/>`)
+        const art = await normalize(board, "3:2", await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#00ff00"/>${marks.join("")}</svg>`)).png().toBuffer())
+        for (const [x, y] of [[3, 0], [10, 4]] as const) {
+            const [red, green] = await pixel(art, cell(x, y).x, cell(x, y).y)
+            expect(red).toBeGreaterThan(200)
+            expect(green).toBeLessThan(60)
+        }
     })
     it("recorta o que sai do mapa em vez de perder a planta", () => {
         const cut = draft("outdoor", 15, 5, { solids: [{ name: "celeiro", kind: "celeiro", x: 13.4, y: -2, w: 9, h: 4 }, { name: "longe", kind: "building", x: 40, y: 0, w: 2, h: 2 }], lights: [{ x: 90, y: 1, range: 3, description: "farol" }, { x: 1 }] })
@@ -170,12 +198,13 @@ describe("pedidos à IA", () => {
         expect(planPrompt(d)).not.toContain("cervejaria")
         expect(planPrompt(d)).not.toContain("Todos os ambientes devem conectar")
         expect(planInstructions(d)).toContain(`${label} e prevalece`)
-        expect(imagePrompt(d)).toContain(text.description)
-        expect(imagePrompt(d)).toContain("até a borda")
-        expect(imagePrompt(d)).not.toContain("Preserve exatamente as margens, pisos, paredes")
+        const image = imagePrompt(d, "3:2")
+        expect(image).toContain(text.description)
+        expect(image).toContain("até a borda")
+        expect(image).not.toContain("Preserve exatamente as margens, pisos, paredes")
     })
     it("exterior proíbe salas e paredes de contorno e situa cada elemento", () => {
-        const prompt = imagePrompt(draft("outdoor", 14, 10, square))
+        const prompt = imagePrompt(draft("outdoor", 14, 10, square), "3:2")
         expect(prompt).toContain("não desenhe salas, interiores, porões")
         expect(prompt).toContain("quadro de avisos (50% da largura, 35% da altura)")
     })

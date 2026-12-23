@@ -145,7 +145,7 @@ async function produce(j: Row, d: Draft, signal: AbortSignal) {
             preferredAspectRatio: ratio,
             consumptionOrigin: origin,
             consumptionSubject: subject,
-            prompt: imagePrompt(d),
+            prompt: imagePrompt(d, ratio),
             referenceImages: [{ data: await reference(d, ratio), mediaType: "image/png" }],
             privateGeneration: {
                 provider: config.provider,

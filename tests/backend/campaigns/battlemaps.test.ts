@@ -302,6 +302,21 @@ it("DND-154: a praça em exterior vai da planta à cena sem nenhuma parede, e o 
     expect(row?.draft?.walls ?? []).toEqual([])
     expect(row?.draft?.doors ?? []).toEqual([])
 }, 30000)
+it("DND-154: um objeto de erro da IA vira falha, e não um terreno vazio para aprovar", async () => {
+    const answer = (value: unknown) =>
+        m.generate.mockImplementationOnce(async ({ dispatch }) => {
+            await dispatch()
+            return { text: JSON.stringify(value) }
+        })
+    answer({ error: "não consegui montar a planta" })
+    const failed = await generate(await data(call("", { ...settings, environment: "outdoor" })), "plan")
+    expect(failed.current.plan).toBeUndefined()
+    expect(failed.error).toContain("planta válida para o terreno")
+    answer({ paths: [], features: [], solids: [] })
+    const open = await generate(failed, "plan")
+    expect(open.error).toBeFalsy()
+    expect(open.current.graph.walls).toEqual([])
+}, 30000)
 it("DND-154: ajustar o pedido de um mapa salvo não mexe nele, e trocar o ambiente exige outra planta antes da arte", async () => {
     const saved = await correctedMap()
     const { style } = settings
