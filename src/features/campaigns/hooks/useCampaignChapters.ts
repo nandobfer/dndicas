@@ -1,6 +1,6 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
 import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
@@ -45,6 +45,7 @@ export function useChaptersEstimate(campaignId: string, input: ChapterStartInput
         queryKey: [...campaignChaptersKey(userId, campaignId), "estimate", input],
         queryFn: async ({ signal }) => unwrapApi((await api.post<ApiResponse<ChapterEstimateDto>>(`${pathOf(campaignId)}/estimate`, input, { signal })).data),
         enabled: input !== null,
+        placeholderData: keepPreviousData,
         retry: false,
     })
 }

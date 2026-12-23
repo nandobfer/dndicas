@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
-import { Filter, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, ScrollText, Spline, Waypoints, X } from "lucide-react"
+import { Filter, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, ScrollText, Sparkles, Spline, Waypoints, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { GlassSelector } from "@/components/ui/glass-selector"
@@ -9,7 +9,8 @@ import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import type { JournalMentionDto } from "../../../journal/types"
 import type { TimelineViewMode } from "../../../world/links"
 import { PreparationToolbar } from "../PreparationToolbar"
-import { useTimeline, useTimelineActions } from "./timeline-context"
+import { canPrepare } from "../../../chapters/view"
+import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
 import { Portrait } from "./timeline-ui"
 
 const MODES = [
@@ -19,9 +20,10 @@ const MODES = [
 ]
 const KEYS: (keyof JournalMentionDto)[] = ["title"]
 
-export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEntity }: { mode: TimelineViewMode; entity: string | null; saving: boolean; refreshing: boolean; onMode: (mode: TimelineViewMode) => void; onEntity: (id: string | null) => void }) {
+export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEntity, onPick }: { mode: TimelineViewMode; entity: string | null; saving: boolean; refreshing: boolean; onMode: (mode: TimelineViewMode) => void; onEntity: (id: string | null) => void; /** Começa a escolha dos capítulos a preparar. */ onPick: () => void }) {
     const { content, entries, filter } = useTimeline()
     const { editable, add, ask, open } = useTimelineActions()
+    const chapters = useTimelineChapters()
     const options = useMemo(() => [...entries.values()].sort((a, b) => a.title.localeCompare(b.title, "pt-BR")), [entries])
     const chosen = entity ? entries.get(entity) : undefined
     return (
@@ -82,6 +84,11 @@ export function TimelineToolbar({ mode, entity, saving, refreshing, onMode, onEn
                     <Button size="sm" variant="ghost" onClick={() => ask({ type: "versions" })}>
                         <History aria-hidden /> Versões
                     </Button>
+                    {chapters?.editable && !chapters.picking && content.nodes.some(canPrepare) && (
+                        <Button size="sm" variant="outline" onClick={onPick}>
+                            <Sparkles aria-hidden /> Preparar capítulos
+                        </Button>
+                    )}
                     {editable && (
                         <>
                             {!content.story && (

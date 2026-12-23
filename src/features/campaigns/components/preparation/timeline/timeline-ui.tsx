@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useLayoutEffect, type ReactNode, type RefObject } from "react"
 import { BookMarked, CalendarDays, ChevronDown, Clapperboard, Flag, MapPin, TriangleAlert, Zap, type LucideIcon } from "lucide-react"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { cn } from "@/lib/utils"
@@ -9,7 +9,7 @@ import type { JournalMentionDto } from "../../../journal/types"
 import { PLAN_KIND_LABELS, PLAN_KIND_PLURALS, PLAN_KINDS, type PlanKind } from "../../../plan/constants"
 import type { PlanNode } from "../../../plan/types"
 import { PLAN_STAGE_LABELS, type PlanStage, type PlanSummary } from "../../../plan/view"
-import { useTimeline } from "./timeline-context"
+import { useTimeline, useTimelineChapters } from "./timeline-context"
 
 export const PLAN_ICONS: Record<PlanKind, LucideIcon> = { chapter: BookMarked, session: CalendarDays, scene: Clapperboard, event: Zap, milestone: Flag }
 export const NEW_TITLES: Record<PlanKind, string> = { chapter: "Novo capítulo", session: "Nova sessão", scene: "Nova cena", event: "Novo acontecimento", milestone: "Novo marco" }
@@ -112,6 +112,21 @@ export function PlanItemSelect({ value, onChange, accepts, label, placeholder = 
             }
         />
     )
+}
+
+const GROW = { ms: 520, step: 70, most: 700 }
+/** O que acabou de entrar num capítulo sai de dentro dele até o seu lugar, um depois do outro. Com movimento reduzido, já aparece no lugar. */
+export function useGrow(ref: RefObject<HTMLElement | null>, id: string, from: { x: number; y: number }): true | undefined {
+    const order = useTimelineChapters()?.growth?.order.get(id)
+    useLayoutEffect(() => {
+        const element = ref.current
+        if (order === undefined || !element?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return
+        const animation = element.animate([{ opacity: 0, transform: `translate(${from.x}px, ${from.y}px) scale(0.35)` }, {}], { duration: GROW.ms, delay: Math.min(GROW.most, order * GROW.step), easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" })
+        return () => animation.cancel()
+        // O ponto de partida é o do momento em que o item entrou.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [order])
+    return order === undefined ? undefined : true
 }
 
 export function Section({ title, hint, children, className }: { title: string; hint?: string; children: ReactNode; className?: string }) {

@@ -21,6 +21,8 @@ import type { Library } from "../../../scenes/schema"
 import { AttachmentPicker } from "../../journal/AttachmentPicker"
 import { JournalMentionsProvider } from "../../journal/entity/entity-context"
 import { CampaignJournalTargetLink } from "../../journal/journal-navigation"
+import { ChapterBrief, SessionPlan } from "../chapters/ChapterBrief"
+import { ChapterBadge } from "../chapters/ChapterRuns"
 import { usePreparationNavigation } from "../preparation-navigation"
 import { EntryField, MilestoneField, RequirementsField } from "./plan-fields"
 import { useTimeline, useTimelineActions, type TimelineDraft } from "./timeline-context"
@@ -99,6 +101,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         {current && <NowBadge />}
                         <StageBadge stage={stages.get(node.id)!} />
+                        <ChapterBadge node={node} />
                     </div>
                 </div>
                 <Button
@@ -142,6 +145,8 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                             <Textarea id={id("summary")} value={value.summary} rows={4} maxLength={PLAN_LIMITS.text} readOnly={!editable} onChange={(event) => onChange({ summary: event.target.value })} />
                         </Field>
                         {node.kind === "chapter" && <LevelsField id={id("levels")} value={value.levels} editable={editable} onChange={(levels) => onChange({ levels })} />}
+                        {node.kind === "chapter" && <ChapterBrief node={node} brief={value.brief} known={known} onChange={(brief, picked) => onChange({ brief }, picked)} />}
+                        {node.kind === "session" && <SessionPlan node={node} />}
                         <Section title="Intenção">
                             <GlassSelector size="sm" value={value.status} disabled={!editable} layoutId={id("status")} options={PLAN_STATUSES.map((status) => ({ value: status, label: PLAN_STATUS_LABELS[status] }))} onChange={(status) => onChange({ status: status as PlanStatus })} />
                         </Section>

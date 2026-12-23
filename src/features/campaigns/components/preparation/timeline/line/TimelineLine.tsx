@@ -8,7 +8,7 @@ import { lineExtent, lineRange, lineSizes, LINE_STEP } from "../../../../plan/li
 import { describeMark, lineDetail, lineLabels, lineMarks, LINE_GAP, markOf, neighborMark, previewOf, type LineMark } from "../../../../plan/line-view"
 import type { PlanDirection } from "../../../../plan/view"
 import { CameraControls } from "../CameraControls"
-import { useTimeline, useTimelineActions } from "../timeline-context"
+import { useTimeline, useTimelineActions, useTimelineChapters } from "../timeline-context"
 import { LinePoint } from "./LinePoint"
 import { LinePreview } from "./LinePreview"
 import { LineChapters, LineOptions, LineTracks } from "./LineTracks"
@@ -62,7 +62,9 @@ function useSize() {
 export function TimelineLine({ selected, right, memory, memoryKey, className, children, ref }: TimelineLineProps) {
     const { content, tree, stages, issues } = useTimeline()
     const { menu, open } = useTimelineActions()
+    const chapters = useTimelineChapters()
     const line = useMemo(() => campaignLine(content), [content])
+    const growing = chapters?.growth ? (line.chapters.find((chapter) => chapter.id === chapters.growth!.chapterId)?.start ?? null) : null
     const gap = useMediaQuery("(pointer: coarse)") ? LINE_GAP.coarse : LINE_GAP.fine
     const [size, measure] = useSize()
     const root = useRef<HTMLDivElement>(null)
@@ -167,12 +169,13 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
     const onPin = useCallback(
         (next: LineMark, event: MouseEvent) => {
             setCursor(next.id)
+            if (chapters?.picking) return chapters.pick(next.id)
             if (pinned && mark?.id === next.id) return close()
             pin(next)
             // Clique sem ponteiro é do leitor de tela ou do teclado: o foco entra na prévia.
             if (event.detail === 0) setEntering(`${next.id}:${Date.now()}`)
         },
-        [pin, close, pinned, mark],
+        [pin, close, pinned, mark, chapters],
     )
 
     const zoomBy = (factor: number, animated: boolean) => {
@@ -190,7 +193,8 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
                 reveal(next)
                 goTo(next, false)
             }
-        } else if ((event.key === "Enter" || event.key === " ") && focused) {
+        } else if ((event.key === "Enter" || event.key === " ") && chapters?.picking) chapters.pick(at)
+        else if ((event.key === "Enter" || event.key === " ") && focused) {
             pin(focused)
             setEntering(`${at}:${event.timeStamp}`)
         } else if (event.key === "Escape" && selected) {
@@ -337,6 +341,7 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
                                         selected={item.id === selected}
                                         current={item.id === current}
                                         rank={line.points.get(item.id)!.rank}
+                                        origin={growing === null ? null : growing * scale}
                                         onEnter={onEnter}
                                         onLeave={onLeave}
                                         onFocus={onFocus}

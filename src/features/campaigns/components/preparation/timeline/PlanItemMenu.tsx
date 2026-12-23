@@ -2,11 +2,12 @@
 
 import { useRef } from "react"
 import { createPortal } from "react-dom"
-import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Sparkles, Trash2 } from "lucide-react"
 import { DropdownMenuSeparator } from "@radix-ui/react-dropdown-menu"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
 import { childKindsOf, PLAN_KIND_LABELS } from "../../../plan/constants"
-import { useTimeline, useTimelineActions } from "./timeline-context"
+import { canPrepare, runNotice } from "../../../chapters/view"
+import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
 import { PLAN_ICONS } from "./timeline-ui"
 
 export interface MenuState {
@@ -21,6 +22,7 @@ const Separator = () => <DropdownMenuSeparator className="my-1 h-px bg-white/10"
 export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: () => void }) {
     const { tree, content } = useTimeline()
     const { editable, open, add, branch, ask, run } = useTimelineActions()
+    const chapters = useTimelineChapters()
     const origin = useRef<Element | null>(typeof document === "undefined" ? null : document.activeElement)
     // O menu prende o foco enquanto está aberto: o que leva o foco a outro lugar espera ele fechar.
     const after = useRef<(() => void) | null>(null)
@@ -33,6 +35,7 @@ export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: ()
     const siblings = tree.childrenOf(node.parentId)
     const current = content.currentNodeId === id
     const prepared = node.status === "prepared"
+    const preparation = chapters?.runs.get(id)
     const move = (index: number) => void run([{ type: "move", id, parentId: node.parentId, index }])
     return (
         <GlassDropdownMenu open onOpenChange={(next) => !next && onClose()}>
@@ -56,6 +59,16 @@ export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: ()
                 <GlassDropdownMenuItem onSelect={() => later(() => open(id))}>
                     <PanelRight aria-hidden /> Abrir detalhes
                 </GlassDropdownMenuItem>
+                {preparation && (
+                    <GlassDropdownMenuItem onSelect={() => later(() => chapters!.review(id))}>
+                        <Sparkles aria-hidden /> {runNotice(preparation) === "ready" ? "Revisar preparação" : "Abrir preparação"}
+                    </GlassDropdownMenuItem>
+                )}
+                {chapters?.editable && canPrepare(node) && preparation?.state !== "running" && (
+                    <GlassDropdownMenuItem onSelect={() => later(() => chapters.prepare([id]))}>
+                        <Sparkles aria-hidden /> {preparation ? "Preparar de novo…" : "Preparar capítulo…"}
+                    </GlassDropdownMenuItem>
+                )}
                 {editable && (
                     <>
                         {childKindsOf(node.kind).length > 0 && <Separator />}

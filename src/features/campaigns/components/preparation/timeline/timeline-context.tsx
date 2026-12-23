@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useContext, useMemo } from "react"
+import type { ChapterRunDto } from "../../../chapters/dto"
 import type { PlanRun } from "../../../hooks/useCampaignPlan"
 import type { JournalMentionDto } from "../../../journal/types"
 import type { PlanKind } from "../../../plan/constants"
@@ -90,10 +91,29 @@ export interface TimelineActions {
     /** Itens com texto não salvo. */
     unsaved: ReadonlySet<string>
 }
+
+/** A preparação dos capítulos vista da linha do tempo (DND-129). Nula onde não se prepara: numa versão antiga ou na proposta da campanha. */
+export interface TimelineChapters {
+    runs: ReadonlyMap<string, ChapterRunDto>
+    /** Dá para pedir uma preparação agora. */
+    editable: boolean
+    /** Escolhe o que preparar, começando por estes capítulos. */
+    prepare: (ids: readonly string[]) => void
+    review: (id: string) => void
+    /** Escolha em lote: enquanto não é nula, clicar num item marca o capítulo dele. */
+    picking: ReadonlySet<string> | null
+    pick: (id: string) => void
+    /** O que acabou de entrar no capítulo, na ordem em que aparece. */
+    growth: { chapterId: string; order: ReadonlyMap<string, number> } | null
+    /** Quanto o grupo joga, em minutos. */
+    target: number | null
+}
 const Model = createContext<TimelineModel | null>(null)
 const Actions = createContext<TimelineActions | null>(null)
+const Chapters = createContext<TimelineChapters | null>(null)
 export const TimelineModelProvider = Model.Provider
 export const TimelineActionsProvider = Actions.Provider
+export const TimelineChaptersProvider = Chapters.Provider
 
 function required<T>(value: T | null): T {
     if (!value) throw new Error("Linha do tempo fora do contexto.")
@@ -101,3 +121,4 @@ function required<T>(value: T | null): T {
 }
 export const useTimeline = () => required(useContext(Model))
 export const useTimelineActions = () => required(useContext(Actions))
+export const useTimelineChapters = () => useContext(Chapters)
