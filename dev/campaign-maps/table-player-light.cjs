@@ -430,7 +430,8 @@ exports.run = async ({ pages, route, base, out, command, scene }) => {
     await me.down(385, 455)
     await me.slide(525, 455, 500)
     await me.up()
-    await settled(async () => (await exploration()).revision > before.revision, "exploração da soltura")
+    // A rota recusa a leitura quando a mesa muda no meio dela, como nesta gravação: tenta de novo.
+    await settled(async () => (await exploration())?.revision > before.revision, "exploração da soltura")
     check(true, "4. a exploração só cresce ao soltar")
 
     // 6 e F4. Mudar a parede encerra o arraste em curso, como antes desta tarefa: o token volta à posição gravada.
