@@ -13,10 +13,11 @@ import { instance } from "../materials/uploads"
 import { setHouseRules } from "../plan/house-rules"
 import { contentOf, planConflict, storePlan } from "../plan/plan"
 import { notifyPlan } from "../plan/realtime"
+import { aliveResources } from "../plan/references"
 import { snapshot } from "../plan/versions"
 import { planDocOf } from "../chapters/round"
 import { blockMissing, isPlayed, livedSession, playedScene, prepRunning, requireSession, sessionMissing } from "./access"
-import { loadPrepBlocks, scenesOf, storePrepBlocks } from "./blocks"
+import { blocksElsewhere, loadPrepBlocks, scenesOf, storePrepBlocks } from "./blocks"
 import { auditPrep, notifyPreps } from "./realtime"
 
 /** Versões do roteiro (DND-130): as que o mestre salva com nome e as cópias automáticas, com as cenas como estavam. */
@@ -30,7 +31,7 @@ export async function ensurePrep(campaignId: string, ownerId: string, sessionId:
     const now = Date.now()
     const pacing = (await planDocOf(campaignId, session))?.pacing
     const doc: SessionPrepDoc = {
-        _id: sessionId, campaignId, instance: instance(), ownerId, config: { minutes: pacing?.minutes ?? null, pace: pacing?.pace ?? "normal", freedom: "balanced", scopes: [], guidance: "" },
+        _id: sessionId, campaignId, instance: instance(), ownerId, config: { minutes: pacing?.minutes ?? null, pace: pacing?.pace ?? "normal", freedom: "balanced", scopes: [], guidance: "", manual: true },
         state: "ready", revision: 1, generation: 1, round: 0, batch: randomUUID(), waits: [], alone: [], context: null, wrote: [], progress: { stage: "scope", done: 0, total: 1 },
         gaps: [], trimmed: 0, attempts: 0, next: now, startedAt: now, updatedAt: now, lastVersion: 0,
     }
@@ -48,7 +49,7 @@ export async function snapshotPrep(campaignId: string, sessionId: string, kind: 
     const prep = await sessionPreps().findOneAndUpdate({ _id: sessionId, campaignId }, { $inc: { lastVersion: 1 }, $set: { savedAt: Date.now() } }, { session, returnDocument: "after", projection: { lastVersion: 1 } })
     if (!prep) throw sessionMissing()
     const version = prep.lastVersion
-    await sessionVersions().insertOne({ _id: randomUUID(), campaignId, sessionId, version, kind, name, scenes: scenes.map(({ id, title, summary, involved }) => ({ id, title, summary, involved })), blocks: [...blocks], createdAt: Date.now() }, { session })
+    await sessionVersions().insertOne({ _id: randomUUID(), campaignId, sessionId, version, kind, name, scenes: scenes.map(({ id, title, summary, involved, sceneId, imageId }) => ({ id, title, summary, involved, sceneId, imageId })), blocks: [...blocks], createdAt: Date.now() }, { session })
     if (kind !== "manual") {
         const old = await sessionVersions().find({ campaignId, sessionId, kind: { $ne: "manual" } }, { session, projection: { _id: 1 } }).sort({ version: -1 }).skip(L.autoVersions).toArray()
         if (old.length) await sessionVersions().deleteMany({ _id: { $in: old.map((row) => row._id) } }, { session })
@@ -90,8 +91,12 @@ export async function loadPrepVersion(campaignId: string, sessionId: string, ver
     return doc
 }
 
+/** Os recursos que a versão tinha. O que saiu da campanha, ou que a cópia não guardou, não mexe no que a cena tem agora. */
+const linksOf = (scene: SessionVersionDoc["scenes"][number], alive: ReadonlySet<string>) =>
+    Object.fromEntries((["sceneId", "imageId"] as const).flatMap((key) => (scene[key] === null || (scene[key] && alive.has(scene[key])) ? [[key, scene[key]]] : []))) as { sceneId?: string | null; imageId?: string | null }
+
 /** As cenas como na versão. A que foi para outra sessão fica lá, e a que já foi jogada não muda. */
-function restoredScenes(before: PlanContent, sessionId: string, saved: SessionVersionDoc["scenes"]): { plan: PlanContent; scenes: Set<string> } {
+function restoredScenes(before: PlanContent, sessionId: string, saved: SessionVersionDoc["scenes"], alive: ReadonlySet<string>): { plan: PlanContent; scenes: Set<string> } {
     let plan = before
     const scenes = new Set<string>()
     const wanted = new Set(saved.map((scene) => scene.id))
@@ -100,7 +105,9 @@ function restoredScenes(before: PlanContent, sessionId: string, saved: SessionVe
         if (!wanted.has(node.id)) plan = applyPlan(plan, [{ type: "remove", id: node.id }])
     }
     let previous: string | null = null
-    for (const { id, title, summary, involved } of saved) {
+    for (const scene of saved) {
+        const { id, title, summary, involved } = scene
+        const links = linksOf(scene, alive)
         const node = plan.nodes.find((row) => row.id === id)
         if (node && node.parentId !== sessionId) continue
         const siblings = planTree(plan).childrenOf(sessionId).filter((row) => row.id !== id)
@@ -108,8 +115,8 @@ function restoredScenes(before: PlanContent, sessionId: string, saved: SessionVe
         previous = id
         if (node && isPlayed(before, id)) continue
         scenes.add(id)
-        if (node) plan = applyPlan(plan, [{ type: "move", id, parentId: sessionId, index }, { type: "update", id, changes: { title, summary, involved } }])
-        else plan = applyPlan(plan, [{ type: "add", id, kind: "scene", parentId: sessionId, index, changes: { title, summary, involved, status: "prepared" } }])
+        if (node) plan = applyPlan(plan, [{ type: "move", id, parentId: sessionId, index }, { type: "update", id, changes: { title, summary, involved, ...links } }])
+        else plan = applyPlan(plan, [{ type: "add", id, kind: "scene", parentId: sessionId, index, changes: { title, summary, involved, ...links, status: "prepared" } }])
     }
     return { plan, scenes }
 }
@@ -127,9 +134,12 @@ export async function restorePrepVersion(master: Master, sessionId: string, vers
         const script = await readScript(campaignId, sessionId, content, session)
         await snapshotPrep(campaignId, sessionId, "restore", script, session)
         await sessionPreps().updateOne({ _id: sessionId, campaignId }, { $set: { editedAt: Date.now() } }, { session })
+        const current = new Set(script.blocks.map((block) => block.id))
+        const elsewhere = await blocksElsewhere(campaignId, content, saved.blocks.flatMap((block) => (current.has(block.id) ? [] : [block.id])), session)
         if (blockId) {
             const old = saved.blocks.find((block) => block.id === blockId)
             if (!old) throw blockMissing()
+            if (elsewhere.has(blockId)) throw new DomainError(409, "Este trecho agora faz parte de outra sessão, que não muda. Leve-o de volta antes de restaurar.", "INVALID_STATE")
             const now = script.blocks.find((block) => block.id === blockId)
             const sceneId = now ? now.sceneId : old.sceneId
             if (sceneId && !script.scenes.some((scene) => scene.id === sceneId)) throw new DomainError(409, "A cena deste trecho não está mais na sessão. Restaure a sessão inteira.", "INVALID_STATE")
@@ -139,9 +149,10 @@ export async function restorePrepVersion(master: Master, sessionId: string, vers
             return { viewer }
         }
         if (content.nodes.some((node) => node.id === sessionId && node.entryId)) throw livedSession()
+        const resources = await aliveResources(campaignId, { scenes: saved.scenes.flatMap((scene) => scene.sceneId ?? []), images: saved.scenes.flatMap((scene) => scene.imageId ?? []) }, session)
         const { plan, scenes } = (() => {
             try {
-                return restoredScenes(content, sessionId, saved.scenes)
+                return restoredScenes(content, sessionId, saved.scenes, resources)
             } catch (error) {
                 throw error instanceof PlanError ? new DomainError(400, error.message, error.code) : error
             }
@@ -151,9 +162,10 @@ export async function restorePrepVersion(master: Master, sessionId: string, vers
         const clean = { ...plan, nodes: plan.nodes.map((node) => (scenes.has(node.id) ? { ...node, involved: node.involved.filter((id) => alive.has(id)) } : node)) }
         const lastVersion = await snapshot(viewer, doc.lastVersion + 1, "auto", content, session)
         await storePlan(viewer, doc, clean, { operation: `session:${randomUUID()}`, lastVersion, originalVersion: doc.originalVersion }, session)
-        // Fica como está o que é de uma cena já jogada; o resto volta inteiro.
+        // Fica como está o que é de uma cena já jogada ou que hoje está em outra sessão; o resto volta inteiro.
         const fixed = script.blocks.filter((block) => block.sceneId && isPlayed(content, block.sceneId))
-        const back = saved.blocks.filter((block) => !block.sceneId || scenes.has(block.sceneId))
+        const kept = new Set([...elsewhere, ...fixed.map((block) => block.id)])
+        const back = saved.blocks.filter((block) => !kept.has(block.id) && (!block.sceneId || scenes.has(block.sceneId)))
         await storePrepBlocks(campaignId, script.blocks, [...fixed, ...back], session)
         return { viewer }
     }).catch((error: { code?: number }) => {

@@ -9,8 +9,8 @@ import { ensurePrep, snapshotPrep } from "./versions"
  * Duas sessões unidas viram um roteiro só (DND-130), por qualquer tela que as una. O das cenas já vai com elas; o que era da sessão
  * que saiu entra depois do que a outra tinha, e a cópia de antes fica guardada nas duas.
  */
-export async function followSessions(campaignId: string, ownerId: string, before: PlanContent, after: PlanContent, session: ClientSession) {
-    const joined = joinedSessions(before, after)
+export async function followSessions(campaignId: string, ownerId: string, before: PlanContent, after: PlanContent, said: ReadonlyMap<string, string> | undefined, session: ClientSession) {
+    const joined = joinedSessions(before, after, said)
     if (!joined.size) return
     for (const [from, to] of joined) {
         const prep = await sessionPreps().findOne({ _id: from, campaignId }, { session })

@@ -90,10 +90,14 @@ export async function retryPrep(master: Master, sessionId: string, revision: num
     await announce(master, sessionId, "continuar")
 }
 
-export async function cancelPrep(master: Master, sessionId: string) {
+/** Só a rodada que o mestre vê: outra aba pode já ter começado uma nova. */
+export async function cancelPrep(master: Master, sessionId: string, revision: number) {
     const { campaignId } = master
-    const saved = await sessionPreps().updateOne({ _id: sessionId, campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
-    if (!saved.matchedCount) return
+    const saved = await sessionPreps().updateOne({ _id: sessionId, campaignId, revision, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
+    if (!saved.matchedCount) {
+        if (await sessionPreps().findOne({ _id: sessionId, campaignId, state: "running" }, { projection: { _id: 1 } })) throw prepConflict()
+        return
+    }
     // Quem esperava por esta segue já, sem ela.
     await sessionPreps().updateMany({ campaignId, waits: sessionId, state: "running", claim: { $exists: false } }, { $set: { next: Date.now() } })
     wakePreps()

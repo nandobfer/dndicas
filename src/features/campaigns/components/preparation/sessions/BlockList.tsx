@@ -26,7 +26,7 @@ export function BlockList({ sceneId, blocks, kinds, label, played = false }: { s
     const paced = [...blocks.map((block) => block.content.kind), ...fresh.map(([, draft]) => draft.content.kind)].includes("pace")
     const add = (kind: PrepBlockKind) => {
         const id = randomId()
-        setDraft(id, { sessionId, sceneId, title: PREP_BLOCK_LABELS[kind], content: emptyBlock(kind), base: null, picked: [], names: {} })
+        setDraft(id, { sessionId, sceneId, title: PREP_BLOCK_LABELS[kind], content: emptyBlock(kind), base: null, revision: null, picked: [], names: {} })
         show(id)
     }
     return (

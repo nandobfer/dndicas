@@ -73,11 +73,19 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
     const sessions = tree.sequence.filter((node) => node.kind === "session")
     const at = sessions.indexOf(session)
     const previous = sessions[at - 1]
-    const previousScenes = previous ? scenesOf(content, previous.id) : []
-    const [facts, blocks, previousBlocks, people] = await Promise.all([
+    // Num lote que pula sessões, a que acabou de ser preparada nem sempre é a vizinha: o roteiro dela entra à parte.
+    const ready = sessions.slice(0, Math.max(0, at)).findLast((node) => doc.waits.includes(node.id) && !doc.alone.includes(node.id))
+    const lead = ready === previous ? undefined : ready
+    const scriptOf = async (node: PlanNode | undefined) => {
+        if (!node) return ""
+        const own = scenesOf(content, node.id)
+        return scriptText(own, await loadPrepBlocks(campaignId, node.id, own.map((scene) => scene.id)), SIZE.plan / 2)
+    }
+    const [facts, blocks, previousScript, leadScript, people] = await Promise.all([
         readFacts(campaignId, content),
         loadPrepBlocks(campaignId, sessionId, scenes.map((scene) => scene.id)),
-        previous ? loadPrepBlocks(campaignId, previous.id, previousScenes.map((scene) => scene.id)) : [],
+        scriptOf(previous),
+        scriptOf(lead),
         peopleOf(campaignId, records),
     ])
     const party = new Set((await JournalEntries.distinct("_id", { campaignId, _id: { $in: facts.map((fact) => fact.entryId) }, "visibility.mode": "party" })).map(String))
@@ -122,7 +130,11 @@ export async function buildContext(doc: SessionPrepDoc, settings: CampaignStruct
         draft: state?.dirty ? stateText(state.draft) : "",
         master: fitRows([...alive.filter((block) => block.edited || block.locked).map((block) => blockLine(block)), ...manual.map((node) => nodeLine(node))], SIZE.master),
         story: cut(story ?? "", SIZE.story),
-        before: rows([fitRows(sessions.slice(0, Math.max(0, at - 1)).map((node) => nodeLine(node, 300)), SIZE.plan / 2, true), previous && rows([`Sessão anterior: ${nodeLine(previous, 1200)}`, scriptText(previousScenes, previousBlocks, SIZE.plan / 2)])]),
+        before: rows([
+            fitRows(sessions.slice(0, Math.max(0, at - 1)).map((node) => nodeLine(node, 300)), SIZE.plan / 2, true),
+            lead && rows([`Preparada agora, antes desta e com outras no meio: ${nodeLine(lead, 1200)}`, leadScript]),
+            previous && rows([`Sessão anterior: ${nodeLine(previous, 1200)}`, previousScript]),
+        ]),
         after: fitRows(sessions.slice(at + 1).map((node) => nodeLine(node, 400)), SIZE.plan / 2),
         party: people.map((person) => person.line).join("\n"),
         characters: people.map(({ id, name, text }) => ({ id, name, text, seen: spotlight.get(id)!.seen, low: spotlight.get(id)!.low })),

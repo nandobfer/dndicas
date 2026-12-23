@@ -110,7 +110,7 @@ export function useSessionPrepActions(campaignId: string) {
         start: (input: PrepStartInput) => send("start", input),
         houseRules: (houseRules: string) => send("house-rules", { houseRules }),
         retry: (id: string, seen: number) => send(`${id}/retry`, undefined, seen),
-        cancel: (id: string) => send(`${id}/cancel`),
+        cancel: (id: string, seen: number) => send(`${id}/cancel`, undefined, seen),
         rewrite: (id: string, seen: number, input: RewriteInput) => send(`${id}/rewrite`, input, seen),
         addBlock: (id: string, input: BlockAddInput) => send(`${id}/blocks`, input),
         block: (id: string, block: { id: string; revision: number }, command: BlockCommand) => send(`${id}/blocks/${block.id}`, command, block.revision),

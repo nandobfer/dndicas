@@ -24,7 +24,7 @@ interface Wanted {
     /** Texto e dados que a ficha nova recebe. */
     fill: Partial<JournalEntryInput>
 }
-const bodyOf = (content: PrepContent) => fieldsOf(content.kind).flatMap(({ key, label }) => (fieldValue(content, key) ? [`**${label}:** ${fieldValue(content, key)}`] : [])).join("\n\n")
+const bodyOf = (content: PrepContent) => fieldsOf(content.kind).flatMap(({ key, label }) => (fieldValue(content, key) ? [`**${label}:**${/^[>|#]/.test(fieldValue(content, key)) ? "\n\n" : " "}${fieldValue(content, key)}`] : [])).join("\n\n")
 const encounterDetails = (content: Extract<PrepContent, { kind: "encounter" }>) => ({
     ...emptyDetails(),
     participants: [...new Map(content.participants.flatMap(({ ref, count }) => (ref && (ref.type === "entry" || ref.kind === "monster") ? [[ref.id, { kind: ref.type === "entry" ? ("entry" as const) : ("monster" as const), id: ref.id, count }] as const] : []))).values()],

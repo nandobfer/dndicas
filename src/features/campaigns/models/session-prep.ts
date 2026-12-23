@@ -11,7 +11,8 @@ import type { ChapterContext, ChapterScope } from "./chapters"
  * do plano da campanha; aqui fica o que está escrito nelas.
  */
 
-export type PrepConfig = PlanPacing & { freedom: StructureFreedom; scopes: ChapterScope[]; guidance: string }
+/** `manual`: o mestre escreveu sem passar pela janela de preparar, então os trechos ainda não foram escolhidos. */
+export type PrepConfig = PlanPacing & { freedom: StructureFreedom; scopes: ChapterScope[]; guidance: string; manual?: boolean }
 
 /** O que a campanha era quando a rodada começou. A retomada repete os mesmos pedidos, e o que já foi pago é reaproveitado. */
 export type PrepContext = Pick<ChapterContext, "now" | "draft" | "story" | "party" | "records" | "sources"> & {
@@ -85,7 +86,8 @@ export type SessionVersionDoc = {
     version: number
     kind: PrepVersionKind
     name: string
-    scenes: { id: string; title: string; summary: string; involved: string[] }[]
+    /** `sceneId` e `imageId`: a cena da mesa e a imagem ligadas. As cópias mais antigas não os têm. */
+    scenes: { id: string; title: string; summary: string; involved: string[]; sceneId?: string | null; imageId?: string | null }[]
     blocks: PrepBlock[]
     createdAt: number
 }

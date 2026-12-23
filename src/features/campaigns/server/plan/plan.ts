@@ -7,6 +7,7 @@ import { PLAN_LIMITS } from "../../plan/constants"
 import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
 import type { CampaignPlanDto, PlanContent, PlanEditDto, StoredPlanContent } from "../../plan/types"
+import { joinsOf } from "../../session-prep/arrange"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { followSessions } from "../session-prep/follow"
@@ -43,16 +44,18 @@ interface Stored {
     operation: string
     lastVersion: number
     originalVersion?: number | null
+    /** Sessões que esta gravação uniu a outra: de qual para qual. */
+    joined?: ReadonlyMap<string, string>
 }
 
-export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: CampaignPlanDoc | null, content: PlanContent, { operation, ...versions }: Stored, session: ClientSession) {
+export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: CampaignPlanDoc | null, content: PlanContent, { operation, joined, ...versions }: Stored, session: ClientSession) {
     if (Buffer.byteLength(JSON.stringify(content)) > MAX_BYTES) throw new DomainError(400, "O plano ficou grande demais. Encurte alguns textos.", "PLAN_LIMIT")
     const { campaignId, userId } = viewer
     const fields = { ...content, ...versions, lastOperation: operation, editedAt: new Date(), updatedBy: userId }
     if (before) {
         await CampaignPlans.updateOne({ campaignId, revision: before.revision }, { $set: fields, $inc: { revision: 1 } }, { session })
         // O roteiro de uma sessão unida a outra vai junto, seja qual for a tela que as uniu (DND-130).
-        await followSessions(campaignId, userId, contentOf(before), content, session)
+        await followSessions(campaignId, userId, contentOf(before), content, joined, session)
     }
     else await CampaignPlans.create([{ campaignId, ...fields, revision: 1 }], { session })
 }
@@ -83,7 +86,7 @@ export async function editPlan(campaignId: string, userId: string, revision: num
             if (originalVersion === null && before.nodes.length && commands.some(marks)) originalVersion = lastVersion = await snapshot(viewer, lastVersion + 1, "original", before, session)
             else if (commands.some((command) => command.type === "remove") || Date.now() - doc.editedAt.getTime() > PLAN_LIMITS.idleMs) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
         }
-        await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion }, session)
+        await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion, joined: joinsOf(commands) }, session)
         return { viewer, done: true, savedRevision: revision + 1 }
     })
     const { viewer, done, savedRevision } = await saving.catch((error: { code?: number }) => {

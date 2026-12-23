@@ -7,6 +7,8 @@ import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc } from "@/fea
 import { Characters } from "@/features/campaigns/models/preparation"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { structureStages } from "@/features/campaigns/models/structure"
+import { mergeCommands } from "@/features/campaigns/chapters/sessions"
+import { Assets } from "@/features/campaigns/models/media"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
 import { planTree } from "@/features/campaigns/plan/tree"
@@ -42,7 +44,7 @@ beforeEach(async () => {
     resetPreps()
     access.lost = false
     holdPrepWorker(true)
-    await Promise.all([sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), structureStages().deleteMany({}), AuditLog.deleteMany({}), AiConsumption.deleteMany({}), CampaignPlans.deleteMany({}), Characters.deleteMany({}), MonsterModel.collection.deleteMany({})])
+    await Promise.all([sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), structureStages().deleteMany({}), AuditLog.deleteMany({}), AiConsumption.deleteMany({}), CampaignPlans.deleteMany({}), Characters.deleteMany({}), Assets.deleteMany({}), MonsterModel.collection.deleteMany({})])
 })
 
 const api = caller("session-prep", sessionPrepRoute as unknown as Handler)
@@ -81,6 +83,7 @@ const seed = (...commands: PlanCommand[]) =>
 const sceneIn = (dto: SessionPrepDto, name: string) => dto.scenes.find((row) => row.title.endsWith(name))!
 type Row<K extends PrepBlockDto["content"]["kind"]> = PrepBlockDto & { content: PrepContentOf<K> }
 const blockIn = <K extends PrepBlockDto["content"]["kind"]>(dto: SessionPrepDto, kind: K, scene?: string) => dto.blocks.find((row) => row.content.kind === kind && (scene === undefined || row.sceneId === sceneIn(dto, scene).id)) as Row<K>
+const picture = async (campaignId = world.id) => String((await Assets.create({ campaignId, memberId: "m", createdBy: U.gm, name: "Mapa", mime: "image/png", size: 1, key: op(), origin: "upload", status: "ready" }))._id)
 const goblin = async () => String((await MonsterModel.collection.insertOne({ name: "Goblin", originalName: "Goblin", status: "active" } as never)).insertedId)
 
 describe("acesso", () => {
@@ -293,10 +296,77 @@ describe("lote", () => {
     it("parar libera quem esperava e o que já foi escrito não entra", async () => {
         await seed()
         await start([ONE, TWO])
-        await read(api(`${ONE}/cancel`, "POST", {}))
+        await post("cancel")
         await work()
         expect((await list()).sessions.map((row) => row.run?.state)).toEqual(["canceled", "ready", undefined])
         expect((await load()).scenes).toEqual([])
+    })
+})
+
+describe("lote com sessões no meio", () => {
+    it("a terceira parte do roteiro da primeira, sem confundi-la com a segunda, que fica intacta", async () => {
+        await seed()
+        const before = await load(TWO)
+        await run([ONE, THREE])
+        const known = block(promptsOf("outline")[1]!, "sessoes_anteriores")
+        expect(known).toContain("Alguém os segue")
+        expect(known.indexOf("Preparada agora")).toBeLessThan(known.indexOf("Sessão anterior: "))
+        expect(known.slice(known.indexOf("Sessão anterior: "))).toContain("Noite 2")
+        const after = await load(TWO)
+        expect([after.run, after.scenes, after.blocks]).toEqual([before.run, before.scenes, before.blocks])
+    })
+
+    it("parar com a tela atrasada não derruba a rodada nova", async () => {
+        await seed()
+        await start([ONE])
+        const seen = (await load()).run!.revision
+        await post("cancel")
+        await start([ONE])
+        expect((await read(api(`${ONE}/cancel`, "POST", {}, { rev: seen }), 409)).code).toBe("REVISION_CONFLICT")
+        expect((await load()).run!.state).toBe("running")
+        await post("cancel")
+        expect((await load()).run!.state).toBe("canceled")
+    })
+})
+
+describe("o que serve de fonte", () => {
+    const bare = () => CampaignPlans.create({ campaignId: world.id, ...plan(add("Capítulo", "chapter"), add("Noite 1", "session", "Capítulo")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
+
+    it("sem material nem resumo, o que o grupo já viveu basta, também no modo Fiel", async () => {
+        const told = await addEntry({ kind: "event", title: "Chegamos à vila", body: "O grupo chegou a Vallaki.", visibility: { mode: "party", memberIds: [] } })
+        await publishEntry(told.id, told.revision)
+        await bare()
+        ai.answers.outline = (prompt) => {
+            const cite = block(prompt, "fatos").split("\n").find((row) => row.includes("Vallaki"))!.split(" | ")[0]!
+            return { scenes: [{ is: null, title: "Vallaki", type: "social", required: true, minutes: 60, summary: [{ text: "O grupo está em Vallaki.", cites: [cite], invented: false }], involved: [], covers: [] }], clues: [] }
+        }
+        ai.answers.scene = (prompt) => {
+            const cite = block(prompt, "fatos").split("\n").find((row) => row.includes("Vallaki"))!.split(" | ")[0]!
+            return { development: [{ text: "A vila observa o grupo.", cites: [cite], invented: false }] }
+        }
+        const dto = await run([ONE], { freedom: "faithful" })
+        expect(dto.run).toMatchObject({ state: "ready", failure: null })
+        expect(blockIn(dto, "development").content.text).toBe("A vila observa o grupo.")
+    })
+
+    it("sem nada em lugar nenhum, avisa e não gasta", async () => {
+        await bare()
+        const dto = await run()
+        expect(dto.run).toMatchObject({ state: "failed", failure: expect.any(String) })
+        expect(ai.generate).not.toHaveBeenCalled()
+    })
+
+    it("a lista traz os trechos da última preparação, e escolher nenhum também conta", async () => {
+        const book = await addMaterial(world.id, "Livro", BOOK)
+        await seed()
+        const scopesOf = async () => (await list()).sessions.map((row) => row.scopes)
+        expect(await scopesOf()).toEqual([null, null, null])
+        const scope = { materialId: book, from: 1, to: 1 }
+        await run([ONE], { sessions: [{ id: ONE, revision: 0, scopes: [scope] }] })
+        await run([TWO], { sessions: [{ id: TWO, revision: 0, scopes: [] }] })
+        // Escrever à mão não é escolher as fontes.
+        await onScene({ type: "add", id: randomUUID(), title: "Cena", index: null }, 200, THREE)
+        expect(await scopesOf()).toEqual([[scope], [], null])
     })
 })
 
@@ -488,6 +558,55 @@ describe("edição", () => {
         expect(blockIn(await load(), "opening").content.text).toBe("Aba 1.")
     })
 
+    it("restaurar não tira de outra sessão o trecho que foi para ela", async () => {
+        await seed()
+        const first = await run()
+        await post("versions", { name: "Antes" })
+        const moved = blockIn(first, "development", "chegada")
+        const target = sceneIn(first, "desvio").id
+        await onBlock(moved, { type: "move", sceneId: target, index: 0 })
+        await edit({ type: "move", id: target, parentId: TWO, index: null })
+        const there = (dto: SessionPrepDto) => dto.blocks.find((row) => row.id === moved.id)
+        expect(there(await load(TWO))).toMatchObject({ sceneId: target })
+        const { version } = ((await read(api(`${ONE}/versions`))) as PrepVersionDto[]).find((row) => row.name === "Antes")!
+        expect((await post(`versions/${version}/restore`, { blockId: moved.id }, 409)).code).toBe("INVALID_STATE")
+        const back = await post(`versions/${version}/restore`, { blockId: null })
+        expect(there(back)).toBeUndefined()
+        expect(blockIn(back, "opening")).toBeTruthy()
+        expect(there(await load(TWO))).toMatchObject({ sceneId: target, content: moved.content })
+    })
+
+    it("a cena removida volta com a imagem que tinha, se ela ainda existir", async () => {
+        const [kept, lost] = [await picture(), await picture()]
+        await seed(add("Com mapa", "scene", "Noite 1", { imageId: kept }), add("Sem mapa", "scene", "Noite 1", { imageId: lost }))
+        for (const name of ["Com mapa", "Sem mapa"]) await onScene({ type: "remove", id: P(name) })
+        await Assets.deleteOne({ _id: lost })
+        const imageOf = async (name: string) => (await content()).nodes.find((node) => node.id === P(name))?.imageId ?? null
+        expect(await imageOf("Com mapa")).toBeNull()
+        const oldest = ((await read(api(`${ONE}/versions`))) as PrepVersionDto[]).at(-1)!
+        expect((await post(`versions/${oldest.version}/restore`, { blockId: null })).scenes).toHaveLength(2)
+        expect([await imageOf("Com mapa"), await imageOf("Sem mapa")]).toEqual([kept, null])
+    })
+
+    it("guarda galeria e cartão no texto, com a imagem para mostrar, e recusa a de outra campanha", async () => {
+        const [own, foreign] = [await picture(), await picture(world.other)]
+        const mira = await addEntry({ title: "Mira" })
+        await seed()
+        const id = randomUUID()
+        const gallery = (image: string) => `> [!galeria] Vistas\n> - ![Mapa](#diario-imagem:${image})\n\n> [!cartoes] Quem\n> - [Mira](#diario:npc:${mira.id})`
+        const write = (text: string, status = 200) => read(api(`${ONE}/blocks`, "POST", { id, sceneId: null, index: null, content: { ...emptyBlock("opening"), text } }), status) as Promise<SessionPrepDto>
+        await write(gallery(foreign), 400)
+        await write(gallery(own))
+        const dto = await load()
+        expect(blockIn(dto, "opening").content.text).toBe(gallery(own))
+        expect(dto.images).toEqual([expect.objectContaining({ id: own, name: "Mapa", url: expect.stringContaining(`/media/${own}/file`) })])
+        expect(dto.entries).toEqual([expect.objectContaining({ id: mira.id })])
+        // A imagem que saiu da biblioteca depois não impede de mexer no resto do texto.
+        await Assets.deleteOne({ _id: own })
+        await onBlock(blockIn(dto, "opening"), { type: "edit", content: { ...blockIn(dto, "opening").content, text: `${gallery(own)}\n\nMais.` } })
+        expect((await load()).images).toEqual([])
+    })
+
     it("volta só um trecho e nunca muda a cena já jogada", async () => {
         const told = await addEntry({ kind: "event", title: "A chegada", visibility: { mode: "party", memberIds: [] } })
         await seed()
@@ -534,6 +653,18 @@ describe("o roteiro acompanha o plano", () => {
         expect(joined.blocks.filter((row) => row.content.kind === "hook")).toHaveLength(2)
         expect(new Set(joined.blocks.filter((row) => !row.sceneId).map((row) => row.order)).size).toBe(joined.blocks.filter((row) => !row.sceneId).length)
         expect(await sessionVersions().countDocuments({ sessionId: ONE })).toBeGreaterThan(0)
+    })
+})
+
+describe("unir sessões sem cenas", () => {
+    it("o que estava só no começo e no fim da segunda entra no roteiro da primeira", async () => {
+        await seed()
+        for (const [id, text] of [[ONE, "Da primeira."], [TWO, "Da segunda."]] as const) for (const kind of ["opening", "hook"] as const) await read(api(`${id}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock(kind), text } }))
+        await edit(...mergeCommands(await content(), ONE))
+        const joined = await load()
+        expect(joined.blocks.filter((row) => row.content.kind === "hook").map((row) => (row as Row<"hook">).content.text).sort()).toEqual(["Da primeira.", "Da segunda."])
+        expect(joined.blocks.filter((row) => row.content.kind === "opening")).toHaveLength(2)
+        await read(api(TWO), 404)
     })
 })
 

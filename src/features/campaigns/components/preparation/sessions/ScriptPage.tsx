@@ -12,8 +12,9 @@ import { useSessionPrep, type SessionPrepActions } from "../../../hooks/useCampa
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { formatPlace } from "../../../materials/references"
 import { SESSION_BLOCKS, START_BLOCKS } from "../../../session-prep/constants"
-import type { SessionPrepDto, SessionPrepsDto } from "../../../session-prep/dto"
-import { prepContentSchema } from "../../../session-prep/schema"
+import type { PrepBlockDto, SessionPrepDto, SessionPrepsDto } from "../../../session-prep/dto"
+import { sameContent } from "../../../session-prep/merge"
+import { prepContentSchema, type PrepContent } from "../../../session-prep/schema"
 import { timeText } from "../../../session-prep/timing"
 import { isBlank } from "../../../session-prep/types"
 import { prepNotice, sessionEnds } from "../../../session-prep/view"
@@ -48,7 +49,7 @@ export interface ScriptPageProps {
     drafts: ReadonlyMap<string, ScriptDraft>
     setDraft: SetDraft
     /** Um rascunho foi salvo; o que mudou nele enquanto isso continua por salvar. */
-    onSaved: (id: string, sent: ScriptDraft) => void
+    onSaved: (id: string, sent: ScriptDraft, saved: PrepContent) => void
     onPrepare: (before?: SessionPrepDto["config"]) => void
 }
 
@@ -110,7 +111,7 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
             target?.scrollIntoView({ block: "start" })
         })
     }, [])
-    const save = async (id: string) => {
+    const save = async (id: string, over?: PrepBlockDto) => {
         const draft = drafts.get(id)
         if (!draft || sending) return
         const parsed = prepContentSchema.safeParse(draft.content)
@@ -119,9 +120,11 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
         fail(id, null)
         setSending(id)
         const block = blocks.find((row) => row.id === id)
-        const result = await (draft.base && block ? actions.block(session.id, block, { type: "edit", content: parsed.data }) : actions.addBlock(session.id, { id, sceneId: draft.sceneId, index: null, content: parsed.data }))
+        // Vale a revisão que ele via ao começar. A atual só serve se o texto salvo é o mesmo (mudou só a trava, por exemplo) ou se ele decidiu trocá-lo.
+        const seen = over?.revision ?? (block && draft.base && sameContent(block.content, draft.base) ? block.revision : (draft.revision ?? 1))
+        const result = await (draft.base && block ? actions.block(session.id, { id, revision: seen }, { type: "edit", content: parsed.data }) : actions.addBlock(session.id, { id, sceneId: draft.sceneId, index: null, content: parsed.data }))
         setSending(null)
-        if (result === "saved") onSaved(id, draft)
+        if (result === "saved") onSaved(id, draft, parsed.data)
     }
     const scope: ScriptScope = {
         campaignId: campaign.id,
@@ -136,7 +139,7 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
             setDraft(id, draft)
         },
         sending,
-        save: (id) => void save(id),
+        save: (id, over) => void save(id, over),
         errors,
         ask,
         show,

@@ -70,6 +70,7 @@ function ScopeFields({ campaignId, title, reset, scopes, onChange, onReset }: { 
     const page = (value: string) => Math.max(1, Math.trunc(Number(value)) || 1)
     return (
         <div className="space-y-2">
+            {!scopes.length && <p className="text-xs text-white/70">Nenhum trecho escolhido: a IA não lê os materiais.</p>}
             {scopes.map((row, i) => (
                 <div key={i} role="group" aria-label={`Trecho ${i + 1} de “${title}”`} className="flex flex-wrap items-center gap-2 text-xs text-white/60">
                     <div className="min-w-40 flex-1">

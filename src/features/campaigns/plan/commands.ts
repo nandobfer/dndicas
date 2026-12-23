@@ -144,6 +144,7 @@ function applyOne(content: PlanContent, command: PlanCommand): PlanContent {
         }
         case "remove": {
             const node = find(command.id)
+            if (command.into && (command.into === node.id || node.kind !== "session" || find(command.into).kind !== "session")) throw invalid("Uma sessão só se une a outra sessão.")
             const next = removed(content, new Set(planTree(content).subtreeOf(node.id).map((item) => item.id)))
             return { ...next, nodes: compact(next.nodes, node.parentId) }
         }

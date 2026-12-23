@@ -3,7 +3,7 @@
 import { createContext, useContext } from "react"
 import type { SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
 import type { JournalMentionDto } from "../../../journal/types"
-import type { SessionPrepDto } from "../../../session-prep/dto"
+import type { PrepBlockDto, SessionPrepDto } from "../../../session-prep/dto"
 import type { PrepContent } from "../../../session-prep/schema"
 
 /** Texto do mestre ainda não salvo. Mora fora da página: trocar de sessão ou de aba não o apaga. */
@@ -15,6 +15,8 @@ export interface ScriptDraft {
     content: PrepContent
     /** O trecho como ele o via ao começar a escrever, para avisar se mudar por outra janela; nulo, trecho novo. */
     base: PrepContent | null
+    /** Revisão que ele via ao começar a escrever; nula, trecho novo. */
+    revision: number | null
     /** Registros escolhidos agora, que o roteiro salvo ainda não cita. */
     picked: readonly JournalMentionDto[]
     /** Nomes do catálogo escolhidos agora. */
@@ -45,7 +47,8 @@ export interface ScriptScope {
     setDraft: SetDraft
     /** Trecho sendo salvo agora. */
     sending: string | null
-    save: (id: string) => void
+    /** `over`: a versão salva que ele viu e decidiu trocar pela dele. */
+    save: (id: string, over?: PrepBlockDto) => void
     /** Por que um trecho não foi salvo. */
     errors: ReadonlyMap<string, string>
     ask: (dialog: ScriptDialog) => void

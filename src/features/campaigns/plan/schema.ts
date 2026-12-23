@@ -80,7 +80,8 @@ export const planCommandSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("add"), id: planId, kind: z.enum(PLAN_KINDS), ...place, changes: planChangesSchema.extend({ title }) }),
     z.strictObject({ type: z.literal("update"), id: planId, changes: planChangesSchema }),
     z.strictObject({ type: z.literal("move"), id: planId, ...place }),
-    z.strictObject({ type: z.literal("remove"), id: planId }),
+    /** `into`: a sessão que passa a ser também esta, quando as duas são unidas. */
+    z.strictObject({ type: z.literal("remove"), id: planId, into: planId.optional() }),
     /** Com o `id` de um caminho que já existe, muda as pontas e o rótulo dele. */
     z.strictObject({ type: z.literal("connect"), path }),
     z.strictObject({ type: z.literal("disconnect"), id: planId }),

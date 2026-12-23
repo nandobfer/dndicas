@@ -1,6 +1,7 @@
 import type { ChaptersDto, ScopeDto } from "../chapters/dto"
+import type { ScopeInput } from "../chapters/schema"
 import type { PlanPacing } from "../chapters/types"
-import type { JournalMentionDto } from "../journal/types"
+import type { JournalAttachmentDto, JournalMentionDto } from "../journal/types"
 import type { StructureFreedom, StructureState } from "../structure/constants"
 import type { CostDto, StructureDto } from "../structure/dto"
 import type { PrepStage, PrepVersionKind } from "./constants"
@@ -40,6 +41,8 @@ export interface PrepSessionDto {
     /** Trechos escritos. */
     blocks: number
     timing: PrepTiming
+    /** Trechos das fontes que valeram na última preparação; vazio também é escolha. Nulo: nunca foi preparada. */
+    scopes: ScopeInput[] | null
     run: PrepRunDto | null
 }
 export type SessionPrepsDto = Pick<ChaptersDto, "campaignId" | "canEdit" | "ai" | "pacing" | "recent" | "party"> & {
@@ -72,6 +75,9 @@ export interface SessionPrepDto {
     /** Registros da campanha citados e nomes do catálogo (`tipo:id`). O que foi excluído não vem. */
     entries: JournalMentionDto[]
     catalog: Record<string, string>
+    /** Imagens da biblioteca que os textos mostram, e miniaturas do catálogo por `Tipo:id`. */
+    images: JournalAttachmentDto[]
+    catalogImages: Record<string, string>
     sources: StructureDto["sources"]
 }
 
@@ -89,4 +95,4 @@ export interface PrepVersionDto {
     scenes: number
     blocks: number
 }
-export type PrepVersionDetailDto = PrepVersionDto & Pick<SessionPrepDto, "entries" | "catalog"> & { script: { scenes: Pick<PrepSceneDto, "id" | "title" | "summary">[]; blocks: PrepBlockDto[] } }
+export type PrepVersionDetailDto = PrepVersionDto & Pick<SessionPrepDto, "entries" | "catalog" | "images" | "catalogImages"> & { script: { scenes: Pick<PrepSceneDto, "id" | "title" | "summary">[]; blocks: PrepBlockDto[] } }

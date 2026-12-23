@@ -12,6 +12,7 @@ import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { PREP_LIMITS } from "../../../session-prep/constants"
 import type { PrepSessionDto, SessionPrepDto, SessionPrepsDto } from "../../../session-prep/dto"
 import { sameContent } from "../../../session-prep/merge"
+import type { PrepContent } from "../../../session-prep/schema"
 import { timeText, timingWarning } from "../../../session-prep/timing"
 import { prepNotice } from "../../../session-prep/view"
 import type { Campaign } from "../../../types"
@@ -49,14 +50,14 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
         [],
     )
     const onSaved = useCallback(
-        (id: string, sent: ScriptDraft) =>
+        (id: string, sent: ScriptDraft, saved: PrepContent) =>
             setDrafts((before) => {
                 const now = before.get(id)
                 if (!now) return before
                 const map = new Map(before)
                 // O que ele escreveu enquanto salvava continua por salvar, agora sobre o que foi salvo.
                 if (sameContent(now.content, sent.content)) map.delete(id)
-                else map.set(id, { ...now, base: sent.content })
+                else map.set(id, { ...now, base: saved })
                 return map
             }),
         [],

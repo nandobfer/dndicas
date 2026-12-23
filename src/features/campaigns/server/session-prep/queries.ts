@@ -1,5 +1,7 @@
+import { withBasePath } from "@/lib/base-path"
 import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
 import { isLived } from "../../chapters/sessions"
+import type { JournalAttachmentDto } from "../../journal/types"
 import type { PrepBlockDto, PrepEstimateDto, PrepRunDto, PrepVersionDetailDto, PrepVersionDto, SessionPrepDto, SessionPrepsDto } from "../../session-prep/dto"
 import { PREP_FAILURES, PREP_STAGES } from "../../session-prep/constants"
 import type { PrepStartInput } from "../../session-prep/schema"
@@ -10,13 +12,14 @@ import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { materials } from "../../models/materials"
 import { Assets } from "../../models/media"
 import { Scenes } from "../../models/scenes"
+import { bodyImages } from "../../journal/blocks"
 import { sessionBlocks, sessionPreps, type SessionPrepDoc, type SessionVersionDoc } from "../../models/session-prep"
 import { structureStages } from "../../models/structure"
 import { planTree } from "../../plan/tree"
 import { partyDto, recentOf, scopeDtos } from "../chapters/queries"
 import { planDocOf } from "../chapters/round"
 import { scopeBlocks } from "../chapters/scope"
-import { catalogNames } from "../journal/catalog"
+import { catalogImages, catalogNames } from "../journal/catalog"
 import { mentionDtos } from "../journal/dto"
 import { journalLinkTargets } from "../journal/markdown"
 import { loadViewer } from "../journal/visibility"
@@ -74,6 +77,8 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     // A leitura da lista não traz o contexto: aqui ele só diz se a sessão já saiu da espera.
     const started = new Set((await sessionPreps().find({ campaignId, context: { $ne: null } }, { projection: { _id: 1 } }).toArray()).map((doc) => doc._id))
     const byId = new Map(docs.map((doc) => [doc._id, doc]))
+    const cited = [...new Set(docs.flatMap((doc) => doc.config.scopes.map((scope) => scope.materialId)))]
+    const library = new Set(cited.length ? (await materials().find({ campaignId, _id: { $in: cited } }, { projection: { _id: 1 } }).toArray()).map((row) => row._id) : [])
     return {
         campaignId,
         canEdit: master.status === "active",
@@ -98,6 +103,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
                 scenes: scenes.length,
                 blocks: own.length,
                 timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: doc?.config.minutes ?? plan?.pacing?.minutes ?? null }),
+                scopes: doc && !doc.config.manual ? doc.config.scopes.flatMap(({ materialId, from, to }) => (library.has(materialId) ? [{ materialId, from, to }] : [])) : null,
                 run: doc ? runDto({ ...doc, context: null }, paid, waiting) : null,
             }]
         }),
@@ -108,13 +114,21 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
 async function citedOf(master: Master, blocks: readonly PrepBlock[], extra: readonly string[] = []) {
     const contents = blocks.flatMap((block) => [block.content, ...(block.suggestion ? [block.suggestion.content] : [])])
     const refs = contents.flatMap(refsOf)
-    const ids = [...new Set([...extra, ...refs.flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])), ...contents.flatMap(textsOf).flatMap((text) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : [])))])].filter((id) => /^[a-f0-9]{24}$/.test(id))
-    const [viewer, docs, names] = await Promise.all([
+    const texts = contents.flatMap(textsOf)
+    const shown = [...new Set(texts.flatMap(bodyImages))]
+    const ids = [...new Set([...extra, ...refs.flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])), ...texts.flatMap((text) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : [])))])].filter((id) => /^[a-f0-9]{24}$/.test(id))
+    const [viewer, docs, names, assets, thumbnails] = await Promise.all([
         loadViewer(master.campaignId, master.userId),
         ids.length ? JournalEntries.find({ campaignId: master.campaignId, deletedAt: null, _id: { $in: ids } }).select({ kind: 1, visibility: 1, "draft.title": 1, "draft.status": 1, "draft.subject": 1, "draft.attachments": 1, "publication.version": 1 }).lean<JournalEntryDoc[]>() : [],
         catalogNames(refs.flatMap((ref) => (ref.type === "catalog" ? [{ kind: ref.kind, id: ref.id }] : []))),
+        shown.length ? Assets.find({ campaignId: master.campaignId, status: "ready", mime: /^image\//, _id: { $in: shown } }).select({ name: 1, mime: 1, thumbnail: 1 }).lean() : [],
+        catalogImages(texts),
     ])
-    return { docs, entries: await mentionDtos(viewer, docs), catalog: Object.fromEntries([...names].map(([key, row]) => [key, row.name])) }
+    const images = assets.map((asset): JournalAttachmentDto => {
+        const url = withBasePath(`/api/campaigns/${master.campaignId}/media/${String(asset._id)}`)
+        return { id: String(asset._id), name: asset.name, mime: asset.mime, url: `${url}/file`, thumbnailUrl: asset.thumbnail ? `${url}/thumbnail` : null }
+    })
+    return { docs, entries: await mentionDtos(viewer, docs), catalog: Object.fromEntries([...names].map(([key, row]) => [key, row.name])), images, catalogImages: Object.assign({}, ...thumbnails) as Record<string, string> }
 }
 
 async function stockOf(campaignId: string, docs: readonly JournalEntryDoc[]): Promise<TableStock> {
@@ -154,6 +168,8 @@ export async function readPrep(master: Master, sessionId: string): Promise<Sessi
         timing: timingOf(scenes.map((scene) => scene.id), blocks, config),
         entries: cited.entries,
         catalog: cited.catalog,
+        images: cited.images,
+        catalogImages: cited.catalogImages,
         sources: await sourcesDto(campaignId, traces.flatMap((row) => row.sources)),
     }
 }
@@ -167,8 +183,8 @@ export async function readPrepVersion(master: Master, sessionId: string, version
     requireSession(contentOf(await planDocOf(master.campaignId)), sessionId)
     const doc = await loadPrepVersion(master.campaignId, sessionId, version)
     const blocks = doc.blocks.filter((block) => !block.removed)
-    const { entries, catalog } = await citedOf(master, blocks, doc.scenes.flatMap((scene) => scene.involved))
-    return { ...versionDto(doc), entries, catalog, script: { scenes: doc.scenes.map(({ id, title, summary }) => ({ id, title, summary })), blocks: blocks.map(blockDto) } }
+    const { docs: _docs, ...cited } = await citedOf(master, blocks, doc.scenes.flatMap((scene) => scene.involved))
+    return { ...versionDto(doc), ...cited, script: { scenes: doc.scenes.map(({ id, title, summary }) => ({ id, title, summary })), blocks: blocks.map(blockDto) } }
 }
 
 /* ------------------------------------------------------------------ estimativa */

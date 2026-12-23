@@ -49,7 +49,7 @@ const run = (over: Partial<PrepRunDto> = {}): PrepRunDto => ({
     ...over,
 })
 const timing = { required: 120, optional: 30, target: 180, missing: 0, fit: "ok" as const }
-const session = (name: string, over: Partial<PrepSessionDto> = {}): PrepSessionDto => ({ id: P(name), title: name, summary: "", chapter: { id: P("Cripta"), title: "Cripta" }, lived: false, scenes: 0, blocks: 0, timing: { ...timing, required: 0, optional: 0 }, run: null, ...over })
+const session = (name: string, over: Partial<PrepSessionDto> = {}): PrepSessionDto => ({ id: P(name), title: name, summary: "", chapter: { id: P("Cripta"), title: "Cripta" }, lived: false, scenes: 0, blocks: 0, timing: { ...timing, required: 0, optional: 0 }, scopes: null, run: null, ...over })
 
 let list: SessionPrepsDto
 let detail: SessionPrepDto
@@ -90,13 +90,15 @@ beforeEach(() => {
         timing,
         entries: [],
         catalog: {},
+        images: [],
+        catalogImages: {},
         sources: { titles: {}, labels: {} },
     }
     http.get.mockImplementation(async (url: string) => {
         if (url === "/campaigns/c1/session-prep") return ok(list)
         if (url === path) return ok(detail)
         if (url === `${path}/versions`) return ok([{ version: 4, kind: "auto", name: "", createdAt: "2026-12-20T09:00:00Z", scenes: 2, blocks: 3 }])
-        if (url === `${path}/versions/4`) return ok({ version: 4, kind: "auto", name: "", createdAt: "2026-12-20T09:00:00Z", scenes: 2, blocks: 3, entries: [], catalog: {}, script: { scenes: detail.scenes, blocks: [block("runas", "Portão", 0, text("aloud", "Runas apagadas."))] } })
+        if (url === `${path}/versions/4`) return ok({ version: 4, kind: "auto", name: "", createdAt: "2026-12-20T09:00:00Z", scenes: 2, blocks: 3, entries: [], catalog: {}, images: [], catalogImages: {}, script: { scenes: detail.scenes, blocks: [block("runas", "Portão", 0, text("aloud", "Runas apagadas."))] } })
         return ok({ items: [], more: false })
     })
     http.post.mockImplementation(async (url: string, body: unknown) => {
@@ -163,6 +165,26 @@ describe("Sessões — escolher o que preparar", () => {
         expect(location.script).toBeNull()
     })
 
+    it("preparar de novo parte dos trechos da última vez, inclusive nenhum, até o mestre voltar aos citados", async () => {
+        const last = [{ materialId: P("Livro"), from: 12, to: 13 }]
+        list = { ...list, sessions: [session("Descida", { run: run(), scopes: last }), session("Ritual", { run: run({ sessionId: P("Ritual") }), scopes: [] })] }
+        await openList()
+        fireEvent.click(screen.getByRole("button", { name: "Preparar várias" }))
+        const bar = await screen.findByRole("region", { name: "Escolher sessões para preparar" })
+        for (const name of ["Descida", "Ritual"]) fireEvent.click(screen.getByRole("checkbox", { name: `Preparar “${name}”` }))
+        fireEvent.click(within(bar).getByRole("button", { name: "Continuar" }))
+        const dialog = await screen.findByRole("dialog", { name: "Preparar 2 sessões" })
+        expect(within(dialog).getByLabelText<HTMLInputElement>("Primeira página").value).toBe("12")
+        expect(within(dialog).getByText(/Nenhum trecho escolhido/)).toBeTruthy()
+        const chosen = () => (http.post.mock.calls.filter(([url]) => (url as string).endsWith("/estimate")).at(-1)![1] as { sessions: { scopes: unknown }[] }).sessions.map((row) => row.scopes)
+        await waitFor(() => expect(chosen()).toEqual([last, []]))
+        fireEvent.click(within(dialog).getAllByRole("button", { name: "Usar o que a sessão cita" })[0]!)
+        await waitFor(() => expect(chosen()).toEqual([null, []]))
+        await within(dialog).findByText(/Cerca de 8 pedidos à IA/)
+        fireEvent.click(within(dialog).getByRole("button", { name: "Preparar" }))
+        await waitFor(() => expect(http.post.mock.calls.find(([url]) => (url as string).endsWith("/start"))?.[1]).toMatchObject({ sessions: [{ scopes: null }, { scopes: [] }] }))
+    })
+
     it("mostra por quem cada uma espera, e a que falhou recomeça sozinha", async () => {
         list = { ...list, sessions: [session("Descida", { run: run({ state: "failed", failure: "O modelo não respondeu." }) }), session("Ritual", { run: run({ sessionId: P("Ritual"), state: "running", waiting: [P("Fuga")], finishedAt: null }) }), session("Fuga", { run: run({ sessionId: P("Fuga"), state: "running", progress: { stage: "scene", done: 2, total: 6 }, finishedAt: null }) })] }
         await openList()
@@ -171,7 +193,7 @@ describe("Sessões — escolher o que preparar", () => {
         fireEvent.click(within(card("Descida")).getByRole("button", { name: "Tentar de novo: Descida" }))
         await waitFor(() => expect(sent("retry")[0]?.seen).toBe("3"))
         fireEvent.click(within(card("Fuga")).getByRole("button", { name: "Parar: Fuga" }))
-        await waitFor(() => expect(http.post).toHaveBeenCalledWith(`/campaigns/c1/session-prep/${P("Fuga")}/cancel`, {}, undefined))
+        await waitFor(() => expect(http.post).toHaveBeenCalledWith(`/campaigns/c1/session-prep/${P("Fuga")}/cancel`, {}, { headers: { "If-Match": "3" } }))
     })
 
     it("abre o roteiro num endereço próprio e volta à lista", async () => {
@@ -226,12 +248,29 @@ describe("Sessões — o roteiro", () => {
         rejects = [conflict()]
         setBlock("runas", { content: text("aloud", "Runas de outra janela."), revision: 3 })
         fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(sent(`blocks/${P("runas")}`).at(-1)?.seen).toBe("2"))
         await screen.findByText(/Este trecho mudou enquanto você escrevia/)
         expect(screen.getByLabelText<HTMLTextAreaElement>("Texto").value).toBe("Minhas runas.")
         expect(screen.getByText("Runas de outra janela.")).toBeTruthy()
-        fireEvent.click(screen.getByRole("button", { name: "Salvar" }))
+        fireEvent.click(screen.getByRole("button", { name: "Salvar por cima" }))
         await waitFor(() => expect(sent(`blocks/${P("runas")}`).at(-1)?.seen).toBe("3"))
-        await waitFor(() => expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull())
+        await waitFor(() => expect(screen.queryByRole("button", { name: /^Salvar/ })).toBeNull())
+    })
+
+    it("se a tela se atualizar com o editor aberto, só troca o texto da outra janela se o mestre mandar", async () => {
+        await openScript()
+        fireEvent.click(screen.getByRole("button", { name: "Editar Leitura em voz alta" }))
+        fireEvent.change(screen.getByLabelText("Texto"), { target: { value: "Minhas runas." } })
+        setBlock("runas", { content: text("aloud", "Runas de outra janela."), revision: 3 })
+        // Qualquer ação traz o roteiro de agora.
+        await menu("Ações de Irmã Vela", "Bloquear para a IA")
+        await screen.findByText(/Este trecho mudou enquanto você escrevia/)
+        expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull()
+        fireEvent.submit(screen.getByLabelText("Texto").closest("form")!)
+        expect(sent(`blocks/${P("runas")}`)).toEqual([])
+        expect(screen.getByLabelText<HTMLTextAreaElement>("Texto").value).toBe("Minhas runas.")
+        fireEvent.click(screen.getByRole("button", { name: "Salvar por cima" }))
+        await waitFor(() => expect(sent(`blocks/${P("runas")}`)).toEqual([{ body: { type: "edit", content: text("aloud", "Minhas runas.") }, seen: "3" }]))
     })
 
     it("mostra a versão da IA ao lado do texto editado, e o mestre escolhe", async () => {

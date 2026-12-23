@@ -44,15 +44,32 @@ const rolesOf = (context: PrepContext) => new Map(context.records.map((record) =
 const factCodes = (rows: readonly string[]) => new Set(rows.map((code) => code.trim().toUpperCase()))
 const text = (content: string) => withoutJournalLinks(content)
 
+/** Fatos que os jogadores ainda não conhecem: nada lido em voz alta sai deles. */
+const PRIVATE = "só o mestre sabe"
+const byRow = (value: string) => value.replace(/\n+/g, "\n\n")
+/** O que a campanha já viveu e planejou antes desta sessão. */
+const livedTexts = ({ told, secret, now, draft, before }: PrepContext) =>
+    [
+        [byRow(told), "diário"],
+        [now, "situação atual"],
+        [byRow(secret), PRIVATE],
+        [draft, PRIVATE],
+        [byRow(before), "plano das sessões anteriores"],
+    ] as const
+
 /** Lê o trecho da sessão e junta o que se sabe do resto que interessa a ela. */
 const read = (job: PrepJob) => {
     const { config, context } = job.doc
-    const { session, story, sources, houseRules, covers, master, chapterBrief } = context!
+    const { session, story, sources, houseRules, covers, master, chapterBrief, characters } = context!
+    const lived = livedTexts(context!)
+    // A ficha dos personagens conta como ponto de partida, mas o texto dela só chega às oportunidades (`frame`).
     return readScope({
         prep: job.doc,
         sources,
-        texts: [[config.guidance, "orientação do mestre"], [session.summary, "resumo da sessão"], [session.chapterSummary, "resumo do capítulo"], [covers.map((row) => `${row.label} — ${row.title}: ${row.text}`).join("\n\n"), "previsto no plano"], [master, "roteiro do mestre"], [houseRules, "regra da casa"]],
-        blank: !config.guidance && !session.summary && !session.chapterSummary && !covers.length && !chapterBrief && !master && !story && !context!.scenes.length,
+        texts: [[config.guidance, "orientação do mestre"], [session.summary, "resumo da sessão"], [session.chapterSummary, "resumo do capítulo"], [covers.map((row) => `${row.label} — ${row.title}: ${row.text}`).join("\n\n"), "previsto no plano"], [master, "roteiro do mestre"], [houseRules, "regra da casa"],
+            // Sem páginas dos materiais, a fonte é a própria campanha, e o modo Fiel precisa poder citá-la.
+            ...(config.scopes.length ? [] : lived)],
+        blank: ![config.guidance, session.summary, session.chapterSummary, chapterBrief, master, story, houseRules, ...lived.map(([value]) => value), ...characters.map((row) => row.text)].some((value) => value.trim()) && !covers.length && !context!.scenes.length,
         settings: job.settings,
         run: asks(job),
         progress: (done, total) => progress(job, "scope", done, total),
@@ -97,8 +114,10 @@ async function askScene(job: PrepJob, reading: Reading, scenes: readonly SceneSe
 }
 
 const proseDraft = (reading: Reading, book: RefBook, kind: Exclude<TextBlockKind, "pace">, sceneId: string | null, { title, text: rows }: AiProse): BlockDraft => {
-    const out = blockWriter(reading, ALOUD_BLOCKS.has(kind) ? aloudBook(book) : book)
-    return out.done({ kind, title: plainRefs(title, book).slice(0, L.title), text: out.text(rows) }, sceneId)
+    const aloud = ALOUD_BLOCKS.has(kind)
+    const out = blockWriter(reading, aloud ? aloudBook(book) : book)
+    const told = aloud ? rows.filter((row) => !row.cites.some((code) => reading.byCode.get(code.trim().toUpperCase())?.label === PRIVATE)) : rows
+    return out.done({ kind, title: plainRefs(title, book).slice(0, L.title), text: out.text(told) }, sceneId)
 }
 const untitled = (rows: readonly AiSegment[]): AiProse => ({ title: "", text: [...rows] })
 const written = (drafts: readonly BlockDraft[]) => drafts.filter((draft) => !isBlank(draft.content))

@@ -29,6 +29,14 @@ export async function scriptedSessions(campaignId: string, content: Pick<PlanCon
     return new Set(rows.flatMap((row) => places.get(row.sceneId ?? row.sessionId ?? "") ?? []))
 }
 
+/** Destes trechos, os que hoje estão numa sessão ou cena do plano. O que ficou para trás com uma cena removida não conta. */
+export async function blocksElsewhere(campaignId: string, content: Pick<PlanContent, "nodes">, ids: readonly string[], session: ClientSession): Promise<Set<string>> {
+    if (!ids.length) return new Set()
+    const places = new Set(content.nodes.map((node) => node.id))
+    const rows = await sessionBlocks().find({ campaignId, _id: { $in: [...ids] } }, { session, projection: { sessionId: 1, sceneId: 1 } }).toArray()
+    return new Set(rows.flatMap((row) => (places.has(row.sceneId ?? row.sessionId ?? "") ? [row._id] : [])))
+}
+
 const written = ({ order: _order, revision: _revision, ...block }: PrepBlock) => JSON.stringify(block)
 
 /** Grava só o que mudou; o que saiu da lista é apagado. Mudar só de posição não avança a revisão: quem edita o vizinho não perde o texto. */

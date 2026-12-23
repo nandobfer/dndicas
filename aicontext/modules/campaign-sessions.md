@@ -40,13 +40,16 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   começo e fim) → `check` (só no modo Fiel).
 - **O sigilo é por separação, não por instrução.** A recapitulação é um pedido próprio, que recebe só o que foi publicado para o grupo todo;
   o que é "Só mestre" ou de alguns jogadores não chega a ele, e texto sem apoio num acontecimento publicado é descartado. A história da
-  ficha vai marcada como privada. Leitura em voz alta não ganha link para pista, segredo nem encontro.
+  ficha vai marcada como privada e só chega à etapa das oportunidades (`frame`). Leitura em voz alta não ganha link para pista, segredo nem encontro.
+- Sem páginas escolhidas, a fonte é a própria campanha: acontecimentos, situação atual e sessões anteriores, que o modo Fiel pode citar
+  (`livedTexts`, em `stages.ts`). O que só o mestre sabe não sustenta leitura em voz alta. Só para com "vazio" se não houver nada disso.
 - Pista importante precisa de duas formas que não dependam da mesma pessoa. Com uma só, há um pedido complementar; se não bastar, fica o aviso.
 - Nome que não existe fica sem vínculo; com mais de um registro igual, o trecho avisa e o mestre escolhe.
 - **Ler e conferir as fontes é reaproveitado entre rodadas; escrever, só dentro da mesma** (`FRESH`, em `job.ts`). "Refazer" sem orientação
   repete o pedido, e sem isso devolveria o mesmo texto. Continuar depois de uma falha é a mesma rodada: não paga de novo.
 - Lote de até 10 sessões. Cada uma espera as do lote que vêm antes, e parte do que saiu delas; se uma falha ou é parada, a seguinte anda e
-  avisa (`alone`).
+  avisa (`alone`). Se o lote pula sessões, o roteiro da última preparada entra à parte do da vizinha no plano.
+- Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
 - O contexto é congelado no começo da rodada. Ao gravar, a transação confere posse, geração, acesso, campanha ativa e se a sessão ainda está
   no plano e não aconteceu.
 - Rotina `campaign-sessions-recovery` (1 min), subida do servidor e leitura da tela retomam as paradas.
@@ -56,9 +59,13 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 
 - `If-Match` de um trecho leva a revisão **do trecho**: mexer no vizinho não atrapalha. Cena leva a do plano; início, parada, refação e
   recursos, a da preparação. Em 409 a tela guarda o que o mestre digitou e mostra o que está salvo.
+- A revisão enviada é a de **quando a edição começou**, mesmo que a tela se atualize no meio. Trocar o texto de outra janela pede "Salvar
+  por cima". Parar também leva a revisão vista: atrasado, não derruba a rodada seguinte.
 - A cópia automática sai antes de rodada, refação, remoção e restauração, na primeira mudança depois da IA e após 10 minutos parado.
-- Restaurar vale para a sessão ou para um trecho. **Cena já jogada nunca muda**, e a que foi para outra sessão fica lá.
-- `follow.ts` roda dentro de `storePlan`: unir sessões, por qualquer tela, junta os dois roteiros. Dividir leva o das cenas que vão.
+- Restaurar vale para a sessão ou para um trecho. **Cena já jogada nunca muda**, e a que foi para outra sessão fica lá, assim como
+  o trecho. A cena removida volta com a cena da mesa e a imagem que tinha, se ainda existirem.
+- `follow.ts` roda dentro de `storePlan`: unir sessões, por qualquer tela, junta os dois roteiros, mesmo sem cenas: o comando
+  `remove` leva o destino em `into`. Dividir leva o das cenas que vão.
 - Uma nova divisão do capítulo **não aplica** se tirar do plano uma sessão com roteiro: `chapters/preview.ts` diz qual é.
 - `records.ts` cria no diário, como "Só mestre", o que só existe no roteiro. Quem já tem registro de mesmo nome é ligado em vez de repetido.
 
@@ -78,6 +85,8 @@ simulação de usuário recebe 404 e campanha arquivada é só consulta. `campai
 - `area=sessoes` lista as sessões por capítulo e prepara uma ou várias; `roteiro=<id>` abre o roteiro: cenas à esquerda, texto no centro,
   apoio à direita (no celular, em folha).
 - Arrastar tem alça, teclado e "Mover para" no menu. Reordenar vale na hora; texto espera Salvar.
+- Os textos aceitam imagem, galeria, cartões e ficha do diário (`entryBlocks="images"`), sem os blocos "Só para o mestre" e "Revelar depois":
+  o roteiro inteiro já é só do mestre. O servidor recusa imagem de fora da campanha.
 - Quando o trecho inteiro veio do mesmo lugar, a origem aparece uma vez no fim (`sharedOrigin`), não em cada campo.
 - A linha do tempo, o painel do capítulo e "Próxima sessão", na visão geral, abrem o roteiro.
 

@@ -15,7 +15,7 @@ import { JournalMentionBadge } from "../../journal/entity/JournalMentionBadge"
 import { JournalBody } from "../../journal/JournalBody"
 import { OriginBadge, ProposalText, Segments } from "../structure/ProposalText"
 
-export type Known = Pick<SessionPrepDto, "campaignId" | "entries" | "catalog"> & { scenes: readonly { id: string; title: string }[] }
+export type Known = Pick<SessionPrepDto, "campaignId" | "entries" | "catalog" | "images" | "catalogImages"> & { scenes: readonly { id: string; title: string }[] }
 
 const tag = "rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/60"
 
@@ -52,7 +52,7 @@ function FieldText({ field, value, trace, known, plain }: { field: string; value
     const segments = tracedField(trace, field, value)
     if (segments) return plain ? <Plain segments={segments} /> : <Segments segments={segments} />
     return (
-        <JournalBody campaignId={known.campaignId} mentions={known.entries}>
+        <JournalBody campaignId={known.campaignId} mentions={known.entries} images={known.images} catalogImages={known.catalogImages}>
             {value}
         </JournalBody>
     )

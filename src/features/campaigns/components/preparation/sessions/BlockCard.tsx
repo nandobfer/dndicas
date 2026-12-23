@@ -39,7 +39,7 @@ export function BlockCard({ block, played, move }: { block: PrepBlockDto; played
     const own = editable && !played
     const { kind } = block.content
     const was = block.edited ? changedTraces(block.content, block.trace) : []
-    const edit = () => setDraft(block.id, { sessionId: dto.session.id, sceneId: block.sceneId, title, content: block.content, base: block.content, picked: [], names: {} })
+    const edit = () => setDraft(block.id, { sessionId: dto.session.id, sceneId: block.sceneId, title, content: block.content, base: block.content, revision: block.revision, picked: [], names: {} })
     return (
         <SortableItem id={block.id} title={title} disabled={!own || Boolean(draft)}>
             {(handle) => (
@@ -176,12 +176,12 @@ export function BlockEditor({ id, draft, current }: { id: string; draft: ScriptD
             className="space-y-4"
             onSubmit={(event) => {
                 event.preventDefault()
-                save(id)
+                if (!conflict) save(id)
             }}
         >
             {conflict && (
                 <div role="alert" className="space-y-2 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2 text-xs text-amber-100">
-                    <p>Este trecho mudou enquanto você escrevia. Seu texto continua aqui: confira o que está salvo antes de salvar por cima.</p>
+                    <p>Este trecho mudou enquanto você escrevia. Seu texto continua aqui: confira o que está salvo antes de escolher qual fica.</p>
                     <details>
                         <summary className="cursor-pointer">Ver o que está salvo</summary>
                         <div className="pt-2">
@@ -200,8 +200,8 @@ export function BlockEditor({ id, draft, current }: { id: string; draft: ScriptD
                 <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setDraft(id, null)}>
                     <Undo2 aria-hidden /> Descartar
                 </Button>
-                <Button type="submit" size="sm" disabled={saving}>
-                    {saving ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Save aria-hidden />} Salvar
+                <Button type={conflict ? "button" : "submit"} size="sm" disabled={saving} onClick={conflict ? () => save(id, current) : undefined}>
+                    {saving ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Save aria-hidden />} {conflict ? "Salvar por cima" : "Salvar"}
                 </Button>
             </div>
         </form>

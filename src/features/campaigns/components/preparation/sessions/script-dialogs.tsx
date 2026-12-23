@@ -318,7 +318,7 @@ function VersionBlock({ block, version }: { block: PrepBlockDto; version: PrepVe
     return (
         <article className="space-y-2 rounded-xl border border-white/10 p-3">
             <BlockHeading kind={block.content.kind} title={block.content.title} />
-            <BlockText content={block.content} trace={[]} known={{ campaignId: dto.campaignId, entries: version.entries, catalog: version.catalog, scenes: version.script.scenes }} />
+            <BlockText content={block.content} trace={[]} known={{ ...version, campaignId: dto.campaignId, scenes: version.script.scenes }} />
         </article>
     )
 }

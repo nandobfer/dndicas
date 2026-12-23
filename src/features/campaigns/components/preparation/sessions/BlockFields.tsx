@@ -138,7 +138,7 @@ export function BlockFields({ id, content, known, onChange, onMention }: Props) 
     const { campaignId, dto } = useScript()
     const fid = (field: string) => `script-${field}-${id}`
     const editor = (key: string, label: string, value: string, set: (text: string) => void, max: number, compact: boolean) => (
-        <JournalMarkdownEditor key={key} campaignId={campaignId} id={fid(key)} label={label} value={value} maxLength={max} mentions={known.entries} compact={compact} identify={false} onChange={set} onMention={onMention} />
+        <JournalMarkdownEditor key={key} campaignId={campaignId} id={fid(key)} label={label} value={value} maxLength={max} mentions={known.entries} images={known.images} catalogImages={known.catalogImages} entryBlocks="images" compact={compact} identify={false} onChange={set} onMention={onMention} />
     )
     const single = fieldsOf(content.kind).length === 1
     const named = !("ref" in content)

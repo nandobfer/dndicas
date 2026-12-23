@@ -74,7 +74,7 @@ export function PrepRun({ run, title, nameOf, editable, available, actions }: Pr
                     {alone}
                 </div>
                 {editable && (
-                    <Button size="sm" variant="outline" disabled={actions.busy} aria-label={`Parar: ${title}`} onClick={() => void actions.cancel(run.sessionId)}>
+                    <Button size="sm" variant="outline" disabled={actions.busy} aria-label={`Parar: ${title}`} onClick={() => void actions.cancel(run.sessionId, run.revision)}>
                         <Square aria-hidden /> Parar
                     </Button>
                 )}

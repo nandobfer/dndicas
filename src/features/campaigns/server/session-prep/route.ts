@@ -54,7 +54,7 @@ export const sessionPrepRoute = withRoute<{ id: string }>(async ({ req, params }
         const id = uuid.parse(first)
         const route = [second, third && "*", fourth].filter(Boolean).join("/")
         if (route === "retry") await retryPrep(master, id, revision())
-        else if (route === "cancel") await cancelPrep(master, id)
+        else if (route === "cancel") await cancelPrep(master, id, revision())
         else if (route === "rewrite") await startRewrite(master, id, revision(), rewriteSchema.parse(await body()))
         else if (route === "blocks") await addBlock(master, id, blockAddSchema.parse(await body()))
         else if (route === "blocks/*") await commandBlock(master, id, uuid.parse(third), revision(), blockCommandSchema.parse(await body()))

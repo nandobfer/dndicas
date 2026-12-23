@@ -42,8 +42,8 @@ export function SessionSetup({ campaignId, ids, data, actions, before, onStarted
     const [freedom, setFreedom] = useState<StructureFreedom>(before?.freedom ?? "balanced")
     const [guidance, setGuidance] = useState(before?.guidance ?? "")
     const [houseRules, setHouseRules] = useState(data.houseRules)
-    /** Trechos que o mestre corrigiu, por sessão; sem entrada, valem os que ela cita. */
-    const [scopes, setScopes] = useState<ReadonlyMap<string, readonly ScopeInput[]>>(new Map())
+    /** Trechos escolhidos, por sessão: os da última preparação, até ele mudar. Sem entrada, valem os que ela cita. */
+    const [scopes, setScopes] = useState<ReadonlyMap<string, readonly ScopeInput[]>>(() => new Map(data.sessions.flatMap(({ id, scopes: last }) => (last ? [[id, last] as const] : []))))
     const [error, setError] = useState<string | null>(null)
     const alive = chosen.filter((id) => byId.has(id))
     const input: PrepStartInput = { sessions: alive.map((id) => ({ id, revision: byId.get(id)?.run?.revision ?? 0, scopes: scopes.has(id) ? [...scopes.get(id)!] : null })), ...pacing, freedom, guidance: "", houseRules: "" }

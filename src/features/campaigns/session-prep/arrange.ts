@@ -1,4 +1,5 @@
 import { planTree } from "../plan/tree"
+import type { PlanCommand } from "../plan/schema"
 import type { PlanContent } from "../plan/types"
 import type { PrepBlock } from "./types"
 
@@ -24,12 +25,24 @@ export function sceneIndex(content: Pick<PlanContent, "nodes">, sessionId: strin
     return scenes.length ? siblings.indexOf(scenes.at(-1)!) + 1 : null
 }
 
-/** Sessões que saíram do plano e a que ficou com o que era delas. */
-export function joinedSessions(before: Pick<PlanContent, "nodes">, after: Pick<PlanContent, "nodes">): Map<string, string> {
+/** As uniões que a própria edição diz fazer. */
+export const joinsOf = (commands: readonly PlanCommand[]) => new Map(commands.flatMap((command) => (command.type === "remove" && command.into ? [[command.id, command.into] as const] : [])))
+
+/**
+ * Sessões que saíram do plano e a que ficou com o que era delas. `said` é o que a edição declarou; sem isso, como ao restaurar uma
+ * versão do plano, vale para onde foi o conteúdo.
+ */
+export function joinedSessions(before: Pick<PlanContent, "nodes">, after: Pick<PlanContent, "nodes">, said: ReadonlyMap<string, string> = new Map()): Map<string, string> {
     const now = new Map(after.nodes.map((node) => [node.id, node]))
     const gone = before.nodes.filter((node) => node.kind === "session" && !now.has(node.id))
     const joined = new Map<string, string>()
     for (const session of gone) {
+        let into = said.get(session.id)
+        for (let i = 0; into && !now.has(into) && i < said.size; i++) into = said.get(into)
+        if (into && now.has(into)) {
+            joined.set(session.id, into)
+            continue
+        }
         const child = before.nodes.find((node) => node.parentId === session.id && now.get(now.get(node.id)?.parentId ?? "")?.kind === "session")
         const covers = new Set(session.session?.covers.map((cover) => cover.id))
         const holder = child ? now.get(child.id)!.parentId : after.nodes.find((node) => node.kind === "session" && node.session?.covers.some((cover) => covers.has(cover.id)))?.id

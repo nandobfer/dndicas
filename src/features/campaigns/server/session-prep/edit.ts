@@ -6,11 +6,12 @@ import type { CampaignPlanDoc } from "../../models/plan"
 import { applyEdit, PlanError } from "../../plan/commands"
 import type { PlanCommand } from "../../plan/schema"
 import type { PlanContent } from "../../plan/types"
+import { bodyImages } from "../../journal/blocks"
 import { aliveIn, placeBlock, sceneIndex } from "../../session-prep/arrange"
 import { fitsPlace, PREP_BLOCK_LABELS, PREP_LIMITS as L, type PrepAlert } from "../../session-prep/constants"
 import { sameContent } from "../../session-prep/merge"
 import type { BlockAddInput, BlockCommand, PrepContent, SceneCommand } from "../../session-prep/schema"
-import { independentRoutes, refsOf, type PrepBlock } from "../../session-prep/types"
+import { independentRoutes, refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { planDocOf } from "../chapters/round"
 import { catalogNames } from "../journal/catalog"
 import { ownerTransaction } from "../journal/entries"
@@ -18,7 +19,7 @@ import type { JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { contentOf, planConflict, storePlan } from "../plan/plan"
 import { notifyPlan } from "../plan/realtime"
-import { checkReferences } from "../plan/references"
+import { aliveResources, checkReferences } from "../plan/references"
 import { snapshot } from "../plan/versions"
 import { blockMissing, isPlayed, livedSession, playedScene, prepConflict, requireSession } from "./access"
 import { storePrepBlocks } from "./blocks"
@@ -64,6 +65,9 @@ async function checkContent({ viewer, session, scenes }: Editing, content: PrepC
     if ((await existingEntries(viewer.campaignId, entries, session)).size !== entries.length) throw wrong("Um registro escolhido não existe mais na campanha.")
     const catalog = added.flatMap((ref) => (ref.type === "catalog" ? [{ kind: ref.kind, id: ref.id }] : []))
     if (catalog.length && (await catalogNames(catalog, session)).size !== new Set(catalog.map((ref) => `${ref.kind}:${ref.id}`)).size) throw wrong("Algo escolhido não está mais no catálogo.")
+    const had = new Set((before ? textsOf(before) : []).flatMap(bodyImages))
+    const images = [...new Set(textsOf(content).flatMap(bodyImages))].filter((id) => !had.has(id))
+    if ((await aliveResources(viewer.campaignId, { scenes: [], images }, session)).size !== images.length) throw wrong("Uma imagem escolhida não está mais na biblioteca da campanha.")
     if (content.kind !== "clue") return
     const places = new Set([...scenes.map((scene) => scene.id), ...(before?.kind === "clue" ? before.ways.flatMap((way) => way.sceneId ?? []) : [])])
     if (content.ways.some((way) => way.sceneId && !places.has(way.sceneId))) throw wrong("A cena de uma das formas de descobrir não está mais na sessão.")
