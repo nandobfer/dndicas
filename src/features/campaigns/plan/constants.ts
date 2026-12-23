@@ -55,6 +55,8 @@ export const PLAN_LIMITS = {
     versionName: 80,
     /** Capítulo preparado (DND-129): blocos, texto de cada um e as formas de resolver uma situação ou chegar a uma descoberta. */
     blocks: 40,
+    /** Todo o texto dos blocos de um capítulo: 40 capítulos cheios ainda cabem no documento do plano. */
+    brief: 100_000,
     block: 2000,
     ways: 6,
     way: 500,

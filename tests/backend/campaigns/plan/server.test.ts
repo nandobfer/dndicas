@@ -289,3 +289,33 @@ describe("história da campanha (DND-128)", () => {
         expect((await restore(4, 2)).story?.synopsis).toBe("Primeira")
     })
 })
+
+describe("capítulo aprofundado (DND-129)", () => {
+    const words = (length: number) => "ação ".repeat(length / 5)
+    const brief = (name: string, blocks: number, text: string) => Array.from({ length: blocks }, (_, i) => ({ id: P(`${name}-${i}`), section: "situation" as const, title: "Cena", text, entryId: null, ways: [] }))
+
+    it("plano e versão de antes abrem e voltam sem os campos novos", async () => {
+        await edit(0, chapters)
+        await save(1, { kind: "manual", name: "Antiga" })
+        const blank = { "nodes.$[].brief": 1, "nodes.$[].session": 1 }
+        await CampaignPlans.collection.updateOne({ campaignId: new mongoose.Types.ObjectId(world.id) }, { $unset: blank })
+        await CampaignPlanVersions.collection.updateOne({ campaignId: new mongoose.Types.ObjectId(world.id), version: 1 }, { $unset: Object.fromEntries(Object.keys(blank).map((key) => [`content.${key}`, 1])) })
+        expect((await load()).nodes.every((node) => node.brief.length === 0 && node.session === null)).toBe(true)
+        await edit(1, [update("a", { brief: brief("a", 1, "A porta.") }), update("a1", { session: { minutes: 60, size: "short", covers: [{ id: P("a-0"), minutes: 60 }] } })])
+        expect((await load()).nodes.find((node) => node.id === P("a"))!.brief).toHaveLength(1)
+        expect((await version(1)).nodes.every((node) => node.brief.length === 0)).toBe(true)
+        const back = await restore(2, 1)
+        expect(back.nodes.every((node) => node.brief.length === 0 && node.session === null)).toBe(true)
+    })
+
+    it("quarenta capítulos cheios cabem no plano, e o texto de cada um tem limite", async () => {
+        const names = Array.from({ length: 40 }, (_, i) => `cheio-${i}`)
+        const full = PLAN_LIMITS.brief / PLAN_LIMITS.blocks
+        expect((await edit(0, [add("demais", "chapter", null, { brief: brief("demais", PLAN_LIMITS.blocks, words(PLAN_LIMITS.block)).map((row, i) => ({ ...row, ways: Array.from({ length: PLAN_LIMITS.ways }, (_, n) => ({ id: P(`way-${i}-${n}`), text: words(PLAN_LIMITS.way), entryId: null })) })) })], 400)).code).toBe("PLAN_LIMIT")
+        const text = words(Math.min(full, PLAN_LIMITS.block))
+        const ways = (name: string, i: number) => [{ id: P(`${name}-w${i}`), text: words(PLAN_LIMITS.way), entryId: null }]
+        let rev = 0
+        for (const name of names) await edit(rev++, [add(name, "chapter", null, { brief: brief(name, PLAN_LIMITS.blocks, text).map((row, i) => ({ ...row, ways: ways(name, i) })) })])
+        expect((await load()).nodes).toHaveLength(40)
+    })
+})

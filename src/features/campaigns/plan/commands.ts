@@ -75,6 +75,7 @@ function withChanges(node: PlanNode, changes: PlanChanges): PlanNode {
 
 /** Referências que o item escreve precisam existir no plano; as que apontam para ele mesmo não fazem sentido. */
 function checkLinks(node: PlanNode, content: PlanContent) {
+    if (node.brief.reduce((sum, block) => sum + block.text.length + block.ways.reduce((ways, way) => ways + way.text.length, 0), 0) > PLAN_LIMITS.brief) throw full(`“${node.title}” tem texto demais. Encurte algumas partes.`)
     for (const ids of [node.brief.flatMap((block) => [block.id, ...block.ways.map((way) => way.id)]), (node.session?.covers ?? []).map((cover) => cover.id)]) if (new Set(ids).size !== ids.length) throw invalid(`“${node.title}” tem partes repetidas.`)
     const alive = new Set(content.nodes.map((other) => other.id))
     const arcs = new Set(content.arcs.map((arc) => arc.id))
