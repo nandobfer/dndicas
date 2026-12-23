@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
+import { JournalEntries } from "@/features/campaigns/models/journal"
 import { sessions, type Recording } from "@/features/campaigns/models/recordings"
 import { Scenes } from "@/features/campaigns/models/scenes"
 import { analyses, type AnalysisDoc } from "@/features/campaigns/models/session-analysis"
 import { nextAction, type NextActionInput } from "@/features/campaigns/world/next-action"
 import type { PreparationOverviewDto } from "@/features/campaigns/world/types"
 import { recording } from "../analysis/fixture"
-import { addEntry, editEntry, journal, op, prep, publishEntry, read, setupWorld, world } from "./fixture"
+import { addEntry, editEntry, journal, op, party, prep, read, setupWorld, world } from "./fixture"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("./mocks")).coreDb)
@@ -52,7 +53,7 @@ describe("visão geral", () => {
 
         let now = await overview()
         expect(now.session).toEqual({ id: "ultima", startedAt: 5000, endedAt: 6000, review: true })
-        expect(now.chapter).toEqual({ id: chapter.id, title: "A névoa", excerpt: "O grupo chegou a Barovia.", published: false })
+        expect(now.chapter).toEqual({ id: chapter.id, title: "A névoa", excerpt: "O grupo chegou a Barovia.", masterOnly: true })
         expect(now.next).toBe("review")
 
         await analyses().updateOne({ _id: "ultima" }, { $set: { published: 1 } })
@@ -63,13 +64,13 @@ describe("visão geral", () => {
         expect(now.next).toBe("publish")
         await read(journal("state/publish", "POST", {}, { rev: saved.revision }))
 
-        const npc = await addEntry({ title: "Ismark", visibility: { mode: "party", memberIds: [] } })
-        const published = await publishEntry(npc.id, npc.revision)
-        const edited = await editEntry(npc.id, published.revision, { title: "Ismark", body: "Mudou.", visibility: { mode: "party", memberIds: [] } })
+        const npc = await addEntry({ title: "Ismark", visibility: party })
+        expect((await overview()).pending).toEqual([])
+        await JournalEntries.updateOne({ _id: npc.id }, { $set: { dirty: true } })
         now = await overview()
         expect(now.pending).toEqual([{ id: npc.id, kind: "npc", title: "Ismark" }])
         expect(now.next).toBe("publish")
-        await publishEntry(npc.id, edited.revision)
+        await editEntry(npc.id, npc.revision, { title: "Ismark", visibility: party })
 
         expect((await overview()).next).toBe("scene")
         await Scenes.create({ campaignId: world.id, name: "Taverna", revision: 1, createdBy: "x", updatedBy: "x" })

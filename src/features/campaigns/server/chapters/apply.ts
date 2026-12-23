@@ -78,7 +78,7 @@ async function placeSheets(viewer: JournalViewer, { parts, records }: ChapterSta
         const content = effectivePart(part)
         const participants = [...new Set(content.participants.flatMap((id) => (PEOPLE.has(resolve(id)?.kind ?? "") ? resolve(id)!.id : [])))]
         const details = { ...emptyDetails(), scope: content.scope, participants: participants.map((id) => ({ kind: "entry" as const, id, count: 1 })) }
-        await updateEntryIn(viewer, session, part.id, 1, sheetInput(part, content, { ...base, details }, resolve))
+        await updateEntryIn(viewer, session, part.id, 1, sheetInput(part, content, { ...base, details }, resolve), { history: false })
     }
     return { parts: placed, resolve, created: fresh.size }
 }

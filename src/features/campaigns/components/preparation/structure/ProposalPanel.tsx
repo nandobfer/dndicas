@@ -61,7 +61,7 @@ export function TargetChoice({ item, kindLabel, records: all, editable, busy, on
         <Section title="A quem se refere" hint={item.target === null ? "Já existe registro com este nome. Escolha para não misturar duas pessoas ou lugares." : item.target === "new" ? undefined : hint}>
             <div role="radiogroup" aria-label="A quem se refere" className="space-y-1.5">
                 {records.map((record) => option(record.id, record.title, record.excerpt ? `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} · ${record.excerpt}` : `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} que já existe na campanha`))}
-                {option("new", `Criar ${records.length ? "outro registro" : "um registro novo"}`, "Só você vê até publicar")}
+                {option("new", `Criar ${records.length ? "outro registro" : "um registro novo"}`, "Só você vê até mudar “Quem vê”")}
             </div>
             {editable &&
                 (other ? (

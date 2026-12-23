@@ -155,7 +155,7 @@ export function lineLabels(marks: readonly LineMark[], line: CampaignLine, tree:
     return labels
 }
 
-/** Pontos por onde a história já passou, e onde ela está. Numa bifurcação, só o que tem fato publicado conta. */
+/** Pontos por onde a história já passou, e onde ela está. Numa bifurcação, só o que já aconteceu conta. */
 export function walkedPoints(line: CampaignLine, tree: PlanTree, stages: ReadonlyMap<string, PlanStage>, current: string | null): Set<string> {
     /** Está numa rota de uma escolha feita dentro do item: o item ter acontecido não diz que se passou por ela. */
     const optional = (id: string, item: string) => line.forks.some((fork) => fork.inside.includes(id) && (fork.from === item || tree.ancestorsOf(fork.from).some((node) => node.id === item)))

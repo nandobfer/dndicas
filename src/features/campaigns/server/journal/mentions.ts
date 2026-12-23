@@ -16,7 +16,7 @@ import { contentOf, journalVisibilityFilter, kindField, recentSort, type Journal
 
 /**
  * Entradas para o `@`, por título ou apelido. O mestre encontra também pelos apelidos secretos; o jogador busca só no que
- * foi publicado para ele. Sem termo, as mais recentes; `kinds` limita aos tipos que um campo aceita.
+ * ele lê. Sem termo, as mais recentes; `kinds` limita aos tipos que um campo aceita.
  */
 export async function searchMentions(viewer: JournalViewer, query: string, kinds: readonly JournalEntryKind[] = []): Promise<JournalMentionOption[]> {
     const limit = JOURNAL_LIMITS.mentions
@@ -67,7 +67,7 @@ async function normalizeCatalog(body: string, before: JournalEntryContent | null
 
 /**
  * Referências novas têm de existir nesta campanha ou no catálogo: a que não existe vira texto e o nome volta em `removed`. A que
- * já estava no rascunho fica, mesmo que o alvo tenha sido apagado depois.
+ * já estava no texto fica, mesmo que o alvo tenha sido apagado depois.
  */
 export async function normalizeBody(campaignId: string, body: string, before: JournalEntryContent | null, session: ClientSession): Promise<{ body: string; removed: string[] }> {
     const known = new Set(before ? linkTargets(before.body).entries : [])

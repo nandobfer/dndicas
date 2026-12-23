@@ -55,7 +55,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         const overview = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: preparationOverviewKey(userId, campaignId) })
         }
-        // O plano mostra o que o diário publicou e as cenas que cita.
+        // O plano mostra o que o diário diz que aconteceu e as cenas que cita.
         const planEvents = [CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.scenes]
         const plan = ({ campaignId }: { campaignId: string }) => {
             void client.invalidateQueries({ queryKey: campaignPlanKey(userId, campaignId) })

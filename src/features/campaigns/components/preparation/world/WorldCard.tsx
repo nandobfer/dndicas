@@ -48,11 +48,8 @@ export function WorldCard({ record, onOpen }: { record: WorldRecordDto; onOpen: 
                 </span>
                 {master && (
                     <span className="flex flex-wrap items-center gap-1">
-                        {!master.published ? (
-                            <RarityChip color={rarityColors.common}>Só na preparação</RarityChip>
-                        ) : (
-                            <RarityChip color={master.dirty ? rarityColors.legendary : rarityColors.uncommon}>{master.dirty ? "Alterações não publicadas" : `Publicado · ${JOURNAL_VISIBILITY_LABELS[master.visibility.mode]}`}</RarityChip>
-                        )}
+                        <RarityChip color={master.visibility.mode === "master" ? rarityColors.common : rarityColors.rare}>{JOURNAL_VISIBILITY_LABELS[master.visibility.mode]}</RarityChip>
+                        {master.pending && <RarityChip color={rarityColors.legendary}>Jogadores ainda leem o texto anterior</RarityChip>}
                     </span>
                 )}
                 {sheet && (

@@ -56,7 +56,8 @@ export type Segment = {
     clean?: boolean
 }
 /** Entrada do diário que uma aprovação gravou (DND-103). `warning` só existe depois da tentativa de publicar. */
-export type AppliedEntry = { id: string; revision: number; publish: boolean; warning?: string | null }
+/** `publish` e `warning` só existem nas operações de antes da DND-153. */
+export type AppliedEntry = { id: string; revision: number; publish?: boolean; warning?: string | null }
 type Event = {
     _id: string
     session: string

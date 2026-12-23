@@ -101,7 +101,7 @@ export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStruct
     const context = {
         chapter: { title: chapter.title, summary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
         happened: rows([
-            fitRows(facts.map((fact) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}: ${fact.excerpt}`), SIZE.happened, true),
+            fitRows(facts.map((fact) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}${fact.masterOnly ? " (os jogadores não sabem)" : ""}: ${fact.excerpt}`), SIZE.happened, true),
             ...inside.filter((node) => held.has(node.id) || isLived(content, node.id)).map((node) => `Já jogado neste capítulo: ${nodeLine(node, 300)}`),
         ]),
         now: stateText(state?.publication),

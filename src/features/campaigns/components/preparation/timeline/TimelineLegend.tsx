@@ -8,7 +8,7 @@ import { useTimeline } from "./timeline-context"
 import { NowBadge, PLAN_ICONS, STAGE_BORDERS } from "./timeline-ui"
 
 const STAGES = [
-    { stage: "lived", text: "Aconteceu: está no diário publicado" },
+    { stage: "lived", text: "Aconteceu: marcado no diário" },
     { stage: "prepared", text: "Preparado" },
     { stage: "suggested", text: "Sugerido" },
 ] as const

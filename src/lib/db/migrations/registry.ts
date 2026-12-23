@@ -22,6 +22,7 @@ import { ensureOpexIndexes } from "./ensure-opex-indexes"
 import { ensureMaddoxIndexes } from "./ensure-maddox-indexes"
 import { ensureCampaignIndexes } from "./ensure-campaign-indexes"
 import { journalEntryRefs } from "./journal-entry-refs"
+import { journalLiveEntries } from "./journal-live-entries"
 import { ensureOpexFeedbackIndexes } from "./ensure-opex-feedback-indexes"
 import { sheetExperienceNumber } from "./sheet-experience-number"
 import { sheetArmorClassBonuses } from "./sheet-armor-class-bonuses"
@@ -48,6 +49,7 @@ registerMigrations(
     { name: "ensure-maddox-indexes", run: () => ensureMaddoxIndexes() },
     { name: "ensure-campaign-indexes", run: ensureCampaignIndexes },
     { name: "journal-entry-refs", run: async () => void (await journalEntryRefs()) },
+    { name: "journal-live-entries", run: async () => void (await journalLiveEntries()) },
     { name: "ensure-opex-feedback-indexes", run: () => ensureOpexFeedbackIndexes() },
     { name: "sheet-experience-number", run: () => sheetExperienceNumber() },
     { name: "sheet-armor-class-bonuses", run: () => sheetArmorClassBonuses() },

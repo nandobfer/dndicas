@@ -170,7 +170,7 @@ function Publication({ analysis: a, editable, command }: { analysis: SessionAnal
                 open={confirm === "unpublish"}
                 onOpenChange={(open) => !open && setConfirm(null)}
                 title="Despublicar a análise?"
-                description={`A versão ${a.published} sai do ar${live ? `: ${leaves}` : ""}. O histórico de versões, o rascunho com as suas revisões e as entradas já publicadas no diário permanecem.`}
+                description={`A versão ${a.published} sai do ar${live ? `: ${leaves}` : ""}. O histórico de versões, o rascunho com as suas revisões e as entradas do diário permanecem.`}
                 confirmLabel="Despublicar"
                 variant="destructive"
                 pending={command.pending}

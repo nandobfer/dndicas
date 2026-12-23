@@ -12,7 +12,7 @@ export interface PickedEntry {
     title: string
 }
 
-/** Escolhe uma entrada do diário pela busca (só o que o leitor vê: o mestre também acha os rascunhos). */
+/** Escolhe uma entrada do diário pela busca (só o que o leitor vê: o mestre também acha as que são só dele). */
 export function EntryPicker({ campaignId, value, onChange, exclude = [], placeholder = "Busque a entrada pelo nome…" }: { campaignId: string; value: PickedEntry | null; onChange: (entry: PickedEntry | null) => void; exclude?: string[]; placeholder?: string }) {
     const [term, setTerm] = useState("")
     const search = useCampaignJournalSearch(campaignId, term)
@@ -51,7 +51,7 @@ export function EntryPicker({ campaignId, value, onChange, exclude = [], placeho
                                 {hit.title}
                                 <span className="text-[11px] text-white/50">
                                     {JOURNAL_ENTRY_KIND_LABELS[hit.kind]}
-                                    {hit.draft ? " · rascunho" : ""}
+                                    {hit.masterOnly ? " · só mestre" : ""}
                                 </span>
                             </button>
                         </li>

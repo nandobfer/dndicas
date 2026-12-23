@@ -36,8 +36,8 @@ const [NPC, CITY] = [ID(1), ID(2)]
 
 const summary = { campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: true, myMemberId: "m1", members: [], counts: {}, activeQuests: [], state: { scene: "", location: "", situation: "", pendingDecision: "", mentions: [], publishedAt: null } } as unknown as JournalSummaryDto
 const option = (id: string, title: string, over: Partial<JournalMentionOption> = {}): JournalMentionOption => ({ id, kind: "npc", title, status: null, portraitUrl: null, alias: null, ...over })
-const entry = (id: string, over: Partial<JournalEntryDto>): JournalEntryDto => ({ id, kind: "npc", status: null, title: "", body: "", tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, mentions: [], images: [], details: null, sources: [], timeline: null, publishedAt: null, master: { visibility: { mode: "master", memberIds: [] }, published: false, dirty: true, version: 0, revision: 1, secretAliases: [], unseen: [] }, ...over })
-const draft = (id: string, over: Partial<JournalEntryDraftDto>): JournalEntryDraftDto => ({ id, kind: "npc", status: null, title: "", body: "", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: emptyDetails(), mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "master", memberIds: [] }, revision: 1, ...over })
+const entry = (id: string, over: Partial<JournalEntryDto>): JournalEntryDto => ({ id, kind: "npc", status: null, title: "", body: "", tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, mentions: [], images: [], details: null, sources: [], timeline: null, publishedAt: null, master: { visibility: { mode: "master", memberIds: [] }, pending: false, happened: false, revision: 1, secretAliases: [], unseen: [], portraitFailed: false }, ...over })
+const draft = (id: string, over: Partial<JournalEntryDraftDto>): JournalEntryDraftDto => ({ id, kind: "npc", status: null, title: "", body: "", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: emptyDetails(), mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "master", memberIds: [] }, revision: 1, pending: false, happened: false, unseen: [], portraitFailed: false, ...over })
 const city = { id: CITY, kind: "location" as const, title: "Porto Cinza", status: null, portraitUrl: null }
 
 let options: JournalMentionOption[]
@@ -358,8 +358,8 @@ describe("leitura dos blocos", () => {
     const secret = `> [!revelar:abcd1234] A carta\n> Queime depois de ler.\n\n- [ ] Achar a carta`
 
     it("o mestre confirma antes de revelar e marca tarefas pela versão que leu", async () => {
-        http.post.mockResolvedValue(ok({ ...draft(NPC, {}), published: true }))
-        const read = entry(NPC, { title: "Bartolomeu", body: secret, master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: false, version: 1, revision: 7, secretAliases: [], unseen: [] } })
+        http.post.mockResolvedValue(ok({ ...draft(NPC, {}), shown: true }))
+        const read = entry(NPC, { title: "Bartolomeu", body: secret, master: { visibility: { mode: "party", memberIds: [] }, pending: false, happened: false, revision: 7, secretAliases: [], unseen: [], portraitFailed: false } })
         renderWithQueryClient(
             <JournalMasterProvider summary={summary}>
                 <JournalBody campaignId="c1" mentions={[]} entry={read}>

@@ -8,7 +8,7 @@ Cenas e Biblioteca num lugar só, com a [linha do tempo](campaign-timeline.md) d
 ## Uma identidade, três camadas
 
 O registro do mundo **é** a entrada do [diário](campaign-journal.md) (`campaign_journal_entries`, `_id` = identidade). Não há
-coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam em `server/journal/entries.ts`.
+coleção nem cópia do mundo. Escrever, versionar e excluir continuam em `server/journal/entries.ts`.
 
 | Camada | Onde fica |
 |---|---|
@@ -16,15 +16,15 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
 | Indivíduo da campanha | a entrada do diário |
 | Ficha jogável | personagem ou NPC da mesa, em `draft.subject` |
 
-- Tipos do mundo (`WORLD_KINDS`): personagem, NPC, facção, local, item, missão, acontecimento, **encontro**, **pista** e **segredo**. Os dois
-  últimos nascem "Só mestre", aparecem em Anotações no diário e o estado deles é a própria publicação. Eles e o encontro (só
+- Tipos do mundo (`WORLD_KINDS`): personagem, NPC, facção, local, item, missão, acontecimento, **encontro**, **pista** e **segredo**. Todos
+  nascem "Só mestre" e salvar já vale para quem estiver em "Quem vê" ([regra](campaign-journal.md#salvar-já-vale-dnd-153)). Pista e segredo aparecem em Anotações no diário. Eles e o encontro (só
   participantes e descrição, DND-125) ficam fora de `wikiGroups`: a análise das sessões não os propõe.
 - Os campos próprios de cada tipo ficam em `details`, privados até o mestre marcar "Jogadores veem": ver
   [Texto, blocos e menções](campaign-journal.md#texto-blocos-e-menções-dnd-125).
-- `draft.catalog` é privado. `publicContent` o remove da publicação, `publishEntry` o tira da versão e só o rascunho do mestre o
+- `draft.catalog` é privado. `publicContent` o remove da cópia dos jogadores, a versão guardada não o leva e só o texto do mestre o
   devolve; restaurar uma versão mantém a origem de hoje (ou nenhuma, se não combina com o tipo restaurado). Todo
-  campo novo do rascunho que não for do jogador segue essa regra, com teste que inspeciona a resposta inteira.
-- `applyProposal` (análise) e a restauração de versões refazem o rascunho campo a campo: um campo privado novo precisa ser
+  campo novo do `draft` que não for do jogador segue essa regra, com teste que inspeciona a resposta inteira.
+- `applyProposal` (análise) e a restauração de versões refazem o `draft` campo a campo: um campo privado novo precisa ser
   preservado ali.
 
 ## Vínculos e nomes
@@ -40,13 +40,14 @@ coleção nem cópia do mundo. Escrever, publicar, versionar e excluir continuam
   nível, retrato, número e data de criação. Se nada disso as distingue, entra o código da ficha (final do id, ou o id inteiro
   se o final se repetir): duas linhas nunca têm a mesma descrição. "Ver ficha" (`WorldSheetDialog`) abre a ficha só para
   consulta antes de vincular.
-- **Referência removida** que já estava no rascunho não impede salvar outra alteração; uma referência nova inválida é recusada.
+- **Referência removida** que já estava no texto não impede salvar outra alteração; uma referência nova inválida é recusada.
   O mestre vê "Registro removido" ou "Ficha removida"; o jogador não vê nada.
-- **Renomear a ficha** muda o título do rascunho só quando os dois nomes eram iguais ("O Encapuzado" ligado à ficha do Duque
-  não muda). Marca alterações pendentes e avisa só o mestre. Renomear o registro não muda a ficha: o nome dela aparece nos
+- **Renomear a ficha** (ou trocar o retrato dela) muda o registro na hora, também para os jogadores, só quando os dois nomes eram iguais.
+  "O Encapuzado" ligado à ficha do Duque não muda, e ligar a ficha a ele deixa a entrada pendente: o rosto do Duque só chega aos jogadores
+  quando o mestre salvar. Renomear o registro não muda a ficha: o nome dela aparece nos
   tokens e para quem a controla, então isso exige "Usar este nome na ficha", com confirmação.
-- **O jogador nunca recebe o vínculo com a ficha** de um registro publicado, nem sinal de que ele existe (`subject` é sempre
-  `null`): só o título publicado e o retrato (`portraitUrl`). A única exceção é o tooltip (DND-125): quem já pode ler a ficha
+- **O jogador nunca recebe o vínculo com a ficha** de um registro que vê, nem sinal de que ele existe (`subject` é sempre
+  `null`): só o título e o retrato (`portraitUrl`). A única exceção é o tooltip (DND-125): quem já pode ler a ficha
   recebe o atalho para ela, e só se o nome da ficha é o título ou um apelido público do registro.
 - Nomes escritos à mão no texto não acompanham a mudança.
 
@@ -58,13 +59,13 @@ contagem, nome ou qualquer sinal do que está oculto; o botão e as áreas só e
 
 ## API (`/api/campaigns/[id]/world/[[...path]]` → `server/world/route.ts`)
 
-`GET overview`, `GET records` (`kind`, `status`, `publication`, `q`, `cursor`; com contagem por tipo), `GET records/:id`
+`GET overview`, `GET records` (`kind`, `status`, `audience`, `q`, `cursor`; com contagem por tipo), `GET records/:id`
 (relações nos dois sentidos, referências removidas e camadas), `GET unlinked` (fichas fora do mundo, cópias da mesma
 origem agrupadas), `GET matches?name=` e `POST links` (`X-Operation`). Respostas `private, no-store`.
 
 - `overview`: "Próxima sessão" vem do [plano](campaign-timeline.md); cada bloco falha sozinho e aparece em `failed`; os demais continuam na tela.
 - Próxima ação (`world/next-action.ts`, módulo puro): vale a primeira regra que se aplica, nesta ordem: convidar, revisar a
-  última análise, atualizar a situação, publicar pendências, criar cena, criar registro, entrar na mesa.
+  última análise, atualizar a situação ou salvar as entradas pendentes, criar cena, criar registro, entrar na mesa.
 
 ## Tela (`components/preparation/`)
 

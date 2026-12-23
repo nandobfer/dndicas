@@ -43,17 +43,17 @@ export function usePreparationOverview(campaignId: string, enabled = true) {
     })
 }
 
-export function useWorldRecords(campaignId: string, { kind, status, publication, q }: Omit<WorldFilters, "cursor">, enabled = true) {
+export function useWorldRecords(campaignId: string, { kind, status, audience, q }: Omit<WorldFilters, "cursor">, enabled = true) {
     const key = useKey(campaignId)
     return useInfiniteQuery({
-        queryKey: [...key, "records", kind, status, publication, q],
+        queryKey: [...key, "records", kind, status, audience, q],
         initialPageParam: null as string | null,
         queryFn: async ({ pageParam, signal }) =>
             unwrapApi(
                 (
                     await api.get<ApiResponse<WorldPage>>(`${path(campaignId)}/records`, {
                         signal,
-                        params: { ...(kind ? { kind } : {}), ...(status ? { status } : {}), ...(publication ? { publication } : {}), ...(q ? { q } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
+                        params: { ...(kind ? { kind } : {}), ...(status ? { status } : {}), ...(audience ? { audience } : {}), ...(q ? { q } : {}), ...(pageParam ? { cursor: pageParam } : {}) },
                     })
                 ).data,
             ),

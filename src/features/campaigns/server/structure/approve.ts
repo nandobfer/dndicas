@@ -28,10 +28,10 @@ import { auditStructure, notifyStructure } from "./realtime"
 import { blankSheet, inputOf, linked, linksIn, longText, plain, sheetInput, textOf, type Resolve } from "./sheets"
 
 /**
- * Aprovação (DND-128): as fichas viram rascunhos do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
+ * Aprovação (DND-128): as fichas viram entradas do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
  * em lotes, primeiro criadas e depois ligadas entre si; o plano muda numa transação só. Tudo é ensaiado antes da primeira gravação,
  * cada lote confere se os itens ainda são os que o mestre confirmou, e a auditoria entra na transação do lote. Repetir continua de
- * onde parou.
+ * onde parou. O texto pode vir do livro com segredos: numa entrada que os jogadores já veem, ele espera o mestre salvar (DND-153).
  */
 const BATCH = 10
 type Viewer = JournalViewer
@@ -80,7 +80,7 @@ async function linkSheet(viewer: Viewer, item: StoredItem, resolve: Resolve, ses
     const base = inputOf(doc)
     const input = sheetInput(item, effective(item), base, resolve)
     const changed = JSON.stringify(input) !== JSON.stringify(journalEntryInputSchema.parse(base))
-    if (changed) await updateEntryIn(viewer, session, applied.entryId, doc.revision, input)
+    if (changed) await updateEntryIn(viewer, session, applied.entryId, doc.revision, input, { review: true, history: doc.revision > 1 || doc.operation !== `structure:${item.id}` })
     await writeItem(viewer.campaignId, { ...item, applied: { ...applied, revision: doc.revision + Number(changed), linked: true } }, session)
 }
 
@@ -371,7 +371,7 @@ async function updateSheets(campaignId: string, userId: string, approval: Approv
         for (const item of chosen) {
             const doc = await entryDoc(viewer.campaignId, item.applied!.entryId, session)
             const input = updateInput(item, doc, resolve)
-            await updateEntryIn(viewer, session, item.applied!.entryId, doc!.revision, input)
+            await updateEntryIn(viewer, session, item.applied!.entryId, doc!.revision, input, { review: true })
             await writeItem(viewer.campaignId, { ...approved(item), applied: { ...item.applied!, revision: doc!.revision + 1 } }, session)
         }
         await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "atualizacoes", items: chosen.length }, session)

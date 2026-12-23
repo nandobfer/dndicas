@@ -1,14 +1,15 @@
 import { statusesOf, type JournalEntryStatus } from "../journal/constants"
 import { formatPlace, isMaterialId, parsePlace } from "../materials/references"
 import { campaignRoutes } from "../routes"
-import { isWorldKind, PREPARATION_AREAS, PREPARATION_DEFAULT_AREA, WORLD_PUBLICATIONS, type PreparationArea, type WorldKind, type WorldPublication } from "./constants"
+import { isWorldKind, PREPARATION_AREAS, PREPARATION_DEFAULT_AREA, WORLD_AUDIENCES, type PreparationArea, type WorldAudience, type WorldKind } from "./constants"
 
 /** Onde o mestre está na preparação: vira a URL da página e a posição guardada para retomar. */
 export interface PreparationLocation {
     area: PreparationArea
     kind: WorldKind | null
     status: JournalEntryStatus | null
-    publication: WorldPublication | null
+    /** Filtro "Quem vê" do Mundo. */
+    audience: WorldAudience | null
     q: string
     /** Registro aberto. */
     record: string | null
@@ -40,14 +41,14 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, publication: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, fromProposal: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, fromProposal: false }
 
-/** Lê `?area=&tipo=&situacao=&publicacao=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&volta=`; valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&volta=`; valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
     const status = params.get("situacao")
-    const publication = params.get("publicacao")
+    const audience = params.get("quem")
     const record = params.get("registro")
     const item = params.get("item")
     const entity = params.get("entidade")
@@ -65,7 +66,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         area: (PREPARATION_AREAS as readonly string[]).includes(area ?? "") ? (area as PreparationArea) : record ? "mundo" : opened ? "materiais" : PREPARATION_DEFAULT_AREA,
         kind: known,
         status: known && (statusesOf(known) as readonly string[]).includes(status ?? "") ? (status as JournalEntryStatus) : null,
-        publication: (WORLD_PUBLICATIONS as readonly string[]).includes(publication ?? "") ? (publication as WorldPublication) : null,
+        audience: (WORLD_AUDIENCES as readonly string[]).includes(audience ?? "") ? (audience as WorldAudience) : null,
         q: (params.get("busca") ?? "").slice(0, 100),
         record: record && /^[a-f0-9]{24}$/.test(record) ? record : null,
         item: item && /^[0-9a-f-]{36}$/.test(item) ? item : null,
@@ -91,7 +92,7 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.area !== PREPARATION_DEFAULT_AREA || location.record || location.material) params.set("area", location.area)
     if (location.kind) params.set("tipo", location.kind)
     if (location.status) params.set("situacao", location.status)
-    if (location.publication) params.set("publicacao", location.publication)
+    if (location.audience) params.set("quem", location.audience)
     if (location.q) params.set("busca", location.q)
     if (location.record) params.set("registro", location.record)
     if (location.item) params.set("item", location.item)

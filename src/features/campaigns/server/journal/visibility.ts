@@ -33,7 +33,7 @@ export async function loadViewer(campaignId: string, userId: string, session: Cl
     }
 }
 
-/** Mestre: tudo que não foi excluído (com o rascunho). Jogador: só o publicado para o grupo ou para ele. */
+/** Mestre: tudo que não foi excluído. Jogador: só o que "Quem vê" libera para o grupo ou para ele. */
 export function journalVisibilityFilter(viewer: Pick<JournalViewer, "campaignId" | "memberId" | "owner">): QueryFilter<JournalEntryDoc> {
     if (viewer.owner) return { campaignId: viewer.campaignId, deletedAt: null }
     return {
@@ -50,14 +50,20 @@ export function noteVisibilityFilter(viewer: Pick<JournalViewer, "campaignId" | 
     return { campaignId: viewer.campaignId, memberId: viewer.memberId }
 }
 
-/** Conteúdo que o leitor recebe: o rascunho para o mestre, a publicação para o jogador. */
+/** A cópia que algum jogador lê hoje. A que sobrou numa entrada "Só mestre" (de antes da DND-153) não conta. */
+export const publicOf = (doc: Pick<JournalEntryDoc, "publication" | "visibility">) => (doc.visibility.mode === "master" ? null : doc.publication)
+/** Os jogadores ainda leem o texto anterior: salvar a entrada resolve. */
+export const isPending = (doc: Pick<JournalEntryDoc, "publication" | "visibility" | "dirty">) => Boolean(doc.dirty && publicOf(doc))
+export const PENDING_FILTER = { dirty: true, publication: { $ne: null }, "visibility.mode": { $ne: "master" } } as const
+
+/** Conteúdo que o leitor recebe: o texto do mestre para ele, a cópia pública para o jogador. */
 export const contentOf = (doc: Pick<JournalEntryDoc, "draft" | "publication">, viewer: Pick<JournalViewer, "owner">) => (viewer.owner ? doc.draft : doc.publication)
 
-/** Tipo da entrada para o leitor: o do rascunho para o mestre, o publicado para o jogador. */
+/** Tipo da entrada para o leitor: o do texto do mestre para ele, o da cópia pública para o jogador. */
 export const kindOf = (doc: Pick<JournalEntryDoc, "kind" | "publication">, viewer: Pick<JournalViewer, "owner">) => (viewer.owner ? doc.kind : (doc.publication?.kind ?? doc.kind))
 export const kindField = (viewer: Pick<JournalViewer, "owner">) => (viewer.owner ? "kind" : "publication.kind")
 
-/** Mais recentes primeiro. O jogador ordena pela publicação: salvar o rascunho não reordena o que ele vê. */
+/** Mais recentes primeiro. O jogador ordena pela última mudança no que ele lê: editar um segredo não reordena a lista dele. */
 export const recentSort = (viewer: Pick<JournalViewer, "owner">): Record<string, -1> => (viewer.owner ? { updatedAt: -1, _id: -1 } : { "publication.publishedAt": -1, _id: -1 })
 
 /** Sessões gravadas que o leitor pode abrir (o mesmo critério de `recordings/queries.ts → read()`). */

@@ -5,10 +5,10 @@ import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
 import { JOURNAL_ENTRY_KINDS, JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES } from "../../journal/constants"
-import { journalBlockSchema, journalEntryInputSchema, journalNoteInputSchema, journalPublishSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
+import { journalBlockSchema, journalEntryInputSchema, journalHappenedSchema, journalNoteInputSchema, journalQuerySchema, journalStateInputSchema } from "../../journal/schema"
 import { missing } from "../access"
 import { changeBlock } from "./blocks"
-import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, publishEntry, restoreVersion, unpublishEntry, updateEntry } from "./entries"
+import { createEntry, deleteEntry, getEntry, getEntryDraft, listEntries, listVersions, restoreVersion, setHappened, updateEntry } from "./entries"
 import { attachmentFile, portraitFile, subjects } from "./files"
 import { searchMentions } from "./mentions"
 import { createNote, deleteNote, listNotes, updateNote } from "./notes"
@@ -91,8 +91,7 @@ export const journalRoute = withRoute<{ id: string }>(async ({ req, params }) =>
             if (third === "draft" && !fourth && method === "GET") return reply(await getEntryDraft(viewer, second))
             if (third === "preview" && !fourth && method === "GET") return reply(await entryPreview(viewer, second))
             if (third === "blocks" && !fourth && method === "POST") return reply(await changeBlock(campaignId, account.id, second, revision(), journalBlockSchema.parse(await body())))
-            if (third === "publish" && !fourth && method === "POST") return reply(await publishEntry(campaignId, account.id, second, revision(), journalPublishSchema.parse(await body()).correction))
-            if (third === "unpublish" && !fourth && method === "POST") return reply(await unpublishEntry(campaignId, account.id, second, revision()))
+            if (third === "happened" && !fourth && method === "POST") return reply(await setHappened(campaignId, account.id, second, revision(), journalHappenedSchema.parse(await body()).happened))
             if (third === "versions" && !fourth && method === "GET") return reply(await listVersions(viewer, second))
             if (third === "versions" && fourth && fifth === "restore" && method === "POST") return reply(await restoreVersion(campaignId, account.id, second, z.coerce.number().int().positive().parse(fourth), revision()))
             if (third === "attachments" && fourth && !fifth && method === "GET") return await attachmentFile(viewer, second, fourth, query.get("thumbnail") === "1", recheck)

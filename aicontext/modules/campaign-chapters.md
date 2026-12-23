@@ -48,8 +48,9 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 - Etapas: `scope` (lê só as páginas do capítulo) → `situations` → `cast` → `routes` → `sessions` → `check` (só no modo Fiel).
 - O trecho das fontes vem das páginas que o capítulo cita, ampliadas para a seção do livro. O mestre corrige antes de gastar. Do resto dos
   materiais entram só os fatos já pagos na estruturação.
-- O contexto (`context.ts`) é **congelado no começo da rodada**, em blocos separados: o que aconteceu (publicado), a situação de agora, o rascunho
-  do mestre à parte, o que ele escreveu ou bloqueou, o plano, o grupo e as fontes (nome dos materiais, páginas lidas, fatos já pagos e
+- O contexto (`context.ts`) é **congelado no começo da rodada**, em blocos separados: o que aconteceu (entradas marcadas "Já aconteceu"; as só do mestre
+  levam "(os jogadores não sabem)"), a situação de agora, o rascunho
+  da situação à parte, o que ele escreveu ou bloqueou, o plano, o grupo e as fontes (nome dos materiais, páginas lidas, fatos já pagos e
   divergências decididas). Renomear um material no meio não paga a leitura de novo. A retomada repete os mesmos pedidos. O plano só é comparado de novo ao
   gravar a proposta, e nesse momento o acesso do mestre e a campanha ativa são conferidos de novo, mesmo com todas as respostas já guardadas.
 - Mudar as instruções do agente no meio da rodada só vale para as etapas que faltam: a concluída é achada pela rodada, etapa e pedido

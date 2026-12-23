@@ -8,7 +8,7 @@ import type { JournalEntryDraftDto, JournalEntryDto, JournalSummaryDto } from "@
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 vi.mock("next/navigation", () => ({
     useRouter: () => ({ push: nav.push, replace: nav.replace, refresh: vi.fn() }),
     usePathname: () => "/campanhas/c1",
@@ -47,7 +47,7 @@ const entry = (over: Partial<JournalEntryDto> = {}): JournalEntryDto => ({
 })
 
 const npc = entry({ id: ID(2), kind: "npc", title: "Bartolomeu", body: "Taverneiro gordo.", relations: [] })
-const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "party", memberIds: [] }, revision: 4 }
+const draft: JournalEntryDraftDto = { id: ID(1), kind: "chapter", status: null, title: "A taverna em chamas", body: "Corpo", tags: [], aliases: [], relations: [], attachments: [], subject: null, catalog: null, sources: [], timeline: null, details: null, mentions: [], images: [], mapName: null, monsters: {}, visibility: { mode: "party", memberIds: [] }, revision: 4, pending: false, happened: false, unseen: [], portraitFailed: false }
 
 let summary: JournalSummaryDto
 let entries: (kinds: string) => JournalEntryDto[]
@@ -83,7 +83,7 @@ async function openWindow() {
 }
 
 describe("diário na janela", () => {
-    it("jogador lê o publicado, vê a situação atual e não recebe ações de mestre", async () => {
+    it("jogador lê o que é para ele, vê a situação atual e não recebe ações de mestre", async () => {
         const dialog = await openWindow()
         expect(within(dialog).getByText("Diário — Brumas")).toBeTruthy()
         expect(within(dialog).getByText("A ponte em chamas.")).toBeTruthy()
@@ -167,12 +167,15 @@ describe("links do diário nas respostas do Agente Opex", () => {
 describe("mestre", () => {
     beforeEach(() => {
         summary = summaryOf({ canEdit: true, members: [{ memberId: "m2", name: "Ana" }, { memberId: "m3", name: "Bia" }] })
-        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, published: true, dirty: true, version: 1, revision: 4, secretAliases: [], unseen: [] } })] : [])
+        entries = (kinds) => (kinds === "chapter" ? [entry({ master: { visibility: { mode: "party", memberIds: [] }, pending: true, happened: true, revision: 4, secretAliases: [], unseen: [], portraitFailed: false } })] : [])
     })
 
-    it("vê as ações e o rascunho pendente de publicação", async () => {
+    it("vê as ações, quem vê, o que já aconteceu e o que os jogadores ainda não leem", async () => {
         const dialog = await openWindow()
-        expect(within(dialog).getByRole("button", { name: /Publicar correção/ })).toBeTruthy()
+        expect(within(within(dialog).getByTestId("journal-master-badges")).getByText("Grupo")).toBeTruthy()
+        expect(within(dialog).getByText("Já aconteceu")).toBeTruthy()
+        expect(within(dialog).getByText("Jogadores ainda leem o texto anterior")).toBeTruthy()
+        expect(within(dialog).queryByRole("button", { name: /Publicar|Despublicar/ })).toBeNull()
         expect(within(dialog).getByRole("button", { name: /Nova entrada \(Capítulo\)/ })).toBeTruthy()
     })
 
@@ -228,26 +231,48 @@ describe("mestre", () => {
         expect(http.patch.mock.calls[0]![1].sources).toEqual([{ kind: "recording", recordingId: "rec-1", at: startedAt + 750_000, lineId: null }])
     })
 
-    it("conflito ao publicar mantém o diálogo e a nota, carrega a revisão atual e só então confirma de novo", async () => {
-        const master = { visibility: { mode: "party" as const, memberIds: [] }, published: true, dirty: true, version: 1, revision: 7, secretAliases: [], unseen: [] }
-        const base = http.get.getMockImplementation()!
-        http.get.mockImplementation(async (url: string, config?: unknown) => (url === `/campaigns/c1/journal/entries/${ID(1)}` ? ok(entry({ master })) : base(url, config)))
-        http.post.mockRejectedValueOnce(conflict()).mockResolvedValueOnce(ok(draft))
+    it("salvar vale na hora: avisa quem vai ler e lista os nomes que ficam sem link", async () => {
+        http.patch.mockResolvedValueOnce(ok({ ...draft, revision: 5, unseen: ["Bartolomeu"] }))
         const dialog = await openWindow()
-        fireEvent.click(within(dialog).getByRole("button", { name: /Publicar correção/ }))
-        const confirm = await screen.findByRole("alertdialog")
-        fireEvent.change(within(confirm).getByLabelText(/Nota da correção/), { target: { value: "Nome corrigido" } })
-        fireEvent.click(within(confirm).getByRole("button", { name: "Publicar" }))
-        await within(confirm).findByTestId("journal-confirm-conflict")
-        expect(http.post.mock.calls[0]![2]).toEqual({ headers: { "If-Match": "4" } })
-        expect((within(confirm).getByLabelText(/Nota da correção/) as HTMLTextAreaElement).value).toBe("Nome corrigido")
+        fireEvent.click(within(dialog).getByRole("button", { name: /Editar/ }))
+        const editor = await screen.findByTestId("journal-entry-editor")
+        expect(within(editor).getByText("O grupo lê assim que você salvar.")).toBeTruthy()
+        fireEvent.click(within(editor).getByRole("button", { name: "Só mestre" }))
+        expect(within(editor).getByText("Só você vê esta entrada.")).toBeTruthy()
+        fireEvent.click(within(editor).getByRole("button", { name: "Grupo" }))
+        fireEvent.click(within(editor).getByTestId("journal-entry-save"))
+        await waitFor(() => expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("Bartolomeu")))
+        expect(http.post).not.toHaveBeenCalled()
+    })
 
-        fireEvent.click(within(confirm).getByRole("button", { name: "Carregar a versão atual" }))
-        fireEvent.click(await within(confirm).findByRole("button", { name: "Publicar" }))
-        await waitFor(() => expect(http.post).toHaveBeenCalledTimes(2))
-        expect(http.post.mock.calls[1]![1]).toEqual({ correction: "Nome corrigido" })
-        expect(http.post.mock.calls[1]![2]).toEqual({ headers: { "If-Match": "7" } })
-        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    it("entrada pendente pode ser salva sem mudar nada", async () => {
+        const base = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string, config?: unknown) => (url === `/campaigns/c1/journal/entries/${ID(1)}/draft` ? ok({ ...draft, pending: true }) : base(url, config)))
+        http.patch.mockResolvedValueOnce(ok({ ...draft, revision: 5 }))
+        const dialog = await openWindow()
+        fireEvent.click(within(dialog).getByRole("button", { name: /Editar/ }))
+        const editor = await screen.findByTestId("journal-entry-editor")
+        expect(within(editor).getByText(/Salve para eles receberem o de agora/)).toBeTruthy()
+        fireEvent.click(within(editor).getByTestId("journal-entry-save"))
+        await waitFor(() => expect(http.patch).toHaveBeenCalledTimes(1))
+    })
+
+    it("capítulo novo no Diário já aconteceu, e o mestre pode desmarcar; NPC não traz a marca", async () => {
+        http.post.mockResolvedValue(ok({ ...draft, id: ID(9) }))
+        const dialog = await openWindow()
+        const create = async (change?: (editor: HTMLElement) => void) => {
+            fireEvent.click(within(dialog).getByRole("button", { name: /Nova entrada/ }))
+            const editor = await screen.findByTestId("journal-entry-editor")
+            fireEvent.change(within(editor).getByLabelText("Título"), { target: { value: "Sessão 2" } })
+            change?.(editor)
+            http.post.mockClear()
+            fireEvent.click(within(editor).getByTestId("journal-entry-save"))
+            await waitFor(() => expect(http.post).toHaveBeenCalled())
+            await waitFor(() => expect(screen.queryByTestId("journal-entry-editor")).toBeNull())
+            return http.post.mock.calls[0]![1]
+        }
+        expect(await create()).toMatchObject({ kind: "chapter", happened: true })
+        expect(await create((editor) => fireEvent.click(within(editor).getByRole("checkbox", { name: "Já aconteceu na história" })))).toMatchObject({ happened: false })
     })
 
     it("conflito ao excluir não fecha a confirmação; entrada já excluída avisa e fecha", async () => {
@@ -277,7 +302,7 @@ describe("mestre", () => {
         expect(http.post).not.toHaveBeenCalled()
     })
 
-    it("apelidos nascem só do mestre e vão no rascunho", async () => {
+    it("apelidos nascem só do mestre", async () => {
         http.post.mockResolvedValueOnce(ok({ ...draft, id: ID(9) }))
         const dialog = await openWindow()
         fireEvent.click(within(dialog).getByRole("button", { name: /Nova entrada/ }))

@@ -12,6 +12,7 @@ import { applyEdit, PlanError } from "../plan/commands"
 import { planIssues } from "../plan/reachability"
 import type { PlanCommand, PlanVersionInput } from "../plan/schema"
 import type { CampaignPlanDto, PlanEditDto, PlanVersionDetailDto, PlanVersionDto } from "../plan/types"
+import { campaignJournalKey, loadJournalEntry } from "./useCampaignJournal"
 import { lostAccess, preparationOverviewKey } from "./useCampaignWorld"
 
 /** Plano da campanha (DND-126), só do mestre. `campaigns.plan.changed`, o diário e as cenas invalidam a chave inteira. */
@@ -167,6 +168,20 @@ export function useCampaignPlanVersion(campaignId: string, version: number | nul
     })
 }
 
+/** Marca no diário que a entrada ligada a um item já aconteceu, sem abrir o editor. */
+export function useMarkHappened(campaignId: string) {
+    const { userId } = useAuth()
+    const client = useQueryClient()
+    return useMutation({
+        mutationFn: async (entryId: string) => {
+            const entry = await loadJournalEntry(campaignId, entryId)
+            return unwrapApi((await api.post<ApiResponse<unknown>>(`/campaigns/${campaignId}/journal/entries/${entryId}/happened`, { happened: true }, { headers: { "If-Match": String(entry.master?.revision ?? 0) } })).data)
+        },
+        onSuccess: () => toast.success("Marcado como acontecido."),
+        onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível marcar como acontecido.")),
+        onSettled: () => Promise.all([client.invalidateQueries({ queryKey: campaignPlanKey(userId, campaignId) }), client.invalidateQueries({ queryKey: campaignJournalKey(userId, campaignId) })]),
+    })
+}
 export function useCampaignPlanVersionActions(campaignId: string, revision: number, keep: ReturnType<typeof useCampaignPlan>["keep"]) {
     const { userId } = useAuth()
     const client = useQueryClient()

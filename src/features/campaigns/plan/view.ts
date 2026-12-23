@@ -10,7 +10,7 @@ import type { PlanContent, PlanFactDto, PlanNode } from "./types"
 export type PlanStage = "lived" | "prepared" | "suggested"
 export const PLAN_STAGE_LABELS: Record<PlanStage, string> = { lived: "Aconteceu", prepared: "Preparado", suggested: "Sugerido" }
 
-/** "Aconteceu" vale enquanto a entrada ligada estiver publicada; despublicada, o item volta à intenção do mestre. */
+/** "Aconteceu" vale enquanto a entrada ligada estiver marcada assim no diário; desmarcada, o item volta à intenção do mestre. */
 export const stageOf = (node: Pick<PlanNode, "entryId" | "status">, facts: Pick<ReadonlyMap<string, unknown>, "has">): PlanStage => (node.entryId && facts.has(node.entryId) ? "lived" : node.status)
 
 /** O traço de uma ligação é o do trecho menos certo. */
@@ -126,7 +126,7 @@ export function filterPlan(content: Pick<PlanContent, "nodes">, facts: ReadonlyM
     return { matches, kept: new Set([...matches].flatMap((id) => [id, ...tree.ancestorsOf(id).map((node) => node.id)])) }
 }
 
-/** Fatos publicados que nenhum item do plano conta. */
+/** Fatos do diário que nenhum item do plano conta. */
 export function looseFacts(content: Pick<PlanContent, "nodes">, facts: readonly PlanFactDto[]): PlanFactDto[] {
     const placed = new Set(content.nodes.map((node) => node.entryId))
     return facts.filter((fact) => !placed.has(fact.entryId))

@@ -20,7 +20,7 @@ import type { StructureItem } from "@/features/campaigns/structure/types"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { logger } from "@/lib/logger"
 import { audit, publish, state, U } from "../world/mocks"
-import { addEntry, addNpc, caller, editEntry, journal, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, addNpc, caller, editEntry, journal, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { addMaterial, addVersion, ai, BOOK, calls, claimsOf, code, NOTE, part, promptsOf, resetStructurer, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -552,15 +552,16 @@ describe("aprovação", () => {
         expect((await entry(item(dto, "Mira").id))!.draft.subject).toMatchObject({ kind: "npc", id: npc.id })
     })
 
-    it("publicação já feita não muda quando a ficha recebe acréscimo", async () => {
-        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: { mode: "party", memberIds: [] } })
-        await publishEntry(made.id, made.revision)
+    it("o acréscimo numa entrada que os jogadores veem espera o mestre salvar", async () => {
+        const made = await addEntry({ title: "Mira", body: "A guia.", visibility: party })
         const { book, note } = await library()
         await run({ materials: [book, note] })
         await approve(["Mira"])
         const doc = (await entry(made.id))!
         expect(doc.publication!.body).toBe("A guia.")
         expect(doc).toMatchObject({ dirty: true, draft: { body: expect.stringContaining("Sobrinha") } })
+        await editEntry(made.id, doc.revision, { title: "Mira", body: doc.draft.body, visibility: party })
+        expect(await entry(made.id)).toMatchObject({ dirty: false, publication: { body: expect.stringContaining("Sobrinha") } })
     })
 
     it("duas aprovações ao mesmo tempo: uma vale, a outra recebe 409", async () => {

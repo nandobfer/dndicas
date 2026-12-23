@@ -8,7 +8,7 @@ import { PLAN_KINDS } from "@/features/campaigns/plan/constants"
 import { add, connect, nameOf, P, plan, update } from "./build"
 
 const E = (n: number) => n.toString(16).padStart(24, "0")
-const fact = (n: number, refs: string[] = []): PlanFactDto => ({ entryId: E(n), kind: "event", title: `Fato ${n}`, excerpt: "", label: "", refs })
+const fact = (n: number, refs: string[] = []): PlanFactDto => ({ entryId: E(n), kind: "event", title: `Fato ${n}`, excerpt: "", label: "", refs, masterOnly: false })
 const facts = (...list: PlanFactDto[]) => new Map(list.map((item) => [item.entryId, item]))
 const story = () => plan(add("a", "chapter"), add("b", "chapter"), add("a1", "session", "a"), add("a2", "session", "a"), add("b1", "session", "b"), add("x", "scene", "a1"), add("y", "scene", "a1"), add("z", "scene", "b1"), connect("x", "z", "fugir"))
 

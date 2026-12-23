@@ -35,12 +35,15 @@ passa por `applyEdit`, que aplica o lote e recusa o que põe uma situação ante
 
 | Estado | De onde vem |
 |---|---|
-| Aconteceu | `entryId` aponta para uma entrada **publicada** do diário. Calculado na leitura (`stageOf`), nunca gravado |
+| Aconteceu | `entryId` aponta para uma entrada do diário marcada "Já aconteceu na história" (`happened`, DND-153). Calculado na leitura (`stageOf`), nunca gravado |
 | Agora | `currentNodeId`, escolhido pelo mestre |
 | Preparado / Sugerido | `status`, a intenção do mestre |
 
-- Despublicar ou excluir a entrada devolve o item à intenção dele. O rascunho do diário nunca conta como fato.
-- Capítulos, acontecimentos e entradas da cronologia já publicados e sem lugar no plano aparecem em "Vivido fora do plano" (até 300).
+- Desmarcar ou excluir a entrada devolve o item à intenção dele. Quem vê a entrada não importa: mostrar um lugar ao grupo não o torna
+  acontecido, e um acontecimento "Só mestre" conta. O texto do fato é o que os jogadores leem; se ninguém lê, é o do mestre e vem com
+  `masterOnly`: não o use em nada que se leia ao grupo.
+- Item ligado a uma entrada não marcada oferece "Marcar como aconteceu" no painel (`POST entries/:id/happened`).
+- Entradas marcadas e sem lugar no plano aparecem em "Vivido fora do plano" (até 300).
 - Sem datas, vale a ordem da história: a do plano (`planTree(...).sequence`) e, nos fatos, a da cronologia do diário.
 
 ## Caminhos e dependências

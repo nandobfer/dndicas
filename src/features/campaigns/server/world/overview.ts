@@ -11,7 +11,7 @@ import { WORLD_KINDS } from "../../world/constants"
 import { nextAction } from "../../world/next-action"
 import type { OverviewBlock, PreparationOverviewDto } from "../../world/types"
 import { stateDto } from "../journal/state"
-import type { JournalViewer } from "../journal/visibility"
+import { PENDING_FILTER, type JournalViewer } from "../journal/visibility"
 import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { excerptOf, worldCounts } from "./records"
@@ -48,8 +48,8 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
             return { last: { id: last._id, startedAt: last.startedAt, endedAt: last.endedAt ?? null, review } }
         }),
         block("chapter", async () => {
-            const row = await JournalEntries.findOne({ ...live, kind: "chapter" }).sort({ createdAt: -1, _id: -1 }).select({ kind: 1, "draft.title": 1, "draft.body": 1, "publication.version": 1 }).lean<Row & Pick<JournalEntryDoc, "publication">>()
-            return { row: row ? { id: String(row._id), title: row.draft.title, excerpt: excerptOf(row.draft.body, 280), published: Boolean(row.publication) } : null }
+            const row = await JournalEntries.findOne({ ...live, kind: "chapter" }).sort({ createdAt: -1, _id: -1 }).select({ kind: 1, "draft.title": 1, "draft.body": 1, visibility: 1 }).lean<Row & Pick<JournalEntryDoc, "visibility">>()
+            return { row: row ? { id: String(row._id), title: row.draft.title, excerpt: excerptOf(row.draft.body, 280), masterOnly: row.visibility.mode === "master" } : null }
         }),
         block("table", async () => {
             const [campaign, players, scenes] = await Promise.all([
@@ -64,7 +64,7 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
             const select = { kind: 1, "draft.title": 1 } as const
             const [counts, pending, recent] = await Promise.all([
                 worldCounts(viewer),
-                JournalEntries.find({ ...live, publication: { $ne: null }, dirty: true }).sort({ updatedAt: -1 }).limit(8).select(select).lean<Row[]>(),
+                JournalEntries.find({ ...live, ...PENDING_FILTER }).sort({ updatedAt: -1 }).limit(8).select(select).lean<Row[]>(),
                 JournalEntries.find({ ...live, kind: { $in: [...WORLD_KINDS] } }).sort({ updatedAt: -1 }).limit(6).select(select).lean<Row[]>(),
             ])
             return { counts, pending: pending.map(line), recent: recent.map(line) }

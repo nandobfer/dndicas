@@ -1,4 +1,4 @@
-import type { JournalEntryKind } from "../journal/constants"
+import { JOURNAL_VISIBILITY_MODES, JOURNAL_VISIBILITY_LABELS, type JournalEntryKind } from "../journal/constants"
 
 /**
  * Mundo da campanha (DND-124): os registros são as entradas do diário (`_id` é a identidade), vistas pela preparação do
@@ -21,10 +21,10 @@ export const WORLD_KIND_PLURALS: Record<WorldKind, string> = {
     encounter: "Encontros",
 }
 
-/** Situação da publicação de um registro. */
-export const WORLD_PUBLICATIONS = ["private", "changed", "published"] as const
-export type WorldPublication = (typeof WORLD_PUBLICATIONS)[number]
-export const WORLD_PUBLICATION_LABELS: Record<WorldPublication, string> = { private: "Só na preparação", changed: "Alterações não publicadas", published: "Publicado" }
+/** Filtro "Quem vê": os três modos da entrada e as que os jogadores ainda leem com o texto anterior. */
+export const WORLD_AUDIENCES = [...JOURNAL_VISIBILITY_MODES, "pending"] as const
+export type WorldAudience = (typeof WORLD_AUDIENCES)[number]
+export const WORLD_AUDIENCE_LABELS: Record<WorldAudience, string> = { ...JOURNAL_VISIBILITY_LABELS, pending: "Jogadores leem o texto anterior" }
 
 /** Áreas da central. Só entram aqui as que já funcionam. */
 export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "mundo", "materiais", "estruturar", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const

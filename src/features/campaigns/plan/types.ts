@@ -32,7 +32,7 @@ export interface PlanIssue {
     text: string
 }
 
-/** Fato confirmado: a publicação de uma entrada do diário, nunca o rascunho. */
+/** Fato confirmado: entrada do diário que o mestre marcou como acontecida, com o texto que os jogadores leem. */
 export interface PlanFactDto {
     entryId: string
     kind: JournalEntryKind
@@ -42,6 +42,8 @@ export interface PlanFactDto {
     label: string
     /** Entradas citadas, para o filtro por entidade. */
     refs: string[]
+    /** Só o mestre sabe: não entra em nada que se leia ao grupo. */
+    masterOnly: boolean
 }
 
 export interface CampaignPlanDto extends PlanContent {
