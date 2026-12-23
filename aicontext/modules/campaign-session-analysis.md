@@ -43,7 +43,7 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
 ## Fidelidade
 
 - A transcrição entra como dado, uma linha por registro, sem ferramentas, `masterNotes` nem fichas. A etapa `wiki` recebe
-  também o texto atual das entradas do diário que a sessão citou, inclusive rascunhos: a resposta só vira proposta do mestre.
+  também o texto atual das entradas do diário que a sessão citou, inclusive as que só ele vê: a resposta só vira proposta do mestre.
 - O papel de quem fala vem da atribuição (`roleOf`). Todo item tem natureza: `ocorreu`, `intencao`, `hipotese` ou `fora`. O
   servidor só mantém `ocorreu` quando **todas** as citações são narração do mestre ou fato da mesa: um item que junta a
   narração com a fala de um jogador é rebaixado inteiro. Por isso a leitura pede uma afirmação por item.
@@ -71,17 +71,17 @@ jogadores sem aprovação e publicação. Página: `/campanhas/[id]/sessoes/[rec
   sustenta e não há outro tão provável. Na dúvida, `ambiguous`: o mestre escolhe.
 - A comparação usa o diário de agora: `divergent` (contradição), `changed` (a entrada mudou depois da proposta). Aprovar com
   a entrada em outra revisão responde 409.
-- Aprovar leva o texto ao **rascunho** da entrada (acréscimo por padrão), pelas mesmas funções do diário (`createEntryIn`,
-  `updateEntryIn`). Publicar é à parte. "Aprovar e publicar" só publica a revisão que a aprovação gravou:
-  se a entrada mudou no meio ou a publicação falhou, vira aviso e a aprovação fica. O resultado fica na operação
-  (`events.entry`), e repeti-la o devolve sem publicar de novo.
-- Apelidos: o secreto existe só no rascunho; ao publicar a entrada, sai da lista, da busca e do texto (`[oculto]`).
+- Aprovar grava a entrada (acréscimo por padrão) pelas mesmas funções do diário (`createEntryIn`, `updateEntryIn`), e
+  [salvar já vale](campaign-journal.md#salvar-já-vale-dnd-153) para quem a vê: se não for "Só mestre", a tela confirma antes, dizendo quem vê. O
+  resultado fica na operação (`events.entry`), e repeti-la o devolve sem gravar de novo. `publish` e `warning` só existem nas de antes da DND-153.
+- Capítulo, acontecimento e item com cronologia aprovados nascem marcados "Já aconteceu na história".
+- Apelidos: o secreto existe só no texto do mestre; na cópia dos jogadores, sai da lista, da busca e do texto (`[oculto]`).
 
 ## Revisão e publicação
 
 - `server/analysis/review.ts`: editar, restaurar, aprovar, rejeitar, reabrir e definir quem vê, com a revisão de cada item e
   UUID de operação idempotente. Vários itens de uma vez, exceto as propostas, aprovadas uma a uma.
-- `unpublished` e `secret` avisam que o texto cita um NPC não publicado ou um apelido secreto. É aviso, não bloqueio.
+- `unpublished` e `secret` avisam que o texto cita um NPC que os jogadores ainda não veem ou um apelido secreto. É aviso, não bloqueio.
 - Publicar grava outra versão com o aprovado; editar depois não muda o que está no ar. Trocar quem vê também só vale na
   próxima publicação. Para tirar do ar na hora, use Despublicar.
 - Histórico: o mestre abre qualquer versão publicada (`readVersion`), inclusive as retiradas do ar e com a campanha

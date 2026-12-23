@@ -101,7 +101,7 @@ beforeEach(() => {
     flowState.transform = [0, 0, 1]
     rejects = []
     const content = plan(add("Vila", "chapter", null, { entryId: E(9) }), add("Cripta", "chapter"), add("Torre", "chapter"))
-    server = { ...content, campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [], entries: [], scenes: [], images: [], issues: planIssues(content) }
+    server = { ...content, campaignId: "c1", revision: 4, canEdit: true, originalVersion: 1, facts: [{ entryId: E(9), kind: "event", title: "A chegada", excerpt: "", label: "", refs: [], masterOnly: false }], entries: [], scenes: [], images: [], issues: planIssues(content) }
     list = { campaignId: "c1", canEdit: true, ai: { available: true, reason: null }, pacing: null, recent: { minutes: 220, sessions: 3 }, party: null, runs: [] }
     const door = part("Porta selada", "block", "situation", { ways: [{ ...said("Decifrar as runas."), entry: null }] as unknown as PartContent["ways"] })
     detail = {
@@ -202,6 +202,13 @@ describe("Preparar capítulos — pedir", () => {
         fireEvent.click(screen.getByRole("button", { name: "Ações de Vila" }))
         await screen.findByRole("menuitem", { name: "Adicionar sessão" })
         expect(screen.queryByRole("menuitem", { name: /Preparar/ })).toBeNull()
+    })
+
+    it("desmarcado no diário, o capítulo volta a oferecer a preparação mesmo com a entrada ainda ligada", async () => {
+        server = { ...server, facts: [] }
+        await open()
+        fireEvent.click(screen.getByRole("button", { name: "Ações de Vila" }))
+        expect(await screen.findByRole("menuitem", { name: /Preparar/ })).toBeTruthy()
     })
 
     it("em lote: clicar marca o capítulo sem abri-lo, e o que já aconteceu é recusado", async () => {

@@ -53,7 +53,7 @@ export function JournalSearch({ campaignId, color, term, onTermChange, onNavigat
                                 title={hit.title}
                                 excerpt={hit.excerpt}
                                 query={data.query}
-                                badge={`${JOURNAL_ENTRY_KIND_LABELS[hit.kind]}${hit.status ? ` · ${JOURNAL_STATUS_LABELS[hit.status]}` : ""}${hit.draft ? " · rascunho" : ""}`}
+                                badge={`${JOURNAL_ENTRY_KIND_LABELS[hit.kind]}${hit.status ? ` · ${JOURNAL_STATUS_LABELS[hit.status]}` : ""}${hit.masterOnly ? " · só mestre" : ""}`}
                                 link={(props) => (
                                     <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: hit.id, kind: hit.kind }} onClick={onNavigate} {...props}>
                                         {props.children}

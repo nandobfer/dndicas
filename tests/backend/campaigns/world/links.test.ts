@@ -5,7 +5,7 @@ import { UserNpcModel } from "@/features/monsters/models/user-npc"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { Characters, Npcs } from "@/features/campaigns/models/preparation"
 import type { WorldUnlinkedDto } from "@/features/campaigns/world/types"
-import { addCharacter, addEntry, addNpc, editEntry, journal, link, op, prep, publishEntry, read, record, setupWorld, world } from "./fixture"
+import { addCharacter, addEntry, addNpc, editEntry, journal, link, op, prep, read, record, setupWorld, world } from "./fixture"
 import { U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
@@ -132,8 +132,7 @@ describe("fichas da mesa no mundo", () => {
         const npc = await addNpc("Izek")
         const subject = { kind: "npc", id: npc.id }
         const old = await addEntry({ title: "Izek", subject })
-        const published = await publishEntry(old.id, old.revision)
-        const freed = await editEntry(old.id, published.revision, { title: "Izek", subject: null })
+        const freed = await editEntry(old.id, old.revision, { title: "Izek", subject: null })
         await addEntry({ title: "Novo dono", subject })
         await read(journal(`entries/${old.id}/versions/1/restore`, "POST", {}, { rev: freed.revision }), 409)
     })

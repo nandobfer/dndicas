@@ -14,6 +14,7 @@ import { CAMPAIGNS_PLAY_PERMISSION, CAMPAIGN_EVENTS } from "../constants"
 import { MemberModel } from "../models"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { cleanup, copyCatalogPortrait, uploadCampaignImage } from "./covers"
+import type { EntryChange } from "./journal/publication"
 import { LevelUpError } from "@/features/character-sheets/level-up/level-up-context"
 
 type Kind = "characters" | "npcs"
@@ -64,8 +65,8 @@ export interface Result {
     effect?: Effect
     key?: string | null
     sourceImage?: string | null
-    /** Registros do mundo que mudaram junto com a ficha (vínculo ou nome): auditoria e aviso ao mestre depois do commit. */
-    records?: { ids: string[]; action: "vincular" | "renomear" }
+    /** Registros do mundo que mudaram junto com a ficha (vínculo, nome ou retrato): auditoria, retrato e avisos depois do commit. */
+    records?: { changes: EntryChange[]; action: "vincular" | "acompanhar" }
 }
 export function sourceKey(url?: string | null, kind?: Kind) {
     if (kind === "npcs" && url && /^https?:\/\//i.test(url)) return url
@@ -197,7 +198,7 @@ export function preparationRoute(kind: Kind, run: (ctx: Context) => Promise<Resu
                     ...effect.after,
                 },
             })
-            if (result.records?.ids.length) await (await import("./world/links")).recordsChanged({ campaignId: id, ownerId: result.ownerId, userId }, result.records)
+            if (result.records?.changes.length) await (await import("./world/links")).recordsChanged({ campaignId: id, ownerId: result.ownerId, userId }, result.records)
             try {
                 if (action === "control" || portrait || req.method === "DELETE" || (!resource && kind === "characters")) {
                     const { notifyLink } = await import("./token-realtime")

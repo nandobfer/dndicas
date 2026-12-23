@@ -69,10 +69,10 @@ async function visibleAnalyses(viewer: JournalViewer, refs: string[]): Promise<S
 /** O id do item se repete entre versões; o hash prende a referência ao conteúdo que o modelo leu. */
 export const analysisRef = (recordingId: string, { id, section, nature, content }: AnalysisItem) => `${recordingId}/${id}/${hashOf(section, nature ?? null, content)}`
 
-/** Blocos revelados da publicação. O código se repete quando o mestre troca o texto do bloco; o hash prende a referência ao que foi lido. */
+/** Blocos revelados da cópia pública. O código se repete quando o mestre troca o texto do bloco; o hash prende a referência ao que foi lido. */
 export const blockRefs = (doc: Pick<JournalEntryDoc, "_id" | "publication">) => revealedBlocks(doc.publication?.body ?? "").map(({ id, content }) => `${String(doc._id)}/${id}/${hashOf(content)}`)
 
-/** Blocos que o leitor ainda vê como foram entregues: ocultar de novo ou publicar outro texto os tira daqui, com a entrada ainda publicada. */
+/** Blocos que o leitor ainda vê como foram entregues: ocultar de novo ou salvar outro texto os tira daqui, com a entrada ainda à vista. */
 async function visibleBlocks(viewer: JournalViewer, refs: string[]): Promise<string[]> {
     if (!refs.length) return []
     const ids = [...new Set(refs.map((ref) => ref.split("/")[0]!))]

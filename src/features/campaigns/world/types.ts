@@ -75,13 +75,11 @@ export interface PreparationOverviewDto {
     failed: OverviewBlock[]
     state: JournalStateDto | null
     session: { id: string; startedAt: number; endedAt: number | null; review: boolean } | null
-    chapter: { id: string; title: string; excerpt: string; published: boolean } | null
+    chapter: { id: string; title: string; excerpt: string; masterOnly: boolean } | null
     scene: { id: string; name: string } | null
     /** Próxima sessão do plano (DND-126); nula sem plano ou quando todas já aconteceram. */
     nextSession: { id: string; title: string; summary: string; chapter: string; prepared: boolean } | null
     counts: Record<WorldKind, number> | null
-    /** Mudanças que os jogadores ainda não viram em algo já publicado. */
-    pending: { id: string; kind: JournalEntryKind; title: string }[]
     recent: { id: string; kind: JournalEntryKind; title: string }[]
     /** Nulo na campanha arquivada ou quando um bloco necessário não carregou. */
     next: NextAction | null

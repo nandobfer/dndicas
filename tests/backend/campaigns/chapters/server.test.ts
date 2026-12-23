@@ -23,7 +23,7 @@ import { planRoute } from "@/features/campaigns/server/plan/route"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, all, connect, P, plan, update } from "../plan/build"
 import { addMaterial, part } from "../structure/mocks"
-import { addEntry, caller, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { ai, block, calls, promptsOf, resetChapters, story } from "./mocks"
 
@@ -100,12 +100,17 @@ describe("acesso", () => {
     })
 
     it("recusa lote grande, duração impossível, capítulo inexistente ou já vivido e IA desligada", async () => {
-        const lived = await addEntry({ kind: "event", title: "Chegamos" })
+        const lived = await addEntry({ kind: "event", title: "Chegamos", happened: true })
         await seed(update("Chegada", { entryId: lived.id }))
         await start({ chapters: Array.from({ length: 11 }, (_, i) => ({ id: P(`x${i}`), revision: 0, scopes: null })) }, 400)
         await start({ minutes: 5 }, 400)
         await start({ chapters: [{ id: P("nada"), revision: 0, scopes: null }] }, 404)
         expect((await start({ chapters: [{ id: P("Chegada"), revision: 0, scopes: null }] }, 409)).code).toBe("PLAN_LIVED")
+        // Desmarcada no diário, a ligação sozinha não prende mais o capítulo.
+        await JournalEntries.updateOne({ _id: lived.id }, { $set: { happened: false } })
+        const chapters = { chapters: [{ id: P("Chegada"), revision: 0, scopes: null }] }
+        await read(api("estimate", "POST", { ...input(), ...chapters }))
+        await JournalEntries.updateOne({ _id: lived.id }, { $set: { happened: true } })
         ai.available = false
         expect((await start({}, 409)).code).toBe("AI_UNAVAILABLE")
         expect(await chapterPreps().countDocuments({})).toBe(0)
@@ -161,9 +166,9 @@ describe("do capítulo à proposta", () => {
         }
     })
 
-    it("separa o que aconteceu, a situação publicada e o rascunho do mestre", async () => {
-        const done = await addEntry({ kind: "event", title: "A ponte caiu", body: "O grupo derrubou a ponte.", visibility: { mode: "party", memberIds: [] } })
-        await publishEntry(done.id, done.revision)
+    it("separa o que aconteceu, a situação publicada e as anotações do mestre", async () => {
+        const done = await addEntry({ kind: "event", title: "A ponte caiu", body: "O grupo derrubou a ponte.", happened: true, visibility: { mode: "party", memberIds: [] } })
+        await addEntry({ kind: "event", title: "O duque fugiu", body: "Ninguém viu.", happened: true })
         await addEntry({ title: "Inventado", body: "Rascunho do mestre sobre alguém." })
         const fields = { scene: "", location: "", pendingDecision: "" }
         await JournalStates.collection.insertOne({ campaignId: world.id, publication: { ...fields, situation: "O grupo está ferido." }, draft: { ...fields, situation: "O irmão vigia de longe." }, dirty: true } as never)
@@ -171,7 +176,8 @@ describe("do capítulo à proposta", () => {
         await seed(update("Chegada", { entryId: done.id }))
         await run()
         const [prompt] = promptsOf("situations")
-        expect(block(prompt!, "aconteceu")).toContain("A ponte caiu")
+        expect(block(prompt!, "aconteceu")).toContain("A ponte caiu: ")
+        expect(block(prompt!, "aconteceu")).toContain("O duque fugiu (os jogadores não sabem): ")
         expect(block(prompt!, "situacao_atual")).toBe("Situação: O grupo está ferido.")
         expect(block(prompt!, "rascunho_do_mestre")).toBe("Situação: O irmão vigia de longe.")
         expect(block(prompt!, "aconteceu")).not.toContain("Inventado")
@@ -582,7 +588,7 @@ describe("sessões", () => {
         const brief = planTree(now).byId.get(CRYPT)!.brief
         expect(brief.find((row) => row.title === "O guardião")!.requires).toEqual([item(dto, "A porta selada").id])
         const second = planTree(now).childrenOf(CRYPT)[1]!
-        expect(() => moveCommands(now, second.id, -1)).toThrow("“O guardião” depende de “A porta selada”")
+        expect(() => moveCommands(now, second.id, -1, new Set())).toThrow("“O guardião” depende de “A porta selada”")
         // O menu e o arraste da linha do tempo mandam o comando comum do plano: o servidor recusa a mesma troca.
         const rev = (await load()).planRevision
         const move = (parentId: string, index: number | null, status: number) => read(planApi("commands", "POST", { commands: [{ type: "move", id: second.id, parentId, index }] }, { rev }), status)

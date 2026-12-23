@@ -24,8 +24,8 @@ export type WikiRecord = {
         aliases: JournalAlias[]
         attachments: string[]
         timeline: boolean
-        published: boolean
-        dirty: boolean
+        /** Os jogadores ainda leem o texto anterior. */
+        pending: boolean
         visibility: { mode: "party" | "members" | "master"; memberIds: string[] }
     } | null
 }

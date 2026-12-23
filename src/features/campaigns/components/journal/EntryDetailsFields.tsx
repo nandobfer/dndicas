@@ -238,7 +238,7 @@ export function EntryDetailsFields({ campaignId, kind, self, value, onChange, on
     return (
         <fieldset className="grid min-w-0 gap-3 rounded-xl border border-white/10 p-3 md:col-span-2 md:grid-cols-2" data-testid="journal-details-fields">
             <legend className="px-1 text-sm font-medium">Detalhes</legend>
-            <p className="text-[11px] text-white/50 md:col-span-2">Aparecem ao passar por uma menção. Os jogadores só recebem os campos marcados, depois de publicar.</p>
+            <p className="text-[11px] text-white/50 md:col-span-2">Aparecem ao passar por uma menção. Os jogadores que veem a entrada só recebem os campos marcados.</p>
             {fields.map((field) => (
                 <div key={field} className={cn("min-w-0 space-y-1", (field === "steps" || field === "participants") && "md:col-span-2")}>
                     <div className="flex items-center justify-between gap-2">

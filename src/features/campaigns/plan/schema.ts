@@ -58,7 +58,7 @@ const fields = {
     involved: entries,
     sceneId: objectId.nullable(),
     imageId: objectId.nullable(),
-    /** Entrada publicada do diário em que isto aconteceu. */
+    /** Entrada do diário em que isto aconteceu. */
     entryId: objectId.nullable(),
     requires: z.array(planRequirementSchema).max(L.groups),
     milestone: planMilestoneSchema.nullable(),

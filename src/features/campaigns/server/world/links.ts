@@ -3,14 +3,15 @@ import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/db"
 import { JOURNAL_LIMITS } from "../../journal/constants"
 import { journalEntryInputSchema } from "../../journal/schema"
-import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
+import { JournalEntries, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { Characters, Npcs } from "../../models/preparation"
 import type { WorldLinkInput } from "../../world/schema"
 import { missing } from "../access"
 import { claimSubject, conflict, createEntryIn, entryCreated, ownerTransaction } from "../journal/entries"
 import { searchText } from "../journal/dto"
-import { notifyJournal } from "../journal/realtime"
+import { nextPublication, settleChanges, type EntryChange, type PublicCopy } from "../journal/publication"
 import { subjectIds, subjectKey } from "../journal/subjects"
+import { isPending, publicOf } from "../journal/visibility"
 
 /** Vínculo entre o registro do mundo e a ficha da mesa (DND-124). Uma ficha pertence a um só registro. */
 
@@ -31,40 +32,69 @@ async function sheetName(campaignId: string, subject: Subject, session: ClientSe
     return row ? String((row.statBlock as { name?: string } | undefined)?.name ?? "") : null
 }
 
-/** Dá uma ficha a um registro existente, na transação de quem chama. Devolve se algo mudou. */
-export async function linkRecord({ campaignId, userId }: Author, entryId: string, subject: Subject, revision: number | null, session: ClientSession) {
+/** Dá uma ficha a um registro existente, na transação de quem chama. Devolve `null` se já era dela. */
+export async function linkRecord({ campaignId, userId }: Author, entryId: string, subject: Subject, revision: number | null, session: ClientSession): Promise<EntryChange | null> {
     const doc = await JournalEntries.findOne({ campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
     if (!doc) throw missing()
     const current = doc.draft.subject
-    if (current && subjectKey(current) === subjectKey(subject)) return false
+    if (current && subjectKey(current) === subjectKey(subject)) return null
     if (revision !== null && doc.revision !== revision) throw conflict()
     if (doc.kind !== "character" && doc.kind !== "npc") throw new DomainError(400, "Só personagens e NPCs têm ficha.", "INVALID_REFERENCE")
     if (current && (await sheetName(campaignId, current, session)) !== null) throw new DomainError(409, "Este registro já tem uma ficha na mesa.", "RECORD_LINKED")
     await claimSubject({ campaignId }, subject, entryId, session)
-    const updated = await JournalEntries.updateOne({ _id: entryId, revision: doc.revision }, { $set: { "draft.subject": subject, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
-    if (!updated.modifiedCount) throw conflict()
-    return true
+    // Ligar "O Encapuzado" à ficha do Duque levaria o nome e o retrato dele aos jogadores: espera o mestre salvar a entrada.
+    const name = await sheetName(campaignId, subject, session)
+    return rewrite(doc, { ...doc.draft, subject }, { userId, hold: doc.draft.title !== titleOf(name ?? "") }, session)
 }
 
 /**
- * A ficha mudou de nome: o registro acompanha só se tinha o mesmo nome. Um título diferente ("O Encapuzado", ligado à
- * ficha do Duque) é escolha do mestre. A publicação não muda até ele publicar.
+ * Grava uma mudança que veio da ficha e refaz a cópia dos jogadores. `hold`, uma pendência anterior ou uma recusa da limpeza deixam
+ * a cópia como está: os jogadores leem o texto anterior até o mestre salvar.
  */
-export async function renameRecords({ campaignId, userId }: Author, subject: Subject, before: string, after: string, session: ClientSession) {
-    const [from, to] = [before, after].map((name) => name.trim().slice(0, JOURNAL_LIMITS.title).trim()) as [string, string]
-    if (!from || !to || from === to) return []
-    const docs = await JournalEntries.find({ campaignId, deletedAt: null, "draft.subject.id": subjectIds([subject.id]), "draft.subject.kind": subject.kind, "draft.title": from }).session(session).lean<JournalEntryDoc[]>()
-    for (const doc of docs) {
-        const search = searchText({ ...doc.draft, title: to })
-        await JournalEntries.updateOne({ _id: doc._id }, { $set: { "draft.title": to, "draft.search": search, dirty: true, updatedBy: userId }, $inc: { revision: 1 } }, { session })
-    }
-    return docs.map((doc) => String(doc._id))
+async function rewrite(doc: JournalEntryDoc, draft: JournalEntryContent, { userId, hold = false }: { userId: string; hold?: boolean }, session: ClientSession): Promise<EntryChange> {
+    const held: PublicCopy = { publication: doc.publication, dirty: true, audience: { kind: "owner" }, dropped: null }
+    const copy =
+        publicOf(doc) && (hold || isPending(doc))
+            ? held
+            : await nextPublication(doc.campaignId, doc, { kind: doc.kind, draft, visibility: doc.visibility }, session).catch((error: unknown) => {
+                  if (error instanceof DomainError && error.status === 400) return held
+                  throw error
+              })
+    const updated = await JournalEntries.updateOne({ _id: doc._id, revision: doc.revision }, { $set: { draft, publication: copy.publication, dirty: copy.dirty, updatedBy: userId }, $inc: { revision: 1 } }, { session })
+    if (!updated.modifiedCount) throw conflict()
+    return { id: String(doc._id), audience: copy.audience, dropped: copy.dropped }
 }
 
-/** Auditoria e aviso ao mestre, depois do commit. */
-export async function recordsChanged({ campaignId, ownerId, userId }: Author & { ownerId: string }, { ids, action }: { ids: string[]; action: "vincular" | "renomear" }) {
-    for (const id of ids) await recordAudit({ userId, entidade: "EntradaDiarioCampanha", entidadeId: id, acao: "ATUALIZAR", depois: { campaignId, action } })
-    await notifyJournal(campaignId, ownerId, { kind: "owner" })
+const titleOf = (name: string) => name.trim().slice(0, JOURNAL_LIMITS.title).trim()
+interface SheetFace {
+    name: string
+    portraitKey: string | null | undefined
+}
+
+/**
+ * A ficha mudou de nome ou de retrato: o registro acompanha na hora só se tinha o mesmo nome. Um título diferente ("O Encapuzado",
+ * ligado à ficha do Duque) é escolha do mestre: o que é da ficha só chega aos jogadores quando ele salvar a entrada. Quando quem
+ * mexeu na ficha foi um jogador, só o texto do mestre acompanha: ninguém além dele muda o que os outros leem no diário.
+ */
+export async function followSheet({ campaignId, userId, owner }: Author & { owner: boolean }, subject: Subject, before: SheetFace, after: SheetFace, session: ClientSession): Promise<EntryChange[]> {
+    const from = titleOf(before.name)
+    const to = titleOf(after.name) || from
+    if (!from || (from === to && (before.portraitKey ?? null) === (after.portraitKey ?? null))) return []
+    const docs = await JournalEntries.find({ campaignId, deletedAt: null, "draft.subject.id": subjectIds([subject.id]), "draft.subject.kind": subject.kind, "draft.title": from }).session(session).lean<JournalEntryDoc[]>()
+    const changes: EntryChange[] = []
+    for (const doc of docs) {
+        // Só o retrato mudou: a entrada que ninguém mais lê não tem o que atualizar.
+        if (from === to && !publicOf(doc)) continue
+        const draft = { ...doc.draft, title: to }
+        changes.push(await rewrite(doc, { ...draft, search: searchText(draft) }, { userId, hold: !owner }, session))
+    }
+    return changes
+}
+
+/** Auditoria, retratos e avisos, depois do commit. */
+export async function recordsChanged({ campaignId, ownerId, userId }: Author & { ownerId: string }, { changes, action }: { changes: EntryChange[]; action: "vincular" | "acompanhar" }) {
+    for (const { id } of changes) await recordAudit({ userId, entidade: "EntradaDiarioCampanha", entidadeId: id, acao: "ATUALIZAR", depois: { campaignId, action } })
+    await settleChanges({ campaignId, ownerId }, changes)
 }
 
 /** Leva uma ficha da mesa para o mundo. A mesma operação devolve o registro já criado. */
@@ -72,11 +102,11 @@ export async function linkSheet(campaignId: string, userId: string, operation: s
     const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const name = await sheetName(viewer.campaignId, subject, session)
         if (name === null) throw new DomainError(404, "Esta ficha não está mais na mesa.", "NOT_FOUND")
-        if (entry) return { viewer, id: entry.id, created: false, changed: await linkRecord(viewer, entry.id, subject, entry.revision, session) }
+        if (entry) return { viewer, id: entry.id, created: false, change: await linkRecord(viewer, entry.id, subject, entry.revision, session) }
         const title = name.trim().slice(0, JOURNAL_LIMITS.title) || (subject.kind === "character" ? "Personagem" : "NPC")
-        return { viewer, changed: false, ...(await createEntryIn(viewer, session, operation, journalEntryInputSchema.parse({ kind: subject.kind, title, subject }))) }
+        return { viewer, change: null, ...(await createEntryIn(viewer, session, operation, journalEntryInputSchema.parse({ kind: subject.kind, title, subject }))) }
     })
     if (result.created) await entryCreated(result.viewer, result.id)
-    if (result.changed) await recordsChanged(result.viewer, { ids: [result.id], action: "vincular" })
+    if (result.change) await recordsChanged(result.viewer, { changes: [result.change], action: "vincular" })
     return { id: result.id }
 }

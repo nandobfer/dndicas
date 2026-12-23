@@ -143,7 +143,7 @@ export async function readChapter(master: Master, chapterId: string): Promise<Ch
         chosen,
         estimates: Object.fromEntries(estimates),
         preview,
-        impacts: impactsOf(content, chapterId, used, doc.told),
+        impacts: impactsOf(content, chapterId, used, state.lived, doc.told),
         records: records.filter((record) => wanted.has(record.id) || (record.entry && cited.has(record.entry.id))).map((record): StructureRecordDto => ({ id: record.id, entryId: record.entry?.id ?? null, kind: record.kind, title: record.title, excerpt: excerptOf(record.entry?.body ?? "", 120) })),
         sources: await sourcesDto(campaignId, contents.flatMap((row) => [...segmentsOf(row), ...(row.ways ?? [])]).flatMap((segment) => segment.sources)),
     }
@@ -151,7 +151,7 @@ export async function readChapter(master: Master, chapterId: string): Promise<Ch
 
 /* ------------------------------------------------------------------ início e estimativa */
 
-/** O capítulo pode ser preparado: está no plano e ainda não aconteceu. */
+/** O capítulo está no plano. */
 export function requireChapter(content: PlanContent, chapterId: string) {
     const node = content.nodes.find((row) => row.id === chapterId)
     if (node?.kind !== "chapter") throw chapterMissing()

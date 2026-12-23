@@ -18,6 +18,7 @@ import { blockMissing, isPlayed, playedScene, prepConflict, requireOpenSession }
 import { auditPrep, notifyPreps } from "./realtime"
 import { ensurePrep, readScript } from "./versions"
 import { wakePreps } from "./wake"
+import { livedEntries } from "../plan/facts"
 
 /** Começar, continuar, parar e pedir um trecho de novo (DND-130). */
 
@@ -44,7 +45,8 @@ export async function startPreps(master: Master, input: PrepStartInput) {
     await requireAgent()
     const { campaignId, userId } = master
     const content = await planNow(campaignId)
-    for (const { id } of input.sessions) requireOpenSession(content, id)
+    const lived = await livedEntries(campaignId, content)
+    for (const { id } of input.sessions) requireOpenSession(content, id, lived)
     const scopes = new Map(await Promise.all(input.sessions.map(async (row) => [row.id, await scopesOf(campaignId, content, row)] as const)))
     const batch = randomUUID()
     const tree = planTree(content)
@@ -83,7 +85,8 @@ export async function startPreps(master: Master, input: PrepStartInput) {
 /** Continua de onde parou: o contexto é o mesmo, então o que já foi respondido não é pedido de novo. */
 export async function retryPrep(master: Master, sessionId: string, revision: number) {
     await requireAgent()
-    requireOpenSession(await planNow(master.campaignId), sessionId)
+    const content = await planNow(master.campaignId)
+    requireOpenSession(content, sessionId, await livedEntries(master.campaignId, content))
     const saved = await sessionPreps().updateOne({ _id: sessionId, campaignId: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: RELEASE })
     if (!saved.matchedCount) throw prepConflict()
     wakePreps()
@@ -110,12 +113,13 @@ export async function startRewrite(master: Master, sessionId: string, revision: 
     const { campaignId, userId } = master
     await mongoose.connection.transaction(async (session) => {
         const content = await planNow(campaignId, session)
-        requireOpenSession(content, sessionId)
+        const lived = await livedEntries(campaignId, content, session)
+        requireOpenSession(content, sessionId, lived)
         const { scenes, blocks } = await readScript(campaignId, sessionId, content, session)
         const block = input.target.type === "block" ? blocks.find((row) => row.id === input.target.id && !row.removed) : undefined
         const sceneId = input.target.type === "scene" ? input.target.id : (block?.sceneId ?? null)
         if (input.target.type === "scene" ? !scenes.some((scene) => scene.id === sceneId) : !block) throw blockMissing()
-        if (sceneId && isPlayed(content, sceneId)) throw playedScene()
+        if (sceneId && isPlayed(content, sceneId, lived)) throw playedScene()
         if (block?.locked) throw new DomainError(409, "Desbloqueie este trecho antes de pedir uma mudança.", "INVALID_STATE")
         await ensurePrep(campaignId, userId, sessionId, session)
         const saved = await sessionPreps().updateOne({ _id: sessionId, campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), ownerId: userId, context: null, waits: [], alone: [], rewrite: input }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: RELEASE }, { session })

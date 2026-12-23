@@ -70,6 +70,7 @@ describe("mexer nas sessões da proposta", () => {
 })
 
 describe("mexer nas sessões do plano", () => {
+    const LIVED = new Set(["a".repeat(24)])
     const block = (name: string, ...requires: string[]): PlanBlock => ({ id: P(name), section: "situation", title: name, text: "", entryId: null, ways: [], requires: requires.map(P) })
     const session = (minutes: number | null, ...covers: string[]) => ({ minutes, size: "medium" as const, covers: covers.map((id) => ({ id: P(id), minutes: minutes && minutes / covers.length })) })
     const base = (...more: PlanCommand[]) =>
@@ -87,7 +88,7 @@ describe("mexer nas sessões do plano", () => {
     it("unir leva o que estava na segunda e aponta para a primeira tudo o que a citava", () => {
         const choice = { conditions: [], choices: [{ id: P("op"), text: "Descer", entryIds: [], targetId: P("s2") }], consequences: [] }
         const before = base(connect("s2", "s3", "seguir"), update("fim", { requires: [all("s2")] }), add("porta", "milestone", "s3", { milestone: choice }))
-        const after = run(before, mergeCommands(before, P("s1")))
+        const after = run(before, mergeCommands(before, P("s1"), LIVED))
         expect(childrenOf(after, "cap")).toEqual(["s1", "s3"])
         expect(childrenOf(after, "s1")).toEqual(["m1", "m2"])
         expect(node(after, "s1").summary).toBe("Chegada\n\nCripta")
@@ -99,7 +100,7 @@ describe("mexer nas sessões do plano", () => {
 
     it("o que dependia da primeira por dentro da segunda não passa a esperar por si", () => {
         const before = base(connect("s1", "s2"), connect("m2", "s1", "voltar"), update("s2", { requires: [all("m1")] }), update("m2", { requires: [all("s1"), any("s1", "fim")] }))
-        const after = run(before, mergeCommands(before, P("s1")))
+        const after = run(before, mergeCommands(before, P("s1"), LIVED))
         expect(after.paths).toEqual([])
         expect(node(after, "s1").requires).toEqual([])
         expect(node(after, "m2").requires).toEqual([])
@@ -108,22 +109,22 @@ describe("mexer nas sessões do plano", () => {
     it("unir guarda todas as dependências; se não couberem, recusa em vez de descartar", () => {
         const names = Array.from({ length: 24 }, (_, i) => `d${i}`)
         const before = (first: PlanNode["requires"], second: PlanNode["requires"]) => base(...names.map((name) => add(name, "milestone", "fim")), update("s1", { requires: first }), update("s2", { requires: second }))
-        const merged = (content: PlanContent) => node(run(content, mergeCommands(content, P("s1"))), "s1").requires
+        const merged = (content: PlanContent) => node(run(content, mergeCommands(content, P("s1"), LIVED)), "s1").requires
         // Doze grupos "todos" dizem o mesmo que um só; o "qualquer um" continua à parte.
         const must = names.slice(0, 12).map((name) => all(name))
         expect(merged(before(must.slice(0, 6), [...must.slice(6), any("d20", "d21")]))).toEqual([all(...names.slice(0, 12)), any("d20", "d21")])
         // Doze escolhas diferentes não cabem em dez grupos.
         const choices = Array.from({ length: 12 }, (_, i) => any(names[i * 2]!, names[i * 2 + 1]!))
         const full = before(choices.slice(0, 6), choices.slice(6))
-        expect(() => mergeCommands(full, P("s1"))).toThrow("grupos de dependências")
+        expect(() => mergeCommands(full, P("s1"), LIVED)).toThrow("grupos de dependências")
         const long = base(update("s1", { summary: "a".repeat(3000) }), update("s2", { summary: "b".repeat(3000) }))
-        expect(() => mergeCommands(long, P("s1"))).toThrow("resumos")
+        expect(() => mergeCommands(long, P("s1"), LIVED)).toThrow("resumos")
     })
 
     it("dividir leva marcos e saídas para a nova e soma os tempos de cada parte", () => {
         const before = base(connect("s1", "s3"))
         expect(sessionUnits(before, P("s1")).map((row) => row.title)).toEqual(["sit1", "m1"])
-        const after = run(before, splitCommands(before, P("s1"), 1, { id: P("nova"), title: "nova" }))
+        const after = run(before, splitCommands(before, P("s1"), 1, { id: P("nova"), title: "nova" }, LIVED))
         expect(childrenOf(after, "cap")).toEqual(["s1", "nova", "s2", "s3"])
         expect(childrenOf(after, "nova")).toEqual(["m1"])
         expect(node(after, "s1").session).toEqual({ minutes: 60, size: "short", covers: [{ id: P("sit1"), minutes: 60 }] })
@@ -138,14 +139,14 @@ describe("mexer nas sessões do plano", () => {
 
     it("reordena com a vizinha e recusa quebrar uma dependência", () => {
         const before = base(update("s3", { requires: [all("m2")] }))
-        expect(childrenOf(run(before, moveCommands(before, P("s2"), -1)), "cap")).toEqual(["s2", "s1", "s3"])
-        expect(() => moveCommands(before, P("s3"), -1)).toThrow(/s3|m2/)
+        expect(childrenOf(run(before, moveCommands(before, P("s2"), -1, LIVED)), "cap")).toEqual(["s2", "s1", "s3"])
+        expect(() => moveCommands(before, P("s3"), -1, LIVED)).toThrow(/s3|m2/)
         // A dependência entre situações vale igual, e a que saiu do capítulo não prende ninguém.
         const chained = base(update("cap", { brief: [block("sit1"), block("sit2", "sit1"), block("sit3", "saiu")] }))
-        expect(() => moveCommands(chained, P("s2"), -1)).toThrow("“sit2” depende de “sit1”")
-        expect(() => moveCommands(chained, P("s1"), 1)).toThrow("“sit2” depende de “sit1”")
-        expect(moveCommands(chained, P("s3"), -1)).toHaveLength(1)
-        expect(() => moveCommands(before, P("s1"), -1)).toThrow("primeira sessão")
+        expect(() => moveCommands(chained, P("s2"), -1, LIVED)).toThrow("“sit2” depende de “sit1”")
+        expect(() => moveCommands(chained, P("s1"), 1, LIVED)).toThrow("“sit2” depende de “sit1”")
+        expect(moveCommands(chained, P("s3"), -1, LIVED)).toHaveLength(1)
+        expect(() => moveCommands(before, P("s1"), -1, LIVED)).toThrow("primeira sessão")
     })
 
     it("mover pela linha do tempo também não põe uma situação antes daquilo de que ela depende", () => {
@@ -166,10 +167,13 @@ describe("mexer nas sessões do plano", () => {
     it("sessão que aconteceu ou está acontecendo não é unida, dividida nem reordenada", () => {
         const lived = base(update("m1", { entryId: "a".repeat(24) }))
         const now = base({ type: "set-current", id: P("m2") })
-        expect(isLived(lived, P("s1"))).toBe(true)
-        expect(() => mergeCommands(lived, P("s1"))).toThrow("já aconteceu")
-        expect(() => splitCommands(lived, P("s1"), 1, { id: P("x"), title: "x" })).toThrow("já aconteceu")
-        expect(() => mergeCommands(now, P("s1"))).toThrow("está acontecendo")
-        expect(() => moveCommands(now, P("s3"), -1)).toThrow("está acontecendo")
+        expect(isLived(lived, P("s1"), LIVED)).toBe(true)
+        // Desmarcada no diário, a entrada continua ligada e a sessão volta a poder mudar.
+        expect(isLived(lived, P("s1"), new Set())).toBe(false)
+        expect(() => mergeCommands(lived, P("s1"), new Set())).not.toThrow()
+        expect(() => mergeCommands(lived, P("s1"), LIVED)).toThrow("já aconteceu")
+        expect(() => splitCommands(lived, P("s1"), 1, { id: P("x"), title: "x" }, LIVED)).toThrow("já aconteceu")
+        expect(() => mergeCommands(now, P("s1"), LIVED)).toThrow("está acontecendo")
+        expect(() => moveCommands(now, P("s3"), -1, LIVED)).toThrow("está acontecendo")
     })
 })

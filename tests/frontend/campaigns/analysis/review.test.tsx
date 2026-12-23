@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { AnalysisReview } from "@/features/campaigns/components/analysis/AnalysisReview"
 import type { AnalysisItem, SessionAnalysis, WikiProposal } from "@/features/campaigns/analysis/types"
 import type { Campaign } from "@/features/campaigns/types"
@@ -36,7 +36,7 @@ const proposal = (over: Partial<WikiProposal> = {}): WikiProposal => ({
     target: `entry:${"a".repeat(24)}`,
     options: [{ id: `entry:${"a".repeat(24)}`, title: "Duque Varn", kind: "npc", entry: true }],
     conflict: "O duque morreu.",
-    current: { entryId: "a".repeat(24), revision: 5, kind: "npc", title: "Duque Varn", body: "O duque morreu.", status: "dead", published: true, dirty: false, visibility: "party" },
+    current: { entryId: "a".repeat(24), revision: 5, kind: "npc", title: "Duque Varn", body: "O duque morreu.", status: "dead", pending: false, visibility: "party" },
     applied: null,
     ...over,
 })
@@ -62,25 +62,28 @@ describe("propostas para o diário", () => {
         expect(card("w").getByText("Diverge do diário")).toBeTruthy()
         expect(card("w").getByText("Situação: Morto → Vivo")).toBeTruthy()
         expect(card("w").getByText(/a relação fica de fora: Mira/)).toBeTruthy()
-        fireEvent.click(card("w").getByRole("button", { name: "Aprovar no rascunho" }))
-        expect(state.review).toHaveBeenCalledWith({ kind: "apply", item: "w", revision: 2, entry: 5, publish: false }, expect.any(Function))
+        fireEvent.click(card("w").getByRole("button", { name: "Aprovar" }))
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Aprovar" }))
+        expect(state.review).toHaveBeenCalledWith({ kind: "apply", item: "w", revision: 2, entry: 5 }, expect.any(Function))
     })
 
-    it("só publica no diário depois de confirmar, dizendo quem vê", () => {
-        show([wiki()])
-        fireEvent.click(card("w").getByRole("button", { name: "Aprovar e publicar" }))
+    it("entrada que os jogadores veem só é aprovada depois de confirmar, dizendo quem vê e o que vai junto", () => {
+        show([wiki({ current: { ...proposal({}).current!, pending: true } })])
+        fireEvent.click(card("w").getByRole("button", { name: "Aprovar" }))
         expect(state.review).not.toHaveBeenCalled()
         const dialog = within(screen.getByRole("alertdialog"))
-        expect(dialog.getByText(/fica visível para: Grupo/)).toBeTruthy()
-        fireEvent.click(dialog.getByRole("button", { name: "Aprovar e publicar" }))
-        expect(state.review.mock.calls[0]![0]).toMatchObject({ kind: "apply", publish: true })
+        expect(dialog.getByText(/vale na hora para: Grupo/)).toBeTruthy()
+        expect(dialog.getByText(/ainda leem o texto anterior/)).toBeTruthy()
     })
 
-    it("sem registro escolhido não aprova; entrada só do mestre não oferece publicar", () => {
+    it("sem registro escolhido não aprova; o que só o mestre vê é aprovado direto", () => {
         show([wiki({ target: null, current: null })])
         expect(card("w").getByRole("list", { name: "Registros possíveis" })).toBeTruthy()
-        expect(card("w").getByRole("button", { name: "Aprovar no rascunho" })).toHaveProperty("disabled", true)
-        expect(card("w").queryByRole("button", { name: "Aprovar e publicar" })).toBeNull()
+        expect(card("w").getByRole("button", { name: "Aprovar" })).toHaveProperty("disabled", true)
+        cleanup()
+        show([wiki({ target: "new", current: null })])
+        fireEvent.click(card("w").getByRole("button", { name: "Aprovar" }))
+        expect(state.review).toHaveBeenCalledWith({ kind: "apply", item: "w", revision: 2, entry: null }, expect.any(Function))
     })
 
     it("edita o texto e revela um apelido sem perder o resto da proposta", () => {
@@ -183,7 +186,7 @@ describe("publicação da análise", () => {
         expect(screen.getByRole("button", { name: "Publicar nova versão" })).toHaveProperty("disabled", true)
         fireEvent.click(screen.getByRole("button", { name: "Despublicar" }))
         const dialog = within(screen.getByRole("alertdialog"))
-        expect(dialog.getByText(/^A versão 2 sai do ar: 1 item deixa de aparecer para os jogadores \(1 feito\)\. O histórico de versões, o rascunho .* e as entradas já publicadas no diário permanecem\.$/)).toBeTruthy()
+        expect(dialog.getByText(/^A versão 2 sai do ar: 1 item deixa de aparecer para os jogadores \(1 feito\)\. O histórico de versões, o rascunho .* e as entradas do diário permanecem\.$/)).toBeTruthy()
         fireEvent.click(dialog.getByRole("button", { name: "Despublicar" }))
         expect(state.command).toHaveBeenCalledWith("unpublish", 9, {}, expect.any(Function))
     })

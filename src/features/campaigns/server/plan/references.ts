@@ -27,7 +27,7 @@ export async function checkReferences(campaignId: string, before: PlanContent, a
     const [old, now] = [idsOf(before), idsOf(after)]
     const added = (key: keyof typeof now) => [...now[key]].filter((id) => !old[key].has(id))
     const lived = added("lived")
-    if (lived.length && (await JournalEntries.countDocuments({ campaignId, deletedAt: null, publication: { $ne: null }, _id: { $in: lived } }).session(session)) !== lived.length) throw invalid("Só uma entrada publicada do diário conta como algo que aconteceu.")
+    if (lived.length && (await JournalEntries.countDocuments({ campaignId, deletedAt: null, happened: true, _id: { $in: lived } }).session(session)) !== lived.length) throw invalid("Só uma entrada do diário marcada como “Já aconteceu na história” conta como algo que aconteceu.")
     const entries = added("entries")
     if (entries.length && (await JournalEntries.countDocuments({ campaignId, deletedAt: null, _id: { $in: entries } }).session(session)) !== entries.length) throw invalid("Um registro ligado a este item não existe mais na campanha.")
     const scenes = added("scenes")

@@ -88,13 +88,13 @@ export function useMapSearch(campaignId: string, term: string, enabled: boolean)
     })
 }
 
-/** Revelar, ocultar ou marcar uma tarefa na leitura; `published` diz se a mudança já chegou aos jogadores. */
+/** Revelar, ocultar ou marcar uma tarefa na leitura; `shown` diz se os jogadores já leem a mudança. */
 export function useJournalBlockAction(campaignId: string) {
     const { userId } = useAuth()
     const client = useQueryClient()
     return useMutation({
         mutationFn: async ({ id, revision, action }: { id: string; revision: number; action: JournalBlockAction }) =>
-            unwrapApi((await api.post<ApiResponse<JournalEntryDraftDto & { published: boolean }>>(`/campaigns/${campaignId}/journal/entries/${id}/blocks`, action, { headers: { "If-Match": String(revision) } })).data),
+            unwrapApi((await api.post<ApiResponse<JournalEntryDraftDto & { shown: boolean }>>(`/campaigns/${campaignId}/journal/entries/${id}/blocks`, action, { headers: { "If-Match": String(revision) } })).data),
         onError: (error) => {
             if (!isJournalConflict(error)) toast.error(apiErrorMessage(error, "Não foi possível mudar este trecho."))
         },

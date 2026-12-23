@@ -11,6 +11,7 @@ import type { PrepBlock } from "../../session-prep/types"
 import { planDocOf } from "../chapters/round"
 import { journalLinkTargets } from "../journal/markdown"
 import type { Master } from "../materials/access"
+import { livedEntries } from "../plan/facts"
 import { contentOf } from "../plan/plan"
 import { requireSession } from "../session-prep/access"
 import { scenesOf } from "../session-prep/blocks"
@@ -31,6 +32,7 @@ export async function readPlays(master: Master): Promise<PlaysDto> {
         sessionBlocks().find({ campaignId, removed: false }, { projection: { sessionId: 1, sceneId: 1 } }).toArray(),
     ])
     const content = contentOf(plan)
+    const lived = await livedEntries(campaignId, content)
     const tree = planTree(content)
     const written = new Set(blocks.flatMap((block) => (block.sceneId ? [] : [block.sessionId])))
     return {
@@ -42,7 +44,7 @@ export async function readPlays(master: Master): Promise<PlaysDto> {
             const chapter = tree.byId.get(node.parentId ?? "")
             if (node.kind !== "session" || !chapter) return []
             const scenes = scenesOf(content, node.id).length
-            return [{ id: node.id, title: node.title, chapter: { id: chapter.id, title: chapter.title }, lived: isLived(content, node.id), scenes, written: scenes > 0 || written.has(node.id) }]
+            return [{ id: node.id, title: node.title, chapter: { id: chapter.id, title: chapter.title }, lived: isLived(content, node.id, lived), scenes, written: scenes > 0 || written.has(node.id) }]
         }),
     }
 }

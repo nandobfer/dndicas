@@ -10,7 +10,7 @@ import { useTimeline, useTimelineActions } from "./timeline-context"
 
 const PAGE = 12
 
-/** O que o diário publicou e ainda não tem lugar no plano, na ordem da história. */
+/** O que o diário diz que aconteceu e ainda não tem lugar no plano, na ordem da história. */
 export function LooseFacts() {
     const { loose, filter, content } = useTimeline()
     const { campaign, editable, ask } = useTimelineActions()

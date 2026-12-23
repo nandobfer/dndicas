@@ -26,7 +26,7 @@ import { MonsterModel } from "@/features/monsters/models/monster"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, P, plan, remove, update } from "../plan/build"
 import { addMaterial, addVersion, BOOK } from "../structure/mocks"
-import { addEntry, caller, op, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { agent, ai, block, calls, code, part, promptsOf, resetPreps, sessionOf, story } from "./mocks"
 
@@ -111,13 +111,17 @@ describe("acesso", () => {
     })
 
     it("recusa lote grande, sessão repetida, inexistente ou já vivida e IA desligada", async () => {
-        const lived = await addEntry({ kind: "event", title: "Chegamos" })
+        const lived = await addEntry({ kind: "event", title: "Chegamos", happened: true })
         await seed(update("Noite 1", { entryId: lived.id }))
         await start(Array.from({ length: 11 }, (_, i) => P(`x${i}`)), {}, 400)
         await start([TWO, TWO], {}, 400)
         await start([P("nada")], {}, 404)
         await start([P("A cripta")], {}, 404)
         expect((await start([TWO, ONE], {}, 409)).code).toBe("PLAN_LIVED")
+        expect((await load()).session).toMatchObject({ lived: true, happened: true })
+        await JournalEntries.updateOne({ _id: lived.id }, { $set: { happened: false } })
+        expect((await load()).session).toMatchObject({ lived: false, happened: false })
+        await JournalEntries.updateOne({ _id: lived.id }, { $set: { happened: true } })
         agent.available = false
         expect((await start([TWO], {}, 409)).code).toBe("AI_UNAVAILABLE")
         expect(await sessionPreps().countDocuments({})).toBe(0)
@@ -166,28 +170,25 @@ describe("da sessão ao roteiro", () => {
         expect(JSON.stringify(dto)).not.toContain("claim")
     })
 
-    it("a recapitulação só recebe o que foi publicado para o grupo todo", async () => {
-        const entry = async (title: string, visibility: object, publishIt = true) => {
-            const created = await addEntry({ kind: "event", title, body: `Texto de ${title}.`, visibility })
-            if (publishIt) await publishEntry(created.id, created.revision)
-            return created.id
-        }
+    it("a recapitulação só recebe o que aconteceu e o grupo todo lê", async () => {
+        const entry = async (title: string, visibility: object, happened = true) => (await addEntry({ kind: "event", title, body: `Texto de ${title}.`, visibility, happened })).id
         const ids = [await entry("A ponte caiu", { mode: "party", memberIds: [] }), await entry("O sonho de Ana", { mode: "members", memberIds: [world.a] })]
         await entry("Rascunho escondido", { mode: "master", memberIds: [] }, false)
+        await entry("A traição do barão", { mode: "master", memberIds: [] })
         await seed(add("Antes", "chapter"), add("Ponte", "scene", "Antes", { entryId: ids[0]! }), add("Sonho", "scene", "Antes", { entryId: ids[1]! }))
         const dto = await run()
         const [recap] = promptsOf("recap")
         expect(recap).toContain("A ponte caiu")
-        expect(recap).not.toMatch(/sonho|Rascunho|Mira|duque/i)
+        expect(recap).not.toMatch(/sonho|Rascunho|traição|Mira|duque/i)
         const [scene] = promptsOf("scene")
         expect(block(scene!, "so_o_mestre_sabe")).toContain("O sonho de Ana")
-        expect(block(scene!, "aconteceu")).not.toContain("O sonho de Ana")
+        expect(block(scene!, "so_o_mestre_sabe")).toContain("A traição do barão")
+        expect(block(scene!, "aconteceu")).not.toMatch(/sonho|traição/)
         expect(blockIn(dto, "recap")).toMatchObject({ sceneId: null, content: { text: "O grupo se lembra. (1)" } })
     })
 
-    it("a recapitulação sem apoio num acontecimento publicado não entra", async () => {
-        const told = await addEntry({ kind: "event", title: "A ponte caiu", body: "Caiu.", visibility: { mode: "party", memberIds: [] } })
-        await publishEntry(told.id, told.revision)
+    it("a recapitulação sem apoio num acontecimento que o grupo conhece não entra", async () => {
+        const told = await addEntry({ kind: "event", title: "A ponte caiu", body: "Caiu.", happened: true, visibility: { mode: "party", memberIds: [] } })
         await seed(add("Antes", "chapter"), add("Ponte", "scene", "Antes", { entryId: told.id }))
         ai.answers.recap = () => ({ recap: [{ text: "Inventado.", cites: [], invented: true }] })
         expect(blockIn(await run(), "recap")).toBeUndefined()
@@ -347,8 +348,7 @@ describe("o que serve de fonte", () => {
     const bare = () => CampaignPlans.create({ campaignId: world.id, ...plan(add("Capítulo", "chapter"), add("Noite 1", "session", "Capítulo")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
 
     it("sem material nem resumo, o que o grupo já viveu basta, também no modo Fiel", async () => {
-        const told = await addEntry({ kind: "event", title: "Chegamos à vila", body: "O grupo chegou a Vallaki.", visibility: { mode: "party", memberIds: [] } })
-        await publishEntry(told.id, told.revision)
+        const told = await addEntry({ kind: "event", title: "Chegamos à vila", body: "O grupo chegou a Vallaki.", happened: true, visibility: { mode: "party", memberIds: [] } })
         await bare()
         ai.answers.outline = (prompt) => {
             const cite = block(prompt, "fatos").split("\n").find((row) => row.includes("Vallaki"))!.split(" | ")[0]!
@@ -491,7 +491,7 @@ describe("preparar de novo", () => {
     })
 
     it("para quando a sessão sai do plano, já aconteceu ou o acesso muda, sem gravar nada", async () => {
-        const told = await addEntry({ kind: "event", title: "Aconteceu", visibility: { mode: "party", memberIds: [] } })
+        const told = await addEntry({ kind: "event", title: "Aconteceu", happened: true, visibility: { mode: "party", memberIds: [] } })
         await seed()
         const stops: [string, () => Promise<unknown>][] = [[ONE, () => mutate(update("Noite 1", { entryId: told.id }))], [TWO, () => mutate(remove("Noite 2"))], [THREE, async () => void (access.lost = true)]]
         for (const [id, stop] of stops) {
@@ -686,7 +686,7 @@ describe("edição", () => {
     })
 
     it("volta só um trecho e nunca muda a cena já jogada", async () => {
-        const told = await addEntry({ kind: "event", title: "A chegada", visibility: { mode: "party", memberIds: [] } })
+        const told = await addEntry({ kind: "event", title: "A chegada", happened: true, visibility: { mode: "party", memberIds: [] } })
         await seed()
         const first = await run()
         await post("versions", { name: "Boa" })
@@ -707,6 +707,13 @@ describe("edição", () => {
         expect(blockIn(back, "development", "chegada").content.text).toBe("Como foi.")
         expect(blockIn(back, "hook").content.text).toContain("Alguém os segue")
         expect(sceneIn(back, "chegada").played).toBe(true)
+
+        // Desmarcar "Aconteceu" no diário devolve a cena à preparação, mesmo com a entrada ainda ligada.
+        await JournalEntries.updateOne({ _id: told.id }, { $set: { happened: false } })
+        const free = await load()
+        expect(sceneIn(free, "chegada").played).toBe(false)
+        await onBlock(blockIn(free, "development", "chegada"), { type: "edit", content: { ...blockIn(free, "development", "chegada").content, text: "Outra vez." } })
+        expect(blockIn(await load(), "development", "chegada").content.text).toBe("Outra vez.")
     })
 })
 
@@ -738,7 +745,7 @@ describe("unir sessões sem cenas", () => {
     it("o que estava só no começo e no fim da segunda entra no roteiro da primeira", async () => {
         await seed()
         for (const [id, text] of [[ONE, "Da primeira."], [TWO, "Da segunda."]] as const) for (const kind of ["opening", "hook"] as const) await read(api(`${id}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock(kind), text } }))
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         const joined = await load()
         expect(joined.blocks.filter((row) => row.content.kind === "hook").map((row) => (row as Row<"hook">).content.text).sort()).toEqual(["Da primeira.", "Da segunda."])
         expect(joined.blocks.filter((row) => row.content.kind === "opening")).toHaveLength(2)
@@ -755,7 +762,7 @@ describe("unir sessões sem cenas", () => {
         await write(ONE, "opening", "Da primeira.")
         await write(TWO, "opening", "Da segunda.")
         await write(TWO, "hook", "Gancho da segunda.")
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         const [split] = await planVersions()
         const hook = blockIn(await load(), "hook")
         await onBlock(hook, { type: "edit", content: { ...hook.content, text: "Gancho reescrito." } })
@@ -784,14 +791,14 @@ describe("unir sessões sem cenas", () => {
     it("uniões em sequência se desfazem até a sessão em que cada trecho nasceu", async () => {
         await seed()
         for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
-        await edit(...mergeCommands(await content(), TWO))
+        await edit(...mergeCommands(await content(), TWO, new Set()))
         const [apart] = await planVersions()
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         const [half] = await planVersions()
         expect(await texts(ONE)).toEqual(["Dois.", "Três.", "Um."])
         await restorePlan(half!)
         expect([await texts(ONE), await texts(TWO)]).toEqual([["Um."], ["Dois.", "Três."]])
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         await restorePlan(apart!)
         expect([await texts(ONE), await texts(TWO), await texts(THREE)]).toEqual([["Um."], ["Dois."], ["Três."]])
     })
@@ -799,9 +806,9 @@ describe("unir sessões sem cenas", () => {
     it("voltar a uma união intermediária separa só o que ela ainda não tinha unido", async () => {
         await seed()
         for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
-        await edit(...mergeCommands(await content(), TWO))
+        await edit(...mergeCommands(await content(), TWO, new Set()))
         const [apart] = await planVersions()
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         const [half] = await planVersions()
         await restorePlan(apart!)
         const [full] = await planVersions()
@@ -819,13 +826,13 @@ describe("unir sessões sem cenas", () => {
     it("cada versão do plano lembra as próprias uniões, mesmo que a sessão tenha sido unida a outra depois", async () => {
         await seed()
         for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
-        await edit(...mergeCommands(await content(), TWO))
+        await edit(...mergeCommands(await content(), TWO, new Set()))
         const [apart] = await planVersions()
         await restorePlan(apart!)
         const [withTwo] = await planVersions()
         // Agora a segunda entra na primeira, e a terceira vai direto para ela.
-        await edit(...mergeCommands(await content(), ONE))
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         expect(await texts(ONE)).toEqual(["Dois.", "Três.", "Um."])
         await write(ONE, "hook", "Escrito já unida.")
         await restorePlan(withTwo!)
@@ -845,7 +852,7 @@ describe("unir sessões sem cenas", () => {
         const [apart] = await planVersions()
         await restorePlan(apart!)
         const [deleted] = await planVersions()
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         expect(await texts(ONE)).toEqual(["Dois.", "Um."])
         const hook = (await load()).blocks.find((row) => (row as Row<"hook">).content.text === "Dois.")!
         await onBlock(hook, { type: "edit", content: { ...hook.content, text: "Dois, reescrito." } as typeof hook.content })
@@ -878,7 +885,7 @@ describe("unir sessões sem cenas", () => {
 
         await restorePlan(apart!)
         await write(TWO, "hook", "Dois.")
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         expect(await texts(ONE)).toEqual(["Dois."])
         await restorePlan(named!)
         expect(await texts(ONE)).toEqual([])
@@ -904,12 +911,12 @@ describe("unir sessões sem cenas", () => {
     it("numa sequência de uniões, volta para a versão em que a do meio foi excluída sem levar nada para a primeira", async () => {
         await seed()
         for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
-        await edit(...mergeCommands(await content(), TWO))
+        await edit(...mergeCommands(await content(), TWO, new Set()))
         await edit({ type: "remove", id: TWO })
         const [half] = await planVersions()
         await restorePlan(half!)
         const [deleted] = await planVersions()
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         expect(await texts(ONE)).toEqual(["Dois.", "Três.", "Um."])
         await restorePlan(deleted!)
         expect(await texts(ONE)).toEqual(["Um."])
@@ -921,7 +928,7 @@ describe("unir sessões sem cenas", () => {
         await seed(add("Portão", "scene", "Noite 1"))
         await read(api(`${TWO}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock("notes"), text: "Fica." } }))
         await read(api(`${TWO}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock("notes"), text: "Volta." } }))
-        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE, new Set()))
         const [split] = await planVersions()
         const added = randomUUID()
         await onScene({ type: "add", id: added, title: "Nova", index: null })

@@ -6,6 +6,7 @@ import { planTree } from "../plan/tree"
 import type { PlanContent, PlanNode } from "../plan/types"
 import { CHAPTER_LIMITS, type ChapterPace } from "./constants"
 import type { PlanPacing, SessionDraft } from "./types"
+import { hasHappened, type LivedEntries } from "../plan/view"
 
 /**
  * Divisão de um capítulo em sessões (DND-129). A IA só estima o tempo de cada situação ou marco; somar, dividir, unir e reordenar
@@ -180,23 +181,23 @@ export function draftSessions(groups: readonly (readonly string[])[], existing: 
 
 type Content = Pick<PlanContent, "nodes" | "currentNodeId">
 /** Aconteceu, está acontecendo ou contém algo assim. */
-export function isLived(content: Content, id: string): boolean {
+export function isLived(content: Content, id: string, lived: LivedEntries): boolean {
     return planTree(content)
         .subtreeOf(id)
-        .some((node) => Boolean(node.entryId) || node.id === content.currentNodeId)
+        .some((node) => hasHappened(node, lived) || node.id === content.currentNodeId)
 }
 
 /**
  * O que a preparação não pode mudar de lugar nem reescrever: o que aconteceu, o que está dentro de uma sessão em andamento ou já
  * jogada, e o que o mestre pôs numa sessão criada por ele.
  */
-export function heldUnits(content: PlanContent, chapterId: string): Set<string> {
+export function heldUnits(content: PlanContent, chapterId: string, entries: LivedEntries): Set<string> {
     const tree = planTree(content)
     const held = new Set<string>()
     for (const child of tree.childrenOf(chapterId)) {
-        const lived = isLived(content, child.id)
+        const lived = isLived(content, child.id, entries)
         if (!lived && !(child.kind === "session" && !child.session)) {
-            for (const node of tree.subtreeOf(child.id)) if (node.kind === "milestone" && isLived(content, node.id)) held.add(node.id)
+            for (const node of tree.subtreeOf(child.id)) if (node.kind === "milestone" && isLived(content, node.id, entries)) held.add(node.id)
             continue
         }
         for (const node of tree.subtreeOf(child.id)) held.add(node.id)
@@ -233,10 +234,10 @@ export function sessionUnits(content: Pick<PlanContent, "nodes">, sessionId: str
     return units
 }
 
-function openSession(content: PlanContent, id: string): PlanNode {
+function openSession(content: PlanContent, id: string, lived: LivedEntries): PlanNode {
     const session = content.nodes.find((node) => node.id === id)
     if (session?.kind !== "session") throw new PlanError("PLAN_ITEM_MISSING", "Esta sessão não existe mais. Confira o plano atual.")
-    if (isLived(content, id)) throw wrong(`“${session.title}” já aconteceu ou está acontecendo e não muda mais de lugar nem de tamanho.`)
+    if (isLived(content, id, lived)) throw wrong(`“${session.title}” já aconteceu ou está acontecendo e não muda mais de lugar nem de tamanho.`)
     return session
 }
 const siblingsOf = (content: PlanContent, session: PlanNode) => planTree(content).childrenOf(session.parentId)
@@ -271,12 +272,12 @@ function bothRequires(groups: PlanNode["requires"]): PlanNode["requires"] {
 }
 
 /** Une a sessão com a seguinte. A primeira continua a mesma; o que era da segunda, e o que apontava para ela, passa para a primeira. */
-export function mergeCommands(content: PlanContent, id: string): PlanCommand[] {
-    const first = openSession(content, id)
+export function mergeCommands(content: PlanContent, id: string, lived: LivedEntries): PlanCommand[] {
+    const first = openSession(content, id, lived)
     const siblings = siblingsOf(content, first)
     const second = siblings.slice(siblings.indexOf(first) + 1).find((node) => node.kind === "session")
     if (!second) throw wrong("Não há uma sessão seguinte para unir.")
-    openSession(content, second.id)
+    openSession(content, second.id, lived)
     return absorbCommands(content, first, second)
 }
 
@@ -340,8 +341,8 @@ export function absorbCommands(content: PlanContent, first: PlanNode, second: Pl
 }
 
 /** Corta a sessão depois de `at` unidades. A nova herda os caminhos de saída. */
-export function splitCommands(content: PlanContent, id: string, at: number, added: { id: string; title: string }): PlanCommand[] {
-    const session = openSession(content, id)
+export function splitCommands(content: PlanContent, id: string, at: number, added: { id: string; title: string }, lived: LivedEntries): PlanCommand[] {
+    const session = openSession(content, id, lived)
     const units = sessionUnits(content, id)
     if (at < 1 || at >= units.length) throw wrong("Escolha um ponto entre duas partes para dividir.")
     const later = new Set(units.slice(at).map((unit) => unit.id))
@@ -361,13 +362,13 @@ export function splitCommands(content: PlanContent, id: string, at: number, adde
 }
 
 /** Troca a sessão de lugar com a vizinha. Recusa a ordem que quebra uma dependência e diz qual. */
-export function moveCommands(content: PlanContent, id: string, step: -1 | 1): PlanCommand[] {
-    const session = openSession(content, id)
+export function moveCommands(content: PlanContent, id: string, step: -1 | 1, lived: LivedEntries): PlanCommand[] {
+    const session = openSession(content, id, lived)
     const siblings = siblingsOf(content, session)
     const sessions = siblings.filter((node) => node.kind === "session")
     const other = sessions[sessions.indexOf(session) + step]
     if (!other) throw wrong(step < 0 ? "Esta já é a primeira sessão do capítulo." : "Esta já é a última sessão do capítulo.")
-    openSession(content, other.id)
+    openSession(content, other.id, lived)
     const commands: PlanCommand[] = [{ type: "move", id, parentId: session.parentId, index: other.order }]
     const late = (plan: PlanContent) => planIssues(plan).filter((issue) => issue.kind === "late")
     const known = new Set(late(content).map((issue) => issue.nodeId))

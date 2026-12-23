@@ -47,7 +47,7 @@ function Layers({ campaignId, record }: { campaignId: string; record: WorldRecor
                 icon={Globe2}
                 label="Na campanha"
                 value={entry.title}
-                note={master ? (master.published ? `Publicado: ${JOURNAL_VISIBILITY_LABELS[master.visibility.mode].toLowerCase()}` : "Só na sua preparação") : undefined}
+                note={master ? (master.visibility.mode === "master" ? "Só você vê." : `Quem vê: ${JOURNAL_VISIBILITY_LABELS[master.visibility.mode].toLowerCase()}`) : undefined}
             />
             {playable && (
                 <Layer

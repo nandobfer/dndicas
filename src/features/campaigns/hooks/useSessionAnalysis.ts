@@ -57,7 +57,7 @@ export type ReviewCommand =
     | ({ kind: "edit"; content: { title?: string; text?: string; about?: string; reason?: string } } & One)
     | ({ kind: "edit-proposal"; content: WikiEdit } & One)
     | ({ kind: "restore" } & One)
-    | ({ kind: "apply"; entry: number | null; publish: boolean } & One)
+    | ({ kind: "apply"; entry: number | null } & One)
     | { kind: "approve" | "reject" | "reopen"; items: ItemRef[] }
     | { kind: "visibility"; items: ItemRef[]; visibility: { mode: JournalVisibilityMode; memberIds: string[] } }
 export function useAnalysisReview(c: Campaign, rid: string) {

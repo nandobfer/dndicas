@@ -2,20 +2,20 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, Layers, Mic, Route, Send, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowRight, BookMarked, CalendarDays, ClipboardList, Compass, Globe2, Layers, Mic, Route, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { JOURNAL_ENTRY_KIND_LABELS, type JournalEntryKind } from "../../../journal/constants"
 import { useCampaignJournalSummary } from "../../../hooks/useCampaignJournal"
 import { lostAccess, usePreparationOverview } from "../../../hooks/useCampaignWorld"
 import { campaignRoutes } from "../../../routes"
 import type { Campaign } from "../../../types"
-import { isWorldKind, WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
+import { WORLD_KIND_PLURALS, WORLD_KINDS } from "../../../world/constants"
 import { NEXT_ACTIONS } from "../../../world/next-action"
 import type { PreparationOverviewDto } from "../../../world/types"
 import { KIND_ICONS } from "../../journal/JournalEntryList"
 import { JournalMasterProvider } from "../../journal/JournalMasterProvider"
 import { JournalStateAside, JournalStateEditor } from "../../journal/JournalStateAside"
-import { CampaignJournalTargetLink, useCampaignJournalNavigation } from "../../journal/journal-navigation"
+import { CampaignJournalTargetLink } from "../../journal/journal-navigation"
 import { PreparationState } from "../PreparationState"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { OverviewSkeleton } from "../world/WorldSkeletons"
@@ -50,7 +50,7 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                         <div className="grid items-start gap-4 lg:grid-cols-2">
                             <div className="min-w-0 space-y-4">
                                 {summary.data && (
-                                    <JournalMasterProvider summary={summary.data}>
+                                    <JournalMasterProvider summary={summary.data} preparing>
                                         <JournalStateAside summary={summary.data} color={summary.data.color} preparing />
                                     </JournalMasterProvider>
                                 )}
@@ -59,7 +59,6 @@ export function PreparationOverview({ campaign, navigation, active }: { campaign
                             <div className="min-w-0 space-y-4">
                                 <NextSession data={data} navigation={navigation} />
                                 <World data={data} navigation={navigation} />
-                                <Entries icon={Send} title="Alterações não publicadas" campaignId={campaign.id} items={data.pending} />
                                 <Entries icon={Compass} title="Mexidos por último" campaignId={campaign.id} items={data.recent} />
                             </div>
                         </div>
@@ -83,7 +82,6 @@ function Block({ icon: Icon, title, children }: { icon: LucideIcon; title: strin
 
 function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: PreparationOverviewDto; navigation: PreparationNavigation }) {
     const summary = useCampaignJournalSummary(campaign.id)
-    const journal = useCampaignJournalNavigation()
     const [editing, setEditing] = useState(false)
     if (data.status === "archived")
         return (
@@ -111,14 +109,9 @@ function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: Pr
         invite: () => link(campaignRoutes.detail(campaign.id)),
         review: () => (data.session ? link(campaignRoutes.analysis(campaign.id, data.session.id)) : null),
         state: () => (draft ? button(() => setEditing(true)) : null),
-        publish: () => {
-            const [first] = data.pending
-            if (data.pending.some((item) => isWorldKind(item.kind))) return button(() => navigation.go({ area: "mundo", kind: null, status: null, q: "", publication: "changed", record: null }))
-            if (first) return button(() => journal?.go({ entryId: first.id, kind: first.kind }))
-            return draft ? button(() => setEditing(true)) : null
-        },
+        publish: () => (draft ? button(() => setEditing(true)) : null),
         scene: () => button(() => navigation.go({ area: "cenas" })),
-        record: () => button(() => navigation.go({ area: "mundo", kind: null, status: null, publication: null, q: "", record: null })),
+        record: () => button(() => navigation.go({ area: "mundo", kind: null, status: null, audience: null, q: "", record: null })),
         play: () => (navigation.windowed ? null : link(campaignRoutes.table(campaign.id))),
     }
     return (
@@ -130,7 +123,7 @@ function NextStep({ campaign, data, navigation }: { campaign: Campaign; data: Pr
             </div>
             {actions[data.next]()}
             {editing && draft && summary.data && (
-                <JournalMasterProvider summary={summary.data}>
+                <JournalMasterProvider summary={summary.data} preparing>
                     <JournalStateEditor campaignId={campaign.id} draft={draft} mentions={summary.data.state.mentions} catalogImages={summary.data.state.catalogImages} onClose={() => setEditing(false)} />
                 </JournalMasterProvider>
             )}
@@ -168,7 +161,7 @@ function Stopped({ campaignId, data, navigation }: { campaignId: string; data: P
                                 <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: chapter.id, kind: "chapter" }} className="text-sm font-medium text-white underline-offset-2 hover:underline">
                                     {chapter.title}
                                 </CampaignJournalTargetLink>
-                                {!chapter.published && <span className="text-xs text-white/50"> · rascunho</span>}
+                                {chapter.masterOnly && <span className="text-xs text-white/50"> · só mestre</span>}
                                 {chapter.excerpt && <p className="line-clamp-3 text-sm text-white/70">{chapter.excerpt}</p>}
                             </>
                         ) : (
@@ -239,7 +232,7 @@ function World({ data, navigation }: { data: PreparationOverviewDto; navigation:
                         <li key={kind}>
                             <button
                                 type="button"
-                                onClick={() => navigation.go({ area: "mundo", kind, status: null, publication: null, q: "", record: null })}
+                                onClick={() => navigation.go({ area: "mundo", kind, status: null, audience: null, q: "", record: null })}
                                 className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-left text-xs text-white/75 transition-colors hover:border-primary/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                             >
                                 <Icon className="size-3.5 shrink-0 text-primary" aria-hidden />

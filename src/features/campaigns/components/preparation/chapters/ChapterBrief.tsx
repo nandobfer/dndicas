@@ -33,14 +33,14 @@ export interface ChapterBriefProps {
 
 /** O capítulo preparado, dentro do painel dele: lê, muda e organiza as sessões. O texto espera o Salvar do painel (DND-129). */
 export function ChapterBrief({ node, brief, known, onChange }: ChapterBriefProps) {
-    const { tree } = useTimeline()
+    const { tree, facts } = useTimeline()
     const { editable } = useTimelineActions()
     const chapters = useTimelineChapters()
     const [editing, setEditing] = useState<string | null>(null)
     const [organizing, setOrganizing] = useState(false)
     const run = chapters?.runs.get(node.id)
     const notice = run ? runNotice(run) : null
-    const preparable = chapters?.editable && canPrepare(node) && notice !== "running"
+    const preparable = chapters?.editable && canPrepare(node, facts) && notice !== "running"
     const sessions = tree.childrenOf(node.id).some((child) => child.kind === "session")
     const put = (block: PlanBlock, picked?: JournalMentionDto) => onChange(brief.map((row) => (row.id === block.id ? block : row)), picked)
     return (
@@ -226,7 +226,7 @@ export function SessionPlan({ node }: { node: PlanNode }) {
 
 /** As sessões do plano, com as mesmas ações da proposta. Aqui cada mudança vale na hora. */
 function SessionsDialog({ chapter, onClose }: { chapter: PlanNode; onClose: () => void }) {
-    const { content, tree } = useTimeline()
+    const { content, tree, facts } = useTimeline()
     const { editable, open, run, unsaved } = useTimelineActions()
     const target = useTimelineChapters()?.target ?? null
     const [busy, setBusy] = useState(false)
@@ -239,7 +239,7 @@ function SessionsDialog({ chapter, onClose }: { chapter: PlanNode; onClose: () =
             minutes: node.session?.minutes ?? null,
             size: node.session?.size ?? null,
             covers: sessionUnits(content, node.id).map(({ id, title, minutes }) => ({ id, title, minutes, milestone: tree.byId.get(id)?.kind === "milestone" })),
-            fixed: isLived(content, node.id),
+            fixed: isLived(content, node.id, facts),
         }),
     )
     const act = async (build: () => PlanCommand[]) => {
@@ -262,7 +262,7 @@ function SessionsDialog({ chapter, onClose }: { chapter: PlanNode; onClose: () =
             toast.error("Há texto não salvo numa destas sessões. Salve ou descarte antes de unir.")
             return false
         }
-        return act(() => mergeCommands(content, id))
+        return act(() => mergeCommands(content, id, facts))
     }
     const move = (id: string, index: number) =>
         act(() => {
@@ -270,7 +270,7 @@ function SessionsDialog({ chapter, onClose }: { chapter: PlanNode; onClose: () =
             const commands: PlanCommand[] = []
             let now: PlanContent = content
             for (let at = nodes.findIndex((node) => node.id === id); at !== index; at += step) {
-                const next = moveCommands(now, id, step)
+                const next = moveCommands(now, id, step, facts)
                 commands.push(...next)
                 now = applyPlan(now, next)
             }
@@ -300,7 +300,7 @@ function SessionsDialog({ chapter, onClose }: { chapter: PlanNode; onClose: () =
                         editable={editable}
                         busy={busy}
                         onMerge={merge}
-                        onSplit={(id, at) => act(() => splitCommands(content, id, at, { id: randomId(), title: `${tree.byId.get(id)!.title.slice(0, PLAN_LIMITS.title - 15)} (continuação)` }))}
+                        onSplit={(id, at) => act(() => splitCommands(content, id, at, { id: randomId(), title: `${tree.byId.get(id)!.title.slice(0, PLAN_LIMITS.title - 15)} (continuação)` }, facts))}
                         onMove={move}
                         onOpen={show}
                         onEdit={show}

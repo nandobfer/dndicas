@@ -1,12 +1,12 @@
 import { z } from "zod"
-import { JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES } from "../journal/constants"
+import { JOURNAL_BEING_STATUSES, JOURNAL_LIMITS, JOURNAL_QUEST_STATUSES, JOURNAL_VISIBILITY_MODES } from "../journal/constants"
 import { journalObjectId } from "../journal/schema"
-import { WORLD_KINDS, WORLD_LIMITS, WORLD_PUBLICATIONS } from "./constants"
+import { WORLD_KINDS, WORLD_LIMITS } from "./constants"
 
 export const worldFiltersSchema = z.object({
     kind: z.enum(WORLD_KINDS).nullable(),
     status: z.enum([...JOURNAL_QUEST_STATUSES, ...JOURNAL_BEING_STATUSES]).nullable(),
-    publication: z.enum(WORLD_PUBLICATIONS).nullable(),
+    audience: z.enum(JOURNAL_VISIBILITY_MODES).nullable(),
     q: z.string().trim().max(WORLD_LIMITS.queryMax, `A busca aceita até ${WORLD_LIMITS.queryMax} caracteres.`),
     cursor: z.coerce.number().int().nonnegative().max(100_000),
 })
