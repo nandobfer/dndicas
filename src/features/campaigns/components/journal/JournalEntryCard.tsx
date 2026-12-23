@@ -31,7 +31,7 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
     const inPreparation = usePreparationNavigation() !== null
     const openInPreparation = !inPreparation && entry.master && isWorldKind(entry.kind)
     return (
-        <JournalItemCard anchor={anchor} highlighted={highlighted} color={color} dimmed={entry.master?.visibility.mode === "master"} testId={`journal-entry-${entry.id}`}>
+        <JournalItemCard anchor={anchor} highlighted={highlighted} color={color} testId={`journal-entry-${entry.id}`}>
             <header className="flex flex-wrap items-start gap-2">
                 {(entry.subject || entry.portraitUrl) && <StaticMemberAvatar name={entry.subject?.name ?? entry.title} imageUrl={entry.portraitUrl} color={color} className="size-10 shrink-0" />}
                 <div className="min-w-0 flex-1 space-y-1">
