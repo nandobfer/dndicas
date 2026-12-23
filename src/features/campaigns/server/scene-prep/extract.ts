@@ -259,21 +259,25 @@ export async function storeMap({ campaignId, userId, operation, drawn, name, ori
     })
 }
 
-const imageId = (campaignId: string, operation: string) => fixedId(campaignId, `${operation}:image`)
-/** Guarda a ambientação, uma vez por operação. Ela só aparece na biblioteca depois de `promoteImage`. */
+/**
+ * Envia a ambientação, que só aparece na biblioteca depois de `promoteImage`. Cada tentativa tem registro e arquivos próprios: descartar uma
+ * nunca alcança a de outra. Uma operação já concluída devolve a imagem que ficou.
+ */
 export async function storeImage({ campaignId, userId, operation, drawn, name, origin }: Pick<MapInput, "campaignId" | "userId" | "operation" | "drawn" | "name" | "origin">): Promise<string> {
+    const known = await Assets.findOne({ campaignId, status: "ready", "derived.operation": operation }).select("_id").lean()
+    if (known) return String(known._id)
     let { data } = drawn
     const image = sharp(data).resize({ width: L.ambienceSide, height: L.ambienceSide, fit: "inside", withoutEnlargement: true })
     if (Math.max(drawn.width, drawn.height) > L.ambienceSide || data.length > L.ambienceBytes) data = await image.webp({ quality: 85 }).toBuffer()
-    return store(await actor(campaignId, userId, null, true), upload({ ...drawn, data, mime: "image/webp" }), name, false, undefined, { _id: imageId(campaignId, operation), derived: origin, staged: true })
+    return store(await actor(campaignId, userId, null, true), upload({ ...drawn, data, mime: "image/webp" }), name, false, undefined, { derived: { ...origin, operation } })
 }
 /** Põe a ambientação na biblioteca, na mesma transação que conclui o lugar. */
 export async function promoteImage(campaignId: string, id: string, secret: boolean, session: ClientSession) {
     const saved = await Assets.updateOne({ campaignId, _id: id, status: "pending" }, { status: "ready", ...(secret ? { exposure: "master" } : {}) }, { session })
     if (!saved.modifiedCount && !(await Assets.exists({ campaignId, _id: id, status: "ready" }).session(session))) throw new PlaceError("internal", false)
 }
-/** O pedido parou: a ambientação que ele ainda não tinha concluído vai para a limpeza. Nunca apaga uma imagem da biblioteca. */
-export async function discardImage(campaignId: string, operation: string) {
-    const { modifiedCount } = await Assets.updateOne({ campaignId, _id: imageId(campaignId, operation), status: "pending" }, { status: "cleanup" })
+/** A tentativa acabou sem concluir: a ambientação dela vai para a limpeza. Só com o envio encerrado, e nunca uma imagem já promovida. */
+export async function discardImage(campaignId: string, id: string) {
+    const { modifiedCount } = await Assets.updateOne({ campaignId, _id: id, status: "pending" }, { status: "cleanup" })
     if (modifiedCount) void cleanFiles(campaignId).catch(() => undefined)
 }

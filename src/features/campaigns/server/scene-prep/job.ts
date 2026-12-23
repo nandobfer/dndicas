@@ -7,9 +7,9 @@ export interface PlaceJob {
     doc: ScenePrepDoc
     claim: string
     signal: AbortSignal
+    /** Ambientação enviada por esta passada. Se não for promovida, é descartada no fim dela. */
+    staged?: string
 }
-/** Identidade do pedido de imagem atual: a retomada repete, e uma escolha nova troca. */
-export const imageOperation = ({ _id, image }: Pick<ScenePrepDoc, "_id" | "image">) => `place:${_id}:${image.turn}`
 export const owned = (job: PlaceJob) => ({ _id: job.doc._id, claim: job.claim })
 /** O mestre escolheu outra coisa ou parou: a posse sai junto, e o que esta passada fizer não vale mais. */
 export async function requireLease(job: PlaceJob) {

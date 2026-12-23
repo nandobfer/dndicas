@@ -20,7 +20,7 @@ import { placeNode } from "./access"
 import { findCandidates } from "./candidates"
 import { discardImage, drawSource, openSource, PlaceError, placeFailure, promoteImage, storeImage, storeMap, type OpenSource } from "./extract"
 import { inspect } from "./inspect"
-import { commit, imageOperation, requireLease, type PlaceJob } from "./job"
+import { commit, requireLease, type PlaceJob } from "./job"
 import { notifyPlaces } from "./realtime"
 import { wakePlaces } from "./wake"
 
@@ -89,6 +89,8 @@ async function run(job: PlaceJob) {
         if (task === "image") await image(job, dir)
         else await inspection(job, dir)
     } finally {
+        // Falha, parada ou posse perdida. Sem isto, a limpeza de pendentes a apaga em um dia.
+        if (job.staged) await discardImage(doc.campaignId, job.staged).catch((error: unknown) => logger.warn({ module: "campaign-scene-prep", campaignId: doc.campaignId, sceneId: doc._id, reason: (error as Error)?.name }, "Limpeza de ambientação pendente."))
         await rm(dir, { recursive: true, force: true })
     }
 }
@@ -125,35 +127,28 @@ async function image(job: PlaceJob, dir: string) {
     const { doc, signal } = job
     const { campaignId, createdBy: userId, name, image: step } = doc
     const [kind, source, edit] = [doc.kind!, doc.source!, doc.edit!]
-    const operation = imageOperation(doc)
+    const operation = `place:${doc._id}:${step.turn}`
     let drawn: Awaited<ReturnType<typeof drawSource>> | undefined
     const draw = async () => (drawn ??= await drawSource(await openSource(campaignId, source, dir, signal), edit, { signal }))
     const secret = await isSecret(campaignId, source)
     const before = step.before && sourceKey(step.before.source) === sourceKey(source) ? step.before : null
     let assetId: string | null = null
-    let staged = false
     if (needsImage(kind)) {
         if (source.source === "media" && isUntouched(edit)) assetId = source.id
         else {
             const file = await draw()
             await requireLease(job)
-            assetId = await storeImage({ campaignId, userId, operation, drawn: file, name, origin: { source, edit } })
-            staged = true
-            await requireLease(job).catch(async (error: unknown) => {
-                // Parado durante o envio. Se outra passada assumiu o mesmo pedido, a imagem é dela.
-                if (!(await scenePreps().findOne({ _id: doc._id, "image.turn": step.turn, tasks: "image" }, { projection: { _id: 1 } }))) await discardImage(campaignId, operation)
-                throw error
-            })
+            assetId = job.staged = await storeImage({ campaignId, userId, operation, drawn: file, name, origin: { source, edit } })
         }
     }
     // A ambientação só entra na biblioteca junto com a conclusão: a de uma troca que falha ou é parada nunca aparece nela.
     const conclude = async (map: { mapId: string; versionId: string } | null, session?: ClientSession): Promise<void> => {
-        if (staged && !session)
+        if (job.staged && !session)
             return mongoose.connection.transaction(async (own) => {
                 await actor(campaignId, userId, own, true)
                 await conclude(map, own)
             })
-        if (staged) await promoteImage(campaignId, assetId!, secret, session!)
+        if (job.staged) await promoteImage(campaignId, job.staged, secret, session!)
         await commit(
             job,
             { "image.state": "done", "image.mapId": map?.mapId ?? null, "image.versionId": map?.versionId ?? null, "image.assetId": assetId, "review.state": "waiting", "scene.state": "waiting", ...rest(job) },

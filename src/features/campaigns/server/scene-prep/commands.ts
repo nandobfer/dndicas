@@ -23,9 +23,8 @@ import { conflict } from "../media/access"
 import { snapshot } from "../maps"
 import { notifyScenes } from "../table-realtime"
 import { placeConflict, placeNode, placeRunning } from "./access"
-import { discardImage, drawSource, materialVersion, openSource, PlaceError, placeFailure, storeMap } from "./extract"
+import { drawSource, materialVersion, openSource, PlaceError, placeFailure, storeMap } from "./extract"
 import { loadInspector, modelOf } from "./inspect"
-import { imageOperation } from "./job"
 import { swapSceneMap } from "./link"
 import { auditPlace, notifyPlaces } from "./realtime"
 import { wakePlaces } from "./wake"
@@ -172,7 +171,6 @@ export async function cancelPlace(master: Master, sceneId: string, revision: num
         else set.inspection = null
     }
     await change(doc, revision, set, RELEASE)
-    if (doc.tasks.includes("image")) await discardImage(master.campaignId, imageOperation(doc))
     await announcePlace(master, sceneId, "parar")
 }
 

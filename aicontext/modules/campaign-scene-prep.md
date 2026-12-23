@@ -35,8 +35,10 @@ As medidas de recorte e cobertura são **frações da imagem inteira já girada*
 - Parar uma troca devolve tudo o que estava pronto (`image.before`): tipo, origem, recorte, mapa, ambientação e conferência.
 - O mapa só ganha a versão nova, e a ambientação só entra na biblioteca, quando a troca termina: os arquivos são enviados antes como
   pendentes e promovidos na mesma transação que conclui o lugar (`conclude` no worker). Uma troca que falha ou é parada não muda a imagem
-  atual do mapa nem aparece na biblioteca. Parar manda a ambientação pendente para a limpeza (`discardImage`); a imagem da biblioteca usada
-  inteira como origem nunca é apagada.
+  atual do mapa nem aparece na biblioteca. A imagem da biblioteca usada inteira como origem nunca é apagada.
+- Cada tentativa envia a ambientação com registro e chaves próprios, e só ela os descarta (`discardImage`), depois que o envio terminou. Assim,
+  uma passada que perdeu a posse não apaga a imagem que outra concluiu, e o registro existe enquanto um arquivo ainda pode chegar. Parar não
+  apaga arquivos: a passada em andamento percebe e limpa o que enviou. Se o servidor cair, a limpeza de pendentes apaga em um dia.
 - `inspect.ts` usa a etapa "Detecção e conferência" do agente [Battlemaps](campaign-battlemaps.md): uma chamada por imagem, com o teto que o
   mestre autorizou para o lote. Consumo na origem `campaign-scene-prep`.
 - `link.ts` cria a cena privada e a liga ao roteiro em uma mudança do plano. Exige imagem conferida e grade calibrada. Se o roteiro já usa

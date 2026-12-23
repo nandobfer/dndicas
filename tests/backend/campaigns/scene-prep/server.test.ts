@@ -16,6 +16,7 @@ import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaig
 import type { PlaceDto, PlacesDto, ScenePreviewDto } from "@/features/campaigns/scene-prep/dto"
 import { NO_EDIT, type ImageEdit, type PlaceSource } from "@/features/campaigns/scene-prep/schema"
 import { publicationStamp } from "@/features/campaigns/scenes/publish"
+import { cleanFiles } from "@/features/campaigns/server/media/files"
 import { mediaRoute } from "@/features/campaigns/server/media/route"
 import { instance } from "@/features/campaigns/server/materials/uploads"
 import { recoverPlaces } from "@/features/campaigns/server/scene-prep/recovery"
@@ -294,7 +295,6 @@ describe("imagem", () => {
                     await post("choose", { kind: "both", source, edit: { ...NO_EDIT, area: { ...area, w } }, name: "Troca" })
                     await sweepPlaces({ schedule: false })
                     expect((await scenePreps().findOne({ _id: CRYPT }))!).toMatchObject({ tasks: ["image"], attempts: 1 })
-                    expect(await Assets.countDocuments({ campaignId: world.id, status: "pending" })).toBe(1)
                     expect(await library()).toEqual([source.id])
                     await post("cancel")
                     await cleaned([source.id], keys)
@@ -329,8 +329,8 @@ describe("imagem", () => {
             store.uploadFile.mockImplementation(async (key, body) => {
                 if (key.endsWith(part)) {
                     await post("cancel")
-                    // A limpeza termina antes de o envio chegar.
-                    await vi.waitFor(async () => expect(await Assets.countDocuments({ campaignId: world.id })).toBe(1))
+                    // A limpeza passa antes de o envio chegar.
+                    await cleanFiles(world.id)
                 }
                 return save(key, body)
             })
@@ -341,6 +341,67 @@ describe("imagem", () => {
             }
             await cleaned([source.id], keys)
             expect((await place()).run).toMatchObject({ kind: "map", running: false, image: { state: "done" } })
+        })
+        it("parar durante o envio do original, com falha na miniatura, não deixa arquivo", async () => {
+            const source = await addImage("Masmorra")
+            await accepted(source)
+            const keys = [...files.keys()].filter((key) => key.includes("media")).sort()
+            await post("choose", { kind: "ambience", source, edit: { ...NO_EDIT, area }, name: "Troca" })
+            const { store } = await import("../materials/mocks")
+            const save = store.uploadFile.getMockImplementation()!
+            const sent: string[] = []
+            store.uploadFile.mockImplementation(async (key, body) => {
+                if (key.endsWith("thumbnail")) throw new Error("armazenamento fora do ar")
+                await post("cancel")
+                await cleanFiles(world.id)
+                await save(key, body)
+                sent.push(key)
+            })
+            try {
+                await sweepPlaces({ schedule: false })
+            } finally {
+                store.uploadFile.mockImplementation(save)
+            }
+            expect(sent).toHaveLength(1)
+            await cleaned([source.id], keys)
+        })
+        it.each(["termina", "falha"])("quem perdeu a posse não apaga a ambientação que outro worker concluiu: o envio atrasado %s", async (end) => {
+            const source = await addImage("Masmorra")
+            await start()
+            await work()
+            await post("choose", { kind: "both", source, edit: { ...NO_EDIT, area }, name: "Cripta" })
+            // Outro processo: a fila do primeiro continua ocupada.
+            vi.resetModules()
+            const other = await import("@/features/campaigns/server/scene-prep/worker")
+            expect(other.sweepPlaces).not.toBe(sweepPlaces)
+            const upload = (await import("@/lib/storage/s3")).uploadFile as unknown as (typeof import("../materials/mocks"))["store"]["uploadFile"]
+            const save = upload.getMockImplementation()!
+            let late = 0
+            upload.mockImplementation(async (key, body) => {
+                if (key.includes("media") && !late++) {
+                    await scenePreps().updateOne({ _id: CRYPT }, { $set: { until: 0, next: 0 } })
+                    await other.sweepPlaces({ schedule: false })
+                    expect((await place()).run).toMatchObject({ running: false, image: { state: "done" } })
+                    if (end === "falha") throw new Error("armazenamento fora do ar")
+                }
+                return save(key, body)
+            })
+            try {
+                await sweepPlaces({ schedule: false })
+            } finally {
+                upload.mockImplementation(save)
+            }
+            expect(late).toBeGreaterThan(1)
+            const { run } = await place()
+            const id = run!.image.asset!.id
+            await vi.waitFor(async () => expect((await Assets.find({ campaignId: world.id }).lean()).map((row) => String(row._id)).sort()).toEqual([source.id, id].sort()))
+            for (const part of ["file", "thumbnail"]) {
+                const response = await media(`${id}/${part}`)
+                expect(response.status).toBe(200)
+                expect((await sharp(Buffer.from(await response.arrayBuffer())).metadata()).width).toBeGreaterThan(0)
+            }
+            expect([...files.keys()].filter((key) => key.includes("/media/"))).toHaveLength(2)
+            expect(await MapVersions.countDocuments({ campaignId: world.id })).toBe(1)
         })
         it("a ambientação de uma origem “Só mestre” entra na biblioteca já marcada", async () => {
             const source = await addImage("Segredo", { exposure: "master" })
