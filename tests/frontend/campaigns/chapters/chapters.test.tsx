@@ -128,7 +128,7 @@ beforeEach(() => {
         ],
         chosen: P("op3"),
         estimates: { [P("Descida")]: covers("Porta selada", "Selo rompido"), [P("Ritual")]: covers("Altar") },
-        preview: { changes: [`sheet:${E(50)}`, `add:${P("Porta selada")}`, `add:${P("Altar")}`, `session:${P("Descida")}`, `session:${P("Ritual")}`], counts: { sheets: 1, added: 2, updated: 0, sessions: 2 }, blocked: [], tied: [] },
+        preview: { changes: [`sheet:${E(50)}`, `add:${P("Porta selada")}`, `add:${P("Altar")}`, `session:${P("Descida")}`, `session:${P("Ritual")}`], counts: { sheets: 1, added: 2, updated: 0, sessions: 2 }, blocked: [], tied: [], scripted: [] },
         impacts: [{ chapterId: P("Torre"), title: "Torre", prepared: false, reasons: ["Exige algo daqui"], entries: [] }],
         records: [],
         sources: { titles: {}, labels: {} },
@@ -385,6 +385,16 @@ describe("Preparar capítulos — aplicar", () => {
         await review()
         const dialog = await confirm()
         expect(within(dialog).getByText(/“Ritual” com “Torre”/)).toBeTruthy()
+        fireEvent.click(within(dialog).getByRole("button", { name: "Ver as sessões" }))
+        await waitFor(() => expect(location.tab).toBe("sessoes"))
+        expect(calls("/apply")).toEqual([])
+    })
+
+    it("sessão com roteiro que sairia do plano: diz qual é e não aplica", async () => {
+        detail = { ...detail, preview: { ...detail.preview, scripted: ["Ritual"] } }
+        await review()
+        const dialog = await confirm()
+        expect(within(dialog).getByText(/Ritual/)).toBeTruthy()
         fireEvent.click(within(dialog).getByRole("button", { name: "Ver as sessões" }))
         await waitFor(() => expect(location.tab).toBe("sessoes"))
         expect(calls("/apply")).toEqual([])

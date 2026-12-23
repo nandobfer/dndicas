@@ -77,6 +77,8 @@ export interface ChapterPreview {
     blocked: string[]
     /** Sessões que esta divisão tiraria do plano e o que, em outro capítulo, está ligado a elas (títulos). */
     tied: { session: string; by: string }[]
+    /** Sessões que esta divisão tiraria do plano e que já têm roteiro (títulos, DND-130). */
+    scripted: string[]
 }
 
 /** Sessões que a preparação pode reorganizar: as que ela criou e que ainda não aconteceram. */
@@ -85,8 +87,8 @@ export const openSessions = (content: PlanContent, chapterId: string) =>
         .childrenOf(chapterId)
         .filter((node) => node.kind === "session" && node.session && !isLived(content, node.id))
 
-/** `estimates`: o que cada sessão passa a prever; sem isso, só a divisão é comparada. */
-export function previewChapter(content: PlanContent, chapterId: string, parts: readonly ChapterPart[], sessions: readonly SessionDraft[], estimates: ReadonlyMap<string, PlanSession> = new Map()): ChapterPreview {
+/** `estimates`: o que cada sessão passa a prever; sem isso, só a divisão é comparada. `scripts`: sessões com roteiro. */
+export function previewChapter(content: PlanContent, chapterId: string, parts: readonly ChapterPart[], sessions: readonly SessionDraft[], estimates: ReadonlyMap<string, PlanSession> = new Map(), scripts: ReadonlySet<string> = new Set()): ChapterPreview {
     const places = placesOf(parts, content, chapterId)
     const pending = parts.filter((part) => part.status === "pending")
     const sheets = pending.filter((part) => isCast(part.kind))
@@ -122,6 +124,7 @@ export function previewChapter(content: PlanContent, chapterId: string, parts: r
         counts: { sheets: sheets.filter((part) => part.target === "new").length, added: added.length, updated: updated.length, sessions: touched.length },
         blocked: sheets.filter((part) => part.target === null).map((part) => part.id),
         tied: tiedSessions(content, chapterId, leaving),
+        scripted: leaving.filter((node) => scripts.has(node.id)).map((node) => node.title),
     }
 }
 

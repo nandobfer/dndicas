@@ -7,6 +7,7 @@ import { CampaignModel } from "@/features/campaigns/models"
 import { chapterParts, chapterPreps } from "@/features/campaigns/models/chapters"
 import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
 import { materials } from "@/features/campaigns/models/materials"
+import { sessionBlocks } from "@/features/campaigns/models/session-prep"
 import { structureStages } from "@/features/campaigns/models/structure"
 import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc } from "@/features/campaigns/models/plan"
 import { Characters } from "@/features/campaigns/models/preparation"
@@ -42,7 +43,7 @@ beforeEach(async () => {
     resetChapters()
     access.lost = false
     holdChapterWorker(true)
-    await Promise.all([chapterPreps().deleteMany({}), chapterParts().deleteMany({}), structureStages().deleteMany({}), AuditLog.deleteMany({}), AiConsumption.deleteMany({})])
+    await Promise.all([chapterPreps().deleteMany({}), chapterParts().deleteMany({}), structureStages().deleteMany({}), sessionBlocks().deleteMany({}), AuditLog.deleteMany({}), AiConsumption.deleteMany({})])
     // Os ids do plano são os mesmos em todos os casos.
     await CampaignPlans.deleteMany({})
 })
@@ -519,6 +520,25 @@ describe("sessões", () => {
         expect(refused).toMatchObject({ code: "CHAPTER_SCOPE", error: expect.stringContaining("A guerra") })
         expect(await content()).toEqual(before)
         await mutate(update("A guerra", { requires: [] }))
+        await apply()
+        expect((await content()).nodes.some((node) => node.id === lost!.id)).toBe(false)
+    })
+
+    it("não tira do plano uma sessão que já tem roteiro, na sessão ou numa cena dela", async () => {
+        await seed()
+        await run({ minutes: 60 })
+        await apply()
+        const [first, lost] = planTree(await content()).childrenOf(CRYPT)
+        await mutate({ type: "add", id: P("Portão"), kind: "scene", parentId: lost!.id, index: null, changes: { title: "Portão" } })
+        const row = (id: string, sceneId: string | null, removed: boolean) => ({ _id: id, campaignId: world.id, sessionId: lost!.id, sceneId, order: 0, content: { kind: "notes" as const, title: "", text: "Nota" }, trace: [], alerts: [], edited: true, locked: false, removed, suggestion: null, revision: 1, updatedAt: 0 })
+        await sessionBlocks().insertMany([row(P("nota"), P("Portão"), false), row(P("tirada"), null, true)])
+        const before = await content()
+        const dto = await command({ type: "session-merge", id: first!.id })
+        expect(dto.preview.scripted).toEqual([lost!.title])
+        expect(await apply(409)).toMatchObject({ code: "SESSION_SCRIPT", error: expect.stringContaining(lost!.title) })
+        expect(await content()).toEqual(before)
+        // Só o que foi removido não segura a sessão.
+        await sessionBlocks().deleteOne({ _id: P("nota") })
         await apply()
         expect((await content()).nodes.some((node) => node.id === lost!.id)).toBe(false)
     })

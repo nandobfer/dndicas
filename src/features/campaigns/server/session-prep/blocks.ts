@@ -18,6 +18,17 @@ export async function loadPrepBlocks(campaignId: string, sessionId: string, scen
     return rows.map(blockOf)
 }
 
+/** Quais destas sessões já têm algo escrito, nelas ou nas cenas delas. */
+export async function scriptedSessions(campaignId: string, content: Pick<PlanContent, "nodes">, sessionIds: Iterable<string>, session?: ClientSession): Promise<Set<string>> {
+    const places = new Map([...sessionIds].flatMap((id) => [[id, id] as const, ...scenesOf(content, id).map((scene) => [scene.id, id] as const)]))
+    if (!places.size) return new Set()
+    const ids = [...places.keys()]
+    const rows = await sessionBlocks()
+        .find({ campaignId, removed: false, $or: [{ sessionId: { $in: ids }, sceneId: null }, { sceneId: { $in: ids } }] }, { session, projection: { sessionId: 1, sceneId: 1 } })
+        .toArray()
+    return new Set(rows.flatMap((row) => places.get(row.sceneId ?? row.sessionId ?? "") ?? []))
+}
+
 const written = ({ order: _order, revision: _revision, ...block }: PrepBlock) => JSON.stringify(block)
 
 /** Grava só o que mudou; o que saiu da lista é apagado. Mudar só de posição não avança a revisão: quem edita o vizinho não perde o texto. */
