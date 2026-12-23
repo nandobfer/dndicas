@@ -62,7 +62,7 @@ async function frameOf(campaignId: string, versionId: string) {
     }
 }
 /** Um ponto cai no mesmo lugar nas duas versões. As medidas não bastam: um giro de 180° as mantém e leva cada parede para o outro lado. */
-async function sameCoordinates(campaignId: string, a: string, b: string): Promise<boolean> {
+export async function sameCoordinates(campaignId: string, a: string, b: string): Promise<boolean> {
     const [first, second] = await Promise.all([frameOf(campaignId, a), frameOf(campaignId, b)])
     if (!first || !second) return false
     if (String(first._id) === String(second._id)) return true

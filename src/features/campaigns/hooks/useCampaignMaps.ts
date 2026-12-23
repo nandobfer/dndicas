@@ -147,3 +147,14 @@ export function useCampaignMaps(campaign: Campaign, paused: boolean, { active = 
         cancel: () => controller.current?.abort(),
     }
 }
+
+/** Um mapa da biblioteca, sempre com a versão atual. */
+export function useMapItem(campaign: Campaign, id: string) {
+    return useQuery({
+        queryKey: ["campaigns", campaign.me.userId, campaign.id, "maps", "item", id],
+        gcTime: 0,
+        refetchOnMount: "always",
+        retry: false,
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<MapItem>>(`/campaigns/${campaign.id}/maps/${id}`, { signal })).data),
+    })
+}

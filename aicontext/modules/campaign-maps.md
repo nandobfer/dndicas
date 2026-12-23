@@ -52,3 +52,5 @@ Os DTOs retornam `versionId` explicitamente. No PATCH, enviar somente `name` man
 ## Imagem corrigida e quem pode ver (DND-136)
 
 **Corrigir imagem**, no menu do mapa, recorta, gira ou cobre áreas e cria uma versão nova. Só cobrir mantém a grade e as paredes; recorte ou giro pede nova calibração. O arquivo guarda `exposure`; publicar um mapa "Só mestre" pede confirmação (`server/exposure.ts`). [Regras](campaign-scene-prep.md).
+
+O [atlas](campaign-atlas.md) (DND-140) usa os mapas da biblioteca com a versão fixada: enviar ou corrigir uma imagem aqui não muda o que ele mostra.
