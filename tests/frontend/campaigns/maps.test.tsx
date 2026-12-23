@@ -261,6 +261,8 @@ it("confere a imagem substituída e reenvia a grade somente com a revisão atual
     expect(cols).toHaveValue("30")
     expect(screen.getByLabelText("Célula (px)")).toHaveValue("140")
     expect(m.request).toHaveBeenCalledTimes(1)
+    // O botão só libera quando a imagem da nova versão termina de carregar.
+    await waitFor(() => expect(screen.getByText("Usar revisão atual e manter rascunho")).toBeEnabled())
     fireEvent.click(screen.getByText("Usar revisão atual e manter rascunho"))
     fireEvent.click(screen.getByText("Salvar"))
     await screen.findByText("v3")

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/opex/button"
 import type { PDFDocumentProxy } from "pdfjs-dist"
+import { loadPdfjs } from "./pdfjs"
 export function PdfViewer({ blob, zoom }: { blob: Blob; zoom: number }) {
     const canvas = useRef<HTMLCanvasElement>(null),
         [pdf, set] = useState<PDFDocumentProxy>(),
@@ -10,8 +11,7 @@ export function PdfViewer({ blob, zoom }: { blob: Blob; zoom: number }) {
         let stopped = false,
             dispose: () => void = () => {}
         void (async () => {
-            const lib = await import("pdfjs-dist")
-            lib.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString()
+            const lib = await loadPdfjs()
             const data = await blob.arrayBuffer()
             if (stopped) return
             const task = lib.getDocument({ data, isEvalSupported: false, enableXfa: false, maxImageSize: 16000000 })
