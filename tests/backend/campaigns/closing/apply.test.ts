@@ -296,9 +296,11 @@ describe("o que a correção e a retirada não podem apagar", () => {
 
     /** O mestre repete do outro lado algo que continua acima do trecho, que não saiu do lugar. */
     const CONTEXT = "## Contexto\n\nChovia.\n\n## Registro\n\nRelato do vigia."
+    const NESTED = "# Norte\n\nA torre.\n\n# Sul\n\n## Registro\n\nRelato do vigia."
     const REPEATED: [string, string, (text: string) => string][] = [
         ["título de outra seção", CONTEXT, (text) => `${CONTEXT}${text}\n\n## Contexto\n\nA chuva parou.`],
         ["parágrafo de outra seção", CONTEXT, (text) => `${CONTEXT}${text}\n\n## Mais tarde\n\nChovia.`],
+        ["outro título-pai", NESTED, (text) => `${NESTED}${text}\n\n# Norte\n\nA torre caiu.`],
         ["separador, só abaixo,", "## Registro da sessão\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\n---\n\nRelato do vigia.${text}\n\n---\n\n## Cenas adiadas\n\nA torre.`],
         ["separador, com edição acima,", "## Registro da sessão\n\nChove.\n\n---\n\nRelato do vigia.", (text) => `## Registro da sessão\n\nChove muito.\n\n---\n\nRelato do vigia.${text}\n\n---\n\nA torre.`],
     ]
@@ -318,6 +320,9 @@ describe("o que a correção e a retirada não podem apagar", () => {
         ["recontou em seção nova com o título da original", ...RETOLD("## Registro", "## Cenas adiadas\n\nA torre.")],
         ["recontou depois de um separador igual ao que ficou abaixo", ...RETOLD("---", "---\n\nA torre.")],
         ["recontou acima e deixou o título da seção original", (text) => [`## Registro\n\nRelato do vigia.\n\n${text}\n\n## Registro\n\nA torre.`], "## Registro\n\nRelato do vigia."],
+        ["recontou sob outro título-pai", (text) => [`# Sul\n\n# Norte\n\nA torre.\n\n## Registro\n\nRelato do vigia.\n\n${text}\n\n# Sul\n\nNotas da revisão.`], NESTED],
+        ["recontou acima e deixou o título-pai da original", (text) => [`${NESTED}\n\n${text}\n\n# Sul\n\nNotas da revisão.`], NESTED],
+        ["recontou sob outro título em negrito", (text) => [`**Sul**\n\n**Norte**\n\nA torre.\n\nRelato do vigia.\n\n${text}\n\n**Sul**\n\nNotas da revisão.`], "**Norte**\n\nA torre.\n\n**Sul**\n\nRelato do vigia."],
         ["passou para baixo um parágrafo que estava acima", (text) => [`Teme o duque.\n\nVive em Varn.\n\n${text}\n\nCanta bem.`], "Canta bem.\n\nTeme o duque.\n\nVive em Varn."],
         ["apagou o de cima, onde podia estar o original", (text) => [text]],
         ["copiou para outro título e apagou o original", (text) => [`Vive em Varn.\n\n${text}\n\n## Relato do vigia\n\n${text}`, `Vive em Varn.\n\n## Relato do vigia\n\n${text}`]],

@@ -75,14 +75,16 @@ function placeOf(body: string, text: string): number {
 
 const blocksOf = (text: string) => text.split(/\n[ \t]*\n/).map((block) => block.trim()).filter(Boolean)
 
-/** O título da seção em que o texto depois destes blocos está. */
-const sectionOf = (blocks: string[]) => blocks.filter((block) => /^#{1,6}\s/.test(block)).at(-1)
+const titlesOf = (blocks: string[]) => blocks.flatMap((block) => block.split("\n")).map((line) => line.trim()).filter((line) => /^#{1,6}\s/.test(line))
+const levelOf = (title: string) => title.search(/[^#]/)
+/** Os títulos que contêm o texto depois destes blocos, do mais alto ao da própria seção. */
+const sectionsOf = (blocks: string[]) => titlesOf(blocks).reduce<string[]>((path, title) => [...path.filter((above) => levelOf(above) < levelOf(title)), title], [])
 
 /** Um texto salvo. `own`: quem o gravou foi a própria revisão, que só mexe no que os itens dela acrescentaram. */
 export type Saved = { body: string; own?: boolean }
 
 /**
- * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, na mesma seção, logo abaixo do mesmo
+ * O trecho é o mesmo do primeiro ao último texto salvo: sempre um só e, a cada salvamento do mestre, sob os mesmos títulos, logo abaixo do mesmo
  * parágrafo e sem um bloco que trocou de lado. Fora disso, o que restou pode ser uma cópia que ele escreveu.
  */
 export function keptPlace(saved: Saved[], text: string): boolean {
@@ -97,15 +99,18 @@ export function keptPlace(saved: Saved[], text: string): boolean {
             const above = before.at(-1)
             const count = (blocks: string[], wanted?: string) => blocks.filter((block) => block === wanted).length
             const single = (blocks: string[]) => count(blocks, above) === 1
-            const section = sectionOf(before)
-            // Repetir abaixo um bloco que continua acima não é troca: só pesa se o mestre pôs ou tirou um igual acima do trecho.
-            const crossed = (now: string[], other: string[]) => now.some((block) => other.includes(block) && count(before, block) !== count(over, block))
+            const sections = sectionsOf(before)
+            const same = (now: string[], other: string[]) => sections.every((title) => count(titlesOf(now), title) === count(titlesOf(other), title))
+            // Repetir abaixo um bloco que continua acima não é troca: só pesa se o mestre pôs, tirou ou mudou de ordem o que está acima do trecho.
+            const kept = (blocks: string[], other: string[]) => blocks.filter((block) => other.includes(block)).join("\n\n")
+            const reordered = kept(before, over) !== kept(over, before)
+            const crossed = (now: string[], other: string[]) => now.some((block) => other.includes(block) && (reordered || count(before, block) !== count(over, block)))
             if (above !== over.at(-1)) return false
             // Sem nada acima, o trecho abre o texto antes e depois.
             if (above !== undefined && (!single([...before, ...after]) || !single([...over, ...under]))) return false
             // Outra seção em volta dele, mesmo com o parágrafo de cima levado junto, pode ser um relato novo do mestre.
-            // O título dela que apareceu ou sumiu abaixo também: pode ser o que sobrou da seção original.
-            if (section !== sectionOf(over) || count(before, section) !== count(over, section) || count(after, section) !== count(under, section)) return false
+            // Um título dela que apareceu ou sumiu abaixo também: pode ser o que sobrou da seção original.
+            if (sections.join("\n") !== sectionsOf(over).join("\n") || !same(before, over) || !same(after, under)) return false
             if (crossed(before, under) || crossed(after, over)) return false
         }
         last = { before, after, all }
