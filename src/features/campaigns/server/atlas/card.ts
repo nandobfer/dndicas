@@ -14,7 +14,7 @@ import { findVisibleEntry } from "../journal/entries"
 import { entryPreview } from "../journal/preview"
 import { contentOf, journalVisibilityFilter, kindField, kindOf, recentSort, type JournalViewer } from "../journal/visibility"
 import { contentOf as planContent } from "../plan/plan"
-import { loadAtlas } from "./view"
+import { atOnce, loadAtlas } from "./view"
 
 const PEOPLE: JournalEntryKind[] = ["npc", "character"]
 
@@ -50,7 +50,7 @@ export async function readCard(viewer: JournalViewer, entryId: string): Promise<
         citing(viewer, entryId, PEOPLE, { $or: [{ [`${root}.details.location`]: entryId }, { [`${root}.relations.entryId`]: entryId }, { _id: { $in: [...own.keys()] } }] }),
         citing(viewer, entryId, ["quest"], { [`${root}.refs`]: entryId }),
         citing(viewer, entryId, ["event", "chapter"], { [`${root}.refs`]: entryId }),
-        loadAtlas(viewer),
+        atOnce((session) => loadAtlas(viewer, session)),
     ])
     const mentions = new Map((await mentionDtos(viewer, [...people, ...quests, ...events])).map((mention) => [mention.id, mention]))
     const badges = (docs: JournalEntryDoc[]): JournalMentionDto[] => docs.map((row) => mentions.get(String(row._id))!)

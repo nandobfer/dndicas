@@ -165,7 +165,7 @@ export function PlaceManager({ campaign, place, places, card, members, actions, 
             </Button>
             {dialog === "map" && <PlaceMapDialog campaign={campaign} place={place} actions={actions} onClose={close} />}
             {dialog === "players" && map && <PlayerImageDialog campaign={campaign} place={place} actions={actions} onClose={close} />}
-            <ConfirmDialog open={dialog === "drop-map"} onOpenChange={(open) => !open && close()} title="Tirar a imagem deste lugar?" description="O mapa continua na biblioteca. Se houver itens marcados nele, apague-os antes ou troque a imagem por outra." items={tracesLost(master.traces)} confirmLabel="Tirar imagem" variant="destructive" pending={busy} onConfirm={() => void save({ map: null }).then((answer) => answer.ok && close())} />
+            <ConfirmDialog open={dialog === "drop-map"} onOpenChange={(open) => !open && close()} title="Tirar a imagem deste lugar?" description="O mapa continua na biblioteca. Se houver itens marcados nele, apague-os antes ou troque a imagem por outra." items={tracesLost(master.traces)} confirmLabel="Tirar imagem" variant="destructive" pending={busy} onConfirm={() => void save({ map: null, traces: master.traces }).then((answer) => answer.ok && close())} />
             <ConfirmDialog
                 open={dialog === "remove"}
                 onOpenChange={(open) => !open && close()}
@@ -175,7 +175,7 @@ export function PlaceManager({ campaign, place, places, card, members, actions, 
                 confirmLabel="Tirar do atlas"
                 variant="destructive"
                 pending={busy}
-                onConfirm={() => void actions.removePlace(place.id, master.revision).then((answer) => answer.ok && onRemoved())}
+                onConfirm={() => void actions.removePlace(place.id, master.revision, { marks: master.marks, traces: master.traces }).then((answer) => answer.ok && onRemoved())}
             />
         </section>
     )

@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest"
+import mongoose from "mongoose"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { entryLink } from "@/features/campaigns/journal/links"
+import { Atlases, AtlasNodes } from "@/features/campaigns/models/atlas"
 import { MapAssets } from "@/features/campaigns/models/maps"
+import { setExposure } from "@/features/campaigns/server/scene-prep/commands"
 import { MemberModel } from "@/features/campaigns/models"
 import { addEntry, editEntry, read, setupWorld, world } from "../world/fixture"
 import { publish, storage, U } from "../world/mocks"
@@ -14,6 +17,7 @@ vi.mock("@/features/auth/server/actor", async () => (await import("../world/mock
 vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => [U.gm, U.A, U.B] }))
 
 setupWorld()
+afterEach(() => vi.restoreAllMocks())
 
 /** Tudo o que um jogador recebe do atlas, em texto. */
 async function everything(as: string) {
@@ -99,6 +103,41 @@ describe("o que o jogador recebe do atlas", () => {
         expect(await everything(U.B)).not.toContain("733.25")
         await patchPlace(back.id, { visibility: party })
         expect(await everything(U.A)).toContain("733.25")
+    })
+
+    it.each([
+        ["o mapa", async (city: string) => JSON.stringify(await mapOf(city, U.A))],
+        ["as viagens", async () => JSON.stringify(await overview(U.A))],
+    ])("a remoção confirmada no meio da leitura não revela o que sobrou: %s", async (_name, look) => {
+        const { entries, places } = await buildRegion()
+        await patchPlace(places.cellar, { visibility: master })
+        await addMark(places.city, { entryId: entries.cellar.id, points: [{ x: 733.25, y: 41 }], visibility: party })
+        await addJourney({ visibility: party, stops: [stop(entries.city.id), stop(entries.cellar.id)] })
+        const before = await look(places.city)
+        const revision = (await overview()).places.find((place) => place.id === places.cellar)!.master!.revision
+        // A leitura vê a retenção de antes; o lugar sai do atlas; só então ela procura os lugares.
+        const exec = mongoose.Query.prototype.exec
+        let withheldRead = () => {}
+        const withheldSeen = new Promise<void>((resolve) => (withheldRead = resolve))
+        let removed = false
+        vi.spyOn(mongoose.Query.prototype, "exec").mockImplementation(async function (this: mongoose.Query<unknown, unknown>) {
+            if (this.model === (Atlases as unknown) && !removed) {
+                const found = await exec.call(this)
+                withheldRead()
+                return found
+            }
+            if (this.model === (AtlasNodes as unknown) && !removed) {
+                await withheldSeen
+                removed = true
+                await read(atlas(`nodes/${places.cellar}`, "DELETE", {}, { rev: revision }))
+            }
+            return exec.call(this)
+        })
+        const during = await look(places.city)
+        expect(removed).toBe(true)
+        expect(await AtlasNodes.exists({ _id: places.cellar })).toBeNull()
+        expect(during).toBe(before)
+        for (const leak of ["Porão", entries.cellar.id, "733.25"]) expect(during).not.toContain(leak)
     })
 
     it("uma rota só com paradas ocultas não é anunciada, nem a que é só do mestre", async () => {
@@ -210,6 +249,29 @@ describe("aviso em tempo real", () => {
         expect(await edit(3, { visibility: { mode: "members", memberIds: [world.a] } })).toBe(1)
         expect(await edit(4, { stops: [stop(lair.id)] })).toBe(1)
         expect(await players(() => read(atlas(`journeys/${id}`, "DELETE", undefined, { rev: 5 })))).toBe(0)
+    })
+    it("uma edição oculta não dá sinal por causa de outra escrita feita no mesmo momento", async () => {
+        const { places } = await buildRegion()
+        const lair = await addLocation("Covil oculto")
+        const { id } = await addJourney({ visibility: party, stops: [stop(lair.id)] })
+        publish.mockClear()
+        // A outra aba grava uma marca pública quando esta edição já começou e ainda não disputou o atlas.
+        const updateOne = Atlases.updateOne.bind(Atlases)
+        vi.spyOn(Atlases, "updateOne").mockImplementationOnce((async (...args: Parameters<typeof updateOne>) => {
+            await addMark(places.region, { label: "Ponte", visibility: party })
+            return updateOne(...args)
+        }) as never)
+        await read(atlas(`journeys/${id}`, "PATCH", { name: "Outro rastro" }))
+        expect(events().map(([channels]) => (channels as string[]).length)).toEqual([3, 1])
+    })
+    it("liberar ou recolher a imagem avisa só quem a vê", async () => {
+        const { places, maps } = await buildRegion()
+        await patchPlace(places.city, { visibility: { mode: "members", memberIds: [world.a] } })
+        const mark = (exposure: "master" | "players", map: { mapId: string; versionId: string }) => players(() => setExposure({ campaignId: world.id, userId: U.gm } as never, { target: "map", id: map.mapId, versionId: map.versionId, exposure }))
+        expect(await mark("master", maps.city)).toBe(1)
+        expect((await mapOf(places.city, U.A)).image).toBeNull()
+        expect(await mark("players", maps.city)).toBe(1)
+        expect(await mark("players", await addMap())).toBe(0)
     })
     it("uma marca compartilhada num mapa que o jogador não recebe não dá sinal", async () => {
         const { places } = await buildRegion()

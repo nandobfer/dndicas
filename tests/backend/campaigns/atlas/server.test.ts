@@ -84,13 +84,45 @@ describe("lugares", () => {
         const { places, entries } = await buildRegion()
         await addMark(places.city, { label: "Poço" })
         const revision = await revisionOf(places.city)
-        await read(atlas(`nodes/${places.city}`, "DELETE", undefined, { rev: revision }))
-        await read(atlas(`nodes/${places.city}`, "DELETE", undefined, { rev: revision }))
+        const remove = () => read(atlas(`nodes/${places.city}`, "DELETE", { marks: 2, traces: 0 }, { rev: revision }))
+        await remove()
+        await remove()
         const { places: left } = await overview()
         expect(left.map((place) => [place.title, place.parentId])).toEqual([["Baróvia", null], ["Estalagem Água Azul", places.region], ["Porão das Pedras", places.tavern]])
         expect(await AtlasMarks.countDocuments({ nodeId: places.city })).toBe(0)
         expect((await mapOf(places.region)).marks.map((mark) => mark.entryId)).toEqual([entries.city.id])
         expect(await JournalEntries.countDocuments({ _id: entries.city.id, deletedAt: null })).toBe(1)
+    })
+
+    it("só apaga os itens e os traçados que a confirmação mostrou", async () => {
+        const { places, entries } = await buildRegion()
+        const [from, to] = [stop(entries.tavern.id), stop(entries.cellar.id)]
+        const trace = (nodeId: string) => ({ nodeId, from: from.id, to: to.id, points: [{ x: 5, y: 5 }] })
+        const lost = async (id: string) => {
+            const { marks, traces, revision } = (await overview()).places.find((place) => place.id === id)!.master!
+            return { marks, traces, revision }
+        }
+        const seen = await lost(places.city)
+        expect(seen).toMatchObject({ marks: 1, traces: 0 })
+        // Em outra aba, a viagem ganha um traçado neste mapa: a revisão do lugar não muda.
+        const journey = await addJourney({ stops: [from, to] })
+        await read(atlas(`journeys/${journey.id}`, "PATCH", { traces: [trace(places.city), trace(places.cellar)] }))
+        const now = await lost(places.city)
+        expect(now).toEqual({ ...seen, traces: 1 })
+        const remove = ({ revision, ...body }: typeof seen, status: number) => read(atlas(`nodes/${places.city}`, "DELETE", body, { rev: revision }), status)
+        expect(await remove(seen, 409)).toMatchObject({ code: "PLACE_LOSS_CHANGED" })
+        const mark = await addMark(places.city, { label: "Poço" })
+        expect(await remove(now, 409)).toMatchObject({ code: "PLACE_LOSS_CHANGED" })
+        await read(atlas(`marks/${mark.id}`, "DELETE"))
+        const traces = async () => (await overview()).journeys[0]!.master!.traces.map((row) => row.nodeId)
+        expect(await traces()).toEqual([places.city, places.cellar])
+        await remove(now, 200)
+        expect(await traces()).toEqual([places.cellar])
+        // Tirar só a imagem apaga os mesmos traçados.
+        expect(await patchPlace(places.cellar, { map: null, traces: 0 }, 409)).toMatchObject({ code: "PLACE_LOSS_CHANGED" })
+        expect(await traces()).toEqual([places.cellar])
+        await patchPlace(places.cellar, { map: null, traces: 1 })
+        expect((await overview()).journeys[0]).toMatchObject({ stops: { length: 2 }, master: { traces: [] } })
     })
 
     it("revisão antiga é recusada, e repetir a mesma edição devolve o resultado dela", async () => {
@@ -201,11 +233,13 @@ describe("cenas", () => {
         const before = (await CampaignModel.findById(world.id).lean())!.table
         const [rev, operation] = [await revisionOf(places.cellar), op()]
         publish.mockClear()
-        const create = () => read(atlas(`nodes/${places.cellar}/scenes`, "POST", { name: "Luta no porão", ...imageOf(maps.cellar) }, { rev, operation }), 201)
+        const create = (seen = rev) => read(atlas(`nodes/${places.cellar}/scenes`, "POST", { name: "Luta no porão", ...imageOf(maps.cellar) }, { rev: seen, operation }), 201)
         const first = await create()
         // A resposta se perdeu: repetir devolve a mesma cena, que a tela abre.
         expect(first.sceneId).toBeTruthy()
         expect(await create()).toEqual(first)
+        // O mesmo pedido, enviado depois que o cartão recarregou com a revisão nova.
+        expect(await create(rev + 1)).toEqual(first)
         expect((await AtlasNodes.findById(places.cellar).lean())!.sceneIds).toEqual([first.sceneId])
         expect(await Scenes.countDocuments({ campaignId: world.id })).toBe(1)
         expect((await CampaignModel.findById(world.id).lean())!.table).toEqual(before)

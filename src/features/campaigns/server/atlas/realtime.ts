@@ -1,27 +1,36 @@
+import type { ClientSession } from "mongoose"
 import { recordAudit } from "@/lib/db"
 import type { AcaoAuditoriaTipo } from "@/lib/audit/record"
 import { logger } from "@/lib/logger"
 import { campaignsUserChannel } from "@/lib/pusher/channel-names"
 import { publishToChannels } from "@/lib/pusher/channels"
 import { CAMPAIGN_EVENTS } from "../../constants"
+import { Atlases } from "../../models/atlas"
 import { authorizedUsers } from "../table-realtime"
 import { playerViews } from "./view"
 
+/** Disputa o atlas com as outras escritas dele. `false`: a campanha ainda não tem um. */
+export const holdAtlas = async (campaignId: string, session: ClientSession) => (await Atlases.updateOne({ campaignId }, { $inc: { revision: 1 } }, { session })).matchedCount > 0
+
 /**
- * Aviso de que o atlas mudou (DND-140). Chame antes de escrever; o que volta avisa depois. O evento leva só a campanha: vai ao mestre e a
- * quem passou a receber algo diferente. Uma mudança no que está oculto não dá sinal a ninguém.
+ * Faz a escrita e diz quais jogadores passaram a receber algo diferente por causa dela. Chame com o atlas já disputado, na transação da
+ * escrita: o que outra operação mudou no mesmo momento nunca entra na conta.
  */
-export async function watchAtlas(campaignId: string, ownerId: string): Promise<() => Promise<void>> {
-    const before = await playerViews(campaignId)
-    return async () => {
-        try {
-            const after = await playerViews(campaignId)
-            const users = new Set([ownerId, ...[...after].flatMap(([userId, view]) => (before.get(userId) === view ? [] : [userId]))])
-            const allowed = (await authorizedUsers(campaignId)).filter((id) => users.has(id))
-            if (allowed.length) await publishToChannels(allowed.map(campaignsUserChannel), CAMPAIGN_EVENTS.atlas, { campaignId })
-        } catch {
-            logger.warn({ campaignId }, "Falha ao avisar a mudança do atlas da campanha")
-        }
+export async function trackAtlas<T>(campaignId: string, session: ClientSession, write: () => Promise<T>): Promise<{ result: T; readers: string[] }> {
+    const before = await playerViews(campaignId, session)
+    const result = await write()
+    const after = await playerViews(campaignId, session)
+    return { result, readers: [...after].flatMap(([userId, view]) => (before.get(userId) === view ? [] : [userId])) }
+}
+
+/** Depois do commit, avisa o mestre e os `readers` que ainda têm acesso. O evento leva só a campanha. */
+export async function announceAtlas(campaignId: string, ownerId: string, readers: readonly string[]) {
+    try {
+        const users = new Set([ownerId, ...readers])
+        const allowed = (await authorizedUsers(campaignId)).filter((id) => users.has(id))
+        if (allowed.length) await publishToChannels(allowed.map(campaignsUserChannel), CAMPAIGN_EVENTS.atlas, { campaignId })
+    } catch {
+        logger.warn({ campaignId }, "Falha ao avisar a mudança do atlas da campanha")
     }
 }
 

@@ -1,6 +1,5 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
-import { dbConnect } from "@/lib/db"
 import type { AtlasPoint, AtlasVisibility } from "../../atlas/schema"
 import { insideImage } from "../../atlas/geometry"
 import { MemberModel } from "../../models"
@@ -8,7 +7,7 @@ import { Atlases, AtlasNodes, type AtlasNodeDoc } from "../../models/atlas"
 import { JournalEntries } from "../../models/journal"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
-import { watchAtlas } from "./realtime"
+import { announceAtlas, holdAtlas, trackAtlas } from "./realtime"
 import { placeMissing, versionImages } from "./view"
 
 /** O que os comandos do atlas têm em comum (DND-140). */
@@ -32,23 +31,20 @@ export const same = (row: { _id: unknown; revision: number }): Written => ({ id:
  * ela termina.
  */
 export async function lockAtlas(campaignId: string, session: ClientSession) {
-    const { matchedCount } = await Atlases.updateOne({ campaignId }, { $inc: { revision: 1 } }, { session })
-    if (!matchedCount) await Atlases.create([{ campaignId, revision: 1 }], { session })
+    if (!(await holdAtlas(campaignId, session))) await Atlases.create([{ campaignId, revision: 1 }], { session })
 }
 
 /** Transação do mestre sobre o atlas. */
 export async function atlasTransaction<T extends object>(campaignId: string, userId: string, fn: (viewer: JournalViewer, session: ClientSession) => Promise<T>): Promise<T & Announced> {
-    await dbConnect()
-    const announce = await watchAtlas(campaignId, userId)
-    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
+    const { result, readers } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         await lockAtlas(viewer.campaignId, session)
-        return fn(viewer, session)
+        return trackAtlas(viewer.campaignId, session, () => fn(viewer, session))
     }).catch((error: { code?: number }) => {
         // Dois primeiros lugares criados ao mesmo tempo.
         if (error.code === 11000) throw atlasConflict()
         throw error
     })
-    return { ...result, announce }
+    return { ...result, announce: () => announceAtlas(campaignId, userId, readers) }
 }
 
 export async function requireNode(campaignId: string, id: string, session: ClientSession) {

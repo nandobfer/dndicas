@@ -320,6 +320,58 @@ describe("edição do mestre", () => {
         expect(writes()).toHaveLength(0)
     })
 
+    it("a resposta perdida duas vezes não cria outra cena: reenviar abre a primeira", async () => {
+        asMaster()
+        const scenes = new Map<string, string>()
+        let down = true
+        http.request.mockImplementation(async ({ headers }: { headers: Record<string, string> }) => {
+            const operation = headers["X-Operation"]!
+            if (!scenes.has(operation)) {
+                scenes.set(operation, ID(70 + scenes.size))
+                atlas.places[1] = mastered(2, { revision: 8, scenes: 1 })
+            }
+            if (down) throw Object.assign(new Error("Network Error"), { isAxiosError: true })
+            return ok({ id: ID(2), revision: 8, sceneId: scenes.get(operation) })
+        })
+        renderWithQueryClient(<Preparation start={{ atlas: ID(1), spot: ID(12) }} />)
+        fireEvent.click(await screen.findByRole("button", { name: "Nova cena" }))
+        const dialog = within(await screen.findByRole("dialog", { name: "Nova cena em Vallaki" }))
+        fireEvent.click(await dialog.findByRole("button", { name: "Vallaki maior" }))
+        const submit = dialog.getByRole("button", { name: "Criar e preparar" }) as HTMLButtonElement
+        fireEvent.click(submit)
+        await waitFor(() => expect(writes()).toHaveLength(2))
+        await waitFor(() => expect(submit.disabled).toBe(false))
+        down = false
+        fireEvent.click(submit)
+        expect(await screen.findByText(`Editor da cena ${ID(70)}`)).toBeTruthy()
+        expect(scenes.size).toBe(1)
+        expect(writes().map(({ headers }) => headers["If-Match"])).toEqual(["7", "7", "8"])
+        // Confirmada, outra igual é um pedido novo.
+        fireEvent.click(screen.getByRole("button", { name: "Nova cena" }))
+        const again = within(await screen.findByRole("dialog", { name: "Nova cena em Vallaki" }))
+        fireEvent.click(await again.findByRole("button", { name: "Vallaki maior" }))
+        fireEvent.click(again.getByRole("button", { name: "Criar e preparar" }))
+        await waitFor(() => expect(scenes.size).toBe(2))
+    })
+
+    it("se surgir um traçado com a confirmação aberta, ela mostra a contagem nova antes de apagar", async () => {
+        asMaster()
+        renderWithQueryClient(<Preparation start={{ atlas: ID(1), spot: ID(12) }} />)
+        fireEvent.click(await screen.findByRole("button", { name: "Tirar do atlas" }))
+        const dialog = within(await screen.findByRole("alertdialog", { name: "Tirar Vallaki do atlas?" }))
+        expect(dialog.queryByText(/traçado/)).toBeNull()
+        http.request.mockImplementationOnce(async () => {
+            atlas.places[1] = mastered(2, { traces: 1 })
+            throw failure(409, "Confira de novo", "PLACE_LOSS_CHANGED")
+        })
+        fireEvent.click(dialog.getByRole("button", { name: "Tirar do atlas" }))
+        expect(await dialog.findByText("1 traçado de viagem desenhado neste mapa será apagado; as viagens e as paradas continuam")).toBeTruthy()
+        await waitFor(() => expect((dialog.getByRole("button", { name: "Tirar do atlas" }) as HTMLButtonElement).disabled).toBe(false))
+        fireEvent.click(dialog.getByRole("button", { name: "Tirar do atlas" }))
+        await waitFor(() => expect(writes()).toHaveLength(2))
+        expect(writes().map(({ data }) => data)).toEqual([{ marks: 1, traces: 0 }, { marks: 1, traces: 1 }])
+    })
+
     it.each([
         ["Tirar imagem", "Tirar a imagem deste lugar?"],
         ["Tirar do atlas", "Tirar Vallaki do atlas?"],

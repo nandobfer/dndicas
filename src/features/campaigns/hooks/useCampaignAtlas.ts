@@ -1,5 +1,6 @@
 "use client"
 
+import { useRef } from "react"
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { isAxiosError } from "axios"
 import { toast } from "sonner"
@@ -8,7 +9,7 @@ import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { withBasePath } from "@/lib/base-path"
 import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
-import type { JourneyChanges, JourneyInput, MarkChanges, MarkInput, PlaceChanges, PlaceInput, PlacePerson, PlaceSceneInput } from "../atlas/schema"
+import type { JourneyChanges, JourneyInput, MarkChanges, MarkInput, PlaceChanges, PlaceInput, PlaceLoss, PlacePerson, PlaceSceneInput } from "../atlas/schema"
 import type { AtlasCardDto, AtlasDto, AtlasMapDto, AtlasSavedDto, AtlasSuggestionDto } from "../atlas/types"
 import { campaignJournalKey } from "./useCampaignJournal"
 
@@ -52,14 +53,21 @@ export type AtlasAnswer<T = AtlasSavedDto> = { ok: true; data: T } | { ok: false
 export function useAtlasActions(campaignId: string) {
     const { userId } = useAuth()
     const client = useQueryClient()
+    /** Criações ainda sem confirmação. Enviar o mesmo pedido de novo, mesmo em outro clique, repete a operação em vez de criar outra. */
+    const unconfirmed = useRef(new Map<string, string>())
     const { mutateAsync, isPending } = useMutation({
         retry: false,
         networkMode: "always",
         mutationFn: async ({ method, path, body, revision }: Write) => {
-            const headers = { "X-Operation": randomId(), ...(revision ? { "If-Match": String(revision) } : {}) }
+            const creation = method === "post" ? JSON.stringify([path, body]) : null
+            const operation = (creation && unconfirmed.current.get(creation)) || randomId()
+            if (creation) unconfirmed.current.set(creation, operation)
+            const headers = { "X-Operation": operation, ...(revision ? { "If-Match": String(revision) } : {}) }
             const request = async () => unwrapApi((await api.request<ApiResponse<unknown>>({ method, url: `${pathOf(campaignId)}/${path}`, data: body, headers })).data)
             // Sem resposta, a mesma operação vai de novo: se já tinha sido gravada, o servidor só a devolve.
-            return request().catch((error: unknown) => (isAxiosError(error) && !error.response ? request() : Promise.reject(error)))
+            const data = await request().catch((error: unknown) => (isAxiosError(error) && !error.response ? request() : Promise.reject(error)))
+            if (creation) unconfirmed.current.delete(creation)
+            return data
         },
         // Um lugar pode criar ou renomear uma entrada, e uma cena nova entra na lista da mesa.
         onSettled: () => Promise.all([campaignAtlasKey(userId, campaignId), campaignJournalKey(userId, campaignId), ["campaigns", userId, campaignId, "scenes"]].map((queryKey) => client.invalidateQueries({ queryKey }))),
@@ -78,7 +86,8 @@ export function useAtlasActions(campaignId: string) {
         busy: isPending,
         createPlace: (body: Partial<PlaceInput>) => send({ method: "post", path: "nodes", body }),
         updatePlace: (id: string, revision: number, body: Partial<Omit<PlaceChanges, "map">> & { map?: { mapId: string; versionId: string; adjust?: boolean } | null }) => send({ method: "patch", path: `nodes/${id}`, body, revision }, ["MAP_RESIZED"]),
-        removePlace: (id: string, revision: number) => send({ method: "delete", path: `nodes/${id}`, revision }),
+        /** `seen`: o que a confirmação mostrou. Se mudou, nada é apagado e a tela mostra a contagem nova. */
+        removePlace: (id: string, revision: number, seen: PlaceLoss) => send({ method: "delete", path: `nodes/${id}`, body: seen, revision }),
         addScene: (id: string, revision: number, body: PlaceSceneInput) => send<AtlasSavedDto & { sceneId: string }>({ method: "post", path: `nodes/${id}/scenes`, body, revision }),
         linkPerson: (entryId: string, body: PlacePerson) => send<null>({ method: "post", path: `places/${entryId}/people`, body }),
         createMark: (placeId: string, body: Omit<MarkInput, "visibility">) => send({ method: "post", path: `nodes/${placeId}/marks`, body }),

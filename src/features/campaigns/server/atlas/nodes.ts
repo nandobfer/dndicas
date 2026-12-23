@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { ATLAS_COLORS, ATLAS_LIMITS as L } from "../../atlas/constants"
 import { scalePoints } from "../../atlas/geometry"
-import type { PlaceChanges, PlaceInput, PlacePerson, PlaceSceneInput } from "../../atlas/schema"
+import type { PlaceChanges, PlaceInput, PlaceLoss, PlacePerson, PlaceSceneInput } from "../../atlas/schema"
 import { makesCycle } from "../../atlas/tree"
 import { JOURNAL_LIMITS } from "../../journal/constants"
 import { journalEntryInputSchema } from "../../journal/schema"
@@ -16,7 +16,7 @@ import type { Master } from "../materials/access"
 import { runSceneCommand } from "../scenes"
 import { sameCoordinates } from "../scene-prep/link"
 import { inputOf, readersInput } from "../structure/sheets"
-import { auditAtlas, watchAtlas } from "./realtime"
+import { announceAtlas, auditAtlas, trackAtlas } from "./realtime"
 import { atlasConflict, atlasTransaction, badReference, checkVisibility, limited, lockAtlas, requireEntries, requireImage, requireInside, requireNode, same, type Announced, type Written } from "./store"
 import { placeMissing, versionImages } from "./view"
 
@@ -36,6 +36,14 @@ const nodesOf = (campaignId: string, session: ClientSession) => AtlasNodes.find(
 
 async function saveOrder(campaignId: string, ids: readonly string[], session: ClientSession) {
     if (ids.length) await AtlasNodes.bulkWrite(ids.map((_id, order) => ({ updateOne: { filter: { _id, campaignId }, update: { $set: { order } } } })), { session })
+}
+
+/** O que se apaga é o que o mestre confirmou. Marcar ou traçar não muda a revisão do lugar, então a contagem é conferida aqui. */
+async function requireLoss(campaignId: string, nodeId: string, seen: PlaceLoss, session: ClientSession) {
+    const marks = await AtlasMarks.countDocuments({ campaignId, nodeId }).session(session)
+    const journeys = await AtlasJourneys.find({ campaignId, "traces.nodeId": nodeId }).select("traces").session(session).lean()
+    const traces = journeys.flatMap((journey) => journey.traces).filter((trace) => trace.nodeId === nodeId).length
+    if (marks !== seen.marks || traces !== seen.traces) throw new DomainError(409, "O que está desenhado neste mapa mudou. Confira de novo o que será apagado.", "PLACE_LOSS_CHANGED")
 }
 
 /** A versão existe, é deste mapa e o mapa está na campanha. */
@@ -112,6 +120,7 @@ export async function updatePlace(master: Master, id: string, revision: number, 
 
         if (changes.map === null && node.mapId) {
             if (await AtlasMarks.exists({ campaignId, nodeId: id }).session(session)) throw new DomainError(409, "Apague o que está marcado neste mapa antes de tirar a imagem, ou troque a imagem por outra.", "MAP_HAS_MARKS")
+            await requireLoss(campaignId, id, { marks: 0, traces: changes.traces ?? 0 }, session)
             Object.assign(set, { mapId: null, masterVersionId: null, playerVersionId: null })
             await AtlasJourneys.updateMany({ campaignId, "traces.nodeId": id }, { $pull: { traces: { nodeId: id } }, $inc: { revision: 1 } }, { session })
         } else if (changes.map) {
@@ -159,7 +168,7 @@ export async function updatePlace(master: Master, id: string, revision: number, 
  * Tira o lugar do atlas: quem estava nele sobe um nível, e só os itens daquele mapa são apagados. A entrada do diário continua. Os pontos
  * dele em outros mapas e as paradas ficam, e quem não via o lugar continua sem vê-los.
  */
-export async function removePlace(master: Master, id: string, revision: number) {
+export async function removePlace(master: Master, id: string, revision: number, seen: PlaceLoss) {
     const { viewer, children, marks, ...result } = await atlasTransaction(master.campaignId, master.userId, async (viewer, session) => {
         const { campaignId } = viewer
         const nodes = await nodesOf(campaignId, session)
@@ -167,6 +176,7 @@ export async function removePlace(master: Master, id: string, revision: number) 
         // Repetir a remoção não é um erro.
         if (!node) return { viewer, children: 0, marks: 0, id, revision, changed: false }
         if (node.revision !== revision) throw atlasConflict()
+        await requireLoss(campaignId, id, seen, session)
         const ids = (parentId: string | null) => nodes.filter((row) => row.parentId === parentId).map((row) => String(row._id))
         const children = ids(id)
         await AtlasNodes.updateMany({ campaignId, parentId: id }, { $set: { parentId: node.parentId }, $inc: { revision: 1 } }, { session })
@@ -194,7 +204,7 @@ export async function addScene(master: Master, id: string, revision: number, ope
         return { id, revision: revision + 1, changed: true }
     }
     if ("mapId" in input) {
-        const announce = await watchAtlas(campaignId, userId)
+        let readers: string[] = []
         // A cena e o vínculo são gravados juntos: ou os dois existem, ou nenhum.
         const scene = await runSceneCommand({
             campaignId,
@@ -206,11 +216,11 @@ export async function addScene(master: Master, id: string, revision: number, ope
             operation: `atlas:${id}:${operation}`,
             within: async (sceneId, session) => {
                 await lockAtlas(campaignId, session)
-                await link(sceneId, session)
+                ;({ readers } = await trackAtlas(campaignId, session, () => link(sceneId, session)))
             },
         })
         const sceneId = scene.id
-        if (scene.changed) return { ...(await finish(master, { id, revision: revision + 1, changed: true, announce }, "ATUALIZAR", "ligar-cena", { sceneId })), sceneId }
+        if (scene.changed) return { ...(await finish(master, { id, revision: revision + 1, changed: true, announce: () => announceAtlas(campaignId, userId, readers) }, "ATUALIZAR", "ligar-cena", { sceneId })), sceneId }
         const node = await AtlasNodes.findOne({ campaignId, _id: id }).select("revision").lean()
         if (!node) throw placeMissing()
         return { id, revision: node.revision, sceneId }

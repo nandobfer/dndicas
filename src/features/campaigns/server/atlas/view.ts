@@ -30,13 +30,19 @@ export async function viewAs(viewer: JournalViewer, memberId: string | null): Pr
     return { ...viewer, owner: false, memberId: String(member._id), userId: member.userId }
 }
 
+/**
+ * Tudo o que decide o que um leitor vê sai do mesmo instante do banco: uma remoção confirmada entre duas consultas nunca mostra o ponto sem
+ * a retenção dele. Dentro da sessão, as consultas vão uma de cada vez.
+ */
+export const atOnce = <T>(read: (session: ClientSession) => Promise<T>): Promise<T> => mongoose.connection.transaction(read, { readConcern: { level: "snapshot" } })
+
 type Reader = Pick<JournalViewer, "campaignId" | "owner" | "memberId">
 const allows = ({ mode, memberIds }: AtlasVisibility, viewer: Reader) => viewer.owner || mode === "party" || (mode === "members" && memberIds.includes(viewer.memberId))
 const visibilityDto = ({ mode, memberIds }: AtlasVisibility) => ({ mode, memberIds: [...memberIds] })
 
 export type EntryRow = Pick<JournalEntryDoc, "_id" | "kind" | "visibility" | "deletedAt" | "draft" | "publication">
 /** As entradas que o leitor vê. O mestre recebe também as excluídas, para saber o que ficou sem registro. */
-export async function loadEntries(viewer: Reader, ids: readonly string[], session: ClientSession | null = null): Promise<Map<string, EntryRow>> {
+export async function loadEntries(viewer: Reader, ids: readonly string[], session: ClientSession): Promise<Map<string, EntryRow>> {
     const unique = [...new Set(ids)]
     if (!unique.length) return new Map()
     const rows = await JournalEntries.find({ ...(viewer.owner ? { campaignId: viewer.campaignId } : journalVisibilityFilter(viewer)), _id: { $in: unique } })
@@ -57,7 +63,7 @@ export interface VersionImage {
     mapId: string
     asset: Asset & { _id: unknown }
 }
-export async function versionImages(campaignId: string, ids: readonly (string | null)[], session: ClientSession | null = null): Promise<Map<string, VersionImage>> {
+export async function versionImages(campaignId: string, ids: readonly (string | null)[], session: ClientSession): Promise<Map<string, VersionImage>> {
     const wanted = [...new Set(ids.flatMap((id) => id ?? []))]
     if (!wanted.length) return new Map()
     const versions = await MapVersions.find({ campaignId, _id: { $in: wanted } }).select("mapId assetId").session(session).lean()
@@ -74,22 +80,18 @@ function imageOf(node: AtlasNodeDoc, viewer: Reader, images: ReadonlyMap<string,
 }
 
 /** O que está gravado, igual para qualquer leitor. */
-async function loadStored(campaignId: string) {
-    const [nodes, journeys, atlas] = await Promise.all([
-        AtlasNodes.find({ campaignId }).sort({ order: 1, _id: 1 }).lean<AtlasNodeDoc[]>(),
-        AtlasJourneys.find({ campaignId }).sort({ _id: 1 }).lean<AtlasJourneyDoc[]>(),
-        Atlases.findOne({ campaignId }).select("withheld").lean(),
-    ])
+async function loadStored(campaignId: string, session: ClientSession) {
+    const atlas = await Atlases.findOne({ campaignId }).select("withheld").session(session).lean()
+    const nodes = await AtlasNodes.find({ campaignId }).sort({ order: 1, _id: 1 }).session(session).lean<AtlasNodeDoc[]>()
+    const journeys = await AtlasJourneys.find({ campaignId }).sort({ _id: 1 }).session(session).lean<AtlasJourneyDoc[]>()
     return { nodes, journeys, withheld: atlas?.withheld ?? [] }
 }
 
-export async function loadAtlas(viewer: Reader, stored?: Awaited<ReturnType<typeof loadStored>>) {
+export async function loadAtlas(viewer: Reader, session: ClientSession, stored?: Awaited<ReturnType<typeof loadStored>>) {
     const { campaignId } = viewer
-    const { nodes, journeys, withheld } = stored ?? (await loadStored(campaignId))
-    const [entries, images] = await Promise.all([
-        loadEntries(viewer, [...nodes.map((node) => node.entryId), ...journeys.flatMap((journey) => journey.stops.map((stop) => stop.entryId))]),
-        versionImages(campaignId, nodes.flatMap((node) => (viewer.owner ? [node.masterVersionId, node.playerVersionId] : [node.playerVersionId]))),
-    ])
+    const { nodes, journeys, withheld } = stored ?? (await loadStored(campaignId, session))
+    const entries = await loadEntries(viewer, [...nodes.map((node) => node.entryId), ...journeys.flatMap((journey) => journey.stops.map((stop) => stop.entryId))], session)
+    const images = await versionImages(campaignId, nodes.flatMap((node) => (viewer.owner ? [node.masterVersionId, node.playerVersionId] : [node.playerVersionId])), session)
     const places = visibleTree(
         nodes.map((node) => ({ id: String(node._id), parentId: node.parentId, entryId: node.entryId, node })),
         ({ node }) => viewer.owner || (allows(node.visibility, viewer) && entries.has(node.entryId)),
@@ -116,17 +118,13 @@ const playerImage = (node: AtlasNodeDoc, images: ReadonlyMap<string, VersionImag
     return image && image.mapId === node.mapId ? (image.asset.exposure ?? "unchecked") : "none"
 }
 
-export const readAtlas = async (viewer: JournalViewer): Promise<AtlasDto> => atlasDto(viewer, await loadAtlas(viewer))
+export const readAtlas = (viewer: JournalViewer): Promise<AtlasDto> => atOnce(async (session) => atlasDto(viewer, await loadAtlas(viewer, session), session))
 
-async function atlasDto(viewer: Reader & Partial<Pick<JournalViewer, "status">>, { places, entries, images, journeys }: LoadedAtlas): Promise<AtlasDto> {
-    const { campaignId } = viewer
-    const [counts, maps, scenes] = viewer.owner
-        ? await Promise.all([
-              AtlasMarks.aggregate<{ _id: string; total: number }>([{ $match: { campaignId } }, { $group: { _id: "$nodeId", total: { $sum: 1 } } }]),
-              Maps.find({ campaignId, _id: { $in: places.flatMap(({ node }) => node.mapId ?? []) } }).select("name status").lean(),
-              Scenes.find({ campaignId, _id: { $in: places.flatMap(({ node }) => node.sceneIds) } }).select("_id").lean(),
-          ])
-        : [[], [], []]
+async function atlasDto(viewer: Reader & Partial<Pick<JournalViewer, "status">>, { places, entries, images, journeys }: LoadedAtlas, session: ClientSession): Promise<AtlasDto> {
+    const { campaignId, owner } = viewer
+    const counts = owner ? await AtlasMarks.aggregate<{ _id: string; total: number }>([{ $match: { campaignId } }, { $group: { _id: "$nodeId", total: { $sum: 1 } } }]).session(session) : []
+    const maps = owner ? await Maps.find({ campaignId, _id: { $in: places.flatMap(({ node }) => node.mapId ?? []) } }).select("name status").session(session).lean() : []
+    const scenes = owner ? await Scenes.find({ campaignId, _id: { $in: places.flatMap(({ node }) => node.sceneIds) } }).select("_id").session(session).lean() : []
     const marks = new Map(counts.map((row) => [row._id, row.total]))
     const traces = journeys.flatMap(({ journey }) => journey.traces)
     const mapsById = new Map(maps.map((map) => [String(map._id), map]))
@@ -161,13 +159,14 @@ async function atlasDto(viewer: Reader & Partial<Pick<JournalViewer, "status">>,
 }
 
 /** O mapa de um lugar, com o que está sobre ele. */
-export async function readMap(viewer: JournalViewer, nodeId: string): Promise<AtlasMapDto> {
-    const atlas = await loadAtlas(viewer)
-    const place = atlas.places.find(({ id }) => id === nodeId)
-    if (!place) throw placeMissing()
-    const marks = await AtlasMarks.find({ campaignId: viewer.campaignId, nodeId }).sort({ _id: 1 }).lean<AtlasMarkDoc[]>()
-    return mapDto(viewer, atlas, place, marks, await loadEntries(viewer, marks.flatMap((mark) => mark.entryId ?? [])))
-}
+export const readMap = (viewer: JournalViewer, nodeId: string): Promise<AtlasMapDto> =>
+    atOnce(async (session) => {
+        const atlas = await loadAtlas(viewer, session)
+        const place = atlas.places.find(({ id }) => id === nodeId)
+        if (!place) throw placeMissing()
+        const marks = await AtlasMarks.find({ campaignId: viewer.campaignId, nodeId }).sort({ _id: 1 }).session(session).lean<AtlasMarkDoc[]>()
+        return mapDto(viewer, atlas, place, marks, await loadEntries(viewer, marks.flatMap((mark) => mark.entryId ?? []), session))
+    })
 
 function mapDto(viewer: Reader, { places, hidden, withheld, images, journeys }: LoadedAtlas, { id: nodeId, node }: LoadedAtlas["places"][number], stored: readonly AtlasMarkDoc[], entries: ReadonlyMap<string, EntryRow>): AtlasMapDto {
     const image = imageOf(node, viewer, images)
@@ -206,27 +205,27 @@ function mapDto(viewer: Reader, { places, hidden, withheld, images, journeys }: 
     }
 }
 
-/** Tudo o que cada jogador recebe do atlas agora, pela mesma projeção da leitura: comparar antes e depois diz quem viu algo mudar. */
-export async function playerViews(campaignId: string): Promise<Map<string, string>> {
-    const members = await MemberModel.find({ campaignId, status: "joined", role: "player" }).select("userId").lean()
-    if (!members.length) return new Map()
-    const [stored, marks] = await Promise.all([loadStored(campaignId), AtlasMarks.find({ campaignId }).sort({ _id: 1 }).lean<AtlasMarkDoc[]>()])
+/** Tudo o que cada jogador recebe do atlas nesta sessão, pela mesma projeção da leitura: comparar antes e depois diz quem viu algo mudar. */
+export async function playerViews(campaignId: string, session: ClientSession): Promise<Map<string, string>> {
+    const views = new Map<string, string>()
+    const members = await MemberModel.find({ campaignId, status: "joined", role: "player" }).select("userId").session(session).lean()
+    if (!members.length) return views
+    const stored = await loadStored(campaignId, session)
+    const marks = await AtlasMarks.find({ campaignId }).sort({ _id: 1 }).session(session).lean<AtlasMarkDoc[]>()
     const marksOf = new Map<string, AtlasMarkDoc[]>()
     for (const mark of marks) marksOf.set(mark.nodeId, [...(marksOf.get(mark.nodeId) ?? []), mark])
-    return new Map(
-        await Promise.all(
-            members.map(async ({ _id, userId }) => {
-                const viewer: Reader = { campaignId, memberId: String(_id), owner: false }
-                const [atlas, entries] = await Promise.all([loadAtlas(viewer, stored), loadEntries(viewer, marks.flatMap((mark) => mark.entryId ?? []))])
-                return [userId, JSON.stringify([await atlasDto(viewer, atlas), atlas.places.map((place) => mapDto(viewer, atlas, place, marksOf.get(place.id) ?? [], entries))])] as const
-            }),
-        ),
-    )
+    for (const { _id, userId } of members) {
+        const viewer: Reader = { campaignId, memberId: String(_id), owner: false }
+        const atlas = await loadAtlas(viewer, session, stored)
+        const entries = await loadEntries(viewer, marks.flatMap((mark) => mark.entryId ?? []), session)
+        views.set(userId, JSON.stringify([await atlasDto(viewer, atlas, session), atlas.places.map((place) => mapDto(viewer, atlas, place, marksOf.get(place.id) ?? [], entries))]))
+    }
+    return views
 }
 
 /** O arquivo que o leitor pode abrir agora. */
 export async function imageKey(viewer: JournalViewer, nodeId: string, thumbnail: boolean) {
-    const { places, images } = await loadAtlas(viewer)
+    const { places, images } = await atOnce((session) => loadAtlas(viewer, session))
     const place = places.find(({ id }) => id === nodeId)
     const image = place && imageOf(place.node, viewer, images)
     if (!image) throw placeMissing()

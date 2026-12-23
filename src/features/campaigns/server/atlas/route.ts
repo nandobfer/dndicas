@@ -4,7 +4,7 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { logger } from "@/lib/logger"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
-import { journeyChangesSchema, journeyInputSchema, markChangesSchema, markInputSchema, placeChangesSchema, placeInputSchema, placePersonSchema, placeSceneSchema } from "../../atlas/schema"
+import { journeyChangesSchema, journeyInputSchema, markChangesSchema, markInputSchema, placeChangesSchema, placeInputSchema, placeLossSchema, placePersonSchema, placeSceneSchema } from "../../atlas/schema"
 import { objectId } from "../../scenes/schema"
 import { missing } from "../access"
 import { loadViewer } from "../journal/visibility"
@@ -59,7 +59,7 @@ export const atlasRoute = withRoute<{ id: string }>(async ({ req, params }) => {
         if (section === "nodes") {
             if (method === "POST" && !target) return reply(await createPlace(master, operation, placeInputSchema.parse(await body())), 201)
             if (method === "PATCH" && target && !action) return reply(await updatePlace(master, target, revision(), operation, placeChangesSchema.parse(await body())))
-            if (method === "DELETE" && target && !action) return reply(await removePlace(master, target, revision()))
+            if (method === "DELETE" && target && !action) return reply(await removePlace(master, target, revision(), placeLossSchema.parse(await body())))
             if (method === "POST" && target && action === "scenes") return reply(await addScene(master, target, revision(), operation, placeSceneSchema.parse(await body())), 201)
             if (method === "POST" && target && action === "marks") return reply(await createMark(master, target, operation, markInputSchema.parse(await body())), 201)
         }

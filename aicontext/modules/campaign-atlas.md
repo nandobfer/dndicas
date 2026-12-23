@@ -19,8 +19,9 @@ O lugar **é** a entrada `location` do diário: nome, texto, relações e "Quem 
 - **O destino é do lugar, não do ponto.** Trocar o mapa interno ou renomear vale para todos os pontos daquele registro.
 - A versão da imagem fica **fixada**: enviar outra imagem ao mapa na biblioteca não muda o atlas. Trocar por uma imagem de outras medidas
   mostra as marcas sobre a nova antes de salvar e as reposiciona em proporção (`scalePoints`).
-- Tirar um lugar do atlas sobe os filhos, apaga as marcas e os traçados daquele mapa (a confirmação diz quantos) e mantém a entrada do diário. Entrada, mapa ou cena excluídos por fora não
-  derrubam o atlas: o mestre vê o aviso.
+- Tirar um lugar do atlas sobe os filhos, apaga as marcas e os traçados daquele mapa e mantém a entrada do diário. A confirmação diz quantos, e o pedido leva
+  essa contagem (`placeLossSchema`; em "Tirar imagem", `traces`): marcar ou traçar não muda a revisão do lugar, então a transação confere os números e responde
+  409 `PLACE_LOSS_CHANGED` se mudaram, sem apagar nada. Entrada, mapa ou cena excluídos por fora não derrubam o atlas: o mestre vê o aviso.
 - Limites em `ATLAS_LIMITS` (`atlas/constants.ts`).
 
 ## Privacidade
@@ -32,6 +33,8 @@ Tudo nasce "Só mestre". O que sai para cada leitor é montado em **um lugar só
   a entrada. Ponto de lugar oculto também não sai.
 - **Tirar um lugar do atlas não revela o que sobrou dele.** Se ele não era de todos e há pontos em outros mapas ou paradas, o "Quem vê" dele fica em
   `withheld` e continua valendo para esses itens. Colocá-lo de volta tira a retenção: o lugar volta "Só mestre", e o mestre o libera ali.
+- **Cada leitura sai de um instante só do banco** (`atOnce`, transação com `snapshot`). Lugares, retenções, viagens, marcas e entradas lidos em momentos
+  diferentes deixariam passar um ponto no meio de uma remoção. Uma consulta nova em `view.ts` recebe a mesma sessão.
 - Com o pai oculto, o filho sobe para o ancestral visível mais próximo, sem sinal de que falta algo.
 - Parada oculta some e as outras são renumeradas. Só há linha, reta ou desenhada, entre pontas visíveis e vizinhas na viagem original: onde falta
   uma parada, ela se interrompe, porque ninguém fez aquele trecho direto. Vale também para uma parada sem ponto no mapa aberto. Rota sem parada visível não é anunciada.
@@ -41,7 +44,9 @@ Tudo nasce "Só mestre". O que sai para cada leitor é montado em **um lugar só
 - A imagem sai por `nodes/:id/image`, com `no-store` e acesso conferido de novo com o arquivo já aberto. Mapa, versão, chave de armazenamento, cenas e
   revisões nunca vão ao jogador.
 - `campaigns.atlas.changed` leva só `{ campaignId }`, e o jogador só o recebe quando a mudança altera o que ele vê: uma alteração oculta não dá sinal. Quem
-  recebe sai da comparação de `playerViews` (a mesma projeção da leitura) antes e depois da escrita, em `watchAtlas`. Nunca deduza os destinatários pelo "Quem vê" do item.
+  recebe sai da comparação de `playerViews` (a mesma projeção da leitura) antes e depois da escrita, em `trackAtlas`, na transação dela e com o atlas já
+  disputado (`lockAtlas`/`holdAtlas`): o que outra operação fez no mesmo momento não entra na conta. `announceAtlas` avisa depois do commit, só quem ainda tem
+  acesso. Nunca deduza os destinatários pelo "Quem vê" do item.
 - Auditoria e logs levam ids e ações, nunca nomes nem textos.
 
 Um campo novo do atlas entra em `view.ts` para o mestre e, só se for do jogador, na lista dele, com caso em `privacy.test.ts`.
@@ -65,7 +70,7 @@ transação (`within` de `runSceneCommand`), e repetir o pedido devolve o mesmo 
 - `GET /` (lugares e viagens), `nodes/:id` (mapa, marcas e rotas), `nodes/:id/image`, `places/:entrada` (cartão), `suggestions` (mestre);
 - `POST nodes`, `nodes/:id/marks`, `nodes/:id/scenes`, `places/:entrada/people`, `journeys`; `PATCH` e `DELETE` em `nodes/:id`, `marks/:id` e `journeys/:id`.
 
-Escrever exige `X-Operation` (repetir não duplica) e, na edição, `If-Match` com a revisão vista (409 se mudou).
+Escrever exige `X-Operation` (repetir não duplica: a tela mantém o identificador de uma criação até recebê-la confirmada, também entre cliques) e, na edição, `If-Match` com a revisão vista (409 se mudou).
 
 Sem chave nova no [Perfix](perfix.md): ler pede `campaigns.play` e vínculo ativo; escrever, ser dono da campanha ativa. Campanha arquivada é só consulta.
 

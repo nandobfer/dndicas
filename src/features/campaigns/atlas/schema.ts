@@ -38,12 +38,17 @@ export const placeChangesSchema = z
         level,
         /** `adjust`: o mestre conferiu e aceitou levar as marcas para a imagem nova, em proporção. */
         map: map.extend({ adjust: z.boolean().default(false) }).nullable(),
+        /** Ao tirar a imagem: quantos traçados a confirmação disse que seriam apagados. */
+        traces: z.int().min(0),
         playerVersionId: objectId.nullable(),
         visibility,
         /** Só para desligar cenas; ligar passa por `placeSceneSchema`. */
         sceneIds: z.array(objectId).max(L.scenes),
     })
     .partial()
+
+/** O que a confirmação de “Tirar do atlas” disse que seria apagado. */
+export const placeLossSchema = z.strictObject({ marks: z.int().min(0).default(0), traces: z.int().min(0).default(0) })
 
 export const placeSceneSchema = z.union([z.strictObject({ sceneId: objectId }), z.strictObject({ name: z.string().trim().min(1).max(120), mapId: objectId, versionId: objectId })])
 
@@ -87,6 +92,7 @@ export const journeyChangesSchema = z.strictObject(journeyFields).partial()
 export type AtlasPoint = z.infer<typeof point>
 export type PlaceInput = z.infer<typeof placeInputSchema>
 export type PlaceChanges = z.infer<typeof placeChangesSchema>
+export type PlaceLoss = z.infer<typeof placeLossSchema>
 export type PlaceSceneInput = z.infer<typeof placeSceneSchema>
 export type PlacePerson = z.infer<typeof placePersonSchema>
 export type MarkInput = z.infer<typeof markInputSchema>
