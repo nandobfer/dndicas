@@ -1,3 +1,4 @@
+import mongoose, { type ClientSession, type Model, type UpdateQuery } from "mongoose"
 import type { BattlemapSettings } from "@/features/ai/battlemaps"
 import { loadBattlemap } from "@/features/ai/server/battlemaps"
 import { availability } from "@/features/ai/server/settings"
@@ -9,6 +10,9 @@ import { jsonOf } from "../../analysis/schema"
 import { ENVIRONMENT_LABELS } from "../../battlemaps/environment"
 import { providerLimited } from "../../battlemaps/provider-limit"
 import { BLANK_SETUP } from "../../battlemaps/schema"
+import { CampaignModel } from "../../models"
+import { JournalEntries } from "../../models/journal"
+import { CampaignPlans } from "../../models/plan"
 import { sceneDescriptions, type SceneDescriptionDoc } from "../../models/scene-description"
 import { STORY_PART_LABELS, STORY_PARTS } from "../../plan/story"
 import { planTree } from "../../plan/tree"
@@ -206,8 +210,7 @@ async function run(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"]
         const place = await placeNode(campaignId, _id, { open: true })
         const input = await descriptionInput(campaignId, place)
         const suggestion = await ask(doc, settings, input, controller.signal)
-        // A campanha ou a cena pode ter mudado enquanto a IA respondia: em modo de consulta, nada é preenchido.
-        await requireOpen(doc)
+        if (!(await mayRead(campaignId, createdBy))) throw new Refused("access")
         await finish(doc, { ...suggestion, source: stampOf(input.scene), createdAt: Date.now() })
     } catch (error) {
         const code = error instanceof Refused ? error.code : error instanceof DomainError ? "access" : "failed"
@@ -279,15 +282,41 @@ async function ask(doc: SceneDescriptionDoc, settings: BattlemapSettings["plan"]
     return suggestion
 }
 
+/** Segura o documento até o fim da transação: quem o mudar ao mesmo tempo colide, e um dos dois é refeito. Ele sai como entrou. */
+async function hold<T>(model: Model<T>, filter: Record<string, unknown>, session: ClientSession): Promise<boolean> {
+    const options = { session, strict: false, timestamps: false } as const
+    const held = await model.updateOne(filter, { $set: { hold: true } } as UpdateQuery<T>, options)
+    if (held.matchedCount) await model.updateOne(filter, { $unset: { hold: 1 } } as UpdateQuery<T>, options)
+    return held.matchedCount > 0
+}
+/**
+ * A campanha ou a cena pode ter mudado enquanto a IA respondia, e em modo de consulta nada é preenchido. Arquivar escreve na
+ * campanha; a cena é jogada pelo roteiro ou pela entrada ligada a ela. Com os três seguros, nenhuma dessas mudanças cabe entre
+ * esta conferência e a gravação.
+ */
+async function holdOpen({ _id, campaignId, createdBy }: SceneDescriptionDoc, session: ClientSession) {
+    if (!(await hold(CampaignModel, { _id: campaignId, ownerId: createdBy, status: "active" }, session))) throw new Refused("access")
+    await hold(CampaignPlans, { campaignId }, session)
+    // `DomainError` vira recusa; o resto sobe inteiro, para a transação saber que precisa ser refeita.
+    const { node } = await placeNode(campaignId, _id, { open: true, session })
+    if (node.entryId) await hold(JournalEntries, { _id: node.entryId, campaignId }, session)
+}
+
 /** Preenche o pedido se o mestre não mexeu no texto nem no ambiente; senão, o que foi pago fica só como sugestão. */
-async function finish({ _id, campaignId, job }: SceneDescriptionDoc, suggestion: NonNullable<SceneDescriptionDoc["suggestion"]>) {
+async function finish(doc: SceneDescriptionDoc, suggestion: NonNullable<SceneDescriptionDoc["suggestion"]>) {
+    const { _id, campaignId, job } = doc
     const own = { _id, campaignId, "job.operation": job!.operation }
     const done = { suggestion, job: null, failure: null, updatedAt: Date.now() }
     const { description, environment } = suggestion
-    const filled = await sceneDescriptions().updateOne({ ...own, "request.description": job!.description, "request.environment": job!.environment }, [
-        { $set: { ...literal(done), "request.description": { $literal: description }, "request.environment": environment, filled: "$revision", revision: { $add: ["$revision", 1] } } },
-    ])
-    if (!filled.matchedCount) await sceneDescriptions().updateOne(own, { $set: done })
+    await mongoose.connection.transaction(async (session) => {
+        await holdOpen(doc, session)
+        const filled = await sceneDescriptions().updateOne(
+            { ...own, "request.description": job!.description, "request.environment": job!.environment },
+            [{ $set: { ...literal(done), "request.description": { $literal: description }, "request.environment": environment, filled: "$revision", revision: { $add: ["$revision", 1] } } }],
+            { session },
+        )
+        if (!filled.matchedCount) await sceneDescriptions().updateOne(own, { $set: done }, { session })
+    })
 }
 /** Num pipeline, texto que começa com `$` seria lido como campo. */
 const literal = (values: Record<string, unknown>) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { $literal: value }]))

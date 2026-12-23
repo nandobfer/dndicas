@@ -75,10 +75,13 @@ mão ou pede à IA; nada é gerado ao abrir a janela.
   processo vive; vencida, a leitura ou a rotina `campaign-scene-prep-recovery` a transforma em falha, e o mestre decide.
 - **Confirmar e parar valem para o que estava na tela.** Se o texto ou o ambiente mudou com o aviso aberto, a tela pede nova confirmação. `stop` leva em
   `X-Operation` a geração exibida (`generation` no DTO); se outra já começou, responde 409 `DESCRIPTION_CHANGED` e ela segue.
-- Acesso e cena são conferidos antes de pagar e de novo antes de gravar a resposta. Se a campanha foi arquivada ou a cena foi jogada nesse meio-tempo, o
-  pedido fica como estava e a geração termina em falha.
-- O texto ainda não salvo fica no `localStorage`, por usuário, campanha e cena, até o servidor confirmar aquele texto ou o mestre o descartar. Reabrir o
-  traz de volta sobre a revisão em que foi escrito.
+- Acesso e cena são conferidos antes de pagar e de novo ao gravar a resposta. Se a campanha foi arquivada ou a cena foi jogada nesse meio-tempo, o
+  pedido fica como estava e a geração termina em falha. A gravação é uma transação que segura a campanha, o roteiro e a entrada ligada à cena
+  (`holdOpen`): arquivar ou marcar como jogada ao mesmo tempo colide, e quem perde é refeito. Nenhum dos três muda, nem a `revision` da campanha.
+- O texto ainda não salvo fica no `localStorage` (`scene-prep/description-drafts.ts`), por usuário, campanha, cena e **aba**, até o servidor confirmar
+  aquele texto ou o mestre o descartar. Reabrir o traz de volta sobre a revisão em que foi escrito. A identidade da aba fica no `sessionStorage` e é
+  segurada por Web Locks: uma aba duplicada ganha outra, e o texto de uma aba que já fechou passa para a próxima que abrir a cena. Sem Web Locks
+  (página sem HTTPS), cada aba só recupera o próprio texto.
 - A tela (`usePlaceDescription`) salva sozinha e antes de pedir a planta ou de fechar. Se outra janela mudou o texto, mostra os dois e o mestre
   escolhe. Cena já jogada ou campanha arquivada: só consulta.
 

@@ -1,6 +1,8 @@
+import mongoose, { type ClientSession } from "mongoose"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { StreamCall } from "./types"
 import { CampaignModel } from "@/features/campaigns/models"
+import { archiveCampaign } from "@/features/campaigns/server/campaigns"
 import { Versions } from "@/features/campaigns/models/battlemaps"
 import { Maps } from "@/features/campaigns/models/maps"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
@@ -25,7 +27,28 @@ vi.mock("@/features/auth/server/actor", async () => (await import("../world/mock
 vi.mock("@/lib/ai/stream", () => ({ generateAiText: ai.generate }))
 vi.mock("@/features/ai/server/battlemaps", () => ({ loadBattlemap: async () => ({ settings: { plan: { enabled: true, provider: "openai", model: "planta", instructions: "Planeje ambientes de RPG conectados e jogáveis." } } }) }))
 vi.mock("@/features/ai/server/settings", async (original) => ({ ...(await original<object>()), availability: async () => ({ available: ai.available, reason: null }) }))
-vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values((await import("../world/mocks")).U) }))
+type Facts = typeof import("@/features/campaigns/server/plan/facts")
+type Between = { access?: () => Promise<void>; played?: () => Promise<void> }
+/** Mudança que entra num ponto exato da conclusão: depois de conferir o acesso ou, já na transação, depois de ler se a cena foi jogada. */
+const between = vi.hoisted((): Between => ({}))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({
+    ...(await original<object>()),
+    authorizedUsers: async () => {
+        await between.access?.()
+        return Object.values((await import("../world/mocks")).U)
+    },
+}))
+vi.mock("@/features/campaigns/server/plan/facts", async (original) => {
+    const facts = await original<Facts>()
+    return {
+        ...facts,
+        livedEntries: async (...args: Parameters<Facts["livedEntries"]>) => {
+            const lived = await facts.livedEntries(...args)
+            if (args[2]) await between.played?.()
+            return lived
+        },
+    }
+})
 
 setupWorld()
 const [ROAD, SQUARE] = ["A estrada até a cervejaria", "A praça"].map(P) as [string, string]
@@ -37,6 +60,7 @@ const answers = (value: unknown = good) =>
         return { text: typeof value === "string" ? value : JSON.stringify(value) }
     })
 beforeEach(async () => {
+    between.access = between.played = undefined
     holdPlaceWorker(true)
     ai.available = true
     ai.generate.mockReset()
@@ -242,6 +266,58 @@ describe("falhas", () => {
         const dto = await load()
         expect(dto).toMatchObject({ canEdit: false, generating: false, request: seen.request, suggestion: null })
         expect(dto.failure).toMatch(/mudou durante a geração/)
+    })
+    describe("mudança entre a conferência e a gravação da resposta", () => {
+        type Entry = { id: string; revision: number }
+        /** Gera com a cena ligada a uma entrada e só arma a mudança depois do envio. */
+        const during = async (point: "access" | "played", change: (entry: Entry) => Promise<unknown>) => {
+            const entry = await addEntry({ kind: "event", title: "A estrada ficou para trás" })
+            await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": ROAD }, { $set: { "nodes.$.entryId": entry.id } })
+            const seen = await load()
+            const gate = hold()
+            await generate(seen)
+            await gate.sent.promise
+            const changed = vi.fn()
+            between[point] = async () => {
+                between[point] = undefined
+                await change(entry)
+                changed()
+            }
+            gate.free.resolve()
+            await settleDescriptions()
+            expect(changed).toHaveBeenCalledTimes(1)
+            return { seen, dto: await load() }
+        }
+        const archive = () => archiveCampaign(world.id, U.gm)
+        const play = (entry: Entry) => happen(entry.id, entry.revision)
+        it.each([
+            { name: "arquivar logo depois da conferência de acesso", point: "access" as const, change: archive },
+            { name: "jogar a cena logo depois da conferência de acesso", point: "access" as const, change: play },
+            { name: "jogar a cena logo depois de ler que ela está aberta", point: "played" as const, change: play },
+        ])("$name: nada é preenchido", async ({ point, change }) => {
+            const { seen, dto } = await during(point, change)
+            expect(dto).toMatchObject({ canEdit: false, generating: false, request: seen.request, suggestion: null })
+            expect(dto.failure).toMatch(/mudou durante a geração/)
+        })
+        it.each([
+            { name: "arquivar", write: (session: ClientSession) => CampaignModel.updateOne({ _id: world.id }, { status: "archived" }, { session }).exec() },
+            { name: "mudar o roteiro", write: (session: ClientSession) => CampaignPlans.updateOne({ campaignId: world.id }, { $inc: { revision: 1 } }, { session }).exec() },
+        ])("$name com a gravação em curso colide e só vale depois dela", async ({ write }) => {
+            const before = await CampaignModel.findById(world.id).lean()
+            const { dto } = await during("played", async () => {
+                const session = await mongoose.startSession()
+                session.startTransaction()
+                // Uma tentativa só: `archiveCampaign` repetiria até a gravação terminar.
+                await expect(write(session)).rejects.toMatchObject({ code: 112 })
+                await session.abortTransaction()
+                await session.endSession()
+            })
+            expect(dto).toMatchObject({ canEdit: true, failure: null, request: { description: good.description } })
+            // Segurar a campanha não deixa rastro nem recarrega a mesa.
+            expect(await CampaignModel.findById(world.id).lean()).toEqual(before)
+            await archive()
+            expect(await load()).toMatchObject({ canEdit: false, request: { description: good.description } })
+        })
     })
     it.each([
         ["subida e rotina", () => recoverPlaces()],

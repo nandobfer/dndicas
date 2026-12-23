@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import sharp from "sharp"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 import type { Environment } from "@/features/campaigns/battlemaps/environment"
-import { append, compilePlan } from "@/features/campaigns/battlemaps/geometry"
+import { append, compilePlan, frame } from "@/features/campaigns/battlemaps/geometry"
 import { closedAnswer, setup, type Draft } from "@/features/campaigns/battlemaps/schema"
 import { readOpenPlan } from "@/features/campaigns/battlemaps/open-plan"
 import { validate } from "@/features/campaigns/battlemaps/validation"
@@ -33,7 +33,7 @@ const blocked = (d: Draft, from: [number, number], to: [number, number]) =>
     sweepToken({ size: { width: 1, height: 1 }, circle: true, rotation: 0, position: cell(...from) }, cell(...from), cell(...to), S, resolveBlockingSegments(d.current.graph))
 const pixel = async (bytes: Buffer, x: number, y: number) => [...(await sharp(bytes).removeAlpha().extract({ left: Math.round(x), top: Math.round(y), width: 1, height: 1 }).raw().toBuffer())]
 /** A IA que segue a posição escrita no pedido, em porcentagem da imagem inteira. */
-const placed = (prompt: string, name: string) => new RegExp(`${name} \\((\\d+)% da largura, (\\d+)% da altura\\)`).exec(prompt)!.slice(1).map((value) => Number(value) / 100)
+const placed = (prompt: string, name: string) => new RegExp(`${name} \\(([\\d.]+)% da largura, ([\\d.]+)% da altura\\)`).exec(prompt)!.slice(1).map((value) => Number(value) / 100)
 const GREEN = [0x7f, 0x9a, 0x5b],
     OCHRE = [0xc3, 0x9a, 0x5f]
 
@@ -127,7 +127,7 @@ describe("estrada de 15 × 5", () => {
             sent = await reference(board, "3:2")
         expect([width, height]).toEqual([1536, 1024])
         // A grade ocupa 1530 × 510 no meio da imagem.
-        expect(prompt).toContain("de 0% a 100% da largura e de 25% a 75% da altura da imagem inteira")
+        expect(prompt).toContain("de 0.2% a 99.8% da largura e de 25.1% a 74.9% da altura da imagem inteira")
         const at = Object.fromEntries(["quadro", "rochedo"].map((name) => [name, placed(prompt, name)]))
         expect(await pixel(sent, at.quadro[0] * width, at.quadro[1] * height)).toEqual([0x8a, 0x5a, 0x2b])
         expect(await pixel(sent, at.rochedo[0] * width, at.rochedo[1] * height)).toEqual([0x77, 0x73, 0x6c])
@@ -138,6 +138,20 @@ describe("estrada de 15 × 5", () => {
             const [red, green] = await pixel(art, cell(x, y).x, cell(x, y).y)
             expect(red).toBeGreaterThan(200)
             expect(green).toBeLessThan(60)
+        }
+    })
+    it.each([
+        [120, 2],
+        [2, 120],
+    ])("grade de %i × %i: elementos em células vizinhas têm posições próprias, cada uma na sua célula", async (columns, rows) => {
+        const along = (i: number) => (columns > rows ? { x: i, y: 0 } : { x: 0, y: i })
+        const board = draft("outdoor", columns, rows, { features: Array.from({ length: 20 }, (_, i) => ({ name: `marco ${i}`, kind: "object", ...along(i), w: 1, h: 1 })) })
+        const { width, height } = dimensions("3:2"),
+            prompt = imagePrompt(board, "3:2"),
+            { left, top, size } = frame(columns, rows, { width, height })
+        for (let i = 0; i < 20; i++) {
+            const [x, y] = placed(prompt, `marco ${i}`)
+            expect([Math.floor((x * width - left) / size), Math.floor((y * height - top) / size)]).toEqual(Object.values(along(i)))
         }
     })
     it("recorta o que sai do mapa em vez de perder a planta", () => {
@@ -206,7 +220,7 @@ describe("pedidos à IA", () => {
     it("exterior proíbe salas e paredes de contorno e situa cada elemento", () => {
         const prompt = imagePrompt(draft("outdoor", 14, 10, square), "3:2")
         expect(prompt).toContain("não desenhe salas, interiores, porões")
-        expect(prompt).toContain("quadro de avisos (50% da largura, 35% da altura)")
+        expect(prompt).toContain("quadro de avisos (50% da largura, 35.1% da altura)")
     })
     it("interior e subterrâneo continuam pedindo salas conectadas", () => {
         const d = draft("outdoor", 14, 10, square)

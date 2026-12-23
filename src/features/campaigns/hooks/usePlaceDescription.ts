@@ -2,45 +2,18 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { z } from "zod"
 import { useAuth } from "@/core/hooks/useAuth"
 import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import type { ApiResponse } from "@/lib/types/api"
-import { placeRequest, type PlaceDescriptionDto, type PlaceRequest } from "../scene-prep/description"
+import type { PlaceDescriptionDto, PlaceRequest } from "../scene-prep/description"
+import { openDrafts, sameRequest, type PlaceDrafts, type PlaceEdit } from "../scene-prep/description-drafts"
 import { campaignScenePrepKey } from "./useCampaignScenePrep"
 
 const SAVE_MS = 800
 const REFRESH_MS = 3000
 
-/** O que ainda não foi salvo, e sobre qual revisão foi escrito. */
-const pendingEdit = z.object({ request: placeRequest, base: z.number().int().min(0) })
-type Edit = z.infer<typeof pendingEdit>
 export type SaveProblem = { type: "conflict" } | { type: "error"; message: string }
-
-const same = (a: PlaceRequest, b: PlaceRequest) => placeRequest.keyof().options.every((field) => a[field] === b[field])
-/** O que ainda não foi salvo, guardado no navegador: uma falha de envio seguida de recarga não perde o texto. */
-const drafts = {
-    read: (name: string): Edit | null => {
-        try {
-            return pendingEdit.safeParse(JSON.parse(localStorage.getItem(name) ?? "null")).data ?? null
-        } catch {
-            return null
-        }
-    },
-    write: (name: string, edit: Edit) => {
-        try {
-            localStorage.setItem(name, JSON.stringify(edit))
-        } catch {
-            // Sem armazenamento, o texto continua valendo enquanto a janela estiver aberta.
-        }
-    },
-    /** Só tira o texto que foi salvo ou descartado: outra janela pode ter guardado o dela. */
-    remove: (name: string, request: PlaceRequest) => {
-        const kept = drafts.read(name)
-        if (kept && same(kept.request, request)) localStorage.removeItem(name)
-    },
-}
 
 /**
  * Descrição do lugar da cena (DND-154). O que o mestre escreve vale na tela e é salvo sozinho; até salvar, nada que chega do
@@ -58,24 +31,28 @@ export function usePlaceDescription(campaignId: string, sceneId: string) {
         retry: false,
         refetchInterval: ({ state }) => (state.data?.generating ? REFRESH_MS : false),
     })
-    const dto = query.data
-    const [edit, setEdit] = useState<Edit | null>(null)
+    const canEdit = !!query.data?.canEdit
+    const [ready, setReady] = useState(false)
+    // Só abre para edição depois de procurar o que ficou sem salvar: digitar antes passaria por cima.
+    const dto = ready || !name || !canEdit ? query.data : undefined
+    const [edit, setEdit] = useState<PlaceEdit | null>(null)
     const [problem, setProblem] = useState<SaveProblem | null>(null)
     const [saving, setSaving] = useState(false)
-    const latest = useRef<Edit | null>(null)
+    const latest = useRef<PlaceEdit | null>(null)
+    const drafts = useRef<PlaceDrafts | null>(null)
     const sending = useRef<Promise<string | null> | null>(null)
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
     const operation = useRef<string>(undefined)
 
-    const put = (next: Edit | null) => {
+    const put = (next: PlaceEdit | null) => {
         const before = latest.current
         latest.current = next
         setEdit(next)
-        if (name && next) drafts.write(name, next)
-        else if (name && before) drafts.remove(name, before.request)
+        if (next) drafts.current?.write(next)
+        else if (before) drafts.current?.remove(before.request)
     }
     /** O servidor tem este texto: só fica pendente o que foi escrito depois. */
-    const settle = (sent: Edit, revision: number) => {
+    const settle = (sent: PlaceEdit, revision: number) => {
         const now = latest.current
         put(!now || now.request === sent.request ? null : { ...now, base: revision })
         setProblem(null)
@@ -87,7 +64,7 @@ export function usePlaceDescription(campaignId: string, sceneId: string) {
         client.setQueryData(key, next)
         return next
     }
-    async function push(sent: Edit): Promise<string | null> {
+    async function push(sent: PlaceEdit): Promise<string | null> {
         setSaving(true)
         try {
             const { revision } = await post("save", sent.base, sent.request)
@@ -99,7 +76,7 @@ export function usePlaceDescription(campaignId: string, sceneId: string) {
                 await client.invalidateQueries({ queryKey: key })
                 // O mesmo texto já está salvo (a resposta se perdeu ou outra janela o recuperou): não há o que escolher.
                 const now = client.getQueryData<PlaceDescriptionDto>(key)
-                if (now && same(now.request, sent.request)) {
+                if (now && sameRequest(now.request, sent.request)) {
                     settle(sent, now.revision)
                     return null
                 }
@@ -123,34 +100,43 @@ export function usePlaceDescription(campaignId: string, sceneId: string) {
         }
         return null
     }
-    const last = useRef(flush)
-    useEffect(() => {
-        last.current = flush
-    })
-    // Saiu sem passar pelo aviso da janela (a tela foi trocada): ainda tenta salvar.
-    useEffect(() => () => void last.current(), [])
-    const resumed = useRef<string>(undefined)
-    useEffect(() => {
-        if (!name || !dto?.canEdit || resumed.current === name) return
-        const start = setTimeout(() => {
-            resumed.current = name
-            const kept = drafts.read(name)
-            if (!kept || latest.current) return
-            if (same(kept.request, dto.request)) return drafts.remove(name, kept.request)
+    function resume(opened: PlaceDrafts) {
+        drafts.current = opened
+        const { kept } = opened
+        const saved = client.getQueryData<PlaceDescriptionDto>(key)
+        if (latest.current) opened.write(latest.current)
+        else if (kept && saved && sameRequest(kept.request, saved.request)) opened.remove(kept.request)
+        else if (kept) {
             latest.current = kept
             setEdit(kept)
             // Salva sobre a revisão em que foi escrito: se a cena mudou depois, o mestre escolhe.
-            void last.current()
+            void flush()
+        }
+        setReady(true)
+    }
+    const last = useRef({ flush, resume })
+    useEffect(() => {
+        last.current = { flush, resume }
+    })
+    // Saiu sem passar pelo aviso da janela (a tela foi trocada): ainda tenta salvar.
+    useEffect(() => () => void last.current.flush(), [])
+    useEffect(() => {
+        if (!name || !canEdit) return
+        let left = false
+        void openDrafts(name).then((opened) => {
+            if (!left) last.current.resume(opened)
         })
-        return () => clearTimeout(start)
-    }, [name, dto])
+        return () => {
+            left = true
+        }
+    }, [name, canEdit])
 
     function update(request: PlaceRequest) {
         if (!dto?.canEdit) return
         put({ request, base: latest.current?.base ?? dto.revision })
         clearTimeout(timer.current)
         // Em conflito, quem decide qual texto vale é o mestre.
-        if (problem?.type !== "conflict") timer.current = setTimeout(() => void last.current(), SAVE_MS)
+        if (problem?.type !== "conflict") timer.current = setTimeout(() => void last.current.flush(), SAVE_MS)
     }
     async function attempt(run: () => Promise<unknown>, fallback: string): Promise<string | null> {
         try {
@@ -164,7 +150,7 @@ export function usePlaceDescription(campaignId: string, sceneId: string) {
     return {
         dto,
         request: edit?.request ?? dto?.request,
-        failed: query.isError && !dto ? apiErrorMessage(query.error, "Verifique a conexão e tente de novo.") : null,
+        failed: query.isError && !query.data ? apiErrorMessage(query.error, "Verifique a conexão e tente de novo.") : null,
         retry: () => void query.refetch(),
         pending: !!edit,
         saving,

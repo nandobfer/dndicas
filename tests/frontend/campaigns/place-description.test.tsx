@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import type { ReactNode } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor, within, type RenderOptions } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderWithQueryClient } from "../test-utils"
@@ -15,6 +15,13 @@ const m = vi.hoisted(() => ({ draft: undefined, id: undefined, forbidden: false,
 vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u" }) }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: http }))
 vi.mock("@/features/campaigns/hooks/useCampaignBattlemaps", () => ({ useCampaignBattlemaps: () => m }))
+type Drafts = typeof import("@/features/campaigns/scene-prep/description-drafts")
+/** Cada aba tem os próprios módulos: o teste troca só o dos textos não salvos. */
+const tab = vi.hoisted(() => ({ open: undefined as unknown }) as { open: Drafts["openDrafts"] | undefined })
+vi.mock("@/features/campaigns/scene-prep/description-drafts", async (original) => {
+    const drafts = await original<Drafts>()
+    return { ...drafts, openDrafts: (name: string) => (tab.open ?? drafts.openDrafts)(name) }
+})
 vi.mock("@/components/ui/glass-window", () => ({
     GlassWindow: ({ children, onClose }: { children: ReactNode; onClose: () => void }) => (
         <>
@@ -38,6 +45,7 @@ const calls = (action: string) => http.post.mock.calls.filter(([url]) => url ===
 beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    sessionStorage.clear()
     m.capacity = { plan: { available: true }, image: { available: true }, vision: { available: true }, configurable: true }
     m.request.mockImplementation((_setup: unknown, o: RunOptions) => o.onSuccess?.({} as never))
     server = { dto: { sceneId: "estrada", revision: 0, canEdit: true, source: { title: "A estrada até a cervejaria", summary: "O grupo sobe a colina." }, request: blank, suggestion: null, changed: false, generating: false, generation: null, failure: null } }
@@ -218,6 +226,70 @@ describe("descrição vinda da cena", () => {
         expect(text()).toHaveValue("Meu texto.")
         expect(calls("save")).toHaveLength(2)
         expect(screen.queryByRole("button", { name: "Manter o meu texto" })).toBeNull()
+    })
+    describe("duas abas com o mesmo armazenamento", () => {
+        const held = new Set<string>()
+        /** Página nova: módulos zerados e o armazenamento de sessão que a aba tiver. As travas das outras abas continuam. */
+        const page = async (session: Record<string, string> = {}) => {
+            vi.resetModules()
+            tab.open = (await vi.importActual<Drafts>("@/features/campaigns/scene-prep/description-drafts")).openDrafts
+            sessionStorage.clear()
+            for (const [key, value] of Object.entries(session)) sessionStorage.setItem(key, value)
+        }
+        beforeEach(async () => {
+            held.clear()
+            const request = async (name: string, { signal }: { signal: AbortSignal }, run: () => Promise<never>) => {
+                if (held.has(name)) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
+                held.add(name)
+                return run()
+            }
+            Object.defineProperty(navigator, "locks", { configurable: true, value: { request, query: async () => ({ held: [...held].map((name) => ({ name })) }) } })
+            await page()
+        })
+        afterEach(() => {
+            Reflect.deleteProperty(navigator, "locks")
+            tab.open = undefined
+        })
+        /** A aba A perdeu "Meu texto."; a aba B, com `session`, escreve e salva outro. Devolve a sessão de A. */
+        const rival = async (session: (a: Record<string, string>) => Record<string, string>) => {
+            await lose()
+            const a = { ...sessionStorage }
+            await page(session(a))
+            const { ui } = await open()
+            expect(text()).toHaveValue("")
+            write("Texto de B.")
+            await waitFor(() => expect(server.dto.request.description).toBe("Texto de B."))
+            await waitFor(() => expect(localStorage).toHaveLength(1))
+            ui.unmount()
+            return a
+        }
+        it.each([
+            ["aberta à parte", () => ({})],
+            ["duplicada de A", (a: Record<string, string>) => a],
+        ])("salvar na aba B, %s, não apaga o texto recusado da aba A", async (_name, session) => {
+            const a = await rival(session)
+            held.clear()
+            await page(a)
+            await open()
+            await screen.findByRole("button", { name: "Manter o meu texto" })
+            expect(text()).toHaveValue("Meu texto.")
+            expect(server.dto.request.description).toBe("Texto de B.")
+            click("Manter o meu texto")
+            await waitFor(() => expect(server.dto.request.description).toBe("Meu texto."))
+            await waitFor(() => expect(localStorage).toHaveLength(0))
+        })
+        it("fechada a aba A, outra aba recupera o texto dela e o esquece ao descartar", async () => {
+            await rival(() => ({}))
+            held.clear()
+            await page()
+            await open()
+            await screen.findByRole("button", { name: "Usar o texto salvo" })
+            expect(text()).toHaveValue("Meu texto.")
+            expect(localStorage).toHaveLength(1)
+            click("Usar o texto salvo")
+            expect(text()).toHaveValue("Texto de B.")
+            expect(localStorage).toHaveLength(0)
+        })
     })
     it.each([
         ["Manter o meu texto", "Meu texto."],

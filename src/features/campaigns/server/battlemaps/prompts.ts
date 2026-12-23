@@ -32,13 +32,17 @@ export const planFailure = (d: Draft) =>
           ? "Não foi possível obter uma planta válida. Confira a descrição das construções e dos acessos a elas e tente novamente."
           : "Não foi possível obter uma planta válida. Confira conexões, dimensões e entradas e tente novamente."
 
-/** Onde fica a faixa que será recortada e cada forma da referência, em porcentagem da imagem inteira que a IA recebe e devolve. */
+/**
+ * Onde fica a faixa que será recortada e cada forma da referência, em porcentagem da imagem inteira que a IA recebe e devolve. Com
+ * uma casa decimal: na maior grade, uma célula ocupa menos de 1% da imagem.
+ */
 function places(d: Draft, ratio: CampaignRatio) {
     const plan = d.current.plan,
         image = dimensions(ratio),
         box = frame(d.settings.columns, d.settings.rows, image),
-        across = (x: number) => Math.round(((box.left + x * box.size) / image.width) * 100),
-        down = (y: number) => Math.round(((box.top + y * box.size) / image.height) * 100)
+        percent = (value: number, total: number) => Math.round((value / total) * 1000) / 10,
+        across = (x: number) => percent(box.left + x * box.size, image.width),
+        down = (y: number) => percent(box.top + y * box.size, image.height)
     const at = ({ name, x, y, w, h }: Pick<Feature, "name" | "x" | "y" | "w" | "h">) => `${name} (${across(x + w / 2)}% da largura, ${down(y + h / 2)}% da altura)`
     const list = (title: string, items: string[]) => (items.length ? ` ${title}: ${items.join("; ")}.` : "")
     return (
