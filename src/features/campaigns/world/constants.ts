@@ -27,7 +27,7 @@ export type WorldPublication = (typeof WORLD_PUBLICATIONS)[number]
 export const WORLD_PUBLICATION_LABELS: Record<WorldPublication, string> = { private: "Só na preparação", changed: "Alterações não publicadas", published: "Publicado" }
 
 /** Áreas da central. Só entram aqui as que já funcionam. */
-export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "mundo", "materiais", "estruturar", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const
+export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "sessoes", "mundo", "materiais", "estruturar", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const
 export type PreparationArea = (typeof PREPARATION_AREAS)[number]
 export const PREPARATION_DEFAULT_AREA: PreparationArea = PREPARATION_AREAS[0]
 
