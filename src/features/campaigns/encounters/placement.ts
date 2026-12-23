@@ -90,6 +90,31 @@ export function checkPlacement({ pieces, areas, map, walls }: { pieces: readonly
     return issues
 }
 
+export interface Arrival {
+    key: string
+    size: number
+    position: Point | null
+}
+/**
+ * Onde cada um entra na mesa: no lugar marcado ou, sem ele, junto da entrada dele. É o lugar que a confirmação confere e o que se grava.
+ * `entry`: a entrada do reforço.
+ */
+export function landings({ heroes, foes, map, party, entry }: { heroes: readonly Arrival[]; foes: readonly Arrival[]; map: Dimensions & { grid: Grid }; party: Area | undefined; entry: Point | null }): Map<string, Point> {
+    const middle = { x: map.width / 2, y: map.height / 2 }
+    const spots = new Map<string, Point>()
+    const gather = (rows: readonly Arrival[], at: Point) => {
+        const lost = rows.filter((row) => !row.position)
+        spread(lost.map((row) => row.size), map, at).forEach((spot, i) => spots.set(lost[i]!.key, spot))
+        for (const row of rows) if (row.position) spots.set(row.key, row.position)
+    }
+    // Sem entrada marcada, todos se reúnem num monte só: dois montes no mesmo ponto ficariam um sobre o outro.
+    if (party && !entry) {
+        gather(heroes, centerOf(party))
+        gather(foes, middle)
+    } else gather([...heroes, ...foes], entry ?? middle)
+    return spots
+}
+
 /** Onde pôr quem ainda não tem lugar: juntos em volta do ponto, inteiros dentro do mapa. */
 export function spread(sizes: readonly number[], map: Dimensions & { grid: Grid }, center: Point): Point[] {
     if (!sizes.length) return []

@@ -64,8 +64,11 @@ export const encounterCommandSchema = z.discriminatedUnion("type", [
 export type EncounterCommand = z.infer<typeof encounterCommandSchema>
 
 const operation = z.uuid()
+/** Impressão do que a janela mostrou (`stamps`): o combate, a cena, quem entra, onde e os problemas. A confirmação só vale para isso. */
+const seen = z.string().regex(/^[a-f0-9]{64}$/)
 export const startSchema = z.strictObject({
     operation,
+    seen,
     /** Com outro combate em curso, só entra nele se o mestre disser. */
     join: z.boolean(),
     /** O mestre viu os problemas de posição e quer iniciar assim mesmo. */
@@ -74,7 +77,7 @@ export const startSchema = z.strictObject({
     benched: z.array(z.string().regex(/^(npc|character):[a-f0-9]{24}$/)).max(L.units + L.party),
 })
 export type StartInput = z.infer<typeof startSchema>
-export const waveRunSchema = z.strictObject({ operation, waveId: z.uuid(), accept: z.boolean() })
+export const waveRunSchema = z.strictObject({ operation, seen, waveId: z.uuid(), accept: z.boolean() })
 export type WaveRunInput = z.infer<typeof waveRunSchema>
 export const revealSchema = z.strictObject({ operation, keys })
 export type RevealInput = z.infer<typeof revealSchema>

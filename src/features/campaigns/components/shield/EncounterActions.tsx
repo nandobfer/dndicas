@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { BellRing, Eye, Flag, Map as MapIcon, Play, RotateCcw, Users } from "lucide-react"
+import { BellRing, Eye, Flag, Map as MapIcon, RotateCcw, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -11,27 +11,28 @@ import { Textarea } from "@/components/ui/opex/textarea"
 import { Checkbox } from "@/core/ui/checkbox"
 import { apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
-import { requestOpenCombat } from "../../combat/open-combat"
 import { showAreas, useShownAreas } from "../../encounters/areas"
 import { ENCOUNTER_LIMITS, OUTCOMES, OUTCOME_LABELS, type OutcomeKind } from "../../encounters/constants"
 import { assess } from "../../encounters/difficulty"
 import type { EncounterDto } from "../../encounters/dto"
-import { distinct, dueWaves, entered, inWave, stageOf } from "../../encounters/lineup"
-import { groupUnits, listText, plural } from "../../encounters/view"
+import { dueWaves, entered, inWave, stageOf } from "../../encounters/lineup"
+import { groupUnits, listText, plural, startBlocker } from "../../encounters/view"
 import { useCampaignEncounter, useEncounterActions, type EncounterActions as Actions } from "../../hooks/useCampaignEncounters"
 import { IssueList, RatingBadge } from "../preparation/encounters/encounter-ui"
 import { WindowError, WindowSkeleton } from "../window"
-import { StartEncounterDialog } from "./StartEncounterDialog"
+import { StaleNotice, StartEncounter, useSeen } from "./StartEncounterDialog"
 import { useShield } from "./shield-context"
 
 type Wave = EncounterDto["waves"][number]
-type Ask = { type: "start" } | { type: "wave"; wave: Wave; operation: string } | { type: "outcome" }
+type Ask = { type: "wave"; wave: Wave; operation: string } | { type: "outcome" }
 
 /** O encontro preparado, na mão do mestre durante a partida: iniciar, chamar reforço, revelar e encerrar com ou sem luta. */
 export function EncounterActions({ blockId }: { blockId: string }) {
-    const { campaign, script, paused } = useShield()
-    const query = useCampaignEncounter(campaign.id, script.session.id, blockId)
-    const actions = useEncounterActions(campaign.id, script.session.id, blockId)
+    const { campaign, script, play, paused } = useShield()
+    // A partida conduz a versão do roteiro que está usando, mesmo que o de agora tenha mudado.
+    const playId = play?.play.id ?? null
+    const query = useCampaignEncounter(campaign.id, script.session.id, blockId, playId)
+    const actions = useEncounterActions(campaign.id, script.session.id, blockId, playId)
     const [asked, ask] = useState<Ask>()
     const shown = useShownAreas()
     const { data: dto } = query
@@ -46,10 +47,9 @@ export function EncounterActions({ blockId }: { blockId: string }) {
     const stage = stageOf(dto)
     const blocked = paused || !dto.canEdit || actions.busy
     const inside = entered(dto.units, dto.waves)
-    const veiled = distinct(inside).filter((unit) => unit.tokenId && unit.veiled)
+    const veiled = inside.filter((unit) => unit.tokenId && unit.veiled)
     const due = new Set(dueWaves(dto.waves, dto.combat.status === "running" ? dto.combat.round : 0).map(({ id }) => id))
-    const ready = inside.some((unit) => unit.npcId)
-    const why = !dto.scene ? "Escolha a cena na preparação do encontro." : !dto.scene.live ? "Publique a cena do encontro na mesa para iniciar." : !ready ? "Prepare as fichas das criaturas no Elenco." : null
+    const why = startBlocker(dto)
     const close = () => ask(undefined)
     return (
         <div role="group" aria-label={dto.script.title || "Encontro"} className="space-y-3 rounded-xl border border-white/10 p-3 text-sm">
@@ -70,11 +70,7 @@ export function EncounterActions({ blockId }: { blockId: string }) {
                 </div>
             ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
-                    {stage === "ready" && (
-                        <Button size="sm" disabled={blocked || !!why} onClick={() => ask({ type: "start" })}>
-                            <Play aria-hidden /> Iniciar encontro
-                        </Button>
-                    )}
+                    {stage === "ready" && <StartEncounter dto={dto} actions={actions} disabled={blocked} />}
                     {veiled.length > 0 && (
                         <Button size="sm" variant="outline" disabled={blocked} title={listText(groupUnits(veiled).map(({ name }) => name))} onClick={() => void actions.reveal({ operation: randomId(), keys: veiled.map(({ key }) => key) })}>
                             <Eye aria-hidden /> Revelar {plural(veiled.length, "oculto", "ocultos")}
@@ -94,7 +90,8 @@ export function EncounterActions({ blockId }: { blockId: string }) {
             {stage !== "resolved" && dto.waves.length > 0 && (
                 <ul aria-label="Reforços" className="space-y-2">
                     {dto.waves.map((wave) => {
-                        const units = inWave(dto.units, wave.id)
+                        const units = inWave(dto.units, dto.waves, wave.id)
+                        const without = wave.appliedAt ? [] : units.filter((unit) => !unit.npcId)
                         const now = stage === "running" && due.has(wave.id)
                         return (
                             <li key={wave.id} className={`flex flex-wrap items-center gap-2 rounded-lg border p-2 ${now ? "border-amber-400/60 bg-amber-500/10" : "border-white/10"}`}>
@@ -105,12 +102,13 @@ export function EncounterActions({ blockId }: { blockId: string }) {
                                         {now && <span className="text-xs font-normal text-amber-200">Está na hora</span>}
                                     </p>
                                     <p className="break-words text-xs text-muted-foreground">{[wave.round && `Rodada ${wave.round}`, wave.trigger, units.length ? listText(groupUnits(units).map(({ name, units: rows }) => `${rows.length}× ${name}`)) : "sem criaturas"].filter(Boolean).join(" · ")}</p>
+                                    {without.length > 0 && <p className="break-words text-xs text-amber-200">Sem ficha: {listText(groupUnits(without).map(({ name }) => name))}. Prepare no Elenco ou deixe de fora para chamar.</p>}
                                 </div>
                                 {wave.appliedAt ? (
                                     <span className="text-xs text-emerald-200">Já entrou</span>
                                 ) : (
                                     stage === "running" && (
-                                        <Button size="sm" variant="outline" disabled={blocked || !units.length} aria-label={`Chamar ${wave.name}`} onClick={() => ask({ type: "wave", wave, operation: randomId() })}>
+                                        <Button size="sm" variant="outline" disabled={blocked || !units.length || without.length > 0} aria-label={`Chamar ${wave.name}`} onClick={() => ask({ type: "wave", wave, operation: randomId() })}>
                                             <Users aria-hidden /> Chamar
                                         </Button>
                                     )
@@ -120,19 +118,8 @@ export function EncounterActions({ blockId }: { blockId: string }) {
                     })}
                 </ul>
             )}
-            {asked?.type === "start" && (
-                <StartEncounterDialog
-                    dto={dto}
-                    actions={actions}
-                    close={close}
-                    started={() => {
-                        close()
-                        requestOpenCombat(campaign.id)
-                    }}
-                />
-            )}
-            {asked?.type === "wave" && <WaveDialog key={asked.operation} dto={dto} wave={asked.wave} operation={asked.operation} actions={actions} close={close} />}
-            {asked?.type === "outcome" && <OutcomeDialog fighting={dto.combat.mine && dto.combat.status !== "ended"} actions={actions} close={close} />}
+            {asked?.type === "wave" && dto.stamps.waves[asked.wave.id] && <WaveDialog key={asked.operation} dto={dto} wave={asked.wave} operation={asked.operation} actions={actions} close={close} />}
+            {asked?.type === "outcome" && <OutcomeDialog fighting={dto.combat.mine} ends={dto.combat.ends} actions={actions} close={close} />}
         </div>
     )
 }
@@ -141,10 +128,11 @@ function WaveDialog({ dto, wave, operation, actions, close }: { dto: EncounterDt
     const [accept, agree] = useState(false)
     const [failure, fail] = useState<string>()
     const problems = dto.problems.waves[wave.id] ?? []
-    const units = inWave(dto.units, wave.id)
+    const units = inWave(dto.units, dto.waves, wave.id)
+    const { seen, stale, again } = useSeen(dto.stamps.waves[wave.id]!)
     const confirm = async () => {
         fail(undefined)
-        const reply = await actions.wave({ operation, waveId: wave.id, accept })
+        const reply = await actions.wave({ operation, seen, waveId: wave.id, accept })
         if (!reply.ok) return fail(reply.message)
         toast.success(`“${wave.name}” entrou em cena.`)
         close()
@@ -158,9 +146,18 @@ function WaveDialog({ dto, wave, operation, actions, close }: { dto: EncounterDt
             items={groupUnits(units).map(({ name, units: rows }) => `${rows.length}× ${name}${rows.every((unit) => unit.hidden) ? ", oculto" : ""}`)}
             confirmLabel="Chamar reforço"
             pending={actions.busy}
-            confirmDisabled={problems.length > 0 && !accept}
+            confirmDisabled={stale || (problems.length > 0 && !accept)}
             onConfirm={() => void confirm()}
         >
+            {stale && (
+                <StaleNotice
+                    again={() => {
+                        agree(false)
+                        fail(undefined)
+                        again()
+                    }}
+                />
+            )}
             {problems.length > 0 && (
                 <div className="space-y-2 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm">
                     <IssueList issues={problems} label="Problemas de posição" />
@@ -178,7 +175,7 @@ function WaveDialog({ dto, wave, operation, actions, close }: { dto: EncounterDt
     )
 }
 
-function OutcomeDialog({ fighting, actions, close }: { fighting: boolean; actions: Actions; close: () => void }) {
+function OutcomeDialog({ fighting, ends, actions, close }: { fighting: boolean; /** O combate é só deste encontro. */ ends: boolean; actions: Actions; close: () => void }) {
     const [kind, choose] = useState<OutcomeKind>(fighting ? "defeated" : "deal")
     const [note, write] = useState("")
     const [end, finish] = useState(true)
@@ -190,7 +187,7 @@ function OutcomeDialog({ fighting, actions, close }: { fighting: boolean; action
             description="Vale para qualquer desfecho, mesmo sem luta. Só você vê, e dá para reabrir."
             confirmLabel="Encerrar encontro"
             pending={actions.busy}
-            onConfirm={() => void actions.settle({ outcome: { kind, note: note.trim() }, endCombat: fighting && end }).then((ok) => ok && close())}
+            onConfirm={() => void actions.settle({ outcome: { kind, note: note.trim() }, endCombat: ends && end }).then((ok) => ok && close())}
         >
             <div className="space-y-3 text-sm">
                 <OptionTabs<OutcomeKind> aria-label="Desfecho" size="sm" className="flex-wrap" options={OUTCOMES.map((value) => ({ value, label: OUTCOME_LABELS[value] }))} value={kind} onChange={choose} />
@@ -198,7 +195,8 @@ function OutcomeDialog({ fighting, actions, close }: { fighting: boolean; action
                     <Label htmlFor="nota-do-desfecho">Anotação (opcional)</Label>
                     <Textarea id="nota-do-desfecho" rows={2} maxLength={ENCOUNTER_LIMITS.text} value={note} onChange={(event) => write(event.target.value)} />
                 </div>
-                {fighting && (
+                {fighting && !ends && <p className="text-muted-foreground">O combate continua: há outra luta nele. Tire as criaturas deste encontro pela janela de Combate.</p>}
+                {ends && (
                     <label htmlFor="encerrar-combate" className="flex cursor-pointer items-center gap-2">
                         <Checkbox id="encerrar-combate" checked={end} onCheckedChange={(on) => finish(on === true)} /> Encerrar também o combate na mesa
                     </label>

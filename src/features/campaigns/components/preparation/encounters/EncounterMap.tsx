@@ -291,7 +291,7 @@ function Stage({ scene, markers, areas, entries, actions, editable, problems }: 
                             </li>
                         ))}
                     </ul>
-                    <p className="text-xs text-white/60">Quem ficar sem posição entra junto à entrada do grupo ou do reforço.</p>
+                    <p className="text-xs text-white/60">Quem ficar sem posição entra junto à entrada do grupo ou do reforço, ou no meio do mapa. O lugar é conferido antes de confirmar.</p>
                 </div>
             )}
             {chosen?.position && (

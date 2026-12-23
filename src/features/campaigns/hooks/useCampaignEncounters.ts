@@ -12,11 +12,12 @@ import type { EncounterCommand, OutcomeInput, RevealInput, StartInput, WaveRunIn
 export const campaignEncountersKey = (userId: string | null | undefined, campaignId: string) => ["campaigns", userId, campaignId, "encounters"] as const
 const pathOf = (campaignId: string, sessionId: string, blockId: string) => `/campaigns/${campaignId}/encounters/${sessionId}/${blockId}`
 
-export function useCampaignEncounter(campaignId: string, sessionId: string, blockId: string) {
+/** `playId`: a partida do Escudo, que lê o encontro na versão do roteiro que ela usa. */
+export function useCampaignEncounter(campaignId: string, sessionId: string, blockId: string, playId: string | null = null) {
     const { userId } = useAuth()
     return useQuery({
-        queryKey: [...campaignEncountersKey(userId, campaignId), sessionId, blockId],
-        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<EncounterDto>>(pathOf(campaignId, sessionId, blockId), { signal })).data),
+        queryKey: [...campaignEncountersKey(userId, campaignId), sessionId, blockId, playId],
+        queryFn: async ({ signal }) => unwrapApi((await api.get<ApiResponse<EncounterDto>>(pathOf(campaignId, sessionId, blockId), { signal, ...(playId ? { params: { play: playId } } : {}) })).data),
         retry: false,
     })
 }
@@ -25,14 +26,14 @@ export type EncounterFailure = { ok: false; code: string | null; message: string
 export type EncounterReply = { ok: true; data: EncounterDto | EncounterRunDto } | EncounterFailure
 
 /** Toda ação leva a revisão que o mestre viu e devolve o encontro como ficou. */
-export function useEncounterActions(campaignId: string, sessionId: string, blockId: string) {
+export function useEncounterActions(campaignId: string, sessionId: string, blockId: string, playId: string | null = null) {
     const { userId } = useAuth()
     const client = useQueryClient()
-    const key = [...campaignEncountersKey(userId, campaignId), sessionId, blockId]
+    const key = [...campaignEncountersKey(userId, campaignId), sessionId, blockId, playId]
     const { mutateAsync, isPending } = useMutation({
         mutationFn: async ({ action, body }: { action: string; body: unknown }) => {
             const seen = client.getQueryData<EncounterDto>(key)?.revision ?? 0
-            return unwrapApi((await api.post<ApiResponse<EncounterDto | EncounterRunDto>>(`${pathOf(campaignId, sessionId, blockId)}/${action}`, body, { headers: { "If-Match": String(seen) } })).data)
+            return unwrapApi((await api.post<ApiResponse<EncounterDto | EncounterRunDto>>(`${pathOf(campaignId, sessionId, blockId)}/${action}`, body, { headers: { "If-Match": String(seen) }, ...(playId ? { params: { play: playId } } : {}) })).data)
         },
         // Uma posição atrás da outra: cada uma sai com a revisão que a anterior deixou.
         scope: { id: key.join(":") },

@@ -35,8 +35,10 @@ export interface EncounterDto extends Pick<EncounterPlan, "target" | "terrain" |
     issues: Issue[]
     /** Problemas de posição que cada pedido vai encontrar; o mestre pode seguir assim mesmo. */
     problems: { start: Issue[]; waves: Record<string, Issue[]> }
-    /** `mine`: o combate aberto é o deste encontro. */
-    combat: { status: "preparing" | "running" | "ended"; mine: boolean; round: number }
+    /** O que cada confirmação mostra, em uma impressão: o pedido a devolve, e o servidor recusa se algo mudou. */
+    stamps: { start: string; waves: Record<string, string> }
+    /** `mine`: este encontro está no combate aberto. `ends`: foi ele que o abriu e está sozinho nele, então pode encerrá-lo. */
+    combat: { status: "preparing" | "running" | "ended"; mine: boolean; ends: boolean; round: number }
     started: string | null
     outcome: { kind: OutcomeKind; note: string; at: string } | null
 }

@@ -1,25 +1,70 @@
 "use client"
 
 import { useState } from "react"
+import { Play } from "lucide-react"
 import { toast } from "sonner"
+import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { Checkbox } from "@/core/ui/checkbox"
 import { randomId } from "@/lib/random-id"
+import { requestOpenCombat } from "../../combat/open-combat"
 import type { EncounterDto } from "../../encounters/dto"
-import { distinct, downed, entered, fights } from "../../encounters/lineup"
-import { listText, plural } from "../../encounters/view"
+import { downed, entered, fights } from "../../encounters/lineup"
+import { listText, plural, startBlocker } from "../../encounters/view"
 import type { EncounterActions } from "../../hooks/useCampaignEncounters"
 import { IssueList } from "../preparation/encounters/encounter-ui"
 
+/** O mesmo início na preparação e no Escudo: o botão, a confirmação e, ao concluir, a janela de Combate se a mesa estiver aberta. */
+export function StartEncounter({ dto, actions, disabled = false }: { dto: EncounterDto; actions: EncounterActions; disabled?: boolean }) {
+    const [asked, ask] = useState(false)
+    return (
+        <>
+            <Button size="sm" disabled={disabled || !dto.canEdit || actions.busy || !!startBlocker(dto)} onClick={() => ask(true)}>
+                <Play aria-hidden /> Iniciar encontro
+            </Button>
+            {asked && (
+                <StartEncounterDialog
+                    dto={dto}
+                    actions={actions}
+                    close={() => ask(false)}
+                    started={() => {
+                        ask(false)
+                        requestOpenCombat(dto.campaignId)
+                    }}
+                />
+            )}
+        </>
+    )
+}
+
+/**
+ * A confirmação vale para o que a janela mostrou ao abrir. `stale`: o combate, a cena ou as posições mudaram, e o mestre confere de novo.
+ */
+export function useSeen(stamp: string) {
+    const [seen, see] = useState(stamp)
+    return { seen, stale: seen !== stamp, again: () => see(stamp) }
+}
+export function StaleNotice({ again }: { again: () => void }) {
+    return (
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-amber-100">
+            <span className="mr-auto min-w-0">A mesa mudou depois que você abriu esta janela. O resumo já está atualizado: confira antes de confirmar.</span>
+            <Button size="sm" variant="outline" onClick={again}>
+                Já conferi
+            </Button>
+        </div>
+    )
+}
+
 /** O que vai acontecer ao iniciar, antes de acontecer. O mesmo pedido repetido não cria nada em dobro. */
-export function StartEncounterDialog({ dto, actions, close, started }: { dto: EncounterDto; actions: EncounterActions; close: () => void; started: () => void }) {
+function StartEncounterDialog({ dto, actions, close, started }: { dto: EncounterDto; actions: EncounterActions; close: () => void; started: () => void }) {
     // Um pedido por janela: tentar de novo depois de uma queda devolve o que já foi feito.
     const [operation] = useState(randomId)
-    const units = distinct(entered(dto.units, dto.waves))
+    const units = entered(dto.units, dto.waves).filter((unit) => unit.npcId)
     const heroes = dto.heroes.filter((hero) => !hero.out && !hero.elsewhere)
     const rows = [...heroes.map((hero) => ({ key: `character:${hero.characterId}`, name: hero.name, down: downed(hero) })), ...units.filter(fights).map((unit) => ({ key: `npc:${unit.npcId}`, name: units.some((other) => other.castId === unit.castId && other.key !== unit.key) ? `${unit.name} ${unit.slot}` : unit.name, down: downed(unit) }))]
     const [benched, bench] = useState<ReadonlySet<string>>(() => new Set(rows.filter(({ down }) => down).map(({ key }) => key)))
     const [accept, agree] = useState(false)
+    const { seen, stale, again } = useSeen(dto.stamps.start)
     const [failure, fail] = useState<string>()
     const problems = dto.problems.start
     const joining = dto.combat.status !== "ended" && !dto.combat.mine
@@ -34,7 +79,7 @@ export function StartEncounterDialog({ dto, actions, close, started }: { dto: En
     const confirm = async () => {
         fail(undefined)
         const valid = new Set(rows.map(({ key }) => key))
-        const reply = await actions.start({ operation, join: joining, accept, benched: [...benched].filter((key) => valid.has(key)) })
+        const reply = await actions.start({ operation, seen, join: joining, accept, benched: [...benched].filter((key) => valid.has(key)) })
         if (!reply.ok) return fail(reply.message)
         toast.success("Encontro na mesa. Confira as rolagens e inicie o combate.")
         started()
@@ -56,10 +101,20 @@ export function StartEncounterDialog({ dto, actions, close, started }: { dto: En
             ].filter((row): row is string => !!row)}
             confirmLabel={joining ? "Entrar no combate atual" : "Iniciar encontro"}
             pending={actions.busy}
-            confirmDisabled={(problems.length > 0 && !accept) || !units.length}
+            confirmDisabled={stale || (problems.length > 0 && !accept) || !units.length}
             onConfirm={() => void confirm()}
         >
             <div className="max-h-[40dvh] space-y-3 overflow-y-auto text-sm">
+                {stale && (
+                    <StaleNotice
+                        again={() => {
+                            // O aceite era para as posições de antes.
+                            agree(false)
+                            fail(undefined)
+                            again()
+                        }}
+                    />
+                )}
                 <fieldset className="space-y-1.5">
                     <legend className="mb-1 text-xs font-semibold text-muted-foreground">Quem entra no combate</legend>
                     {rows.map(({ key, name, down }) => (

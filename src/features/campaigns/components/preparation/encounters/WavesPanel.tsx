@@ -45,7 +45,7 @@ function WaveRow({ wave, dto, actions, editable }: { wave: EncounterDto["waves"]
     const { appliedAt, ...input } = wave
     const save = (patch: Partial<WaveInput>) => actions.edit({ type: "wave", wave: { ...input, ...patch } })
     const entries = dto.areas.filter((area) => area.kind === "entry")
-    const units = inWave(dto.units, wave.id)
+    const units = inWave(dto.units, dto.waves, wave.id)
     return (
         <li aria-label={wave.name} className="space-y-3 rounded-xl border border-white/10 p-3">
             <div className="flex items-end gap-2">

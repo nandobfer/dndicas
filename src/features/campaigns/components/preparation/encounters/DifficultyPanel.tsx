@@ -132,6 +132,7 @@ export function DifficultyPanel({ dto, actions, editable, openCast }: PanelProps
                         <p>Grupo: {counted.heroes.length ? listText(counted.heroes.map(({ name, level }) => `${name} (${level === null ? "nível desconhecido" : `nível ${level}`})`)) : "ninguém contado"}.</p>
                         <p>Inimigos: {counted.enemies.length ? listText(groupUnits(counted.enemies).map(({ name, units: rows }) => `${rows.length}× ${name} (${rows[0]!.xp === null ? "XP desconhecido" : `${xpText(rows[0]!.xp)} cada`})`)) : "nenhum"}.</p>
                         {counted.outside.length > 0 && <p>Fora da conta, por serem aliados ou neutros: {listText(groupUnits(counted.outside).map(({ name }) => name))}.</p>}
+                        {counted.repeated.length > 0 && <p>A mesma ficha aparece em mais de uma linha e conta uma vez só: {listText(counted.repeated)}.</p>}
                         <p>PV baixos, condições e táticas não entram na conta: aparecem só como avisos.</p>
                     </div>
                 </Panel>

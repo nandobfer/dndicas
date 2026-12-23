@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { NextRequest } from "next/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
 import type { CastDto } from "@/features/campaigns/cast/dto"
@@ -17,13 +18,17 @@ import { MapAssets, Maps, MapVersions } from "@/features/campaigns/models/maps"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Characters, Npcs } from "@/features/campaigns/models/preparation"
 import { Scenes } from "@/features/campaigns/models/scenes"
-import { sessionBlocks, sessionPreps } from "@/features/campaigns/models/session-prep"
+import { plays } from "@/features/campaigns/models/plays"
+import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { Tokens } from "@/features/campaigns/models/tokens"
 import { castRoute } from "@/features/campaigns/server/cast/route"
 import { holdCastWorker } from "@/features/campaigns/server/cast/wake"
 import { sweepCast } from "@/features/campaigns/server/cast/worker"
 import { snapshot } from "@/features/campaigns/server/combat-dto"
 import { encounterRoute } from "@/features/campaigns/server/encounters/route"
+import { playsRoute } from "@/features/campaigns/server/plays/route"
+import { runSceneCommand } from "@/features/campaigns/server/scenes"
+import { scenePreviewRoute } from "@/features/campaigns/server/scene-preview"
 import { sessionPrepRoute } from "@/features/campaigns/server/session-prep/route"
 import { tokenService } from "@/features/campaigns/server/tokens"
 import type { SessionPrepDto } from "@/features/campaigns/session-prep/dto"
@@ -53,15 +58,42 @@ const ONE = P("Noite 1")
 const api = caller("encounters", encounterRoute as unknown as Handler)
 const cast = caller("cast", castRoute as unknown as Handler)
 const script = caller("session-prep", sessionPrepRoute as unknown as Handler)
+const play = caller("plays", playsRoute as unknown as Handler)
+const NEVER = "0".repeat(64)
 
 let block = "", sceneId = "", ana = "", bia = ""
 const cell = (x: number, y: number) => ({ x: (x + 0.5) * initialGrid.size, y: (y + 0.5) * initialGrid.size })
 const load = () => read(api(`${ONE}/${block}`)) as Promise<EncounterDto>
 const send = (action: string, body: unknown, rev: number, status = 200) => read(api(`${ONE}/${block}/${action}`, "POST", body, { rev }), status)
 const edit = async (command: EncounterCommand, status = 200) => send("edit", command, (await load()).revision, status) as Promise<EncounterDto>
-const start = async (over: object = {}, status = 200, rev?: number) => send("start", { operation: randomUUID(), join: false, accept: false, benched: [], ...over }, rev ?? (await load()).revision, status) as Promise<EncounterRunDto & { code: string }>
+const start = async (over: object = {}, status = 200, rev?: number) => send("start", { operation: randomUUID(), seen: (await load()).stamps.start, join: false, accept: false, benched: [], ...over }, rev ?? (await load()).revision, status) as Promise<EncounterRunDto & { code: string }>
 const fight = async () => (await Combats.findOne({ campaignId: world.id }).lean())?.fight
 const live = async (id = sceneId) => (await Tokens.find({ campaignId: world.id, sceneId: id }).lean()).flatMap((row) => row.live ?? [])
+const callWave = async (waveId: string, over: object = {}, status = 200) => send("wave", { operation: randomUUID(), seen: (await load()).stamps.waves[waveId] ?? NEVER, waveId, accept: false, ...over }, (await load()).revision, status) as Promise<EncounterRunDto & { code: string }>
+const settle = async (kind: string | null, endCombat: boolean, status = 200) => send("outcome", { outcome: kind && { kind, note: "Deram o mapa." }, endCombat }, (await load()).revision, status) as Promise<EncounterDto & { code: string }>
+/** A publicação de verdade, a mesma que o Escudo e a biblioteca de cenas pedem. */
+async function publishScene(id = sceneId) {
+    const { revision } = (await Scenes.findById(id).lean())!
+    const version = (await CampaignModel.findById(world.id).lean())!.table?.version ?? 0
+    await runSceneCommand({ campaignId: world.id, actor: U.gm, action: "activate", target: id, revision, expected: String(version), operation: randomUUID() })
+}
+/** O que um jogador recebe da mesa. */
+const board = async (user = U.A) => (await (await tokenService(false, { id: world.id, path: [] }, { method: "GET", headers: new Headers(), url: "https://local.invalid", json: async () => null }, { id: user })).json()) as object
+const wallAt = async (x: number, stamp = "1") => {
+    const wall = { a: randomUUID(), b: randomUUID() }
+    await Barriers.deleteMany({ sceneId })
+    await Barriers.create({ campaignId: world.id, sceneId, stamp, live: { ...emptyGraph(), enabled: true, vertices: [{ id: wall.a, revision: 1, x, y: 0 }, { id: wall.b, revision: 1, x, y: 20 * initialGrid.size }], walls: [{ id: randomUUID(), revision: 1, a: wall.a, b: wall.b }] } } as never)
+}
+/** Outro encontro da mesma cena, com criaturas próprias. */
+async function another() {
+    const first = block
+    block = randomUUID()
+    const second = block
+    await read(script(`${ONE}/blocks`, "POST", { id: block, sceneId: P("Portão"), index: null, content: { ...emptyBlock("encounter", "Patrulha"), type: "combat", participants: [{ id: randomUUID(), name: "Goblin", ref: null, count: 2, role: "" }] } }))
+    await prepareCast()
+    await edit({ type: "scene", sceneId })
+    return { use: (which: "first" | "second") => void (block = which === "first" ? first : second) }
+}
 const goblins = async () => (await live()).filter((token) => token.kind === "npc")
 
 async function makeScene(name: string) {
@@ -94,7 +126,7 @@ beforeEach(async () => {
     resetPreps()
     resetCast()
     holdCastWorker(true)
-    await Promise.all([castMembers().deleteMany({}), encounters().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), CampaignPlans.deleteMany({}), Npcs.deleteMany({}), Characters.deleteMany({}), Tokens.deleteMany({}), Scenes.deleteMany({}), Combats.deleteMany({}), CombatFacts.deleteMany({}), Barriers.deleteMany({}), AuditLog.deleteMany({}), MonsterModel.collection.deleteMany({})])
+    await Promise.all([castMembers().deleteMany({}), encounters().deleteMany({}), sessionPreps().deleteMany({}), sessionBlocks().deleteMany({}), sessionVersions().deleteMany({}), plays().deleteMany({}), CampaignPlans.deleteMany({}), Npcs.deleteMany({}), Characters.deleteMany({}), Tokens.deleteMany({}), Scenes.deleteMany({}), Combats.deleteMany({}), CombatFacts.deleteMany({}), Barriers.deleteMany({}), AuditLog.deleteMany({}), MonsterModel.collection.deleteMany({})])
     await CampaignPlans.create({ campaignId: world.id, ...plan(add("A cripta", "chapter"), add("Noite 1", "session", "A cripta"), add("Portão", "scene", "Noite 1")), revision: 1, editedAt: new Date(), updatedBy: U.gm })
     sceneId = await makeScene("Portão")
     await open(sceneId)
@@ -305,7 +337,7 @@ describe("iniciar", () => {
 describe("durante o jogo", () => {
     it("o reforço só entra quando o mestre chama, uma vez, e age junto com os iguais", async () => {
         const { wave } = await stage()
-        const call = async (operation: string, status = 200, rev?: number) => send("wave", { operation, waveId: wave, accept: false }, rev ?? (await load()).revision, status)
+        const call = async (operation: string, status = 200, rev?: number) => send("wave", { operation, seen: (await load()).stamps.waves[wave] ?? NEVER, waveId: wave, accept: false }, rev ?? (await load()).revision, status)
         expect(await call(randomUUID(), 409)).toMatchObject({ code: "NOT_STARTED" })
         await start()
         // Chegar a rodada do lembrete não chama ninguém.
@@ -332,7 +364,6 @@ describe("durante o jogo", () => {
     })
     it("resolver sem luta não cria combate, e encerrar só vale para o combate deste encontro", async () => {
         await stage()
-        const settle = async (kind: string | null, endCombat: boolean, status = 200) => send("outcome", { outcome: kind && { kind, note: "Deram o mapa." }, endCombat }, (await load()).revision, status) as Promise<EncounterDto>
         expect((await settle("deal", false)).outcome).toMatchObject({ kind: "deal", note: "Deram o mapa." })
         expect(await fight()).toBeUndefined()
         expect(await settle("deal", true, 409)).toMatchObject({ code: "COMBAT_CHANGED" })
@@ -344,5 +375,204 @@ describe("durante o jogo", () => {
         // Os tokens continuam na mesa: o mestre decide o que fazer com eles.
         expect(await live()).toHaveLength(5)
         expect(JSON.stringify(audit.mock.calls)).not.toContain("Deram o mapa")
+    })
+})
+
+describe("a cena publicada antes da hora (F2)", () => {
+    /** "Levar à cena" do Elenco, com todos à vista. */
+    async function place() {
+        const members = async () => ((await read(cast(ONE))) as CastDto).members
+        const [row] = await members()
+        await read(cast(`${ONE}/${row!.id}/update`, "POST", { token: { name: null, side: null, hidden: false } }, { rev: row!.revision }))
+        await read(cast(`${ONE}/place`, "POST", { sceneId, items: (await members()).map(({ id, revision }) => ({ id, revision })) }))
+    }
+    it("publicar não mostra a emboscada nem o reforço; cada um entra na sua hora, com o mesmo token", async () => {
+        const { keys, wave } = await stage()
+        await edit({ type: "units", keys: [keys[2]!], patch: { hidden: true } })
+        await place()
+        const drafts = (await Tokens.find({ sceneId }).lean()).map((row) => row.id).sort()
+        expect(drafts).toHaveLength(4)
+        await publishScene()
+        expect(await goblins()).toEqual([])
+        expect(JSON.stringify(await board())).not.toContain("Goblin")
+        // Publicar de novo, com a cena já na mesa, também não.
+        await publishScene()
+        expect(await goblins()).toEqual([])
+
+        await start()
+        expect((await goblins()).map((token) => [token.name, token.hidden, token.position])).toEqual([["Goblin 1", false, cell(10, 10)], ["Goblin 2", false, cell(11, 10)], ["Goblin 3", true, cell(12, 10)]])
+        await publishScene()
+        const seen = JSON.stringify(await board())
+        expect(seen).toContain("Goblin 1")
+        expect(seen).not.toMatch(/Goblin [34]/)
+        await callWave(wave)
+        expect((await goblins()).map((token) => token.id).sort()).toEqual(drafts)
+    })
+    it("a prévia como jogador e a cópia da cena também não entregam ninguém", async () => {
+        await stage()
+        await place()
+        state.user = U.gm
+        const preview = await scenePreviewRoute(new NextRequest(`http://localhost/?x=${cell(5, 5).x}&y=${cell(5, 5).y}`), { params: Promise.resolve({ id: world.id, sceneId }) })
+        expect(preview.status).toBe(200)
+        expect(await preview.text()).not.toContain("Goblin")
+        const { revision } = (await Scenes.findById(sceneId).lean())!
+        const copy = await runSceneCommand({ campaignId: world.id, actor: U.gm, action: "duplicate", target: sceneId, revision, expected: "0", operation: randomUUID() })
+        expect((await live(copy.id)).map((token) => token.hidden)).toEqual([true, true, true, true])
+    })
+    it("a cena que sai da mesa e volta não traz de volta quem ficou reservado", async () => {
+        const { units } = await load()
+        await Tokens.create({ campaignId: world.id, sceneId, id: "e".repeat(24), live: newToken({ kind: "npc", npcId: units[0]!.npcId!, name: "Goblin 1" }, "e".repeat(24), 1, cell(4, 4), 1) })
+        await publishScene(await makeScene("Estrada"))
+        await publishScene()
+        expect(await goblins()).toEqual([])
+        expect((await Tokens.findOne({ id: "e".repeat(24) }).lean())!.draft).toMatchObject({ npcId: units[0]!.npcId })
+    })
+    it("quem ficou fora do encontro e quem um jogador controla seguem a publicação normal", async () => {
+        const { keys } = await stage()
+        await edit({ type: "units", keys: [keys[0]!], patch: { out: true } })
+        await place()
+        await Npcs.updateOne({ _id: (await load()).units[1]!.npcId }, { controllerMemberId: world.a })
+        await publishScene()
+        expect((await goblins()).map((token) => token.name).sort()).toEqual(["Goblin 1", "Goblin 2"])
+    })
+})
+
+describe("posições que ninguém marcou (F3)", () => {
+    it("a parede no meio do mapa pede aceite no início, e grava o lugar conferido", async () => {
+        await wallAt(10 * initialGrid.size)
+        await wallAt((await load()).scene!.width / 2 + initialGrid.size / 2)
+        const { problems } = await load()
+        expect(problems.start.some((issue) => issue.kind === "wall")).toBe(true)
+        expect(await start({}, 409)).toMatchObject({ code: "PLACEMENT" })
+        expect(await live()).toEqual([])
+        await start({ accept: true })
+        expect((await load()).issues.filter((issue) => issue.kind === "wall").map((issue) => issue.key).sort()).toEqual(problems.start.filter((issue) => issue.kind === "wall").map((issue) => issue.key).sort())
+    })
+    it("a entrada do reforço ocupada pede aceite, mesmo por quem ficou fora do encontro", async () => {
+        const { keys, wave } = await stage()
+        const entry = randomUUID()
+        await edit({ type: "area", area: { id: entry, kind: "entry", name: "", note: "", at: { x: 15 * initialGrid.size, y: 15 * initialGrid.size }, width: initialGrid.size, height: initialGrid.size } })
+        await edit({ type: "wave", wave: { id: wave, name: "Guardas", trigger: "", round: null, entryId: entry } })
+        await edit({ type: "positions", items: [{ key: keys[3]!, position: null }] })
+        await start()
+        expect((await load()).problems.waves[wave]).toEqual([])
+        const lia = (await live()).find((token) => token.kind === "character" && token.characterId === ana)!
+        await Tokens.updateOne({ id: lia.id }, { $set: { "live.position": cell(15, 15) } })
+        await edit({ type: "party", characterId: ana, out: true })
+        expect((await load()).problems.waves[wave]).toEqual([{ kind: "overlap", key: keys[3], name: "Goblin 4", other: "Lia" }])
+        expect(await callWave(wave, {}, 409)).toMatchObject({ code: "PLACEMENT" })
+        expect(await goblins()).toHaveLength(3)
+        await callWave(wave, { accept: true })
+        expect((await goblins()).at(-1)!.position).toEqual(cell(15, 15))
+    })
+})
+
+describe("o combate de outro encontro (F4)", () => {
+    it("quem entrou na luta de outro se resolve sem acabar com ela, e quem a abriu espera os outros", async () => {
+        const { use } = await another()
+        use("first")
+        await start()
+        await Combats.updateOne({ campaignId: world.id }, { $set: { "fight.status": "running", "fight.round": 3 } })
+        const first = (await fight())!
+        await Combats.updateOne({ campaignId: world.id }, { $set: { "fight.active": first.slots[1]!.key } })
+        expect((await load()).combat).toMatchObject({ mine: true, ends: true })
+        use("second")
+        // Longe do meio do mapa, onde o primeiro encontro já está.
+        await edit({ type: "positions", items: (await load()).units.map((unit, i) => ({ key: unit.key, position: cell(2 + i, 2) })) })
+        await start({ join: true })
+        expect((await load()).combat).toMatchObject({ mine: true, ends: false })
+        // Repetir o início não transforma a entrada em posse.
+        await start({ join: true })
+        const before = await fight()
+        expect(await settle("surrender", true, 409)).toMatchObject({ code: "COMBAT_CHANGED" })
+        expect((await settle("surrender", false)).outcome).toMatchObject({ kind: "surrender" })
+        expect(await fight()).toEqual(before)
+        expect(await fight()).toMatchObject({ encounter: first.encounter, status: "running", round: 3, active: first.slots[1]!.key })
+        // Com o segundo ainda em jogo, o primeiro também não encerra a luta dele.
+        await settle(null, false)
+        use("first")
+        expect((await load()).combat).toMatchObject({ mine: true, ends: false })
+        use("second")
+        await settle("retreat", false)
+        use("first")
+        expect((await settle("defeated", true)).combat).toMatchObject({ status: "ended" })
+    })
+})
+
+describe("a confirmação vale para o que a janela mostrou (F5)", () => {
+    const combat = (encounter: string) => ({ revision: 4, encounter, status: "running" as const, round: 2, active: `npc:${"f".repeat(24)}`, manual: false, slots: [{ key: `npc:${"f".repeat(24)}`, total: 30, join: 1 }] })
+    it("não entra em outro combate que começou depois", async () => {
+        await stage()
+        await Combats.create({ campaignId: world.id, updatedBy: U.gm, fight: combat("luta A") })
+        const { revision, stamps } = await load()
+        await Combats.updateOne({ campaignId: world.id }, { $set: { fight: combat("luta B") } })
+        expect(await start({ join: true, seen: stamps.start }, 409, revision)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
+        expect(await live()).toEqual([])
+        expect(await fight()).toEqual(combat("luta B"))
+        await start({ join: true })
+        expect((await fight())!.encounter).toBe("luta B")
+    })
+    it("o aceite de uma colisão não serve depois que o mapa muda; a rodada que anda não atrapalha", async () => {
+        const { keys, wave } = await stage()
+        await wallAt(cell(10, 0).x)
+        const old = await load()
+        await wallAt(cell(11, 0).x, "2")
+        expect(await start({ accept: true, seen: old.stamps.start }, 409, old.revision)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
+        // As mesmas criaturas, mas a cena foi publicada de novo.
+        const now = await load()
+        await publishScene()
+        expect(await start({ accept: true, seen: now.stamps.start }, 409, now.revision)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
+        await start({ accept: true })
+        const asked = await load()
+        await Combats.updateOne({ campaignId: world.id }, { $set: { "fight.status": "running", "fight.round": 5 } })
+        expect((await load()).stamps.waves[wave]).toBe(asked.stamps.waves[wave])
+        const lia = (await live()).find((token) => token.kind === "character")!
+        await Tokens.updateOne({ id: lia.id }, { $set: { "live.position": cell(13, 10) } })
+        expect(await callWave(wave, { accept: true, seen: asked.stamps.waves[wave] }, 409)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
+        expect(await goblins()).toHaveLength(3)
+        expect(keys).toHaveLength(4)
+    })
+})
+
+describe("reforço com ficha faltando (F8)", () => {
+    it("não entra pela metade: espera a ficha, e então entram todos", async () => {
+        const { keys, wave } = await stage()
+        await edit({ type: "units", keys: [keys[2]!], patch: { waveId: wave } })
+        await start()
+        const { npcId } = (await load()).units[3]!
+        await castMembers().updateOne({ campaignId: world.id }, { $set: { "slots.3.npcId": null, "slots.3.state": "gone" } })
+        expect(await callWave(wave, {}, 409)).toMatchObject({ code: "SHEETS_MISSING" })
+        expect((await load()).waves[0]!.appliedAt).toBeNull()
+        expect(await goblins()).toHaveLength(2)
+        await castMembers().updateOne({ campaignId: world.id }, { $set: { "slots.3.npcId": npcId, "slots.3.state": "ready" } })
+        expect((await callWave(wave)).result).toMatchObject({ created: 2 })
+        expect((await load()).waves[0]!.appliedAt).not.toBeNull()
+    })
+})
+
+describe("a versão em jogo no Escudo (F9)", () => {
+    it("remover o trecho do roteiro não tira do mestre o encontro iniciado", async () => {
+        const { keys, wave } = await stage()
+        const { play: opened } = (await read(play("", "POST", { sessionId: ONE }), 201)) as { play: { id: string } }
+        await start()
+        const row = ((await read(script(ONE))) as SessionPrepDto).blocks.find((entry) => entry.id === block)!
+        await read(script(`${ONE}/blocks/${block}`, "POST", { type: "remove" }, { rev: row.revision }))
+        await read(api(`${ONE}/${block}`), 404)
+
+        const shield = (action = "", body?: unknown, rev?: number, status = 200) => read(api(`${ONE}/${block}${action && `/${action}`}?play=${opened.id}`, body ? "POST" : "GET", body, { rev }), status)
+        const seen = (await shield()) as EncounterDto
+        expect(seen).toMatchObject({ script: { title: "Emboscada" }, place: { title: "Portão" }, combat: { mine: true } })
+        expect(seen.units.map((unit) => [unit.key, unit.listed])).toEqual(keys.map((key) => [key, true]))
+        // O reforço continua reservado enquanto a partida usa a versão antiga.
+        await Tokens.create({ campaignId: world.id, sceneId, id: "d".repeat(24), live: null, base: null, draft: newToken({ kind: "npc", npcId: seen.units[3]!.npcId!, name: "Goblin 4" }, "d".repeat(24), 1, cell(1, 1), 1) })
+        await publishScene()
+        expect(await goblins()).toHaveLength(3)
+        const called = (await shield("wave", { operation: randomUUID(), seen: ((await shield()) as EncounterDto).stamps.waves[wave], waveId: wave, accept: false }, seen.revision)) as EncounterRunDto
+        expect(called.result).toMatchObject({ published: 1, combatants: 6 })
+        const shown = (await shield("reveal", { operation: randomUUID(), keys: [keys[2]] }, called.encounter.revision)) as EncounterRunDto
+        expect((await goblins()).find((token) => token.name === "Goblin 3")!.hidden).toBe(false)
+        expect(await shield("outcome", { outcome: { kind: "defeated", note: "" }, endCombat: true }, shown.encounter.revision)).toMatchObject({ outcome: { kind: "defeated" }, combat: { status: "ended" } })
+        await read(api(`${ONE}/${block}?play=${randomUUID()}`), 404)
+        await read(api(`${ONE}/${block}?play=${opened.id}`, "GET", undefined, { as: U.A }), 403)
     })
 })

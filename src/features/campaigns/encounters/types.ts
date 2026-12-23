@@ -30,6 +30,10 @@ export interface Outcome {
 export interface Started {
     /** Combate em que este encontro entrou. */
     combat: string
+    /** O combate já estava aberto: este encontro só entrou nele e não pode encerrá-lo. */
+    joined: boolean
+    /** Fichas que já foram para a mesa. As outras do plano continuam reservadas: publicar a cena não as mostra. */
+    npcIds: string[]
     sceneId: string
     at: Date
 }

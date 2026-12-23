@@ -1,4 +1,6 @@
+import type { EncounterDto } from "./dto"
 import type { Gap, Suggestion, Warning } from "./difficulty"
+import { entered } from "./lineup"
 import type { Issue } from "./placement"
 import type { Unit } from "./types"
 
@@ -62,6 +64,13 @@ export function issueText({ kind, name, other }: Issue): string {
 }
 
 export const suggestionText = ({ kind, names }: Suggestion) => `${kind === "out" ? "Deixe de fora" : "Traga de volta"}: ${listText(names.map(({ name, count }) => (count > 1 ? `${count}× ${name}` : name)))}`
+
+/** O que falta para poder iniciar; nulo: já dá. */
+export function startBlocker({ scene, units, waves }: Pick<EncounterDto, "scene" | "units" | "waves">): string | null {
+    if (!scene) return "Escolha a cena na preparação do encontro."
+    if (!scene.live) return "Publique a cena do encontro na mesa para iniciar."
+    return entered(units, waves).some((unit) => unit.npcId) ? null : "Prepare as fichas das criaturas no Elenco."
+}
 
 export interface UnitGroup {
     id: string

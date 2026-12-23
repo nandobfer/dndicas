@@ -16,7 +16,7 @@ O plano tem um documento por bloco (`_id` é o id do bloco), criado na primeira 
 restaurar uma versão ou diminuir a quantidade não apaga posições: a criatura sai da conta (`listed: false`) e volta se o roteiro voltar.
 
 A chave de uma criatura é `<participante do elenco>:<vaga>`: trocar a ficha não perde a posição. Criaturas que dividem a mesma ficha
-são um token e um combatente só (`distinct`, em `lineup.ts`).
+são um token e um combatente só, e contam uma vez na dificuldade, no primeiro momento em que entram (`formation`, em `lineup.ts`).
 
 ## Regras puras (`encounters/`)
 
@@ -26,15 +26,19 @@ são um token e um combatente só (`distinct`, em `lineup.ts`).
   - Aliados e neutros ficam fora da conta, e a tela diz isso. Se falta nível ou grupo, não há faixa; se falta ficha ou nível de
     desafio, o valor é "pelo menos". Nunca trate dado ausente como zero em silêncio.
   - O terreno muda a leitura em um grau e é uma escolha declarada do mestre. PV baixo, exaustão e condições são avisos, não contas.
-  - `suggest` propõe o menor ajuste. Nada muda sem o mestre aceitar, e reduzir só deixa a ficha de fora: não a apaga.
+  - `suggest` propõe o menor ajuste, medido pela mesma faixa que a tela mostra (com o terreno). Nada muda sem o mestre aceitar, e reduzir só deixa a ficha de fora: não a apaga.
 - `placement.ts`: conferência das posições. **Problemas** (fora do mapa, sobre parede, sobreposto) pedem que o mestre confirme;
   **avisos** (fora da casa, em obstáculo ou área de risco, sem linha com o grupo, oculto mas à vista, oculto com luz) só informam.
+  `landings` dá lugar a quem não tem posição: a entrada do grupo ou do reforço, ou o meio do mapa.
 - `lineup.ts`: junta plano, elenco e mesa, aplica as edições (`editPlan`) e diz quem entra em cada momento.
 
 ## Servidor (`server/encounters/`)
 
 `/api/campaigns/[id]/encounters/[sessionId]/[blockId]`, com `campaigns.play` e propriedade da campanha em toda chamada. Não há chave
 nova no Perfix: é a mesma cobertura do elenco. Simulação de outro usuário recebe 404. Todo `POST` leva `If-Match` com a revisão vista.
+
+`?play=<partida>` é usado pelo Escudo: o encontro é lido na versão do roteiro que a partida usa. Remover ou mover o trecho no roteiro
+de agora não tira do mestre o encontro em jogo. Sem o parâmetro, vale o roteiro atual.
 
 | Pedido | O que faz |
 | --- | --- |
@@ -43,15 +47,22 @@ nova no Perfix: é a mesma cobertura do elenco. Simulação de outro usuário re
 | `POST start` | põe os tokens na cena, monta o combate e rola a iniciativa dos inimigos |
 | `POST wave` | chama um reforço |
 | `POST reveal` | mostra os ocultos escolhidos |
-| `POST outcome` | registra ou desfaz o desfecho; encerra o combate só se pedido e se for o deste encontro |
+| `POST outcome` | registra ou desfaz o desfecho; encerra o combate só se pedido e se `combat.ends` |
 
 Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 
 - `operation` identifica o pedido. Repetir, em sequência ou em paralelo, devolve a resposta guardada em `runs`, sem duplicar nada.
 - A cena precisa estar na mesa. Iniciar não publica cena nem troca a cena ativa.
 - Token que já está na mesa fica onde está. O que existe só na preparação da cena é publicado com o mesmo id. O resto é criado.
+- `arrivalOf` (`load.ts`) calcula quem entra, onde e com que problemas, **já com os lugares automáticos**. A tela mostra e a transação
+  grava exatamente isso: não calcule posição em outro ponto.
+- `seen` é a impressão (`stamps`) do que a janela mostrou: combate, cena publicada, quem entra, lugares e problemas. Se mudou, o
+  servidor responde `CONFIRMATION_CHANGED` e o mestre confere de novo. A rodada do combate não entra na impressão.
+- O reforço entra inteiro ou não entra: com ficha faltando, a resposta é `SHEETS_MISSING`.
 - Quem está em outro andar não ganha um segundo token.
 - Com outro combate em curso, o servidor recusa (`COMBAT_OPEN`) até o mestre escolher entrar nele. Nunca encerra nem reinicia sozinho.
+- Entrar na luta de outro (`started.joined`) não dá posse dela. Só o encontro que abriu o combate, e que está sozinho nele, pode
+  encerrá-lo (`combat.ends`). Nos outros casos, o desfecho é registrado e o combate continua.
 - O combate fica montado, e o mestre começa a primeira rodada na janela de Combate, depois das rolagens dos jogadores.
 - Por padrão, uma rolagem de iniciativa vale para todas as criaturas iguais; o reforço usa a do grupo que já está em jogo.
 
@@ -59,12 +70,17 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 
 - Posições, reforços, áreas, notas e dificuldade nunca vão para token, cena, combate ou evento. O reforço não existe na mesa antes de
   ser chamado, nem como oculto.
+- **Publicar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
+  continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para publicar, duplicar e para a prévia como jogador.
+  `started.npcIds` guarda quem já entrou. Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token
+  que já estava à vista numa cena em jogo não some ao publicar de novo.
 - `campaigns.encounters.changed` vai só ao canal do mestre, com `{ campaignId }`. Auditoria e logs levam ação, contagens e códigos.
 - As áreas no mapa da mesa são desenhadas só no navegador do mestre (`encounters/areas.ts`). Não as leve para os desenhos da sala.
 
 ## Telas
 
-- `components/preparation/encounters/`: abre em **Preparar encontro**, no bloco do roteiro (`area=sessoes&roteiro=<id>&encontro=<bloco>`).
+- `components/preparation/encounters/`: abre em **Preparar encontro**, no bloco do roteiro (`area=sessoes&roteiro=<id>&encontro=<bloco>`). O início também
+  fica aqui, com a mesma confirmação do Escudo (`StartEncounter`).
 - `components/shield/EncounterActions.tsx`: dentro da cena, no [Escudo](campaign-shield.md). **Iniciar encontro** abre a confirmação com
   quem entra e, ao concluir, a janela de Combate. O gatilho e a rodada do reforço são lembretes: ele acende, mas só o mestre chama.
 - **Encerrar encontro** vale para derrota, rendição, retirada, acordo ou encontro evitado, mesmo sem luta.

@@ -49,6 +49,7 @@ const refused = (status: number, error: string, code: string) => Object.assign(n
 const S = "11111111-1111-4111-8111-111111111111"
 const B = "22222222-2222-4222-8222-222222222222"
 const W = "33333333-3333-4333-8333-333333333333"
+const SEEN = "a".repeat(64)
 const CAST = "44444444-4444-4444-8444-444444444444"
 const path = `/campaigns/c1/encounters/${S}/${B}`
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
@@ -81,8 +82,8 @@ beforeEach(() => {
         scene: { id: "cena1", name: "Ponte", width: 1000, height: 1000, image: "/mapa", live: true, stale: false, grid: { enabled: true, snap: true, x: 0, y: 0, size: 100, rotation: 0, color: "#fff", opacity: 0.5 } as never },
         lost: false,
         scenes: [{ id: "cena1", name: "Ponte", linked: true, open: true }],
-        issues: [], problems: { start: [], waves: {} },
-        combat: { status: "ended", mine: false, round: 0 },
+        issues: [], problems: { start: [], waves: {} }, stamps: { start: SEEN, waves: { [W]: SEEN } },
+        combat: { status: "ended", mine: false, ends: false, round: 0 },
         started: null, outcome: null,
     }
     http.get.mockImplementation(async (url: string) => {
@@ -185,6 +186,25 @@ describe("preparação do encontro", () => {
         await waitFor(() => expect(sent("edit")[1]!.body).toMatchObject({ wave: { id: W, round: 5, trigger: "Quando o alarme tocar" } }))
         expect(sent("edit")[1]!.body).not.toHaveProperty("wave.appliedAt")
     })
+    it("inicia daqui, sem o Escudo, com a mesma confirmação", async () => {
+        const opened = vi.fn()
+        const off = onOpenCombat("c1", opened)
+        await openPage()
+        fireEvent.click(screen.getByRole("button", { name: "Iniciar encontro" }))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        expect(dialog.getByText("8 tokens novos na cena")).toBeTruthy()
+        expect(http.post).not.toHaveBeenCalled()
+        fireEvent.click(dialog.getByRole("button", { name: "Iniciar encontro" }))
+        await waitFor(() => expect(opened).toHaveBeenCalledTimes(1))
+        expect(sent("start")).toMatchObject([{ seen: "4", body: { seen: SEEN, join: false, accept: false, benched: [] } }])
+        off()
+    })
+    it("diz o que falta para iniciar daqui", async () => {
+        dto.scene!.live = false
+        await openPage()
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Iniciar encontro" }).disabled).toBe(true)
+        expect(screen.getByText("Publique a cena do encontro na mesa para iniciar.")).toBeTruthy()
+    })
     it("explica a falha ao abrir", async () => {
         http.get.mockRejectedValue(refused(502, "Encontro indisponível. Tente novamente.", "X"))
         renderWithQueryClient(<EncounterPage campaign={campaign} navigation={{ go } as unknown as PreparationNavigation} sessionId={S} blockId={B} />)
@@ -217,7 +237,7 @@ describe("encontro no Escudo", () => {
         expect(dialog.getByText("1 token já na mesa continua onde está")).toBeTruthy()
         fireEvent.click(dialog.getByRole("button", { name: "Iniciar encontro" }))
         await waitFor(() => expect(opened).toHaveBeenCalledTimes(1))
-        expect(sent("start")[0]).toMatchObject({ seen: "4", body: { join: false, accept: false, benched: ["npc:n2"] } })
+        expect(sent("start")[0]).toMatchObject({ seen: "4", body: { seen: SEEN, join: false, accept: false, benched: ["npc:n2"] } })
         off()
     })
     it("repete o mesmo pedido depois de uma falha", async () => {
@@ -233,7 +253,7 @@ describe("encontro no Escudo", () => {
         expect(second!.body.operation).toBe(first!.body.operation)
     })
     it("com outro combate aberto, só entra nele depois de confirmar", async () => {
-        dto.combat = { status: "running", mine: false, round: 2 }
+        dto.combat = { status: "running", mine: false, ends: false, round: 2 }
         await openShield()
         fireEvent.click(screen.getByRole("button", { name: "Iniciar encontro" }))
         const dialog = within(await screen.findByRole("alertdialog"))
@@ -256,13 +276,59 @@ describe("encontro no Escudo", () => {
         dto.units[3] = goblin(4, { waveId: W })
         dto.waves = [wave()]
         dto.started = "2026-12-23T18:00:00Z"
-        dto.combat = { status: "running", mine: true, round: 3 }
+        dto.combat = { status: "running", mine: true, ends: true, round: 3 }
         await openShield()
         expect(screen.getByText("Está na hora")).toBeTruthy()
         expect(http.post).not.toHaveBeenCalled()
         fireEvent.click(screen.getByRole("button", { name: "Chamar Reforço 1" }))
         fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Chamar reforço" }))
-        await waitFor(() => expect(sent("wave")[0]!.body).toMatchObject({ waveId: W, accept: false }))
+        await waitFor(() => expect(sent("wave")[0]!.body).toMatchObject({ waveId: W, seen: SEEN, accept: false }))
+    })
+    it("o reforço com ficha faltando não pode ser chamado, e diz quem falta", async () => {
+        dto.units = [goblin(1), goblin(2, { waveId: W }), goblin(3, { waveId: W, npcId: null, name: "Guarda" })]
+        dto.waves = [wave()]
+        dto.started = "2026-12-23T18:00:00Z"
+        dto.combat = { status: "running", mine: true, ends: true, round: 1 }
+        await openShield()
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Chamar Reforço 1" }).disabled).toBe(true)
+        expect(screen.getByText(/Sem ficha: .*Prepare no Elenco/)).toBeTruthy()
+    })
+    it("se a mesa muda com a janela aberta, pede nova conferência e esquece o aceite", async () => {
+        dto.problems.start = [{ kind: "wall", key: `${CAST}:1`, name: "Goblin 1" }]
+        rejects = [refused(409, "A mesa mudou.", "CONFIRMATION_CHANGED")]
+        await openShield()
+        fireEvent.click(screen.getByRole("button", { name: "Iniciar encontro" }))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        const confirm = () => dialog.getByRole<HTMLButtonElement>("button", { name: "Iniciar encontro" })
+        fireEvent.click(dialog.getByLabelText("Iniciar assim mesmo"))
+        const next = "b".repeat(64)
+        dto = { ...dto, stamps: { ...dto.stamps, start: next } }
+        fireEvent.click(confirm())
+        fireEvent.click(await dialog.findByRole("button", { name: "Já conferi" }))
+        expect(confirm().disabled).toBe(true)
+        fireEvent.click(dialog.getByLabelText("Iniciar assim mesmo"))
+        fireEvent.click(confirm())
+        await waitFor(() => expect(sent("start")).toHaveLength(2))
+        expect(sent("start").map(({ body }) => (body as { seen: string }).seen)).toEqual([SEEN, next])
+    })
+    it("não oferece encerrar a luta em que o encontro só entrou", async () => {
+        dto.started = "2026-12-23T18:00:00Z"
+        dto.combat = { status: "running", mine: true, ends: false, round: 2 }
+        await openShield()
+        fireEvent.click(screen.getByRole("button", { name: "Encerrar encontro" }))
+        const dialog = within(await screen.findByRole("alertdialog"))
+        expect(dialog.queryByLabelText("Encerrar também o combate na mesa")).toBeNull()
+        expect(dialog.getByText(/O combate continua/)).toBeTruthy()
+        fireEvent.click(dialog.getByRole("button", { name: "Encerrar encontro" }))
+        await waitFor(() => expect(sent("outcome")[0]!.body).toMatchObject({ endCombat: false }))
+    })
+    it("com partida aberta, lê e conduz a versão que ela usa", async () => {
+        await openShield({ play: { play: { id: "partida-1" } } } as unknown as Partial<Shield>)
+        expect(http.get.mock.calls.find(([url]) => url === path)![1]).toMatchObject({ params: { play: "partida-1" } })
+        fireEvent.click(screen.getByRole("button", { name: "Encerrar encontro" }))
+        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Encerrar encontro" }))
+        await waitFor(() => expect(sent("outcome")).toHaveLength(1))
+        expect(http.post.mock.calls[0]![2]).toMatchObject({ params: { play: "partida-1" } })
     })
     it("revela só quem está oculto na mesa", async () => {
         dto.units[0] = goblin(1, { tokenId: "t1", veiled: true })

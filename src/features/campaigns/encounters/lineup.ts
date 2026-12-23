@@ -103,15 +103,28 @@ export function editPlan(before: EncounterPlan, command: EncounterCommand, { nam
     }
 }
 
+/**
+ * Quem joga o encontro. Uma ficha pode estar em duas linhas do roteiro: é um token e um combatente só, no primeiro momento em que ela
+ * entra. A conta da dificuldade, a conferência e a mesa partem todas daqui. Quem ainda não tem ficha conta por si.
+ */
+export function formation<T extends Pick<Unit, "npcId" | "listed" | "out" | "waveId">>(units: readonly T[], waves: readonly { id: string }[]): T[] {
+    const moment = new Map([null, ...waves.map((wave) => wave.id)].map((id, i) => [id, i]))
+    const at = (unit: T) => moment.get(unit.waveId) ?? Infinity
+    const playing = units.filter((unit) => unit.listed && !unit.out)
+    const first = new Map<string, T>()
+    for (const unit of playing) {
+        const known = unit.npcId ? first.get(unit.npcId) : undefined
+        if (unit.npcId && (!known || at(unit) < at(known))) first.set(unit.npcId, unit)
+    }
+    return playing.filter((unit) => !unit.npcId || first.get(unit.npcId) === unit)
+}
 /** Já fazem parte do encontro: as do início e as de reforços que entraram. */
 export const entered = (units: readonly Unit[], waves: readonly { id: string; appliedAt: unknown }[]) =>
-    units.filter((unit) => unit.listed && !unit.out && (unit.waveId === null || waves.some((wave) => wave.id === unit.waveId && wave.appliedAt)))
-export const inWave = (units: readonly Unit[], waveId: string) => units.filter((unit) => unit.listed && !unit.out && unit.waveId === waveId)
+    formation(units, waves).filter((unit) => unit.waveId === null || waves.some((wave) => wave.id === unit.waveId && wave.appliedAt))
+export const inWave = (units: readonly Unit[], waves: readonly { id: string }[], waveId: string) => formation(units, waves).filter((unit) => unit.waveId === waveId)
 /** Quem disputa a iniciativa. O neutro entra na cena, mas não no combate; quem está a 0 PV só entra se o mestre marcar. */
 export const fights = (unit: Pick<Unit, "side">) => unit.side !== "neutral"
 export const downed = (row: Pick<Unit | Hero, "hp">) => !!row.hp && row.hp.current <= 0
-/** Uma ficha pode estar em duas linhas do roteiro: um token só. */
-export const distinct = (units: readonly Unit[]) => units.filter((unit, i) => unit.npcId && units.findIndex((other) => other.npcId === unit.npcId) === i)
 
 /** O encontro está valendo na mesa agora? */
 export type Stage = "ready" | "running" | "resolved"

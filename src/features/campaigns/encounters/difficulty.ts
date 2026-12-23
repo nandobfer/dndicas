@@ -1,4 +1,5 @@
 import { DIFFICULTIES, RATINGS, type Difficulty, type Rating, type Terrain } from "./constants"
+import { formation } from "./lineup"
 import type { Hero, Unit } from "./types"
 
 /**
@@ -20,7 +21,8 @@ export function rate(xp: number, budget: Budget): Rating {
     if (xp * 2 < budget.low) return "below"
     return DIFFICULTIES.find((difficulty) => xp <= budget[difficulty]) ?? "above"
 }
-const shift = (rating: Rating, by: number): Rating => RATINGS[Math.min(RATINGS.length - 1, Math.max(0, RATINGS.indexOf(rating) + by))]!
+/** A faixa que a tela mostra: a da conta com o ajuste do terreno declarado pelo mestre. */
+const adjust = (rating: Rating, terrain: Terrain): Rating => RATINGS[Math.min(RATINGS.length - 1, Math.max(0, RATINGS.indexOf(rating) + (terrain === "party" ? -1 : terrain === "enemies" ? 1 : 0)))]!
 
 export type Gap = { kind: "party" } | { kind: "level" | "sheet" | "cr"; names: string[] }
 export type Warning =
@@ -43,8 +45,9 @@ export interface Stage {
 }
 export interface Assessment {
     budget: Budget | null
+    terrain: Terrain
     stages: Stage[]
-    counted: { heroes: Hero[]; enemies: Unit[]; outside: Unit[] }
+    counted: { heroes: Hero[]; enemies: Unit[]; outside: Unit[]; /** A mesma ficha em mais de uma linha: conta uma vez. */ repeated: string[] }
     gaps: Gap[]
     warnings: Warning[]
 }
@@ -52,7 +55,7 @@ const crValue = (cr: string) => (cr.includes("/") ? Number(cr.split("/")[0]) / N
 const unique = (names: string[]) => [...new Set(names)]
 
 export function assess(units: readonly Unit[], heroes: readonly Hero[], waves: readonly { id: string }[], terrain: Terrain): Assessment {
-    const playing = units.filter((unit) => unit.listed && !unit.out)
+    const playing = formation(units, waves)
     const enemies = playing.filter((unit) => unit.side === "enemy")
     const party = heroes.filter((hero) => !hero.out)
     const known = party.flatMap((hero) => (hero.level === null ? [] : [hero.level]))
@@ -71,7 +74,7 @@ export function assess(units: readonly Unit[], heroes: readonly Hero[], waves: r
         const rows = enemies.filter((unit) => entered.has(unit.waveId))
         const xp = rows.reduce((sum, unit) => sum + (unit.xp ?? 0), 0)
         const rating = budget && complete ? rate(xp, budget) : null
-        return { waveId, xp, enemies: rows.length, rating, adjusted: rating && shift(rating, terrain === "party" ? -1 : terrain === "enemies" ? 1 : 0), partial: rows.some((unit) => unit.xp === null) }
+        return { waveId, xp, enemies: rows.length, rating, adjusted: rating && adjust(rating, terrain), partial: rows.some((unit) => unit.xp === null) }
     })
 
     const warnings: Warning[] = []
@@ -89,7 +92,8 @@ export function assess(units: readonly Unit[], heroes: readonly Hero[], waves: r
     about("hurt", party.filter((hero) => hero.hp && hero.hp.current > 0 && hero.hp.current * 2 <= hero.hp.max))
     about("tired", party.filter((hero) => hero.exhaustion > 0))
     about("afflicted", party.filter((hero) => hero.conditions.length > 0))
-    return { budget, stages, counted: { heroes: party, enemies, outside: playing.filter((unit) => unit.side !== "enemy") }, gaps, warnings }
+    const repeated = unique(units.filter((unit) => unit.listed && !unit.out && !playing.includes(unit)).map((unit) => unit.name))
+    return { budget, terrain, stages, counted: { heroes: party, enemies, outside: playing.filter((unit) => unit.side !== "enemy"), repeated }, gaps, warnings }
 }
 
 export interface Suggestion {
@@ -105,27 +109,33 @@ export interface Suggestion {
  * aumentar traz de volta quem já foi deixado de fora. Nada muda sem o mestre aceitar.
  */
 export function suggest(units: readonly Unit[], assessment: Assessment, target: Difficulty): Suggestion | null {
-    const { budget, counted, gaps } = assessment
+    const { budget, counted, gaps, terrain } = assessment
     if (!budget || gaps.length) return null
     const total = counted.enemies.reduce((sum, unit) => sum + unit.xp!, 0)
-    const now = rate(total, budget)
+    // A mesma leitura que a tela mostra: o terreno já pode ter posto o encontro na meta.
+    const read = (xp: number) => adjust(rate(xp, budget), terrain)
+    const goal = RATINGS.indexOf(target)
+    const now = read(total)
     if (now === target || !counted.enemies.length) return null
-    const over = RATINGS.indexOf(now) > RATINGS.indexOf(target)
-    const pool = (over ? counted.enemies : units.filter((unit) => unit.listed && unit.out && unit.side === "enemy" && unit.xp !== null))
+    const over = RATINGS.indexOf(now) > goal
+    const present = units.filter((unit) => unit.listed && !unit.out)
+    const spare = units.filter((unit, i) => unit.listed && unit.out && unit.side === "enemy" && unit.xp !== null && !present.some((row) => row.npcId === unit.npcId) && !units.slice(0, i).some((row) => row.listed && row.out && row.side === "enemy" && row.npcId === unit.npcId))
+    const pool = (over ? counted.enemies : spare)
         .filter((unit) => unit.xp! > 0)
         // Reforço primeiro: o começo do encontro muda o menos possível.
         .sort((a, b) => Number(!!b.waveId) - Number(!!a.waveId) || b.xp! - a.xp! || b.key.localeCompare(a.key))
-    const floor = Math.min(...DIFFICULTIES.filter((row) => RATINGS.indexOf(row) >= RATINGS.indexOf(target)).map((row) => budget[row]))
     let xp = total
     const picked: Unit[] = []
     for (const unit of pool) {
-        if (rate(xp, budget) === target) break
+        if (read(xp) === target) break
         const next = xp + (over ? -unit.xp! : unit.xp!)
-        if (over ? rate(next, budget) === "below" || counted.enemies.length - picked.length === 1 : next > floor) continue
+        if (over ? read(next) === "below" || counted.enemies.length - picked.length === 1 : RATINGS.indexOf(read(next)) > goal) continue
         xp = next
         picked.push(unit)
     }
     if (!picked.length) return null
     const names = unique(picked.map((unit) => unit.name)).map((name) => ({ name, count: picked.filter((unit) => unit.name === name).length }))
-    return { kind: over ? "out" : "in", keys: picked.map((unit) => unit.key), names, xp, rating: rate(xp, budget) }
+    // Para sair, a ficha sai de todas as linhas em que está.
+    const keys = over ? picked.flatMap((unit) => present.filter((row) => row === unit || (unit.npcId && row.npcId === unit.npcId)).map((row) => row.key)) : picked.map((unit) => unit.key)
+    return { kind: over ? "out" : "in", keys, names, xp, rating: read(xp) }
 }

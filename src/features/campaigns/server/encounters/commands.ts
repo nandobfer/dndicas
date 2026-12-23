@@ -24,8 +24,8 @@ export async function saveEncounter(doc: EncounterDoc, session: ClientSession) {
 }
 
 /** Uma mudança no plano. Não toca na mesa: só iniciar, chamar reforço e revelar fazem isso. */
-export async function editEncounter(master: Master, sessionId: string, blockId: string, revision: number, command: EncounterCommand) {
-    const script = await readEncounterScript(master, sessionId, blockId)
+export async function editEncounter(master: Master, sessionId: string, blockId: string, revision: number, command: EncounterCommand, playId: string | null = null) {
+    const script = await readEncounterScript(master, sessionId, blockId, playId)
     await ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session) => {
         const { doc, units, heroes, scene, fight } = await loadEncounter(master, sessionId, blockId, script, session)
         if (doc.revision !== revision) throw encounterConflict()
@@ -45,14 +45,17 @@ export async function editEncounter(master: Master, sessionId: string, blockId: 
     await notifyEncounters(master.campaignId, master.userId)
 }
 
-/** Registra como terminou, com ou sem luta, ou desfaz o registro. O combate só encerra se for o deste encontro e o mestre pedir. */
-export async function settleEncounter(master: Master, sessionId: string, blockId: string, revision: number, { outcome, endCombat }: OutcomeInput) {
-    const script = await readEncounterScript(master, sessionId, blockId)
+/**
+ * Registra como terminou, com ou sem luta, ou desfaz o registro. O combate só encerra se o mestre pedir e se este encontro o abriu e está
+ * sozinho nele: quem entrou na luta de outro sai dela sem acabar com ela.
+ */
+export async function settleEncounter(master: Master, sessionId: string, blockId: string, revision: number, { outcome, endCombat }: OutcomeInput, playId: string | null = null) {
+    const script = await readEncounterScript(master, sessionId, blockId, playId)
     const ended = await ownerTransaction(master.campaignId, master.userId, async ({ campaignId }, session) => {
-        const { doc, fight } = await loadEncounter(master, sessionId, blockId, script, session)
+        const { doc, fight, ends } = await loadEncounter(master, sessionId, blockId, script, session)
         if (doc.revision !== revision) throw encounterConflict()
-        const end = endCombat && isMine(doc, fight)
-        if (endCombat && !end) throw new DomainError(409, "O combate aberto não é deste encontro.", "COMBAT_CHANGED")
+        const end = endCombat && ends
+        if (endCombat && !end) throw new DomainError(409, "O combate aberto não é só deste encontro. Encerre-o na janela de Combate.", "COMBAT_CHANGED")
         if (end) {
             const before = { status: fight.status, encounter: fight.encounter, round: fight.round, slots: [...fight.slots] }
             const ids = (kind: string) => before.slots.flatMap(({ key }) => (key.startsWith(`${kind}:`) ? [key.split(":")[1]!] : []))

@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/opex/button"
 import { apiErrorMessage } from "@/lib/api"
 import { OUTCOME_LABELS } from "../../../encounters/constants"
 import { stageOf } from "../../../encounters/lineup"
+import { startBlocker } from "../../../encounters/view"
 import { useCampaignEncounter, useEncounterActions } from "../../../hooks/useCampaignEncounters"
 import type { Campaign } from "../../../types"
+import { StartEncounter } from "../../shield/StartEncounterDialog"
 import { WindowTabs } from "../../window"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { PreparationToolbar } from "../PreparationToolbar"
@@ -19,7 +21,7 @@ import { EncounterSkeleton } from "./EncounterSkeleton"
 
 type Tab = "dificuldade" | "mapa" | "conducao"
 
-/** Um encontro do roteiro pronto para jogar (DND-137): dificuldade, posições e condução. Iniciar é no Escudo. */
+/** Um encontro do roteiro pronto para jogar (DND-137): dificuldade, posições, condução e o início, com ou sem o Escudo aberto. */
 export function EncounterPage({ campaign, navigation, sessionId, blockId }: { campaign: Campaign; navigation: PreparationNavigation; sessionId: string; blockId: string }) {
     const query = useCampaignEncounter(campaign.id, sessionId, blockId)
     const actions = useEncounterActions(campaign.id, sessionId, blockId)
@@ -55,8 +57,9 @@ export function EncounterPage({ campaign, navigation, sessionId, blockId }: { ca
                         {stage === "resolved" && <span className="rounded-full border border-white/20 px-2.5 py-0.5 text-xs text-white/70">Resolvido: {OUTCOME_LABELS[dto.outcome!.kind]}</span>}
                     </>
                 }
+                actions={stage === "ready" && <StartEncounter dto={dto} actions={actions} />}
             />
-            <p className="text-sm text-white/60">Para jogar, abra esta cena no Escudo e escolha “Iniciar encontro”.</p>
+            {stage === "ready" && <p className="text-sm text-white/60">{startBlocker(dto) ?? "Tudo pronto para iniciar aqui ou no Escudo. Reforços, ocultos e desfecho ficam no Escudo."}</p>}
             <WindowTabs<Tab>
                 label="Partes do encontro"
                 active={tab}

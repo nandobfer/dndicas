@@ -1,13 +1,16 @@
+import { createHash } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { getMonsterXp } from "@/features/monsters/utils/monster-calculations"
 import { resolveBlockingSegments } from "../../barriers/geometry"
 import { spatialIndex } from "../../barriers/collision"
+import { pairSeeds, seedsOf } from "../../cast/match"
 import { tokenSide } from "../../cast/token-size"
 import type { Fight } from "../../combat/schema"
 import { emptyFight } from "../../combat/rules"
-import { distinct, emptyPlan } from "../../encounters/lineup"
-import { checkPlacement, isProblem, type Issue, type Piece, type Walls } from "../../encounters/placement"
-import type { Hero, Unit } from "../../encounters/types"
+import { emptyPlan, fights, formation } from "../../encounters/lineup"
+import { centerOf, checkPlacement, isProblem, landings, type Issue, type Piece, type Walls } from "../../encounters/placement"
+import type { Hero, Unit, Wave } from "../../encounters/types"
+import type { Point } from "../../maps/geometry"
 import type { Dimensions, Grid } from "../../maps/schema"
 import { CampaignModel, MemberModel } from "../../models"
 import { castMembers, type CastMemberDoc } from "../../models/cast"
@@ -18,7 +21,6 @@ import { Characters, Npcs } from "../../models/preparation"
 import { Scenes } from "../../models/scenes"
 import { sessionBlocks } from "../../models/session-prep"
 import { Tokens, type Row } from "../../models/tokens"
-import type { PlanNode } from "../../plan/types"
 import type { PrepContentOf } from "../../session-prep/schema"
 import type { Token } from "../../tokens/schema"
 import { visible } from "../../tokens/permissions"
@@ -27,7 +29,11 @@ import { syncCast } from "../cast/sync"
 import { userLabels } from "../dto"
 import { floorsOf, type Floor } from "../floors/access"
 import type { Master } from "../materials/access"
+import { contentOf } from "../plan/plan"
+import { planDocOf } from "../chapters/round"
+import { loadPlay } from "../plays/access"
 import { blockMissing } from "../session-prep/access"
+import { loadPrepVersion } from "../session-prep/versions"
 
 /** Junta roteiro, elenco, plano e mesa de um encontro (DND-137). A mesma leitura serve à tela e à transação de início. */
 
@@ -39,9 +45,39 @@ export interface Script {
     sceneId: string | null
     members: CastMemberDoc[]
     linked: Set<string>
+    /** Versão do roteiro em jogo no Escudo: as criaturas dela valem mesmo que o roteiro de agora as tenha perdido. */
+    frozen: boolean
 }
-/** Confere o elenco com o roteiro antes de tudo: quem entrou ou saiu do bloco já aparece certo aqui. */
-export async function readEncounterScript(master: Master, sessionId: string, blockId: string): Promise<Script> {
+/** O encontro como está na versão que a partida usa. Nulo: a partida não tem roteiro guardado, e vale o de agora. */
+async function readPlayScript(master: Master, sessionId: string, blockId: string, playId: string): Promise<Script | null> {
+    const { campaignId } = master
+    const play = await loadPlay(campaignId, playId)
+    if (play.sessionId !== sessionId) throw blockMissing()
+    const { version } = play.versions.at(-1)!
+    if (version === null) return null
+    const { scenes, blocks } = await loadPrepVersion(campaignId, sessionId, version)
+    const block = blocks.find((row) => row.id === blockId && !row.removed)
+    if (block?.content.kind !== "encounter") throw blockMissing()
+    const content = contentOf(await planDocOf(campaignId))
+    // A sessão pode ter saído do plano: o elenco dela continua guardado.
+    const members = content.nodes.some((node) => node.id === sessionId && node.kind === "session") ? (await syncCast(master, sessionId)).members : await castMembers().find({ campaignId, sessionId }).sort({ listed: -1, order: 1, _id: 1 }).toArray()
+    const seeds = seedsOf(blocks).filter((seed) => seed.places.some((place) => place.blockId === blockId && place.kind === "encounter"))
+    const scene = scenes.find((row) => row.id === block.sceneId)
+    // As cenas da mesa ligadas são as de agora, como no resto do Escudo.
+    const links = scenes.map((row) => (content.nodes.find((node) => node.id === row.id) ?? row).sceneId ?? null)
+    return {
+        content: block.content,
+        place: scene ? { id: scene.id, title: scene.title } : null,
+        sceneId: scene ? links[scenes.indexOf(scene)]! : null,
+        members: pairSeeds(seeds, members.map((doc) => ({ id: doc._id, key: doc.key, name: doc.name, entryId: doc.entryId, places: doc.places, doc }))).flatMap(({ member }) => member?.doc ?? []),
+        linked: new Set(links.flatMap((id) => id ?? [])),
+        frozen: true,
+    }
+}
+/** Confere o elenco com o roteiro antes de tudo: quem entrou ou saiu do bloco já aparece certo aqui. Com `playId`, vale a versão em jogo. */
+export async function readEncounterScript(master: Master, sessionId: string, blockId: string, playId: string | null = null): Promise<Script> {
+    const played = playId && (await readPlayScript(master, sessionId, blockId, playId))
+    if (played) return played
     const { members, scenes } = await syncCast(master, sessionId)
     const block = await sessionBlocks().findOne({ _id: blockId, campaignId: master.campaignId, removed: { $ne: true } })
     const scene = scenes.find((row) => row.id === block?.sceneId)
@@ -51,7 +87,8 @@ export async function readEncounterScript(master: Master, sessionId: string, blo
         place: scene ? { id: scene.id, title: scene.title } : null,
         sceneId: scene?.sceneId ?? null,
         members: members.filter((doc) => doc.places.some((place) => place.blockId === blockId && place.kind === "encounter")),
-        linked: new Set(scenes.flatMap((row: PlanNode) => row.sceneId ?? [])),
+        linked: new Set(scenes.flatMap((row) => row.sceneId ?? [])),
+        frozen: false,
     }
 }
 
@@ -64,6 +101,8 @@ export interface SceneState extends Dimensions {
     floor: Floor | null
     mapKey: string
     walls: Walls
+    /** Muda a cada alteração publicada de paredes e portas. */
+    wallStamp: string
     rows: Row[]
 }
 const mapKeyOf = (sceneId: string, mapVersionId: string, { size, x, y, rotation }: Grid) => [sceneId, mapVersionId, size, x, y, rotation].join(":")
@@ -79,8 +118,8 @@ async function loadScene(campaignId: string, sceneId: string, floors: readonly F
     if (!map) return null
     const barriers = await loadBarriers({ campaignId, sceneId }, session ?? undefined)
     const segments = resolveBlockingSegments(floor ? barriers.live : (barriers.draft ?? barriers.live))
-    const rows = await Tokens.find({ campaignId, sceneId }).select("id live base draft").session(session).lean<Row[]>()
-    return { id: sceneId, name: scene.name, width: map.width, height: map.height, grid, mapId, mapVersionId, floor, mapKey: mapKeyOf(sceneId, mapVersionId, grid), walls: segments.length ? spatialIndex(segments) : null, rows }
+    const rows = await Tokens.find({ campaignId, sceneId }).select("id live base draft").sort({ _id: 1 }).session(session).lean<Row[]>()
+    return { id: sceneId, name: scene.name, width: map.width, height: map.height, grid, mapId, mapVersionId, floor, mapKey: mapKeyOf(sceneId, mapVersionId, grid), walls: segments.length ? spatialIndex(segments) : null, wallStamp: barriers.stamp ?? "", rows }
 }
 
 const refOf = (token: Token | null | undefined) => (token?.kind === "npc" ? `npc:${token.npcId}` : token?.kind === "character" ? `character:${token.characterId}` : null)
@@ -108,7 +147,11 @@ export interface EncounterState {
     scene: SceneState | null
     lost: boolean
     floors: Floor[]
+    /** Publicação da mesa: muda quando o mestre publica uma cena. */
+    table: number
     fight: Fight
+    /** O combate aberto é só deste encontro: resolver pode encerrá-lo. */
+    ends: boolean
 }
 export async function loadEncounter(master: Master, sessionId: string, blockId: string, script: Script, session: Session = null): Promise<EncounterState> {
     const { campaignId } = master
@@ -123,7 +166,10 @@ export async function loadEncounter(master: Master, sessionId: string, blockId: 
     const elsewhere = new Set((others.length && scene?.floor ? await Tokens.find({ campaignId, sceneId: { $in: others } }).select("live").session(session).lean<Row[]>() : []).flatMap((row) => refOf(row.live) ?? []))
 
     // Na transação valem as vagas de agora, e não as lidas antes dela.
-    const cast = session ? await castMembers().find({ campaignId, _id: { $in: script.members.map((member) => member._id) } }, { session }).sort({ order: 1, _id: 1 }).toArray() : script.members
+    const cast = session ? await castMembers().find({ campaignId, _id: { $in: script.members.map((member) => member._id) } }, { session }).toArray() : script.members
+    // Na mesma ordem da leitura da tela: o lugar de quem não tem posição depende dela.
+    const rank = new Map(script.members.map((member, i) => [member._id, i]))
+    cast.sort((a, b) => rank.get(a._id)! - rank.get(b._id)!)
     const slots = cast.flatMap((member) => member.slots.map((slot) => ({ member, slot })))
     const npcs = new Map(
         (await Npcs.find({ campaignId, active: true, _id: { $in: slots.flatMap(({ slot }) => slot.npcId ?? []) } }).select("statBlock hpCurrent hpMax conditions controllerMemberId sourceKind sourceId").session(session).lean()).map((row) => [String(row._id), row]),
@@ -151,7 +197,7 @@ export async function loadEncounter(master: Master, sessionId: string, blockId: 
             slot: slot.n,
             name,
             npcId: npc ? slot.npcId : null,
-            listed: member.listed,
+            listed: script.frozen || member.listed,
             out: plan?.out ?? false,
             waveId: plan?.waveId ?? null,
             side: plan?.side ?? (npc?.controllerMemberId ? "ally" : "enemy"),
@@ -203,25 +249,67 @@ export async function loadEncounter(master: Master, sessionId: string, blockId: 
     })
 
     const fight = (await Combats.findOne({ campaignId }).session(session).lean())?.fight ?? emptyFight()
-    return { doc, fresh: !stored, units, heroes, labels, delegated, scene, lost: !!doc.sceneId && !scene, floors, fight }
+    const mine = isMine(doc, fight)
+    const shared = mine && !doc.started!.joined && (await encounters().countDocuments({ campaignId, _id: { $ne: blockId }, "started.combat": fight.encounter, outcome: null }, session ? { session } : {})) > 0
+    return { doc, fresh: !stored, units, heroes, labels, delegated, scene, lost: !!doc.sceneId && !scene, floors, table: campaign?.table?.version ?? 0, fight, ends: mine && !doc.started!.joined && !shared }
 }
 
 /** Confere estas criaturas e estes personagens entre si e com as outras criaturas que já ocupam o mapa. */
 export function issuesOf(units: readonly Unit[], heroes: readonly Hero[], { scene, doc, ...all }: Pick<EncounterState, "scene" | "doc" | "units" | "heroes">): Issue[] {
     if (!scene) return []
-    const own = new Set([...all.units, ...all.heroes].flatMap((row) => row.tokenId ?? row.draftId ?? []))
+    const party = heroes.filter((row) => !row.out && row.position)
+    const foes = formation(units, doc.waves).filter((row) => row.position)
+    // Na mesa, quem ficou fora do encontro também ocupa lugar.
+    const own = new Set((scene.floor ? [...foes, ...party] : [...all.units, ...all.heroes]).flatMap((row) => row.tokenId ?? row.draftId ?? []))
     const strangers = scene.rows.flatMap((row): Piece[] => {
         const token = scene.floor || row.draft === undefined ? row.live : row.draft
         return !token || own.has(token.id) || (token.kind !== "npc" && token.kind !== "character") ? [] : [{ key: `token:${token.id}`, name: token.name, position: token.position, size: token.size.width, hero: false, hidden: !visible(token), lit: false }]
     })
-    const party = heroes.flatMap((row): Piece[] => (row.out || !row.position ? [] : [{ key: row.characterId, name: row.name, position: row.position, size: 1, hero: true, hidden: false, lit: false }]))
-    const foes = distinct(units).flatMap((row): Piece[] => (!row.listed || row.out || !row.position ? [] : [{ key: row.key, name: row.name, position: row.position, size: row.size, hero: false, hidden: row.tokenId ? row.veiled : row.hidden, lit: row.lit }]))
-    return checkPlacement({ pieces: [...strangers, ...party, ...foes], areas: doc.areas, map: scene, walls: scene.walls }).filter((issue) => !issue.key.startsWith("token:"))
+    const pieces = [
+        ...party.map((row) => ({ settled: !!row.tokenId, piece: { key: row.characterId, name: row.name, position: row.position!, size: 1, hero: true, hidden: false, lit: false } })),
+        ...foes.map((row) => ({ settled: !!row.tokenId, piece: { key: row.key, name: row.name, position: row.position!, size: row.size, hero: false, hidden: row.tokenId ? row.veiled : row.hidden, lit: row.lit } })),
+    ]
+    // Quem ainda vai entrar por último: a sobreposição é apontada nele, e não em quem já está na mesa.
+    pieces.sort((a, b) => Number(b.settled) - Number(a.settled))
+    return checkPlacement({ pieces: [...strangers, ...pieces.map(({ piece }) => piece)], areas: doc.areas, map: scene, walls: scene.walls }).filter((issue) => !issue.key.startsWith("token:"))
 }
-/** Problemas de quem ainda vai para a mesa: quem já está nela não impede o pedido. */
-export function problemsOf(entering: readonly Unit[], heroes: readonly Hero[], state: EncounterState) {
-    const fresh = new Set([...entering.filter((unit) => !unit.tokenId).map((unit) => unit.key), ...heroes.filter((hero) => !hero.tokenId).map((hero) => hero.characterId)])
-    const present = state.units.filter((unit) => unit.tokenId && !entering.some((row) => row.key === unit.key))
-    return issuesOf([...present, ...entering], state.heroes.filter((hero) => hero.tokenId || heroes.includes(hero)), state).filter((issue) => isProblem(issue) && fresh.has(issue.key))
+
+/** Quem este pedido leva para a mesa e onde. A janela confere e a transação grava exatamente isto. */
+export interface Arrival {
+    units: Unit[]
+    heroes: Hero[]
+    /** Só os que ainda não estão na mesa. */
+    absent: { units: Unit[]; heroes: Hero[] }
+    spots: Map<string, Point>
+    problems: Issue[]
+    /** Impressão do que a confirmação mostra: combate, cena publicada, quem entra, onde e com que problemas. */
+    stamp: string
 }
-export const isMine = (doc: Pick<EncounterDoc, "started">, fight: Fight) => fight.status !== "ended" && doc.started?.combat === fight.encounter
+export function arrivalOf(state: EncounterState, entering: readonly Unit[], heroes: readonly Hero[], wave: Pick<Wave, "id" | "entryId"> | null = null): Arrival {
+    const { scene, doc, fight } = state
+    const units = entering.filter((unit) => unit.npcId)
+    const absent = { units: units.filter((unit) => !unit.tokenId && !unit.elsewhere), heroes: heroes.filter((hero) => !hero.tokenId && !hero.elsewhere) }
+    const entry = wave && doc.areas.find((area) => area.id === wave.entryId)
+    const spots = scene
+        ? landings({ heroes: absent.heroes.map(({ characterId, position }) => ({ key: characterId, size: 1, position })), foes: absent.units, map: scene, party: doc.areas.find((area) => area.kind === "party"), entry: entry ? centerOf(entry) : null })
+        : new Map<string, Point>()
+    const at = absent.units.map((unit) => ({ ...unit, position: spots.get(unit.key) ?? null }))
+    const group = absent.heroes.map((hero) => ({ ...hero, position: spots.get(hero.characterId) ?? null }))
+    const present = formation(state.units, doc.waves).filter((unit) => unit.tokenId)
+    const problems = issuesOf([...present, ...at], [...state.heroes.filter((hero) => hero.tokenId), ...group], state).filter((issue) => isProblem(issue) && spots.has(issue.key))
+    const shown = [
+        scene && [scene.id, scene.mapKey, !!scene.floor, state.table],
+        fight.status === "ended" ? null : [fight.encounter, isMine(doc, fight)],
+        wave?.id ?? null,
+        units.map((unit) => [unit.key, unit.npcId, unit.tokenId, unit.draftId, unit.elsewhere, fights(unit), !unit.tokenId && unit.hidden, spots.get(unit.key) ?? null]),
+        heroes.map((hero) => [hero.characterId, hero.tokenId, hero.draftId, hero.elsewhere, spots.get(hero.characterId) ?? null]),
+        problems,
+        // Aceitar uma colisão vale para as paredes que estavam lá.
+        problems.length ? scene!.wallStamp : null,
+    ]
+    return { units, heroes: [...heroes], absent, spots, problems, stamp: createHash("sha256").update(JSON.stringify(shown)).digest("hex") }
+}
+/** Este encontro está no combate aberto, por tê-lo criado ou por ter entrado nele. */
+export function isMine(doc: Pick<EncounterDoc, "started">, fight: Fight) {
+    return fight.status !== "ended" && doc.started?.combat === fight.encounter
+}

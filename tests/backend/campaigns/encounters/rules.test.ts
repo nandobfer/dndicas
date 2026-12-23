@@ -2,15 +2,15 @@ import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { spatialIndex } from "@/features/campaigns/barriers/collision"
 import { assess, partyBudget, rate, suggest } from "@/features/campaigns/encounters/difficulty"
-import { dueWaves, editPlan, emptyPlan, entered, inWave, stageOf, type EditContext } from "@/features/campaigns/encounters/lineup"
-import { checkPlacement, clearLine, isProblem, spread, type Piece } from "@/features/campaigns/encounters/placement"
+import { dueWaves, editPlan, emptyPlan, entered, formation, inWave, stageOf, type EditContext } from "@/features/campaigns/encounters/lineup"
+import { checkPlacement, clearLine, isProblem, landings, spread, type Piece } from "@/features/campaigns/encounters/placement"
 import type { Area } from "@/features/campaigns/encounters/schema"
 import type { Hero, Unit } from "@/features/campaigns/encounters/types"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 
 const hero = (level: number | null, over: Partial<Hero> = {}): Hero => ({ characterId: "a".repeat(24), name: "Lia", owner: "Ana", level, out: false, hp: { current: 10, max: 10 }, exhaustion: 0, conditions: [], position: null, tokenId: null, draftId: null, elsewhere: false, ...over })
 const CAST = "11111111-1111-4111-8111-111111111111"
-const unit = (slot: number, xp: number | null = 50, over: Partial<Unit> = {}): Unit => ({ key: `${CAST}:${slot}`, castId: CAST, slot, name: "Goblin", npcId: "b".repeat(24), listed: true, out: false, waveId: null, side: "enemy", hidden: false, position: null, size: 1, kin: "monster:goblin", cr: xp === null ? null : "1/4", xp, hp: { current: 7, max: 7 }, conditions: [], lit: false, tokenId: null, draftId: null, veiled: false, elsewhere: false, ...over })
+const unit = (slot: number, xp: number | null = 50, over: Partial<Unit> = {}): Unit => ({ key: `${CAST}:${slot}`, castId: CAST, slot, name: "Goblin", npcId: String(slot).padStart(24, "b"), listed: true, out: false, waveId: null, side: "enemy", hidden: false, position: null, size: 1, kin: "monster:goblin", cr: xp === null ? null : "1/4", xp, hp: { current: 7, max: 7 }, conditions: [], lit: false, tokenId: null, draftId: null, veiled: false, elsewhere: false, ...over })
 const units = (count: number, xp = 50, over: Partial<Unit> = {}) => Array.from({ length: count }, (_, i) => unit(i + 1, xp, over))
 
 describe("dificuldade (SRD 5.2.1)", () => {
@@ -37,6 +37,38 @@ describe("dificuldade (SRD 5.2.1)", () => {
         const party = [1, 1, 1, 1].map((level) => hero(level))
         const at = (terrain: "party" | "neutral" | "enemies") => assess(units(6), party, [], terrain).stages[0]!
         expect([at("party"), at("neutral"), at("enemies")].map((row) => [row.rating, row.adjusted])).toEqual([["moderate", "low"], ["moderate", "moderate"], ["moderate", "high"]])
+    })
+    it("a ficha citada em duas linhas conta uma vez, no primeiro momento em que entra", () => {
+        const npcId = "c".repeat(24), wave = randomUUID()
+        const twice = [unit(1, 50, { npcId }), unit(2, 50, { npcId })]
+        const { stages, counted } = assess(twice, [hero(1)], [], "neutral")
+        expect(stages).toMatchObject([{ xp: 50, enemies: 1, rating: "low" }])
+        expect(counted.repeated).toEqual(["Goblin"])
+        // O reforço repetido não soma de novo: ele já está na mesa desde o início.
+        const later = [unit(1, 50, { npcId, waveId: wave }), unit(2, 50, { npcId })]
+        expect(assess(later, [hero(1)], [{ id: wave }], "neutral").stages.map((row) => row.xp)).toEqual([50, 50])
+        expect([formation(later, [{ id: wave }]).map((row) => row.slot), inWave(later, [{ id: wave }], wave)]).toEqual([[2], []])
+        // Sem ficha ainda não dá para saber se é a mesma: cada uma conta.
+        expect(assess([unit(1, null, { npcId: null }), unit(2, null, { npcId: null })], [hero(1)], [], "neutral").stages[0]!.enemies).toBe(2)
+        // Tirar a repetida tira as duas linhas; sobra o que a sugestão anuncia.
+        const three = [...twice, unit(3), unit(4)]
+        const plan = suggest(three, assess(three, [hero(1)], [], "neutral"), "high")!
+        expect(plan).toMatchObject({ kind: "out", xp: 100, rating: "high" })
+        const after = three.map((row) => (plan.keys.includes(row.key) ? { ...row, out: true } : row))
+        expect(assess(after, [hero(1)], [], "neutral").stages[0]).toMatchObject({ xp: 100, adjusted: "high" })
+    })
+    it("a sugestão usa a faixa que a tela mostra, com o terreno", () => {
+        const read = (rows: Unit[], terrain: "party" | "enemies") => assess(rows, [hero(1)], [], terrain)
+        // 100 XP para um personagem de nível 1 é Alta; com o terreno a favor do grupo, já é a Moderada pedida.
+        expect(read(units(2), "party").stages[0]!.adjusted).toBe("moderate")
+        expect(suggest(units(2), read(units(2), "party"), "moderate")).toBeNull()
+        // Contra o grupo, 50 XP já é Moderada: para Moderada sai um, e não nenhum.
+        const plan = suggest(units(2), read(units(2), "enemies"), "moderate")!
+        expect(plan).toMatchObject({ kind: "out", xp: 50, rating: "moderate" })
+        expect(read(units(1), "enemies").stages[0]!.adjusted).toBe(plan.rating)
+        // Para subir, traz quantos a leitura ajustada pede.
+        const few = [unit(1), unit(2, 50, { out: true })]
+        expect(suggest(few, read(few, "party"), "moderate")).toMatchObject({ kind: "in", keys: [`${CAST}:2`], xp: 100, rating: "moderate" })
     })
     it("sem um dado, diz o que falta e trata a conta como mínimo", () => {
         const { stages, gaps, budget } = assess([unit(1), unit(2, null), unit(3, null, { npcId: null, name: "Chefe" })], [hero(1), hero(null, { name: "Bruna" })], [], "neutral")
@@ -123,6 +155,22 @@ describe("posições", () => {
     })
 })
 
+describe("lugar de chegada", () => {
+    const grid = { ...initialGrid, size: 50 }
+    const map = { width: 500, height: 500, grid }
+    const party: Area = { id: randomUUID(), kind: "party", name: "", note: "", at: { x: 0, y: 0 }, width: 100, height: 100 }
+    const row = (key: string, position: Unit["position"] = null) => ({ key, size: 1, position })
+    it("quem tem lugar fica nele; os outros vão para a entrada deles, sem se sobrepor", () => {
+        const spots = landings({ heroes: [row("lia")], foes: [row("a", { x: 425, y: 425 }), row("b")], map, party, entry: null })
+        expect(spots.get("a")).toEqual({ x: 425, y: 425 })
+        expect(Math.hypot(spots.get("lia")!.x - 50, spots.get("lia")!.y - 50)).toBeLessThan(75)
+        expect(Math.hypot(spots.get("b")!.x - 250, spots.get("b")!.y - 250)).toBeLessThan(75)
+        const wave = landings({ heroes: [], foes: [row("c"), row("d")], map, party, entry: { x: 400, y: 100 } })
+        expect(new Set([...wave.values()].map((spot) => JSON.stringify(spot))).size).toBe(2)
+        for (const spot of wave.values()) expect(Math.hypot(spot.x - 400, spot.y - 100)).toBeLessThan(100)
+    })
+})
+
 describe("plano", () => {
     const [K1, K2] = [`${CAST}:1`, `${CAST}:2`]
     const H = "a".repeat(24)
@@ -169,7 +217,7 @@ describe("plano", () => {
         const rows = [unit(1), unit(2, 50, { waveId: "w" }), unit(3, 50, { waveId: "w", out: true })]
         expect(entered(rows, [{ id: "w", appliedAt: null }]).map((row) => row.slot)).toEqual([1])
         expect(entered(rows, [{ id: "w", appliedAt: new Date() }]).map((row) => row.slot)).toEqual([1, 2])
-        expect(inWave(rows, "w").map((row) => row.slot)).toEqual([2])
+        expect(inWave(rows, [{ id: "w" }], "w").map((row) => row.slot)).toEqual([2])
         const due = (round: number) => dueWaves([{ round: 3, appliedAt: null }, { round: null, appliedAt: null }, { round: 1, appliedAt: "x" }], round).length
         expect([due(2), due(3), due(4)]).toEqual([0, 1, 1])
         expect(stageOf({ outcome: null, started: "x", combat: { mine: true } })).toBe("running")
