@@ -5,9 +5,11 @@ import { Button } from "@/components/ui/opex/button"
 import { Skeleton } from "@/components/ui/opex/skeleton"
 import { fadeUp, tabSwap } from "@/components/motion/presets"
 import type { Campaign } from "../../types"
-import type { Draft, Setup } from "../../battlemaps/schema"
+import { DEFAULT_ENVIRONMENT } from "../../battlemaps/environment"
+import { BLANK_SETUP, type Brief, type Draft, type Setup } from "../../battlemaps/schema"
 import { battlemapFlow, RUNNING_LABELS, STEP_LABELS, type Action, type StepId } from "../../battlemaps/flow"
 import { useCampaignBattlemaps } from "../../hooks/useCampaignBattlemaps"
+import { usePlaceDescription, type PlaceDescriptionState } from "../../hooks/usePlaceDescription"
 import { PreparationCloseGuard, PreparationWindow } from "../table/PreparationWindow"
 import { BattlemapReview, type CandidateState } from "./BattlemapReview"
 import { BattlemapHeader } from "./BattlemapHeader"
@@ -15,47 +17,59 @@ import { BattlemapRequest } from "./BattlemapRequest"
 import { BattlemapActions, BattlemapNotices } from "./BattlemapActions"
 import { BattlemapApply } from "./BattlemapApply"
 import { DraftSkeleton } from "./BattlemapSkeletons"
-import { confirmations } from "./battlemap-confirmations"
+import { confirmations, type Confirmation } from "./battlemap-confirmations"
+import { BriefEditor } from "./BattlemapBrief"
 import { useBattlemapConfirm, type Ask } from "./BattlemapConfirm"
 
-/** Saída com ajustes locais pede confirmação pelo diálogo do sistema, nunca por caixa nativa. */
-function LeaveGuard({ dirty, ask }: { dirty: boolean; ask: Ask }) {
+/**
+ * Saída com ajustes locais pede confirmação pelo diálogo do sistema, nunca por caixa nativa. A descrição da cena é salva antes de
+ * fechar; se não der, a janela avisa.
+ */
+function LeaveGuard({ dirty, place, ask }: { dirty: boolean; place?: PlaceDescriptionState; ask: Ask }) {
     const guard = useContext(PreparationCloseGuard)
+    const unsaved = place?.pending ? place : undefined
     useEffect(() => {
         if (!guard) return
+        const leave = (confirmation: Confirmation, close: () => void, discard?: () => void) =>
+            ask(confirmation, (o) => {
+                discard?.()
+                o.onSuccess()
+                close()
+            })
         guard.current = dirty
-            ? (close) =>
-                  ask(confirmations.leave(), (o) => {
-                      o.onSuccess()
-                      close()
-                  })
-            : null
+            ? (close) => leave(confirmations.leave(), close)
+            : unsaved
+              ? (close) => void unsaved.flush().then((failed) => (failed ? leave(confirmations.leaveUnsaved(failed), close, unsaved.useSaved) : close()))
+              : null
         return () => {
             guard.current = null
         }
-    }, [guard, dirty, ask])
+    }, [guard, dirty, unsaved, ask])
     return null
 }
 
-const initial: Setup = { name: "", description: "", columns: 40, rows: 30, unit: "m", distance: 1.5, style: "" }
-export default function BattlemapWindow({
-    campaign,
-    source,
-    seed,
-    onSaved,
-    close,
-}: {
+interface Props {
     campaign: Campaign
     source?: { mapId: string; versionId: string; sceneId?: string }
-    /** Nome e descrição da cena que pediu o mapa (DND-136). */
-    seed?: { name: string; description: string }
+    /** Cena do roteiro que pediu o mapa: nome e descrição do lugar vêm dela (DND-154). */
+    sceneId?: string
     /** O mapa foi salvo na biblioteca enquanto a janela estava aberta. */
     onSaved?: (map: { mapId: string; versionId: string; name: string }) => void
     close: () => void
-}) {
+}
+export default function BattlemapWindow(props: Props) {
+    return props.sceneId && !props.source ? <SceneBattlemap {...props} sceneId={props.sceneId} /> : <BattlemapWorkspace {...props} />
+}
+function SceneBattlemap(props: Props & { sceneId: string }) {
+    return <BattlemapWorkspace {...props} place={usePlaceDescription(props.campaign.id, props.sceneId)} />
+}
+
+function BattlemapWorkspace({ campaign, source, place, onSaved, close }: Props & { place?: PlaceDescriptionState }) {
     const w = useCampaignBattlemaps(campaign),
         { ask, dialog } = useBattlemapConfirm(),
-        [settings, update] = useState<Setup>(() => ({ ...initial, ...(seed && { name: seed.name, description: seed.description.slice(0, 4000) }) })),
+        [settings, update] = useState<Setup>(BLANK_SETUP),
+        // Pedido do rascunho em edição: sobrevive à consulta de outras etapas até ser guardado ou desfeito.
+        [brief, rewrite] = useState<Brief>(),
         [view, setView] = useState<{ step: StepId; at: StepId }>(),
         [last, shown] = useState<string>(),
         [candidateState, see] = useState<CandidateState>("loading"),
@@ -64,7 +78,7 @@ export default function BattlemapWindow({
         [remote, compareRemote] = useState(false)
     const d = base ?? w.draft,
         c = d?.current,
-        flow = d && battlemapFlow(d, w.capacity, dirty),
+        flow = d && battlemapFlow(d, w.capacity, dirty || !!brief),
         // A consulta de uma etapa vale só enquanto o fluxo não avança: ao mudar a etapa atual, a janela abre a nova.
         step = (view && view.at === flow?.current ? view.step : flow?.current) || "request",
         consulting = !!flow && step !== flow.current
@@ -99,7 +113,7 @@ export default function BattlemapWindow({
         if (!d || !c) return
         const run = (cmd: string) => (o: Parameters<Parameters<Ask>[1]>[0]) => w.run(cmd, undefined, o)
         if (a.id === "resume") setView(undefined)
-        else if (a.id === "plan") ask(confirmations.plan(!!c.plan, !!c.asset), run("plan"))
+        else if (a.id === "plan") ask(confirmations.plan(!!c.plan, !!c.asset, d.settings.environment), run("plan"))
         else if (a.id === "image") ask(confirmations.image(!!c.asset), run("image"))
         else if (a.id === "detect") ask(confirmations.detect(), run("detect"))
         else if (a.id === "review") ask(confirmations.review(), run("review"))
@@ -120,7 +134,7 @@ export default function BattlemapWindow({
     return (
         <PreparationWindow wide title="Battlemaps · Preparação privada" close={close}>
             <MotionConfig reducedMotion="user">
-                <LeaveGuard dirty={dirty} ask={ask} />
+                <LeaveGuard dirty={dirty || !!brief} place={place} ask={ask} />
                 {dialog}
                 <div className="flex h-full flex-col gap-3 overflow-auto p-3 text-sm">
                     <AnimatePresence initial={false}>
@@ -154,7 +168,7 @@ export default function BattlemapWindow({
                     {!d && w.id ? (
                         <DraftSkeleton />
                     ) : !d || !c || !flow ? (
-                        <BattlemapRequest w={w} source={source} settings={settings} update={update} ask={ask} />
+                        <BattlemapRequest w={w} source={source} settings={place ? place.request : settings} update={place ? (next) => place.update({ ...next, environment: next.environment ?? DEFAULT_ENVIRONMENT }) : update} ask={ask} place={place} />
                     ) : (
                         <>
                             <BattlemapHeader d={d} flow={flow} view={step} inspect={inspect} />
@@ -162,14 +176,13 @@ export default function BattlemapWindow({
                             <AnimatePresence mode="wait" initial={false}>
                                 <motion.div key={step} variants={tabSwap} initial="hidden" animate="visible" exit="exit" className="space-y-3">
                                     {step === "request" && (
-                                        <section className="rounded-xl border bg-muted/20 p-4">
-                                            <h3 className="font-semibold">Solicitação</h3>
-                                            <p className="mt-1 whitespace-pre-wrap">{d.settings.description}</p>
-                                            <p className="mt-2 text-xs text-muted-foreground">
-                                                {d.settings.columns} × {d.settings.rows} células · {d.settings.distance} {d.settings.unit}/célula
-                                                {d.settings.style ? ` · ${d.settings.style}` : ""}
-                                            </p>
-                                        </section>
+                                        <BriefEditor
+                                            settings={d.settings}
+                                            draft={brief}
+                                            change={rewrite}
+                                            busy={w.busy || dirty}
+                                            save={(value) => w.run("describe", value, { onSuccess: () => rewrite(undefined) })}
+                                        />
                                     )}
                                     {flow.running && (
                                         <section role="status" className="flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-4">

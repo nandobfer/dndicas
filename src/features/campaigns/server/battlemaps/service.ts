@@ -3,7 +3,7 @@ import { Types, type ClientSession } from "mongoose"
 import { isDeepStrictEqual as same } from "node:util"
 import { z } from "zod"
 import { DomainError } from "@/lib/api/route"
-import { setup, source, edits, apply, isApproved, analyzed, MANUAL_ISSUE, type Draft, type Content } from "../../battlemaps/schema"
+import { setup, source, edits, apply, brief, isApproved, analyzed, MANUAL_ISSUE, type Draft, type Content } from "../../battlemaps/schema"
 import { validate } from "../../battlemaps/validation"
 import { fingerprint } from "../../battlemaps/alignment"
 import { emptyGraph } from "../../barriers/schema"
@@ -108,6 +108,17 @@ export function edit(d: Draft, input: unknown) {
     }
     d.current = next
     delete d.saved
+}
+/**
+ * Ajusta o pedido sem recomeçar (DND-154): texto, estilo e ambiente. Planta, arte, mapa salvo e cena vinculada continuam como
+ * estão; só a próxima geração usa o pedido novo.
+ */
+export function describe(d: Draft, input: unknown) {
+    const change = brief.safeParse(input).data
+    if (!change || d.upload) throw invalid()
+    const { description, style } = d.settings
+    if (d.current.plan) d.planned ??= { description, style }
+    d.settings = { ...d.settings, ...change }
 }
 export function approve(d: Draft) {
     const c = d.current,

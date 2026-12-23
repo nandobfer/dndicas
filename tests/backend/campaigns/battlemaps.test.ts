@@ -284,6 +284,62 @@ it("atualiza a base após renomear e rejeita outra edição concorrente até nov
     await update(renewed, "apply", fresh)
     expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(graph.walls.length)
 })
+const plaza = { paths: [{ name: "Rua", width: 2, points: [{ x: 0, y: 4 }, { x: 8, y: 4 }] }], features: [{ name: "Quadro de avisos", kind: "object", x: 2, y: 1, w: 1, h: 1 }], solids: [], lights: [] }
+it("DND-154: a praça em exterior vai da planta à cena sem nenhuma parede, e o nome do mapa não chega à IA", async () => {
+    m.generate.mockImplementationOnce(async ({ dispatch }) => {
+        await dispatch()
+        return { text: JSON.stringify(plaza) }
+    })
+    let d = await data(call("", { ...settings, name: "Caminho da cervejaria", description: "Praça com quadro de avisos", environment: "outdoor" }))
+    d = await generate(d, "plan")
+    expect(d.error).toBeFalsy()
+    expect(d.current.plan).toMatchObject({ environment: "outdoor", rooms: [], features: [{ name: "Quadro de avisos" }] })
+    expect(JSON.stringify(m.generate.mock.calls[0][0])).not.toContain("cervejaria")
+    d = await generate(await update(d, "approve"), "image")
+    d = await update(await update(d, "approve"), "save")
+    d = await update(d, "apply", { name: "Praça", replace: false })
+    const row = await Barriers.findOne({ campaignId: id, sceneId: d.scene })
+    expect(row?.draft?.walls ?? []).toEqual([])
+    expect(row?.draft?.doors ?? []).toEqual([])
+}, 30000)
+it("DND-154: um objeto de erro da IA vira falha, e não um terreno vazio para aprovar", async () => {
+    const answer = (value: unknown) =>
+        m.generate.mockImplementationOnce(async ({ dispatch }) => {
+            await dispatch()
+            return { text: JSON.stringify(value) }
+        })
+    answer({ error: "não consegui montar a planta" })
+    const failed = await generate(await data(call("", { ...settings, environment: "outdoor" })), "plan")
+    expect(failed.current.plan).toBeUndefined()
+    expect(failed.error).toContain("planta válida para o terreno")
+    answer({ paths: [], features: [], solids: [] })
+    const open = await generate(failed, "plan")
+    expect(open.error).toBeFalsy()
+    expect(open.current.graph.walls).toEqual([])
+}, 30000)
+it("DND-154: ajustar o pedido de um mapa salvo não mexe nele, e trocar o ambiente exige outra planta antes da arte", async () => {
+    const saved = await correctedMap()
+    const { style } = settings
+    const reworded = await update(saved, "describe", { description: "Cripta alagada", style, environment: "indoor" })
+    expect(reworded).toMatchObject({ current: saved.current, accepted: saved.accepted, mapId: saved.mapId, versionId: saved.versionId, saved: saved.saved })
+    expect(reworded.settings).toMatchObject({ name: settings.name, description: "Cripta alagada", columns: 8 })
+    const moved = await update(reworded, "describe", { description: "Praça", style, environment: "outdoor" })
+    const jobs = await Jobs.countDocuments({ campaignId: id })
+    const refused = await call(moved.id + "/image", {}, moved.revision)
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).code).toBe("BATTLEMAP_ENVIRONMENT_CHANGED")
+    expect(await Jobs.countDocuments({ campaignId: id })).toBe(jobs)
+    m.generate.mockImplementationOnce(async ({ dispatch }) => {
+        await dispatch()
+        return { text: JSON.stringify(plaza) }
+    })
+    const planned = await generate(moved, "plan")
+    expect(planned.current.graph.walls).toEqual([])
+    expect(planned.planned).toBeUndefined()
+    expect((await generate(await update(planned, "approve"), "image")).error).toBeFalsy()
+    m.actor = "player"
+    expect((await call(moved.id + "/describe", { description: "x", style, environment: "indoor" }, moved.revision)).status).toBe(403)
+}, 30000)
 it("exige resolver a troca A → B antes de salvar C pelo editor de cenas", async () => {
     const a = await correctedMap(),
         b = await correctedMap(),
