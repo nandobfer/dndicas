@@ -62,7 +62,7 @@ export function useCampaignExploration(
     useLayoutEffect(() => {
         if (!editing || !as || as === "players") return
         const abort = new AbortController(),
-            preview = memoryLayer(room, control.invalidate)
+            preview = memoryLayer(room, control.invalidate, { width, height }, control.still)
         layer.current = preview
         void api
             .get(`${room.base}/exploration`, {
@@ -83,7 +83,7 @@ export function useCampaignExploration(
             preview.reset()
             layer.current = null
         }
-    }, [editing, room, control, as, id, revision, stamp])
+    }, [editing, room, control, as, id, revision, stamp, width, height])
     useLayoutEffect(() => {
         if (!editing) return
         // O primeiro ponto fixa a revisão para que um reinício durante o gesto continue invalidando a edição.

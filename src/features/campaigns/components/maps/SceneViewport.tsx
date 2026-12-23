@@ -12,11 +12,13 @@ export function SceneViewport({
     retained,
     dice,
     onReady,
+    veiled,
 }: {
     map: Preview
     onControl?: (control: Control | null) => void
     retained?: RefObject<Camera | null>
     dice?: React.ReactNode
+    veiled?: boolean
     /** Resultado da leitura da imagem (falso quando a decodificação falha). Passe uma função estável. */
     onReady?: (loaded: boolean) => void
 }) {
@@ -29,6 +31,7 @@ export function SceneViewport({
             <MapViewport
                 key={map.image}
                 dice={dice}
+                veiled={veiled}
                 map={map}
                 grid={map.grid}
                 tool="move"

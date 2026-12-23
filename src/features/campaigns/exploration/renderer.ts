@@ -2,6 +2,8 @@ import { api } from "@/lib/api"
 import type { Manifest } from "./schema"
 import type { Frame } from "../maps/renderer"
 import type { TableSession } from "../table/realtime/session"
+import { remember, type MapSource } from "../vision/light-mask"
+import type { Dimensions } from "../maps/schema"
 
 export function region({ camera: c, view }: Pick<Frame, "camera" | "view">, parts: Manifest["parts"]) {
     const scale = c.zoom <= 0.25 ? 4 : c.zoom <= 0.5 ? 2 : 1
@@ -16,14 +18,15 @@ export function region({ camera: c, view }: Pick<Frame, "camera" | "view">, part
     })
     return { scale, keys }
 }
-export function memoryLayer(room: TableSession, paint: () => void) {
+/** `still`: imagem estática do mapa, escurecida aqui nos pontos que o servidor informa. */
+export function memoryLayer(room: TableSession, paint: () => void, map: Dimensions, still: () => MapSource | undefined) {
     let state: Manifest | undefined,
         as: string | undefined,
         abort = new AbortController(),
         busy = false,
         retry: ReturnType<typeof setTimeout> | undefined,
         retries = 0
-    const images = new Map<string, { img: HTMLImageElement; revision: number; scale: number }>()
+    const images = new Map<string, { img: HTMLCanvasElement; revision: number; scale: number }>()
     function reset() {
         abort.abort()
         abort = new AbortController()
@@ -49,8 +52,10 @@ export function memoryLayer(room: TableSession, paint: () => void) {
                     const img = new Image()
                     img.src = "data:image/webp;base64," + data[key]
                     await img.decode()
-                    if (!signal.aborted && state?.parts[key] === manifest.parts[key])
-                        images.set(key, { img, revision: manifest.parts[key], scale })
+                    const source = still()
+                    if (!source || signal.aborted || state?.parts[key] !== manifest.parts[key]) return
+                    const [x, y] = key.split(":").map(Number)
+                    images.set(key, { img: remember(source, map, x, y, img), revision: manifest.parts[key], scale })
                 }),
             )
             if (!signal.aborted) retries = 0
@@ -82,8 +87,8 @@ export function memoryLayer(room: TableSession, paint: () => void) {
         for (const [key, i] of images) if (i.revision !== next?.parts[key]) images.delete(key)
     }
     // A máscara do jogador é persistente. Já a prévia do mestre usa o Canvas limpo a cada quadro.
-    function draw(ctx: CanvasRenderingContext2D, frame: Frame, painted?: Map<string, HTMLImageElement>) {
-        if (!state || room.switching || !room.ready) return
+    function draw(ctx: CanvasRenderingContext2D, frame: Frame, painted?: Map<string, HTMLCanvasElement>) {
+        if (!state || room.switching || !room.ready || !still()) return
         const { scale, keys } = region(frame, state.parts),
             missing: string[] = []
         for (const key of keys) {

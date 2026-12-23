@@ -5,9 +5,11 @@ import type { TableSession } from "@/features/campaigns/table/realtime/session"
 import type { Frame } from "@/features/campaigns/maps/renderer"
 const get = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", () => ({ api: { get } }))
+const still = {} as HTMLImageElement
+vi.mock("@/features/campaigns/vision/light-mask", () => ({ remember: vi.fn(() => ({})) }))
 it("recupera o mesmo manifesto após quatro falhas HTTP e cancela a espera ao trocar de escopo", async () => {
     vi.useFakeTimers()
-    const layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn())
+    const layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn(), { width: 300, height: 300 }, () => still)
     const drawImage = vi.fn()
     const draw = () =>
         layer.draw(
@@ -54,7 +56,7 @@ it("recupera o mesmo manifesto após quatro falhas HTTP e cancela a espera ao tr
 })
 it("invalida requisições de fragmentos ao perder a admissão", () => {
     get.mockReturnValue(new Promise(() => {}))
-    const layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn())
+    const layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, vi.fn(), { width: 300, height: 300 }, () => still)
     layer.update({ scope: "a", parts: { "0:0": 1 }, revision: 1 })
     layer.draw(
         {} as CanvasRenderingContext2D,
@@ -71,8 +73,8 @@ it("invalida requisições de fragmentos ao perder a admissão", () => {
 it("repinta a lembrança só após mudança do recorte ou reconstrução da cobertura", async () => {
     const paint = vi.fn(),
         drawImage = vi.fn()
-    const layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, paint)
-    const painted = new Map<string, HTMLImageElement>()
+    const layer = memoryLayer({ ready: true, version: 1, base: "/table" } as TableSession, paint, { width: 300, height: 300 }, () => still)
+    const painted = new Map<string, HTMLCanvasElement>()
     const frame = {
         map: { width: 300, height: 300 },
         view: { width: 100, height: 100 },

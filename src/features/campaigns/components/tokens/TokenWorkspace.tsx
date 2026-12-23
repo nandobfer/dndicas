@@ -2,7 +2,7 @@ import { useTableEditor } from "../../hooks/useTableEditor"
 import { BrickWall } from "lucide-react"
 import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
-import { mountVision, blankMap } from "../../vision/renderer"
+import { mountVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
@@ -541,7 +541,8 @@ function Session({
                 />
             )}
             <SceneViewport
-                map={owner || draft ? map : { ...map, image: blankMap }}
+                map={map}
+                veiled={!owner && !draft}
                 onControl={attach}
                 retained={camera}
                 dice={

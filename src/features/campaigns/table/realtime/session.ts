@@ -15,6 +15,7 @@ import type { DiceEvent } from "../../dice/schema"
 import type { SoundEvent, SoundRequest } from "../../sound/schema"
 import { Assembly, mergeMemory, type Fragment } from "../../vision/reconciliation"
 import { TerrainFrame } from "../../vision/terrain-frame"
+import { decodeMask, type LightMask } from "../../vision/light-mask"
 import { Doc, applyUpdate } from "yjs"
 import { MOVE_BLOCKED, MoveBlocked, isMoveBlockedResponse } from "../../barriers/blocked"
 
@@ -101,8 +102,8 @@ export class TableSession {
     private tiles: Record<string, string> = {}
     private memory?: import("../../exploration/schema").Manifest
     private visibleDrawings: Drawing[] = []
-    /** Prévia de luz: retângulos do mapa com a imagem reduzida, esticada no desenho (sem imagem = escuro). */
-    terrainPreview?: { at: number; parts: { x: number; y: number; w: number; h: number; img?: HTMLImageElement }[] }
+    /** Prévia de luz: retângulos do mapa com a máscara reduzida, esticada no desenho (sem máscara = escuro). */
+    terrainPreview?: { at: number; parts: { x: number; y: number; w: number; h: number; mask?: LightMask }[] }
     private nextTerrain?: TableSession["terrainPreview"]
     private terrainEpoch = 0
     private terrainData = ""
@@ -354,10 +355,7 @@ export class TableSession {
             void Promise.all(
                 tiles.map(async ({ r: [x, y, w, h], d }) => {
                     if (!d) return { x, y, w, h }
-                    const img = new Image()
-                    img.src = "data:image/webp;base64," + d
-                    await img.decode()
-                    return { x, y, w, h, img }
+                    return { x, y, w, h, mask: await decodeMask(d) }
                 }),
             )
                 .then((parts) => {

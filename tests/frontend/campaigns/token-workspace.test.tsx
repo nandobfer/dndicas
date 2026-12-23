@@ -55,6 +55,7 @@ const tools = toolScope()
 vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
     MapViewport: ({ camera, onControl, map }: { camera: RefObject<unknown>; onControl: (c: object) => void; map: typeof scene }) => {
         useLayoutEffect(() => {
+            const still = document.createElement("img")
             cameras.push(camera)
             const element = document.createElement("canvas")
             elements.push(element)
@@ -65,6 +66,7 @@ vi.mock("@/features/campaigns/components/maps/MapViewport", () => ({
                 toScreen: () => ({ x: 10, y: 10 }),
                 toWorldClient: () => ({ x: 0, y: 0 }),
                 focus: vi.fn(), cancel: vi.fn(), invalidate: vi.fn(), register: () => vi.fn(),
+                source: () => still, still: () => still,
             })
         }, [camera, onControl])
         return <canvas aria-label={map.image} data-cell={map.grid.size} />
@@ -131,7 +133,7 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         expect(x()).toBe(99)
         expect(room.terrainPreview).toBe(light)
         await act(async () => decoding.resolve())
-        await waitFor(() => expect(drawImage).toHaveBeenCalledWith(room.terrain.image("0:0", "webp"), 0, 0))
+        await waitFor(() => expect(drawImage).toHaveBeenCalledWith(room.terrain.mask("0:0", "webp")?.light, 0, 0))
         if (nextLight && !cancel) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0, w: 40, h: 30 }])
         else expect(room.terrainPreview).toBeUndefined()
         expect(x()).toBe(again && !cancel ? 161 : 105)

@@ -7,9 +7,6 @@ import { gridSchema } from "../maps/schema"
 import { missing, requireActiveCampaign, requireCampaignMember } from "./access"
 import { snapshot } from "./maps"
 import { readAsset } from "./map-assets"
-import mongoose from "mongoose"
-import { readVision } from "./vision-projection"
-import { pixels, protectedImage } from "./vision-assets"
 import { z } from "zod"
 import { loadBarriers } from "./barrier-scenes"
 import { MemberModel } from "../models"
@@ -97,37 +94,28 @@ export const tableRoute = withRoute<{ id: string }>(async ({ params }) => {
         { headers: privateHeaders },
     )
 })
-export const imageRoute = withRoute<{ id: string; version: string }>(async ({ params }) => {
-    const { id, actor, scene, version, real, owner, member, sequence, access } = await current(params.id)
+/**
+ * O arquivo do mapa vai inteiro para quem está na mesa; a luz é aplicada no navegador (decisão do dono, DND-107).
+ * O navegador guarda a cópia, mas confere o acesso a cada uso: sem acesso, nem o 304 sai.
+ */
+const mapHeaders = (assetId: string) => ({
+    "Cache-Control": "private, no-cache",
+    ETag: `"${assetId}"`,
+    "X-Content-Type-Options": "nosniff",
+    Vary: "Cookie",
+})
+export const imageRoute = withRoute<{ id: string; version: string }>(async ({ params, req }) => {
+    const { id, actor, scene, version, real, member, access } = await current(params.id)
     if (!scene || params.version !== String(version)) throw missing()
     const { asset } = await snapshot(id, scene.mapId, scene.mapVersionId)
-    if (!owner) {
-        const view = await mongoose.connection.transaction(async (session) =>
-            (await readVision({ campaignId: id, sceneId: scene.sceneId }, scene.grid, session))(member),
-        )
-        const data = await protectedImage(
-            await pixels(asset.storageKey, async () => {
-                if ((await current(id)).member !== member) throw missing()
-            }),
-            view,
-        )
-        const latest = await current(id)
-        if (
-            latest.sequence !== sequence ||
-            latest.access !== access ||
-            latest.member !== member ||
-            latest.real !== real ||
-            latest.actor !== actor ||
-            latest.version !== version
-        )
-            throw missing()
-        return new Response(new Uint8Array(data), { headers: { ...privateHeaders, "Content-Type": "image/png" } })
-    }
+    const headers = mapHeaders(String(asset._id))
+    if (req.headers.get("if-none-match") === headers.ETag) return new Response(null, { status: 304, headers })
     const body = await readAsset(asset.storageKey)
     try {
         const latest = await current(id)
-        if (!latest.owner || latest.real !== real || latest.actor !== actor || latest.version !== version) throw missing()
-        return new Response(body, { headers: { ...privateHeaders, "Content-Type": asset.mimeType } })
+        if (latest.access !== access || latest.member !== member || latest.real !== real || latest.actor !== actor || latest.version !== version)
+            throw missing()
+        return new Response(body, { headers: { ...headers, "Content-Type": asset.mimeType } })
     } catch (error) {
         await body.cancel().catch(() => undefined)
         throw error

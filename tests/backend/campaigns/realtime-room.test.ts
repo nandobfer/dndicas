@@ -74,12 +74,13 @@ async function realTiles() {
     const assets: { rasterPreview: typeof rasterPreview; encodePreview: typeof encodePreview } = await vi.importActual(
         "@/features/campaigns/server/vision-assets",
     )
-    const image = { data: Buffer.alloc(256 * 256 * 3, 255), info: { width: 256, height: 256, channels: 3 } }
+    const { visionPool } = await vi.importActual<typeof import("@/features/campaigns/server/vision-pool")>("@/features/campaigns/server/vision-pool")
+    const poolRoom = visionPool().register()
     preview.mockImplementation((view, lights, _keys, _metrics, frame, known) => {
         const keys = view === playerView ? ["0:0"] : []
-        return assets.rasterPreview(image as never, view, lights, keys, undefined, frame as Lights[] | undefined, known as never)
+        return assets.rasterPreview(poolRoom, { width: 256, height: 256 }, view, lights, keys, undefined, frame as Lights[] | undefined, known as never)
     })
-    encode.mockImplementation((raster) => assets.encodePreview(image as never, raster as never))
+    encode.mockImplementation((raster) => assets.encodePreview(poolRoom, raster as never))
     return () => {
         preview.mockImplementation(async (_view, lights) => ({ origins: lights.map((l) => l.origin.x) }))
         encode.mockImplementation(async (raster) => raster.parts)

@@ -13,7 +13,8 @@ import {
     type Handle,
     type Point,
 } from "./geometry"
-import { createRenderer, type Frame, type Tool, type Renderer } from "./renderer"
+import { createRenderer, type Frame, type Tool, type Renderer, type RendererOptions } from "./renderer"
+import type { MapSource } from "../vision/light-mask"
 import type { Dimensions, Grid } from "./schema"
 import { toolScope } from "../table/extensions"
 import { GESTURE_TTL } from "../table/gestures"
@@ -35,8 +36,10 @@ export function attachMap(
     commit: (g: Grid) => void,
     status: (p: Point, zoom: number) => void,
     availability: (ready: boolean) => void,
+    options?: RendererOptions,
 ) {
-    const renderer = createRenderer(canvas)
+    const renderer = createRenderer(canvas, options)
+    let source: MapSource = image
     const tools = toolScope()
     renderer.load(image)
     const size = () => ({
@@ -58,6 +61,8 @@ export function attachMap(
     let drag: Drag | undefined,
         space = false,
         raf = 0,
+        // Só um quadro novo do vídeo está pendente, e a frente não precisa ser redesenhada.
+        ground = false,
         lost = false,
         capturing = false,
         pendingCenter: { at: Point; expires: number } | undefined
@@ -75,11 +80,21 @@ export function attachMap(
         raf = 0
         if (lost || !visible()) return
         memory.current = frame.camera
+        if (ground) {
+            ground = false
+            return renderer.drawBack(frame)
+        }
         renderer.draw(frame)
         status(screenToWorld(frame.camera, frame.pointer), frame.camera.zoom)
     }
     const paint = () => {
+        ground = false
         if (!signal.aborted && !raf) raf = requestAnimationFrame(render)
+    }
+    const paintGround = () => {
+        if (signal.aborted || raf) return
+        ground = true
+        raf = requestAnimationFrame(render)
     }
     const center = () => ({ x: frame.view.width / 2, y: frame.view.height / 2 })
     const projector = () => {
@@ -512,6 +527,16 @@ export function attachMap(
             }
         },
         invalidate: paint,
+        /** Troca o que é desenhado como mapa (vídeo ou imagem estática) sem mexer em câmera, grade ou gesto. */
+        show(next: MapSource) {
+            source = next
+            renderer.load(next)
+            paint()
+        },
+        /** Quadro novo do vídeo: redesenha só o mapa e a luz. */
+        refresh: paintGround,
+        source: () => source,
+        still: () => image,
         focus: () => canvas.focus({ preventScroll: true }),
         registerTool: tools.register,
         addTool: tools.add,
