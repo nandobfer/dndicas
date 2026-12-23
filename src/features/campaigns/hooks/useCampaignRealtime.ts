@@ -13,6 +13,7 @@ import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
 import { campaignJournalKey } from "./useCampaignJournal"
 import { campaignPlanKey } from "./useCampaignPlan"
+import { campaignPlaysKey } from "./useCampaignPlay"
 import { preparationOverviewKey } from "./useCampaignWorld"
 
 export function useCampaignRealtime(userId: string | null | undefined, id?: string) {
@@ -104,6 +105,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         // As cenas do roteiro são as do plano, e o que a mesa tem para elas muda com cenas, imagens e NPCs.
         const sessionEvents = [CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.npcs, CAMPAIGN_EVENTS.media]
         sessionEvents.forEach((event) => channel.bind(event, sessions))
+        // O escudo lê a partida, avisa quando o roteiro muda e confere o que a mesa tem para cada cena.
+        const playEvents = [CAMPAIGN_EVENTS.play, ...sessionEvents, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory]
+        const plays = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignPlaysKey(userId, campaignId) })
+        }
+        playEvents.forEach((event) => channel.bind(event, plays))
         overviewEvents.forEach((event) => channel.bind(event, overview))
         planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
@@ -150,6 +157,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.recording, currentRecording)
             channel.unbind(CAMPAIGN_EVENTS.recordingHistory, historyRecording)
             channel.unbind(CAMPAIGN_EVENTS.recordingRevoked, revokeRecording)
+            playEvents.forEach((event) => channel.unbind(event, plays))
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))

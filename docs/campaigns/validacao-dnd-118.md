@@ -1,5 +1,7 @@
 # Validação · DND-118 · Fluidez do jogador na mesa
 
+> Histórico. Desde a DND-152 a luz do jogador é calculada no navegador, e o pool, os workers e a prévia de luz não existem mais. Use o [protocolo da DND-152](validacao-dnd-152.md).
+
 Protocolo para medir o antes e o depois do arraste do jogador (token otimista, caminho incremental e luz fora do processo da sala). A instrumentação entrou no primeiro commit da tarefa, sobre o caminho antigo, para que o "antes" seja medido com os mesmos campos.
 
 ## Cenário

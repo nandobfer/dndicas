@@ -24,7 +24,6 @@ vi.mock("@/lib/storage/s3", () => ({ getFileObject: vi.fn(), deleteFile: vi.fn()
 vi.mock("@/features/auth/server/actor", () => ({ requirePermissionActor: async () => ({ id: m.actor }) }))
 vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async () => 1 }))
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { dispose() {} }) }))
 vi.mock("@/features/perfix/server/access", () => ({
     requireAccess: async () => ({ userId: m.actor }),
     resolveAccess: async () => ({ userId: m.actor }),

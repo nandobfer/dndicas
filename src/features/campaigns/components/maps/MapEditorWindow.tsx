@@ -17,7 +17,7 @@ import { MapVideoControls } from "./MapVideoControls"
 import { useLocalPlayback } from "../../hooks/useMapPlayback"
 import { GridSettings } from "./GridSettings"
 import { useCompactWindows } from "../../hooks/useTableShell"
-import { soundFront, useCoverable, useWindowLayer } from "../table/window-layer"
+import { showWindow, useCoverable, useWindowLayer } from "../table/window-layer"
 
 export type { Control } from "./MapViewport"
 const tools = [
@@ -56,7 +56,7 @@ export default function MapEditorWindow({
     const [history, set] = useState({ items: [map.grid], index: 0 }),
         grid = history.items[history.index]
     const root = useRef<HTMLDivElement>(null)
-    useEffect(() => (mini ? undefined : soundFront.cover()), [mini])
+    useEffect(() => (mini ? undefined : showWindow("preparation")), [mini])
     useCoverable(root, `Mapa · ${name}`, true, mini, () => minimize(false))
     const [position] = useState(() => ({ x: window.innerWidth * 0.05, y: WINDOW_OPEN_TOP }))
     const camera = useRef<Camera | null>(null),
@@ -179,7 +179,7 @@ export default function MapEditorWindow({
     const docked = useCompactWindows()
     return createPortal(
         <>
-            <div ref={root} data-touch-targets className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer} ${docked ? "safe-window-layer" : ""}`}>
+            <div ref={root} data-window-group="preparation" data-touch-targets className={mini ? "fixed bottom-3 left-3 z-[48]" : `pointer-events-none fixed inset-0 ${layer} ${docked ? "safe-window-layer" : ""}`}>
                 <GlassWindow
                     docked={docked && !mini}
                     id={map.id}

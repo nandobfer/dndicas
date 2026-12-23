@@ -34,7 +34,6 @@ vi.mock("@/features/auth/auth-options", () => ({ currentSessionVersion: async ()
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(), recordAudit: vi.fn() }))
 vi.mock("@/lib/pusher/channels", () => ({ publishToChannels: vi.fn() }))
 vi.mock("@/features/hocuspocus/server/controller", () => ({ controller: vi.fn() }))
-vi.mock("@/features/campaigns/server/vision-assets", () => ({ tileCache: () => Object.assign(async () => ({}), { dispose() {} }) }))
 vi.mock("@/features/perfix/server/access", () => ({
     requireAccess: async () => ({ userId: m.actor }),
     resolveAccess: async (userId: string) => ({ userId, allowed: true }),

@@ -56,15 +56,16 @@ export const RETENTION = 30000
 type Point = z.infer<typeof point>
 /**
  * Cadeia já validada do gesto: quantos pontos do caminho passaram e o último deles.
+ * `path` guarda esses pontos: se uma parede mudar no meio do arraste, o caminho é conferido de novo.
  * `cuts` conta as recusas enviadas (a trajetória cortada) e `context` identifica alvos,
  * revisões, barreiras e grade em que a ponta foi validada.
  */
-export type Trail = { count: number; tip: Point; cuts: number; context?: string }
+export type Trail = { count: number; tip: Point; path: Point[]; cuts: number; context?: string }
 const MAX_PATH = 900
 const same = (a: Point | undefined, b: Point) => !!a && a.x === b.x && a.y === b.y
 const origin = () => ({ x: 0, y: 0 })
 function trailOf(gesture: { trail?: Trail }) {
-    return (gesture.trail ??= { count: 0, tip: origin(), cuts: 0 })
+    return (gesture.trail ??= { count: 0, tip: origin(), path: [], cuts: 0 })
 }
 /** Quadro enviado antes de o cliente aplicar a última recusa: pertence à trajetória cortada. */
 export function staleCut(gesture: { trail?: Trail }, cut?: number) {
@@ -95,7 +96,7 @@ export function advance(
         return { blocked: true }
     }
     if (trail.context !== context) {
-        Object.assign(trail, { count: 0, tip: origin(), context })
+        Object.assign(trail, { count: 0, tip: origin(), path: [], context })
         if (from) return refuse()
     }
     if (from > trail.count) return
@@ -105,7 +106,7 @@ export function advance(
     if (seam) {
         // O caminho completo (cliente antigo ou recuperação) recomeça da origem.
         if (from) return refuse()
-        Object.assign(trail, { count: 0, tip: origin() })
+        Object.assign(trail, { count: 0, tip: origin(), path: [] })
     }
     const fresh = sent.slice(trail.count - from),
         steps = [...fresh, delta]
@@ -114,6 +115,7 @@ export function advance(
     if (valid) {
         trail.count += valid
         trail.tip = fresh[valid - 1]
+        trail.path.push(...fresh.slice(0, valid))
     }
     return passed < steps.length ? refuse() : { blocked: false }
 }

@@ -11,7 +11,7 @@ import { changed, loadBarriers, type Scope } from "./barrier-scenes"
 import { floorsOf } from "./floors/access"
 import { snapshot } from "./maps"
 import { roomScene, type RoomScene } from "./realtime/vision-scene"
-import { discoveryMask, tileKey } from "./vision-assets"
+import { rasterVisibility } from "../vision/raster"
 import type { Perspective } from "./vision-projection"
 import type { Grid } from "../maps/schema"
 
@@ -24,14 +24,21 @@ export function pack(data: Buffer) {
     return data.some(Boolean) ? deflateRawSync(data, { level: 1 }) : Buffer.alloc(0)
 }
 
+/** O bloco pode ter algum ponto visto. Os demais nem são calculados. */
+function reached(view: Perspective, x: number, y: number, size: number) {
+    const touches = ({ origin, radius }: { origin: Perspective["observers"][number]["origin"]; radius: number }) =>
+        origin.x + radius >= x && origin.x - radius < x + size && origin.y + radius >= y && origin.y - radius < y + size
+    const observers = view.observers.filter(touches)
+    return !!observers.length && (!!view.base || observers.some((o) => o.dark) || view.lights.some(touches))
+}
 export function discover(view: Perspective, width: number, height: number) {
     const result: Masks = new Map()
     for (let y = 0; y < height; y += 256)
         for (let x = 0; x < width; x += 256) {
-            if (!tileKey(view, x, y, 256)) continue
+            if (!reached(view, x, y, 256)) continue
             const w = Math.min(256, width - x),
                 h = Math.min(256, height - y)
-            const mask = discoveryMask(view, x, y, w, h)
+            const { mask } = rasterVisibility(view, [x, y, w, h])
             if (!mask.some(Boolean)) continue
             const bits = emptyMask()
             for (let i = 0; i < mask.length; i++) if (mask[i]) mark(bits, Math.floor(i / w) * 256 + (i % w))

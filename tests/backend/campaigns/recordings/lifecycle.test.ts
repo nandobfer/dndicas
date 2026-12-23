@@ -9,6 +9,7 @@ import { step } from "@/features/campaigns/server/recordings/recovery"
 import { read } from "@/features/campaigns/server/recordings/queries"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { sessions, people, segments, events, indexes } from "@/features/campaigns/models/recordings"
+import { plays } from "@/features/campaigns/models/plays"
 import { deployment } from "@/lib/integrations/deployment"
 import { campaignRoom } from "@/features/livekit/server/tokens"
 import { admissionKey } from "@/features/campaigns/server/call/access"
@@ -132,6 +133,24 @@ beforeEach(async () => {
         })
     mock.list.mockResolvedValue([])
     mock.peers.mockResolvedValue([])
+})
+it("entra na partida aberta do Escudo do Mestre, sem que a gravação diga nada sobre ela", async () => {
+    await plays().insertOne({ _id: "p1", campaignId: id, sessionId: "s1", title: "Descida à cripta", chapter: "", status: "open", versions: [{ version: null, at: 1, summary: "" }], current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: null, createdBy: "a" })
+    const input = op()
+    const { id: rid } = await execute(id, "a", "start", input)
+    await execute(id, "a", "start", input)
+    expect((await plays().findOne({ _id: "p1" }))!.recordings).toEqual([rid])
+    const current = await read(new Request("http://localhost/api"), id, "a", ["current"])
+    expect(await current.text()).not.toMatch(/cripta|p1|s1/)
+    expect(Object.keys((await sessions().findOne({ _id: rid }))!)).not.toContain("play")
+    await execute(id, "a", "end", op(1), rid)
+    expect((await plays().findOne({ _id: "p1" }))!.status).toBe("open")
+})
+it("a gravação que não começa não muda a partida", async () => {
+    await plays().insertOne({ _id: "p2", campaignId: id, sessionId: "s1", title: "", chapter: "", status: "open", versions: [{ version: null, at: 1, summary: "" }], current: { sceneId: null, revision: 0 }, scenes: {}, clues: {}, recordings: [], operations: [], revision: 1, startedAt: 1, endedAt: null, createdBy: "a" })
+    mock.storage.mockRejectedValueOnce(new Error("fora"))
+    await expect(execute(id, "a", "start", op())).rejects.toThrow()
+    expect(await plays().findOne({ _id: "p2" })).toMatchObject({ status: "open", recordings: [], revision: 1 })
 })
 it("rejeita assinatura ausente ou inválida e deduplica notificações verificadas", async () => {
     const { id: rid } = await execute(id, "a", "start", op())

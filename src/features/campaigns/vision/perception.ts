@@ -5,6 +5,7 @@ import type { Point } from "../maps/geometry"
 import type { Shape } from "../tokens/schema"
 import { normal, type Ambient } from "./schema"
 import { field } from "./geometry"
+import type { Eye, Lamp } from "./scene"
 export type Source = Shape & { responsible?: string | null; public: boolean; missing?: boolean }
 export function eligible(t: Source, member: string, shared: boolean) {
     const s = t.sight ?? normal
@@ -20,34 +21,32 @@ export function eligible(t: Source, member: string, shared: boolean) {
 export const rgb = (color: string) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255)
 /** Claridade mínima do mapa para o mestre: ele enxerga também o que está no escuro. */
 export const ownerFloor = 0.42
-export const ambientBase = ({ level, intensity }: Ambient) => (level === "dark" ? 0 : intensity * (level === "dim" ? 0.48 : 1))
-export function lightFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number) {
-    return items.flatMap((t) => {
-        const l = t.light
-        if (!l?.enabled || !l.intensity || t.missing) return []
-        return [
-            {
-                ...field(t.position, (l.bright + l.dim) * unit, t.rotation + l.direction, l.angle, tree),
-                bright: l.bright * unit,
-                power: l.intensity,
-                color: rgb(l.color),
-            },
-        ]
-    })
+export const ambientBase = ({ level, intensity }: Pick<Ambient, "level" | "intensity">) =>
+    level === "dark" ? 0 : intensity * (level === "dim" ? 0.48 : 1)
+type Placed = Pick<Source, "position" | "rotation">
+export function lightField(t: Placed, l: Lamp, tree: ReturnType<typeof spatialIndex>, unit: number) {
+    return {
+        ...field(t.position, (l.bright + l.dim) * unit, t.rotation + l.direction, l.angle, tree),
+        bright: l.bright * unit,
+        power: l.intensity,
+        color: rgb(l.color),
+    }
 }
-export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
-    const tree = spatialIndex(segments),
-        unit = grid.size / grid.distance
-    const observers = items
-        .filter((t) => eligible(t, member, ambient.shared))
-        .map((t) => {
-            const s = t.sight ?? normal
-            return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
-        })
-    const lights = lightFields(items, tree, unit)
-    const base = ambientBase(ambient),
-        tone = rgb(ambient.color)
-    function sample(p: Point) {
+export function lightFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number) {
+    return items.flatMap((t) => (t.light?.enabled && t.light.intensity && !t.missing ? [lightField(t, t.light, tree, unit)] : []))
+}
+/** Campos de visão dos tokens que enxergam por `member`; com visão compartilhada, os de todo o grupo. */
+export function observerFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number, member: string, shared: boolean) {
+    return items.filter((t) => eligible(t, member, shared)).map((t) => observerField(t, tree, unit))
+}
+export function observerField(t: Placed & { sight?: Eye }, tree: ReturnType<typeof spatialIndex>, unit: number) {
+    const s = t.sight ?? normal
+    return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
+}
+type Fields = { observers: ReturnType<typeof observerField>[]; lights: ReturnType<typeof lightField>[]; base: number; tone: number[] }
+/** Cor de um ponto para quem enxerga por `observers`, ou `null` se ele não é visto. */
+export function sampler({ observers, lights, base, tone }: Fields, owner = false) {
+    return (p: Point) => {
         let seen = owner,
             dark = false
         for (const o of observers) {
@@ -80,6 +79,10 @@ export function perception(items: Source[], segments: Segment[], grid: Grid, amb
         const v = (dark ? 1 : Math.max(owner ? ownerFloor : 0.1, power)) / weight
         return [red * v, green * v, blue * v, 0]
     }
+}
+/** O que `member` percebe com estes campos de visão e luz. */
+export function perceive(fields: Fields, member: string, owner = false) {
+    const sample = sampler(fields, owner)
     const sees = (p: Point) => !!sample(p)
     function path(points: Point[]) {
         let budget = 16384
@@ -91,12 +94,21 @@ export function perception(items: Source[], segments: Segment[], grid: Grid, amb
         }
         return true
     }
-    const ids = new Set(
-        items
-            .filter((t) => owner || (t.public && ((t.kind === "character" && member === t.responsible) || sees(t.position))))
-            .map((t) => t.id),
-    )
-    return { ids, sample, sees, path, observers, lights, base, tone, empty: !owner && !observers.length }
+    /** O token aparece com o centro em `position`. O próprio personagem aparece mesmo no escuro. */
+    const finds = (t: Source, position = t.position) =>
+        owner || (t.public && ((t.kind === "character" && member === t.responsible) || sees(position)))
+    return { sample, sees, path, finds }
+}
+export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
+    const tree = spatialIndex(segments),
+        unit = grid.size / grid.distance
+    const observers = observerFields(items, tree, unit, member, ambient.shared)
+    const lights = lightFields(items, tree, unit)
+    const base = ambientBase(ambient),
+        tone = rgb(ambient.color)
+    const view = perceive({ observers, lights, base, tone }, member, owner)
+    const ids = new Set(items.filter((t) => view.finds(t)).map((t) => t.id))
+    return { ids, ...view, observers, lights, base, tone, empty: !owner && !observers.length }
 }
 export function falloff(r: number, bright: number, radius: number) {
     if (r <= bright) return 1 - (0.22 * r) / Math.max(1, bright)

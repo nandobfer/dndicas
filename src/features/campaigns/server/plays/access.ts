@@ -1,0 +1,20 @@
+import type { ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import { playNotes, plays, type PlayDoc, type PlayNoteDoc } from "../../models/plays"
+import type { PlayNote, PlayState } from "../../play/types"
+
+export const playMissing = () => new DomainError(404, "Partida não encontrada.", "NOT_FOUND")
+export const playConflict = () => new DomainError(409, "Isto mudou em outra janela. Confira como está agora e tente de novo.", "REVISION_CONFLICT")
+export const playClosed = () => new DomainError(409, "Esta partida já foi encerrada.", "PLAY_CLOSED")
+export const playOpen = () => new DomainError(409, "Já há uma partida em andamento nesta campanha. Encerre-a antes de começar outra.", "PLAY_OPEN")
+
+export async function loadPlay(campaignId: string, id: string, session?: ClientSession): Promise<PlayDoc> {
+    const play = await plays().findOne({ _id: id, campaignId }, { session })
+    if (!play) throw playMissing()
+    return play
+}
+export const noteOf = ({ _id: id, kind, text, sceneId, at, revision }: PlayNoteDoc): PlayNote => ({ id, kind, text, sceneId, at, revision })
+export async function loadNotes(campaignId: string, playId: string): Promise<PlayNote[]> {
+    return (await playNotes().find({ campaignId, playId, removedAt: null }).sort({ at: 1, _id: 1 }).toArray()).map(noteOf)
+}
+export const stateOf = ({ current, scenes, clues }: PlayDoc, notes: PlayNote[]): PlayState => ({ current, scenes, clues, notes })

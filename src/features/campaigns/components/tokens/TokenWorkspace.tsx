@@ -5,6 +5,8 @@ import { useLayoutEffect } from "react"
 import { useRoom } from "../../table/realtime/session"
 import { mountVision } from "../../vision/renderer"
 import { presets } from "../../vision/presets"
+import { decodeWalls } from "../../vision/scene"
+import { spatialIndex } from "../../barriers/collision"
 import { VisionTools } from "../vision/VisionTools"
 import { FogTools } from "../vision/FogTools"
 import { BarrierTools } from "../barriers/BarrierTools"
@@ -13,7 +15,7 @@ import { usePendingPreparation, useCampaignBarriers, type BarrierSaved } from ".
 import { tokenRef } from "../../table/editor/selection"
 import { useActingToken } from "../../hooks/useActingToken"
 import { TableContextMenu } from "../tools/TableContextMenu"
-import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react"
+import { useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react"
 import { PreparationVisible } from "../table/PreparationWindow"
 import type { Camera, Point } from "../../maps/geometry"
 import { createPortal } from "react-dom"
@@ -149,6 +151,7 @@ function Session({
     const barriers = useCampaignBarriers(campaign, map.id, draft, publication, saved)
     const {
         data,
+        board,
         blocked: tokenBlocked,
         moving,
         error,
@@ -343,12 +346,16 @@ function Session({
         else return false
         return true
     }
+    const segments = data?.vision?.walls,
+        walls = useMemo(() => (owner || !segments ? undefined : spatialIndex(decodeWalls(segments))), [owner, segments])
+    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const positions = useTokenInteraction(
         control,
         {
             owner,
             selected,
             stamp: data?.barriers?.stamp,
+            walls,
             draft,
             privateTool: draft || editingWalls,
             warnPath: () => toast.warning("Movimento longo demais. Faça o percurso em etapas."),
@@ -367,11 +374,11 @@ function Session({
             send: tokenRealtime.send,
         },
         tokenRealtime.frames,
+        vision,
     )
     const graph = data?.barriers?.graph,
-        hasVision = !!data?.vision,
-        tiles = data?.vision?.tiles
-    const vision = useRef<ReturnType<typeof mountVision> | null>(null)
+        view = data?.vision,
+        hasVision = !!view
     const admission = room?.admission
     const switching = room?.switching || room?.ready === false
     useLayoutEffect(() => {
@@ -391,8 +398,8 @@ function Session({
         }
     }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
     useLayoutEffect(() => {
-        vision.current?.update(tiles, data?.vision?.memory)
-    }, [tiles, data?.vision?.memory, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        vision.current?.update(view)
+    }, [view, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
     const passages = data?.passages
     useEffect(() => {
         if (!control || !passages?.length || switching) return
@@ -407,10 +414,8 @@ function Session({
             control.invalidate()
         }
     }, [control, passages, switching, owner])
-    const revision = data?.revision
-    useLayoutEffect(() => {
-        if (revision !== undefined) room?.renderedTokens(revision)
-    }, [room, revision])
+    // Depois dos efeitos que entregam tokens e visão ao Canvas: daqui em diante ele pinta este quadro.
+    useLayoutEffect(() => room?.rendered(board), [room, board])
     /** Menu do botão direito e do toque longo na preparação: abre o painel do token sob o ponto. */
     function inspectAt(p: Point | undefined, touch = false) {
         const hit = p && (touch ? touchToken(items, p, map.grid.size, TOUCH_REACH / control!.camera().zoom) : hitTestToken(items, p, map.grid.size))
@@ -596,7 +601,7 @@ function Session({
                     )
                 }
             />
-            {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !data?.vision?.tiles)))) && (
+            {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !view?.scene)))) && (
                 <div className="absolute inset-0 z-20 bg-black" />
             )}
             {watch && (

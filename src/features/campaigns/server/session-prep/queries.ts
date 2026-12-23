@@ -60,7 +60,7 @@ function runDto(doc: SessionPrepDoc, paid: readonly PaidRow[], running: Readonly
     }
 }
 const runningIn = (docs: readonly Pick<SessionPrepDoc, "_id" | "state" | "batch">[], batch: string) => new Set(docs.filter((doc) => doc.state === "running" && doc.batch === batch).map((doc) => doc._id))
-const blockDto = ({ sessionId: _session, home: _home, removed: _removed, ...block }: PrepBlock): PrepBlockDto => block
+export const blockDto = ({ sessionId: _session, home: _home, removed: _removed, ...block }: PrepBlock): PrepBlockDto => block
 
 export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     const { campaignId } = master
@@ -118,7 +118,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
 }
 
 /** O que os textos e as referências citam, com nome: o que foi excluído não vem. */
-async function citedOf(master: Master, blocks: readonly PrepBlock[], extra: readonly string[] = []) {
+export async function citedOf(master: Master, blocks: readonly PrepBlock[], extra: readonly string[] = []) {
     const contents = blocks.flatMap((block) => [block.content, ...(block.suggestion ? [block.suggestion.content] : [])])
     const refs = contents.flatMap(refsOf)
     const texts = contents.flatMap(textsOf)
@@ -138,7 +138,7 @@ async function citedOf(master: Master, blocks: readonly PrepBlock[], extra: read
     return { docs, entries: await mentionDtos(viewer, docs), catalog: Object.fromEntries([...names].map(([key, row]) => [key, row.name])), images, catalogImages: Object.assign({}, ...thumbnails) as Record<string, string> }
 }
 
-async function stockOf(campaignId: string, docs: readonly JournalEntryDoc[]): Promise<TableStock> {
+export async function stockOf(campaignId: string, docs: readonly JournalEntryDoc[]): Promise<TableStock> {
     const [scenes, images] = await Promise.all([
         Scenes.find({ campaignId }).select({ name: 1 }).limit(300).lean(),
         Assets.find({ campaignId, status: "ready", mime: /^image\// }).select({ name: 1 }).sort({ _id: -1 }).limit(500).lean(),

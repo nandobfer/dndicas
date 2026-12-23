@@ -8,6 +8,7 @@
 - [Estruturação da campanha](modules/campaign-structure.md): proposta de história, roteiro e elenco a partir dos materiais e da ideia do mestre, origem de cada trecho, homônimos, aprovação e identificação de nomes (DND-128).
 - [Preparação de capítulos](modules/campaign-chapters.md): um capítulo aprofundado por vez ou em lote, revisão, sessões, impactos e aplicação só no próprio capítulo (DND-129).
 - [Preparação de sessões](modules/campaign-sessions.md): roteiro de cada sessão com começo, cenas e fim, preparo em lote, edição e reordenação, trechos refeitos ou travados, recursos da mesa e versões (DND-130).
+- [Escudo do Mestre](modules/campaign-shield.md): janela privada da mesa para conduzir a sessão preparada, partida, marcas, registro rápido, reconexão e vínculo com a gravação (DND-131).
 
 - [Sessões gravadas](modules/campaign-recordings.md): captura por microfone, histórico, permissões, reprodução, retenção e transcrição por participante (DND-101).
 
@@ -26,7 +27,7 @@
 - [Pedidos de teste](modules/campaign-checks.md): o mestre pede perícia, atributo ou salvaguarda aos jogadores na mesa.
 - [Ferramentas da mesa de campanhas humanas](modules/campaign-tools.md): gestos, medições, desenhos e foco da câmera.
 - [Paredes e portas por cena](modules/campaign-barriers.md): edição privada e publicada, colisão contínua, trajetória de grupos e sigilo.
-- [Iluminação e visão](modules/campaign-vision.md): percepção, fontes privadas, máscara de luz e entrega por conexão.
+- [Iluminação e visão](modules/campaign-vision.md): percepção, luz calculada no navegador, percepção durante o arraste e entrega por conexão.
 - [Andares e passagens](modules/campaign-floors.md): lugares com vários andares, travessia de tokens, pedidos ao mestre e salas por andar (DND-107).
 - [Névoa e exploração](modules/campaign-exploration.md): memória por perspectiva, ferramentas do mestre e fragmentos protegidos.
 

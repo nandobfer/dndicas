@@ -1,0 +1,74 @@
+import { z } from "zod"
+import { requirePermissionActor } from "@/features/auth/server/actor"
+import { DomainError, withRoute } from "@/lib/api/route"
+import { ok } from "@/lib/api/responses"
+import { logger } from "@/lib/logger"
+import { CAMPAIGNS_PLAY_PERMISSION } from "../../constants"
+import { clueSchema, currentSchema, noteAddSchema, noteEditSchema, playStartSchema, sceneMarkSchema } from "../../play/schema"
+import type { PlayCommand } from "../../play/types"
+import { missing } from "../access"
+import { loadMaster, requireWritable } from "../materials/access"
+import { adoptScript, applyToPlay, endPlay, linkRecording, startPlay, unlinkRecording } from "./commands"
+import { readCurrentScript, readPlay, readPlays, readPlayState } from "./queries"
+
+/**
+ * `/api/campaigns/[id]/plays/[[...path]]` (DND-131). A partida é do mestre: `campaigns.play`, vínculo ativo e propriedade da campanha em
+ * toda chamada (o `*` do Perfix não dá acesso). `X-Operation` identifica o comando e `If-Match` leva a revisão do item que muda.
+ */
+const reply = (data: unknown, status = 200) => ok(data, { status, headers: { "Cache-Control": "private, no-store" } })
+const uuid = z.uuid()
+
+export const playsRoute = withRoute<{ id: string }>(async ({ req, params }) => {
+    const path = (params as { path?: string[] }).path ?? []
+    const [first, second, third] = path
+    const account = await requirePermissionActor(CAMPAIGNS_PLAY_PERMISSION)
+    // Simulação de outro usuário nunca abre a partida de alguém.
+    if (account.realUserId && account.realUserId !== account.id) throw missing()
+    const master = await loadMaster(params.id, account.id)
+    const body = () => req.json().catch(() => null)
+
+    try {
+        if (path.length > 3) throw missing()
+        if (req.method === "GET") {
+            if (!first) return reply(await readPlays(master))
+            if (second) throw missing()
+            if (first === "script") return reply(await readCurrentScript(master, uuid.parse(req.nextUrl.searchParams.get("session"))))
+            return reply(await readPlay(master, uuid.parse(first)))
+        }
+        requireWritable(master)
+        const operation = uuid.parse(req.headers.get("X-Operation"))
+        const revision = () => z.coerce.number().int().min(0).parse(req.headers.get("If-Match") ?? undefined)
+        if (!first) {
+            if (req.method !== "POST") throw missing()
+            return reply(await readPlay(master, await startPlay(master, playStartSchema.parse(await body()).sessionId, operation)), 201)
+        }
+        const id = uuid.parse(first)
+        const route = [req.method, second, third && "*"].filter(Boolean).join(" ")
+        const command = async (): Promise<PlayCommand | null> => {
+            if (route === "POST current") return { type: "current", ...currentSchema.parse(await body()), revision: revision() }
+            if (route === "POST scenes *") return { type: "scene", sceneId: uuid.parse(third), ...sceneMarkSchema.parse(await body()), revision: revision() }
+            if (route === "POST clues *") return { type: "clue", blockId: uuid.parse(third), ...clueSchema.parse(await body()), revision: revision() }
+            if (route === "POST notes") return { type: "note-add", ...noteAddSchema.parse(await body()) }
+            if (route === "PATCH notes *") return { type: "note-edit", id: uuid.parse(third), ...noteEditSchema.parse(await body()), revision: revision() }
+            if (route === "DELETE notes *") return { type: "note-remove", id: uuid.parse(third), revision: revision() }
+            return null
+        }
+        const change = await command()
+        if (change) {
+            await applyToPlay(master, id, operation, change)
+            return reply(await readPlayState(master, id))
+        }
+        if (route === "POST script") await adoptScript(master, id, operation)
+        else if (route === "POST end") await endPlay(master, id, operation)
+        else if (route === "POST recordings *") await linkRecording(master, id, uuid.parse(third), operation)
+        else if (route === "DELETE recordings *") await unlinkRecording(master, id, uuid.parse(third), operation)
+        else throw missing()
+        return reply(await readPlay(master, id))
+    } catch (error) {
+        if (error instanceof DomainError) throw error
+        if (error instanceof z.ZodError) throw new DomainError(400, /[.!]$/.test(error.issues[0]?.message ?? "") ? error.issues[0]!.message : "Confira os dados e tente novamente.")
+        // Só o tipo do erro: a mensagem pode citar o roteiro ou uma anotação do mestre.
+        logger.warn({ reason: (error as Error)?.name, code: (error as { code?: unknown })?.code, method: req.method, section: second ?? first }, "Falha na partida")
+        throw new DomainError(502, "O escudo está indisponível. Tente novamente.")
+    }
+})

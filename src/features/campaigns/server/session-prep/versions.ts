@@ -52,8 +52,9 @@ export async function snapshotPrep(campaignId: string, sessionId: string, kind: 
     if (!prep) throw sessionMissing()
     const version = prep.lastVersion
     await sessionVersions().insertOne({ _id: randomUUID(), campaignId, sessionId, version, kind, name, scenes: scenes.map(({ id, title, summary, involved, sceneId, imageId }) => ({ id, title, summary, involved, sceneId, imageId })), blocks: [...blocks], createdAt: Date.now() }, { session })
-    if (kind !== "manual") {
-        const old = await sessionVersions().find({ campaignId, sessionId, kind: { $ne: "manual" } }, { session, projection: { _id: 1 } }).sort({ version: -1 }).skip(L.autoVersions).toArray()
+    if (kind !== "manual" && kind !== "play") {
+        // A versão usada numa partida é o que o mestre leu naquela noite: nunca sai sozinha.
+        const old = await sessionVersions().find({ campaignId, sessionId, kind: { $nin: ["manual", "play"] } }, { session, projection: { _id: 1 } }).sort({ version: -1 }).skip(L.autoVersions).toArray()
         if (old.length) await sessionVersions().deleteMany({ _id: { $in: old.map((row) => row._id) } }, { session })
     }
     return version

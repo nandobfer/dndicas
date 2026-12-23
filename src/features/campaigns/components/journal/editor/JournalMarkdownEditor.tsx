@@ -46,6 +46,8 @@ interface Props {
     compact?: boolean
     /** Entrada dona do texto, para sugerir relações; `false` esconde o recurso. Só o mestre o vê. */
     identify?: IdentifyTarget | false
+    /** Põe o cursor no texto assim que o editor estiver pronto. */
+    autoFocus?: boolean
 }
 
 type Loaded = ComponentType<VisualEditorProps>
@@ -54,7 +56,7 @@ type Loaded = ComponentType<VisualEditorProps>
  * Texto do diário com menções e blocos (DND-125). O editor visual vem sob demanda; se ele não carregar ou não puder
  * representar o texto sem perda, o mesmo Markdown continua editável no campo simples.
  */
-export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, catalogImages, onMention, entryBlocks = false, compact = false, identify }: Props) {
+export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, maxLength, mentions, images = NONE, catalogImages, onMention, entryBlocks = false, compact = false, identify, autoFocus = false }: Props) {
     const canCreate = useJournalMaster() !== null
     const [Visual, setVisual] = useState<Loaded | null>(null)
     const [plain, setPlain] = useState(false)
@@ -81,6 +83,11 @@ export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, 
             alive = false
         }
     }, [plain, Visual])
+
+    const ready = plain || Visual !== null
+    useEffect(() => {
+        if (autoFocus && ready) document.getElementById(id)?.focus()
+    }, [autoFocus, ready, id])
 
     const learn = useCallback(
         (mention: JournalMentionDto) => {

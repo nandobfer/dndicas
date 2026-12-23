@@ -15,7 +15,7 @@ dos [capítulos](campaign-chapters.md) (DND-129).
 | `campaign_plans` | Dono das **cenas** (`PlanNode` `scene`): nome, resumo, ordem, `involved`, `sceneId` e `imageId`. Mover uma cena no roteiro e na linha do tempo é o mesmo comando |
 | `campaign_session_preps` (`models/session-prep.ts`) | Uma por sessão (`_id` = id da sessão): escolhas, estado, `revision`, `generation`, posse, lote, contexto congelado e `wrote` (as cenas como a IA as escreveu) |
 | `campaign_session_blocks` | Um documento por trecho do roteiro. O da cena é achado pelo `sceneId`, então vai com ela para outra sessão; o da sessão tem `sceneId` nulo |
-| `campaign_session_versions` | Cópias do roteiro, com as cenas como estavam: 30 automáticas e 30 com nome por sessão |
+| `campaign_session_versions` | Cópias do roteiro, com as cenas como estavam: 30 automáticas e 30 com nome por sessão. As usadas numa [partida](campaign-shield.md) (`play`) não contam nem são apagadas |
 | `campaign_plans.houseRules` | Regras da casa, **uma só para as três preparações**, fora do conteúdo versionado. Sem o campo, vale o texto que estava na estruturação (`server/plan/house-rules.ts`) |
 
 - Tipos de trecho e onde cada um cabe: `session-prep/constants.ts` (`SESSION_BLOCKS`, `SCENE_BLOCKS`). O conteúdo é uma união por `kind`
