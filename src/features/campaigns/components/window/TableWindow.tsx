@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
+import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { useCompactWindows } from "../../hooks/useTableShell"
 
 /** Quem fecha a janela de dentro dela volta ao controle que a abriu, em vez de perder o foco para a página. */
@@ -14,8 +15,7 @@ export function useOpenerFocus(root: RefObject<HTMLElement | null>, leaving: boo
     }, [root, leaving])
 }
 
-// Constantes de módulo: o `GlassWindow` reposiciona a janela quando a referência da posição muda.
-const positions = { side: { x: 28, y: 0 }, front: { x: 72, y: 0 } }
+const positions = { side: { x: 28, y: WINDOW_OPEN_TOP }, front: { x: 72, y: WINDOW_OPEN_TOP } }
 const sizes = {
     call: { width: "min(440px,92vw)", height: "min(640px,80dvh)" },
     recording: { width: "min(420px,92vw)", height: "min(360px,82dvh)" },

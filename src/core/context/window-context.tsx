@@ -3,6 +3,7 @@
 import * as React from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import type { EntityRenderOptions } from "@/features/rules/components/entity-renderers"
+import { WINDOW_OPEN_TOP, type WindowLayout } from "@/components/ui/glass-window-bounds"
 
 export type WindowInstance = {
     id: string
@@ -14,7 +15,8 @@ export type WindowInstance = {
     renderOptions?: EntityRenderOptions
     zIndex: number
     initialPosition?: { x: number, y: number }
-    lastPosition?: { x: number, y: number }
+    /** Posição, tamanho manual e maximizado. A janela desmonta ao minimizar e volta como estava. */
+    layout?: WindowLayout
     isMinimized?: boolean
     initialSize?: { width: number | string, height: number | string }
     minSize?: { width: number, height: number }
@@ -26,7 +28,7 @@ interface WindowContextType {
     removeWindow: (id: string) => void
     bringToFront: (id: string) => void
     toggleMinimize: (id: string) => void
-    updatePosition: (id: string, position: { x: number, y: number }) => void
+    updateLayout: (id: string, layout: WindowLayout) => void
 }
 
 const WindowContext = React.createContext<WindowContextType | undefined>(undefined)
@@ -59,8 +61,8 @@ export function WindowProvider({ children }: { children: React.ReactNode }) {
                     ...window, 
                     id: targetId, 
                     zIndex: nextZIndex,
-                    // Só o X faz cascata: o Y da janela fica travado no fim do header (GlassWindow).
-                    initialPosition: window.initialPosition ?? { x: 50 + offset, y: 0 },
+                    // Só o X faz cascata: todas abrem na mesma altura, logo abaixo do header.
+                    initialPosition: window.initialPosition ?? { x: 50 + offset, y: WINDOW_OPEN_TOP },
                     isMinimized: false
                 }
             ]
@@ -78,9 +80,9 @@ export function WindowProvider({ children }: { children: React.ReactNode }) {
         ))
     }, [])
 
-    const updatePosition = React.useCallback((id: string, position: { x: number, y: number }) => {
+    const updateLayout = React.useCallback((id: string, layout: WindowLayout) => {
         setWindows((prev) => prev.map((w) => 
-            w.id === id ? { ...w, lastPosition: { x: Math.max(0, position.x), y: position.y } } : w
+            w.id === id ? { ...w, layout } : w
         ))
     }, [])
 
@@ -97,7 +99,7 @@ export function WindowProvider({ children }: { children: React.ReactNode }) {
     }, [nextZIndex])
 
     return (
-        <WindowContext.Provider value={{ windows, addWindow, removeWindow, bringToFront, toggleMinimize, updatePosition }}>
+        <WindowContext.Provider value={{ windows, addWindow, removeWindow, bringToFront, toggleMinimize, updateLayout }}>
             {children}
             {/* Camada das janelas (z-[48]): acima do header (z-40) e dos FABs (z-[45]), abaixo de popovers, tooltips e modais (z-50+). */}
             <div data-testid="glass-windows-layer" className="fixed inset-0 pointer-events-none z-[48]">
@@ -156,7 +158,7 @@ export function useWindows() {
 import { GlassWindow } from "@/components/ui/glass-window"
 
 function WindowRenderer({ window }: { window: WindowInstance }) {
-    const { removeWindow, bringToFront, toggleMinimize, updatePosition } = useWindows()
+    const { removeWindow, bringToFront, toggleMinimize, updateLayout } = useWindows()
     
     if (window.isMinimized) return null
 
@@ -168,11 +170,12 @@ function WindowRenderer({ window }: { window: WindowInstance }) {
             onClose={() => removeWindow(window.id)}
             onFocus={() => bringToFront(window.id)}
             onMinimize={() => toggleMinimize(window.id)}
-            onPositionChange={(pos) => updatePosition(window.id, pos)}
+            layout={window.layout}
+            onLayoutChange={(layout) => updateLayout(window.id, layout)}
             item={window.item}
             entityType={window.entityType}
             renderOptions={window.renderOptions}
-            initialPosition={window.lastPosition || window.initialPosition}
+            initialPosition={window.initialPosition}
             isMinimized={false}
             initialSize={window.initialSize}
             minSize={window.minSize}

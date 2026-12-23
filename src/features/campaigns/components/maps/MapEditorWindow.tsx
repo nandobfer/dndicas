@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from "react"
 import { createPortal } from "react-dom"
 import { Hand, MousePointer2, Scan, Grid2X2, Magnet, SlidersHorizontal, Undo2, Redo2 } from "lucide-react"
 import { GlassWindow } from "@/components/ui/glass-window"
+import { WINDOW_OPEN_TOP } from "@/components/ui/glass-window-bounds"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
@@ -57,7 +58,7 @@ export default function MapEditorWindow({
     const root = useRef<HTMLDivElement>(null)
     useEffect(() => (mini ? undefined : soundFront.cover()), [mini])
     useCoverable(root, `Mapa · ${name}`, true, mini, () => minimize(false))
-    const [position] = useState(() => ({ x: window.innerWidth * 0.05, y: 0 }))
+    const [position] = useState(() => ({ x: window.innerWidth * 0.05, y: WINDOW_OPEN_TOP }))
     const camera = useRef<Camera | null>(null),
         control = useRef<Control | null>(null),
         zoom = useRef<HTMLButtonElement>(null),

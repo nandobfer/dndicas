@@ -1,21 +1,25 @@
 "use client"
 
 import * as React from "react"
-import { motion, useDragControls } from "framer-motion"
-import { X, GripHorizontal, Maximize2, Minus } from "lucide-react"
+import { animate, frame, motion, useMotionValue, useReducedMotion, useTransform, type MotionStyle, type MotionValue } from "framer-motion"
+import { X, GripHorizontal, Maximize2, Minimize2, Minus } from "lucide-react"
 import { WindowMotion } from "@/components/motion/window-motion"
 import { GlassCard } from "./glass-card"
 import { cn } from "@/core/utils"
 import { renderEntity } from "@/features/rules/components/entity-renderers"
 import type { EntityRenderOptions } from "@/features/rules/components/entity-renderers"
 import {
-    HEADER_FALLBACK_HEIGHT,
+    APP_HEADER_EVENT,
+    WINDOW_OPEN_TOP,
     clampWindowPosition,
-    getHeaderBottom,
     getMaxWindowHeight,
-    getWindowDragBounds,
-    type WindowDragBounds,
+    measureWindowArea,
+    type WindowArea,
+    type WindowEdge,
+    type WindowLayout,
+    type WindowSize,
 } from "./glass-window-bounds"
+import { EDGE_CURSOR, useWindowGesture } from "./use-window-gesture"
 
 const MOBILE_BREAKPOINT = 768
 const MOBILE_MARGIN = 12
@@ -37,7 +41,10 @@ interface GlassWindowProps {
     onClose: () => void
     onFocus: () => void
     onMinimize: () => void
-    onPositionChange?: (position: { x: number, y: number }) => void
+    /** Como a janela estava ao desmontar (minimizar). Lido só na montagem. */
+    layout?: WindowLayout
+    /** Posição, tamanho manual ou maximizado mudou, ao fim de cada gesto ou correção. */
+    onLayoutChange?: (layout: WindowLayout) => void
     zIndex: number
     item?: unknown
     entityType?: string
@@ -50,13 +57,55 @@ interface GlassWindowProps {
     docked?: boolean
 }
 
+const SPRING = { type: "spring", stiffness: 300, damping: 30 } as const
+
+// 6 px para fora da janela. Para dentro, 2 px nas bordas e 8 px nos cantos de cima, para não cobrir os botões; os de baixo
+// vão até a marca visual. Os cantos vêm depois e ficam por cima das bordas. No toque, os tamanhos estão no `globals.css`.
+const RESIZE_HANDLES: Array<[WindowEdge, string]> = [
+    ["n", "-top-1.5 inset-x-0 h-2"],
+    ["s", "-bottom-1.5 inset-x-0 h-2"],
+    ["e", "-right-1.5 inset-y-0 w-2"],
+    ["w", "-left-1.5 inset-y-0 w-2"],
+    ["nw", "-top-1.5 -left-1.5 size-3.5"],
+    ["ne", "-top-1.5 -right-1.5 size-3.5"],
+    ["sw", "-bottom-1.5 -left-1.5 size-6.5"],
+    ["se", "-bottom-1.5 -right-1.5 size-6.5"],
+]
+
+const toCss = (value: number | string) => (typeof value === "number" ? `${value}px` : value)
+
+const isHidden = (element: Element) => element.closest("[hidden]") !== null
+
+/** Tamanho em px sem o `scale` da abertura, que entraria no `getBoundingClientRect`. */
+function readSize(element: HTMLElement): WindowSize {
+    const style = getComputedStyle(element)
+    const width = Number.parseFloat(style.width)
+    const height = Number.parseFloat(style.height)
+    return {
+        width: Number.isFinite(width) ? width : element.offsetWidth,
+        height: Number.isFinite(height) ? height : element.offsetHeight,
+    }
+}
+
+/** Quanto a janela vai medir com o tamanho pedido, mesmo que a transição até ele não tenha terminado. */
+function measureSize(element: HTMLElement, size: { width: number | string, height: number | string }): WindowSize {
+    const { width, height } = element.style
+    element.style.width = toCss(size.width)
+    element.style.height = toCss(size.height)
+    const measured = readSize(element)
+    element.style.width = width
+    element.style.height = height
+    return measured
+}
+
 export function GlassWindow({ 
     title, 
     children, 
     onClose, 
     onFocus, 
     onMinimize,
-    onPositionChange,
+    layout: savedLayout,
+    onLayoutChange,
     zIndex, 
     item, 
     entityType, 
@@ -67,248 +116,208 @@ export function GlassWindow({
     minSize,
     docked = false
 }: GlassWindowProps) {
-    const dragControls = useDragControls()
     const windowRef = React.useRef<HTMLDivElement>(null)
     const [isNarrow, setIsNarrow] = React.useState(() => (
         typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT
     ))
     const isMobile = docked || isNarrow
     const mobile = docked ? DOCKED : MOBILE
-    // Limites medidos: X de 0 até (tela − largura real da janela); Y travado no fim do header.
-    const [bounds, setBounds] = React.useState<WindowDragBounds>(() => getWindowDragBounds({
-        viewportWidth: typeof window === "undefined" ? 0 : window.innerWidth,
-        windowWidth: 0,
-        headerBottom: HEADER_FALLBACK_HEIGHT,
-    }))
-    const boundsRef = React.useRef(bounds)
-    boundsRef.current = bounds
-    const normalizeDesktopPosition = React.useCallback(
-        (position: { x: number, y: number }) => clampWindowPosition(position, boundsRef.current),
-        []
-    )
-    const [pos, setPos] = React.useState(() => clampWindowPosition(
-        { x: initialPosition?.x ?? 0, y: 0 },
-        bounds
-    ))
-    const posRef = React.useRef(pos)
-    posRef.current = pos
-    const onPositionChangeRef = React.useRef(onPositionChange)
-    onPositionChangeRef.current = onPositionChange
-
-    React.useEffect(() => {
-        if (typeof window === "undefined") return
-
-        const updateViewportMode = () => {
-            setIsNarrow(window.innerWidth < MOBILE_BREAKPOINT)
-        }
-
-        window.addEventListener("resize", updateViewportMode)
-        return () => window.removeEventListener("resize", updateViewportMode)
-    }, [])
-     
-    // Sync local state when initialPosition changes externally (e.g. multi-tasking windows)
-    React.useEffect(() => {
-        if (!initialPosition) return
-
-        const frame = window.requestAnimationFrame(() => {
-            setPos(normalizeDesktopPosition(initialPosition))
-        })
-
-        return () => window.cancelAnimationFrame(frame)
-    }, [initialPosition, normalizeDesktopPosition])
-
-    const [size, setSize] = React.useState<{ width: number | string, height: number | string }>(() => ({ 
-        width: isMinimized ? 200 : (initialSize?.width ?? "min(450px, 35vw)"), 
-        height: isMinimized ? "auto" : (initialSize?.height ?? "min(400px, 40vh)") 
-    }))
-    const [isResizing, setIsResizing] = React.useState(false)
     const isMobileMinimized = isMinimized && isMobile
     const isDesktopWindow = !isMinimized && !isMobile
 
-    const sizeRef = React.useRef(size)
-    sizeRef.current = size
+    const [area, setArea] = React.useState<WindowArea>(() => measureWindowArea())
+    const [layout, setLayout] = React.useState<WindowLayout>(() => savedLayout ?? {
+        position: initialPosition ?? { x: 0, y: WINDOW_OPEN_TOP },
+        maximized: false,
+    })
+    const isResizable = isDesktopWindow && !layout.maximized
+    // O teto de 90vw é só da abertura: depois de um redimensionamento manual vale a área útil inteira.
+    const openSize = {
+        width: `min(${toCss(initialSize?.width ?? "min(450px, 35vw)")}, 90vw, var(--safe-width))`,
+        height: initialSize?.height ?? "min(400px, 40vh)",
+    }
+    const size = layout.size ?? openSize
+    const target = isMinimized
+        ? { x: 0, y: 0, width: "auto", height: "auto" }
+        : isMobile
+            ? mobile
+            : layout.maximized
+                ? { x: area.left, y: area.top, width: area.right - area.left, height: area.bottom - area.top }
+                : { ...layout.position, ...size }
 
-    const measureBounds = React.useCallback(() => {
-        if (typeof window === "undefined") return
-        // Depois de um redimensionamento manual a largura é um número: usa a largura pretendida (limitada ao
-        // maxWidth de 90vw), porque a largura animada pelo spring ainda está no meio do caminho e prenderia o X
-        // num limite errado. Senão, offsetWidth, que ignora o scale da animação de entrada.
-        const intendedWidth = sizeRef.current.width
-        const windowWidth = typeof intendedWidth === "number"
-            ? Math.min(intendedWidth, window.innerWidth * 0.9)
-            : windowRef.current?.offsetWidth ?? 0
-        const next = getWindowDragBounds({
-            viewportWidth: windowRef.current?.parentElement?.clientWidth || window.innerWidth,
-            windowWidth,
-            headerBottom: getHeaderBottom(),
-        })
-        setBounds((prev) => (
-            prev.left === next.left && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom
-                ? prev
-                : next
-        ))
+    const x = useMotionValue(target.x)
+    const y = useMotionValue(target.y)
+    const width = useMotionValue<number | string>(target.width)
+    const height = useMotionValue<number | string>(target.height)
+    const cssY = useTransform(y, (value) => `${value}px`)
+    const reduced = useReducedMotion() ?? false
+
+    const latest = React.useRef({ layout, openSize, isDesktopWindow, onLayoutChange })
+    React.useLayoutEffect(() => {
+        latest.current = { layout, openSize, isDesktopWindow, onLayoutChange }
+    })
+    /** Rolagem de antes de maximizar: a janela maior pode encurtá-la. */
+    const scrolled = React.useRef<Array<[Element, number]>>([])
+
+    const commit = React.useCallback((patch: Partial<WindowLayout>) => {
+        const next = { ...latest.current.layout, ...patch }
+        latest.current.layout = next
+        setLayout(next)
+        latest.current.onLayoutChange?.(next)
     }, [])
 
+    const gesture = useWindowGesture({
+        enabled: isResizable,
+        min: { width: minSize?.width ?? 150, height: minSize?.height ?? 100 },
+        begin: () => {
+            const element = windowRef.current!
+            // Posição que está na tela, mesmo no meio de uma transição; o tamanho vai direto ao final.
+            const rect = { x: x.get(), y: y.get(), ...measureSize(element, size) }
+            width.jump(size.width)
+            height.jump(size.height)
+            scrolled.current = []
+            return { rect, area: measureWindowArea(element.parentElement) }
+        },
+        update: (rect, edge) => {
+            x.jump(rect.x)
+            y.jump(rect.y)
+            if (!edge) return
+            width.jump(rect.width)
+            height.jump(rect.height)
+        },
+        finish: (rect, edge) => {
+            if (rect) commit({
+                position: { x: rect.x, y: rect.y },
+                ...(edge && { size: { width: rect.width, height: rect.height } }),
+            })
+            // A tela pode ter mudado durante o gesto, que não é interrompido por isso.
+            refit()
+        },
+    })
+    const { isActive } = gesture
+
+    /** Mede a área útil e traz a janela de volta para dentro dela, gravando a posição corrigida. */
+    const refit = React.useCallback(() => {
+        const element = windowRef.current
+        const { layout, openSize, isDesktopWindow } = latest.current
+        if (!element || !isDesktopWindow || isActive() || isHidden(element)) return
+        const next = measureWindowArea(element.parentElement)
+        setArea((prev) => (
+            prev.left === next.left && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom ? prev : next
+        ))
+        if (layout.maximized) return
+        const position = clampWindowPosition(layout.position, measureSize(element, layout.size ?? openSize), next)
+        if (position.x !== layout.position.x || position.y !== layout.position.y) commit({ position })
+    }, [commit, isActive])
+
+    // Ao abrir e ao voltar de minimizada, a janela já aparece no lugar, sem deslizar até ele.
+    const settled = React.useRef(false)
     React.useLayoutEffect(() => {
-        measureBounds()
-    }, [measureBounds, isMobile, isMinimized])
+        settled.current = false
+        const frameId = window.requestAnimationFrame(() => { settled.current = true })
+        return () => window.cancelAnimationFrame(frameId)
+    }, [isMinimized])
+
+    React.useLayoutEffect(refit, [refit, isDesktopWindow, layout, area])
+
+    React.useLayoutEffect(() => {
+        const element = windowRef.current
+        if (!element || isActive()) return
+        const still = reduced || !settled.current || isHidden(element)
+        const from = readSize(element)
+        const to = measureSize(element, target)
+        const slide = (value: MotionValue<number> | MotionValue<number | string>, start: number, end: number, final: number | string, done?: () => void) => {
+            const motionValue = value as MotionValue<number | string>
+            const finish = () => {
+                motionValue.jump(final)
+                done?.()
+            }
+            if (still || Math.abs(start - end) < 0.5) return finish()
+            motionValue.jump(start)
+            animate(motionValue as MotionValue<number>, end, { ...SPRING, onComplete: finish })
+        }
+        slide(x, x.get(), target.x, target.x)
+        slide(y, y.get(), target.y, target.y)
+        slide(width, from.width, to.width, target.width)
+        slide(height, from.height, to.height, target.height, () => {
+            if (layout.maximized) return
+            const restore = scrolled.current
+            scrolled.current = []
+            if (restore.length) frame.postRender(() => restore.forEach(([node, top]) => { node.scrollTop = top }))
+        })
+        // As dependências são os valores do destino: um novo render com os mesmos valores não mexe na janela.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [target.x, target.y, target.width, target.height])
+
+    const toggleMaximized = () => {
+        if (!layout.maximized) {
+            scrolled.current = Array.from(windowRef.current?.querySelectorAll("*") ?? [])
+                .filter((node) => node.scrollTop > 0)
+                .map((node) => [node, node.scrollTop])
+        } else {
+            // Quem rolou com a janela maximizada fica onde parou.
+            scrolled.current = scrolled.current.filter(([node, top]) => (
+                Math.abs(node.scrollTop - Math.min(top, node.scrollHeight - node.clientHeight)) <= 1
+            ))
+        }
+        commit({ maximized: !layout.maximized })
+    }
 
     React.useEffect(() => {
-        window.addEventListener("resize", measureBounds)
-        const element = windowRef.current
-        const observer = element && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measureBounds()) : null
-        if (element) observer?.observe(element)
+        const updateViewport = () => {
+            setIsNarrow(window.innerWidth < MOBILE_BREAKPOINT)
+            refit()
+        }
+        window.addEventListener("resize", updateViewport)
+        window.addEventListener(APP_HEADER_EVENT, refit)
+        // Também avisa quando a janela escondida (`hidden`) volta a aparecer.
+        const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+            if (!width.isAnimating() && !height.isAnimating()) refit()
+        })
+        if (windowRef.current) observer?.observe(windowRef.current)
         return () => {
-            window.removeEventListener("resize", measureBounds)
+            window.removeEventListener("resize", updateViewport)
+            window.removeEventListener(APP_HEADER_EVENT, refit)
             observer?.disconnect()
         }
-    }, [measureBounds])
+    }, [refit, width, height])
 
-    // A tela ou a janela mudou de tamanho: traz a janela de volta para dentro dos limites e grava a posição corrigida.
+    // A posição inicial é comparada por valor: um novo render de quem abriu a janela não a tira do lugar.
+    const openX = initialPosition?.x
+    const openY = initialPosition?.y
+    const opened = React.useRef({ x: openX, y: openY })
     React.useEffect(() => {
-        if (!isDesktopWindow) return
-        const current = posRef.current
-        const next = clampWindowPosition(current, bounds)
-        if (next.x === current.x && next.y === current.y) return
-        setPos(next)
-        onPositionChangeRef.current?.(next)
-    }, [bounds, isDesktopWindow])
-    const handleResize = (e: React.PointerEvent, corner: "br" | "bl" = "br") => {
-        e.stopPropagation()
-        e.preventDefault() // Prevent text selection
-        setIsResizing(true)
-        onFocus()
-
-        // Add class to body to prevent selection globally during resize
-        document.body.style.userSelect = 'none'
-        document.body.style.cursor = corner === "bl" ? 'nesw-resize' : 'nwse-resize'
-
-        const startX = e.clientX
-        const startY = e.clientY
-        const startPosX = pos.x
-        let lastPosX = startPosX
-        
-        // offsetWidth/offsetHeight dão o tamanho real em px mesmo quando o tamanho é "auto" ou em vw/vh.
-        const startWidth = windowRef.current?.offsetWidth || 450
-        const startHeight = windowRef.current?.offsetHeight || 300
-        let lastWidth = startWidth
-        const viewportWidth = windowRef.current?.parentElement?.clientWidth || window.innerWidth
-        const maxHeight = Math.max(0, window.innerHeight - bounds.top)
-
-        const onPointerMove = (moveEvent: PointerEvent) => {
-            const minW = minSize?.width ?? 150
-            const minH = minSize?.height ?? 100
-            
-            let newWidth = startWidth
-            let newPosX = startPosX
-            
-            if (corner === "br") {
-                // A borda direita não passa da tela.
-                const maxWidth = Math.max(minW, viewportWidth - startPosX)
-                newWidth = Math.max(minW, Math.min(startWidth + (moveEvent.clientX - startX), maxWidth))
-            } else if (corner === "bl") {
-                // A borda direita fica parada; a esquerda vai no máximo até x = 0 e a largura não fica abaixo do mínimo.
-                const deltaX = Math.min(Math.max(moveEvent.clientX - startX, -startPosX), Math.max(0, startWidth - minW))
-                newWidth = startWidth - deltaX
-                newPosX = startPosX + deltaX
-            }
-            
-            const newHeight = Math.max(minH, Math.min(startHeight + (moveEvent.clientY - startY), maxHeight))
-            
-            lastWidth = newWidth
-            sizeRef.current = { width: newWidth, height: newHeight }
-            setSize(sizeRef.current)
-            if (corner === "bl") {
-                lastPosX = newPosX
-                setPos(prev => ({ ...prev, x: newPosX }))
-            }
-        }
-
-        const onPointerUp = () => {
-            setIsResizing(false)
-            document.body.style.userSelect = ''
-            document.body.style.cursor = ''
-            document.removeEventListener("pointermove", onPointerMove)
-            document.removeEventListener("pointerup", onPointerUp)
-            document.removeEventListener("pointercancel", onPointerUp)
-            if (corner === "bl" && lastPosX !== startPosX) {
-                // Limite com a largura final pretendida: o offsetWidth medido ainda pode estar no meio da animação.
-                const finalBounds = getWindowDragBounds({ viewportWidth, windowWidth: lastWidth, headerBottom: boundsRef.current.top })
-                onPositionChangeRef.current?.(clampWindowPosition({ x: lastPosX, y: 0 }, finalBounds))
-            }
-            measureBounds()
-        }
-
-        document.addEventListener("pointermove", onPointerMove)
-        document.addEventListener("pointerup", onPointerUp)
-        // O sistema interrompeu o toque: encerra como se o dedo tivesse soltado.
-        document.addEventListener("pointercancel", onPointerUp)
-    }
+        if (openX === opened.current.x && openY === opened.current.y) return
+        opened.current = { x: openX, y: openY }
+        if (openX === undefined || openY === undefined || isActive()) return
+        commit({ position: { x: openX, y: openY } })
+    }, [openX, openY, commit, isActive])
 
     return (
         <WindowMotion>
         <motion.div
             ref={windowRef}
             data-glass-window
+            data-maximized={isDesktopWindow && layout.maximized ? "" : undefined}
             role="group"
             aria-label={title}
-            drag={isDesktopWindow ? "x" : false}
-            dragControls={dragControls}
-            dragListener={false}
-            dragMomentum={false}
-            dragConstraints={bounds}
-            dragElastic={0}
-            onDragStart={() => {
-                onFocus()
-                document.body.style.userSelect = "none"
-            }}
-            onDragEnd={(_, info) => {
-                document.body.style.userSelect = ""
-                if (isMobile) return
-                
-                // Só o X se move; o Y fica travado no fim do header.
-                const finalPos = clampWindowPosition({ x: pos.x + info.offset.x, y: 0 }, bounds)
-
-                setPos(finalPos) // Update local UI
-                if (!isMinimized && onPositionChange) {
-                    onPositionChange(finalPos) // Persist in context
-                }
-            }}
-            initial={isMinimized ? false : { 
-                scale: 0, 
-                opacity: 0, 
-                x: isMobile ? mobile.x : pos.x,
-                y: isMobile ? mobile.y : bounds.top,
-            }}
-            animate={isMinimized ? { 
-                scale: 1, 
-                opacity: 1,
-                x: 0,
-                y: 0,
-                width: "auto",
-                height: "auto",
-            } : { 
-                scale: 1, 
-                opacity: 1,
-                width: isMobile ? mobile.width : size.width,
-                height: isMobile ? mobile.height : size.height,
-                x: isMobile ? mobile.x : pos.x,
-                y: isMobile ? mobile.y : bounds.top,
-            }}
+            initial={isMinimized ? false : { scale: 0, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
-            transition={{ 
-                type: "spring", 
-                stiffness: 300, 
-                damping: 30 
-            }}
+            transition={SPRING}
             style={{ 
+                x,
+                y,
+                width,
+                height,
                 zIndex, 
                 position: isMinimized ? "static" : "absolute",
                 top: isMobile && !isMinimized ? 'var(--safe-top)' : undefined,
-                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "fit-content" : isMobile ? mobile.width : "min(90vw, var(--safe-width))",
-                maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? mobile.height : getMaxWindowHeight(bounds.top),
+                maxWidth: isMobileMinimized ? "150px" : isMinimized ? "fit-content" : isMobile ? mobile.width : "100%",
+                maxHeight: isMobileMinimized ? "32px" : isMinimized ? "40px" : isMobile ? mobile.height : getMaxWindowHeight(area.top),
                 pointerEvents: "auto",
-                userSelect: isResizing ? 'none' : 'auto'
+                // O teclado virtual da mesa sobe a janela pelo CSS, sem mudar a posição gravada.
+                ...({ "--window-top": `${area.top}px`, "--window-y": cssY } as MotionStyle),
             }}
             onPointerDown={onFocus}
             className={cn("group", isMinimized && (isMobile ? "relative min-w-0" : "relative min-w-[120px]"))}
@@ -319,15 +328,12 @@ export function GlassWindow({
             )}>
                 {/* Header/Drag Handle */}
                 <div 
-                    onPointerDown={(e) => {
-                        if (isMinimized || isMobile) return
-                        e.preventDefault() // Prevent focus/selection triggers
-                        dragControls.start(e)
-                    }}
+                    data-window-handle
+                    onPointerDown={(e) => gesture.start(e, null)}
                     className={cn(
                         "flex items-center justify-between border-b border-white/10 shrink-0 select-none bg-white/5",
                         isMobileMinimized ? "h-8 gap-1 px-2 py-1" : "p-2 pl-4",
-                        !isMinimized && !isMobile ? "touch-none cursor-grab active:cursor-grabbing" : "cursor-default"
+                        isResizable ? "touch-none cursor-grab active:cursor-grabbing" : "cursor-default"
                     )}
                 >
                     <div className="flex items-center gap-2 overflow-hidden flex-1">
@@ -353,6 +359,20 @@ export function GlassWindow({
                         >
                             {isMinimized ? <Maximize2 className={cn(isMobileMinimized ? "w-3 h-3" : "w-3.5 h-3.5")} /> : <Minus className="w-3.5 h-3.5" />}
                         </button>
+                        {isDesktopWindow && (
+                            <button
+                                type="button"
+                                data-window-action
+                                aria-label={layout.maximized ? `Restaurar tamanho da janela ${title}` : `Maximizar janela ${title}`}
+                                onClick={(e) => {
+                                    e.stopPropagation()
+                                    toggleMaximized()
+                                }}
+                                className="grid place-items-center rounded-md p-1 hover:bg-white/10 text-white/40 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:text-white"
+                            >
+                                {layout.maximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                            </button>
+                        )}
                         <button 
                             type="button"
                             data-window-action
@@ -374,6 +394,7 @@ export function GlassWindow({
                 {/* Content */}
                 {!isMinimized && (
                     <div 
+                        data-window-scroll
                         className="p-4 flex-1 overflow-y-auto glass-scrollbar pointer-events-auto"
                     >
                         <div className="h-full" onPointerDown={(e) => e.stopPropagation()}>
@@ -382,26 +403,25 @@ export function GlassWindow({
                     </div>
                 )}
 
-                {/* Resize Handles */}
-                {!isMinimized && !isMobile && (
+                {/* Marcas dos cantos: a alça fica fora do card, que recorta o que passa da borda. */}
+                {isResizable && (
                     <>
-                        <div 
-                            data-window-resize
-                            className="touch-none absolute bottom-1 right-1 w-6 h-6 cursor-nwse-resize flex items-end justify-end p-1 z-50 group-hover:opacity-100 transition-opacity"
-                            onPointerDown={(e) => handleResize(e, "br")}
-                        >
-                            <div className="w-3 h-3 border-r-2 border-b-2 border-white/30 rounded-br-sm" />
-                        </div>
-                        <div 
-                            data-window-resize
-                            className="touch-none absolute bottom-1 left-1 w-6 h-6 cursor-nesw-resize flex items-end justify-start p-1 z-50 group-hover:opacity-100 transition-opacity"
-                            onPointerDown={(e) => handleResize(e, "bl")}
-                        >
-                            <div className="w-3 h-3 border-l-2 border-b-2 border-white/30 rounded-bl-sm" />
-                        </div>
+                        <div className="pointer-events-none absolute bottom-2 right-2 z-50 w-3 h-3 border-r-2 border-b-2 border-white/30 rounded-br-sm" />
+                        <div className="pointer-events-none absolute bottom-2 left-2 z-50 w-3 h-3 border-l-2 border-b-2 border-white/30 rounded-bl-sm" />
                     </>
                 )}
             </GlassCard>
+
+            {/* Resize Handles */}
+            {isResizable && RESIZE_HANDLES.map(([edge, className]) => (
+                <div
+                    key={edge}
+                    data-window-resize={edge}
+                    className={cn("absolute touch-none select-none", className)}
+                    style={{ cursor: EDGE_CURSOR[edge] }}
+                    onPointerDown={(e) => gesture.start(e, edge)}
+                />
+            ))}
         </motion.div>
         </WindowMotion>
     )

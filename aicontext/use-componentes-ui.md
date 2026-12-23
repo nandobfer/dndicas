@@ -700,27 +700,37 @@ breadcrumb no header.
 - **Painel de categorias do header:** ele não usa portal e vive dentro do `<header>` (`z-40`, que cria o próprio
   contexto de empilhamento). Por isso o header usa `has-[#header-category-panel]:z-[49]`: só enquanto o painel está
   aberto, o header inteiro sobe acima das janelas (`z-[48]`) e continua abaixo dos overlays (`z-50`). Fechado, ele
-  volta a `z-40`. Como o topo das janelas fica travado no fim do header, subir o header não cobre nenhuma janela. O
+  volta a `z-40`. As janelas não passam do fim do header, então subir o header não cobre nenhuma delas. O
   menu mobile e o menu do usuário usam portal (`z-[60]`/`z-[61]`) e não precisam disso.
 - O container (`data-testid="glass-windows-layer"`) é `pointer-events-none` e não tem `overflow-hidden` (a sombra
   não é cortada nas bordas); a janela tem `pointer-events: auto`. A barra de minimizadas
   (`data-testid="glass-windows-taskbar"`) começa na borda esquerda também no desktop (o recuo da antiga sidebar
   saiu).
-- **Limites no desktop** (`glass-window-bounds.ts`, funções puras): X de `0` até `largura da tela − largura real da
-  janela` (`offsetWidth`, que ignora o scale da animação de entrada); **Y travado** no fim do header
-  (`[data-app-header]`, 64 px sem header). O arraste é só horizontal (`drag="x"`). Os limites são medidos de
-  novo no `resize` da tela, quando a janela muda de tamanho (`ResizeObserver`) e ao fim do redimensionamento
-  manual; se a janela ficar fora, o X é corrigido e gravado (`updatePosition`/`lastPosition`). Reabrir ou restaurar
-  a janela passa pela mesma correção. A altura máxima é `calc(100dvh − fim do header)`.
-- **Redimensionamento:** o canto inferior-direito não passa da borda direita; o inferior-esquerdo mantém a borda
-  direita parada e leva o X no máximo até 0; a altura não passa da parte de baixo da tela.
-  Depois de um redimensionamento manual, os limites usam a largura pretendida (limitada a 90vw), não o
-  `offsetWidth`, porque a largura é animada por spring e a medida ainda está no meio do caminho. O X gravado ao fim
-  do redimensionamento pelo canto esquerdo também usa a largura final.
-- **Mobile** (< 768 px) não mudou: a janela ocupa a largura abaixo do header, sem arraste.
-- Testes: `tests/frontend/components/glass-window-bounds.test.ts` e `glass-window.test.tsx`. Eles verificam as
-  regras e as classes, mas não o leiaute real; a conferência no navegador (bordas, sombra, sobreposição com header e
-  FABs) é manual.
+- **Movimento livre (DND-150):** substitui o Y travado e o arraste só horizontal da DND-68. A janela anda nos dois eixos
+  e fica inteira dentro da área útil (`measureWindowArea`), que vai do fim de `[data-app-header]` até a parte de baixo da
+  tela, descontadas `--safe-top` e `--safe-bottom`. Sem header (mesa da campanha, catálogo no Owlbear), a área começa no
+  topo da tela. Não reserve 64 px para um header que não existe.
+- **Abertura:** `WINDOW_OPEN_TOP` (64 px) é só a posição inicial, para a janela não abrir sobre o cabeçalho da mesa. Use a
+  constante em `initialPosition`. A posição é comparada por valor: um novo render não tira a janela do lugar.
+- **Gesto (`use-window-gesture.ts`):** mover e redimensionar usam o mesmo código de ponteiro, não o `drag` do Framer Motion.
+  Os limites são medidos no início de cada gesto, a janela só se move após 3 px e o resultado é gravado uma vez, no fim.
+  Botão no título precisa de `data-window-action`, senão o clique nele começa um arraste.
+- **Redimensionar:** 8 alças (`data-window-resize`), quatro bordas e quatro cantos, irmãs do `GlassCard`, que recorta o
+  conteúdo. A borda oposta nunca se move. O teto de 90vw vale só para o tamanho de abertura; depois, o limite é a área
+  útil. No toque, as alças crescem para fora da janela (`globals.css`).
+- **Maximizar:** o botão fica entre minimizar e fechar. É um estado à parte: posição e tamanho anteriores não são tocados, e
+  o conteúdo não remonta. Maximizada, a janela ocupa a área útil, acompanha a tela e não tem alças nem arraste.
+- **O que fica guardado:** `layout` (`WindowLayout`: posição, tamanho manual e maximizado), no `WindowProvider`, porque a
+  janela desmonta ao minimizar. As janelas da mesa ficam montadas e guardam o próprio estado.
+- **Mudança de tela:** a posição é corrigida e gravada no `resize`, quando a janela muda de tamanho ou reaparece, e quando o
+  header entra ou sai (`APP_HEADER_EVENT`, emitido pelo `GlassHeader`). O teclado virtual sobe a janela só pelo CSS, com
+  `--window-top` e `--window-y`, sem mudar a posição gravada.
+- **Defeitos que o gesto próprio corrigiu:** o Framer reaplicava, num simples clique, os limites do arraste anterior (a
+  janela voltava sozinha e não alcançava mais a borda); o fim do arraste somava o deslocamento à posição do React, e não
+  à da tela; e o `max-width: 90vw` contradizia o limite do redimensionamento. Não volte a usar `drag` nas janelas.
+- **Mobile** (< 768 px, ou `docked`) não mudou: a janela ocupa a largura abaixo do header, sem arraste, alças nem maximizar.
+- Testes: `tests/frontend/components/glass-window-bounds.test.ts` e `glass-window.test.tsx`. O happy-dom não mede leiaute e
+  ignora `min(...)`: bordas, alças, rolagem e toque precisam de conferência no navegador.
 
 ### Janelas e painéis da mesa VTT (DND-148)
 
