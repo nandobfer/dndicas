@@ -273,6 +273,56 @@ describe("aviso em tempo real", () => {
         expect(await mark("players", maps.city)).toBe(1)
         expect(await mark("players", await addMap())).toBe(0)
     })
+    describe("a imagem é liberada enquanto outra aba cria o primeiro lugar", () => {
+        const start = async () => {
+            const entry = await addLocation("Vallaki", { visibility: party })
+            const map = await addMap()
+            const first = async () => {
+                const { id } = await addPlace({ entryId: entry.id, map: imageOf(map) })
+                await patchPlace(id, { visibility: party, playerVersionId: map.versionId })
+                return id
+            }
+            const release = () => setExposure({ campaignId: world.id, userId: U.gm } as never, { target: "map", id: map.mapId, versionId: map.versionId, exposure: "players" })
+            expect(await Atlases.countDocuments({ campaignId: world.id })).toBe(0)
+            publish.mockClear()
+            return { first, release }
+        }
+
+        it("o lugar surge no meio da liberação: o jogador é avisado da imagem", async () => {
+            const { first, release } = await start()
+            const updateOne = Atlases.updateOne.bind(Atlases)
+            let id = ""
+            // A liberação não encontra atlas; antes de ela gravar, a outra aba cria e libera o lugar, ainda sem imagem.
+            vi.spyOn(Atlases, "updateOne").mockImplementationOnce((async (...args: Parameters<typeof updateOne>) => {
+                const found = await updateOne(...args)
+                expect(found.matchedCount).toBe(0)
+                id = await first()
+                expect((await mapOf(id, U.A)).image).toBeNull()
+                publish.mockClear()
+                return found
+            }) as never)
+            await release()
+            expect(events().map(([channels]) => (channels as string[]).length)).toEqual([3])
+            expect((await mapOf(id, U.A)).image).not.toBeNull()
+            expect(await Atlases.countDocuments({ campaignId: world.id })).toBe(1)
+        })
+
+        it("a liberação vem antes: o lugar espera por ela e já surge com a imagem", async () => {
+            const { first, release } = await start()
+            const write = MapAssets.updateOne.bind(MapAssets)
+            const locks = vi.spyOn(Atlases, "updateOne")
+            let created: Promise<string> | undefined
+            vi.spyOn(MapAssets, "updateOne").mockImplementationOnce((async (...args: Parameters<typeof write>) => {
+                created = first()
+                // A própria liberação disputou uma vez; a outra aba tentou e teve de tentar de novo.
+                await vi.waitFor(() => expect(locks.mock.calls.length).toBeGreaterThan(2))
+                return write(...args)
+            }) as never)
+            await release()
+            expect((await mapOf(await created!, U.A)).image).not.toBeNull()
+            expect(await Atlases.countDocuments({ campaignId: world.id })).toBe(1)
+        })
+    })
     it("uma marca compartilhada num mapa que o jogador não recebe não dá sinal", async () => {
         const { places } = await buildRegion()
         const secret = await addLocation("Cripta")

@@ -3,11 +3,11 @@ import { DomainError } from "@/lib/api/route"
 import type { AtlasPoint, AtlasVisibility } from "../../atlas/schema"
 import { insideImage } from "../../atlas/geometry"
 import { MemberModel } from "../../models"
-import { Atlases, AtlasNodes, type AtlasNodeDoc } from "../../models/atlas"
+import { AtlasNodes, type AtlasNodeDoc } from "../../models/atlas"
 import { JournalEntries } from "../../models/journal"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
-import { announceAtlas, holdAtlas, trackAtlas } from "./realtime"
+import { announceAtlas, lockAtlas, trackAtlas } from "./realtime"
 import { placeMissing, versionImages } from "./view"
 
 /** O que os comandos do atlas têm em comum (DND-140). */
@@ -25,14 +25,6 @@ export interface Written {
 /** Depois do commit, `announce` avisa quem viu o atlas mudar. */
 export type Announced = { announce: () => Promise<void> }
 export const same = (row: { _id: unknown; revision: number }): Written => ({ id: String(row._id), revision: row.revision, changed: false })
-
-/**
- * Toda escrita do atlas disputa o documento da campanha: a hierarquia, os limites e a imagem que cada uma leu continuam valendo quando
- * ela termina.
- */
-export async function lockAtlas(campaignId: string, session: ClientSession) {
-    if (!(await holdAtlas(campaignId, session))) await Atlases.create([{ campaignId, revision: 1 }], { session })
-}
 
 /** Transação do mestre sobre o atlas. */
 export async function atlasTransaction<T extends object>(campaignId: string, userId: string, fn: (viewer: JournalViewer, session: ClientSession) => Promise<T>): Promise<T & Announced> {

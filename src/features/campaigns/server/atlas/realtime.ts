@@ -9,8 +9,14 @@ import { Atlases } from "../../models/atlas"
 import { authorizedUsers } from "../table-realtime"
 import { playerViews } from "./view"
 
-/** Disputa o atlas com as outras escritas dele. `false`: a campanha ainda não tem um. */
-export const holdAtlas = async (campaignId: string, session: ClientSession) => (await Atlases.updateOne({ campaignId }, { $inc: { revision: 1 } }, { session })).matchedCount > 0
+/**
+ * Toda escrita que muda o que alguém recebe do atlas disputa o documento da campanha: a hierarquia, os limites e a imagem que cada uma leu
+ * continuam valendo quando ela termina. Ele nasce aqui, para que a primeira escrita também seja disputada.
+ */
+export async function lockAtlas(campaignId: string, session: ClientSession) {
+    const { matchedCount } = await Atlases.updateOne({ campaignId }, { $inc: { revision: 1 } }, { session })
+    if (!matchedCount) await Atlases.create([{ campaignId, revision: 1 }], { session })
+}
 
 /**
  * Faz a escrita e diz quais jogadores passaram a receber algo diferente por causa dela. Chame com o atlas já disputado, na transação da

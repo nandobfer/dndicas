@@ -45,8 +45,8 @@ Tudo nasce "Só mestre". O que sai para cada leitor é montado em **um lugar só
   revisões nunca vão ao jogador.
 - `campaigns.atlas.changed` leva só `{ campaignId }`, e o jogador só o recebe quando a mudança altera o que ele vê: uma alteração oculta não dá sinal. Quem
   recebe sai da comparação de `playerViews` (a mesma projeção da leitura) antes e depois da escrita, em `trackAtlas`, na transação dela e com o atlas já
-  disputado (`lockAtlas`/`holdAtlas`): o que outra operação fez no mesmo momento não entra na conta. `announceAtlas` avisa depois do commit, só quem ainda tem
-  acesso. Nunca deduza os destinatários pelo "Quem vê" do item.
+  disputado (`lockAtlas`): o que outra operação fez no mesmo momento não entra na conta. Marcar a imagem de um mapa disputa o mesmo documento, mesmo antes do
+  primeiro lugar. `announceAtlas` avisa depois do commit, só quem ainda tem acesso. Nunca deduza os destinatários pelo "Quem vê" do item.
 - Auditoria e logs levam ids e ações, nunca nomes nem textos.
 
 Um campo novo do atlas entra em `view.ts` para o mestre e, só se for do jogador, na lista dele, com caso em `privacy.test.ts`.

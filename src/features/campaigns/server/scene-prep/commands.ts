@@ -17,7 +17,7 @@ import { isUntouched, keepsGeometry } from "../../scene-prep/edit"
 import type { ChooseInput, CorrectInput, ExposureInput, InspectInput, PlaceStartInput, ReviewInput } from "../../scene-prep/schema"
 import type { PlaceSource } from "../../scene-prep/schema"
 import { missing } from "../access"
-import { announceAtlas, holdAtlas, trackAtlas } from "../atlas/realtime"
+import { announceAtlas, lockAtlas, trackAtlas } from "../atlas/realtime"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { conflict } from "../media/access"
@@ -192,12 +192,10 @@ export async function inspectPlace(master: Master, sceneId: string, revision: nu
 
 const exposureChange = (exposure: Exposure | null) => (exposure ? { $set: { exposure } } : { $unset: { exposure: 1 } })
 
-/** Marca a imagem de um mapa. Devolve os jogadores que viram o atlas mudar com isso; sem atlas na campanha, ninguém. */
+/** Marca a imagem de um mapa. Devolve os jogadores que viram o atlas mudar com isso, mesmo que o primeiro lugar surja no mesmo momento. */
 async function exposeMap(campaignId: string, assetId: string, exposure: Exposure | null, session: ClientSession): Promise<string[]> {
-    const write = () => MapAssets.updateOne({ campaignId, _id: assetId }, exposureChange(exposure), { session })
-    if (await holdAtlas(campaignId, session)) return (await trackAtlas(campaignId, session, write)).readers
-    await write()
-    return []
+    await lockAtlas(campaignId, session)
+    return (await trackAtlas(campaignId, session, () => MapAssets.updateOne({ campaignId, _id: assetId }, exposureChange(exposure), { session }))).readers
 }
 
 /** A decisão do mestre sobre o que os jogadores podem ver. Vale para o mapa e para a imagem deste lugar. */

@@ -16,8 +16,8 @@ import type { Master } from "../materials/access"
 import { runSceneCommand } from "../scenes"
 import { sameCoordinates } from "../scene-prep/link"
 import { inputOf, readersInput } from "../structure/sheets"
-import { announceAtlas, auditAtlas, trackAtlas } from "./realtime"
-import { atlasConflict, atlasTransaction, badReference, checkVisibility, limited, lockAtlas, requireEntries, requireImage, requireInside, requireNode, same, type Announced, type Written } from "./store"
+import { announceAtlas, auditAtlas, lockAtlas, trackAtlas } from "./realtime"
+import { atlasConflict, atlasTransaction, badReference, checkVisibility, limited, requireEntries, requireImage, requireInside, requireNode, same, type Announced, type Written } from "./store"
 import { placeMissing, versionImages } from "./view"
 
 /** Lugares do atlas (DND-140): vincular, mover, classificar, trocar a imagem, ligar cenas e remover. Nada aqui publica uma cena. */
