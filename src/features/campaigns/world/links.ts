@@ -31,7 +31,7 @@ export interface PreparationLocation {
 export const STRUCTURE_SECTIONS = ["historia", "linha", "elenco", "decisoes"] as const
 export type StructureSection = (typeof STRUCTURE_SECTIONS)[number]
 
-export const TIMELINE_VIEWS = ["mapa", "lista"] as const
+export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
 export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, publication: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, fromProposal: false }

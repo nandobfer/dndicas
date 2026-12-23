@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
-import { Filter, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, ScrollText, Waypoints, X } from "lucide-react"
+import { Filter, History, List, Loader2, Map as MapIcon, MapPin, Plus, Route, ScrollText, Spline, Waypoints, X } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { SearchPicker } from "@/components/ui/opex/search-picker"
 import { GlassSelector } from "@/components/ui/glass-selector"
@@ -14,6 +14,7 @@ import { Portrait } from "./timeline-ui"
 
 const MODES = [
     { value: "mapa" as const, label: <span className="flex items-center gap-1.5"><MapIcon className="size-4" aria-hidden /> Mapa</span> },
+    { value: "linha" as const, label: <span className="flex items-center gap-1.5"><Spline className="size-4" aria-hidden /> Linha</span> },
     { value: "lista" as const, label: <span className="flex items-center gap-1.5"><List className="size-4" aria-hidden /> Lista</span> },
 ]
 const KEYS: (keyof JournalMentionDto)[] = ["title"]

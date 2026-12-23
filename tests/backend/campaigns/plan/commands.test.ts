@@ -180,6 +180,15 @@ describe("ações compostas", () => {
         expect(connectCommands(before, { from: P("c"), to: P("b") }, newId)).toHaveLength(1)
     })
 
+    it("abrir outra rota ou reunir não religa sozinho a rota que o mestre deixou fora do reencontro", () => {
+        const names = ["início", "ponte", "floresta", "caverna", "castelo"]
+        const before = plan(...names.map((name) => add(name, "chapter")), connect("início", "ponte"), connect("início", "floresta"), connect("início", "caverna"), connect("ponte", "castelo"), connect("floresta", "castelo"))
+        const added = applyPlan(before, branchCommands(before, P("caverna"), { id: P("gruta"), title: "gruta" }, newId))
+        expect(added.paths.slice(before.paths.length).map((path) => [path.from, path.to])).toEqual([[P("caverna"), P("gruta")]])
+        const joined = applyPlan(before, connectCommands(before, { from: P("caverna"), to: P("castelo") }, newId))
+        expect(joined.paths.slice(before.paths.length).map((path) => [path.from, path.to])).toEqual([[P("caverna"), P("castelo")]])
+    })
+
     it("ligar a partir de outro capítulo grava só o caminho pedido, e a cena continua livre para mudar de lugar", () => {
         const base = plan(add("um", "chapter"), add("dois", "chapter"), add("um-s", "session", "um"), add("dois-s", "session", "dois"), add("dois-c", "scene", "dois"))
         const choice = add("um-m", "milestone", "um", { milestone: { conditions: [], choices: [{ id: P("ir"), text: "Ir", entryIds: [], targetId: P("dois-c") }], consequences: [] } })

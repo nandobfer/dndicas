@@ -26,6 +26,8 @@ import { PlanItemMenu, type MenuState } from "./PlanItemMenu"
 import { PlanItemPanel } from "./PlanItemPanel"
 import { TimelineActionsProvider, TimelineModelProvider, useTimelineModel, type TimelineActions, type TimelineDialog, type TimelineDraft, type TimelineSource } from "./timeline-context"
 import { NEW_TITLES } from "./timeline-ui"
+import { TimelineLine, type TimelineLineHandle } from "./line/TimelineLine"
+import type { LineCamera } from "./line/useLineCamera"
 import { StoryDialog } from "./StoryDialog"
 import { StoryPanel } from "./StoryPanel"
 import { TimelineCanvas } from "./TimelineCanvas"
@@ -48,7 +50,7 @@ function lastFocus(key: string) {
     }
 }
 
-/** Linha do tempo da campanha (DND-126): o que aconteceu, o agora e o que o mestre prepara, em mapa ou lista. */
+/** Linha do tempo da campanha (DND-126): o que aconteceu, o agora e o que o mestre prepara, em mapa, linha ou lista. */
 export function TimelineView({ campaign, navigation, active }: { campaign: Campaign; navigation: PreparationNavigation; active: boolean }) {
     const plan = useCampaignPlan(campaign.id, active)
     const { query } = plan
@@ -101,6 +103,9 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
     const [restoring, setRestoring] = useState(false)
     const [focus, setFocus] = useState<{ id: string; on: "heading" | "title" } | null>(null)
     const root = useRef<HTMLDivElement>(null)
+    const line = useRef<TimelineLineHandle>(null)
+    /** O trecho da Linha que estava na tela, por versão do plano: trocar de modo e voltar não perde o lugar. */
+    const [cameras] = useState(() => new Map<string, LineCamera>())
 
     const open = useCallback(
         (id: string | null, take = true) => {
@@ -112,8 +117,9 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
     const close = () => {
         const from = selected
         open(null)
-        // Quem fechou pelo teclado volta para o item na lista ou para o mapa.
+        // Quem fechou pelo teclado volta para o item na lista, para a linha ou para o mapa.
         requestAnimationFrame(() => {
+            if (line.current) return line.current.focus(from)
             const row = root.current?.querySelector<HTMLElement>(`[data-plan-row="${from}"]`)
             ;(row ?? root.current?.querySelector<HTMLElement>("[role=application]"))?.focus({ preventScroll: true })
             row?.scrollIntoView({ block: "nearest" })
@@ -215,12 +221,13 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
                 fail(node.id, null)
             }}
             onClose={close}
-            className={mode === "mapa" && wide ? "absolute inset-y-2 right-2 z-20 w-96 shadow-2xl" : wide ? "sticky top-2 max-h-[80dvh]" : ""}
+            className={mode !== "lista" && wide ? "absolute inset-y-2 right-2 z-20 w-96 shadow-2xl" : wide ? "sticky top-2 max-h-[80dvh]" : ""}
         />
     )
 
     const target = dialog && "id" in dialog ? data.nodes.find((item) => item.id === dialog.id) : undefined
     const empty = !model.content.nodes.length
+    const surface = cn("h-[min(72dvh,760px)] min-h-96", !wide && panel && "h-[42dvh] min-h-72")
     return (
         <TimelineModelProvider value={model}>
             <TimelineActionsProvider value={actions}>
@@ -276,13 +283,19 @@ function Timeline({ campaign, navigation, data, plan }: { campaign: Campaign; na
                                         secondaryAction: editable ? { label: "Estruturar com IA", onClick: () => go({ area: "estruturar" }) } : undefined,
                                     }}
                                 >
-                                    {mode === "mapa" ? (
+                                    {mode !== "lista" ? (
                                         <div className="space-y-3">
-                                            <TimelineCanvas key={viewing ?? "atual"} selected={selected} start={start} right={wide && panel ? PANEL : 0} className={cn("h-[min(72dvh,760px)] min-h-96", !wide && panel && "h-[42dvh] min-h-72")}>
-                                                {wide && panel}
-                                            </TimelineCanvas>
+                                            {mode === "mapa" ? (
+                                                <TimelineCanvas key={viewing ?? "atual"} selected={selected} start={start} right={wide && panel ? PANEL : 0} className={surface}>
+                                                    {wide && panel}
+                                                </TimelineCanvas>
+                                            ) : (
+                                                <TimelineLine key={viewing ?? "atual"} ref={line} selected={selected} right={wide && panel ? PANEL : 0} memory={cameras} memoryKey={String(viewing ?? "atual")} className={surface}>
+                                                    {wide && panel}
+                                                </TimelineLine>
+                                            )}
                                             {!wide && panel}
-                                            <TimelineLegend />
+                                            <TimelineLegend line={mode === "linha"} />
                                         </div>
                                     ) : wide ? (
                                         <div className={cn("grid items-start gap-3", panel && "grid-cols-[minmax(0,1fr)_24rem]")}>
