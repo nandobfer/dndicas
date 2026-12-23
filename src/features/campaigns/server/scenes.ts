@@ -215,9 +215,11 @@ export interface SceneCommand {
     confirmed?: boolean
     /** Andares, versões e marcas que a tela mostrou ao pedir a confirmação. Sem isso, `confirmed` não vale. */
     publication?: string | null
+    /** Grava na mesma transação o que depende da cena (DND-140): se falhar, nem a cena fica. A repetição não o chama de novo. */
+    within?: (sceneId: string, session: ClientSession) => Promise<void>
 }
 /** Comando de uma cena, uma vez por `operation`. Usado pela rota e pela preparação do lugar (DND-136). */
-export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication: seen }: SceneCommand) {
+export async function runSceneCommand({ campaignId, actor, realUserId, action, target, revision, expected, input, operation, confirmed, publication: seen, within }: SceneCommand) {
     const editing = action === "create" || action === "edit"
     const command = JSON.stringify([actor, realUserId, action, target, revision, expected, input])
     const result = await mongoose.connection.transaction(async (session) => {
@@ -337,6 +339,7 @@ export async function runSceneCommand({ campaignId, actor, realUserId, action, t
             )
             await (await import("./exploration")).exploreFloors(campaign, session)
         }
+        await within?.(id, session)
         await new SceneOperations({
             campaignId,
             operation,

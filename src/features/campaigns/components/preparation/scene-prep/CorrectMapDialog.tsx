@@ -16,13 +16,18 @@ import { plural } from "../materials/materials-ui"
 import { EXPOSURE_OPTIONS } from "./ExposureReview"
 import { ImageCropper } from "./ImageCropper"
 
-/** Corrige a imagem de um mapa pronto e diz quem pode vê-la. A versão de antes continua guardada. */
-export function CorrectMapDialog({ campaignId, map, onClose }: { campaignId: string; map: MapItem; onClose: () => void }) {
+/**
+ * Corrige a imagem de um mapa pronto e diz quem pode vê-la. A versão de antes continua guardada. `keepScenes`: nenhuma cena vem
+ * marcada para trocar de imagem. `onSaved` recebe a versão que ficou com a correção, ou a mesma quando só a marca mudou.
+ */
+export function CorrectMapDialog({ campaignId, map, keepScenes = false, onSaved, onClose }: { campaignId: string; map: MapItem; keepScenes?: boolean; onSaved?: (versionId: string) => void; onClose: () => void }) {
     const actions = usePlaceActions(campaignId)
     const using = useScenesUsing(campaignId, map.id, map.versionId)
     const [edit, setEdit] = useState(NO_EDIT)
     const [exposure, setExposure] = useState<Exposure | null>(map.exposure ?? null)
-    const [skipped, skip] = useState<ReadonlySet<string>>(new Set())
+    /** As cenas em que o mestre mudou a escolha de início. */
+    const [flipped, flip] = useState<ReadonlySet<string>>(new Set())
+    const swaps = (id: string) => flipped.has(id) === keepScenes
     // Repetir depois de uma falha de rede continua o mesmo pedido.
     const [operation, renew] = useState(randomId)
     const untouched = isUntouched(edit)
@@ -38,10 +43,12 @@ export function CorrectMapDialog({ campaignId, map, onClose }: { campaignId: str
             if (!answer.ok) return
             if (answer.data.shown && exposure === "master") toast.warning("Marcado, mas os jogadores já veem este mapa na mesa. Publique outra cena para tirá-lo de lá.")
             else toast.success("Classificação salva.")
+            onSaved?.(map.versionId)
         } else {
-            const answer = await actions.correct(map.id, operation, { versionId: map.versionId, edit, exposure, scenes: kept ? scenes.flatMap(({ id }) => (skipped.has(id) ? [] : [id])) : [] })
+            const answer = await actions.correct(map.id, operation, { versionId: map.versionId, edit, exposure, scenes: kept ? scenes.flatMap(({ id }) => (swaps(id) ? [id] : [])) : [] })
             if (!answer.ok) return
             toast.success(answer.data.calibrated ? `Imagem corrigida${answer.data.scenes ? ` em ${plural(answer.data.scenes, ["cena", "cenas"])}` : ""}. A mesa só muda quando você publicar.` : "Imagem corrigida. Calibre a grade desta versão.")
+            onSaved?.(answer.data.versionId)
         }
         onClose()
     }
@@ -68,12 +75,11 @@ export function CorrectMapDialog({ campaignId, map, onClose }: { campaignId: str
                                 <div key={id} className="flex items-center gap-2">
                                     <Checkbox
                                         id={`correct-${id}`}
-                                        checked={!skipped.has(id)}
-                                        onCheckedChange={(on) => {
-                                            const next = new Set(skipped)
-                                            if (on) next.delete(id)
-                                            else next.add(id)
-                                            skip(next)
+                                        checked={swaps(id)}
+                                        onCheckedChange={() => {
+                                            const next = new Set(flipped)
+                                            if (!next.delete(id)) next.add(id)
+                                            flip(next)
                                         }}
                                     />
                                     <label htmlFor={`correct-${id}`} className="min-w-0 break-words">
