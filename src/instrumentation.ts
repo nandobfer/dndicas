@@ -14,6 +14,10 @@ export async function register() {
     // O bloco positivo é necessário: o Webpack também compila este arquivo para o edge e só descarta os `import()`
     // que estão dentro dele. Com `return` antecipado, o build falha ao resolver módulos do Node.
     if (process.env.NEXT_RUNTIME === "nodejs") {
+        if (process.env.NODE_ENV === "production") {
+            const { startPrometheus } = await import("@/lib/observability/prometheus")
+            startPrometheus()
+        }
         const {invalidateRooms}=await import('@/features/hocuspocus/server/lifecycle')
         process.once('exit',()=>invalidateRooms())
 

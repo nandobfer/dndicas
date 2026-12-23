@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react"
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "@/lib/api"
+import { trackCampaignAction } from "@/lib/observability/umami"
 import type { Campaign } from "../types"
 import type { Library, Scene, SceneInput } from "../scenes/schema"
 import { useCampaignResource, denied } from "./useCampaignTable"
@@ -58,6 +59,9 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
             } finally {
                 controller.current = null
             }
+        },
+        onSuccess: (_, cmd) => {
+            if (cmd.action === "activate") trackCampaignAction("cena_publicada")
         },
         onSettled: (_, e, cmd) => {
             const key = ["campaigns", campaign.me.userId, campaign.id]

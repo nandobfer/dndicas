@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import type { DiceRollMode } from "@/features/dice-roller/types"
 import type { Unit } from "../dice/preview"
 import { randomId } from "@/lib/random-id"
+import { trackCampaignAction } from "@/lib/observability/umami"
 import { groupDice, singleD20 } from "../dice/composition"
 import { intent, type Entry, type Intent } from "../dice/schema"
 import { describeChoice, isMaster, playersOf, publicChoice, secrecyLabel, type RollChoice } from "../dice/destination"
@@ -68,6 +69,7 @@ export function useCampaignDice(c: Campaign, room: TableSession | null) {
         current.current = undefined
         setPending(undefined)
         if (recorded) {
+            trackCampaignAction("mesa_rolagem_confirmada")
             if (entry) add(entry)
             edit((prev) => (prev === request.draft ? empty : prev))
             warn("")

@@ -11,6 +11,8 @@ import { DiceRollerFab } from "@/features/dice-roller/components/dice-roller-fab
 import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { DICE_TYPES } from "@/features/dice-roller/types"
 import { api } from "@/lib/api"
+import { trackCampaignAction } from "@/lib/observability/umami"
+vi.mock("@/lib/observability/umami", () => ({ trackCampaignAction: vi.fn() }))
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }))
 vi.mock('@/features/dice-roller/visual/preview-surface',()=>({mountPreview:()=>({update:vi.fn(),dispose:vi.fn()})}))
 vi.mock("@/features/dice-roller/components/dice-roll-context", () => ({ useDiceRoller: () => ({ openManual: vi.fn() }) }))
@@ -127,7 +129,10 @@ it("compõe, remove e limpa sem disparar; restringe o seletor e envia as parcela
     expect(send.mock.calls[0][0]).toMatchObject({ mode: "normal", modifierParts: [{ label: "Modificador 1", value: -2 }] })
     click("Limpar")
     click("Adicionar d8")
+    expect(trackCampaignAction).not.toHaveBeenCalled()
     act(() => room.receive({ type: "dice-ack", operation: send.mock.calls[0][0].operation, entry: entry(1) }))
+    act(() => room.receive({ type: "dice-ack", operation: send.mock.calls[0][0].operation, entry: entry(1) }))
+    expect(trackCampaignAction).toHaveBeenCalledExactlyOnceWith("mesa_rolagem_confirmada")
     expect(screen.getByLabelText("Remover d8")).toBeTruthy()
 })
 it("bloqueia as parcelas enviadas e preserva a digitação da próxima composição durante o ack", () => {

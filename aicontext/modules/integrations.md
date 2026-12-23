@@ -1,5 +1,24 @@
 # Módulo: Integrações (`/integracoes`)
 
+## Umami
+
+O layout raiz usa uma única instância de `analytics_umami` com o script e o Website ID da central.
+Desativar a integração ou deixar a configuração incompleta impede o carregamento. A coleta exige a
+[identidade de produção](deployment.md#prometheus-em-produção) e a origem `https://dndicas.com.br` no navegador.
+O script respeita Do Not Track e roda com rastreamento automático desligado, sem identificação ou replay.
+`src/lib/observability/Analytics.tsx` acompanha a navegação após o carregamento. `umami.ts` envia objetos
+completos só com website, hostname, URL de um conjunto fechado e, nas ações, o nome fixo. Não envie
+título, referência, texto da página, IDs de entidades, parâmetros, fragmentos ou propriedades adicionais.
+
+O conjunto inclui início, catálogo, fichas, NPCs, páginas legais e campanhas humanas e Maddox. Convites,
+detalhes e sessões perdem tokens, slugs e IDs. `?mesa=1` serve apenas para trocar `/campanhas/lobby` por
+`/campanhas/mesa`. Rotas fora do conjunto, inclusive autenticação e administração, não geram visualização.
+As ações `campanha_criada`, `convite_aceito`, `cena_publicada` e `mesa_rolagem_confirmada` dependem de
+sucesso. Só o autor da rolagem emite o evento diante da confirmação ou recuperação, sem resultado, dados
+dos participantes ou destino. A indisponibilidade do tracker não bloqueia o jogo.
+
+## Central
+
 LiveKit: `recordingRetentionDays` determina o prazo das próximas [sessões encerradas](campaign-recordings.md) (1–365 dias, padrão 30). Alterar só esse campo preserva a versão de conexão.
 
 O [Hocuspocus](hocuspocus.md) tem armazenamento por ambiente em `scopedPersistence`. O teste interno é agendável; o card adicional testa o navegador com ingresso descartável. A chave permite substituição e tem revelação desativada.

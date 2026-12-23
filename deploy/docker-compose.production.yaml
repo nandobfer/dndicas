@@ -1,0 +1,9 @@
+# Sobrepor ao docker-compose.yaml apenas na produção. A porta 9464 fica interna.
+services:
+  dndicas:
+    networks:
+      - prometheus-network
+
+networks:
+  prometheus-network:
+    external: true

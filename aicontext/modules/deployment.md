@@ -41,3 +41,26 @@ recria `dndicas` sem build nem outro pull e confere o ID da imagem do container.
 em `http://127.0.0.1:4005/` (30 tentativas, até 5 s por requisição, intervalo de 3 s).
 Só então o job `Promote latest` promove o mesmo digest a `latest` no Docker Hub. Se o healthcheck falhar,
 o job falha sem rollback automático: confira o container e seus logs antes de intervir.
+
+## Prometheus em produção
+
+O Compose base também atende prévias. Só em produção, sobreponha `deploy/docker-compose.production.yaml`
+ao Compose já instalado (incorpore os dois blocos `networks` ao arquivo do host se ele já tiver um
+override). O serviço `dndicas` mantém as redes existentes e entra também na rede externa
+`prometheus-network`. O deploy por digest não copia essa configuração. Confira `docker compose config`:
+a única porta publicada continua sendo a da aplicação. O alvo interno é `http://dndicas:9464/metrics`.
+
+`instrumentation.ts` inicia o servidor no processo Node apenas com a identidade de produção confirmada
+(`NODE_ENV=production`, projeto Compose `dndicas`, `NEXT_PUBLIC_APP_URL` com origem `https://dndicas.com.br`,
+sem as variáveis de prévia preenchidas), a mesma verificação usada pelo [Umami](integrations.md#umami).
+O HTTP de métricas é independente do Next e aceita `GET /metrics` apenas do socket `192.168.176.10`
+(também IPv4 mapeado em IPv6). Cabeçalhos de proxy não concedem acesso. Se o IP do Prometheus mudar,
+atualize a verificação em `src/lib/observability/prometheus.ts`. Não há recurso de usuário ou permissão Perfix nova.
+
+`http.server.request.start` do Node observa as requisições HTTP do processo, exceto a porta de métricas.
+`dndicas_http_requests_total` classifica o resultado no fechamento (`success` inclui redirecionamentos,
+`client_error`, `server_error`, `aborted`). `dndicas_http_request_duration_seconds` é um histograma por
+operação e `dndicas_http_requests_in_flight` conta as abertas. Operações são grupos fixos (ex.: criação
+e ingresso em campanhas, publicação de cena, leituras e escritas na mesa, histórico de rolagens, busca).
+Não há URLs, IDs ou detalhes de erro nas séries. Mensagens WebSocket não entram nas contagens HTTP.
+Uptime, CPU acumulada, RSS e heap vêm do próprio processo a cada coleta. As séries reiniciam com o processo.

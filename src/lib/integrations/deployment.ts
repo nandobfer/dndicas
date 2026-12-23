@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-export function deployment(service: "livekit" | "hocuspocus", env: Record<string, string | undefined> = process.env) {
+
+function identity(env: Record<string, string | undefined>) {
     const preview = env.OPEX_PREVIEW === "1",
         project = env.COMPOSE_PROJECT_NAME || ""
     if ((env.OPEX_PREVIEW && !preview) || preview !== !!env.OPEX_PREVIEW_URL || (preview && !project))
@@ -12,6 +13,20 @@ export function deployment(service: "livekit" | "hocuspocus", env: Record<string
         throw Error("Identidade de implantação não confirmada. Confira o projeto Compose e a origem pública.")
     if (preview && (!origin.startsWith("https://") || project === "dndicas" || origin === "https://dndicas.com.br"))
         throw Error("Origem de prévia inválida.")
+    return { production, project, label, origin }
+}
+
+/** A telemetria fica desligada se a identidade do ambiente não puder ser confirmada. */
+export function isProductionDeployment() {
+    try {
+        return identity(process.env).production
+    } catch {
+        return false
+    }
+}
+
+export function deployment(service: "livekit" | "hocuspocus", env: Record<string, string | undefined> = process.env) {
+    const { production, project, label, origin } = identity(env)
     const instance = createHash("sha256")
         .update(JSON.stringify([label, project, origin]))
         .digest("hex")
