@@ -1,6 +1,5 @@
 import type { ClientSession } from "mongoose"
 import mongoose from "mongoose"
-import { adoptParts } from "../../chapters/adopt"
 import { mergePart, mergeParts, type PartDraft } from "../../chapters/merge"
 import { closestOption, settleOptions, withSuggestions } from "../../chapters/options"
 import { openSessions, placesOf, unitsOf } from "../../chapters/preview"
@@ -12,6 +11,7 @@ import { randomUUID } from "node:crypto"
 import { contentOf } from "../plan/plan"
 import { commit, type ChapterJob } from "./job"
 import { loadParts, storeParts, type StoredPart } from "./parts"
+import { partsNow } from "./state"
 import { newPartId, type Generated } from "./stages"
 
 /** Junta o resultado da IA com a proposta como ela está agora (DND-129): o que o mestre decidiu enquanto ela corria continua valendo. */
@@ -38,7 +38,7 @@ export async function saveRound(job: ChapterJob, generated: Generated) {
     await mongoose.connection.transaction(async (session) => {
         const content = contentOf(await planDocOf(campaignId, session))
         const held = heldUnits(content, chapterId)
-        const before = adoptParts(await loadParts(campaignId, chapterId, session), content, chapterId)
+        const before = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId).parts
         // `mergeParts` devolve as próprias partes, com `applied` junto.
         const parts = mergeParts(before, generated.drafts, (draft) => draft.id ?? newPartId(draft.kind), held) as StoredPart[]
         const units = currentUnits(parts, content, chapterId)
