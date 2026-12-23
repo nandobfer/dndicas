@@ -35,11 +35,17 @@ const briefText = (block: PlanBlock) => clean([block.text, ...block.ways.map((wa
 const milestoneText = ({ summary, milestone }: PlanNode) => clean([summary, ...[milestone?.conditions, milestone?.choices, milestone?.consequences].flatMap((list) => (list ?? []).map((row) => row.text))].join(" "))
 export const blockLine = ({ content }: Pick<PrepBlock, "content">, max = 900) => `${PREP_BLOCK_LABELS[content.kind]}${content.title ? ` — ${content.title}` : ""}: ${cut(clean(textsOf(content).join(" ")), max)}`
 
-/** O roteiro em texto, na ordem em que se lê. */
+/** Onde a sessão para e o que ela deixa em aberto: é disso que a seguinte parte. */
+const OUTCOME: ReadonlySet<PrepBlock["content"]["kind"]> = new Set(["ending", "hook"])
+
+/** O roteiro em texto, na ordem em que se lê. O desfecho tem lugar garantido: se não couber tudo, o que falta é detalhe de cena. */
 export function scriptText(scenes: readonly PlanNode[], blocks: readonly PrepBlock[], max: number): string {
     const alive = blocks.filter((block) => !block.removed)
-    const own = (sceneId: string | null) => alive.filter((block) => block.sceneId === sceneId).map((block) => `- ${blockLine(block, 300)}`)
-    return fitRows([...scenes.flatMap((scene) => [nodeLine(scene, 400), ...own(scene.id)]), ...own(null)], max)
+    const lines = (list: readonly PrepBlock[]) => list.map((block) => `- ${blockLine(block, 300)}`)
+    const own = alive.filter((block) => !block.sceneId)
+    const outcome = fitRows(lines(own.filter((block) => OUTCOME.has(block.content.kind))), max)
+    const rest = [...scenes.flatMap((scene) => [nodeLine(scene, 400), ...lines(alive.filter((block) => block.sceneId === scene.id))]), ...lines(own.filter((block) => !OUTCOME.has(block.content.kind)))]
+    return rows([fitRows(rest, Math.max(0, max - outcome.length - 1)), outcome])
 }
 
 async function peopleOf(campaignId: string, records: readonly WikiRecord[]) {

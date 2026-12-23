@@ -43,6 +43,8 @@ export interface PrepSessionDto {
     timing: PrepTiming
     /** Trechos das fontes que valeram na última preparação; vazio também é escolha. Nulo: nunca foi preparada. */
     scopes: ScopeInput[] | null
+    /** Destes trechos, os de uma versão que não está mais na campanha: o mestre escolhe de novo antes de preparar. */
+    lost: Pick<ScopeInput, "materialId" | "version">[]
     run: PrepRunDto | null
 }
 export type SessionPrepsDto = Pick<ChaptersDto, "campaignId" | "canEdit" | "ai" | "pacing" | "recent" | "party"> & {

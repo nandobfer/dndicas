@@ -8,6 +8,7 @@ import type { PlanContent, PlanVersionDetailDto, PlanVersionDto, StoredPlanConte
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { readFacts } from "./facts"
+import { joinsAt } from "../session-prep/follow"
 import { contentOf, planConflict, readPlan, storePlan } from "./plan"
 import { notifyPlan } from "./realtime"
 import { readReferences } from "./references"
@@ -92,7 +93,8 @@ export async function restoreVersion(campaignId: string, userId: string, revisio
         if (doc.revision !== revision) throw planConflict()
         const today = contentOf(doc)
         const lastVersion = await snapshot(viewer, doc.lastVersion + 1, "restore", today, session)
-        await storePlan(viewer, doc, restoredContent(today, saved.content), { operation, lastVersion }, session)
+        const content = restoredContent(today, saved.content)
+        await storePlan(viewer, doc, content, { operation, lastVersion, joined: await joinsAt(viewer.campaignId, today, content, saved.createdAt, session) }, session)
         return { viewer, done: true }
     })
     if (done) {

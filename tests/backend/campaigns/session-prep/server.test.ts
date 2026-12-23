@@ -8,6 +8,7 @@ import { Characters } from "@/features/campaigns/models/preparation"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { structureStages } from "@/features/campaigns/models/structure"
 import { mergeCommands } from "@/features/campaigns/chapters/sessions"
+import { materials, versions } from "@/features/campaigns/models/materials"
 import { Assets } from "@/features/campaigns/models/media"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
@@ -24,7 +25,7 @@ import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import { MonsterModel } from "@/features/monsters/models/monster"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, P, plan, remove, update } from "../plan/build"
-import { addMaterial, BOOK } from "../structure/mocks"
+import { addMaterial, addVersion, BOOK } from "../structure/mocks"
 import { addEntry, caller, op, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 import { agent, ai, block, calls, promptsOf, resetPreps, sessionOf, story } from "./mocks"
@@ -316,6 +317,19 @@ describe("lote com sessões no meio", () => {
         expect([after.run, after.scenes, after.blocks]).toEqual([before.run, before.scenes, before.blocks])
     })
 
+    it("o desfecho da anterior chega à seguinte mesmo quando as cenas dela não cabem inteiras", async () => {
+        await seed(add("Portão", "scene", "Noite 1"))
+        for (let i = 0; i < 24; i++) await read(api(`${ONE}/blocks`, "POST", { id: randomUUID(), sceneId: P("Portão"), index: null, content: { ...emptyBlock("notes"), text: `Nota ${i}. ${"Um detalhe longo da cena. ".repeat(12)}` } }))
+        await run([ONE, THREE])
+        const known = block(promptsOf("outline")[1]!, "sessoes_anteriores")
+        const lead = known.slice(0, known.indexOf("Sessão anterior: "))
+        expect(lead).toContain("Nota 0.")
+        // Nem todas as notas couberam, e o fim está lá mesmo assim.
+        expect(lead).not.toContain("Nota 23.")
+        expect(lead).toContain("Pare quando a porta abrir")
+        expect(lead).toContain("Alguém os segue")
+    })
+
     it("parar com a tela atrasada não derruba a rodada nova", async () => {
         await seed()
         await start([ONE])
@@ -366,7 +380,41 @@ describe("o que serve de fonte", () => {
         await run([TWO], { sessions: [{ id: TWO, revision: 0, scopes: [] }] })
         // Escrever à mão não é escolher as fontes.
         await onScene({ type: "add", id: randomUUID(), title: "Cena", index: null }, 200, THREE)
-        expect(await scopesOf()).toEqual([[scope], [], null])
+        expect(await scopesOf()).toEqual([[{ ...scope, version: 1 }], [], null])
+    })
+
+    it("preparar de novo lê a versão do material que valeu da última vez, mesmo com outra mais nova", async () => {
+        const book = await addMaterial(world.id, "Livro", BOOK)
+        await seed()
+        await run([ONE], { sessions: [{ id: ONE, revision: 0, scopes: [{ materialId: book, from: 1, to: 1 }] }] })
+        await addVersion(world.id, book, "Uma taverna alegre à beira do lago.")
+        const last = async () => (await list()).sessions[0]!
+        const again = async () => ({ sessions: [{ id: ONE, revision: (await last()).run!.revision, scopes: (await last()).scopes }] })
+        expect(await last()).toMatchObject({ scopes: [{ materialId: book, version: 1, from: 1, to: 1 }], lost: [] })
+        expect(((await read(api("estimate", "POST", body([ONE], await again())))) as PrepEstimateDto).sessions[0]!.scopes).toMatchObject([{ materialId: book, version: 1 }])
+        ai.generate.mockClear()
+        expect((await run([ONE], await again())).config.scopes).toMatchObject([{ materialId: book, version: 1 }])
+        // A mesma versão já estava lida e paga; a nova não foi aberta.
+        expect(promptsOf("read")).toEqual([])
+        expect(ai.generate.mock.calls.some(([call]) => call.prompt.includes("taverna alegre"))).toBe(false)
+    })
+
+    it("material juntado a outro segue na mesma leitura, e versão que saiu da campanha pede nova escolha", async () => {
+        const [book, other] = [await addMaterial(world.id, "Livro", BOOK), await addMaterial(world.id, "Outro", "Uma taverna.")]
+        await seed()
+        await run([ONE], { sessions: [{ id: ONE, revision: 0, scopes: [{ materialId: book, from: 1, to: 1 }] }] })
+        await versions().updateOne({ material: book }, { $set: { material: other, version: 2 } })
+        await materials().updateOne({ _id: book }, { $set: { movedTo: { materialId: other, version: 2 } } })
+        expect((await list()).sessions[0]).toMatchObject({ scopes: [{ materialId: other, version: 2, from: 1, to: 1 }], lost: [] })
+
+        await versions().updateOne({ material: other, version: 2 }, { $set: { state: "removing" } })
+        const { scopes, lost, run: last } = (await list()).sessions[0]!
+        expect([scopes, lost]).toEqual([[{ materialId: book, version: 1, from: 1, to: 1 }], [{ materialId: book, version: 1 }]])
+        ai.generate.mockClear()
+        const refused = (await start([ONE], { sessions: [{ id: ONE, revision: last!.revision, scopes: [{ materialId: other, version: 2, from: 1, to: 1 }] }] }, 400)) as { error: string }
+        expect(refused.error).toContain("Escolha o trecho de novo")
+        expect((await load()).run!.state).toBe("ready")
+        expect(ai.generate).not.toHaveBeenCalled()
     })
 })
 
@@ -665,6 +713,73 @@ describe("unir sessões sem cenas", () => {
         expect(joined.blocks.filter((row) => row.content.kind === "hook").map((row) => (row as Row<"hook">).content.text).sort()).toEqual(["Da primeira.", "Da segunda."])
         expect(joined.blocks.filter((row) => row.content.kind === "opening")).toHaveLength(2)
         await read(api(TWO), 404)
+    })
+
+    const write = (id: string, kind: "opening" | "hook", text: string) => read(api(`${id}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock(kind), text } }))
+    const texts = async (id: string) => (await load(id)).blocks.map((row) => (row as Row<"hook">).content.text).sort()
+    const planVersions = async () => (await CampaignPlanVersions.find({ campaignId: world.id }).sort({ version: -1 }).lean()).map((row) => row.version)
+    const restorePlan = async (version: number) => read(planApi(`versions/${version}/restore`, "POST", {}, { rev: (await CampaignPlans.findOne({ campaignId: world.id }).lean<CampaignPlanDoc>())!.revision, operation: op() }))
+
+    it("voltar o plano para antes da união devolve à segunda o que era dela, com o que foi editado depois", async () => {
+        await seed()
+        await write(ONE, "opening", "Da primeira.")
+        await write(TWO, "opening", "Da segunda.")
+        await write(TWO, "hook", "Gancho da segunda.")
+        await edit(...mergeCommands(await content(), ONE))
+        const [split] = await planVersions()
+        const hook = blockIn(await load(), "hook")
+        await onBlock(hook, { type: "edit", content: { ...hook.content, text: "Gancho reescrito." } })
+        await write(ONE, "hook", "Escrito já unida.")
+        await restorePlan(split!)
+        const [joined] = await planVersions()
+        expect(await texts(ONE)).toEqual(["Da primeira.", "Escrito já unida."])
+        expect(await texts(TWO)).toEqual(["Da segunda.", "Gancho reescrito."])
+
+        // O roteiro de antes da união também volta pela versão da própria sessão.
+        const [copy] = (await read(api(`${TWO}/versions`))) as PrepVersionDto[]
+        await post(`versions/${copy!.version}/restore`, { blockId: null }, 200, TWO)
+        expect(await texts(TWO)).toEqual(["Da segunda.", "Gancho da segunda."])
+        expect(await texts(ONE)).toEqual(["Da primeira.", "Escrito já unida."])
+
+        // Ir e voltar entre as duas versões do plano nunca deixa um texto para trás.
+        for (let i = 0; i < 2; i++) {
+            await restorePlan(joined!)
+            expect(await texts(ONE)).toHaveLength(4)
+            await read(api(TWO), 404)
+            await restorePlan(split!)
+            expect([await texts(ONE), await texts(TWO)]).toEqual([["Da primeira.", "Escrito já unida."], ["Da segunda.", "Gancho da segunda."]])
+        }
+    })
+
+    it("uniões em sequência se desfazem até a sessão em que cada trecho nasceu", async () => {
+        await seed()
+        for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
+        await edit(...mergeCommands(await content(), TWO))
+        const [apart] = await planVersions()
+        await edit(...mergeCommands(await content(), ONE))
+        const [half] = await planVersions()
+        expect(await texts(ONE)).toEqual(["Dois.", "Três.", "Um."])
+        await restorePlan(half!)
+        expect([await texts(ONE), await texts(TWO)]).toEqual([["Um."], ["Dois.", "Três."]])
+        await edit(...mergeCommands(await content(), ONE))
+        await restorePlan(apart!)
+        expect([await texts(ONE), await texts(TWO), await texts(THREE)]).toEqual([["Um."], ["Dois."], ["Três."]])
+    })
+
+    it("o trecho que o mestre pôs numa cena fica com ela; se a cena sai, volta para a sessão dele", async () => {
+        await seed(add("Portão", "scene", "Noite 1"))
+        await read(api(`${TWO}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock("notes"), text: "Fica." } }))
+        await read(api(`${TWO}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock("notes"), text: "Volta." } }))
+        await edit(...mergeCommands(await content(), ONE))
+        const [split] = await planVersions()
+        const added = randomUUID()
+        await onScene({ type: "add", id: added, title: "Nova", index: null })
+        const note = async (text: string) => (await load()).blocks.find((row) => (row as Row<"notes">).content.text === text)!
+        await onBlock(await note("Fica."), { type: "move", sceneId: P("Portão"), index: 0 })
+        await onBlock(await note("Volta."), { type: "move", sceneId: added, index: 0 })
+        await restorePlan(split!)
+        expect((await load()).blocks).toMatchObject([{ sceneId: P("Portão"), content: { text: "Fica." } }])
+        expect((await load(TWO)).blocks).toMatchObject([{ sceneId: null, content: { text: "Volta." } }])
     })
 })
 

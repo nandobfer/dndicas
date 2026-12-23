@@ -15,7 +15,7 @@ const revision = z.number().int().min(0)
 const pacing = { minutes: z.number().int().min(L.minutes.min, `Use pelo menos ${L.minutes.min} minutos.`).max(L.minutes.max, `Use até ${L.minutes.max / 60} horas.`).nullable(), pace: z.enum(CHAPTER_PACES) }
 export const pacingSchema = z.strictObject(pacing)
 const scope = z
-    .strictObject({ materialId: uuid, from: z.number().int().min(1), to: z.number().int().min(1) })
+    .strictObject({ materialId: uuid, /** Versão já escolhida antes. Sem ela, vale a que o plano cita ou a atual. */ version: z.number().int().min(1).optional(), from: z.number().int().min(1), to: z.number().int().min(1) })
     .refine((row) => row.from <= row.to, "A primeira página precisa vir antes da última.")
     .refine((row) => row.to - row.from < L.pages, `Use até ${L.pages} páginas por trecho.`)
 export type ScopeInput = z.infer<typeof scope>

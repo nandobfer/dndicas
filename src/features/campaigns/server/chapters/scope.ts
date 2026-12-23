@@ -89,15 +89,18 @@ async function scopesFrom(campaignId: string, cited: readonly SourceRef[]): Prom
         .map((row) => row.scope)
 }
 
-/** O trecho que o mestre escolheu, na versão que o capítulo já cita ou na atual do material. */
+/** O trecho que o mestre escolheu, na versão que ele já tinha usado, na que o capítulo cita ou na atual do material. */
 export async function chosenScopes(campaignId: string, input: readonly ScopeInput[], cited: readonly ChapterScope[]): Promise<ChapterScope[]> {
     const own = await materials().find({ campaignId, _id: { $in: input.map((row) => row.materialId) } }, { projection: { current: 1 } }).toArray()
     return Promise.all(
-        input.map(async ({ materialId, from, to }) => {
+        input.map(async ({ materialId, version, from, to }) => {
             const current = own.find((row) => row._id === materialId)?.current
-            const number = cited.find((row) => row.materialId === materialId)?.version ?? current
+            const number = version ?? cited.find((row) => row.materialId === materialId)?.version ?? current
             if (!number) throw new DomainError(400, "Um dos materiais escolhidos não está mais na campanha.", "INVALID_REFERENCE")
-            const { material, doc } = await versionOf({ campaignId }, materialId, number)
+            const { material, doc } = await versionOf({ campaignId }, materialId, number).catch((error: unknown) => {
+                // Trocar de versão em silêncio leria, e cobraria, outro texto nas mesmas páginas.
+                throw version && error instanceof DomainError && error.status === 404 ? new DomainError(400, "Uma das fontes da última preparação não está mais na campanha. Escolha o trecho de novo.", "INVALID_REFERENCE") : error
+            })
             const total = Math.max(1, doc.counts.total, doc.total)
             if (from > total) throw new DomainError(400, `“${material.title}” tem ${total} ${total === 1 ? "página" : "páginas"}.`, "INVALID_REFERENCE")
             return { materialId: material._id, versionId: doc._id, version: doc.version!, from, to: Math.min(to, total) }

@@ -49,7 +49,7 @@ const run = (over: Partial<PrepRunDto> = {}): PrepRunDto => ({
     ...over,
 })
 const timing = { required: 120, optional: 30, target: 180, missing: 0, fit: "ok" as const }
-const session = (name: string, over: Partial<PrepSessionDto> = {}): PrepSessionDto => ({ id: P(name), title: name, summary: "", chapter: { id: P("Cripta"), title: "Cripta" }, lived: false, scenes: 0, blocks: 0, timing: { ...timing, required: 0, optional: 0 }, scopes: null, run: null, ...over })
+const session = (name: string, over: Partial<PrepSessionDto> = {}): PrepSessionDto => ({ id: P(name), title: name, summary: "", chapter: { id: P("Cripta"), title: "Cripta" }, lived: false, scenes: 0, blocks: 0, timing: { ...timing, required: 0, optional: 0 }, scopes: null, lost: [], run: null, ...over })
 
 let list: SessionPrepsDto
 let detail: SessionPrepDto
@@ -166,7 +166,7 @@ describe("Sessões — escolher o que preparar", () => {
     })
 
     it("preparar de novo parte dos trechos da última vez, inclusive nenhum, até o mestre voltar aos citados", async () => {
-        const last = [{ materialId: P("Livro"), from: 12, to: 13 }]
+        const last = [{ materialId: P("Livro"), version: 1, from: 12, to: 13 }]
         list = { ...list, sessions: [session("Descida", { run: run(), scopes: last }), session("Ritual", { run: run({ sessionId: P("Ritual") }), scopes: [] })] }
         await openList()
         fireEvent.click(screen.getByRole("button", { name: "Preparar várias" }))
@@ -183,6 +183,29 @@ describe("Sessões — escolher o que preparar", () => {
         await within(dialog).findByText(/Cerca de 8 pedidos à IA/)
         fireEvent.click(within(dialog).getByRole("button", { name: "Preparar" }))
         await waitFor(() => expect(http.post.mock.calls.find(([url]) => (url as string).endsWith("/start"))?.[1]).toMatchObject({ sessions: [{ scopes: null }, { scopes: [] }] }))
+    })
+
+    it("diz qual versão do material vai ler, e a que saiu da campanha pede nova escolha antes de começar", async () => {
+        const book = { id: P("Livro"), title: "Livro", current: { version: 2, counts: { total: 40, done: 40 } } }
+        const answer = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string) => (url === "/campaigns/c1/materials" ? ok({ items: [book] }) : answer(url)))
+        const last = { materialId: P("Livro"), version: 1, from: 12, to: 13 }
+        list = { ...list, sessions: [session("Descida", { run: run(), scopes: [last] }), session("Ritual", { run: run({ sessionId: P("Ritual") }), scopes: [last], lost: [{ materialId: P("Livro"), version: 1 }] })] }
+        await openList()
+        fireEvent.click(screen.getByRole("button", { name: "Preparar várias" }))
+        const bar = await screen.findByRole("region", { name: "Escolher sessões para preparar" })
+        for (const name of ["Descida", "Ritual"]) fireEvent.click(screen.getByRole("checkbox", { name: `Preparar “${name}”` }))
+        fireEvent.click(within(bar).getByRole("button", { name: "Continuar" }))
+        const dialog = await screen.findByRole("dialog", { name: "Preparar 2 sessões" })
+        expect(await within(dialog).findByText("Lê a versão 1, a da última preparação. A atual é a 2.")).toBeTruthy()
+        expect(within(dialog).getByRole("alert").textContent).toContain("não está mais na campanha")
+        const go = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Preparar" })
+        expect(go.disabled).toBe(true)
+        expect(http.post).not.toHaveBeenCalled()
+        fireEvent.click(within(within(dialog).getByRole("group", { name: "Trecho 1 de “Ritual”" })).getByRole("button", { name: "Usar a versão atual" }))
+        await waitFor(() => expect(go.disabled).toBe(false))
+        fireEvent.click(go)
+        await waitFor(() => expect(http.post.mock.calls.find(([url]) => (url as string).endsWith("/start"))?.[1]).toMatchObject({ sessions: [{ scopes: [last] }, { scopes: [{ ...last, version: 2 }] }] }))
     })
 
     it("mostra por quem cada uma espera, e a que falhou recomeça sozinha", async () => {

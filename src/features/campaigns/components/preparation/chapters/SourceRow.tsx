@@ -29,7 +29,7 @@ interface SourceTexts {
 }
 
 /** Uma linha do que vai ser preparado: o trecho das fontes, que o mestre pode corrigir, e o custo dela. */
-export function SourceRow({ campaignId, title, estimate, texts, scopes, onScopes, onRemove }: { campaignId: string; title: string; estimate: { scopes: ScopeDto[]; usd: number | null; warning?: string | null } | undefined; texts: SourceTexts; scopes: readonly ScopeInput[] | null; onScopes: (scopes: readonly ScopeInput[] | null) => void; onRemove?: () => void }) {
+export function SourceRow({ campaignId, title, estimate, texts, scopes, lost, onScopes, onRemove }: { campaignId: string; title: string; estimate: { scopes: ScopeDto[]; usd: number | null; warning?: string | null } | undefined; texts: SourceTexts; scopes: readonly ScopeInput[] | null; /** Trechos de uma versão que não está mais na campanha. */ lost?: (scope: ScopeInput) => boolean; onScopes: (scopes: readonly ScopeInput[] | null) => void; onRemove?: () => void }) {
     const shown = estimate?.scopes ?? []
     return (
         <li className="space-y-2 rounded-xl border border-white/10 p-3 text-sm">
@@ -48,7 +48,7 @@ export function SourceRow({ campaignId, title, estimate, texts, scopes, onScopes
                 </p>
             )}
             {scopes ? (
-                <ScopeFields campaignId={campaignId} title={title} reset={texts.reset} scopes={scopes} onChange={onScopes} onReset={() => onScopes(null)} />
+                <ScopeFields campaignId={campaignId} title={title} reset={texts.reset} scopes={scopes} lost={lost} onChange={onScopes} onReset={() => onScopes(null)} />
             ) : (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-white/70">
                     <span className="min-w-0 flex-1">{!estimate ? "Procurando o trecho…" : shown.length ? shown.map((row) => `${row.title}, ${pagesText(row)}`).join(" · ") : texts.none}</span>
@@ -63,7 +63,7 @@ export function SourceRow({ campaignId, title, estimate, texts, scopes, onScopes
     )
 }
 
-function ScopeFields({ campaignId, title, reset, scopes, onChange, onReset }: { campaignId: string; title: string; reset: string; scopes: readonly ScopeInput[]; onChange: (scopes: readonly ScopeInput[]) => void; onReset: () => void }) {
+function ScopeFields({ campaignId, title, reset, scopes, lost, onChange, onReset }: { campaignId: string; title: string; reset: string; scopes: readonly ScopeInput[]; lost?: (scope: ScopeInput) => boolean; onChange: (scopes: readonly ScopeInput[]) => void; onReset: () => void }) {
     const library = useMaterials(campaignId, true)
     const readable = (library.data?.items ?? []).filter(({ current }) => current.counts.done > 0)
     const put = (at: number, change: Partial<ScopeInput>) => onChange(scopes.map((row, i) => (i === at ? { ...row, ...change } : row)))
@@ -74,7 +74,7 @@ function ScopeFields({ campaignId, title, reset, scopes, onChange, onReset }: { 
             {scopes.map((row, i) => (
                 <div key={i} role="group" aria-label={`Trecho ${i + 1} de “${title}”`} className="flex flex-wrap items-center gap-2 text-xs text-white/60">
                     <div className="min-w-40 flex-1">
-                        <Select value={row.materialId} onValueChange={(materialId) => put(i, { materialId, from: 1, to: Math.min(L.pages, readable.find((item) => item.id === materialId)?.current.counts.total ?? 1) || 1 })}>
+                        <Select value={row.materialId} onValueChange={(materialId) => put(i, { materialId, version: undefined, from: 1, to: Math.min(L.pages, readable.find((item) => item.id === materialId)?.current.counts.total ?? 1) || 1 })}>
                             <SelectTrigger aria-label="Material">
                                 <SelectValue placeholder="Escolha um material" />
                             </SelectTrigger>
@@ -96,6 +96,7 @@ function ScopeFields({ campaignId, title, reset, scopes, onChange, onReset }: { 
                     <Button size="icon" variant="ghost" className="size-8 pointer-coarse:size-10" aria-label={`Tirar o trecho ${i + 1}`} onClick={() => onChange(scopes.filter((_, at) => at !== i))}>
                         <X aria-hidden />
                     </Button>
+                    <ScopeVersion scope={row} lost={lost?.(row) ?? false} current={readable.find((item) => item.id === row.materialId)?.current.version ?? null} onCurrent={(version) => put(i, { version })} />
                 </div>
             ))}
             {scopes.some((row) => row.from > row.to || row.to - row.from >= L.pages) && (
@@ -113,6 +114,23 @@ function ScopeFields({ campaignId, title, reset, scopes, onChange, onReset }: { 
                     {reset}
                 </Button>
             </div>
+        </div>
+    )
+}
+
+/** O trecho guarda a versão em que foi escolhido: as mesmas páginas podem ter outro texto na mais nova. */
+function ScopeVersion({ scope: { version }, lost, current, onCurrent }: { scope: ScopeInput; lost: boolean; current: number | null; onCurrent: (version: number) => void }) {
+    if (!version || (!lost && (current === null || current === version))) return null
+    return (
+        <div className="flex w-full flex-wrap items-center gap-2">
+            <p role={lost ? "alert" : undefined} className={lost ? "text-amber-200" : undefined}>
+                {lost ? `A versão ${version} deste material, usada na última preparação, não está mais na campanha. Escolha outro trecho ou tire este.` : `Lê a versão ${version}, a da última preparação. A atual é a ${current}.`}
+            </p>
+            {current !== null && (
+                <Button size="sm" variant="ghost" onClick={() => onCurrent(current)}>
+                    Usar a versão atual
+                </Button>
+            )}
         </div>
     )
 }

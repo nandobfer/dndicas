@@ -47,6 +47,8 @@ export function SessionSetup({ campaignId, ids, data, actions, before, onStarted
     const [error, setError] = useState<string | null>(null)
     const alive = chosen.filter((id) => byId.has(id))
     const input: PrepStartInput = { sessions: alive.map((id) => ({ id, revision: byId.get(id)?.run?.revision ?? 0, scopes: scopes.has(id) ? [...scopes.get(id)!] : null })), ...pacing, freedom, guidance: "", houseRules: "" }
+    const isLost = (id: string) => (row: ScopeInput) => byId.get(id)!.lost.some((gone) => gone.materialId === row.materialId && gone.version === row.version)
+    const missing = alive.some((id) => scopes.get(id)?.some(isLost(id)))
     const asked = JSON.stringify(input)
     const [settled, settle] = useState(asked)
     useEffect(() => {
@@ -55,7 +57,7 @@ export function SessionSetup({ campaignId, ids, data, actions, before, onStarted
         return () => clearTimeout(timer)
     }, [asked, settled])
     const parsedInput = prepStartSchema.safeParse(JSON.parse(settled))
-    const estimate = useSessionPrepEstimate(campaignId, parsedInput.success ? (JSON.parse(settled) as PrepStartInput) : null)
+    const estimate = useSessionPrepEstimate(campaignId, parsedInput.success && !missing ? (JSON.parse(settled) as PrepStartInput) : null)
     const calculating = asked !== settled || estimate.isFetching
     const start = async () => {
         const parsed = prepStartSchema.safeParse({ ...input, guidance, houseRules })
@@ -103,6 +105,7 @@ export function SessionSetup({ campaignId, ids, data, actions, before, onStarted
                                     texts={SOURCE_TEXTS}
                                     estimate={estimate.data?.sessions.find((row) => row.id === id)}
                                     scopes={scopes.get(id) ?? null}
+                                    lost={isLost(id)}
                                     onScopes={(rows) => correct(id, rows)}
                                     onRemove={alive.length > 1 ? () => setChosen(alive.filter((other) => other !== id)) : undefined}
                                 />
@@ -124,7 +127,9 @@ export function SessionSetup({ campaignId, ids, data, actions, before, onStarted
                         <p className="text-xs text-white/60">Valem para a campanha inteira, também na estruturação e nos capítulos.</p>
                     </div>
                     <p role="status" className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-white/80">
-                        {calculating ? (
+                        {missing ? (
+                            "Uma das fontes da última preparação não está mais na campanha. Escolha o trecho de novo para continuar."
+                        ) : calculating ? (
                             <>
                                 <Loader2 className="mr-1 inline size-4 animate-spin motion-reduce:animate-none" aria-hidden /> Calculando o custo…
                             </>
@@ -147,7 +152,7 @@ export function SessionSetup({ campaignId, ids, data, actions, before, onStarted
                     <Button variant="ghost" onClick={onClose} disabled={actions.busy}>
                         Cancelar
                     </Button>
-                    <Button onClick={() => void start()} disabled={!data.ai.available || actions.busy || !alive.length}>
+                    <Button onClick={() => void start()} disabled={!data.ai.available || actions.busy || !alive.length || missing}>
                         {actions.busy ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Sparkles aria-hidden />} Preparar
                     </Button>
                 </GlassModalFooter>

@@ -9,7 +9,7 @@ import { resourcesOf, type TableStock } from "../../session-prep/resources"
 import { timingOf } from "../../session-prep/timing"
 import { refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
-import { materials } from "../../models/materials"
+import { materials, versions } from "../../models/materials"
 import { Assets } from "../../models/media"
 import { Scenes } from "../../models/scenes"
 import { bodyImages } from "../../journal/blocks"
@@ -24,6 +24,7 @@ import { mentionDtos } from "../journal/dto"
 import { journalLinkTargets } from "../journal/markdown"
 import { loadViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
+import { LISTED } from "../materials/queries"
 import { houseRulesOf } from "../plan/house-rules"
 import { contentOf } from "../plan/plan"
 import { stageId } from "../structure/ai"
@@ -77,8 +78,9 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     // A leitura da lista não traz o contexto: aqui ele só diz se a sessão já saiu da espera.
     const started = new Set((await sessionPreps().find({ campaignId, context: { $ne: null } }, { projection: { _id: 1 } }).toArray()).map((doc) => doc._id))
     const byId = new Map(docs.map((doc) => [doc._id, doc]))
-    const cited = [...new Set(docs.flatMap((doc) => doc.config.scopes.map((scope) => scope.materialId)))]
-    const library = new Set(cited.length ? (await materials().find({ campaignId, _id: { $in: cited } }, { projection: { _id: 1 } }).toArray()).map((row) => row._id) : [])
+    // Pela leitura usada, e não pelo material: ele pode ter ganhado outra versão ou sido juntado a outro desde então.
+    const used = [...new Set(docs.flatMap((doc) => doc.config.scopes.map((scope) => scope.versionId)))]
+    const library = new Map(used.length ? (await versions().find({ campaignId, _id: { $in: used }, ...LISTED }, { projection: { material: 1, version: 1 } }).toArray()).map((row) => [row._id, row]) : [])
     return {
         campaignId,
         canEdit: master.status === "active",
@@ -94,6 +96,7 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
             const scenes = scenesOf(content, node.id).map((scene) => scene.id)
             const own = blocks.filter((block) => (block.sceneId ? scenes.includes(block.sceneId) : block.sessionId === node.id))
             const waiting = doc && !started.has(doc._id) ? runningIn(docs, doc.batch) : new Set<string>()
+            const last = doc && !doc.config.manual ? doc.config.scopes.map(({ materialId, versionId, version, from, to }) => ({ materialId: library.get(versionId)?.material ?? materialId, version: library.get(versionId)?.version ?? version, from, to, lost: !library.has(versionId) })) : null
             return [{
                 id: node.id,
                 title: node.title,
@@ -103,7 +106,8 @@ export async function readPreps(master: Master): Promise<SessionPrepsDto> {
                 scenes: scenes.length,
                 blocks: own.length,
                 timing: timingOf(scenes, own as unknown as PrepBlock[], { minutes: doc?.config.minutes ?? plan?.pacing?.minutes ?? null }),
-                scopes: doc && !doc.config.manual ? doc.config.scopes.flatMap(({ materialId, from, to }) => (library.has(materialId) ? [{ materialId, from, to }] : [])) : null,
+                scopes: last?.map(({ lost: _lost, ...scope }) => scope) ?? null,
+                lost: (last ?? []).flatMap(({ materialId, version, lost }) => (lost ? [{ materialId, version }] : [])),
                 run: doc ? runDto({ ...doc, context: null }, paid, waiting) : null,
             }]
         }),
