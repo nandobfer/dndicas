@@ -3,6 +3,8 @@ import { validateBarrierGraph } from "../barriers/graph"
 import { diff, projectPointToSegment, span, wallsOf, length, resolveBlockingSegments } from "../barriers/geometry"
 import { sweepToken, spatialIndex } from "../barriers/collision"
 import { gridToWorld, type Point } from "../maps/geometry"
+import { isOpen } from "./environment"
+import { occupancy, TERRAIN } from "./open-plan"
 import type { Draft, Content } from "./schema"
 
 const cross = ({ a, b }: Segment, p: Point) => {
@@ -45,13 +47,36 @@ export function validate(d: Draft, c: Content) {
     for (let i = 0; i < lines.length; i++)
         for (let j = 0; j < i; j++) if (intersects(lines[i], lines[j])) return "Divida as paredes nos cruzamentos e remova sobreposições."
     if (c.plan && (narrowDoors(g, d.grid.size).length || !reachable(d, g, c.plan)))
-        return "Há ambientes sem passagem livre de uma célula até a entrada."
+        return isOpen(c.plan.environment)
+            ? "Há construções ou portas sem passagem livre de uma célula a partir do terreno."
+            : "Há ambientes sem passagem livre de uma célula até a entrada."
 }
-function reachable(d: Draft, g: Graph, { rooms, openings }: NonNullable<Content["plan"]>) {
+/** Terreno por onde o grupo chega: a borda do mapa ou, se ela estiver toda ocupada, qualquer trecho aberto. */
+function openGround(plan: NonNullable<Content["plan"]>, columns: number, rows: number) {
+    const cell = occupancy(plan, columns, rows),
+        floor = new Set<number>(),
+        terrain: number[] = [],
+        border: number[] = []
+    for (let y = 0; cell && y < rows; y++)
+        for (let x = 0; x < columns; x++) {
+            const value = cell(x, y),
+                k = y * 256 + x
+            if (value >= TERRAIN) floor.add(k)
+            if (value !== TERRAIN) continue
+            terrain.push(k)
+            if (!x || !y || x === columns - 1 || y === rows - 1) border.push(k)
+        }
+    return { floor, start: border.length ? border : terrain }
+}
+function reachable(d: Draft, g: Graph, plan: NonNullable<Content["plan"]>) {
+    const { rooms, openings } = plan,
+        open = isOpen(plan.environment)
+    if (open && !rooms.length) return true
     const size = d.grid.size,
         { columns, rows } = d.settings
     const segments = resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: true, locked: false })) })
-    const floor = new Set<number>()
+    const ground = open ? openGround(plan, columns, rows) : null,
+        floor = ground?.floor ?? new Set<number>()
     for (const room of rooms)
         for (let y = room.y; y < room.y + room.h; y++) for (let x = room.x; x < room.x + room.w; x++) floor.add(y * 256 + x)
     const index = spatialIndex(segments),
@@ -79,7 +104,7 @@ function reachable(d: Draft, g: Graph, { rooms, openings }: NonNullable<Content[
         }
     }
     const center = ({ x, y, w, h }: (typeof rooms)[number]) => (y + Math.floor(h / 2)) * 256 + x + Math.floor(w / 2)
-    seen.add(center(rooms[0]))
+    for (const k of ground?.start ?? [center(rooms[0])]) seen.add(k)
     for (const k of seen) {
         const x = k % 256,
             y = Math.floor(k / 256),
@@ -90,6 +115,7 @@ function reachable(d: Draft, g: Graph, { rooms, openings }: NonNullable<Content[
         visit(p, x, y - 1)
     }
     if (!rooms.every((r) => seen.has(center(r)))) return false
+    if (open) return true
     // A correção manual não pode fechar uma entrada declarada, mesmo havendo outra saída.
     return openings
         .filter((o) => o.kind === "entry")

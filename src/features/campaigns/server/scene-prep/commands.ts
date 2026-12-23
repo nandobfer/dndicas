@@ -17,6 +17,7 @@ import { isUntouched, keepsGeometry } from "../../scene-prep/edit"
 import type { ChooseInput, CorrectInput, ExposureInput, InspectInput, PlaceStartInput, ReviewInput } from "../../scene-prep/schema"
 import type { PlaceSource } from "../../scene-prep/schema"
 import { missing } from "../access"
+import { announceAtlas, lockAtlas, trackAtlas } from "../atlas/realtime"
 import type { Master } from "../materials/access"
 import { instance } from "../materials/uploads"
 import { conflict } from "../media/access"
@@ -191,6 +192,12 @@ export async function inspectPlace(master: Master, sceneId: string, revision: nu
 
 const exposureChange = (exposure: Exposure | null) => (exposure ? { $set: { exposure } } : { $unset: { exposure: 1 } })
 
+/** Marca a imagem de um mapa. Devolve os jogadores que viram o atlas mudar com isso, mesmo que o primeiro lugar surja no mesmo momento. */
+async function exposeMap(campaignId: string, assetId: string, exposure: Exposure | null, session: ClientSession): Promise<string[]> {
+    await lockAtlas(campaignId, session)
+    return (await trackAtlas(campaignId, session, () => MapAssets.updateOne({ campaignId, _id: assetId }, exposureChange(exposure), { session }))).readers
+}
+
 /** A decisão do mestre sobre o que os jogadores podem ver. Vale para o mapa e para a imagem deste lugar. */
 export async function reviewPlace(master: Master, sceneId: string, revision: number, { exposure, findings }: ReviewInput) {
     const doc = await requirePlace(master.campaignId, sceneId)
@@ -199,16 +206,19 @@ export async function reviewPlace(master: Master, sceneId: string, revision: num
     const { campaignId } = master
     const { mapId, versionId, assetId } = doc.image
     // A revisão diz qual arquivo foi mostrado. O mapa pode ter ganhado outra imagem desde então, e ela não foi conferida aqui.
-    await mongoose.connection.transaction(async (session) => {
+    const readers = await mongoose.connection.transaction(async (session) => {
         await change(doc, revision, { "review.state": "done", "review.findings": findings, "review.confirmedAt": Date.now() }, {}, session)
+        let seen: string[] = []
         if (mapId) {
             const version = await MapVersions.findOne({ campaignId, mapId, _id: versionId }).select("assetId").session(session).lean()
             if (!version) throw missing()
-            await MapAssets.updateOne({ campaignId, _id: version.assetId }, exposureChange(exposure), { session })
+            seen = await exposeMap(campaignId, version.assetId, exposure, session)
         }
         if (assetId) await Assets.updateOne({ campaignId, _id: assetId }, exposureChange(exposure), { session })
+        return seen
     })
     await notifyScenes(campaignId, master.userId)
+    if (mapId) await announceAtlas(campaignId, master.userId, readers)
     await announcePlace(master, sceneId, "conferir", { exposure, findings: findings.length })
 }
 
@@ -220,11 +230,12 @@ export async function setExposure(master: Master, { target, id, versionId, expos
         const map = await Maps.findOne({ campaignId, _id: id }).select("currentVersionId").lean()
         if (!map) throw missing()
         const { v } = await snapshot(campaignId, id, versionId ?? map.currentVersionId)
-        await MapAssets.updateOne({ campaignId, _id: v.assetId }, exposureChange(exposure))
+        const readers = await mongoose.connection.transaction((session) => exposeMap(campaignId, v.assetId, exposure, session))
         const campaign = await CampaignModel.findById(campaignId).select("table").lean()
         const live = [campaign?.table?.activeScene, ...(campaign?.table?.floors ?? [])].flatMap((scene) => (scene ? [scene.mapVersionId] : []))
         shown = !!(await MapVersions.exists({ campaignId, _id: { $in: live }, assetId: v.assetId }))
         await notifyScenes(campaignId, master.userId)
+        await announceAtlas(campaignId, master.userId, readers)
     } else {
         const saved = await Assets.updateOne({ campaignId, _id: id, status: "ready" }, exposureChange(exposure))
         if (!saved.matchedCount) throw missing()

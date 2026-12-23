@@ -13,6 +13,7 @@ import { CAMPAIGN_EVENTS } from "../constants"
 import type { Campaign } from "../types"
 import { campaignJournalKey } from "./useCampaignJournal"
 import { campaignPlanKey } from "./useCampaignPlan"
+import { campaignAtlasKey } from "./useCampaignAtlas"
 import { campaignPlaysKey } from "./useCampaignPlay"
 import { campaignCastKey } from "./useCampaignCast"
 import { campaignEncountersKey } from "./useCampaignEncounters"
@@ -129,6 +130,12 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             void client.invalidateQueries({ queryKey: campaignPlaysKey(userId, campaignId) })
         }
         playEvents.forEach((event) => channel.bind(event, plays))
+        // O atlas mostra lugares do diário, cenas do plano e o que a mesa já jogou.
+        const atlasEvents = [CAMPAIGN_EVENTS.atlas, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.maps, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.play]
+        const atlas = ({ campaignId }: { campaignId: string }) => {
+            void client.invalidateQueries({ queryKey: campaignAtlasKey(userId, campaignId) })
+        }
+        atlasEvents.forEach((event) => channel.bind(event, atlas))
         overviewEvents.forEach((event) => channel.bind(event, overview))
         planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
@@ -178,6 +185,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             castEvents.forEach((event) => channel.unbind(event, cast))
             encounterEvents.forEach((event) => channel.unbind(event, encounters))
             playEvents.forEach((event) => channel.unbind(event, plays))
+            atlasEvents.forEach((event) => channel.unbind(event, atlas))
             overviewEvents.forEach((event) => channel.unbind(event, overview))
             planEvents.forEach((event) => channel.unbind(event, plan))
             events.forEach((event) => channel.unbind(event, refresh))

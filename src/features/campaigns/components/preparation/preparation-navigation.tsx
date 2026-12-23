@@ -19,7 +19,7 @@ export const usePreparationNavigation = () => useContext(Context)
 
 /**
  * O estado é local e a URL o acompanha (a History API do navegador, que o Next integra): a tela responde na hora e a busca
- * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta ou de lugar num material cria um passo no histórico; filtros, não.
+ * não disputa com uma navegação pendente. Trocar de área, de registro, de item do plano ou da proposta, de lugar num material ou de mapa no atlas cria um passo no histórico; filtros, não.
  */
 export function useUrlPreparationNavigation(): PreparationNavigation {
     const params = useSearchParams()
@@ -41,7 +41,7 @@ export function useUrlPreparationNavigation(): PreparationNavigation {
             const query = preparationQuery(next)
             if (query === preparationQuery(before)) return
             const url = `${window.location.pathname}${query ? `?${query}` : ""}`
-            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "script", "cast", "encounter"] as const).some((field) => next[field] !== before[field])
+            const step = (["area", "record", "item", "material", "version", "place", "proposal", "prep", "script", "cast", "encounter", "atlas"] as const).some((field) => next[field] !== before[field])
             if (step && !replace) window.history.pushState(null, "", url)
             else window.history.replaceState(null, "", url)
             show(next)

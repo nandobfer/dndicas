@@ -1,7 +1,9 @@
 import sharp from "sharp"
 import { resolveBlockingSegments, at, span, wallsOf } from "../../barriers/geometry"
 import type { Segment } from "../../barriers/schema"
-import type { Draft } from "../../battlemaps/schema"
+import type { Draft, Feature } from "../../battlemaps/schema"
+import { isOpen } from "../../battlemaps/environment"
+import { BUILT, occupancy, ROCK } from "../../battlemaps/open-plan"
 import { frame } from "../../battlemaps/geometry"
 import { gridToWorld } from "../../maps/geometry"
 import { gptImageSizes, type CampaignRatio } from "@/lib/ai/providers"
@@ -19,18 +21,53 @@ export function bestRatio(d: Draft, ratios: CampaignRatio[]) {
     }
     return [...ratios].sort((a, b) => score(a) - score(b))[0]
 }
+const FEATURES: Record<Feature["kind"], string> = { object: "#8a5a2b", vegetation: "#3f6b35", water: "#4f86a8", slope: "#a39a62" }
+/** A referência é desenhada em milésimos de célula. O pedido da arte parte dos mesmos números. */
+export const DRAWN_STEP = 0.001
+export const drawn = (n: number) => +n.toFixed(3)
+/** Terreno até a borda, caminhos, elementos e sólidos: a planta aberta não tem fundo escuro fora das salas. */
+function terrain(d: Draft) {
+    const plan = d.current.plan!,
+        { columns, rows } = d.settings,
+        cell = occupancy(plan, columns, rows),
+        f = drawn
+    const blocks: string[] = []
+    for (let y = 0; cell && y < rows; y++)
+        for (let x = 0; x < columns; x++) {
+            const value = cell(x, y)
+            if (value === BUILT || value === ROCK) blocks.push(`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${value === ROCK ? "#77736c" : "#6b4a3a"}"/>`)
+        }
+    return [
+        ...(plan.paths ?? []).map((path) => `<polyline points="${path.points.map((p) => `${f(p.x)},${f(p.y)}`).join(" ")}" stroke="#c39a5f" stroke-width="${f(path.width)}" stroke-linejoin="round" fill="none"/>`),
+        ...(plan.features ?? []).map((row) => `<rect x="${f(row.x)}" y="${f(row.y)}" width="${f(row.w)}" height="${f(row.h)}" rx="${row.kind === "object" ? 0 : f(Math.min(row.w, row.h) / 2)}" fill="${FEATURES[row.kind]}"/>`),
+        ...blocks,
+    ].join("")
+}
+/** Rochedo não é alvenaria: a parede dele existe na mesa, mas não é desenhada como estrutura. */
+function masonry(d: Draft) {
+    const { plan } = d.current,
+        cell = plan && isOpen(plan.environment) ? occupancy(plan, d.settings.columns, d.settings.rows) : null
+    return ({ a, b }: Segment) => {
+        const size = Math.hypot(b.x - a.x, b.y - a.y)
+        if (!cell || !size) return true
+        const sides = [0.25, -0.25].map((k) => cell(Math.floor((a.x + b.x) / 2 / d.grid.size - ((b.y - a.y) / size) * k), Math.floor((a.y + b.y) / 2 / d.grid.size + ((b.x - a.x) / size) * k)))
+        return !sides.includes(ROCK) || sides.some((v) => v >= 0 || v === BUILT)
+    }
+}
 export async function reference(d: Draft, ratio?: CampaignRatio) {
     const { columns, rows } = d.settings,
         { width, height } = ratio ? dimensions(ratio) : d,
         box = frame(columns, rows, { width, height })
     const g = d.current.graph,
-        segments = resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) })
+        segments = resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, open: !o.secret, locked: false })) }).filter(masonry(d)),
+        open = isOpen(d.current.plan?.environment)
     const floors =
-        d.current.plan?.rooms.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#c4bba6"/>`).join("") ?? ""
+        (open ? terrain(d) : "") +
+        (d.current.plan?.rooms.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#c4bba6"/>`).join("") ?? "")
     const lines = segments
         .map(({ a, b }) => `M${a.x / d.grid.size} ${a.y / d.grid.size}L${b.x / d.grid.size} ${b.y / d.grid.size}`)
         .join(" ")
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#3d3936"/><g transform="translate(${box.left} ${box.top}) scale(${box.size})">${floors}<path d="${lines}" stroke="#171413" stroke-width="0.26" stroke-linecap="square" fill="none"/></g></svg>`
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${open ? "#7f9a5b" : "#3d3936"}"/><g transform="translate(${box.left} ${box.top}) scale(${box.size})">${floors}<path d="${lines}" stroke="#171413" stroke-width="0.26" stroke-linecap="square" fill="none"/></g></svg>`
     return sharp(Buffer.from(svg)).png().toBuffer()
 }
 export async function normalize(d: Draft, ratio: CampaignRatio, bytes: Buffer) {
@@ -40,7 +77,8 @@ export async function normalize(d: Draft, ratio: CampaignRatio, bytes: Buffer) {
     if (Math.abs((width * expected.height) / (height * expected.width) - 1) > 0.025) throw Error("Proporção inesperada")
     const { left, top, width: w, height: h } = frame(d.settings.columns, d.settings.rows, { width, height })
     const cropped = img.extract({ left, top, width: w, height: h }).resize(d.width, d.height)
-    if (d.settings.controlled) cropped.composite([{ input: structure(d) }])
+    const input = d.settings.controlled ? structure(d) : null
+    if (input) cropped.composite([{ input }])
     return cropped.webp({ quality: 94 }).toBuffer()
 }
 
@@ -50,7 +88,7 @@ function structure(d: Draft) {
         lines = wallsOf(g),
         size = d.grid.size
     const path = (segments: Segment[]) => segments.map(({ a, b }) => `M${a.x} ${a.y}L${b.x} ${b.y}`).join(" ")
-    const walls = path(resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, locked: false, open: !o.secret })) }))
+    const walls = path(resolveBlockingSegments({ ...g, doors: g.doors.map((o) => ({ ...o, locked: false, open: !o.secret })) }).filter(masonry(d)))
     const doors = path(g.doors.filter((o) => !o.secret).map((o) => span(lines.get(o.wall)!, o)))
     const gaps = path(
         (d.current.plan?.openings ?? [])
@@ -60,6 +98,7 @@ function structure(d: Draft) {
                 b: gridToWorld(d.grid, { x: o.x + (o.axis === "x" ? o.width : 0), y: o.y + (o.axis === "y" ? o.width : 0) }),
             })),
     )
+    if (!walls && !doors) return null
     return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${d.width}" height="${d.height}" fill="none">
         <path d="${doors} ${gaps}" stroke="#ad9777" stroke-width="${size * 0.52}"/>
         <path d="${walls}" stroke="#191713" stroke-width="${size * 0.33}" stroke-linecap="square"/>

@@ -1,7 +1,7 @@
 "use client"
 import { useId, useLayoutEffect, useRef, useState, lazy, Suspense } from "react"
 import { MotionConfig } from "framer-motion"
-import { ClipboardList, Compass, FileStack, Globe2, Layers, Route, Users, Shield, Sparkles, Map as MapIcon } from "lucide-react"
+import { ClipboardList, Compass, FileStack, Globe2, Layers, MapPinned, Route, Users, Shield, Sparkles, Map as MapIcon } from "lucide-react"
 import { CampaignMaps } from "../maps/CampaignMaps"
 import { IntegrationTabs } from "@/features/integrations/components/tabs/IntegrationTabs"
 import type { Campaign } from "../../types"
@@ -19,6 +19,7 @@ import { WorldView } from "./world/WorldView"
 import { TimelineSkeleton } from "./timeline/TimelineSkeleton"
 import { MaterialsSkeleton } from "./materials/MaterialsSkeletons"
 import { StructureSkeleton } from "./structure/StructureSkeletons"
+import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
 import { SessionsSkeleton } from "./sessions/SessionsSkeleton"
 
 const Scenes = lazy(() => import("../scenes/CampaignScenes").then((m) => ({ default: m.CampaignScenes })))
@@ -31,11 +32,14 @@ const Structure = lazy(() => import("./structure/StructureView").then((m) => ({ 
 
 const Sessions = lazy(() => import("./sessions/SessionsView").then((m) => ({ default: m.SessionsView })))
 
+const Atlas = lazy(() => import("../atlas/AtlasPreparation").then((m) => ({ default: m.AtlasPreparation })))
+
 const AREA_TABS: Record<PreparationArea, PreparationTab> = {
     "visao-geral": "overview",
     "linha-do-tempo": "timeline",
     sessoes: "sessions",
     mundo: "world",
+    atlas: "atlas",
     materiais: "materials",
     estruturar: "structure",
     personagens: "characters",
@@ -51,7 +55,7 @@ const TAB_AREAS = Object.fromEntries(Object.entries(AREA_TABS).map(([area, tab])
  * filtros, página, prévia e janelas abertas. O `IntegrationTabs` é só a barra: o painel dele recria o conteúdo a cada
  * troca, por isso fica vazio e oculto, e o conteúdo mora nos `PreparationPanel`.
  *
- * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Materiais" e "Estruturar", e a posição
+ * Com `navigation` (página e janela da mesa, só para o mestre) ela vira a central: ganha "Visão geral", "Linha do tempo", "Sessões", "Mundo", "Atlas", "Materiais" e "Estruturar", e a posição
  * vem de fora. Sem ela (lobby e combate), continua com as abas de sempre e estado próprio.
  */
 export function CampaignPreparation({
@@ -104,6 +108,7 @@ export function CampaignPreparation({
                                       { id: "timeline" as const, label: "Linha do tempo", icon: Route },
                                       { id: "sessions" as const, label: "Sessões", icon: ClipboardList },
                                       { id: "world" as const, label: "Mundo", icon: Globe2 },
+                                      { id: "atlas" as const, label: "Atlas", icon: MapPinned },
                                       { id: "materials" as const, label: "Materiais", icon: FileStack },
                                       { id: "structure" as const, label: "Estruturar", icon: Sparkles },
                                   ]
@@ -146,6 +151,15 @@ export function CampaignPreparation({
                 {central && mounted("world") && (
                     <PreparationPanel scope={scope} id="world" active={tab === "world"}>
                         <WorldView campaign={campaign} navigation={central} active={tab === "world"} />
+                    </PreparationPanel>
+                )}
+                {central && mounted("atlas") && (
+                    <PreparationPanel scope={scope} id="atlas" active={tab === "atlas"}>
+                        <div className="pt-4">
+                            <Suspense fallback={<AtlasSkeleton />}>
+                                <Atlas campaign={campaign} navigation={central} active={tab === "atlas"} />
+                            </Suspense>
+                        </div>
                     </PreparationPanel>
                 )}
                 {central && mounted("materials") && (

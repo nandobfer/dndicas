@@ -13,10 +13,10 @@ export interface PickedEntry {
 }
 
 /** Escolhe uma entrada do diário pela busca (só o que o leitor vê: o mestre também acha as que são só dele). */
-export function EntryPicker({ campaignId, value, onChange, exclude = [], placeholder = "Busque a entrada pelo nome…" }: { campaignId: string; value: PickedEntry | null; onChange: (entry: PickedEntry | null) => void; exclude?: string[]; placeholder?: string }) {
+export function EntryPicker({ campaignId, value, onChange, exclude = [], kinds, placeholder = "Busque a entrada pelo nome…" }: { campaignId: string; value: PickedEntry | null; onChange: (entry: PickedEntry | null) => void; exclude?: string[]; /** Só estes tipos; ausente: todos. */ kinds?: readonly JournalEntryKind[]; placeholder?: string }) {
     const [term, setTerm] = useState("")
     const search = useCampaignJournalSearch(campaignId, term)
-    const hits = (search.data?.entries.items ?? []).filter((hit) => !exclude.includes(hit.id))
+    const hits = (search.data?.entries.items ?? []).filter((hit) => !exclude.includes(hit.id) && (!kinds || kinds.includes(hit.kind)))
     if (value) {
         return (
             <span className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2 py-0.5 text-xs text-white/80" data-testid="journal-entry-picked">

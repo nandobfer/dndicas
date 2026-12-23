@@ -1,13 +1,14 @@
 "use client"
 
-import { useState } from "react"
-import { CalendarClock, Image as ImageIcon, NotebookPen, BookOpen, ScrollText } from "lucide-react"
+import { lazy, Suspense, useState } from "react"
+import { CalendarClock, Image as ImageIcon, MapPinned, NotebookPen, BookOpen, ScrollText } from "lucide-react"
 import { GlassSelector } from "@/components/ui/glass-selector"
 import type { IntegrationTabDef } from "@/features/integrations/components/tabs/IntegrationTabs"
 import { JournalLayout } from "@/features/campaign-shared/journal/JournalLayout"
 import { announceJournalHash } from "@/features/campaign-shared/journal/use-journal-hash-target"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_NOTE_KINDS, type CampaignJournalTab, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalSummaryDto } from "../../journal/types"
+import { AtlasSkeleton } from "../atlas/AtlasSkeleton"
 import { useCampaignJournalNavigation } from "./journal-navigation"
 import { JournalEntryList, KIND_ICONS, StatusFilter } from "./JournalEntryList"
 import type { JournalEntryEditorStart } from "./JournalEntryEditor"
@@ -17,6 +18,8 @@ import { JournalSearch } from "./JournalSearch"
 import { JournalSessions } from "./JournalSessions"
 import { JournalStateAside } from "./JournalStateAside"
 import { JournalGallery, JournalTimeline } from "./JournalTimeline"
+
+const JournalAtlas = lazy(() => import("../atlas/JournalAtlas").then((module) => ({ default: module.JournalAtlas })))
 
 /** Abas de um único tipo de entrada. */
 const KIND_TABS: Partial<Record<CampaignJournalTab, JournalEntryKind>> = {
@@ -51,6 +54,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
         { id: "faccoes", label: "Facções", icon: KIND_ICONS.faction, badge: counts.faction },
         { id: "missoes", label: "Missões", icon: KIND_ICONS.quest, badge: counts.quest },
         { id: "itens", label: "Itens", icon: KIND_ICONS.item, badge: counts.item },
+        { id: "atlas", label: "Atlas", icon: MapPinned },
         { id: "anotacoes", label: "Anotações", icon: BookOpen, badge: JOURNAL_NOTE_KINDS.reduce((sum, value) => sum + counts[value], 0) },
         { id: "notas", label: summary.canEdit ? "Notas" : "Minhas notas", icon: NotebookPen, badge: counts.notes },
     ]
@@ -89,6 +93,11 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                             <GlassSelector options={JOURNAL_NOTE_KINDS.map((value) => ({ value, label: JOURNAL_ENTRY_KIND_LABELS[value] }))} value={noteKind} onChange={(value) => navigation.selectNoteKind(value as typeof noteKind)} size="sm" layoutId="journal-note-kind" />
                             <JournalEntryList key={noteKind} campaignId={campaignId} color={color} kinds={[noteKind]} createKind={noteKind} />
                         </div>
+                    )}
+                    {tab === "atlas" && (
+                        <Suspense fallback={<AtlasSkeleton />}>
+                            <JournalAtlas campaignId={campaignId} />
+                        </Suspense>
                     )}
                     {tab === "sessoes" && <JournalSessions campaignId={campaignId} />}
                     {tab === "cronologia" && <JournalTimeline campaignId={campaignId} color={color} />}

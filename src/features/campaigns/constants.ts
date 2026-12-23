@@ -20,6 +20,7 @@ export const CAMPAIGN_EVENTS = {
     encounters: 'campaigns.encounters.changed',
     scenePrep: 'campaigns.scene-prep.changed',
     play: 'campaigns.play.changed',
+    atlas: 'campaigns.atlas.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',

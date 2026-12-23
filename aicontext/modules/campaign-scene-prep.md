@@ -4,7 +4,7 @@ Cada cena do [roteiro da sessão](campaign-sessions.md) pode ganhar um mapa jog�
 imagem no que a campanha já tem, recorta, cobre segredos, decide se ela pode ir aos jogadores e liga o resultado ao roteiro. Só o mestre vê.
 
 **Nada é publicado daqui.** A cena nasce privada e o mapa ativo da mesa não muda. A IA só sugere: não escolhe origem, não confirma grade,
-não decide o que os jogadores podem ver e não gera arte.
+não decide o que os jogadores podem ver e não gera arte sozinha.
 
 ## Dados
 
@@ -12,6 +12,7 @@ não decide o que os jogadores podem ver e não gera arte.
 |---|---|
 | `campaign_scene_preps` (`models/scene-prep.ts`) | Uma por cena do roteiro (`_id` = id da cena no plano). `origin`, `image`, `review` e `scene` têm estado e falha próprios; `tasks` é o que falta à fila |
 | `campaign_scene_inspections` | Respostas já pagas da conferência por IA, por imagem e modelo. Outra cena com a mesma página as reaproveita |
+| `campaign_scene_descriptions` (`models/scene-description.ts`) | Descrição do lugar, uma por cena (DND-154). `request` é o pedido do mestre; `suggestion` é a última resposta da IA |
 | `campaign_map_assets.exposure` e `campaign_media_assets.exposure` | `master` ("Só mestre") ou `players` ("Pode ir aos jogadores"). **Sem valor é "Não conferido"**: os arquivos antigos não foram migrados e continuam publicáveis |
 | `campaign_map_assets.origin` | De onde a imagem saiu e o recorte. `kept` aponta a versão cuja geometria continua valendo quando só se cobriu uma área |
 
@@ -56,6 +57,35 @@ As medidas de recorte e cobertura são **frações da imagem inteira já girada*
 - A rotina `campaign-scene-prep-recovery` (1 min), a subida do servidor e a leitura da tela retomam as paradas.
 - `server/scene-preview.ts` calcula a visão de um ponto ou token na cena em preparação, com paredes e luz do rascunho. Não grava nada.
 
+## Descrição do lugar (DND-154)
+
+**Criar com Battlemaps** abre com a descrição espacial da cena, e não com o resumo narrativo, que fica só para consulta. O mestre escreve à
+mão ou pede à IA; nada é gerado ao abrir a janela.
+
+- `server/scene-prep/describe.ts` faz uma chamada com o modelo da etapa **Planta** do agente [Battlemaps](campaign-battlemaps.md), sem as
+  instruções dela, que pedem salas. Consumo na origem `campaign-scene-description`.
+- A IA recebe dois blocos sem links nem IDs. **Cena** é a fonte do lugar: título, resumo, trechos em voz alta, desenvolvimento e o "Lugar" dos
+  encontros. **Contexto** só ajuda a interpretar: sessão, capítulo, cenas vizinhas, locais citados e história da campanha. Notas, pistas, criaturas
+  e táticas não entram, porque o mapa vai inteiro aos jogadores.
+- A resposta traz o ambiente, a descrição e o que ficou **fora do mapa** (destinos, interiores vistos de fora), para o mestre conferir.
+- **O texto do mestre nunca é trocado em silêncio.** A resposta só preenche o pedido se o texto e o ambiente não mudaram desde a solicitação; senão, fica
+  como sugestão, com **Usar sugestão**. `filled` guarda a revisão que a IA preencheu: quem escreveu sobre ela ainda salva, e o texto dele vale.
+- Reabrir usa o que está salvo, sem outra chamada. Se a cena mudou depois da sugestão, a tela avisa.
+- **A chamada paga não é repetida sozinha.** `operations` guarda toda geração aceita na cena: repetir um `X-Operation`, mesmo antigo, não paga de novo. A posse dura 1 minuto e é renovada enquanto o
+  processo vive; vencida, a leitura ou a rotina `campaign-scene-prep-recovery` a transforma em falha, e o mestre decide.
+- **Confirmar e parar valem para o que estava na tela.** Se o texto ou o ambiente mudou com o aviso aberto, a tela pede nova confirmação. `stop` leva em
+  `X-Operation` a geração exibida (`generation` no DTO); se outra já começou, responde 409 `DESCRIPTION_CHANGED` e ela segue.
+- Acesso e cena são conferidos antes de pagar e de novo ao gravar a resposta. Se a campanha foi arquivada ou a cena foi jogada nesse meio-tempo, o
+  pedido fica como estava e a geração termina em falha. A gravação é uma transação que segura a campanha, o roteiro e a entrada ligada à cena
+  (`holdOpen`): arquivar ou marcar como jogada ao mesmo tempo colide, e quem perde é refeito. Nenhum dos três muda, nem a `revision` da campanha.
+- O texto ainda não salvo fica no `localStorage` (`scene-prep/description-drafts.ts`), por usuário, campanha, cena e **aba**, até o servidor confirmar
+  aquele texto ou o mestre o descartar. Reabrir o traz de volta sobre a revisão em que foi escrito. A identidade da aba fica no `sessionStorage` e é
+  segurada por Web Locks: uma aba duplicada ganha outra, e o texto de uma aba que já fechou passa para a próxima que abrir a cena. A transferência
+  segura a trava da origem; se a aba dona reabriu, o texto fica com ela. Sem Web Locks (página sem HTTPS), o texto fica no `sessionStorage`: sobrevive à
+  recarga, cada aba só recupera o próprio e fechar a aba o descarta.
+- A tela (`usePlaceDescription`) salva sozinha e antes de pedir a planta ou de fechar. Se outra janela mudou o texto, mostra os dois e o mestre
+  escolhe. Cena já jogada ou campanha arquivada: só consulta.
+
 ## O que vai aos jogadores
 
 O arquivo do mapa vai inteiro para o jogador (DND-107): rótulos e portas secretas impressos aparecem mesmo no escuro. Por isso:
@@ -76,8 +106,9 @@ Um caminho novo que mostre imagem ou mapa aos jogadores precisa chamar `requireE
 
 ## API
 
-`/api/campaigns/[id]/scene-prep/[[...path]]`: `GET sessions/:sessão`, `source`, `maps/:id/scenes`; `POST estimate`, `start`, `exposure`,
-`:cena/choose`, `inspect`, `retry`, `cancel`, `review`, `link` e `maps/:id/correct` (com `X-Operation`). `If-Match` leva a revisão vista; 409
+`/api/campaigns/[id]/scene-prep/[[...path]]`: `GET sessions/:sessão`, `source`, `maps/:id/scenes`, `:cena/description`; `POST estimate`, `start`, `exposure`,
+`:cena/choose`, `inspect`, `retry`, `cancel`, `review`, `link`,
+`:cena/description/save`, `generate` e `stop` (com `X-Operation`), e `maps/:id/correct` (com `X-Operation`). `If-Match` leva a revisão vista; 409
 se mudou. `GET /api/campaigns/[id]/scenes/[sceneId]/preview` responde a prévia.
 
 ## Acesso e sigilo
@@ -96,4 +127,5 @@ levam ação, contagens e códigos, nunca nomes nem textos do material.
 ## Testes
 
 `tests/backend/campaigns/scene-prep/` e `tests/frontend/campaigns/scene-prep/`. IA, storage e Pusher são simulados. Conferência no navegador em
-`docs/campaigns/validacao-dnd-136.md`.
+`docs/campaigns/validacao-dnd-136.md`. A descrição do lugar está em `scene-prep/description.test.ts` (servidor) e em
+`tests/frontend/campaigns/place-description.test.tsx` (tela).
