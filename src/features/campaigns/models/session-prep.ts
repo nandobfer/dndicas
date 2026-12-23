@@ -70,8 +70,6 @@ export type SessionPrepDoc = {
     startedAt: number
     updatedAt: number
     finishedAt?: number
-    /** Quando foi unida a outra: para qual, e os trechos que foram para lá. É o que permite devolvê-los se a união for desfeita. */
-    joined?: { into: string; at: number; blocks: string[] }
     /** Última mudança do mestre e a última versão guardada, para a cópia depois de um tempo parado. */
     editedAt?: number
     savedAt?: number

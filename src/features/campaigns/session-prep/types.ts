@@ -17,6 +17,8 @@ export interface PrepSuggestion {
 export interface PrepBlock {
     id: string
     sessionId: string | null
+    /** A sessão em que nasceu, enquanto ela está unida a outra: é para onde ele volta se a união for desfeita. */
+    home?: string
     sceneId: string | null
     order: number
     content: PrepContent

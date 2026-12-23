@@ -58,7 +58,7 @@ function runDto(doc: SessionPrepDoc, paid: readonly PaidRow[], running: Readonly
     }
 }
 const runningIn = (docs: readonly Pick<SessionPrepDoc, "_id" | "state" | "batch">[], batch: string) => new Set(docs.filter((doc) => doc.state === "running" && doc.batch === batch).map((doc) => doc._id))
-const blockDto = ({ sessionId: _session, removed: _removed, ...block }: PrepBlock): PrepBlockDto => block
+const blockDto = ({ sessionId: _session, home: _home, removed: _removed, ...block }: PrepBlock): PrepBlockDto => block
 
 export async function readPreps(master: Master): Promise<SessionPrepsDto> {
     const { campaignId } = master

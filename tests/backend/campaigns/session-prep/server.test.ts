@@ -8,7 +8,7 @@ import { Characters } from "@/features/campaigns/models/preparation"
 import { sessionBlocks, sessionPreps, sessionVersions } from "@/features/campaigns/models/session-prep"
 import { structureStages } from "@/features/campaigns/models/structure"
 import { mergeCommands } from "@/features/campaigns/chapters/sessions"
-import { materials, versions } from "@/features/campaigns/models/materials"
+import { materials, parts, versions } from "@/features/campaigns/models/materials"
 import { Assets } from "@/features/campaigns/models/media"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import type { PlanCommand } from "@/features/campaigns/plan/schema"
@@ -28,7 +28,7 @@ import { add, P, plan, remove, update } from "../plan/build"
 import { addMaterial, addVersion, BOOK } from "../structure/mocks"
 import { addEntry, caller, op, publishEntry, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
-import { agent, ai, block, calls, promptsOf, resetPreps, sessionOf, story } from "./mocks"
+import { agent, ai, block, calls, code, part, promptsOf, resetPreps, sessionOf, story } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
 vi.mock("@/core/database/db", async () => (await import("../world/mocks")).coreDb)
@@ -399,6 +399,36 @@ describe("o que serve de fonte", () => {
         expect(ai.generate.mock.calls.some(([call]) => call.prompt.includes("taverna alegre"))).toBe(false)
     })
 
+    it("dois trechos do mesmo livro leem cada um a sua versão, na estimativa, no pedido e na origem", async () => {
+        const second = async (material: string, version: number, text: string) => {
+            const { _id: id } = (await versions().findOneAndUpdate({ material, version }, { $set: { total: 2, counts: { total: 2, done: 2 } } as never }))!
+            const { _id: _page, ...page } = (await parts().findOne({ version: id, n: 1 }))!
+            await parts().insertOne({ ...page, _id: `${id}:2`, n: 2, label: "Página 2", text })
+        }
+        const book = await addMaterial(world.id, "Livro", "A cripta fica sob o moinho.")
+        await second(book, 1, "O poço secou no verão.")
+        await addVersion(world.id, book, "A cripta fica sob a torre.")
+        await second(book, 2, "O poço transborda desde a chuva.")
+        await seed()
+        const quotes = ["A cripta fica sob o moinho", "O poço secou no verão", "A cripta fica sob a torre", "O poço transborda desde a chuva"]
+        ai.answers.read = (prompt) => ({ facts: quotes.filter((quote) => prompt.includes(quote)).map((quote) => ({ kind: "location", name: "Lugar", text: `${quote}.`, passage: "S1", quote })) })
+        const told = (prompt: string) => quotes.filter((quote) => block(prompt, "fatos").includes(quote)).map((quote) => part(`${quote}!`, [code(block(prompt, "fatos"), quote)]))
+        ai.answers.outline = (prompt) => ({ scenes: [{ is: null, title: "O poço", type: "exploration", required: true, minutes: 60, summary: told(prompt), involved: [], covers: [] }], clues: [] })
+        ai.answers.scene = (prompt) => ({ development: told(prompt) })
+        const scopes = [{ materialId: book, version: 1, from: 1, to: 1 }, { materialId: book, version: 2, from: 2, to: 2 }]
+        const estimate = async (rows: unknown[]) => (await read(api("estimate", "POST", body([ONE], { sessions: [{ id: ONE, revision: 0, scopes: rows }] })))) as PrepEstimateDto
+        const nothing = (await estimate([])).calls
+        const both = await estimate(scopes)
+        expect([both.sessions[0]!.scopes, both.calls - nothing]).toMatchObject([scopes, 2])
+
+        const dto = await run([ONE], { sessions: [{ id: ONE, revision: 0, scopes }] })
+        const sent = promptsOf("read").join("\n")
+        expect(quotes.filter((quote) => sent.includes(quote))).toEqual([quotes[0], quotes[3]])
+        expect(blockIn(dto, "development").trace.flatMap((row) => row.sources)).toMatchObject([{ materialId: book, version: 1, part: 1 }, { materialId: book, version: 2, part: 2 }])
+        // O que a estimativa contou é exatamente o que foi lido: nada mais falta pagar.
+        expect((await estimate(scopes)).calls).toBe(nothing)
+    })
+
     it("material juntado a outro segue na mesma leitura, e versão que saiu da campanha pede nova escolha", async () => {
         const [book, other] = [await addMaterial(world.id, "Livro", BOOK), await addMaterial(world.id, "Outro", "Uma taverna.")]
         await seed()
@@ -764,6 +794,47 @@ describe("unir sessões sem cenas", () => {
         await edit(...mergeCommands(await content(), ONE))
         await restorePlan(apart!)
         expect([await texts(ONE), await texts(TWO), await texts(THREE)]).toEqual([["Um."], ["Dois."], ["Três."]])
+    })
+
+    it("voltar a uma união intermediária separa só o que ela ainda não tinha unido", async () => {
+        await seed()
+        for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
+        await edit(...mergeCommands(await content(), TWO))
+        const [apart] = await planVersions()
+        await edit(...mergeCommands(await content(), ONE))
+        const [half] = await planVersions()
+        await restorePlan(apart!)
+        const [full] = await planVersions()
+        await restorePlan(full!)
+        expect(await texts(ONE)).toEqual(["Dois.", "Três.", "Um."])
+        const hook = (await load()).blocks.find((row) => (row as Row<"hook">).content.text === "Três.")!
+        await onBlock(hook, { type: "edit", content: { ...hook.content, text: "Três, reescrito." } as typeof hook.content })
+        await restorePlan(half!)
+        expect([await texts(ONE), await texts(TWO)]).toEqual([["Um."], ["Dois.", "Três, reescrito."]])
+        await read(api(THREE), 404)
+        await restorePlan(apart!)
+        expect([await texts(ONE), await texts(TWO), await texts(THREE)]).toEqual([["Um."], ["Dois."], ["Três, reescrito."]])
+    })
+
+    it("cada versão do plano lembra as próprias uniões, mesmo que a sessão tenha sido unida a outra depois", async () => {
+        await seed()
+        for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
+        await edit(...mergeCommands(await content(), TWO))
+        const [apart] = await planVersions()
+        await restorePlan(apart!)
+        const [withTwo] = await planVersions()
+        // Agora a segunda entra na primeira, e a terceira vai direto para ela.
+        await edit(...mergeCommands(await content(), ONE))
+        await edit(...mergeCommands(await content(), ONE))
+        expect(await texts(ONE)).toEqual(["Dois.", "Três.", "Um."])
+        await write(ONE, "hook", "Escrito já unida.")
+        await restorePlan(withTwo!)
+        expect([await texts(ONE), await texts(TWO)]).toEqual([["Escrito já unida.", "Um."], ["Dois.", "Três."]])
+        const [all] = await planVersions()
+        await restorePlan(all!)
+        expect(await texts(ONE)).toEqual(["Dois.", "Escrito já unida.", "Três.", "Um."])
+        expect(new Set((await load()).blocks.map((row) => row.order)).size).toBe(4)
+        expect((await load()).blocks.every((row) => !("home" in row))).toBe(true)
     })
 
     it("o trecho que o mestre pôs numa cena fica com ela; se a cena sai, volta para a sessão dele", async () => {

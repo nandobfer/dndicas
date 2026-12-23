@@ -51,7 +51,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   avisa (`alone`). Se o lote pula sessões, o roteiro da última preparada entra à parte do da vizinha no plano.
   Encerramentos e ganchos têm lugar garantido no resumo do roteiro anterior; se não couber tudo, falta detalhe de cena.
 - Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
-  O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.
+  O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir, trecho a trecho: dois trechos
+  do mesmo livro podem ler versões diferentes. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.
 - O contexto é congelado no começo da rodada. Ao gravar, a transação confere posse, geração, acesso, campanha ativa e se a sessão ainda está
   no plano e não aconteceu.
 - Rotina `campaign-sessions-recovery` (1 min), subida do servidor e leitura da tela retomam as paradas.
@@ -68,8 +69,10 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   o trecho. A cena removida volta com a cena da mesa e a imagem que tinha, se ainda existirem.
 - `follow.ts` roda dentro de `storePlan`: unir sessões, por qualquer tela, junta os dois roteiros, mesmo sem cenas: o comando
   `remove` leva o destino em `into`. Dividir leva o das cenas que vão.
-- A preparação da sessão unida guarda o que foi transferido (`joined`). Se ela volta ao plano, recebe os trechos de volta como estão agora, com
-  o que foi editado depois; o que o mestre pôs numa cena fica com a cena. Restaurar uma versão de quando estavam unidas une de novo (`joinsAt`).
+- O trecho que muda de sessão lembra onde nasceu (`home`). Se a sessão dele volta ao plano, ele volta como está agora, com o que foi editado
+  depois; o que o mestre pôs numa cena fica com a cena.
+- `joins`, no plano e em **cada versão dele**, diz qual sessão foi unida a qual, sem pular etapas (C a B, B a A). Restaurar põe cada trecho onde
+  aquela versão o tinha, inclusive numa união intermediária (`joinsAfter` e `holderIn`, em `arrange.ts`).
 - Uma nova divisão do capítulo **não aplica** se tirar do plano uma sessão com roteiro: `chapters/preview.ts` diz qual é.
 - `records.ts` cria no diário, como "Só mestre", o que só existe no roteiro. Quem já tem registro de mesmo nome é ligado em vez de repetido.
 

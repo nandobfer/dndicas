@@ -109,12 +109,13 @@ export async function chosenScopes(campaignId: string, input: readonly ScopeInpu
 }
 
 export const scopePages = (scopes: readonly Pick<ChapterScope, "from" | "to">[]) => scopes.reduce((sum, scope) => sum + scope.to - scope.from + 1, 0)
-const insideOf = (scopes: readonly ChapterScope[]) => (materialId: string, part: number) => scopes.some((scope) => scope.materialId === materialId && part >= scope.from && part <= scope.to)
-const materialsOf = (scopes: readonly ChapterScope[]) => ({ materials: [...new Map(scopes.map(({ materialId, versionId, version }) => [materialId, { materialId, versionId, version }])).values()] })
+const covers = (scope: ChapterScope, part: number) => part >= scope.from && part <= scope.to
+/** As versões que os trechos usam: dois trechos do mesmo livro podem estar em versões diferentes. */
+const materialsOf = (scopes: readonly ChapterScope[]) => ({ materials: [...new Map(scopes.map(({ materialId, versionId, version }) => [versionId, { materialId, versionId, version }])).values()] })
 export const scopeBlocks = async (campaignId: string, scopes: readonly ChapterScope[]) => {
     const config = materialsOf(scopes)
     const sources = await loadSources(campaignId, config)
-    return { sources, ...(await loadBlocks(campaignId, config, sources, insideOf(scopes))) }
+    return { sources, ...(await loadBlocks(campaignId, config, sources, (source, part) => scopes.some((scope) => scope.versionId === source.versionId && covers(scope, part)))) }
 }
 
 /** Caracteres de fatos: do trecho e do que já foi lido no resto dos materiais. */
@@ -137,7 +138,8 @@ async function paidFacts({ campaignId, config }: ScopedPrep, settings: CampaignS
     const instructions = readInstructions(settings.structurer.instructions)
     const keys = blocks.map((block) => stageId(campaignId, "read", { instructions, prompt: readPrompt(block) }))
     const paid = new Map((await structureStages().find({ _id: { $in: keys } }).toArray()).map((row) => [row._id, readOutput.safeParse(row.output)]))
-    const within = insideOf(config.scopes)
+    // Aqui a versão não conta: a página que o mestre escolheu numa versão vale no lugar da mesma página de outra.
+    const within = (materialId: string, part: number) => config.scopes.some((scope) => scope.materialId === materialId && covers(scope, part))
     const facts = blocks.flatMap((block, i) => {
         const output = paid.get(keys[i]!)
         const master = sources.find((source) => source.materialId === block.materialId)?.master ?? false
@@ -152,10 +154,10 @@ const blank = (freedom: Reading["context"]["freedom"], decisions: Reading["conte
 /** Fotografa as fontes no começo da rodada. Renomear um material ou decidir uma divergência depois não muda os pedidos já pagos. */
 export async function freezeSources(doc: ScopedPrep, settings: CampaignStructurerSettings, names: readonly string[]): Promise<ChapterContext["sources"]> {
     const [{ sources, blocks, gaps }, paid] = await Promise.all([scopeBlocks(doc.campaignId, doc.config.scopes), paidFacts(doc, settings)])
-    const parts = (materialId: string) => [...new Set(blocks.filter((block) => block.materialId === materialId).flatMap((block) => block.passages.flatMap((passage) => passage.ref?.part ?? [])))]
+    const parts = (versionId?: string) => [...new Set(blocks.filter((block) => block.versionId === versionId).flatMap((block) => block.passages.flatMap((passage) => passage.ref?.part ?? [])))]
     // Do resto dos materiais fica só o que fala do que está sendo preparado.
     const near = new Set(share({ ...blank(doc.config.freedom, paid.decisions), facts: paid.facts }, new Set(), names).facts)
-    return { ...paid, facts: paid.facts.filter((fact) => near.has(fact)), materials: sources.map((source) => ({ ...source, parts: parts(source.materialId) })), gaps }
+    return { ...paid, facts: paid.facts.filter((fact) => near.has(fact)), materials: sources.map((source) => ({ ...source, parts: parts(source.versionId) })), gaps }
 }
 
 /** Lê o trecho do capítulo e junta o que se sabe do resto que interessa a ele. */
@@ -185,8 +187,8 @@ interface ScopeReading {
     progress: (done: number, total: number) => Promise<void>
 }
 export async function readScope({ prep: { campaignId, config }, sources, texts, blank: bare, settings, run, progress }: ScopeReading): Promise<{ reading: Reading; gaps: { materialId: string; parts: number }[]; trimmed: number }> {
-    const pages = new Map(sources.materials.map((source) => [source.materialId, new Set(source.parts)]))
-    const { blocks, gaps } = await loadBlocks(campaignId, materialsOf(config.scopes), sources.materials, (materialId, part) => Boolean(pages.get(materialId)?.has(part)))
+    const pages = new Map(sources.materials.map((source) => [source.versionId ?? source.materialId, new Set(source.parts)]))
+    const { blocks, gaps } = await loadBlocks(campaignId, materialsOf(config.scopes), sources.materials, (source, part) => Boolean(pages.get(source.versionId ?? source.materialId)?.has(part)))
     if (!blocks.length && bare) throw new StageError("empty", true)
     let done = 0
     await progress(0, Math.max(1, blocks.length))

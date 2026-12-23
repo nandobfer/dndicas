@@ -61,7 +61,7 @@ export interface PrepSceneDto {
     played: boolean
     resources: PrepResource[]
 }
-export type PrepBlockDto = Omit<PrepBlock, "sessionId" | "removed">
+export type PrepBlockDto = Omit<PrepBlock, "sessionId" | "home" | "removed">
 export interface SessionPrepDto {
     campaignId: string
     canEdit: boolean

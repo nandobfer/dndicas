@@ -7,7 +7,7 @@ import { PLAN_LIMITS } from "../../plan/constants"
 import { planIssues } from "../../plan/reachability"
 import type { PlanCommand } from "../../plan/schema"
 import type { CampaignPlanDto, PlanContent, PlanEditDto, StoredPlanContent } from "../../plan/types"
-import { joinsOf } from "../../session-prep/arrange"
+import { joinsAfter, joinsOf, type Joins } from "../../session-prep/arrange"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
 import { followSessions } from "../session-prep/follow"
@@ -44,18 +44,19 @@ interface Stored {
     operation: string
     lastVersion: number
     originalVersion?: number | null
-    /** Sessões que esta gravação uniu a outra: de qual para qual. */
-    joined?: ReadonlyMap<string, string>
+    /** Sessões que esta gravação uniu a outra, ou que estavam unidas na versão restaurada: de qual para qual. */
+    joined?: Joins
 }
 
 export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: CampaignPlanDoc | null, content: PlanContent, { operation, joined, ...versions }: Stored, session: ClientSession) {
     if (Buffer.byteLength(JSON.stringify(content)) > MAX_BYTES) throw new DomainError(400, "O plano ficou grande demais. Encurte alguns textos.", "PLAN_LIMIT")
     const { campaignId, userId } = viewer
-    const fields = { ...content, ...versions, lastOperation: operation, editedAt: new Date(), updatedBy: userId }
+    const joins = { before: before?.joins ?? {}, after: joinsAfter(contentOf(before), content, { ...before?.joins, ...joined }) }
+    const fields = { ...content, ...versions, joins: joins.after, lastOperation: operation, editedAt: new Date(), updatedBy: userId }
     if (before) {
         await CampaignPlans.updateOne({ campaignId, revision: before.revision }, { $set: fields, $inc: { revision: 1 } }, { session })
-        // O roteiro de uma sessão unida a outra vai junto, seja qual for a tela que as uniu (DND-130).
-        await followSessions(campaignId, userId, contentOf(before), content, joined, session)
+        // O roteiro acompanha as sessões unidas ou separadas, seja qual for a tela (DND-130).
+        await followSessions(campaignId, userId, contentOf(before), content, joins, session)
     }
     else await CampaignPlans.create([{ campaignId, ...fields, revision: 1 }], { session })
 }

@@ -2,6 +2,7 @@ import { Schema, model, models, type Model } from "mongoose"
 import type { PlanKind, PlanVersionKind } from "../plan/constants"
 import type { PlanPacing } from "../chapters/types"
 import type { StoredPlanContent } from "../plan/types"
+import type { Joins } from "../session-prep/arrange"
 
 /**
  * Plano da campanha (DND-126): um documento por campanha, para que mover ou reunir caminhos valha inteiro ou não valha nada. O
@@ -21,6 +22,8 @@ export interface CampaignPlanDoc extends StoredPlanContent {
     pacing?: PlanPacing | null
     /** Regras da casa (DND-130), fora das versões. Ausente: valem as da estruturação. */
     houseRules?: string
+    /** Sessões que foram unidas a outra (DND-130). Fica fora do conteúdo, mas cada versão guarda as que valiam nela. */
+    joins?: Joins
 }
 
 const content = {
@@ -43,6 +46,7 @@ const plan = new Schema<CampaignPlanDoc>(
         updatedBy: { type: String, required: true },
         pacing: { type: Schema.Types.Mixed },
         houseRules: { type: String },
+        joins: { type: Schema.Types.Mixed },
     },
     { timestamps: true, collection: "campaign_plans", minimize: false },
 )
@@ -53,6 +57,7 @@ export interface CampaignPlanVersionDoc {
     kind: PlanVersionKind
     name: string
     content: StoredPlanContent
+    joins?: Joins
     counts: Partial<Record<PlanKind, number>>
     createdBy: string
     createdAt: Date
@@ -65,6 +70,7 @@ const version = new Schema<CampaignPlanVersionDoc>(
         kind: { type: String, required: true },
         name: { type: String, default: "" },
         content: { type: Schema.Types.Mixed, required: true },
+        joins: { type: Schema.Types.Mixed },
         counts: { type: Schema.Types.Mixed, default: {} },
         createdBy: { type: String, required: true },
         createdAt: { type: Date, required: true },

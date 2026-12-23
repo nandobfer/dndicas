@@ -241,7 +241,7 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         assertOnlyChapter(before, after, chapterId)
         await checkReferences(own, before, after, session)
         const lastVersion = await snapshot(viewer, plan.lastVersion + 1, "auto", before, session)
-        await storePlan(viewer, plan, after, { operation: `chapter:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion, joined }, session)
+        await storePlan(viewer, plan, after, { operation: `chapter:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion, joined: Object.fromEntries(joined) }, session)
 
         const marks = marksOf(after, chapterId)
         await storeParts(own, chapterId, parts.map((part) => settled(part, state.places, after, chapterId, marks)), session)
