@@ -221,6 +221,75 @@ describe("imagem", () => {
         expect((await place()).run!.image).toEqual(accepted.image)
         expect((await place()).imageId).toBe(imageId)
     })
+    describe("troca que não termina", () => {
+        const area = { x: 0, y: 0, w: 0.5, h: 1 }
+        /** Um mapa conferido e calibrado, ainda fora do roteiro. */
+        const accepted = async (source: PlaceSource) => {
+            await start()
+            await work()
+            const { run } = await choose("map", source, { ...NO_EDIT, area })
+            await review()
+            await calibrate(run!.image.map!.id)
+            return (await place()).run!.image.map!
+        }
+        const linksTo = async (map: { id: string; versionId: string }) => {
+            expect((await place()).run).toMatchObject({ kind: "map", running: false, image: { state: "done", map: { versionId: map.versionId, exposure: "players", calibrated: true, replacedBy: null } } })
+            expect((await Maps.findById(map.id).lean())!.currentVersionId).toBe(map.versionId)
+            await post("link", { name: "Cripta" })
+            expect((await place()).linked).toMatchObject({ mapId: map.id, mapVersionId: map.versionId })
+        }
+        /** O armazenamento recusa os arquivos cuja chave casa. */
+        const refuse = async (match: (key: string) => boolean) => {
+            const { store } = await import("../materials/mocks")
+            const save = store.uploadFile.getMockImplementation()!
+            store.uploadFile.mockImplementation(async (key, body) => {
+                if (match(key)) throw new Error("armazenamento fora do ar")
+                return save(key, body)
+            })
+            return () => void store.uploadFile.mockImplementation(save)
+        }
+        it("a ambientação falha, o mestre para, e o mapa aceito ainda pode ser ligado", async () => {
+            const source = await addImage("Masmorra")
+            const map = await accepted(source)
+            const restore = await refuse((key) => key.includes("media"))
+            try {
+                await post("choose", { kind: "both", source, edit: { ...NO_EDIT, area: { ...area, w: 0.25 } }, name: "Troca" })
+                await sweepPlaces({ schedule: false })
+                expect((await scenePreps().findOne({ _id: CRYPT }))!).toMatchObject({ tasks: ["image"], attempts: 1 })
+                await post("cancel")
+            } finally {
+                restore()
+            }
+            await linksTo(map)
+        })
+        it("parar enquanto o mapa é salvo não promove a imagem nova", async () => {
+            const source = await addImage("Masmorra")
+            const map = await accepted(source)
+            await post("choose", { kind: "map", source, edit: { ...NO_EDIT, area: { ...area, w: 0.25 } }, name: "Troca" })
+            const { store } = await import("../materials/mocks")
+            const save = store.uploadFile.getMockImplementation()!
+            store.uploadFile.mockImplementationOnce(async (key, body) => {
+                await post("cancel")
+                return save(key, body)
+            })
+            await sweepPlaces({ schedule: false })
+            expect(await MapVersions.countDocuments({ mapId: map.id })).toBe(1)
+            await linksTo(map)
+        })
+        it("tentar de novo depois da falha termina a troca uma vez só", async () => {
+            const source = await addImage("Masmorra")
+            const map = await accepted(source)
+            const restore = await refuse((key) => key.includes("media"))
+            await post("choose", { kind: "both", source, edit: { ...NO_EDIT, area: { ...area, w: 0.25 } }, name: "Troca" })
+            await sweepPlaces({ schedule: false })
+            restore()
+            await work()
+            const { run } = await place()
+            expect(run!.image).toMatchObject({ state: "done", map: { id: map.id, version: 2, replacedBy: null, exposure: null }, asset: { exposure: null } })
+            expect(await MapVersions.countDocuments({ mapId: map.id })).toBe(2)
+            expect(await Assets.countDocuments({ campaignId: world.id })).toBe(2)
+        })
+    })
     it("a retomada não cria outro mapa nem outra imagem", async () => {
         const source = await addImage("Planta")
         await start()

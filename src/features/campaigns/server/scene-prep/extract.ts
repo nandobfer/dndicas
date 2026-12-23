@@ -3,7 +3,7 @@ import { createWriteStream } from "node:fs"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import type { ReadableStream as WebStream } from "node:stream/web"
-import mongoose, { Types } from "mongoose"
+import mongoose, { Types, type ClientSession } from "mongoose"
 import sharp, { type OverlayOptions, type Sharp } from "sharp"
 import { DomainError } from "@/lib/api/route"
 import { getFileObject, storageErrorInfo } from "@/lib/storage/s3"
@@ -208,16 +208,27 @@ interface MapInput {
     secret?: boolean
     /** Grade sugerida, em pixels. Só vale num mapa sem calibração, e continua sem ela. */
     guess?: Pick<Grid, "size" | "x" | "y"> | null
+    /** Grava, na mesma transação, o que depende desta versão. Se falhar, o mapa continua com a imagem de antes. */
+    conclude?: (map: StoredMap, session?: ClientSession) => Promise<void>
 }
+type StoredMap = { mapId: string; versionId: string }
 /** Guarda a imagem como mapa, uma vez por operação: a retomada devolve a versão que já existe. */
-export async function storeMap({ campaignId, userId, operation, drawn, name, origin, mapId, lineage, secret, guess }: MapInput): Promise<{ mapId: string; versionId: string; created: boolean }> {
+export async function storeMap({ campaignId, userId, operation, drawn, name, origin, mapId, lineage, secret, guess, conclude }: MapInput): Promise<StoredMap & { created: boolean }> {
     const known = await MapVersions.findOne({ campaignId, operation }).lean()
-    if (known) return { mapId: known.mapId, versionId: String(known._id), created: false }
+    if (known) {
+        const stored = { mapId: known.mapId, versionId: String(known._id) }
+        await conclude?.(stored)
+        return { ...stored, created: false }
+    }
     const staged = await stageAsset(upload(drawn), campaignId, userId, operation, { _id: fixedId(campaignId, operation), origin: { ...origin, ...(lineage ? { kept: lineage } : {}) } })
     return mongoose.connection.transaction(async (session) => {
         const campaign = await requireCampaignOwner(campaignId, userId, session)
         const again = await MapVersions.findOne({ campaignId, operation }).session(session).lean()
-        if (again) return { mapId: again.mapId, versionId: String(again._id), created: false }
+        if (again) {
+            const stored = { mapId: again.mapId, versionId: String(again._id) }
+            await conclude?.(stored, session)
+            return { ...stored, created: false }
+        }
         // Disputa a mesma escrita das outras mudanças de mapa e do arquivamento.
         campaign.revision++
         await campaign.save({ session })
@@ -242,7 +253,9 @@ export async function storeMap({ campaignId, userId, operation, drawn, name, ori
         const version = await new MapVersions({ operation, command: "scene-prep", campaignId, createdBy: userId, mapId: String(map._id), assetId: String(staged._id), version: map.revision, grid, calibrated }).save({ session })
         map.currentVersionId = String(version._id)
         await map.save({ session })
-        return { mapId: String(map._id), versionId: map.currentVersionId, created: true }
+        const stored = { mapId: String(map._id), versionId: map.currentVersionId }
+        await conclude?.(stored, session)
+        return { ...stored, created: true }
     })
 }
 

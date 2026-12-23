@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose"
 import { scenePreps, type ScenePrepDoc } from "../../models/scene-prep"
 import { LEASE, LostLease } from "../structure/job"
 
@@ -13,12 +14,16 @@ export async function requireLease(job: PlaceJob) {
     if (job.signal.aborted || !(await scenePreps().findOne(owned(job), { projection: { _id: 1 } }))) throw new LostLease()
 }
 /** Grava só se a posse ainda for desta passada. `set` aceita caminhos (`image.state`). */
-export async function commit(job: PlaceJob, set: Record<string, unknown>, { unset = [], bump = false }: { unset?: string[]; bump?: boolean } = {}) {
+export async function commit(job: PlaceJob, set: Record<string, unknown>, { unset = [], bump = false, session }: { unset?: string[]; bump?: boolean; session?: ClientSession } = {}) {
     const now = Date.now()
-    const saved = await scenePreps().updateOne(owned(job), {
-        $set: { until: now + LEASE, updatedAt: now, ...set },
-        ...(unset.length ? { $unset: Object.fromEntries(unset.map((key) => [key, 1])) } : {}),
-        ...(bump ? { $inc: { revision: 1 } } : {}),
-    })
+    const saved = await scenePreps().updateOne(
+        owned(job),
+        {
+            $set: { until: now + LEASE, updatedAt: now, ...set },
+            ...(unset.length ? { $unset: Object.fromEntries(unset.map((key) => [key, 1])) } : {}),
+            ...(bump ? { $inc: { revision: 1 } } : {}),
+        },
+        { session },
+    )
     if (!saved.matchedCount) throw new LostLease()
 }

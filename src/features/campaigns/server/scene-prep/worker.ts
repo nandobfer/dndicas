@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import mongoose from "mongoose"
+import mongoose, { type ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import { logger } from "@/lib/logger"
 import { MapAssets, MapVersions } from "../../models/maps"
@@ -129,18 +129,6 @@ async function image(job: PlaceJob, dir: string) {
     const draw = async () => (drawn ??= await drawSource(await openSource(campaignId, source, dir, signal), edit, { signal }))
     const secret = await isSecret(campaignId, source)
     const before = step.before && sourceKey(step.before.source) === sourceKey(source) ? step.before : null
-    let map: { mapId: string; versionId: string } | null = null
-    if (needsMap(kind)) {
-        if (source.source === "map" && isUntouched(edit)) map = { mapId: source.id, versionId: source.versionId }
-        else {
-            const file = await draw()
-            await requireLease(job)
-            // Mudar só a cobertura continua da imagem anterior, com a grade e as paredes dela.
-            const lineage = before && before.versionId && sameGeometry(before.edit, edit) ? before.versionId : source.source === "map" && keepsGeometry(edit) ? source.versionId : null
-            const guess = doc.inspection?.key === sourceKey(source) ? guessFor(doc.inspection.grid, edit, file.width) : null
-            map = await storeMap({ campaignId, userId, operation, drawn: file, name, origin: { source, edit }, mapId: source.source === "map" ? source.id : (before?.mapId ?? null), lineage, secret, guess })
-        }
-    }
     let assetId: string | null = null
     if (needsImage(kind)) {
         if (source.source === "media" && isUntouched(edit)) assetId = source.id
@@ -151,11 +139,21 @@ async function image(job: PlaceJob, dir: string) {
             if (secret) await Assets.updateOne({ campaignId, _id: assetId, exposure: { $exists: false } }, { exposure: "master" })
         }
     }
-    await commit(
-        job,
-        { "image.state": "done", "image.mapId": map?.mapId ?? null, "image.versionId": map?.versionId ?? null, "image.assetId": assetId, "review.state": "waiting", "scene.state": "waiting", ...rest(job) },
-        { unset: ["image.failure", "review.confirmedAt", "scene.failure"], bump: true },
-    )
+    const conclude = (map: { mapId: string; versionId: string } | null, session?: ClientSession) =>
+        commit(
+            job,
+            { "image.state": "done", "image.mapId": map?.mapId ?? null, "image.versionId": map?.versionId ?? null, "image.assetId": assetId, "review.state": "waiting", "scene.state": "waiting", ...rest(job) },
+            { unset: ["image.failure", "review.confirmedAt", "scene.failure"], bump: true, session },
+        )
+    if (!needsMap(kind)) return conclude(null)
+    if (source.source === "map" && isUntouched(edit)) return conclude({ mapId: source.id, versionId: source.versionId })
+    const file = await draw()
+    await requireLease(job)
+    // Mudar só a cobertura continua da imagem anterior, com a grade e as paredes dela.
+    const lineage = before && before.versionId && sameGeometry(before.edit, edit) ? before.versionId : source.source === "map" && keepsGeometry(edit) ? source.versionId : null
+    const guess = doc.inspection?.key === sourceKey(source) ? guessFor(doc.inspection.grid, edit, file.width) : null
+    // Por último e junto com a conclusão: uma troca que falha ou é parada não muda a imagem atual do mapa, e a de antes ainda pode ser ligada.
+    await storeMap({ campaignId, userId, operation, drawn: file, name, origin: { source, edit }, mapId: source.source === "map" ? source.id : (before?.mapId ?? null), lineage, secret, guess, conclude })
 }
 
 async function isSecret(campaignId: string, source: PlaceSource): Promise<boolean> {
