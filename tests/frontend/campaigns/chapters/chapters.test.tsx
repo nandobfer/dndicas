@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner"
@@ -162,7 +162,7 @@ beforeEach(() => {
 
 function Screen({ start }: { start: string }) {
     const [now, setNow] = useState(() => parsePreparation(new URLSearchParams(start)))
-    location = now
+    useEffect(() => void (location = now), [now])
     const navigation = useMemo(() => ({ location: now, go: (next: Partial<PreparationLocation>) => setNow((before) => ({ ...before, ...next })), windowed: false }), [now])
     return <TimelineView campaign={campaign} navigation={navigation} active />
 }
