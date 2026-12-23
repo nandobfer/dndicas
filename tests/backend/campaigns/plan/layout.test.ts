@@ -42,6 +42,24 @@ describe("posições", () => {
         expectTidy(content, layout)
     })
 
+    it("a rota que ficou fora de um reencontro desenhado termina no próprio destino", () => {
+        const names = ["início", "ponte", "floresta", "caverna", "castelo", "trono"]
+        const split = plan(...names.map((name) => add(name, "chapter")), connect("início", "ponte"), connect("início", "floresta"), connect("início", "caverna"))
+        const from = (content: PlanContent, name: string) => planLayout(content).lines.filter((line) => line.from === P(name)).map((line) => line.to)
+        expect(from(split, "caverna"), "sem reencontro desenhado, as três se unem").toEqual([P("castelo")])
+        const joined = applyPlan(split, [connect("ponte", "castelo"), connect("floresta", "castelo")])
+        expect(from(joined, "caverna")).toEqual([])
+        expect(from(joined, "castelo")).toEqual([P("trono")])
+        const single = applyPlan(split, [connect("ponte", "castelo")])
+        expect(from(single, "caverna"), "uma rota só não é reencontro").toEqual([P("trono")])
+    })
+
+    it("o reencontro de rotas de dentro não encerra a rota de fora", () => {
+        const names = ["início", "norte", "n1", "n2", "sul", "torre", "fim"]
+        const content = plan(...names.map((name) => add(name, "chapter")), connect("início", "norte"), connect("início", "sul"), connect("norte", "n1"), connect("norte", "n2"), connect("n1", "torre"), connect("n2", "torre"))
+        expect(planLayout(content).lines.filter((line) => line.to === P("fim")).map((line) => line.from)).toEqual([P("sul"), P("torre")])
+    })
+
     it("a alternativa de um marco também abre a rota", () => {
         const content = applyPlan(plan(add("a", "chapter"), add("b", "chapter"), add("c", "chapter")), [
             add("escolha", "milestone", "a", { milestone: { conditions: [], choices: [{ id: P("o1"), text: "Trair", entryIds: [], targetId: P("b") }, { id: P("o2"), text: "Salvar", entryIds: [], targetId: P("c") }], consequences: [] } }),

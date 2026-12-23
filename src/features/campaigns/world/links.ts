@@ -23,7 +23,7 @@ export interface PreparationLocation {
     term: string
 }
 
-export const TIMELINE_VIEWS = ["mapa", "lista"] as const
+export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
 export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, publication: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "" }

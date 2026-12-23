@@ -3,14 +3,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow, useStore, ViewportPortal, type Connection, type Edge, type Node } from "@xyflow/react"
-import { MapPin, Maximize, Minus, Plus, Undo2 } from "lucide-react"
-import { Button } from "@/components/ui/opex/button"
 import { randomId } from "@/lib/random-id"
 import { cn } from "@/lib/utils"
 import { PLAN_ZOOM } from "../../../plan/camera"
 import { connectCommands } from "../../../plan/commands"
 import { dropMark, planDrop, type PlanDrop } from "../../../plan/layout"
 import { describeItem, kindsAt, neighborOf, visibleLines, type PlanDirection } from "../../../plan/view"
+import { CameraControls } from "./CameraControls"
 import { TIMELINE_EDGES } from "./edges"
 import { anchorsOf, HANDLE, LEVEL_SCALE, MapFocusContext, TIMELINE_NODES, type MapFocus } from "./nodes"
 import { useTimeline, useTimelineActions } from "./timeline-context"
@@ -257,25 +256,15 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
                     </ReactFlow>
                 </MapFocusContext.Provider>
             </div>
-            <div className="absolute bottom-3 left-3 z-10 flex gap-1 rounded-xl border border-white/10 bg-zinc-900/90 p-1" role="group" aria-label="Câmera">
-                <Button size="icon" variant="ghost" className="size-9 pointer-coarse:size-11" aria-label="Voltar ao foco anterior" title="Voltar" disabled={!camera.canGoBack} onClick={camera.back}>
-                    <Undo2 aria-hidden />
-                </Button>
-                <Button size="icon" variant="ghost" className="size-9 pointer-coarse:size-11" aria-label="Ajustar à tela" title="Ajustar à tela" onClick={() => camera.fit()}>
-                    <Maximize aria-hidden />
-                </Button>
-                {content.currentNodeId && (
-                    <Button size="icon" variant="ghost" className="size-9 pointer-coarse:size-11" aria-label="Ir para o momento atual" title="Momento atual" onClick={() => focusItem(content.currentNodeId!)}>
-                        <MapPin aria-hidden />
-                    </Button>
-                )}
-                <Button size="icon" variant="ghost" className="size-9 pointer-coarse:size-11" aria-label="Afastar" title="Afastar" disabled={zoomed.startsWith("true")} onClick={() => void flow.zoomOut()}>
-                    <Minus aria-hidden />
-                </Button>
-                <Button size="icon" variant="ghost" className="size-9 pointer-coarse:size-11" aria-label="Aproximar" title="Aproximar" disabled={zoomed.endsWith("true")} onClick={() => void flow.zoomIn()}>
-                    <Plus aria-hidden />
-                </Button>
-            </div>
+            <CameraControls
+                back={{ enabled: camera.canGoBack, onClick: camera.back }}
+                atMin={zoomed.startsWith("true")}
+                atMax={zoomed.endsWith("true")}
+                onFit={() => camera.fit()}
+                onNow={content.currentNodeId ? () => focusItem(content.currentNodeId!) : null}
+                onZoomOut={() => void flow.zoomOut()}
+                onZoomIn={() => void flow.zoomIn()}
+            />
             <p className="sr-only" role="status" aria-live="polite">
                 {spoken}
             </p>
