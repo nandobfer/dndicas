@@ -70,8 +70,10 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
   não muda. Numa entrada pendente, `approvedDraft` (`server/journal/approval.ts`) leva aos jogadores só o que a proposta mudou, por cima do
   que eles já leem, e ela continua pendente: aprovar não libera o que o mestre não salvou. Se a limpeza recusar, se a
   cópia limpa passar do limite de tamanho ou se não der para saber em que ponto do texto deles a mudança entra (parágrafo repetido,
-  ou a mesma frase em outra seção), nada chega a eles. O compartilhamento dos detalhes é o da cópia que eles leem
-  (`publication.sharedFields`), não o marcado depois sem salvar: a proposta é montada também sobre `readersInput`.
+  ou a mesma frase em outra seção), nada chega a eles. O
+  trecho é procurado primeiro pela seção, com a hierarquia inteira de títulos: mover outra seção sem salvar não atrapalha. O
+  compartilhamento dos detalhes é o da cópia que eles leem (`publication.sharedFields`), não o marcado depois sem salvar: a proposta é
+  montada também sobre `readersInput`.
 - **Já aconteceu na história** (`happened`, só do mestre): marca própria, independente de quem vê. É o que o
   [plano](campaign-timeline.md) conta como acontecido. Nasce ligada em capítulo, acontecimento e item com cronologia criados no Diário ou vindos da
   análise de uma sessão; no Mundo, no `@`, na estruturação e nos capítulos nasce desligada. Salvar sem informar mantém o valor.

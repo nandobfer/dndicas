@@ -729,12 +729,36 @@ describe("aprovação", () => {
             ["título repetido", ["## Aviso", OPEN, "## Aviso", "Fim."], ["## Aviso", "Nada.", "## Aviso", OPEN]],
             ["título na mesma linha do texto", ["## Vigias\nDe noite.", OPEN, "## Mercadores\nDe dia."], ["## Vigias\nDe noite.", "## Mercadores\nDe dia.", OPEN]],
             ["parágrafo vizinho levado junto", ["## Vigias", "Um boato.", OPEN, "## Mercadores", "Fim."], ["## Vigias", "Nada.", "## Mercadores", "Um boato.", OPEN]],
+            ["subtítulo igual sob outro título, em linhas seguidas", ["## Vigias\n### Aviso", OPEN, "## Mercadores\n### Boletim", "A ponte está interditada."], ["## Vigias\n### Boletim", "A ponte foi reaberta.", "## Mercadores\n### Aviso", OPEN]],
+            ["subtítulo igual sob outro título, em parágrafos", ["## Vigias", "### Aviso", OPEN, "## Mercadores", "### Boletim", "Fim."], ["## Vigias", "### Boletim", "Nada.", "## Mercadores", "### Aviso", OPEN]],
         ])("%s: a única frase igual está em outra seção e fica como estava", async (_, shown, draft) => {
             expect(await change(shown, draft, draft.map((row) => (row === OPEN ? CLOSED : row)))).toEqual(shown)
         })
         it("na mesma seção, a frase única é trocada mesmo com o texto em volta ainda não salvo", async () => {
             const text = (first: string, last: string) => ["## Vigias", first, "## Mercadores", last]
             expect(await change(text("De noite.", OPEN), text("De dia.", OPEN), text("De dia.", CLOSED))).toEqual(text("De noite.", CLOSED))
+        })
+        describe("outra seção movida, ainda sem salvar", () => {
+            const GUARDS = ["## Vigias", "De noite."]
+            it.each([
+                ["com os mesmos vizinhos", ["Um boato.", OPEN, "Fim."], ["Um boato.", OPEN, "Fim."]],
+                ["no fim da seção", ["Um boato.", OPEN], ["Um boato.", OPEN]],
+                ["com um vizinho novo", ["Um boato.", OPEN, "Fim."], ["Um boato.", OPEN, "Ainda não contei.", "Fim."]],
+                ["com a frase também na seção movida", [OPEN, "Fim."], [OPEN, "Fim."], [OPEN]],
+            ])("%s: a frase muda e a ordem que os jogadores leem não", async (_, readers, mine, extra: string[] = []) => {
+                const guards = [...GUARDS, ...extra]
+                const closed = (rows: string[]) => rows.map((row) => (row === OPEN ? CLOSED : row))
+                const traders = "## Mercadores\n### Aviso"
+                expect(await change([traders, ...readers, ...guards], [...guards, traders, ...mine], [...guards, traders, ...closed(mine)])).toEqual([traders, ...closed(readers), ...guards])
+            })
+            it("texto novo entra na seção certa", async () => {
+                const traders = (...extra: string[]) => ["## Mercadores", OPEN, ...extra, "Fim."]
+                expect(await change([...traders(), ...GUARDS], [...GUARDS, ...traders()], [...GUARDS, ...traders("Novo aviso.")])).toEqual([...traders("Novo aviso."), ...GUARDS])
+            })
+        })
+        it("texto novo antes do primeiro título não cai dentro de uma seção", async () => {
+            const text = (...extra: string[]) => [...extra, "## Vigias", OPEN]
+            expect(await change(text(), text("Ainda não contei."), text("Ainda não contei.", "Novo aviso."))).toEqual(text("Novo aviso."))
         })
         it("texto novo numa seção que os jogadores ainda não leem fica com o mestre", async () => {
             const shown = ["## Vigias", OPEN, "Fim."]
