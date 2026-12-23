@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest"
+import { chapterCastOutput, partRedoOutput } from "@/features/campaigns/chapters/schema"
+import { chapterCastInstructions, partRedoInstructions } from "@/features/campaigns/server/chapters/prompts"
+import { sha256 } from "@/features/campaigns/server/materials/job"
+import { castInstructions, castInstructionsBefore, redoInstructions, redoSheetInstructionsBefore } from "@/features/campaigns/server/structure/prompts"
+import { sheetContent, writer } from "@/features/campaigns/server/structure/reading"
+import { STRUCTURE_FREEDOMS, type StructureFreedom } from "@/features/campaigns/structure/constants"
 import { identifyParts, linkMentions, locatePlace, occurrences, placesOf } from "@/features/campaigns/structure/identify"
 import { mergeStructure, type StructureDraft } from "@/features/campaigns/structure/merge"
 import { previewApproval } from "@/features/campaigns/structure/preview"
 import { editedSegment, evidenceOf, settleSegment, verifyQuote, type Passage } from "@/features/campaigns/structure/provenance"
 import { expandRefs, pickRefs, plainRefs, refBook } from "@/features/campaigns/structure/refs"
+import { castOutput, redoOutput } from "@/features/campaigns/structure/schema"
 import { effective, emptyContent, type StructureContent, type StructureItem } from "@/features/campaigns/structure/types"
 
 const NPC = "a".repeat(24)
@@ -37,6 +44,85 @@ describe("referências temporárias", () => {
     })
     it("campo estruturado aceita só os tipos dele", () => {
         expect(pickRefs(["N1", "[[L1]]", "[[N1|duque]]", "C1", "N9"], book, ["npc", "location"])).toEqual({ ids: [NPC, "loc"], unknown: ["C1", "N9"] })
+    })
+})
+
+describe("etapas e recompensa de uma missão", () => {
+    const part = (text: string, invented = false) => ({ text, cites: ["E1"], invented })
+    const read = (fields: object, freedom: StructureFreedom = "balanced", kind = "quest") => {
+        const { sheets } = castOutput.parse({ sheets: [{ code: "Q1", text: [], ...fields }] })
+        const reading = { facts: [], byCode: new Map(), supported: new Set<string>(), context: { freedom, facts: [], decisions: [] } }
+        const { steps, reward } = sheetContent(writer(reading, book), "A mina", [], 0, kind, sheets[0], "q")
+        return { steps, reward }
+    }
+    const steps = (value: unknown, freedom?: StructureFreedom) => read({ steps: value }, freedom).steps
+    const reward = (value: unknown, freedom?: StructureFreedom) => read({ reward: value }, freedom).reward
+
+    it("a etapa pode vir como texto, trecho ou pedaços, e a vazia some", () => {
+        expect(steps(["Achar  a\nmina", part("Entrar"), { text: "Sair" }, [part("Lutar."), part("Vencer")], "", " ", part(""), [], null])).toEqual(["Achar a mina", "Entrar", "Sair", "Lutar. Vencer"])
+        expect([steps([]), steps(null), steps(undefined)]).toEqual([[], [], []])
+    })
+    it("a recompensa pode vir como texto, trecho, lista, vazia ou nula", () => {
+        expect(["200 PO", part("200 PO"), [part("200 PO")], ["200 PO"]].map((value) => reward(value))).toEqual(Array(4).fill("200 PO"))
+        expect(["", [], null, undefined, part(" "), ["", part("")]].map((value) => reward(value))).toEqual(Array(6).fill(""))
+    })
+    it("pedaços sem pontuação no fim são separados", () => {
+        expect(reward(["100 PO", part("Espada longa."), "A gratidão da vila"])).toBe("100 PO; Espada longa. A gratidão da vila")
+    })
+    it("os limites valem para o que sobra, e não para o que foi descartado", () => {
+        const many = Array.from({ length: 14 }, (_, i) => `Etapa ${i + 1}`)
+        expect(steps(["", part("Inventada", true), ...many], "faithful")).toEqual(many.slice(0, 12))
+        expect(steps([part("a".repeat(300))])[0]).toHaveLength(200)
+        expect(reward([part("a".repeat(900)), part("b".repeat(900))])).toHaveLength(1000)
+    })
+    it("no modo Fiel, o trecho inventado não entra; nos outros, entra", () => {
+        const fields = { steps: [part("Achar a mina"), part("Matar o dragão", true), [part("Entrar."), part("Dançar", true)]], reward: [part("200 PO"), part("Um castelo", true)] }
+        expect(read(fields, "faithful")).toEqual({ steps: ["Achar a mina", "Entrar."], reward: "200 PO" })
+        for (const freedom of ["balanced", "free"] as const) expect(read(fields, freedom)).toEqual({ steps: ["Achar a mina", "Matar o dragão", "Entrar. Dançar"], reward: "200 PO; Um castelo" })
+    })
+    it("um código no texto fica igual, venha ele como texto ou como trecho", () => {
+        const text = "Falar com [[N1|o duque]]"
+        expect(steps([part(text)])).toEqual(steps([text]))
+        expect(reward(part(text))).toBe(reward(text))
+        expect(reward(text)).toBe(text)
+    })
+    it("o que não é missão não recusa a resposta nem guarda os campos", () => {
+        expect(read({ steps: [part("Achar")], reward: [part("200 PO")] }, "balanced", "item")).toEqual({ steps: [], reward: "" })
+    })
+    it("objeto sem texto continua recusado, com o caminho do campo", () => {
+        const result = castOutput.safeParse({ sheets: [{ code: "Q1", steps: ["Achar", { nome: "x" }], reward: { valor: 200 } }] })
+        expect(result.error!.issues.map((issue) => issue.path.join("."))).toEqual(["sheets.0.steps.1", "sheets.0.reward"])
+    })
+
+    const sheet = { text: [], motivation: null, location: null, relations: [] }
+    const row = (i: number, over: object) => ({ ...sheet, code: `I${i + 1}`, steps: [], reward: "", ...over })
+    /** O que a produção recusou em 23/12/2026. */
+    const refused = {
+        "etapas em trechos": Array.from({ length: 8 }, (_, i) => row(i, i < 6 ? {} : { steps: [part("Um"), part("Dois"), part("Três")].slice(0, 9 - i) })),
+        "recompensa em trecho": Array.from({ length: 5 }, (_, i) => row(i, { reward: part("Nada") })),
+        "recompensa em lista": Array.from({ length: 5 }, (_, i) => row(i, { reward: i ? [part("Nada")] : [] })),
+    }
+    it.each(Object.entries(refused))("%s: a resposta inteira vale, na estruturação e nos capítulos", (_, sheets) => {
+        expect(castOutput.parse({ sheets }).sheets).toHaveLength(sheets.length)
+        expect(chapterCastOutput.parse({ sheets, roles: [] }).sheets).toHaveLength(sheets.length)
+        const one = { title: "A mina", aliases: [], ...sheets.at(-1) }
+        expect([redoOutput.sheet, partRedoOutput.cast].every((schema) => schema.safeParse(one).success)).toBe(true)
+    })
+
+    it("os quatro pedidos dizem que são textos simples, com exemplo", () => {
+        for (const text of [castInstructions("", "free"), redoInstructions("", "free", "sheet"), chapterCastInstructions("", "free"), partRedoInstructions("", "free", "cast")]) {
+            expect(text).toContain('- steps: só para missões. Exceção à regra dos trechos: lista de textos simples, um por etapa, sem "cites" nem "invented", com nomes em vez de códigos.')
+            expect(text).toContain('["Achar a entrada da mina","Libertar o prisioneiro"]. Se não for missão, [].')
+            expect(text).toContain('um texto simples, sem "cites" nem "invented", com nomes em vez de códigos. Exemplo de formato: "200 PO e a gratidão da vila". Se não for missão, "".')
+        }
+        expect(chapterCastInstructions("", "free")).toContain('- scope: "main" para a missão principal, "side" para as demais.')
+    })
+    it("as instruções anteriores são as mesmas, letra por letra: é por elas que se acham as respostas já pagas", () => {
+        expect(STRUCTURE_FREEDOMS.map((freedom) => [castInstructionsBefore, redoSheetInstructionsBefore].map((before) => sha256(before("Seja breve.", freedom))))).toEqual([
+            ["55a8833b31e6e5cfc19ce7c2475cf320251e513253a41e01a7710c8f8fcc7807", "e8d7d65f0626e668403dc6b4af5bf5ad275f1e6a4e22065330cde3474e411e82"],
+            ["4463f3b155d8a2b89d2a259ffb1c533106bfc69eb971e66c250fbeb02f975a4d", "513d04132bdb9fc67eb6f94836de9fec993fe6ff33db4c8f2a34f7a41c0803a6"],
+            ["2c315a156ae391e34b4fe20ba07e144f51e3b4a377b391d586c3697ab593887b", "e7eaf2ce6aa51ce5ba02bb932952b1cac05b6d4dedaf6aba5075f77478746237"],
+        ])
     })
 })
 

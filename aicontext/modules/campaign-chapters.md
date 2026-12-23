@@ -54,6 +54,8 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
   gravar a proposta, e nesse momento o acesso do mestre e a campanha ativa são conferidos de novo, mesmo com todas as respostas já guardadas.
 - Mudar as instruções do agente no meio da rodada só vale para as etapas que faltam: a concluída é achada pela rodada, etapa e pedido
   (`StageJob.round`), sem as instruções na chave. Preparar de novo ou refazer uma parte abre outra rodada, já com as instruções novas.
+  O mesmo vale para uma mudança no texto dos pedidos: aqui não é preciso o `earlier` da estruturação.
+- As fichas usam a mesma forma e a mesma leitura da estruturação, inclusive a exceção de `steps` e `reward` (`QUEST_TEXTS`).
 - Toda falha conta como tentativa, espera e, no fim, para com motivo, inclusive a de ler a configuração do agente.
 - Descoberta precisa de duas formas que não dependam da mesma pista. Com uma só, há um pedido complementar; se não bastar, fica o aviso
   "Só um caminho leva a esta descoberta".
