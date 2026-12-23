@@ -204,7 +204,11 @@ describe("imagem", () => {
         const area = { x: 0, y: 0, w: 0.5, h: 1 }
         await choose(kind, tavern, { ...NO_EDIT, area })
         await post("review", { exposure: "players", findings: [{ kind: "label", text: "Balcão", area: null }] })
-        const accepted = (await place()).run!
+        // A ambientação também já está no roteiro, que continua apontando para ela.
+        if (kind === "ambience") await post("link", { name: "Taverna" })
+        const { run: linkedRun, imageId } = await place()
+        const accepted = linkedRun!
+        expect(imageId).toBe(kind === "ambience" ? accepted.image.asset!.id : null)
         await post("choose", { kind: kind === "map" ? "ambience" : "map", source: other, edit: NO_EDIT, name: "Troca" })
         expect((await place()).run).toMatchObject({ running: true, name: "Troca" })
         await post("cancel")
@@ -215,6 +219,7 @@ describe("imagem", () => {
         await post("choose", { kind: "ambience", source: other, edit: NO_EDIT, name: "Troca" })
         await post("cancel")
         expect((await place()).run!.image).toEqual(accepted.image)
+        expect((await place()).imageId).toBe(imageId)
     })
     it("a retomada não cria outro mapa nem outra imagem", async () => {
         const source = await addImage("Planta")
