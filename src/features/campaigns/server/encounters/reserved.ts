@@ -2,8 +2,6 @@ import type { ClientSession } from "mongoose"
 import { castMembers } from "../../models/cast"
 import { encounters } from "../../models/encounters"
 import { Npcs } from "../../models/preparation"
-import { Tokens, type Row } from "../../models/tokens"
-import { visible } from "../../tokens/permissions"
 import type { Token } from "../../tokens/schema"
 import { pairPlayed, playedScript } from "../cast/played"
 
@@ -13,10 +11,11 @@ export type Reserved = (token: Token | null | undefined, live: boolean) => boole
 /**
  * Tokens que os encontros preparados nesta cena ainda não levaram para a mesa (DND-137). Publicar a cena não pode mostrá-los: a
  * emboscada e o reforço só entram quando o mestre inicia ou chama. Quem já entrou é liberado pelo token que entrou: outra cópia da mesma
- * ficha, só na preparação, continua nela. Quem o mestre deixou fora do encontro e quem um jogador controla não são reservados.
+ * ficha, só na preparação, continua nela até o encontro ser resolvido e a criatura já ter ficado à vista na mesa (`seen.ts`). Quem o
+ * mestre deixou fora do encontro e quem um jogador controla não são reservados.
  */
 export async function reservedTokens(campaignId: string, sceneId: string, session: ClientSession): Promise<Reserved> {
-    const docs = await encounters().find({ campaignId, sceneId }, { session }).toArray()
+    const docs = await encounters().find({ campaignId, $or: [{ sceneId }, { "started.scenes": sceneId }] }, { session }).toArray()
     if (!docs.length) return () => false
     // O encontro em jogo vale como está na versão da partida, mesmo que o roteiro de agora o tenha perdido.
     const played = await playedScript(campaignId, session)
@@ -28,6 +27,8 @@ export async function reservedTokens(campaignId: string, sceneId: string, sessio
     const entered = new Set(docs.flatMap((doc) => doc.started?.npcIds ?? []))
     const held = new Set<string>()
     for (const doc of docs) {
+        // Jogado aqui e levado depois para outra cena: aqui só valem as cópias de quem já entrou.
+        if (doc.sceneId !== sceneId) continue
         const plans = new Map(doc.units.map((unit) => [unit.key, unit]))
         for (const member of members) {
             const cited = member.listed && member.places.some((place) => place.blockId === doc._id && place.kind === "encounter")
@@ -35,11 +36,9 @@ export async function reservedTokens(campaignId: string, sceneId: string, sessio
             for (const { n, npcId } of member.slots) if (npcId && !plans.get(`${member._id}:${n}`)?.out && !entered.has(npcId)) held.add(npcId)
         }
     }
-    // Resolvido o encontro, as cópias voltam a ser do mestre, menos as de quem os jogadores ainda não viram.
-    const copies = new Set(docs.flatMap((doc) => (doc.started && !doc.outcome ? doc.started.npcIds : [])))
-    const settled = [...entered].filter((id) => !copies.has(id))
-    const rows = settled.length ? await Tokens.find({ campaignId, sceneId, "live.npcId": { $in: settled } }).select("live").session(session).lean<Row[]>() : []
-    for (const { live } of rows) if (live?.kind === "npc" && !visible(live)) copies.add(live.npcId)
+    // Resolvido o encontro, as cópias voltam a ser do mestre, menos as de quem os jogadores nunca viram.
+    const seen = new Set(docs.flatMap((doc) => doc.started?.seen ?? []))
+    const copies = new Set(docs.flatMap((doc) => doc.started?.npcIds.filter((id) => !doc.outcome || !seen.has(id)) ?? []))
 
     const ids = [...held, ...copies]
     const players = ids.length ? await Npcs.find({ campaignId, _id: { $in: ids }, controllerMemberId: { $nin: [null, ""] } }).select("_id").session(session).lean() : []

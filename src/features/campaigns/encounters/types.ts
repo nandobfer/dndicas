@@ -34,7 +34,10 @@ export interface Started {
     joined: boolean
     /** Fichas que já foram para a mesa. As outras do plano continuam reservadas: publicar a cena não as mostra. */
     npcIds: string[]
-    sceneId: string
+    /** Destas, as que já ficaram à vista na mesa alguma vez, mesmo que o token tenha sido escondido ou removido depois. */
+    seen: string[]
+    /** Cenas em que este encontro já entrou. */
+    scenes: string[]
     at: Date
 }
 /** Resposta de um pedido já atendido: repetir devolve a mesma. */

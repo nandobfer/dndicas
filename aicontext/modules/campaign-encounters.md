@@ -31,7 +31,8 @@ são um token e um combatente só, e contam uma vez na dificuldade, no primeiro 
   **avisos** (fora da casa, em obstáculo ou área de risco, sem linha com o grupo, oculto mas à vista, oculto com luz) só informam.
   `landings` dá lugar a quem não tem posição: a entrada do grupo ou do reforço, ou o meio do mapa.
   Criatura ou personagem com token, na mesa ou só na preparação, ocupa o que esse token mede, com a rotação dele (`footprint`). Só o
-  token que ainda vai ser criado usa o tamanho padrão.
+  token que ainda vai ser criado usa o tamanho padrão. `footprint` serve para mapa, sobreposição e linha de visão; a **parede** é
+  conferida com tamanho, rotação e formato do próprio token, como no movimento.
 - `lineup.ts`: junta plano, elenco e mesa, aplica as edições (`editPlan`) e diz quem entra em cada momento.
 
 ## Servidor (`server/encounters/`)
@@ -77,9 +78,13 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 - **Publicar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
   continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para publicar, duplicar e para a prévia como jogador.
   `started.npcIds` guarda quem já entrou, e o token que entrou é liberado; **outra cópia da mesma ficha, só na preparação, continua
-  nela**. As cópias voltam à publicação normal quando o encontro é resolvido e os jogadores já viram a criatura na cena.
+  nela**. As cópias voltam à publicação normal quando o encontro é resolvido **e** a criatura já ficou à vista na mesa alguma vez.
   Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token que já estava à vista numa cena em jogo
   não some ao publicar de novo.
+- `started.seen` é a prova dessa revelação. `markSeen` (`seen.ts`) a grava na mesma transação de tudo que pode mostrar um token: iniciar,
+  reforço, revelar, comandos da mesa (inclusive desfazer) e publicar a cena. Ela não depende do token: escondê-lo ou removê-lo depois não
+  muda o registro, e remover o oculto não solta a cópia. `started.scenes` mantém a proteção nas cenas em que o encontro já entrou, mesmo
+  que o plano mude de cena. **Caminho novo que mostre um token de NPC precisa chamar `markSeen`.**
 - `campaigns.encounters.changed` vai só ao canal do mestre, com `{ campaignId }`. Auditoria e logs levam ação, contagens e códigos.
 - As áreas no mapa da mesa são desenhadas só no navegador do mestre (`encounters/areas.ts`). Não as leve para os desenhos da sala.
 

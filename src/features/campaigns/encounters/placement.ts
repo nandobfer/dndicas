@@ -84,7 +84,8 @@ export function checkPlacement({ pieces, areas, map, walls }: { pieces: readonly
     pieces.forEach((piece, i) => {
         const add = (kind: IssueKind, other?: string) => issues.push({ kind, key: piece.key, name: piece.name, ...(other ? { other } : {}) })
         if (corners(piece, grid).some((p) => p.x < -EDGE * grid.size || p.y < -EDGE * grid.size || p.x > map.width + EDGE * grid.size || p.y > map.height + EDGE * grid.size)) add("outside")
-        if (walls && restsOnWall({ position: piece.position, rotation: grid.rotation, circle: true, size: extentOf(piece, grid) }, grid.size, walls)) add("wall")
+        // A parede é conferida com a forma do próprio token, como no movimento, e não com a área que ele ocupa na grade.
+        if (walls && restsOnWall({ ...(piece.shape ?? { rotation: grid.rotation, circle: true, size: measures(piece) }), position: piece.position }, grid.size, walls)) add("wall")
         // Uma vez por par, no segundo da lista.
         const other = pieces.slice(0, i).find((before) => !apart(before, piece, grid))
         if (other) add("overlap", other.name)

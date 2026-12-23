@@ -4,6 +4,7 @@ import { DomainError } from "@/lib/api/route"
 import { Tokens, TokenOps, type Row } from "../models/tokens"
 import type { Token } from "../tokens/schema"
 import { reservedTokens } from "./encounters/reserved"
+import { markSeen } from "./encounters/seen"
 export const conflict = () => new DomainError(409, "O token ou a cena mudou. Confira a posição atual e tente novamente.")
 // Merge por campo: não reproduzir uma posição antiga ao publicar só uma mudança visual.
 export function mergeFields(base: Token | null, next: Token | null, current: Token | null) {
@@ -65,6 +66,9 @@ export async function sceneTokens(
             )
         }
     }
-    if (action === "activate")
+    if (action === "activate") {
+        const npcs = rows.map((row) => prepared(row).value).flatMap((token) => (token?.kind === "npc" ? [token.npcId] : []))
+        await markSeen(campaignId, [sceneId], npcs, session)
         await TokenOps.updateMany({ ...filter, draft: true, state: { $ne: "done" } }, { $set: { state: "done", changes: [] } }, { session })
+    }
 }

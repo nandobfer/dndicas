@@ -138,6 +138,16 @@ describe("posições", () => {
         // Girar um token grande no lugar dele não o tira da casa.
         expect(kinds([piece("ogro", 200, 200, { size: 3, shape: shape(2, 2, 45) })])).toEqual([])
     })
+    it("a parede é conferida com a elipse do token girado, e não com o círculo que a contém", () => {
+        const tilted = (rotation: number, walls: ReturnType<typeof wall>, circle = true) => kinds([piece("lança", 125, 125, { size: 3, shape: { size: { width: 1, height: 3 }, rotation, circle } })], [], walls)
+        // Giro de 45°: as pontas ficam em (178, 72) e (72, 178); o lado de (160, 160) está vazio.
+        expect(tilted(45, wall(160, 160, 165, 160))).toEqual([])
+        expect(tilted(45, wall(170, 70, 175, 85))).toEqual(["lança:wall"])
+        expect(tilted(-45, wall(160, 160, 165, 160))).toEqual(["lança:wall"])
+        // O canto que só existe na caixa não conta para a elipse.
+        expect(tilted(0, wall(145, 60, 155, 60))).toEqual([])
+        expect(tilted(0, wall(145, 60, 155, 60), false)).toEqual(["lança:wall"])
+    })
     it("encostar na parede vale; ficar em cima dela, não", () => {
         const walls = wall(100, 0, 100, 500)
         expect(kinds([piece("a", 75, 25)], [], walls)).toEqual([])

@@ -441,6 +441,85 @@ describe("a cena publicada antes da hora (F2)", () => {
         await publishScene()
         expect((await goblins()).filter((token) => token.kind === "npc" && token.npcId === npcId)).toHaveLength(2)
     })
+    describe("a cópia de quem os jogadores ainda não viram", () => {
+        /** Uma emboscada oculta com dois tokens da mesma ficha: um entra, e o outro, visível, fica na preparação. */
+        async function pair() {
+            const { keys } = await stage()
+            await edit({ type: "units", keys: [keys[0]!], patch: { hidden: true } })
+            await place()
+            const { npcId } = (await load()).units[0]!
+            const { id, draft } = (await Tokens.find({ sceneId, "draft.npcId": npcId }).lean())[0]!
+            const headers = new Headers({ "If-Match": String((await Scenes.findById(sceneId).lean())!.revision), "X-Operation": randomUUID() })
+            await tokenService(true, { id: world.id, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "duplicate", targets: [{ id, revision: draft!.revision }] }) }, { id: U.gm })
+            await start()
+            const mine = async () => (await goblins()).filter((token) => token.kind === "npc" && token.npcId === npcId)
+            return { key: keys[0]!, mine }
+        }
+        /** Um comando do mestre direto na mesa, fora das ações do encontro. */
+        async function onTable(command: (target: { id: string; revision: number }) => object, token: { id: string; revision: number }) {
+            const version = (await CampaignModel.findById(world.id).lean())!.table!.version
+            await tokenService(false, { id: world.id, path: ["commands"] }, { method: "POST", headers: new Headers({ "If-Match": String(version), "X-Operation": randomUUID() }), url: "https://local.invalid", json: async () => command({ id: token.id, revision: token.revision }) }, { id: U.gm })
+        }
+        const remove = (token: { id: string; revision: number }) => onTable((target) => ({ action: "delete", targets: [target] }), token)
+        const hide = (hidden: boolean, token: { id: string; revision: number }) => onTable((target) => ({ action: "edit", targets: [target], patch: { hidden } }), token)
+
+        it("remover da mesa o token oculto não a solta, nem depois de levar o encontro para outra cena", async () => {
+            const { mine } = await pair()
+            expect((await mine()).map((token) => token.hidden)).toEqual([true])
+            await settle("retreat", false)
+            await remove((await mine())[0]!)
+            await publishScene()
+            expect(await mine()).toEqual([])
+            expect(JSON.stringify(await board())).not.toContain("Goblin 1")
+            const bridge = await makeScene("Ponte")
+            await edit({ type: "scene", sceneId: bridge })
+            await publishScene()
+            expect(await mine()).toEqual([])
+            // Nem depois de recomeçar na outra cena.
+            await publishScene(bridge)
+            await start({ accept: true })
+            await settle("retreat", false)
+            await publishScene()
+            expect(await mine()).toEqual([])
+        })
+        it("revelada pelo encontro, ela volta à publicação normal, mesmo sem o token na mesa", async () => {
+            const { key, mine } = await pair()
+            await send("reveal", { operation: randomUUID(), keys: [key] }, (await load()).revision)
+            await settle("defeated", false)
+            await remove((await mine())[0]!)
+            await publishScene()
+            expect((await mine()).map((token) => token.hidden)).toEqual([false])
+        })
+        it("mostrada direto na mesa e escondida de novo, também conta como vista", async () => {
+            const { mine } = await pair()
+            await hide(false, (await mine())[0]!)
+            await hide(true, (await mine())[0]!)
+            await settle("defeated", false)
+            await remove((await mine())[0]!)
+            await publishScene()
+            expect(await mine()).toHaveLength(1)
+        })
+        it("a publicação que mostra o token que entrou também conta", async () => {
+            const { mine } = await pair()
+            const [token] = await mine()
+            await Tokens.updateOne({ id: token!.id }, { $set: { base: token, draft: { ...token, hidden: false } } })
+            await publishScene()
+            expect((await mine()).map((row) => row.hidden)).toEqual([false])
+            await settle("defeated", false)
+            await remove((await mine())[0]!)
+            await publishScene()
+            expect(await mine()).toHaveLength(1)
+        })
+        it("quem já entrou à vista não depende de revelar", async () => {
+            await stage()
+            await start()
+            const { npcId } = (await load()).units[0]!
+            const doc = await encounters().findOne({ campaignId: world.id })
+            expect(doc!.started!.seen).toContain(npcId)
+            expect(doc!.started!.seen).toHaveLength(2)
+            expect(doc!.started!.npcIds).toHaveLength(3)
+        })
+    })
     it("a prévia como jogador e a cópia da cena também não entregam ninguém", async () => {
         await stage()
         await place()

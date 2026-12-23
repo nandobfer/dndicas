@@ -28,6 +28,7 @@ import { invalidatePreviews, notifyTokens } from "../token-realtime"
 import { encounterConflict, saveEncounter } from "./commands"
 import { arrivalOf, isMine, loadEncounter, readEncounterScript, type Arrival, type EncounterState } from "./load"
 import { auditEncounter, notifyEncounters } from "./realtime"
+import { markSeen } from "./seen"
 
 /**
  * O que leva o encontro para a mesa (DND-137): iniciar, chamar um reforço e revelar. Cada pedido é uma transação só, com o identificador
@@ -161,7 +162,8 @@ export async function startEncounter(master: Master, sessionId: string, blockId:
         const result = { created: moved.created, published: moved.published, reused: moved.reused, combatants: fight.slots.length }
         const { started } = state.doc
         const joined = foreign || (isMine(state.doc, state.fight) && !!started?.joined)
-        await saveEncounter({ ...state.doc, started: { combat: fight.encounter, joined, sceneId: state.scene.id, npcIds: sheets(started?.npcIds, units), at: new Date() }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
+        await saveEncounter({ ...state.doc, started: { combat: fight.encounter, joined, scenes: [...new Set([...(started?.scenes ?? []), state.scene.id])], npcIds: sheets(started?.npcIds, units), seen: started?.seen ?? [], at: new Date() }, outcome: null, runs: remember(state.doc.runs, { operation: input.operation, kind: "start", result }) }, session)
+        await markSeen(campaignId, state.floors.map((floor) => floor.sceneId), sheets(started?.npcIds, units), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
     return finish(master, blockId, "iniciar", done)
@@ -198,6 +200,7 @@ export async function applyWave(master: Master, sessionId: string, blockId: stri
         const result = { created: moved.created, published: moved.published, reused: moved.reused, combatants: fight.slots.length }
         const waves = state.doc.waves.map((row) => (row.id === wave.id ? { ...row, appliedAt: new Date() } : row))
         await saveEncounter({ ...state.doc, started: { ...state.doc.started!, npcIds: sheets(state.doc.started!.npcIds, units) }, waves, runs: remember(state.doc.runs, { operation: input.operation, kind: "wave", result }) }, session)
+        await markSeen(campaignId, state.floors.map((floor) => floor.sceneId), sheets(undefined, units), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence: moved.sequence, published: moved.published > 0 }
     })
     return finish(master, blockId, "reforco", done)
@@ -230,6 +233,7 @@ export async function revealUnits(master: Master, sessionId: string, blockId: st
         await exploreActive(campaignId, state.scene.floor, session)
         const result = { created: 0, published: 0, reused: ids.length, combatants: state.fight.slots.length }
         await saveEncounter({ ...state.doc, runs: remember(state.doc.runs, { operation: input.operation, kind: "reveal", result }) }, session)
+        await markSeen(campaignId, [state.scene.id], state.units.flatMap((unit) => (unit.npcId && unit.tokenId && ids.includes(unit.tokenId) ? [unit.npcId] : [])), session)
         return { result, repeat: false, sceneId: state.scene.id, sequence }
     })
     return finish(master, blockId, "revelar", done)
