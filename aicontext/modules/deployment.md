@@ -6,10 +6,11 @@ Docker Hub; essa tag não é usada pelo servidor. `Deploy production` espera os 
 e o build verdes, recebe o digest do build, recusa revisões superadas da `main` e usa o grupo
 `deploy-production` para serializar a troca do container.
 
-O build de produção usa Webpack (`next build --webpack`); o `next dev` continua com Turbopack. Com o Turbopack, o
-processo passava de 13 GB e o runner do GitHub (16 GB) o matava (`Killed`, `cannot allocate memory`); com o Webpack, o pico
-medido foi de ~7,5 GB. O `Dockerfile` define `NODE_OPTIONS=--max-old-space-size=8192` porque isso passa do heap padrão do
-Node; fora do Docker, exporte a mesma variável antes de `pnpm build`. Cuidados que o Webpack exige:
+O build de produção usa Turbopack (`next build`), o mesmo compilador do `next dev`, e **exige Next 16.5 ou mais novo**: no
+16.4.5 a compilação passava de 13 GB e o runner do GitHub (16 GB) matava o processo (`Killed`, `cannot allocate memory`).
+Medição de 23/12/2026 no runner, com a memória da máquina inteira: 16.5.3 com Turbopack, ~9,1 GB e 181 s; 16.5.3 com
+Webpack, ~9,0 GB e 245 s. A memória do Turbopack é nativa e não respeita `NODE_OPTIONS=--max-old-space-size`; se o build
+voltar a ser morto, meça antes de trocar e use `next build --webpack` como alternativa. Para ela continuar funcionando:
 
 - `src/instrumentation.ts` mantém os `import()` dentro de `if (process.env.NEXT_RUNTIME === "nodejs") { … }`;
 - módulo importado por componente de cliente não pode alcançar `node:*` (ex.: `campaign-memory-tags.ts` existe por isso);
