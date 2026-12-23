@@ -14,12 +14,13 @@ import { isFull, isUntouched, keepsGeometry, sameGeometry } from "../../scene-pr
 import type { ImageEdit, PlaceSource } from "../../scene-prep/schema"
 import { mayRead } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { actor } from "../media/access"
 import { backoff, free, LEASE, leased, LostLease } from "../structure/job"
 import { placeNode } from "./access"
 import { findCandidates } from "./candidates"
-import { drawSource, openSource, PlaceError, placeFailure, storeImage, storeMap, type OpenSource } from "./extract"
+import { discardImage, drawSource, openSource, PlaceError, placeFailure, promoteImage, storeImage, storeMap, type OpenSource } from "./extract"
 import { inspect } from "./inspect"
-import { commit, requireLease, type PlaceJob } from "./job"
+import { commit, imageOperation, requireLease, type PlaceJob } from "./job"
 import { notifyPlaces } from "./realtime"
 import { wakePlaces } from "./wake"
 
@@ -124,27 +125,41 @@ async function image(job: PlaceJob, dir: string) {
     const { doc, signal } = job
     const { campaignId, createdBy: userId, name, image: step } = doc
     const [kind, source, edit] = [doc.kind!, doc.source!, doc.edit!]
-    const operation = `place:${doc._id}:${step.turn}`
+    const operation = imageOperation(doc)
     let drawn: Awaited<ReturnType<typeof drawSource>> | undefined
     const draw = async () => (drawn ??= await drawSource(await openSource(campaignId, source, dir, signal), edit, { signal }))
     const secret = await isSecret(campaignId, source)
     const before = step.before && sourceKey(step.before.source) === sourceKey(source) ? step.before : null
     let assetId: string | null = null
+    let staged = false
     if (needsImage(kind)) {
         if (source.source === "media" && isUntouched(edit)) assetId = source.id
         else {
             const file = await draw()
             await requireLease(job)
             assetId = await storeImage({ campaignId, userId, operation, drawn: file, name, origin: { source, edit } })
-            if (secret) await Assets.updateOne({ campaignId, _id: assetId, exposure: { $exists: false } }, { exposure: "master" })
+            staged = true
+            await requireLease(job).catch(async (error: unknown) => {
+                // Parado durante o envio. Se outra passada assumiu o mesmo pedido, a imagem é dela.
+                if (!(await scenePreps().findOne({ _id: doc._id, "image.turn": step.turn, tasks: "image" }, { projection: { _id: 1 } }))) await discardImage(campaignId, operation)
+                throw error
+            })
         }
     }
-    const conclude = (map: { mapId: string; versionId: string } | null, session?: ClientSession) =>
-        commit(
+    // A ambientação só entra na biblioteca junto com a conclusão: a de uma troca que falha ou é parada nunca aparece nela.
+    const conclude = async (map: { mapId: string; versionId: string } | null, session?: ClientSession): Promise<void> => {
+        if (staged && !session)
+            return mongoose.connection.transaction(async (own) => {
+                await actor(campaignId, userId, own, true)
+                await conclude(map, own)
+            })
+        if (staged) await promoteImage(campaignId, assetId!, secret, session!)
+        await commit(
             job,
             { "image.state": "done", "image.mapId": map?.mapId ?? null, "image.versionId": map?.versionId ?? null, "image.assetId": assetId, "review.state": "waiting", "scene.state": "waiting", ...rest(job) },
             { unset: ["image.failure", "review.confirmedAt", "scene.failure"], bump: true, session },
         )
+    }
     if (!needsMap(kind)) return conclude(null)
     if (source.source === "map" && isUntouched(edit)) return conclude({ mapId: source.id, versionId: source.versionId })
     const file = await draw()

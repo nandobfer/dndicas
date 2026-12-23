@@ -276,6 +276,80 @@ describe("imagem", () => {
             expect(await MapVersions.countDocuments({ mapId: map.id })).toBe(1)
             await linksTo(map)
         })
+        const library = async () => ((await read(media(""))) as { items: { id: string }[] }).items.map((row) => row.id)
+        /** Nada da troca ficou no banco nem no armazenamento. */
+        const cleaned = async (ids: string[], keys: string[]) => {
+            await vi.waitFor(async () => {
+                expect((await Assets.find({ campaignId: world.id }).lean()).map((row) => String(row._id))).toEqual(ids)
+                expect([...files.keys()].filter((key) => key.includes("media")).sort()).toEqual(keys)
+            })
+        }
+        it("a ambientação é salva, o mapa falha e o mestre para: nada fica na biblioteca, mesmo repetindo", async () => {
+            const source = await addImage("Masmorra")
+            const map = await accepted(source)
+            const keys = [...files.keys()].filter((key) => key.includes("media")).sort()
+            const restore = await refuse((key) => key.includes("maps"))
+            try {
+                for (const w of [0.25, 0.3]) {
+                    await post("choose", { kind: "both", source, edit: { ...NO_EDIT, area: { ...area, w } }, name: "Troca" })
+                    await sweepPlaces({ schedule: false })
+                    expect((await scenePreps().findOne({ _id: CRYPT }))!).toMatchObject({ tasks: ["image"], attempts: 1 })
+                    expect(await Assets.countDocuments({ campaignId: world.id, status: "pending" })).toBe(1)
+                    expect(await library()).toEqual([source.id])
+                    await post("cancel")
+                    await cleaned([source.id], keys)
+                }
+            } finally {
+                restore()
+            }
+            await linksTo(map)
+        })
+        it("a imagem da biblioteca usada inteira continua nela depois de parar", async () => {
+            const source = await addImage("Masmorra")
+            await accepted(source)
+            const keys = [...files.keys()].filter((key) => key.includes("media")).sort()
+            const restore = await refuse((key) => key.includes("maps"))
+            try {
+                await post("choose", { kind: "both", source, edit: NO_EDIT, name: "Troca" })
+                await sweepPlaces({ schedule: false })
+                await post("cancel")
+            } finally {
+                restore()
+            }
+            expect(await library()).toEqual([source.id])
+            await cleaned([source.id], keys)
+        })
+        it.each(["original", "thumbnail"])("parar enquanto a ambientação é enviada não deixa arquivo: %s", async (part) => {
+            const source = await addImage("Masmorra")
+            await accepted(source)
+            const keys = [...files.keys()].filter((key) => key.includes("media")).sort()
+            await post("choose", { kind: "ambience", source, edit: { ...NO_EDIT, area }, name: "Troca" })
+            const { store } = await import("../materials/mocks")
+            const save = store.uploadFile.getMockImplementation()!
+            store.uploadFile.mockImplementation(async (key, body) => {
+                if (key.endsWith(part)) {
+                    await post("cancel")
+                    // A limpeza termina antes de o envio chegar.
+                    await vi.waitFor(async () => expect(await Assets.countDocuments({ campaignId: world.id })).toBe(1))
+                }
+                return save(key, body)
+            })
+            try {
+                await sweepPlaces({ schedule: false })
+            } finally {
+                store.uploadFile.mockImplementation(save)
+            }
+            await cleaned([source.id], keys)
+            expect((await place()).run).toMatchObject({ kind: "map", running: false, image: { state: "done" } })
+        })
+        it("a ambientação de uma origem “Só mestre” entra na biblioteca já marcada", async () => {
+            const source = await addImage("Segredo", { exposure: "master" })
+            await start()
+            await work()
+            const { run } = await choose("ambience", source, { ...NO_EDIT, area })
+            expect(run!.image).toMatchObject({ state: "done", asset: { exposure: "master" } })
+            expect((await library()).sort()).toEqual([source.id, run!.image.asset!.id].sort())
+        })
         it("tentar de novo depois da falha termina a troca uma vez só", async () => {
             const source = await addImage("Masmorra")
             const map = await accepted(source)

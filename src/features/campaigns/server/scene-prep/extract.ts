@@ -24,7 +24,7 @@ import { LISTED, resolveMaterial } from "../materials/queries"
 import { createReader } from "../materials/readers/reader-pool"
 import { ReaderError } from "../materials/readers/types"
 import { actor } from "../media/access"
-import { store } from "../media/files"
+import { cleanFiles, store } from "../media/files"
 
 /** Falha de uma parte da preparação, com motivo fixo. `final`: tentar de novo sozinho não muda nada. */
 export class PlaceError extends Error {
@@ -259,10 +259,21 @@ export async function storeMap({ campaignId, userId, operation, drawn, name, ori
     })
 }
 
-/** Guarda a imagem na biblioteca, privada, uma vez por operação. */
+const imageId = (campaignId: string, operation: string) => fixedId(campaignId, `${operation}:image`)
+/** Guarda a ambientação, uma vez por operação. Ela só aparece na biblioteca depois de `promoteImage`. */
 export async function storeImage({ campaignId, userId, operation, drawn, name, origin }: Pick<MapInput, "campaignId" | "userId" | "operation" | "drawn" | "name" | "origin">): Promise<string> {
     let { data } = drawn
     const image = sharp(data).resize({ width: L.ambienceSide, height: L.ambienceSide, fit: "inside", withoutEnlargement: true })
     if (Math.max(drawn.width, drawn.height) > L.ambienceSide || data.length > L.ambienceBytes) data = await image.webp({ quality: 85 }).toBuffer()
-    return store(await actor(campaignId, userId, null, true), upload({ ...drawn, data, mime: "image/webp" }), name, false, undefined, { _id: fixedId(campaignId, `${operation}:image`), derived: origin })
+    return store(await actor(campaignId, userId, null, true), upload({ ...drawn, data, mime: "image/webp" }), name, false, undefined, { _id: imageId(campaignId, operation), derived: origin, staged: true })
+}
+/** Põe a ambientação na biblioteca, na mesma transação que conclui o lugar. */
+export async function promoteImage(campaignId: string, id: string, secret: boolean, session: ClientSession) {
+    const saved = await Assets.updateOne({ campaignId, _id: id, status: "pending" }, { status: "ready", ...(secret ? { exposure: "master" } : {}) }, { session })
+    if (!saved.modifiedCount && !(await Assets.exists({ campaignId, _id: id, status: "ready" }).session(session))) throw new PlaceError("internal", false)
+}
+/** O pedido parou: a ambientação que ele ainda não tinha concluído vai para a limpeza. Nunca apaga uma imagem da biblioteca. */
+export async function discardImage(campaignId: string, operation: string) {
+    const { modifiedCount } = await Assets.updateOne({ campaignId, _id: imageId(campaignId, operation), status: "pending" }, { status: "cleanup" })
+    if (modifiedCount) void cleanFiles(campaignId).catch(() => undefined)
 }

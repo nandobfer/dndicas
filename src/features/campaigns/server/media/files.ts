@@ -44,8 +44,11 @@ export async function cleanFiles(campaignId: string) {
         await row.deleteOne()
     }
 }
-/** `fixed`: identidade que a retomada repete, para o mesmo pedido nunca virar duas imagens. */
-export async function store(a: Actor, req: Request, name: string, portrait: boolean, generationId?: string, fixed?: { _id: Types.ObjectId; derived?: unknown }) {
+/**
+ * `fixed`: identidade que a retomada repete, para o mesmo pedido nunca virar duas imagens.
+ * `staged`: fica pendente, fora da biblioteca, até quem pediu promovê-la.
+ */
+export async function store(a: Actor, req: Request, name: string, portrait: boolean, generationId?: string, fixed?: { _id: Types.ObjectId; derived?: unknown; staged?: boolean }) {
     if (fixed && (await Assets.exists({ _id: fixed._id, campaignId: a.campaignId, status: "ready" }))) return String(fixed._id)
     const { bytes, thumb, ...meta } = await validate(req, portrait || !a.owner)
     const _id = fixed?._id ?? new Types.ObjectId(),
@@ -73,6 +76,12 @@ export async function store(a: Actor, req: Request, name: string, portrait: bool
     try {
         await uploadFile(key, bytes, meta.mime)
         if (thumb && thumbnail) await uploadFile(thumbnail, thumb, "image/png")
+        if (fixed?.staged) {
+            if (await Assets.exists({ _id, status: "pending" })) return String(_id)
+            // Descartada durante o envio: a limpeza pode ter passado antes de o arquivo chegar.
+            await Promise.all([key, ...(thumbnail ? [thumbnail] : [])].map(deleteFile))
+            throw missing()
+        }
         await mutate(a, async (session) => {
             if (generationId) await checkGeneratorAccess(a.userId, session)
             if (!(await Assets.updateOne({ _id, status: "pending" }, { status: "ready" }, { session })).modifiedCount) throw missing()
