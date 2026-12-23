@@ -865,6 +865,28 @@ describe("unir sessões sem cenas", () => {
         expect([await texts(ONE), await texts(TWO)]).toEqual([["Um."], ["Dois, reescrito."]])
     })
 
+    it("a versão salva de um plano de antes das uniões já diz que não tinha nenhuma", async () => {
+        await seed()
+        await edit({ type: "remove", id: TWO })
+        // Como a campanha estava antes da atualização: nem o plano nem as versões guardavam uniões.
+        await CampaignPlans.collection.updateMany({}, { $unset: { joins: "" } })
+        await CampaignPlanVersions.collection.updateMany({}, { $unset: { joins: "" } })
+        const [apart] = await planVersions()
+        await read(planApi("versions", "POST", { kind: "manual", name: "Sem a segunda" }, { rev: (await CampaignPlans.findOne({ campaignId: world.id }).lean<CampaignPlanDoc>())!.revision, operation: op() }), 201)
+        const [named] = await planVersions()
+        expect(await CampaignPlanVersions.findOne({ campaignId: world.id, version: named! }).lean()).toMatchObject({ kind: "manual", joins: {} })
+
+        await restorePlan(apart!)
+        await write(TWO, "hook", "Dois.")
+        await edit(...mergeCommands(await content(), ONE))
+        expect(await texts(ONE)).toEqual(["Dois."])
+        await restorePlan(named!)
+        expect(await texts(ONE)).toEqual([])
+        await read(api(TWO), 404)
+        await restorePlan(apart!)
+        expect([await texts(ONE), await texts(TWO)]).toEqual([[], ["Dois."]])
+    })
+
     it("a versão restaurada não ganha uma união só porque a cena estava na outra sessão", async () => {
         await seed(add("Portão", "scene", "Noite 1"))
         await write(TWO, "hook", "Dois.")

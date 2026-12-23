@@ -73,7 +73,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   depois; o que o mestre pôs numa cena fica com a cena.
 - `joins`, no plano e em **cada versão dele**, diz qual sessão foi unida a qual, sem pular etapas (C a B, B a A). Restaurar põe cada trecho onde
   aquela versão o tinha, inclusive numa união intermediária (`joinsAfter` e `holderIn`, em `arrange.ts`).
-- Editar soma uniões às do plano; **restaurar troca todas** pelas da versão. O trecho cuja sessão não existe nem foi unida naquela versão sai do
+- Editar soma uniões às do plano; **restaurar troca todas** pelas da versão. Toda cópia nova guarda `joins`, mesmo vazio; só as de antes da
+  DND-130 não têm, e nelas valem as do plano atual. O trecho cuja sessão não existe nem foi unida naquela versão sai do
   roteiro e fica guardado na sessão dele, para quando ela voltar.
 - Uma nova divisão do capítulo **não aplica** se tirar do plano uma sessão com roteiro: `chapters/preview.ts` diz qual é.
 - `records.ts` cria no diário, como "Só mestre", o que só existe no roteiro. Quem já tem registro de mesmo nome é ligado em vez de repetido.
