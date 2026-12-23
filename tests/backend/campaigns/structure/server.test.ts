@@ -778,6 +778,12 @@ describe("aprovação", () => {
                     ["os dois avisos começam e terminam igual", text(sealed("chefe", OPEN), sealed("agente", OPEN)), text(sealed("agente", SHUT), sealed("chefe", OPEN)), text(sealed("agente", SHUT), sealed("chefe", CLOSED))],
                     ["e a frase só existe num dos avisos", text(sealed("chefe", SHUT), sealed("agente", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", CLOSED))],
                     ["a seção tem uma abertura própria", [...text(chief(SHUT), ["Boletim da manhã.", ...agent()]), ...ARCHIVE], [...text(agent("Nada."), ["Boletim da manhã.", ...chief()]), ...ARCHIVE], [...text(agent("Nada."), ["Boletim da manhã.", ...chief(CLOSED)]), ...ARCHIVE]],
+                    [
+                        "a repetição do arquivo também foi trocada",
+                        [...text(["O agente falou.", "Nada."], ["Boletim da manhã.", "O chefe falou.", OPEN]), "## Arquivo", "O chefe falou."],
+                        [...text(["O chefe falou.", "Nada."], ["Boletim da manhã.", "O agente falou.", OPEN]), "## Arquivo", "O agente falou."],
+                        [...text(["O chefe falou.", "Nada."], ["Boletim da manhã.", "O agente falou.", CLOSED]), "## Arquivo", "O agente falou."],
+                    ],
                     ["a seção já citava o outro aviso", text(chief(), ["O chefe falou.", ...agent(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(CLOSED), "O chefe assinou."])],
                 ])("%s: o aviso do outro bloco fica como estava", async (_, shown, draft, next) => {
                     expect(await change(shown, draft, next)).toEqual(shown)
