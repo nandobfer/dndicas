@@ -214,6 +214,11 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                                         <MapPinned aria-hidden /> Lugares
                                     </Button>
                                 )}
+                                {scenes.length > 0 && lots.isError && !lots.data && (
+                                    <Button size="sm" variant="ghost" className="text-amber-200" disabled={lots.isFetching} onClick={() => void lots.refetch()}>
+                                        <RefreshCw aria-hidden /> Lugares não carregaram. Tentar de novo
+                                    </Button>
+                                )}
                                 {navigation.windowed && (
                                     <Button size="sm" variant="outline" onClick={() => requestOpenShield({ campaignId: campaign.id, sessionId: session.id })}>
                                         <Shield aria-hidden /> Abrir no Escudo
