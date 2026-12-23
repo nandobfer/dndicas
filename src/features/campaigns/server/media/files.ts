@@ -39,20 +39,24 @@ export async function validate(req: Request, portrait: boolean) {
 }
 /** Um envio pendente há mais que isto foi abandonado: nenhum em andamento dura tanto. */
 export const ABANDONED = 86400000
-/** Cada registro falha sozinho: fica para outra vez, atrás dos que ainda não foram tentados, e não segura os demais. */
+/** Cada registro falha sozinho: fica para outra vez, atrás dos que ainda não foram tentados, e não segura os demais. Devolve o que foi tentado. */
 export async function cleanFiles(campaignId: string) {
+    const tried: { id: string; removed: boolean }[] = []
     await Assets.updateMany({ campaignId, status: "pending", createdAt: { $lt: new Date(Date.now() - ABANDONED) } }, { status: "cleanup" })
     for (const row of await Assets.find({ campaignId, status: "cleanup" }).sort({ updatedAt: 1, _id: 1 }).limit(10)) {
         try {
             await deleteFile(row.key)
             if (row.thumbnail) await deleteFile(row.thumbnail)
             await row.deleteOne()
+            tried.push({ id: String(row._id), removed: true })
         } catch (error) {
+            tried.push({ id: String(row._id), removed: false })
             logger.warn({ module: "campaign-media", campaignId, assetId: String(row._id), reason: (error as Error)?.name }, "Limpeza de arquivo da biblioteca pendente.")
             // Só renova `updatedAt`, que decide a ordem da próxima limpeza.
             await Assets.updateOne({ _id: row._id, status: "cleanup" }, { status: "cleanup" }).catch(() => undefined)
         }
     }
+    return tried
 }
 /** `staged`: fica pendente, fora da biblioteca, até quem pediu promover ou descartar. O registro e os arquivos são só desta tentativa. */
 export async function store(a: Actor, req: Request, name: string, portrait: boolean, generationId?: string, staged?: { derived: unknown }) {

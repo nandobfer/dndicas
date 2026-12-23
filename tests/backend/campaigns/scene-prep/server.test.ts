@@ -496,7 +496,7 @@ describe("imagem", () => {
             await work()
             await age(25)
             store.deleteFile.mockRejectedValueOnce(new Error("armazenamento fora do ar"))
-            expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s) · 1 ficou(aram) para a próxima passada")
+            expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) não concluída(s)")
             expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
             expect(await Assets.countDocuments({ campaignId: world.id })).toBe(2)
         })
@@ -515,7 +515,10 @@ describe("imagem", () => {
             try {
                 const results = [await routine(), await routine()]
                 expect(results.filter((text) => String(text).includes("1 envio(s) abandonado(s) removido(s)"))).toHaveLength(1)
-                expect(results[1]).toContain(`${count} ficou(aram) para a próxima passada`)
+                // Com o lote cheio, um recusado aguarda a vez; os outros foram tentados.
+                const waiting = count === 10 ? 1 : 0
+                expect(results[1]).toContain(`${count - waiting} exclusão(ões) não concluída(s)`)
+                expect(String(results[1]).includes("1 aguardando a próxima passada")).toBe(!!waiting)
                 expect(files.has(free.key)).toBe(false)
                 expect((await Assets.find({ campaignId: world.id }).lean()).map((row) => row.key).sort()).toEqual(refused.sort())
             } finally {
@@ -530,7 +533,7 @@ describe("imagem", () => {
             await age(25)
             const update = vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar"))
             try {
-                expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 ficou(aram) para a próxima passada")
+                expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) não concluída(s)")
             } finally {
                 update.mockRestore()
             }
@@ -539,14 +542,31 @@ describe("imagem", () => {
             expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
             expect(files.has(key)).toBe(false)
         })
-        it("o mapa que o armazenamento recusou continua no aviso até sair", async () => {
+        const abandonedMap = async () => {
             const storageKey = `maps/${op()}`
-            files.set(storageKey, await drawing())
+            files.set(storageKey, Buffer.from("mapa"))
             await MapAssets.create({ campaignId: world.id, operation: op(), createdBy: U.gm, width: 1, height: 1, size: 1, mimeType: "image/png", state: "pending", storageKey, thumbnailKey: storageKey, origin: { source: { source: "media", id: "x" }, edit: NO_EDIT } })
+        }
+        it.each([
+            ["mapas", 41, 20, abandonedMap],
+            ["ambientações", 21, 10, async () => void (await abandoned("Solta"))],
+        ])("mais %s que o lote, com o armazenamento funcionando: aguardam a vez, sem aviso de falha", async (_, total, batch, add) => {
+            for (let i = 0; i < total; i++) await add()
+            await age(25)
+            const text = (removed: number, waiting: number) => `0 preparação(ões) de lugar retomada(s) · ${removed} envio(s) abandonado(s) removido(s)${waiting ? ` · ${waiting} aguardando a próxima passada` : ""}`
+            expect(await routine()).toBe(text(batch, total - batch))
+            expect(await routine()).toBe(text(batch, 1))
+            expect(await routine()).toBe(text(1, 0))
+            expect(await routine()).toBe(text(0, 0))
+            expect(files.size).toBe(0)
+        })
+        it("o mapa que o armazenamento recusou continua no aviso até sair", async () => {
+            await abandonedMap()
             await age(25)
             store.deleteFile.mockRejectedValueOnce(new Error("recusado"))
-            for (let i = 0; i < 2; i++) expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 ficou(aram)")
-            // A nova tentativa espera dez minutos.
+            expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) não concluída(s)")
+            // A nova tentativa espera dez minutos: até lá não há falha nova.
+            expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 0 envio(s) abandonado(s) removido(s) · 1 aguardando a próxima passada")
             await MapAssets.collection.updateMany({ campaignId: world.id }, { $set: { updatedAt: new Date(Date.now() - 660000) } })
             expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
             expect(await MapAssets.countDocuments({ campaignId: world.id })).toBe(0)

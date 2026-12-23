@@ -40,7 +40,8 @@ As medidas de recorte e cobertura são **frações da imagem inteira já girada*
   uma passada que perdeu a posse não apaga a imagem que outra concluiu, e o registro existe enquanto um arquivo ainda pode chegar. Parar não
   apaga arquivos: a passada em andamento percebe e limpa o que enviou. Se o servidor cair, a rotina de 1 minuto
   apaga o que ficou pendente há mais de um dia (`cleanPlaces`: ambientação e arquivo de mapa), sem depender de outro envio na campanha, e
-  informa no resultado o que removeu (só o registro que não existe mais) e o que ficou. Um arquivo que o armazenamento recusa vai para o fim
+  informa no resultado o que removeu (só o registro que não existe mais), a exclusão tentada que não terminou e, à parte, o que só aguarda a vez no
+  lote ou o prazo da nova tentativa. Um arquivo que o armazenamento recusa vai para o fim
   da fila e não segura os outros. Os envios em andamento e as imagens promovidas ficam.
 - `inspect.ts` usa a etapa "Detecção e conferência" do agente [Battlemaps](campaign-battlemaps.md): uma chamada por imagem, com o teto que o
   mestre autorizou para o lote. Consumo na origem `campaign-scene-prep`.
