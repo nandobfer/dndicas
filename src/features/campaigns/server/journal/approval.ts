@@ -145,7 +145,7 @@ function renamedSections(from: Outline, to: Outline): Map<string, string> {
         const count = (body: string[], row: string) => body.filter((one) => one === row).length
         // Cada seção serve de prova para uma só: ou o corpo dela não mudou (e há tantas iguais num texto quanto no outro), ou a correspondência vale vista dos dois lados.
         const already = ([path, body]: Body, row: string) => {
-            const equal = (all: Body[]) => all.filter((one) => one[1].join("\n") === body.join("\n")).length
+            const equal = (all: Body[]) => all.filter((one) => same(one[1], body)).length
             if (equal(restPeers) === equal(restOthers)) return true
             const twin = best(body, restPeers)
             return twin !== null && best(twin.body, restOthers)?.path === path && count(twin.body, row) >= count(body, row)

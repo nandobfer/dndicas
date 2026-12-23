@@ -649,9 +649,10 @@ describe("aprovação", () => {
     })
 
     it.each([
-        ["duas seções novas parecem a mesma antiga", ["Chuva.", "Garoa.", "Vento.", "Frio."], ["Garoa.", "Vento.", "Chuva."], ["Chuva.", "Frio."]],
-        ["não dá para saber qual seção já tinha a nota", ["Chuva.", "Garoa."], ["Vento.", "Garoa.", "Chuva."], ["Frio."]],
-    ])("nota que saiu do Arquivo renomeado, e %s: o aviso da outra ponte fica como estava", async (_, climate, patrols, newClimate) => {
+        ["duas seções novas parecem a mesma antiga", ["Garoa.", "Vento.", "## Clima", "Chuva.", "Garoa.", "Vento.", "Frio."], ["Garoa.", "Vento.", "Chuva.", "## Clima antigo", "Chuva.", "Frio."]],
+        ["não dá para saber qual seção já tinha a nota", ["Garoa.", "Vento.", "## Clima", "Chuva.", "Garoa."], ["Vento.", "Garoa.", "Chuva.", "## Clima antigo", "Frio."]],
+        ["Rondas tinha a nota só como linha de outro parágrafo", ["Garoa.\nVento.\nChuva."], ["Garoa.", "Vento.", "Chuva."]],
+    ])("nota que saiu do Arquivo renomeado, e %s: o aviso da outra ponte fica como estava", async (_, patrols, newPatrols) => {
         const [OPEN, CLOSED] = ["A ponte está aberta.", "A ponte está fechada."]
         const wants = (text: string) => {
             const base = story.cast!
@@ -662,8 +663,8 @@ describe("aprovação", () => {
             }
         }
         const both = ["Ponte norte.", "Ponte sul.", "Nota um.", "Nota dois."]
-        const shown = ["## Mercadores", "Boletim da manhã.", "Ponte norte.", OPEN, "## Arquivo", ...both, "Chuva.", "## Rondas", "Garoa.", "Vento.", "## Clima", ...climate].join("\n\n")
-        const draft = ["## Mercadores", "Boletim da manhã.", "Ponte sul.", OPEN, "## Arquivo antigo", ...both, "## Rondas antigas", ...patrols, "## Clima antigo", ...newClimate].join("\n\n")
+        const shown = ["## Mercadores", "Boletim da manhã.", "Ponte norte.", OPEN, "## Arquivo", ...both, "Chuva.", "## Rondas", ...patrols].join("\n\n")
+        const draft = ["## Mercadores", "Boletim da manhã.", "Ponte sul.", OPEN, "## Arquivo antigo", ...both, "## Rondas antigas", ...newPatrols].join("\n\n")
         const made = await addEntry({ title: "Mira", body: shown, visibility: party })
         const { book, note } = await library()
         wants(OPEN)
