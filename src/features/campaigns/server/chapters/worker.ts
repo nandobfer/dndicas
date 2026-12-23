@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import mongoose from "mongoose"
+import { defaults } from "@/features/ai/campaign-structurer"
 import { loadCampaignStructurer } from "@/features/ai/server/campaign-structurer"
 import { logger } from "@/lib/logger"
 import { chapterPreps, type ChapterPrepDoc } from "../../models/chapters"
@@ -50,13 +51,14 @@ async function work(doc: ChapterPrepDoc) {
     await leased(
         () => chapterPreps().updateOne(owner, { $set: { until: Date.now() + LEASE } }),
         async (signal) => {
-            let job: ChapterJob | undefined
+            // Vale desde já: se nem a configuração do agente puder ser lida, a falha é contada, e espera, como qualquer outra.
+            const job: ChapterJob = { doc, claim: doc.claim!, signal, settings: defaults }
             try {
-                const { settings } = await loadCampaignStructurer()
-                job = { doc, claim: doc.claim!, signal, settings }
+                job.settings = (await loadCampaignStructurer()).settings
                 await run(job)
             } catch (error) {
-                if (job && !(error instanceof LostLease) && !signal.aborted) await fail(job, error).catch(() => undefined)
+                if (error instanceof LostLease || signal.aborted) return
+                await fail(job, error).catch((reason: unknown) => logger.error({ module: "campaign-chapters", campaignId: doc.campaignId, chapterId: doc._id, reason: (reason as Error)?.name }, "Não foi possível registrar a falha da preparação de capítulo."))
             }
         },
     )
@@ -83,8 +85,8 @@ async function held(job: ChapterJob): Promise<boolean> {
 
 async function run(job: ChapterJob) {
     if (await held(job)) return
-    if (!job.doc.context) {
-        const { context, known } = await buildContext(job.doc)
+    if (!job.doc.context?.sources) {
+        const { context, known } = await buildContext(job.doc, job.settings)
         Object.assign(job.doc, { context, known })
         await commit(job, { context, known })
     }

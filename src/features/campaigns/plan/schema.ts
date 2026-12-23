@@ -39,6 +39,8 @@ export const planBlockSchema = z.strictObject({
     entryId: objectId.nullable(),
     /** Abordagens de uma situação ou formas de chegar a uma descoberta. */
     ways: z.array(way).max(L.ways),
+    /** Situações deste capítulo que vêm antes desta. Uma que saiu do capítulo é ignorada. */
+    requires: z.array(planId).max(L.blocks),
 })
 const minutes = z.number().int().min(1).max(L.minutes)
 /** O que uma sessão sugerida prevê. `covers` aponta, em ordem, para situações do capítulo e marcos da sessão. */

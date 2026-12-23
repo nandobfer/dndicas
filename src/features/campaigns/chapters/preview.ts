@@ -13,7 +13,7 @@ import { effectivePart, updatedPart, type ChapterPart, type PartContent, type Se
  */
 export type PartPlace = "new" | "same" | "changed" | "removed" | "lived"
 
-/** Como a parte está escrita no plano; é o que se compara para saber se o mestre mexeu nela. */
+/** Como a parte está escrita no plano; é o que se compara para saber se o mestre mexeu nela. `requires` fica de fora: não é texto dele. */
 export const blockMark = ({ section, title, text, entryId, ways }: PlanBlock) => JSON.stringify([section, title, text, entryId, ways.map((way) => [way.id, way.text, way.entryId])])
 export const milestoneMark = ({ title, summary, involved, requires, milestone }: PlanNode) => {
     const clause = (row: { id: string; text: string; entryIds: string[] }) => [row.id, row.text, row.entryIds]
@@ -75,6 +75,8 @@ export interface ChapterPreview {
     counts: { sheets: number; added: number; updated: number; sessions: number }
     /** Fichas que esperam o mestre dizer a quem se referem. */
     blocked: string[]
+    /** Sessões que esta divisão tiraria do plano e o que, em outro capítulo, está ligado a elas (títulos). */
+    tied: { session: string; by: string }[]
 }
 
 /** Sessões que a preparação pode reorganizar: as que ela criou e que ainda não aconteceram. */
@@ -92,11 +94,21 @@ export function previewChapter(content: PlanContent, chapterId: string, parts: r
     const updated = parts.filter((part) => part.status === "approved" && takesUpdate(part, places.get(part.id)!))
     const open = new Map(openSessions(content, chapterId).map((node) => [node.id, node]))
     const wanted = new Set(sessions.map((session) => session.id))
+    // A mesma conta da aplicação: vai para outro lugar a que, no plano, está antes da que passou a precedê-la.
+    const moved = new Set<string>()
+    let last = -1
+    for (const { id } of sessions) {
+        const order = open.get(id)?.order
+        if (order === undefined) continue
+        if (order < last) moved.add(id)
+        else last = order
+    }
+    const leaving = [...open.values()].filter((node) => !wanted.has(node.id))
     const changed = (session: SessionDraft) => {
         const node = open.get(session.id)
         const covers = node?.session?.covers ?? []
         const next = estimates.get(session.id)?.covers
-        return !node || node.title !== session.title || node.summary !== session.summary || (next ? JSON.stringify(covers) !== JSON.stringify(next) : covers.map((cover) => cover.id).join() !== session.covers.join())
+        return !node || moved.has(session.id) || node.title !== session.title || node.summary !== session.summary || (next ? JSON.stringify(covers) !== JSON.stringify(next) : covers.map((cover) => cover.id).join() !== session.covers.join())
     }
     const touched = sessions.filter(changed)
     return {
@@ -105,30 +117,40 @@ export function previewChapter(content: PlanContent, chapterId: string, parts: r
             ...added.map((part) => `add:${part.id}`),
             ...updated.map((part) => `update:${part.id}`),
             ...touched.map((session) => `session:${session.id}`),
-            ...[...open.keys()].filter((id) => !wanted.has(id)).map((id) => `join:${id}`),
+            ...leaving.map((node) => `join:${node.id}`),
         ],
         counts: { sheets: sheets.filter((part) => part.target === "new").length, added: added.length, updated: updated.length, sessions: touched.length },
         blocked: sheets.filter((part) => part.target === null).map((part) => part.id),
+        tied: tiedSessions(content, chapterId, leaving),
     }
 }
 
 /**
- * O que não é deste capítulo e mudou entre dois planos: precisa ser vazio. Vale para os outros itens, a ordem deles, os caminhos
- * que não tocam o capítulo, os arcos, a história e o momento atual. `joined`: sessão que deixou de existir → a que ficou com o
- * conteúdo dela; quem apontava para a primeira passa a apontar para a segunda, e só isso pode mudar lá fora.
+ * Sessões que sairiam do plano e a que algo de outro capítulo está ligado, por exigência, escolha ou caminho. Tirá-las mudaria esse
+ * outro capítulo, então a divisão não pode ser aplicada.
  */
-export function changedOutside(before: PlanContent, after: PlanContent, chapterId: string, joined: ReadonlyMap<string, string> = new Map()): string[] {
-    const moved = (id: string) => joined.get(id) ?? id
-    const redirected = (node: PlanNode): PlanNode => ({
-        ...node,
-        requires: node.requires.map((group) => ({ ...group, nodeIds: group.nodeIds.some((id) => joined.has(id)) ? [...new Set(group.nodeIds.map(moved))] : group.nodeIds })),
-        milestone: node.milestone && { ...node.milestone, choices: node.milestone.choices.map((choice) => ({ ...choice, targetId: choice.targetId && moved(choice.targetId) })) },
+function tiedSessions(content: PlanContent, chapterId: string, leaving: readonly PlanNode[]): ChapterPreview["tied"] {
+    const tree = planTree(content)
+    const inside = new Set(tree.subtreeOf(chapterId).map((node) => node.id))
+    return leaving.flatMap((session) => {
+        const linked = [
+            ...content.nodes.filter((node) => node.requires.some((group) => group.nodeIds.includes(session.id)) || node.milestone?.choices.some((choice) => choice.targetId === session.id)).map((node) => node.id),
+            ...content.paths.flatMap((path) => (path.from === session.id ? [path.to] : path.to === session.id ? [path.from] : [])),
+        ]
+        return [...new Set(linked)].filter((id) => !inside.has(id)).map((id) => ({ session: session.title, by: tree.byId.get(id)!.title }))
     })
+}
+
+/**
+ * O que não é deste capítulo e mudou entre dois planos: precisa ser vazio. Vale para os outros itens, a ordem deles, os caminhos que
+ * não ficam inteiros dentro do capítulo, os arcos, a história e o momento atual.
+ */
+export function changedOutside(before: PlanContent, after: PlanContent, chapterId: string): string[] {
     const inside = new Set([...planTree(before).subtreeOf(chapterId), ...planTree(after).subtreeOf(chapterId)].map((node) => node.id))
     const outside = (content: PlanContent) =>
         new Map<string, string>([
-            ...content.nodes.filter((node) => !inside.has(node.id)).map((node) => [node.id, JSON.stringify(redirected(node))] as const),
-            ...content.paths.filter((path) => !inside.has(path.from) && !inside.has(path.to)).map((path) => [path.id, JSON.stringify(path)] as const),
+            ...content.nodes.filter((node) => !inside.has(node.id)).map((node) => [node.id, JSON.stringify(node)] as const),
+            ...content.paths.filter((path) => !inside.has(path.from) || !inside.has(path.to)).map((path) => [path.id, JSON.stringify(path)] as const),
             ["arcs", JSON.stringify(content.arcs)],
             ["story", JSON.stringify(content.story)],
             ["now", JSON.stringify(content.currentNodeId)],

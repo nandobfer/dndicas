@@ -3,7 +3,7 @@ import { estimateOf, isLived, mergeCommands, mergeSessions, moveCommands, moveSe
 import type { SessionDraft } from "@/features/campaigns/chapters/types"
 import { applyPlan } from "@/features/campaigns/plan/commands"
 import type { PlanBlock, PlanCommand } from "@/features/campaigns/plan/schema"
-import type { PlanContent } from "@/features/campaigns/plan/types"
+import type { PlanContent, PlanNode } from "@/features/campaigns/plan/types"
 import { add, all, any, childrenOf, connect, node, P, plan, update } from "../plan/build"
 
 const unit = (id: string, minutes = 60, over: Partial<SessionUnit> = {}): SessionUnit => ({ id, title: id, minutes, stop: 1, requires: [], ...over })
@@ -70,7 +70,7 @@ describe("mexer nas sessões da proposta", () => {
 })
 
 describe("mexer nas sessões do plano", () => {
-    const block = (name: string): PlanBlock => ({ id: P(name), section: "situation", title: name, text: "", entryId: null, ways: [] })
+    const block = (name: string, ...requires: string[]): PlanBlock => ({ id: P(name), section: "situation", title: name, text: "", entryId: null, ways: [], requires: requires.map(P) })
     const session = (minutes: number | null, ...covers: string[]) => ({ minutes, size: "medium" as const, covers: covers.map((id) => ({ id: P(id), minutes: minutes && minutes / covers.length })) })
     const base = (...more: PlanCommand[]) =>
         plan(
@@ -105,6 +105,21 @@ describe("mexer nas sessões do plano", () => {
         expect(node(after, "m2").requires).toEqual([])
     })
 
+    it("unir guarda todas as dependências; se não couberem, recusa em vez de descartar", () => {
+        const names = Array.from({ length: 24 }, (_, i) => `d${i}`)
+        const before = (first: PlanNode["requires"], second: PlanNode["requires"]) => base(...names.map((name) => add(name, "milestone", "fim")), update("s1", { requires: first }), update("s2", { requires: second }))
+        const merged = (content: PlanContent) => node(run(content, mergeCommands(content, P("s1"))), "s1").requires
+        // Doze grupos "todos" dizem o mesmo que um só; o "qualquer um" continua à parte.
+        const must = names.slice(0, 12).map((name) => all(name))
+        expect(merged(before(must.slice(0, 6), [...must.slice(6), any("d20", "d21")]))).toEqual([all(...names.slice(0, 12)), any("d20", "d21")])
+        // Doze escolhas diferentes não cabem em dez grupos.
+        const choices = Array.from({ length: 12 }, (_, i) => any(names[i * 2]!, names[i * 2 + 1]!))
+        const full = before(choices.slice(0, 6), choices.slice(6))
+        expect(() => mergeCommands(full, P("s1"))).toThrow("grupos de dependências")
+        const long = base(update("s1", { summary: "a".repeat(3000) }), update("s2", { summary: "b".repeat(3000) }))
+        expect(() => mergeCommands(long, P("s1"))).toThrow("resumos")
+    })
+
     it("dividir leva marcos e saídas para a nova e soma os tempos de cada parte", () => {
         const before = base(connect("s1", "s3"))
         expect(sessionUnits(before, P("s1")).map((row) => row.title)).toEqual(["sit1", "m1"])
@@ -125,6 +140,11 @@ describe("mexer nas sessões do plano", () => {
         const before = base(update("s3", { requires: [all("m2")] }))
         expect(childrenOf(run(before, moveCommands(before, P("s2"), -1)), "cap")).toEqual(["s2", "s1", "s3"])
         expect(() => moveCommands(before, P("s3"), -1)).toThrow(/s3|m2/)
+        // A dependência entre situações vale igual, e a que saiu do capítulo não prende ninguém.
+        const chained = base(update("cap", { brief: [block("sit1"), block("sit2", "sit1"), block("sit3", "saiu")] }))
+        expect(() => moveCommands(chained, P("s2"), -1)).toThrow("“sit2” depende de “sit1”")
+        expect(() => moveCommands(chained, P("s1"), 1)).toThrow("“sit2” depende de “sit1”")
+        expect(moveCommands(chained, P("s3"), -1)).toHaveLength(1)
         expect(() => moveCommands(before, P("s1"), -1)).toThrow("primeira sessão")
     })
 

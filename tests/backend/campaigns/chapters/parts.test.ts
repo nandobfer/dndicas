@@ -13,7 +13,7 @@ const seg = (text: string) => ({ text, origin: "ai" as const, sources: [] })
 const content = (title: string, over: Partial<PartContent> = {}): PartContent => ({ ...emptyPart(title), ...over })
 const part = (name: string, over: Partial<ChapterPart> = {}): ChapterPart => ({ id: P(name), kind: "block", section: "situation", machine: content(name), edit: null, update: null, news: false, alerts: [], status: "pending", locked: false, target: "new", options: [], last: null, ...over })
 const draft = (title: string, over: Partial<PartDraft> = {}, body: Partial<PartContent> = {}): PartDraft => ({ id: null, kind: "block", section: "situation", content: content(title, body), alerts: [], target: "new", options: [], ...over })
-const block = (name: string, over: Partial<PlanBlock> = {}): PlanBlock => ({ id: P(name), section: "situation", title: name, text: "", entryId: null, ways: [], ...over })
+const block = (name: string, over: Partial<PlanBlock> = {}): PlanBlock => ({ id: P(name), section: "situation", title: name, text: "", entryId: null, ways: [], requires: [], ...over })
 const create = (row: PartDraft) => `novo:${row.content.title}`
 
 describe("preparar o capítulo de novo", () => {
@@ -89,6 +89,29 @@ describe("onde cada parte está no plano", () => {
         expect(preview.changes).toEqual([`use:${P("duque")}`, `sheet:${P("guilda")}`, `use:${P("torre")}`, `add:${P("nova")}`, `update:${P("igual")}`, `update:${P("m")}`, `session:${P("s")}`])
         expect(preview.counts).toEqual({ sheets: 1, added: 1, updated: 2, sessions: 1 })
     })
+
+    it("trocar só a ordem das sessões também é mudança", () => {
+        const session = { minutes: null, size: null, covers: [] }
+        const divided = plan(add("cap", "chapter"), ...["s1", "s2", "s3"].map((name) => add(name, "session", "cap", { session })))
+        const order = (...names: string[]) => previewChapter(divided, P("cap"), [], names.map((name) => ({ id: P(name), title: name, summary: "", covers: [] }))).changes
+        expect(order("s1", "s2", "s3")).toEqual([])
+        expect(order("s2", "s1", "s3")).toEqual([`session:${P("s1")}`])
+        expect(order("s3", "s1", "s2")).toEqual([`session:${P("s1")}`, `session:${P("s2")}`])
+        // Uma sessão nova no meio não muda o lugar das outras.
+        expect(order("s1", "nova", "s2", "s3")).toEqual([`session:${P("nova")}`])
+    })
+
+    it("acusa a sessão que sairia e está ligada a outro capítulo", () => {
+        const session = { minutes: null, size: null, covers: [] }
+        const choice = { conditions: [], choices: [{ id: P("op"), text: "Voltar", entryIds: [], targetId: P("s2") }], consequences: [] }
+        const linked = (...more: Parameters<typeof plan>) => plan(add("cap", "chapter"), add("s1", "session", "cap", { session }), add("s2", "session", "cap", { session }), add("dentro", "milestone", "cap"), add("fora", "chapter"), add("marco", "milestone", "fora"), ...more)
+        const tied = (content: ReturnType<typeof plan>) => previewChapter(content, P("cap"), [], [{ id: P("s1"), title: "s1", summary: "", covers: [] }]).tied
+        expect(tied(linked(connect("s1", "s2"), update("dentro", { requires: [all("s2")] })))).toEqual([])
+        expect(tied(linked(connect("s1", "fora")))).toEqual([])
+        expect(tied(linked(update("fora", { requires: [all("s2")] })))).toEqual([{ session: "s2", by: "fora" }])
+        expect(tied(linked(update("marco", { milestone: choice })))).toEqual([{ session: "s2", by: "marco" }])
+        expect(tied(linked(connect("s2", "fora")))).toEqual([{ session: "s2", by: "fora" }])
+    })
 })
 
 describe("unidades das sessões", () => {
@@ -144,5 +167,8 @@ describe("os outros capítulos", () => {
         expect(changedOutside(base, applyPlan(base, [connect("dois", "tres")]), P("um"))).toHaveLength(1)
         expect(changedOutside(base, applyPlan(base, [{ type: "set-current", id: P("um") }]), P("um"))).toEqual(["now"])
         expect(changedOutside(base, applyPlan(base, [update("um", { title: "outro" })]), P("um"))).toEqual([P("um")])
+        // Nem a troca de uma sessão por outra do capítulo passa despercebida, se quem muda é de fora.
+        const sessions = applyPlan(base, [add("s1", "session", "um"), add("s2", "session", "um"), update("quatro", { requires: [all("s2")] })])
+        expect(changedOutside(sessions, applyPlan(sessions, [update("quatro", { requires: [all("s1")] }), { type: "remove", id: P("s2") }]), P("um"))).toEqual([P("quatro")])
     })
 })

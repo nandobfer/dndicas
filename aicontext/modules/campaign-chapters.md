@@ -14,7 +14,7 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 | `campaign_chapter_preps` (`models/chapters.ts`) | Uma por capítulo (`_id` = id do capítulo): escolhas, estado, `revision`, `generation`, posse, lote, contexto congelado, divisões em sessões e impactos |
 | `campaign_chapter_parts` | Cada parte da proposta: `machine`, `edit`, `update`, decisão, bloqueio e `last` (como ela ficou no plano da última vez) |
 | `campaign_structure_stages` | Respostas da IA, as mesmas da estruturação: pedido igual não é pago duas vezes |
-| `PlanNode.brief` (capítulo) | O capítulo aplicado: até 40 trechos `{ id, section, title, text, entryId, ways }` e 100 mil caracteres ao todo |
+| `PlanNode.brief` (capítulo) | O capítulo aplicado: até 40 trechos `{ id, section, title, text, entryId, ways, requires }` e 100 mil caracteres ao todo |
 | `PlanNode.session` (sessão) | `{ minutes, size, covers }`: tempo ou tamanho, e as situações e marcos previstos |
 | `campaign_plans.pacing` | Duração e ritmo escolhidos da última vez. Fica **fora do conteúdo versionado** |
 
@@ -30,9 +30,13 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 - `sessions.ts`: `suggest` propõe até duas divisões, na ordem da história; `mergeSessions` mantém o id da primeira, `splitSession` cria um e `moveSession` recusa
   ordem que quebre dependência. As versões para o plano aplicado (`mergeCommands`, `splitCommands`, `moveCommands`) devolvem comandos do
   `applyPlan`. Sessão vivida ou do "Agora" não se une, divide nem muda de lugar.
+- A dependência entre situações vai para o plano (`requires` do trecho), então a ordem também é conferida depois de aplicar. Unir não descarta
+  nada: grupos de dependências equivalentes viram um, e o que passar do limite do plano é recusado com o motivo.
 - A IA estima minutos por situação e marco; **o servidor soma e divide**. Sem duração informada, a divisão segue os pontos de parada e a
   tela mostra curta, média ou longa, nunca horas.
 - `preview.ts`: o que aplicar muda. **A tela e o servidor usam a mesma função**; `changedOutside` acha o que mudaria fora do capítulo.
+  Trocar só a ordem das sessões é mudança. `tied` lista as sessões que sairiam do plano e a que outro capítulo está ligado: nesse caso não se
+  aplica, porque tirar a sessão mudaria a dependência, a escolha ou o caminho do outro.
 - `impacts.ts`: capítulos que compartilham pessoas ou lugares, dependem deste ou foram apontados pela IA. Já preparado: "pode precisar de
   revisão". Só estruturado: "vai usar isto quando for preparado".
 - `merge.ts` e `adopt.ts`: nova rodada. Parte não mexida acompanha a versão nova; a que o mestre mudou, na proposta **ou no plano**, fica e
@@ -44,8 +48,10 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 - O trecho das fontes vem das páginas que o capítulo cita, ampliadas para a seção do livro. O mestre corrige antes de gastar. Do resto dos
   materiais entram só os fatos já pagos na estruturação.
 - O contexto (`context.ts`) é **congelado no começo da rodada**, em blocos separados: o que aconteceu (publicado), a situação de agora, o rascunho
-  do mestre à parte, o que ele escreveu ou bloqueou, o plano e o grupo. A retomada repete os mesmos pedidos. O plano só é comparado de novo ao
-  gravar a proposta.
+  do mestre à parte, o que ele escreveu ou bloqueou, o plano, o grupo e as fontes (nome dos materiais, páginas lidas, fatos já pagos e
+  divergências decididas). Renomear um material no meio não paga a leitura de novo. A retomada repete os mesmos pedidos. O plano só é comparado de novo ao
+  gravar a proposta, e nesse momento o acesso do mestre e a campanha ativa são conferidos de novo, mesmo com todas as respostas já guardadas.
+- Toda falha conta como tentativa, espera e, no fim, para com motivo, inclusive a de ler a configuração do agente.
 - Descoberta precisa de duas formas que não dependam da mesma pista. Com uma só, há um pedido complementar; se não bastar, fica o aviso
   "Só um caminho leva a esta descoberta".
 - No lote, um capítulo espera pelos anteriores de que depende. Se um deles falha ou é parado, este segue com o que o plano já tem e avisa

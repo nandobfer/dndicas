@@ -185,6 +185,10 @@ function Review({ campaign, navigation, chapterId, chapters, actions, drafts, se
                 <ApplyDialog
                     pending={actions.busy}
                     onClose={() => setApplying(false)}
+                    onSessions={() => {
+                        setApplying(false)
+                        go({ tab: "sessoes", proposal: null })
+                    }}
                     onConfirm={async () => {
                         const result = await actions.apply(chapterId, run.revision, dto.planRevision, dto.preview.changes)
                         // Num conflito a proposta é relida e a lista na tela já é a nova: ele confere e confirma de novo.
@@ -250,10 +254,10 @@ function Names({ title, names }: { title: string; names: readonly string[] }) {
 }
 
 /** Mostra tudo o que muda antes de mudar. A lista confirmada vai junto: se o servidor chegar a outra, nada é gravado. */
-function ApplyDialog({ pending, onConfirm, onClose }: { pending: boolean; onConfirm: () => Promise<void>; onClose: () => void }) {
+function ApplyDialog({ pending, onConfirm, onSessions, onClose }: { pending: boolean; onConfirm: () => Promise<void>; onSessions: () => void; onClose: () => void }) {
     const { dto, parts, drafts, open } = useChapter()
     const { tree } = useTimeline()
-    const { changes, blocked } = dto.preview
+    const { changes, blocked, tied } = dto.preview
     const sessions = new Map((dto.options.find((option) => option.id === dto.chosen)?.sessions ?? []).map((session) => [session.id, session.title]))
     const of = (...actions: string[]) => changes.flatMap((change) => (actions.includes(change.slice(0, change.indexOf(":"))) ? [change.slice(change.indexOf(":") + 1)] : []))
     const name = (id: string) => (parts.has(id) ? partName(parts.get(id)!) : (tree.byId.get(id)?.title ?? "Item removido"))
@@ -272,6 +276,19 @@ function ApplyDialog({ pending, onConfirm, onClose }: { pending: boolean; onConf
                 }}
             >
                 <Names title="Esperam a sua escolha" names={blocked.map(name)} />
+            </ConfirmDialog>
+        )
+    if (tied.length)
+        return (
+            <ConfirmDialog
+                open
+                onOpenChange={(next) => !next && onClose()}
+                title="Esta divisão mexeria em outro capítulo"
+                description="Uma sessão que sairia do plano está ligada a algo de fora deste capítulo. Escolha uma divisão que a mantenha ou mude a ligação na linha do tempo."
+                confirmLabel="Ver as sessões"
+                onConfirm={onSessions}
+            >
+                <Names title="Ligações" names={tied.map((row) => `“${row.session}” com “${row.by}”`)} />
             </ConfirmDialog>
         )
     return (

@@ -22,7 +22,7 @@ export class PlanError extends Error {
 
 export const EMPTY_PLAN: PlanContent = { nodes: [], paths: [], arcs: [], currentNodeId: null, story: null }
 /** Plano ou versão de antes da DND-128 e da DND-129: completa o que faltava, sem migração. */
-export const completePlan = (stored: StoredPlanContent): PlanContent => ({ nodes: stored.nodes.map((node) => ({ ...node, levels: node.levels ?? null, brief: node.brief ?? [], session: node.session ?? null })), paths: stored.paths, arcs: stored.arcs, currentNodeId: stored.currentNodeId, story: stored.story ?? null })
+export const completePlan = (stored: StoredPlanContent): PlanContent => ({ nodes: stored.nodes.map((node) => ({ ...node, levels: node.levels ?? null, brief: (node.brief ?? []).map((block) => ({ ...block, requires: block.requires ?? [] })), session: node.session ?? null })), paths: stored.paths, arcs: stored.arcs, currentNodeId: stored.currentNodeId, story: stored.story ?? null })
 export const EMPTY_MILESTONE: PlanMilestone = { conditions: [], choices: [], consequences: [] }
 const BLANK: Required<Omit<PlanChanges, "title">> = { summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null, levels: null, brief: [], session: null }
 

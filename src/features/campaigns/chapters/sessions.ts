@@ -95,7 +95,11 @@ export function suggest(ordered: readonly SessionUnit[], { minutes, pace }: Plan
 }
 
 const wrong = (message: string) => new PlanError("INVALID_PLAN", message)
-const joined = (a: string, b: string, max: number) => [a.trim(), b.trim()].filter(Boolean).join("\n\n").slice(0, max)
+const joined = (a: string, b: string, max: number) => {
+    const text = [a.trim(), b.trim()].filter(Boolean).join("\n\n")
+    if (text.length > max) throw new PlanError("PLAN_LIMIT", `Os resumos das duas sessões, juntos, passam de ${max} caracteres. Encurte um deles antes de unir.`)
+    return text
+}
 
 /* ------------------------------------------------------------------ na proposta */
 
@@ -247,6 +251,25 @@ const without = (groups: PlanNode["requires"], ids: ReadonlySet<string>): PlanNo
         return !left.length || (group.mode === "any" && left.length < group.nodeIds.length) ? [] : [{ ...group, nodeIds: left }]
     })
 
+/** Cabe no limite do plano ou não une: nada some sem o mestre saber. */
+function fits<T>(list: T[], max: number, what: string): T[] {
+    if (list.length > max) throw new PlanError("PLAN_LIMIT", `Juntas, as duas sessões passam de ${max} ${what}. Tire alguns de uma delas ou deixe as sessões separadas.`)
+    return list
+}
+
+/** As exigências das duas sessões, sem perder nenhuma. Acima do limite, os grupos “todos” viram um só e saem os repetidos: o sentido é o mesmo. */
+function bothRequires(groups: PlanNode["requires"]): PlanNode["requires"] {
+    if (groups.length <= PLAN_LIMITS.groups) return groups
+    const must = [...new Set(groups.flatMap((group) => (group.mode === "all" || group.nodeIds.length === 1 ? group.nodeIds : [])))]
+    const known = new Set<string>()
+    const choices = groups.filter((group) => {
+        const key = [...group.nodeIds].sort().join()
+        return group.mode === "any" && !group.nodeIds.some((id) => must.includes(id)) && !known.has(key) && known.add(key)
+    })
+    const all = Array.from({ length: Math.ceil(must.length / PLAN_LIMITS.requires) }, (_, i) => ({ mode: "all" as const, nodeIds: must.slice(i * PLAN_LIMITS.requires, (i + 1) * PLAN_LIMITS.requires) }))
+    return fits([...all, ...choices], PLAN_LIMITS.groups, "grupos de dependências")
+}
+
 /** Une a sessão com a seguinte. A primeira continua a mesma; o que era da segunda, e o que apontava para ela, passa para a primeira. */
 export function mergeCommands(content: PlanContent, id: string): PlanCommand[] {
     const first = openSession(content, id)
@@ -288,9 +311,9 @@ export function absorbCommands(content: PlanContent, first: PlanNode, second: Pl
         if (node.milestone?.choices.some((choice) => choice.targetId === second.id)) changes.milestone = { ...node.milestone, choices: node.milestone.choices.map((choice) => (choice.targetId === second.id ? { ...choice, targetId: within ? null : first.id } : choice)) }
         return Object.keys(changes).length ? [{ type: "update", id: node.id, changes }] : []
     })
-    const requires = without([...first.requires, ...second.requires], inside)
+    const requires = bothRequires(without([...first.requires, ...second.requires], inside))
     const [a, b] = [first.session, second.session]
-    const covers = [...(a?.covers ?? []), ...(b?.covers ?? [])].slice(0, PLAN_LIMITS.covers)
+    const covers = fits([...(a?.covers ?? []), ...(b?.covers ?? [])], PLAN_LIMITS.covers, "situações e marcos")
     const minutes = a?.minutes && b?.minutes ? Math.min(PLAN_LIMITS.minutes, a.minutes + b.minutes) : null
     const bigger = [a?.size, b?.size].filter((size) => size !== undefined && size !== null).sort((x, y) => SESSION_SIZES.indexOf(y) - SESSION_SIZES.indexOf(x))[0] ?? null
     return [
@@ -304,11 +327,11 @@ export function absorbCommands(content: PlanContent, first: PlanNode, second: Pl
             changes: {
                 summary: joined(first.summary, second.summary, PLAN_LIMITS.text),
                 status: first.status === "prepared" && second.status === "prepared" ? "prepared" : "suggested",
-                involved: [...new Set([...first.involved, ...second.involved])].slice(0, PLAN_LIMITS.involved),
+                involved: fits([...new Set([...first.involved, ...second.involved])], PLAN_LIMITS.involved, "envolvidos"),
                 arcIds: [...new Set([...first.arcIds, ...second.arcIds])],
                 sceneId: first.sceneId ?? second.sceneId,
                 imageId: first.imageId ?? second.imageId,
-                requires: requires.slice(0, PLAN_LIMITS.groups),
+                requires,
                 session: a || b ? { minutes, size: minutes ? sizeOf(minutes) : resized(bigger, 1), covers } : null,
             },
         },
@@ -337,6 +360,20 @@ export function splitCommands(content: PlanContent, id: string, at: number, adde
     ]
 }
 
+/** Situações previstas numa sessão anterior à daquilo de que dependem. */
+function lateSituations(content: PlanContent, chapterId: string | null): { key: string; text: string }[] {
+    const tree = planTree(content)
+    const brief = (chapterId && tree.byId.get(chapterId)?.brief) || []
+    const titles = new Map(brief.map((block) => [block.id, block.title || "Situação"]))
+    const at = new Map(
+        tree
+            .childrenOf(chapterId)
+            .filter((node) => node.kind === "session")
+            .flatMap((node, i) => (node.session?.covers ?? []).map((cover) => [cover.id, i] as const)),
+    )
+    return brief.flatMap(({ id, requires }) => requires.flatMap((need) => (titles.has(need) && at.has(id) && at.has(need) && at.get(need)! > at.get(id)! ? [{ key: `${id}:${need}`, text: `“${titles.get(id)}” depende de “${titles.get(need)}”, que ficaria numa sessão depois.` }] : [])))
+}
+
 /** Troca a sessão de lugar com a vizinha. Recusa a ordem que quebra uma dependência e diz qual. */
 export function moveCommands(content: PlanContent, id: string, step: -1 | 1): PlanCommand[] {
     const session = openSession(content, id)
@@ -348,7 +385,9 @@ export function moveCommands(content: PlanContent, id: string, step: -1 | 1): Pl
     const commands: PlanCommand[] = [{ type: "move", id, parentId: session.parentId, index: other.order }]
     const late = (plan: PlanContent) => planIssues(plan).filter((issue) => issue.kind === "late")
     const known = new Set(late(content).map((issue) => issue.nodeId))
-    const broken = late(applyPlan(content, commands)).find((issue) => !known.has(issue.nodeId))
+    const after = applyPlan(content, commands)
+    const before = new Set(lateSituations(content, session.parentId).map((row) => row.key))
+    const broken = late(after).find((issue) => !known.has(issue.nodeId)) ?? lateSituations(after, session.parentId).find((row) => !before.has(row.key))
     if (broken) throw new PlanError("IMPOSSIBLE_DEPENDENCY", broken.text)
     return commands
 }

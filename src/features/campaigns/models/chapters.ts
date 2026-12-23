@@ -2,6 +2,8 @@ import mongoose from "mongoose"
 import type { ChapterPartKind, ChapterStage } from "../chapters/constants"
 import type { ChapterPart, PlanPacing, SessionOption } from "../chapters/types"
 import type { PlanSection } from "../plan/constants"
+import type { Source } from "../server/structure/blocks"
+import type { Fact, Reading } from "../server/structure/reading"
 import type { StructureFailure, StructureFreedom, StructureState } from "../structure/constants"
 
 /**
@@ -34,6 +36,11 @@ export type ChapterContext = {
     chapters: { id: string; title: string }[]
     /** Marcos deste capítulo e dos anteriores, na ordem. `own`: deste capítulo e ainda por acontecer. */
     milestones: { id: string; title: string; own: boolean }[]
+    /**
+     * As fontes como estavam: nome, categoria e ordem de cada material, as páginas já lidas do trecho, e o que a estruturação e as
+     * divergências decididas dizem do resto. Tudo isto entra no texto dos pedidos.
+     */
+    sources: { materials: (Source & { parts: number[] })[]; gaps: { materialId: string; parts: number }[]; facts: Fact[]; rules: string; decisions: Reading["context"]["decisions"] }
 }
 
 export type ChapterPrepDoc = {

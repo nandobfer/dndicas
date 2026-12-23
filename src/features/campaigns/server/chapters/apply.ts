@@ -100,9 +100,10 @@ function blockOf(part: StoredPart, content: PartContent, resolve: Resolve): Plan
         text: fitted(content.title, textOf(content.segments), resolve, PLAN_LIMITS.block),
         entryId: entryOf(content.entry),
         ways: content.ways.slice(0, PLAN_LIMITS.ways).map((way) => ({ id: way.id, text: fitted(content.title, way.text, resolve, PLAN_LIMITS.way), entryId: entryOf(way.entry) })),
+        requires: part.section === "situation" ? [...new Set(content.requires)] : [],
     }
 }
-const BLOCK_FIELDS = { title: "title", segments: "text", entry: "entryId", ways: "ways" } as const satisfies Partial<Record<keyof PartContent, keyof PlanBlock>>
+const BLOCK_FIELDS = { title: "title", segments: "text", entry: "entryId", ways: "ways", requires: "requires" } as const satisfies Partial<Record<keyof PartContent, keyof PlanBlock>>
 /** Numa atualização, só o que mudou: o resto do bloco fica como o mestre o deixou no plano. */
 const updatedBlock = (before: PlanBlock, next: PlanBlock, update: Partial<PartContent>): PlanBlock => ({ ...before, ...Object.fromEntries(Object.entries(BLOCK_FIELDS).flatMap(([key, field]) => (key in update ? [[field, next[field]]] : []))) })
 
@@ -152,7 +153,8 @@ export function planWithChapter(before: PlanContent, chapterId: string, { parts,
         const covers = new Set((node(id)!.session?.covers ?? []).map((cover) => cover.id))
         const shared = (row: (typeof sessions)[number]) => row.covers.filter((cover) => covers.has(cover)).length
         const holder = sessions.reduce((a, b) => (shared(b) > shared(a) ? b : a))
-        run(...absorbCommands(plan, node(holder.id)!, node(id)!))
+        // O resumo da sessão que fica vem da proposta, logo abaixo: o da que sai não conta para o limite.
+        run(...absorbCommands(plan, node(holder.id)!, { ...node(id)!, summary: "" }))
         joined.set(id, holder.id)
     }
 
@@ -187,8 +189,8 @@ export function planWithChapter(before: PlanContent, chapterId: string, { parts,
 }
 
 /** Se algo de fora do capítulo mudou, nada é gravado. */
-export function assertOnlyChapter(before: PlanContent, after: PlanContent, chapterId: string, joined: ReadonlyMap<string, string> = new Map()) {
-    if (changedOutside(before, after, chapterId, joined).length) throw new DomainError(409, "Aplicar mudaria algo fora deste capítulo, então nada foi gravado. Prepare o capítulo de novo.", "CHAPTER_SCOPE")
+export function assertOnlyChapter(before: PlanContent, after: PlanContent, chapterId: string) {
+    if (changedOutside(before, after, chapterId).length) throw new DomainError(409, "Aplicar mudaria algo fora deste capítulo, então nada foi gravado. Prepare o capítulo de novo.", "CHAPTER_SCOPE")
 }
 
 /** A parte depois de aplicada, com a marca de como ficou no plano. */
@@ -219,8 +221,9 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         if (chapter.entryId) throw new DomainError(409, "Este capítulo já aconteceu e não muda mais.", "PLAN_LIVED")
 
         const state = await chapterState(doc, before, session)
-        const { changes, blocked, counts } = state.preview
+        const { changes, blocked, tied, counts } = state.preview
         if (blocked.length) throw new DomainError(409, "Escolha a quem cada ficha se refere antes de aplicar.", "AMBIGUOUS")
+        if (tied.length) throw new DomainError(409, `Nada foi gravado: “${tied[0]!.by}”, de fora deste capítulo, está ligado à sessão “${tied[0]!.session}”, que sairia nesta divisão. Escolha uma divisão que a mantenha ou mude essa ligação no plano.`, "CHAPTER_SCOPE")
         if (changes.length !== expected.length || changes.some((change) => !expected.includes(change))) throw chapterConflict()
         if (!changes.length) throw new DomainError(400, "Não há nada novo para aplicar.", "NOTHING_TO_APPLY")
         if (counts.sheets > L.sheets) throw new DomainError(400, `Uma aplicação cria até ${L.sheets} fichas. Recuse algumas e prepare de novo depois.`, "CHAPTER_LIMIT")
@@ -234,7 +237,7 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
                 throw error instanceof PlanError ? new DomainError(400, error.message, error.code) : error
             }
         })()
-        assertOnlyChapter(before, after, chapterId, joined)
+        assertOnlyChapter(before, after, chapterId)
         await checkReferences(own, before, after, session)
         const lastVersion = await snapshot(viewer, plan.lastVersion + 1, "auto", before, session)
         await storePlan(viewer, plan, after, { operation: `chapter:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion }, session)

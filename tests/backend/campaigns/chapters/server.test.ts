@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import AuditLog from "@/core/database/audit-log"
+import { defaults } from "@/features/ai/campaign-structurer"
+import { moveCommands } from "@/features/campaigns/chapters/sessions"
 import type { ChapterDto, ChapterEstimateDto, ChaptersDto } from "@/features/campaigns/chapters/dto"
 import { CampaignModel } from "@/features/campaigns/models"
 import { chapterParts, chapterPreps } from "@/features/campaigns/models/chapters"
 import { JournalEntries, JournalStates } from "@/features/campaigns/models/journal"
+import { materials } from "@/features/campaigns/models/materials"
 import { structureStages } from "@/features/campaigns/models/structure"
 import { CampaignPlans, CampaignPlanVersions, type CampaignPlanDoc } from "@/features/campaigns/models/plan"
 import { Characters } from "@/features/campaigns/models/preparation"
@@ -29,12 +32,14 @@ vi.mock("@/lib/storage/s3", async () => (await import("../world/mocks")).storage
 vi.mock("@/features/auth/server/actor", async () => (await import("../world/mocks")).actor)
 vi.mock("@/lib/ai/stream", async () => (await import("./mocks")).stream)
 vi.mock("@/features/ai/server/campaign-structurer", async () => (await import("./mocks")).structurer)
-// Quem ainda pode jogar vem do Perfix; aqui, todos.
-vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => Object.values(U) }))
+// Quem ainda pode jogar vem do Perfix; aqui, todos, até o caso dizer que não.
+const access = vi.hoisted(() => ({ lost: false }))
+vi.mock("@/features/campaigns/server/table-realtime", async (original) => ({ ...(await original<object>()), authorizedUsers: async () => (access.lost ? [] : Object.values(U)) }))
 
 setupWorld()
 beforeEach(async () => {
     resetChapters()
+    access.lost = false
     holdChapterWorker(true)
     await Promise.all([chapterPreps().deleteMany({}), chapterParts().deleteMany({}), structureStages().deleteMany({}), AuditLog.deleteMany({}), AiConsumption.deleteMany({})])
     // Os ids do plano são os mesmos em todos os casos.
@@ -490,14 +495,56 @@ describe("sessões", () => {
         const sessions = planTree(await content()).childrenOf(CRYPT)
         expect(sessions.length).toBeGreaterThan(1)
         const lost = sessions[1]!
-        await mutate({ type: "add", id: P("Do mestre"), kind: "milestone", parentId: lost.id, index: null, changes: { title: "Do mestre" } }, { type: "update", id: P("A guerra"), changes: { requires: [{ mode: "all", nodeIds: [lost.id] }] } })
+        await mutate({ type: "add", id: P("Do mestre"), kind: "milestone", parentId: lost.id, index: null, changes: { title: "Do mestre" } })
         const dto = await command({ type: "session-merge", id: sessions[0]!.id })
         expect(dto.preview.changes).toContain(`join:${lost.id}`)
         await apply()
         const now = await content()
         expect(now.nodes.some((node) => node.id === lost.id)).toBe(false)
         expect(now.nodes.find((node) => node.title === "Do mestre")!.parentId).toBe(sessions[0]!.id)
-        expect(now.nodes.find((node) => node.title === "A guerra")!.requires).toEqual([{ mode: "all", nodeIds: [sessions[0]!.id] }])
+    })
+
+    it("não une a sessão de que outro capítulo depende: nada muda até o mestre desfazer a ligação", async () => {
+        await seed()
+        await run({ minutes: 60 })
+        await apply()
+        const [first, lost] = planTree(await content()).childrenOf(CRYPT)
+        await mutate(update("A guerra", { requires: [{ mode: "all", nodeIds: [lost!.id] }] }))
+        const before = await content()
+        const dto = await command({ type: "session-merge", id: first!.id })
+        expect(dto.preview.tied).toEqual([{ session: lost!.title, by: "A guerra" }])
+        const refused = await apply(409)
+        expect(refused).toMatchObject({ code: "CHAPTER_SCOPE", error: expect.stringContaining("A guerra") })
+        expect(await content()).toEqual(before)
+        await mutate(update("A guerra", { requires: [] }))
+        await apply()
+        expect((await content()).nodes.some((node) => node.id === lost!.id)).toBe(false)
+    })
+
+    it("mudar só a ordem das sessões aplicadas é uma mudança, e aplica", async () => {
+        await seed()
+        ai.answers.situations = () => ({ opening: [], goals: [], conflicts: [], revelations: [], cast: [], situations: ["Sala 1", "Sala 2", "Sala 3"].map((title) => ({ is: null, title, text: [part("Uma sala.", [], true)], ways: [], after: [] })) })
+        ai.answers.routes = () => ({ milestones: [], success: [], failure: [], future: [], impacts: [] })
+        await run({ minutes: 60 })
+        await apply()
+        const ids = async () => planTree(await content()).childrenOf(CRYPT).map((node) => node.id)
+        const [a, b, c] = await ids()
+        const dto = await command({ type: "session-move", id: c!, index: 0 })
+        expect(dto.preview.changes).not.toEqual([])
+        const after = await apply()
+        expect(await ids()).toEqual([c, a, b])
+        expect(after.preview.changes).toEqual([])
+    })
+
+    it("a dependência entre situações vai para o plano, e organizar as sessões depois ainda a respeita", async () => {
+        await seed()
+        const dto = await run({ minutes: 60 })
+        await apply()
+        const now = await content()
+        const brief = planTree(now).byId.get(CRYPT)!.brief
+        expect(brief.find((row) => row.title === "O guardião")!.requires).toEqual([item(dto, "A porta selada").id])
+        const second = planTree(now).childrenOf(CRYPT)[1]!
+        expect(() => moveCommands(now, second.id, -1)).toThrow("“O guardião” depende de “A porta selada”")
     })
 })
 
@@ -545,6 +592,74 @@ describe("fila", () => {
         await work()
         expect((await load()).run.state).toBe("ready")
         expect(calls()).toEqual(["routes", "minutes", "names"])
+    })
+
+    it("renomear o material no meio da rodada não paga a leitura de novo", async () => {
+        const book = await addMaterial(world.id, "Livro", "A cripta tem uma porta selada.")
+        await seed()
+        await start({ chapters: [{ id: CRYPT, revision: 0, scopes: [{ materialId: book, from: 1, to: 1 }] }] })
+        ai.before = (stage) => {
+            if (stage === "routes") throw new Error("fora")
+        }
+        for (let i = 0; i < 2; i++) await work()
+        expect((await load()).run.state).toBe("failed")
+        await materials().updateOne({ _id: book }, { $set: { title: "Outro nome", category: "rules", master: true } } as never)
+        ai.before = null
+        ai.generate.mockClear()
+        await post("retry")
+        await work()
+        expect((await load()).run.state).toBe("ready")
+        expect(calls()).toEqual(["routes", "minutes", "names"])
+    })
+
+    it("sem conseguir ler a configuração do agente, conta a falha, espera e para com motivo", async () => {
+        await seed()
+        await start()
+        ai.broken = true
+        await work()
+        const doc = (await chapterPreps().findOne({ _id: CRYPT }))!
+        expect(doc).toMatchObject({ state: "running", attempts: 1 })
+        expect(doc.next).toBeGreaterThan(Date.now())
+        expect(doc.claim).toBeUndefined()
+        for (let i = 1; i < defaults.attempts; i++) await work()
+        const { run: failed } = await load()
+        expect(failed).toMatchObject({ state: "failed", failure: expect.any(String) })
+        expect(JSON.stringify(failed)).not.toContain("segredo")
+        ai.broken = false
+        await post("retry")
+        await work()
+        expect((await load()).run.state).toBe("ready")
+    })
+
+    it("sem acesso ou com a campanha arquivada, nem a resposta já guardada vira proposta", async () => {
+        await seed()
+        await run()
+        const lose: (() => Promise<unknown>)[] = [async () => (access.lost = true), () => CampaignModel.updateOne({ _id: world.id }, { $set: { status: "archived" } })]
+        for (const step of lose) {
+            await Promise.all([chapterPreps().deleteMany({}), chapterParts().deleteMany({})])
+            await start()
+            ai.generate.mockClear()
+            await step()
+            await work()
+            // Tudo já tinha resposta: nada foi pago, e nada foi gravado.
+            expect(ai.generate).not.toHaveBeenCalled()
+            expect(await chapterPreps().findOne({ _id: CRYPT })).toMatchObject({ state: "failed", failure: "access" })
+            expect(await chapterParts().countDocuments({})).toBe(0)
+            access.lost = false
+        }
+    })
+
+    it("quem perde o acesso enquanto uma parte é refeita não a recebe", async () => {
+        await seed()
+        const target = item(await run(), "O guardião")
+        ai.answers.redo = () => ({ title: "O guardião", text: [part("Agora é um fantasma.", [], true)], ways: [] })
+        await post(`parts/${target.id}/redo`, { guidance: "" })
+        ai.before = () => void (access.lost = true)
+        await work()
+        access.lost = false
+        const after = await load()
+        expect(after.run.state).toBe("failed")
+        expect(item(after, "O guardião").content).toEqual(target.content)
     })
 
     it("parar descarta a resposta em andamento, e duas janelas não começam a mesma preparação", async () => {

@@ -82,7 +82,7 @@ const setRun = (next: ChapterRunDto) => {
     detail = { ...detail, run: next }
 }
 
-const block = (name: string, section: PlanBlock["section"], text = ""): PlanBlock => ({ id: P(name), section, title: name, text, entryId: null, ways: [] })
+const block = (name: string, section: PlanBlock["section"], text = ""): PlanBlock => ({ id: P(name), section, title: name, text, entryId: null, ways: [], requires: [] })
 const covers = (...names: string[]) => ({ minutes: 60 * names.length, size: "medium" as const, covers: names.map((name) => ({ id: P(name), minutes: 60 })) })
 /** O mesmo capítulo depois de aplicado. */
 const grown = () =>
@@ -128,7 +128,7 @@ beforeEach(() => {
         ],
         chosen: P("op3"),
         estimates: { [P("Descida")]: covers("Porta selada", "Selo rompido"), [P("Ritual")]: covers("Altar") },
-        preview: { changes: [`sheet:${E(50)}`, `add:${P("Porta selada")}`, `add:${P("Altar")}`, `session:${P("Descida")}`, `session:${P("Ritual")}`], counts: { sheets: 1, added: 2, updated: 0, sessions: 2 }, blocked: [] },
+        preview: { changes: [`sheet:${E(50)}`, `add:${P("Porta selada")}`, `add:${P("Altar")}`, `session:${P("Descida")}`, `session:${P("Ritual")}`], counts: { sheets: 1, added: 2, updated: 0, sessions: 2 }, blocked: [], tied: [] },
         impacts: [{ chapterId: P("Torre"), title: "Torre", prepared: false, reasons: ["Exige algo daqui"], entries: [] }],
         records: [],
         sources: { titles: {}, labels: {} },
@@ -377,6 +377,16 @@ describe("Preparar capítulos — aplicar", () => {
         const dialog = await confirm()
         fireEvent.click(within(dialog).getByRole("button", { name: "Escolher agora" }))
         await waitFor(() => expect(location.proposal).toBe(E(50)))
+        expect(calls("/apply")).toEqual([])
+    })
+
+    it("sessão ligada a outro capítulo: diz qual é a ligação e leva às sessões, sem aplicar", async () => {
+        detail = { ...detail, preview: { ...detail.preview, tied: [{ session: "Ritual", by: "Torre" }] } }
+        await review()
+        const dialog = await confirm()
+        expect(within(dialog).getByText(/“Ritual” com “Torre”/)).toBeTruthy()
+        fireEvent.click(within(dialog).getByRole("button", { name: "Ver as sessões" }))
+        await waitFor(() => expect(location.tab).toBe("sessoes"))
         expect(calls("/apply")).toEqual([])
     })
 })

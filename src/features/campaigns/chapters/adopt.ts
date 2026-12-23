@@ -14,7 +14,7 @@ const mine = (text: string): Segment => ({ text, origin: "master", sources: [] }
 const clause = ({ id, text }: { id: string; text: string }): Clause => ({ id, ...mine(text) })
 const told = (text: string) => (text ? [mine(text)] : [])
 
-export const blockContent = (block: PlanBlock, order: number): PartContent => ({ ...emptyPart(block.title, order), segments: told(block.text), entry: block.entryId, ways: block.ways.map((way) => ({ ...clause(way), entry: way.entryId })) })
+export const blockContent = (block: PlanBlock, order: number): PartContent => ({ ...emptyPart(block.title, order), segments: told(block.text), entry: block.entryId, requires: block.requires, ways: block.ways.map((way) => ({ ...clause(way), entry: way.entryId })) })
 export const milestoneContent = (node: PlanNode, order: number): PartContent => ({
     ...emptyPart(node.title, order),
     segments: told(node.summary),

@@ -292,7 +292,7 @@ describe("história da campanha (DND-128)", () => {
 
 describe("capítulo aprofundado (DND-129)", () => {
     const words = (length: number) => "ação ".repeat(length / 5)
-    const brief = (name: string, blocks: number, text: string) => Array.from({ length: blocks }, (_, i) => ({ id: P(`${name}-${i}`), section: "situation" as const, title: "Cena", text, entryId: null, ways: [] }))
+    const brief = (name: string, blocks: number, text: string) => Array.from({ length: blocks }, (_, i) => ({ id: P(`${name}-${i}`), section: "situation" as const, title: "Cena", text, entryId: null, ways: [], requires: [] }))
 
     it("plano e versão de antes abrem e voltam sem os campos novos", async () => {
         await edit(0, chapters)

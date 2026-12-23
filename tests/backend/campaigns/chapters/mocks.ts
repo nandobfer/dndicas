@@ -23,6 +23,8 @@ const stageOf = (instructions: string) => MARKS.find(([, mark]) => instructions.
 export const ai = {
     settings: defaults as CampaignStructurerSettings,
     available: true,
+    /** A configuração do agente não pôde ser lida. */
+    broken: false,
     answers: {} as Answers,
     /** Chamado antes de cada resposta: dá para falhar ou mexer na proposta no meio da rodada. */
     before: null as ((stage: Stage, prompt: string) => unknown) | null,
@@ -36,7 +38,10 @@ export const calls = () => ai.generate.mock.calls.map(([call]) => stageOf(call.i
 export const promptsOf = (stage: Stage) => ai.generate.mock.calls.filter(([call]) => stageOf(call.instructions) === stage).map(([call]) => call.prompt)
 export const stream = { generateAiText: ai.generate }
 export const structurer = {
-    loadCampaignStructurer: async () => ({ settings: ai.settings, isDefault: false, updatedAt: null }),
+    loadCampaignStructurer: async () => {
+        if (ai.broken) throw new Error("banco fora: mongodb://segredo")
+        return { settings: ai.settings, isDefault: false, updatedAt: null }
+    },
     structurerAvailability: async () => ({ available: ai.available, reason: null }),
 }
 
@@ -106,6 +111,7 @@ export const story: Answers = {
 
 export const resetChapters = () => {
     ai.available = true
+    ai.broken = false
     ai.before = null
     ai.answers = { ...story, check: (prompt) => ({ supported: claimsOf(prompt).map((row) => row.n) }) }
     ai.settings = { ...defaults, attempts: 2, concurrency: 1, structurer: { ...defaults.structurer, enabled: true, provider: "openai", model: "mestre" } }

@@ -8,7 +8,9 @@ import type { PlanPacing, SessionDraft, SessionOption } from "../../chapters/typ
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import type { PlanContent } from "../../plan/types"
 import { randomUUID } from "node:crypto"
+import { mayRead } from "../materials/access"
 import { contentOf } from "../plan/plan"
+import { StageError } from "../structure/job"
 import { commit, type ChapterJob } from "./job"
 import { loadParts, storeParts, type StoredPart } from "./parts"
 import { partsNow } from "./state"
@@ -33,9 +35,15 @@ export function refitOptions(options: readonly SessionOption[], chosen: string |
     return { options: fitted, chosen: fitted.some((option) => option.id === chosen) ? chosen : closestOption(fitted, units, pacing) }
 }
 
+/** Uma resposta já guardada não passa pela conferência de antes de pagar: o acesso do mestre e a campanha ativa são conferidos de novo ao gravar. */
+async function requireAccess({ doc }: ChapterJob) {
+    if (!(await mayRead(doc.campaignId, doc.ownerId))) throw new StageError("access", true)
+}
+
 export async function saveRound(job: ChapterJob, generated: Generated) {
     const { campaignId, _id: chapterId, config } = job.doc
     await mongoose.connection.transaction(async (session) => {
+        await requireAccess(job)
         const content = contentOf(await planDocOf(campaignId, session))
         const held = heldUnits(content, chapterId)
         const before = partsNow(await loadParts(campaignId, chapterId, session), content, chapterId).parts
@@ -59,6 +67,7 @@ export async function saveRound(job: ChapterJob, generated: Generated) {
 export async function saveRedo(job: ChapterJob, id: string, draft: PartDraft) {
     const { campaignId, _id: chapterId, config } = job.doc
     await mongoose.connection.transaction(async (session) => {
+        await requireAccess(job)
         const content = contentOf(await planDocOf(campaignId, session))
         const held = heldUnits(content, chapterId)
         const parts = (await loadParts(campaignId, chapterId, session)).map((part): StoredPart => (part.id === id ? mergePart(part, draft, held) : part))

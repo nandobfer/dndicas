@@ -1,7 +1,8 @@
+import type { CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { DomainError } from "@/lib/api/route"
 import { CHAPTER_LIMITS as L } from "../../chapters/constants"
 import type { ScopeInput } from "../../chapters/schema"
-import { chapterParts, type ChapterScope } from "../../models/chapters"
+import { chapterParts, type ChapterContext, type ChapterPrepDoc, type ChapterScope } from "../../models/chapters"
 import { marks, materials } from "../../models/materials"
 import { structureItems, structures, structureStages } from "../../models/structure"
 import { planTree } from "../../plan/tree"
@@ -101,15 +102,14 @@ export const scopeBlocks = async (campaignId: string, scopes: readonly ChapterSc
 const OWN = 90_000
 
 /** Fatos que a estruturação da campanha já pagou, fora do trecho. */
-async function paidFacts(job: ChapterJob): Promise<{ facts: Fact[]; rules: string; decisions: Reading["context"]["decisions"] }> {
-    const { campaignId, config } = job.doc
+async function paidFacts({ campaignId, config }: ChapterPrepDoc, settings: CampaignStructurerSettings): Promise<{ facts: Fact[]; rules: string; decisions: Reading["context"]["decisions"] }> {
     const structure = await structures().findOne({ _id: campaignId })
     const used = [...new Map([...(structure?.config.materials ?? []), ...materialsOf(config.scopes).materials].map((row) => [row.versionId, row])).values()]
     const decisions = await decidedConflicts(campaignId, { materials: used })
     if (!structure) return { facts: [], rules: "", decisions }
     const sources = await loadSources(campaignId, structure.config)
     const { blocks } = await loadBlocks(campaignId, structure.config, sources)
-    const instructions = readInstructions(job.settings.structurer.instructions)
+    const instructions = readInstructions(settings.structurer.instructions)
     const keys = blocks.map((block) => stageId(campaignId, "read", { instructions, prompt: readPrompt(block) }))
     const paid = new Map((await structureStages().find({ _id: { $in: keys } }).toArray()).map((row) => [row._id, readOutput.safeParse(row.output)]))
     const within = insideOf(config.scopes)
@@ -122,11 +122,24 @@ async function paidFacts(job: ChapterJob): Promise<{ facts: Fact[]; rules: strin
     return { facts, rules: structure.config.houseRules, decisions: [...chosen, ...decisions] }
 }
 
+const blank = (freedom: Reading["context"]["freedom"], decisions: Reading["context"]["decisions"]) => ({ byCode: new Map(), supported: new Set<string>(), context: { freedom, facts: [], decisions } })
+const namesOf = ({ chapter, records }: Pick<ChapterContext, "chapter" | "records">) => [chapter.title, ...records.map((record) => record.title)]
+
+/** Fotografa as fontes no começo da rodada. Renomear um material ou decidir uma divergência depois não muda os pedidos já pagos. */
+export async function freezeSources(doc: ChapterPrepDoc, settings: CampaignStructurerSettings, context: Pick<ChapterContext, "chapter" | "records">): Promise<ChapterContext["sources"]> {
+    const [{ sources, blocks, gaps }, paid] = await Promise.all([scopeBlocks(doc.campaignId, doc.config.scopes), paidFacts(doc, settings)])
+    const parts = (materialId: string) => [...new Set(blocks.filter((block) => block.materialId === materialId).flatMap((block) => block.passages.flatMap((passage) => passage.ref?.part ?? [])))]
+    // Do resto dos materiais fica só o que interessa a este capítulo.
+    const near = new Set(share({ ...blank(doc.config.freedom, paid.decisions), facts: paid.facts }, new Set(), namesOf(context)).facts)
+    return { ...paid, facts: paid.facts.filter((fact) => near.has(fact)), materials: sources.map((source) => ({ ...source, parts: parts(source.materialId) })), gaps }
+}
+
 /** Lê o trecho e junta o que se sabe do resto que interessa a este capítulo. */
 export async function read(job: ChapterJob): Promise<{ reading: Reading; gaps: { materialId: string; parts: number }[]; trimmed: number }> {
     const { campaignId, config, context } = job.doc
-    const { chapter, records, story } = context!
-    const [{ sources, blocks, gaps }, paid] = await Promise.all([scopeBlocks(campaignId, config.scopes), paidFacts(job)])
+    const { chapter, story, sources } = context!
+    const pages = new Map(sources.materials.map((source) => [source.materialId, new Set(source.parts)]))
+    const { blocks, gaps } = await loadBlocks(campaignId, materialsOf(config.scopes), sources.materials, (materialId, part) => Boolean(pages.get(materialId)?.has(part)))
     if (!blocks.length && !config.guidance && !chapter.summary && !story) throw new StageError("empty", true)
     let done = 0
     await progress(job, "scope", 0, Math.max(1, blocks.length))
@@ -134,15 +147,15 @@ export async function read(job: ChapterJob): Promise<{ reading: Reading; gaps: {
     const found = await lanes(blocks, job.settings.concurrency, async (block) => {
         const output = await asks(job)("scope", readOutput, { instructions, prompt: readPrompt(block) })
         await progress(job, "scope", ++done, blocks.length)
-        return factsOf(block, output.facts, sources.find((source) => source.materialId === block.materialId)?.master ?? false)
+        return factsOf(block, output.facts, sources.materials.find((source) => source.materialId === block.materialId)?.master ?? false)
     })
     const own: Fact[] = []
-    for (const [text, label] of [[config.guidance, "orientação do mestre"], [chapter.summary, "resumo do capítulo"], [paid.rules, "regra da casa"]] as const) own.push(...masterFacts(text, label, own.length))
+    for (const [text, label] of [[config.guidance, "orientação do mestre"], [chapter.summary, "resumo do capítulo"], [sources.rules, "regra da casa"]] as const) own.push(...masterFacts(text, label, own.length))
     const { kept, trimmed } = fitFacts(found, OWN)
     const near = [...own, ...found.flat().filter((fact) => kept.has(fact))]
-    const names = [chapter.title, ...records.map((record) => record.title)]
-    const base = { byCode: new Map(), supported: new Set<string>(), context: { freedom: config.freedom, facts: [], decisions: paid.decisions } }
-    const far = new Set(share({ ...base, facts: paid.facts }, new Set(), names).facts)
-    const facts = [...near, ...paid.facts.filter((fact) => far.has(fact))].map((fact, i): Fact => (fact.code ? fact : { ...fact, code: `E${i - own.length + 1}` }))
-    return { reading: { ...base, facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), context: { ...base.context, facts } }, gaps, trimmed }
+    const base = blank(config.freedom, sources.decisions)
+    const facts = [...near, ...sources.facts].map((fact, i): Fact => (fact.code ? fact : { ...fact, code: `E${i - own.length + 1}` }))
+    // O que faltava ler no começo da rodada continua faltando nela, e uma versão excluída depois também conta.
+    const missing = new Map([...gaps, ...sources.gaps].map((gap) => [gap.materialId, gap]))
+    return { reading: { ...base, facts, byCode: new Map(facts.map((fact) => [fact.code, fact])), context: { ...base.context, facts } }, gaps: [...missing.values()], trimmed }
 }

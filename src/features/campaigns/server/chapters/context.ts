@@ -1,3 +1,4 @@
+import type { CampaignStructurerSettings } from "@/features/ai/campaign-structurer"
 import { CHAPTER_PART_LABELS } from "../../chapters/constants"
 import { heldUnits, isLived } from "../../chapters/sessions"
 import { effectivePart } from "../../chapters/types"
@@ -18,6 +19,7 @@ import { contentOf } from "../plan/plan"
 import { StageError } from "../structure/job"
 import { excerptOf } from "../world/records"
 import { loadParts, type StoredPart } from "./parts"
+import { freezeSources } from "./scope"
 import { partsNow } from "./state"
 
 /**
@@ -59,7 +61,7 @@ const partLine = (part: StoredPart) => {
 }
 const nodeLine = (node: PlanNode, max = 600) => `${PLAN_KIND_LABELS[node.kind]} — ${node.title}${node.summary ? `: ${cut(clean(node.summary), max)}` : ""}`
 
-export async function buildContext(doc: ChapterPrepDoc): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
+export async function buildContext(doc: ChapterPrepDoc, settings: CampaignStructurerSettings): Promise<{ context: ChapterContext; known: ChapterPrepDoc["known"] }> {
     const { campaignId, _id: chapterId } = doc
     const [plan, state, stored, party, records] = await Promise.all([
         CampaignPlans.findOne({ campaignId }).lean<CampaignPlanDoc>(),
@@ -96,6 +98,26 @@ export async function buildContext(doc: ChapterPrepDoc): Promise<{ context: Chap
     // A análise não lista encontros: os desta preparação entram pela própria parte.
     const encounters = parts.filter((part) => part.applied && !records.some((record) => record.entry?.id === part.applied!.entryId))
 
+    const context = {
+        chapter: { title: chapter.title, summary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
+        happened: rows([
+            fitRows(facts.map((fact) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}: ${fact.excerpt}`), SIZE.happened, true),
+            ...inside.filter((node) => held.has(node.id) || isLived(content, node.id)).map((node) => `Já jogado neste capítulo: ${nodeLine(node, 300)}`),
+        ]),
+        now: stateText(state?.publication),
+        draft: state?.dirty ? stateText(state.draft) : "",
+        master: fitRows([...byMaster.map(partLine), ...manual.map((node) => nodeLine(node))], SIZE.master),
+        story: cut(rows([story, ...arcs]), SIZE.story),
+        before: fitRows(chapters.slice(0, at).map(brief), SIZE.plan, true),
+        after: fitRows(chapters.slice(at + 1).map((node) => nodeLine(node, 500)), SIZE.plan),
+        party: party.map((row) => rows([`${row.name || "Personagem"}: ${row.className || "classe não informada"}, nível ${row.level}`])).join("\n"),
+        records: [
+            ...near.map((record) => ({ id: record.id, kind: record.kind as string, title: record.title, role: record.entry ? excerptOf(record.entry.body, 200) : "", entryId: record.entry?.id ?? null })),
+            ...encounters.map((part) => ({ id: `entry:${part.applied!.entryId}`, kind: part.kind as string, title: effectivePart(part).title, role: "", entryId: part.applied!.entryId })),
+        ],
+        chapters: chapters.filter((node) => node !== chapter).map((node) => ({ id: node.id, title: node.title })),
+        milestones: chapters.slice(0, at + 1).flatMap((node) => tree.subtreeOf(node.id).filter((row) => row.kind === "milestone").map((row) => ({ id: row.id, title: row.title, own: node === chapter && !held.has(row.id) }))),
+    }
     return {
         known: parts.map((part) => ({
             id: part.id,
@@ -106,25 +128,6 @@ export async function buildContext(doc: ChapterPrepDoc): Promise<{ context: Chap
             entryId: part.applied?.entryId ?? null,
             out: part.status === "rejected" || held.has(part.id) || places.get(part.id) === "removed",
         })),
-        context: {
-            chapter: { title: chapter.title, summary: clean(chapter.summary), levels: chapter.levels ? `do ${chapter.levels.from} ao ${chapter.levels.to}` : "" },
-            happened: rows([
-                fitRows(facts.map((fact) => `${fact.label ? `${fact.label} — ` : ""}${fact.title}: ${fact.excerpt}`), SIZE.happened, true),
-                ...inside.filter((node) => held.has(node.id) || isLived(content, node.id)).map((node) => `Já jogado neste capítulo: ${nodeLine(node, 300)}`),
-            ]),
-            now: stateText(state?.publication),
-            draft: state?.dirty ? stateText(state.draft) : "",
-            master: fitRows([...byMaster.map(partLine), ...manual.map((node) => nodeLine(node))], SIZE.master),
-            story: cut(rows([story, ...arcs]), SIZE.story),
-            before: fitRows(chapters.slice(0, at).map(brief), SIZE.plan, true),
-            after: fitRows(chapters.slice(at + 1).map((node) => nodeLine(node, 500)), SIZE.plan),
-            party: party.map((row) => rows([`${row.name || "Personagem"}: ${row.className || "classe não informada"}, nível ${row.level}`])).join("\n"),
-            records: [
-                ...near.map((record) => ({ id: record.id, kind: record.kind as string, title: record.title, role: record.entry ? excerptOf(record.entry.body, 200) : "", entryId: record.entry?.id ?? null })),
-                ...encounters.map((part) => ({ id: `entry:${part.applied!.entryId}`, kind: part.kind as string, title: effectivePart(part).title, role: "", entryId: part.applied!.entryId })),
-            ],
-            chapters: chapters.filter((node) => node !== chapter).map((node) => ({ id: node.id, title: node.title })),
-            milestones: chapters.slice(0, at + 1).flatMap((node) => tree.subtreeOf(node.id).filter((row) => row.kind === "milestone").map((row) => ({ id: row.id, title: row.title, own: node === chapter && !held.has(row.id) }))),
-        },
+        context: { ...context, sources: await freezeSources(doc, settings, context) },
     }
 }
