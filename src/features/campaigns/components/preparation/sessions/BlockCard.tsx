@@ -1,7 +1,7 @@
 "use client"
 
 import { useId } from "react"
-import { ArrowDown, ArrowUp, FolderInput, History, Loader2, Lock, LockOpen, MoreHorizontal, PencilLine, RefreshCw, Save, Shuffle, Sparkles, Trash2, Undo2, ZoomIn } from "lucide-react"
+import { ArrowDown, ArrowUp, FolderInput, History, Loader2, Lock, LockOpen, MoreHorizontal, PencilLine, RefreshCw, Save, Shuffle, Sparkles, Swords, Trash2, Undo2, ZoomIn } from "lucide-react"
 import { DropdownMenuSeparator } from "@radix-ui/react-dropdown-menu"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
 import { Button } from "@/components/ui/opex/button"
@@ -32,7 +32,7 @@ interface Move {
 
 /** Um trecho do roteiro: para ler, para editar no lugar e com a sugestão da IA ao lado do que o mestre escreveu. */
 export function BlockCard({ block, played, move }: { block: PrepBlockDto; played: boolean; move: Move }) {
-    const { dto, editable, drafts, setDraft } = useScript()
+    const { dto, editable, drafts, setDraft, openEncounter } = useScript()
     const heading = useId()
     const draft = drafts.get(block.id)
     const title = blockTitle(block)
@@ -75,6 +75,11 @@ export function BlockCard({ block, played, move }: { block: PrepBlockDto; played
                     </header>
                     {draft && own ? <BlockEditor id={block.id} draft={draft} current={block} /> : <BlockText content={block.content} trace={block.trace} known={dto} />}
                     {!draft && <BlockAlerts alerts={block.alerts} />}
+                    {!draft && kind === "encounter" && (
+                        <Button size="sm" variant="outline" aria-label={`Preparar o encontro: ${title}`} onClick={() => openEncounter(block.id)}>
+                            <Swords aria-hidden /> Preparar encontro
+                        </Button>
+                    )}
                     {!draft && was.length > 0 && (
                         <details className="text-xs text-white/60">
                             <summary className="cursor-pointer rounded outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-primary/60">O que a IA havia escrito</summary>

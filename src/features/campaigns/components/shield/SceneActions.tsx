@@ -21,6 +21,7 @@ import type { Library } from "../../scenes/schema"
 import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { MediaShareDialog } from "../media/MediaShareDialog"
 import { WindowSection } from "../window"
+import { EncounterActions } from "./EncounterActions"
 import { useShield } from "./shield-context"
 
 type Scene = PlayScriptDto["scenes"][number]
@@ -49,7 +50,8 @@ export function SceneActions({ scene }: { scene: Scene }) {
                     </Button>
                 )}
             </div>
-            {encounter && <p className="text-xs text-white/60">Abrir não começa o combate. Os tokens entram pelo menu de cada nome do elenco.</p>}
+            {encounter && <p className="text-xs text-white/60">“Abrir combate” só mostra a janela. “Iniciar encontro” leva as criaturas preparadas para a cena e monta a ordem.</p>}
+            {script.blocks.map((block) => block.sceneId === scene.id && block.content.kind === "encounter" && <EncounterActions key={block.id} blockId={block.id} />)}
         </WindowSection>
     )
 }

@@ -56,6 +56,8 @@ export interface ScriptScope {
     /** Lugar de cada cena (DND-136); ausente enquanto carrega. */
     places: ReadonlyMap<string, PlaceDto>
     openPlace: (sceneId: string) => void
+    /** Abre a preparação de um encontro (DND-137). */
+    openEncounter: (blockId: string) => void
     /** Leva a uma cena ou trecho da página. */
     show: (id: string) => void
 }

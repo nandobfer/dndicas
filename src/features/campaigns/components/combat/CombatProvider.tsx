@@ -18,6 +18,7 @@ import { DiceContext } from "../../hooks/useCampaignDice"
 import { useTableLayout } from "../../hooks/useTableLayout"
 import { closeDock, isWindow, offerDock, showDock, useDock } from "../../table/dock"
 import { useCampaignCombat } from "../../hooks/useCampaignCombat"
+import { campaignEncountersKey } from "../../hooks/useCampaignEncounters"
 import { ChecksContext } from "../../hooks/useCampaignChecks"
 import { CheckPanel, pendingTargets } from "../checks/CheckPanel"
 import { RollDestination } from "../dice/RollDestination"
@@ -130,6 +131,11 @@ export function CombatProvider({ campaign, children }: { campaign: Campaign; chi
     useEffect(() => {
         if (sheets && checks && pendingTargets(checks.items)) checks.refresh()
     }, [sheets]) // eslint-disable-line react-hooks/exhaustive-deps
+    // O Escudo lembra o reforço pela rodada e sabe se o encontro ainda está em luta.
+    const moment = owner && view ? [view.encounter, view.status, view.round].join() : ""
+    useEffect(() => {
+        if (moment) void client.invalidateQueries({ queryKey: campaignEncountersKey(campaign.me.userId, campaign.id) })
+    }, [moment, client, campaign.me.userId, campaign.id])
     const npcRevision = current && current.kind === "npc" ? current.revision : undefined
     useEffect(() => {
         if (npcRevision) void client.invalidateQueries({ queryKey: ["campaigns", campaign.me.userId, campaign.id, "npcs"] })
