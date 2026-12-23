@@ -2,6 +2,7 @@ import sharp from "sharp"
 import { Types } from "mongoose"
 import { getFileObject, uploadFile, deleteFile } from "@/lib/storage/s3"
 import { DomainError } from "@/lib/api/route"
+import { logger } from "@/lib/logger"
 import { readLimited } from "@/features/ai/server/image-references"
 import { Assets } from "../../models/media"
 import { decodeToken } from "../token-assets"
@@ -38,12 +39,19 @@ export async function validate(req: Request, portrait: boolean) {
 }
 /** Um envio pendente há mais que isto foi abandonado: nenhum em andamento dura tanto. */
 export const ABANDONED = 86400000
+/** Cada registro falha sozinho: fica para outra vez, atrás dos que ainda não foram tentados, e não segura os demais. */
 export async function cleanFiles(campaignId: string) {
     await Assets.updateMany({ campaignId, status: "pending", createdAt: { $lt: new Date(Date.now() - ABANDONED) } }, { status: "cleanup" })
-    for (const row of await Assets.find({ campaignId, status: "cleanup" }).limit(10)) {
-        await deleteFile(row.key)
-        if (row.thumbnail) await deleteFile(row.thumbnail)
-        await row.deleteOne()
+    for (const row of await Assets.find({ campaignId, status: "cleanup" }).sort({ updatedAt: 1, _id: 1 }).limit(10)) {
+        try {
+            await deleteFile(row.key)
+            if (row.thumbnail) await deleteFile(row.thumbnail)
+            await row.deleteOne()
+        } catch (error) {
+            logger.warn({ module: "campaign-media", campaignId, assetId: String(row._id), reason: (error as Error)?.name }, "Limpeza de arquivo da biblioteca pendente.")
+            // Só renova `updatedAt`, que decide a ordem da próxima limpeza.
+            await Assets.updateOne({ _id: row._id, status: "cleanup" }, { status: "cleanup" }).catch(() => undefined)
+        }
     }
 }
 /** `staged`: fica pendente, fora da biblioteca, até quem pediu promover ou descartar. O registro e os arquivos são só desta tentativa. */

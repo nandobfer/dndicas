@@ -500,6 +500,57 @@ describe("imagem", () => {
             expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
             expect(await Assets.countDocuments({ campaignId: world.id })).toBe(2)
         })
+        const abandoned = async (name: string) => (await Assets.findById((await addImage(name, { status: "pending", derived: { operation: op() } })).id).lean())!
+        // Dez é o tamanho do lote: nem ele inteiro recusado pode segurar o seguinte.
+        it.each([1, 10])("o armazenamento sempre recusa os %i primeiros: o seguinte sai mesmo assim", async (count) => {
+            const refused: string[] = []
+            for (let i = 0; i < count; i++) refused.push((await abandoned(`Presa ${i}`)).key)
+            const free = await abandoned("Livre")
+            await age(25)
+            const remove = store.deleteFile.getMockImplementation()!
+            store.deleteFile.mockImplementation(async (key) => {
+                if (refused.includes(key)) throw new Error("recusado")
+                return remove(key)
+            })
+            try {
+                const results = [await routine(), await routine()]
+                expect(results.filter((text) => String(text).includes("1 envio(s) abandonado(s) removido(s)"))).toHaveLength(1)
+                expect(results[1]).toContain(`${count} ficou(aram) para a próxima passada`)
+                expect(files.has(free.key)).toBe(false)
+                expect((await Assets.find({ campaignId: world.id }).lean()).map((row) => row.key).sort()).toEqual(refused.sort())
+            } finally {
+                store.deleteFile.mockImplementation(remove)
+            }
+            // O registro foi mantido: quando o armazenamento volta, a limpeza termina.
+            expect(await routine()).toContain(`${count} envio(s) abandonado(s) removido(s)`)
+            expect(await Assets.countDocuments({ campaignId: world.id })).toBe(0)
+        })
+        it("o envio que continua pendente não conta como removido", async () => {
+            const { key } = await abandoned("Presa")
+            await age(25)
+            const update = vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar"))
+            try {
+                expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 ficou(aram) para a próxima passada")
+            } finally {
+                update.mockRestore()
+            }
+            expect(files.has(key)).toBe(true)
+            expect(await Assets.findOne({ campaignId: world.id }).lean()).toMatchObject({ key, status: "pending" })
+            expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
+            expect(files.has(key)).toBe(false)
+        })
+        it("o mapa que o armazenamento recusou continua no aviso até sair", async () => {
+            const storageKey = `maps/${op()}`
+            files.set(storageKey, await drawing())
+            await MapAssets.create({ campaignId: world.id, operation: op(), createdBy: U.gm, width: 1, height: 1, size: 1, mimeType: "image/png", state: "pending", storageKey, thumbnailKey: storageKey, origin: { source: { source: "media", id: "x" }, edit: NO_EDIT } })
+            await age(25)
+            store.deleteFile.mockRejectedValueOnce(new Error("recusado"))
+            for (let i = 0; i < 2; i++) expect(await routine()).toContain("0 envio(s) abandonado(s) removido(s) · 1 ficou(aram)")
+            // A nova tentativa espera dez minutos.
+            await MapAssets.collection.updateMany({ campaignId: world.id }, { $set: { updatedAt: new Date(Date.now() - 660000) } })
+            expect(await routine()).toContain("1 envio(s) abandonado(s) removido(s)")
+            expect(await MapAssets.countDocuments({ campaignId: world.id })).toBe(0)
+        })
     })
     it("a retomada não cria outro mapa nem outra imagem", async () => {
         const source = await addImage("Planta")

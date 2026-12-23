@@ -31,9 +31,10 @@ export async function cleanPlaces(): Promise<{ removed: number; failed: number }
     const images = (await Assets.find({ "derived.operation": { $exists: true }, status: { $in: ["pending", "cleanup"] } }).select("campaignId status createdAt").lean()).filter((row) => row.status === "cleanup" || row.createdAt < before)
     for (const campaignId of new Set(images.map((row) => row.campaignId)))
         await cleanFiles(campaignId).catch((error: unknown) => logger.warn({ module: "campaign-scene-prep", campaignId, reason: (error as Error)?.name }, "Limpeza de ambientação abandonada."))
-    const maps = await MapAssets.find({ "origin.source": { $exists: true }, $or: [{ state: "pending", createdAt: { $lt: before } }, { state: "cleanup", updatedAt: { $lt: new Date(Date.now() - 600000) } }] }).select("_id").limit(20).lean()
-    for (const { _id } of maps) await discardAsset(String(_id))
-    result.failed = (await Assets.countDocuments({ _id: { $in: images.map((row) => row._id) }, status: "cleanup" })) + (await MapAssets.countDocuments({ _id: { $in: maps.map((row) => row._id) }, state: "cleanup" }))
+    const maps = await MapAssets.find({ "origin.source": { $exists: true }, $or: [{ state: "pending", createdAt: { $lt: before } }, { state: "cleanup" }] }).select("_id").sort({ updatedAt: 1 }).lean()
+    for (const { _id } of maps.slice(0, 20)) await discardAsset(String(_id))
+    // Só conta como removido o registro que não existe mais, seja qual for o motivo de ter ficado.
+    result.failed = (await Assets.countDocuments({ _id: { $in: images.map((row) => row._id) } })) + (await MapAssets.countDocuments({ _id: { $in: maps.map((row) => row._id) } }))
     result.removed = images.length + maps.length - result.failed
     return result
 }
