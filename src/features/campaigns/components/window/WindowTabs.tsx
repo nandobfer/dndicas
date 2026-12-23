@@ -21,12 +21,15 @@ export function WindowTabs<T extends string>({
     active,
     onSelect,
     keep,
+    wrap,
 }: {
     label: string
     tabs: readonly WindowTab<T>[]
     active: T
     onSelect: (id: T) => void
     keep?: boolean
+    /** Duas colunas, quando os nomes não cabem numa linha só. */
+    wrap?: boolean
 }) {
     const id = useId(),
         list = useRef<HTMLDivElement>(null)
@@ -51,7 +54,7 @@ export function WindowTabs<T extends string>({
                 role="tablist"
                 aria-label={label}
                 onKeyDown={walk}
-                className="grid shrink-0 auto-cols-fr grid-flow-col gap-1 rounded-xl bg-muted p-1"
+                className={`grid shrink-0 gap-1 rounded-xl bg-muted p-1 ${wrap ? "grid-cols-2" : "auto-cols-fr grid-flow-col"}`}
             >
                 {tabs.map((t) => (
                     <button

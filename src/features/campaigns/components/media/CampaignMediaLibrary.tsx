@@ -283,7 +283,7 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                 description: canUpload ? "Envie imagens e documentos para preparar a aventura, ou gere imagens com IA." : undefined,
             }
     return (
-        <div className="h-full space-y-3 overflow-auto p-3 text-sm">
+        <div className="@container h-full space-y-3 overflow-auto p-1 text-sm sm:p-3">
             {!to && (
                 <Options
                     label="Seção da biblioteca"
@@ -380,7 +380,7 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -6 }}
                             transition={{ duration: 0.18, ease: "easeOut" }}
-                            className="grid gap-4 rounded-2xl border border-primary/30 bg-white/[0.04] p-4 backdrop-blur-md sm:grid-cols-2"
+                            className="grid gap-4 rounded-2xl border border-primary/30 bg-white/[0.04] p-4 backdrop-blur-md @lg:grid-cols-2"
                         >
                             <div className="min-w-0 space-y-3">
                                 <div className="flex items-start gap-2">
@@ -552,7 +552,7 @@ export default function CampaignMediaLibrary({ campaign, destination, close, pla
                 ) : (
                     <>
                         <div className="flex flex-wrap items-center gap-2">
-                            <div className="w-full min-w-44 sm:w-64">
+                            <div className="w-full min-w-44 @lg:w-64">
                                 <SearchInput key={searchKey} placeholder="Buscar por nome" aria-label="Buscar material" value={q} debounceMs={300} onChange={(v) => {
                                     search(v)
                                     go(1)

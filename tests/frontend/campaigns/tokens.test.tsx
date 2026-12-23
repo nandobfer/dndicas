@@ -41,7 +41,7 @@ it("diferencia personagem e número da instância", () => {
 it("permite localizar token oculto e bloqueado", () => {
     const select = vi.fn()
     render(<TokenLayers owner items={[{ ...t, locked: true }]} select={select} />)
-    fireEvent.click(screen.getByText(/Oculto · Oculto · Bloqueado/))
+    fireEvent.click(screen.getByRole("button", { name: /Oculto.*Oculto.*Bloqueado/ }))
     expect(select).toHaveBeenCalledWith("a")
 })
 it.each([
