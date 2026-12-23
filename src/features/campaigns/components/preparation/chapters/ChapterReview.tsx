@@ -257,7 +257,7 @@ function Names({ title, names }: { title: string; names: readonly string[] }) {
 function ApplyDialog({ pending, onConfirm, onSessions, onClose }: { pending: boolean; onConfirm: () => Promise<void>; onSessions: () => void; onClose: () => void }) {
     const { dto, parts, drafts, open } = useChapter()
     const { tree } = useTimeline()
-    const { changes, blocked, tied } = dto.preview
+    const { changes, blocked, tied, scripted } = dto.preview
     const sessions = new Map((dto.options.find((option) => option.id === dto.chosen)?.sessions ?? []).map((session) => [session.id, session.title]))
     const of = (...actions: string[]) => changes.flatMap((change) => (actions.includes(change.slice(0, change.indexOf(":"))) ? [change.slice(change.indexOf(":") + 1)] : []))
     const name = (id: string) => (parts.has(id) ? partName(parts.get(id)!) : (tree.byId.get(id)?.title ?? "Item removido"))
@@ -289,6 +289,19 @@ function ApplyDialog({ pending, onConfirm, onSessions, onClose }: { pending: boo
                 onConfirm={onSessions}
             >
                 <Names title="Ligações" names={tied.map((row) => `“${row.session}” com “${row.by}”`)} />
+            </ConfirmDialog>
+        )
+    if (scripted.length)
+        return (
+            <ConfirmDialog
+                open
+                onOpenChange={(next) => !next && onClose()}
+                title="Esta divisão tiraria um roteiro do plano"
+                description="Uma sessão que sairia do plano já tem roteiro. Escolha uma divisão que a mantenha ou una as sessões na linha do tempo, que junta os roteiros."
+                confirmLabel="Ver as sessões"
+                onConfirm={onSessions}
+            >
+                <Names title="Com roteiro" names={scripted} />
             </ConfirmDialog>
         )
     return (

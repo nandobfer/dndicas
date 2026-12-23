@@ -45,8 +45,8 @@ ENV MONGODB_URI="mongodb://localhost:27017/dummy"
 ENV AUTH_SECRET="auth_secret_placeholder"
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# O build usa Webpack (`--webpack` no package.json): o Turbopack passava de 13 GB e o runner do GitHub (16 GB) matava o
-# processo. O Webpack fica em ~7,5 GB, acima do limite padrão de heap do Node.
+# Heap do Node para o `next build` (o TypeScript roda dentro dele). A memória do Turbopack é nativa e não entra neste limite:
+# precisa do Next >= 16.5, porque no 16.4 a compilação passava de 13 GB e o runner do GitHub (16 GB) matava o processo.
 ENV NODE_OPTIONS="--max-old-space-size=8192"
 
 # O cache do build (~2,8 GB) só serve a um próximo build e iria inteiro para a imagem final.

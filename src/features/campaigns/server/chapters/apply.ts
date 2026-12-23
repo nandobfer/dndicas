@@ -221,9 +221,10 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         if (chapter.entryId) throw new DomainError(409, "Este capítulo já aconteceu e não muda mais.", "PLAN_LIVED")
 
         const state = await chapterState(doc, before, session)
-        const { changes, blocked, tied, counts } = state.preview
+        const { changes, blocked, tied, scripted, counts } = state.preview
         if (blocked.length) throw new DomainError(409, "Escolha a quem cada ficha se refere antes de aplicar.", "AMBIGUOUS")
         if (tied.length) throw new DomainError(409, `Nada foi gravado: “${tied[0]!.by}”, de fora deste capítulo, está ligado à sessão “${tied[0]!.session}”, que sairia nesta divisão. Escolha uma divisão que a mantenha ou mude essa ligação no plano.`, "CHAPTER_SCOPE")
+        if (scripted.length) throw new DomainError(409, `Nada foi gravado: a sessão “${scripted[0]!}” já tem roteiro e sairia do plano nesta divisão. Escolha uma divisão que a mantenha ou una as sessões na linha do tempo, que junta os roteiros.`, "SESSION_SCRIPT")
         if (changes.length !== expected.length || changes.some((change) => !expected.includes(change))) throw chapterConflict()
         if (!changes.length) throw new DomainError(400, "Não há nada novo para aplicar.", "NOTHING_TO_APPLY")
         if (counts.sheets > L.sheets) throw new DomainError(400, `Uma aplicação cria até ${L.sheets} fichas. Recuse algumas e prepare de novo depois.`, "CHAPTER_LIMIT")
@@ -240,7 +241,7 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         assertOnlyChapter(before, after, chapterId)
         await checkReferences(own, before, after, session)
         const lastVersion = await snapshot(viewer, plan.lastVersion + 1, "auto", before, session)
-        await storePlan(viewer, plan, after, { operation: `chapter:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion }, session)
+        await storePlan(viewer, plan, after, { operation: `chapter:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion, joined: Object.fromEntries(joined) }, session)
 
         const marks = marksOf(after, chapterId)
         await storeParts(own, chapterId, parts.map((part) => settled(part, state.places, after, chapterId, marks)), session)

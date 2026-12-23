@@ -2,11 +2,12 @@
 
 import { useRef } from "react"
 import { createPortal } from "react-dom"
-import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Sparkles, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, CircleCheck, CircleDashed, FolderInput, ClipboardList, GitBranch, GitMerge, MapPin, MapPinOff, PanelRight, Scissors, Sparkles, Trash2 } from "lucide-react"
 import { DropdownMenuSeparator } from "@radix-ui/react-dropdown-menu"
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from "@/components/ui/glass-dropdown-menu"
 import { childKindsOf, PLAN_KIND_LABELS } from "../../../plan/constants"
 import { canPrepare, runNotice } from "../../../chapters/view"
+import { usePreparationNavigation } from "../preparation-navigation"
 import { useTimeline, useTimelineActions, useTimelineChapters } from "./timeline-context"
 import { PLAN_ICONS } from "./timeline-ui"
 
@@ -23,6 +24,7 @@ export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: ()
     const { tree, content } = useTimeline()
     const { editable, open, add, branch, ask, run } = useTimelineActions()
     const chapters = useTimelineChapters()
+    const navigation = usePreparationNavigation()
     const origin = useRef<Element | null>(typeof document === "undefined" ? null : document.activeElement)
     // O menu prende o foco enquanto está aberto: o que leva o foco a outro lugar espera ele fechar.
     const after = useRef<(() => void) | null>(null)
@@ -59,6 +61,11 @@ export function PlanItemMenu({ state, onClose }: { state: MenuState; onClose: ()
                 <GlassDropdownMenuItem onSelect={() => later(() => open(id))}>
                     <PanelRight aria-hidden /> Abrir detalhes
                 </GlassDropdownMenuItem>
+                {node.kind === "session" && navigation && (
+                    <GlassDropdownMenuItem onSelect={() => later(() => navigation.go({ area: "sessoes", script: id }))}>
+                        <ClipboardList aria-hidden /> Abrir roteiro
+                    </GlassDropdownMenuItem>
+                )}
                 {preparation && (
                     <GlassDropdownMenuItem onSelect={() => later(() => chapters!.review(id))}>
                         <Sparkles aria-hidden /> {runNotice(preparation) === "ready" ? "Revisar preparação" : "Abrir preparação"}

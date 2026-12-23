@@ -124,8 +124,8 @@ const STYLES = [
     { level: 3, label: "Subtítulo" },
 ] as const
 
-/** Barra do editor. `entryBlocks`: imagens e blocos privados só existem nas entradas do diário. */
-export function EditorToolbar({ editor, entryBlocks, onEmbed }: { editor: Editor; entryBlocks: boolean; onEmbed: (value: EmbedValue) => void }) {
+/** Barra do editor. `entryBlocks`: imagens e blocos privados das entradas do diário; `"images"`, só as imagens. */
+export function EditorToolbar({ editor, entryBlocks, onEmbed }: { editor: Editor; entryBlocks: boolean | "images"; onEmbed: (value: EmbedValue) => void }) {
     const state = useEditorState({
         editor,
         selector: ({ editor: current }) => ({
@@ -174,7 +174,7 @@ export function EditorToolbar({ editor, entryBlocks, onEmbed }: { editor: Editor
                 <GlassDropdownMenuItem onSelect={() => addCallout(editor, "leitura")}>
                     <BookAudio aria-hidden /> Leitura em voz alta
                 </GlassDropdownMenuItem>
-                {entryBlocks && (
+                {entryBlocks === true && (
                     <>
                         <GlassDropdownMenuItem onSelect={() => addCallout(editor, "segredo")}>
                             <Lock aria-hidden /> Só para o mestre

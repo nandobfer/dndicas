@@ -67,6 +67,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             analysis = invalidate("analysis"),
             structure = invalidate("structure"),
             chapters = invalidate("chapters"),
+            sessions = invalidate("sessions"),
             // A estruturação avisa quando um material usado ganha outra versão.
             materials = (event: { campaignId: string }) => {
                 invalidate("materials")(event)
@@ -79,6 +80,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
                 analysis(event)
                 structure(event)
                 chapters(event)
+                sessions(event)
             }
         const control = ({ campaignId }: { campaignId: string }) => {
             const campaign = client.getQueryData<Campaign>(["campaigns", userId, campaignId])
@@ -99,6 +101,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         // A revisão de um capítulo compara a proposta com o plano de agora.
         const chapterEvents = [CAMPAIGN_EVENTS.chapters, CAMPAIGN_EVENTS.plan]
         chapterEvents.forEach((event) => channel.bind(event, chapters))
+        // As cenas do roteiro são as do plano, e o que a mesa tem para elas muda com cenas, imagens e NPCs.
+        const sessionEvents = [CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.npcs, CAMPAIGN_EVENTS.media]
+        sessionEvents.forEach((event) => channel.bind(event, sessions))
         overviewEvents.forEach((event) => channel.bind(event, overview))
         planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
@@ -161,6 +166,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.materials, materials)
             channel.unbind(CAMPAIGN_EVENTS.structure, structure)
             chapterEvents.forEach((event) => channel.unbind(event, chapters))
+            sessionEvents.forEach((event) => channel.unbind(event, sessions))
             releaseChannel(name)
         }
     }, [userId, client, revoke])

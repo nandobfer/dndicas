@@ -37,7 +37,8 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
   tela mostra curta, média ou longa, nunca horas.
 - `preview.ts`: o que aplicar muda. **A tela e o servidor usam a mesma função**; `changedOutside` acha o que mudaria fora do capítulo.
   Trocar só a ordem das sessões é mudança. `tied` lista as sessões que sairiam do plano e a que outro capítulo está ligado: nesse caso não se
-  aplica, porque tirar a sessão mudaria a dependência, a escolha ou o caminho do outro.
+  aplica, porque tirar a sessão mudaria a dependência, a escolha ou o caminho do outro. Sessão que já tem [roteiro](campaign-sessions.md)
+  também não sai.
 - `impacts.ts`: capítulos que compartilham pessoas ou lugares, dependem deste ou foram apontados pela IA. Já preparado: "pode precisar de
   revisão". Só estruturado: "vai usar isto quando for preparado".
 - `merge.ts` e `adopt.ts`: nova rodada. Parte não mexida acompanha a versão nova; a que o mestre mudou, na proposta **ou no plano**, fica e

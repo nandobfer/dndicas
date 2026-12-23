@@ -28,7 +28,9 @@ export interface PreparationLocation {
     /** Capítulo cuja preparação está aberta sobre a linha do tempo, e a aba dela (DND-129). A parte aberta também usa `proposal`. */
     prep: string | null
     tab: ChapterTab | null
-    /** O material foi aberto a partir da proposta: o botão de voltar leva a ela. */
+    /** Sessões: a que está com o roteiro aberto (DND-130). */
+    script: string | null
+    /** O material foi aberto a partir da proposta ou do roteiro: o botão de voltar leva a ele. */
     fromProposal: boolean
 }
 
@@ -41,9 +43,9 @@ export type ChapterTab = (typeof CHAPTER_TABS)[number]
 export const TIMELINE_VIEWS = ["mapa", "linha", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, fromProposal: false }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, audience: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, prep: null, tab: null, script: null, fromProposal: false }
 
-/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&volta=`; valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&quem=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&preparo=&roteiro=&volta=`; valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -60,6 +62,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const section = params.get("aba")
     const proposal = params.get("proposta")
     const prep = params.get("preparo")
+    const script = params.get("roteiro")
     const preparing = prep && /^[0-9a-f-]{36}$/.test(prep) ? prep : null
     const opened = isMaterialId(material) ? material : null
     return {
@@ -82,6 +85,7 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         prep: preparing,
         // `aba` é a da tela aberta: os nomes das duas podem coincidir.
         tab: preparing && (CHAPTER_TABS as readonly string[]).includes(section ?? "") ? (section as ChapterTab) : null,
+        script: script && /^[0-9a-f-]{36}$/.test(script) ? script : null,
         fromProposal: !!opened && params.get("volta") === "proposta",
     }
 }
@@ -106,6 +110,7 @@ export function preparationQuery(location: PreparationLocation): string {
     const tab = location.prep ? location.tab : location.section
     if (tab) params.set("aba", tab)
     if (location.proposal) params.set("proposta", location.proposal)
+    if (location.script) params.set("roteiro", location.script)
     if (location.fromProposal && location.material) params.set("volta", "proposta")
     return params.toString()
 }

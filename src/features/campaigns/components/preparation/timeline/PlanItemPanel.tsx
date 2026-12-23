@@ -22,7 +22,7 @@ import type { Library } from "../../../scenes/schema"
 import { AttachmentPicker } from "../../journal/AttachmentPicker"
 import { JournalMentionsProvider } from "../../journal/entity/entity-context"
 import { CampaignJournalTargetLink } from "../../journal/journal-navigation"
-import { ChapterBrief, SessionPlan } from "../chapters/ChapterBrief"
+import { ChapterBrief, OpenScript, SessionPlan } from "../chapters/ChapterBrief"
 import { ChapterBadge } from "../chapters/ChapterRuns"
 import { usePreparationNavigation } from "../preparation-navigation"
 import { EntryField, MilestoneField, RequirementsField } from "./plan-fields"
@@ -68,6 +68,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
     const fact = node.entryId ? facts.get(node.entryId) : undefined
     const id = (field: string) => `plan-${field}-${node.id}`
     const children = tree.childrenOf(node.id)
+    const script = node.kind === "session" ? node.id : node.kind === "scene" && node.parentId && tree.byId.get(node.parentId)?.kind === "session" ? node.parentId : null
     return (
         <section
             aria-labelledby={id("heading")}
@@ -148,6 +149,11 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                         {node.kind === "chapter" && <LevelsField id={id("levels")} value={value.levels} editable={editable} onChange={(levels) => onChange({ levels })} />}
                         {node.kind === "chapter" && <ChapterBrief node={node} brief={value.brief} known={known} onChange={(brief, picked) => onChange({ brief }, picked)} />}
                         {node.kind === "session" && <SessionPlan node={node} />}
+                        {script && (
+                            <Section title="Roteiro" hint={node.kind === "session" ? "Cenas, NPCs, pistas, encontros e finais para conduzir a sessão." : "O que acontece nesta cena está no roteiro da sessão."}>
+                                <OpenScript sessionId={script} />
+                            </Section>
+                        )}
                         <Section title="Intenção">
                             <GlassSelector size="sm" value={value.status} disabled={!editable} layoutId={id("status")} options={PLAN_STATUSES.map((status) => ({ value: status, label: PLAN_STATUS_LABELS[status] }))} onChange={(status) => onChange({ status: status as PlanStatus })} />
                         </Section>

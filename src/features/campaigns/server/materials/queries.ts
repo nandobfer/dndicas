@@ -72,7 +72,7 @@ function materialDto(doc: MaterialDoc, own: VersionDoc[], titles: ReadonlyMap<st
         updatedAt: iso(doc.updatedAt),
     }
 }
-const LISTED = { state: { $nin: ["uploading", "removing"] as VersionDoc["state"][] } }
+export const LISTED = { state: { $nin: ["uploading", "removing"] as VersionDoc["state"][] } }
 
 export async function listMaterials(master: Master): Promise<MaterialsDto> {
     const { campaignId } = master

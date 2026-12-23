@@ -9,6 +9,7 @@ import type { PlanSession } from "../../plan/schema"
 import type { PlanContent } from "../../plan/types"
 import { loadRecords } from "../analysis/records"
 import { sha256 } from "../materials/job"
+import { scriptedSessions } from "../session-prep/blocks"
 import { settleItem } from "../structure/items"
 import { plain } from "../structure/sheets"
 import { loadParts, type StoredPart } from "./parts"
@@ -76,5 +77,6 @@ export async function chapterState(doc: Pick<ChapterPrepDoc, "_id" | "campaignId
     const sessions = options.find((option) => option.id === refit.chosen)?.sessions ?? sessionsIn(content, chapterId)
     const byId = new Map(units.map((unit) => [unit.id, unit]))
     const estimates = new Map(sessions.map((row) => [row.id, estimateOf(row.covers, byId, config)]))
-    return { parts, places, records, units, options, chosen: refit.chosen, sessions, estimates, preview: previewChapter(content, chapterId, parts, sessions, estimates) }
+    const scripts = await scriptedSessions(campaignId, content, open, session)
+    return { parts, places, records, units, options, chosen: refit.chosen, sessions, estimates, preview: previewChapter(content, chapterId, parts, sessions, estimates, scripts) }
 }

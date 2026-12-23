@@ -28,7 +28,7 @@ export interface VisualEditorProps {
     missing: ReadonlySet<string>
     images: readonly JournalAttachmentDto[]
     catalogImages: Record<string, string>
-    entryBlocks: boolean
+    entryBlocks: boolean | "images"
     /** Campo curto (situação atual): menos altura vazia. */
     compact: boolean
     canCreate: boolean

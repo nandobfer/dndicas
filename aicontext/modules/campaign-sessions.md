@@ -1,0 +1,106 @@
+# Módulo: Preparação de sessões (DND-130)
+
+Área "Sessões" da [central de preparação](campaign-preparation.md): cada sessão da [linha do tempo](campaign-timeline.md) ganha um roteiro
+que o mestre lê, edita e usa para conduzir. A IA escreve começo, cenas e fim; o mestre muda, trava, reordena e pede de novo só um trecho.
+Só o mestre vê. Usa a fila, as referências, as origens e o agente da [estruturação](campaign-structure.md) (DND-128) e o trecho das fontes
+dos [capítulos](campaign-chapters.md) (DND-129).
+
+**O resultado entra direto no roteiro, sem etapa de aplicar.** O que protege o mestre são as cópias automáticas e as regras de mesclagem.
+**Só as sessões pedidas mudam.** Nada vai para o diário sozinho, e nenhuma cena da mesa é criada, ativada ou mostrada.
+
+## Dados
+
+| Onde | O que é |
+|---|---|
+| `campaign_plans` | Dono das **cenas** (`PlanNode` `scene`): nome, resumo, ordem, `involved`, `sceneId` e `imageId`. Mover uma cena no roteiro e na linha do tempo é o mesmo comando |
+| `campaign_session_preps` (`models/session-prep.ts`) | Uma por sessão (`_id` = id da sessão): escolhas, estado, `revision`, `generation`, posse, lote, contexto congelado e `wrote` (as cenas como a IA as escreveu) |
+| `campaign_session_blocks` | Um documento por trecho do roteiro. O da cena é achado pelo `sceneId`, então vai com ela para outra sessão; o da sessão tem `sceneId` nulo |
+| `campaign_session_versions` | Cópias do roteiro, com as cenas como estavam: 30 automáticas e 30 com nome por sessão |
+| `campaign_plans.houseRules` | Regras da casa, **uma só para as três preparações**, fora do conteúdo versionado. Sem o campo, vale o texto que estava na estruturação (`server/plan/house-rules.ts`) |
+
+- Tipos de trecho e onde cada um cabe: `session-prep/constants.ts` (`SESSION_BLOCKS`, `SCENE_BLOCKS`). O conteúdo é uma união por `kind`
+  em `session-prep/schema.ts`. Os textos seguem a gramática do diário.
+- `ref` aponta para um registro **desta campanha** (`entry`) ou para um modelo do **catálogo**. Três goblins são uma linha com quantidade 3;
+  fichas próprias, balanceamento, mapas e arte são etapas seguintes.
+- Remover um trecho o marca (`removed`): ele pode ser restaurado, e a IA não o traz de volta.
+
+## Regras puras (`session-prep/`)
+
+- `merge.ts`: nova rodada. O intocado é trocado; o editado fica, com a versão nova ao lado; o travado não muda; o removido não volta. O que
+  o mestre muda **enquanto a IA escreve** conta como editado.
+- `scenes.ts`: a cena que o mestre criou, mudou, ligou à mesa ou cujo roteiro editou nunca sai. Só a que está como a IA escreveu pode sair.
+- `timing.ts` soma os minutos no servidor; a IA só estima por cena. `spotlight.ts` conta quem apareceu pouco nos acontecimentos que os jogadores leem.
+- `resources.ts`: cena da mesa, imagem, NPCs, criaturas e documentos de cada cena, comparados pelo nome, sem IA. "Roteiro pronto" e "Mesa: 2
+  de 5 recursos" são coisas diferentes.
+- `arrange.ts`: ordem dos trechos e sessões unidas.
+
+## Geração (`server/session-prep/`)
+
+- Etapas: `scope` (lê as páginas escolhidas) → `outline` (cenas, minutos e pistas) → `scene` (um pedido por cena) → `frame` (recapitulação,
+  começo e fim) → `check` (só no modo Fiel).
+- **O sigilo é por separação, não por instrução.** A recapitulação é um pedido próprio, que recebe só o que já aconteceu e o grupo todo lê (`masterOnly` nunca entra);
+  o que é "Só mestre" ou de alguns jogadores não chega a ele, e texto sem apoio num acontecimento que o grupo conhece é descartado. A história da
+  ficha vai marcada como privada e só chega à etapa das oportunidades (`frame`). Leitura em voz alta não ganha link para pista, segredo nem encontro.
+- Sem páginas escolhidas, a fonte é a própria campanha: acontecimentos, situação atual e sessões anteriores, que o modo Fiel pode citar
+  (`livedTexts`, em `stages.ts`). O que só o mestre sabe não sustenta leitura em voz alta. Só para com "vazio" se não houver nada disso.
+- Pista importante precisa de duas formas que não dependam da mesma pessoa. Com uma só, há um pedido complementar; se não bastar, fica o aviso.
+- Nome que não existe fica sem vínculo; com mais de um registro igual, o trecho avisa e o mestre escolhe.
+- **Ler e conferir as fontes é reaproveitado entre rodadas; escrever, só dentro da mesma** (`FRESH`, em `job.ts`). "Refazer" sem orientação
+  repete o pedido, e sem isso devolveria o mesmo texto. Continuar depois de uma falha é a mesma rodada: não paga de novo.
+- Lote de até 10 sessões. Cada uma espera as do lote que vêm antes, e parte do que saiu delas; se uma falha ou é parada, a seguinte anda e
+  avisa (`alone`). Se o lote pula sessões, o roteiro da última preparada entra à parte do da vizinha no plano.
+  Encerramentos e ganchos têm lugar garantido no resumo do roteiro anterior; se não couber tudo, falta detalhe de cena.
+- Preparar de novo parte dos trechos de fonte da última vez, inclusive nenhum. Só "Usar o que a sessão cita" volta aos citados.
+  O trecho guarda a **versão** do material: a mais nova só entra se o mestre pedir, trecho a trecho: dois trechos
+  do mesmo livro podem ler versões diferentes. Se a versão saiu da campanha (`lost`), ele escolhe de novo antes.
+- O contexto é congelado no começo da rodada. Ao gravar, a transação confere posse, geração, acesso, campanha ativa e se a sessão ainda está
+  no plano e não aconteceu.
+- Rotina `campaign-sessions-recovery` (1 min), subida do servidor e leitura da tela retomam as paradas.
+- Consumo: origem `campaign-sessions`, com o agente `campaign-structurer`. O gasto aparece por rodada e por etapa.
+
+## Edição e versões
+
+- `If-Match` de um trecho leva a revisão **do trecho**: mexer no vizinho não atrapalha. Cena leva a do plano; início, parada, refação e
+  recursos, a da preparação. Em 409 a tela guarda o que o mestre digitou e mostra o que está salvo.
+- A revisão enviada é a de **quando a edição começou**, mesmo que a tela se atualize no meio. Trocar o texto de outra janela pede "Salvar
+  por cima". Parar também leva a revisão vista: atrasado, não derruba a rodada seguinte.
+- A cópia automática sai antes de rodada, refação, remoção e restauração, na primeira mudança depois da IA e após 10 minutos parado.
+- Restaurar vale para a sessão ou para um trecho. **Cena já jogada nunca muda**, e a que foi para outra sessão fica lá, assim como
+  o trecho. A cena removida volta com a cena da mesa e a imagem que tinha, se ainda existirem.
+- `follow.ts` roda dentro de `storePlan`: unir sessões, por qualquer tela, junta os dois roteiros, mesmo sem cenas: o comando
+  `remove` leva o destino em `into`. Dividir leva o das cenas que vão.
+- O trecho que muda de sessão lembra onde nasceu (`home`). Se a sessão dele volta ao plano, ele volta como está agora, com o que foi editado
+  depois; o que o mestre pôs numa cena fica com a cena.
+- `joins`, no plano e em **cada versão dele**, diz qual sessão foi unida a qual, sem pular etapas (C a B, B a A). Restaurar põe cada trecho onde
+  aquela versão o tinha, inclusive numa união intermediária (`joinsAfter` e `holderIn`, em `arrange.ts`).
+- Editar soma uniões às do plano; **restaurar troca todas** pelas da versão. Toda cópia nova guarda `joins`, mesmo vazio; só as de antes da
+  DND-130 não têm, e nelas valem as do plano atual. O trecho cuja sessão não existe nem foi unida naquela versão sai do
+  roteiro e fica guardado na sessão dele, para quando ela voltar.
+- Uma nova divisão do capítulo **não aplica** se tirar do plano uma sessão com roteiro: `chapters/preview.ts` diz qual é.
+- `records.ts` cria no diário, como "Só mestre", o que só existe no roteiro. Quem já tem registro de mesmo nome é ligado em vez de repetido.
+
+## API (`/api/campaigns/[id]/session-prep/[[...path]]` → `server/session-prep/route.ts`)
+
+`GET /`, `GET :id`, `GET :id/versions[/:n]`, `POST estimate`, `start`, `house-rules`, `:id/retry`, `:id/cancel`, `:id/rewrite`, `:id/blocks`,
+`:id/blocks/:trecho`, `:id/scenes`, `:id/scenes/:cena/resource`, `:id/records`, `:id/versions` e `:id/versions/:n/restore`.
+
+## Acesso e sigilo
+
+Sem chave nova no [Perfix](perfix.md): `campaigns.play`, vínculo ativo e propriedade da campanha em toda chamada. O curinga não dá acesso,
+simulação de usuário recebe 404 e campanha arquivada é só consulta. `campaigns.session-prep.changed` vai só ao canal do mestre, com
+`{ campaignId }`. Auditoria (`PreparacaoSessao`) e logs levam ação, contagens e códigos, nunca textos.
+
+## Tela (`components/preparation/sessions/`)
+
+- `area=sessoes` lista as sessões por capítulo e prepara uma ou várias; `roteiro=<id>` abre o roteiro: cenas à esquerda, texto no centro,
+  apoio à direita (no celular, em folha).
+- Arrastar tem alça, teclado e "Mover para" no menu. Reordenar vale na hora; texto espera Salvar.
+- Os textos aceitam imagem, galeria, cartões e ficha do diário (`entryBlocks="images"`), sem os blocos "Só para o mestre" e "Revelar depois":
+  o roteiro inteiro já é só do mestre. O servidor recusa imagem de fora da campanha.
+- Quando o trecho inteiro veio do mesmo lugar, a origem aparece uma vez no fim (`sharedOrigin`), não em cada campo.
+- A linha do tempo, o painel do capítulo e "Próxima sessão", na visão geral, abrem o roteiro.
+
+## Testes
+
+`tests/backend/campaigns/session-prep/` (regras e servidor, com a IA simulada em `mocks.ts`) e `tests/frontend/campaigns/sessions/`.
+Conferência no navegador em `docs/campaigns/validacao-dnd-130.md`.

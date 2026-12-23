@@ -3,7 +3,7 @@
 Central do mestre nas campanhas com mestre humano: visão geral, mundo da campanha e as áreas de Personagens, NPCs, Mapas,
 Cenas e Biblioteca num lugar só, com a [linha do tempo](campaign-timeline.md) do plano (DND-126), os
 [materiais](campaign-materials.md) do mestre (DND-127) e a [estruturação](campaign-structure.md) da campanha a partir deles (DND-128). A
-[preparação de capítulos](campaign-chapters.md) (DND-129) fica dentro da linha do tempo. Uma área só entra em `PREPARATION_AREAS` quando funcionar.
+[preparação de capítulos](campaign-chapters.md) (DND-129) fica dentro da linha do tempo, e o [roteiro das sessões](campaign-sessions.md) (DND-130) tem área própria. Uma área só entra em `PREPARATION_AREAS` quando funcionar.
 
 ## Uma identidade, três camadas
 

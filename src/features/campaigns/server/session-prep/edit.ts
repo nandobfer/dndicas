@@ -1,0 +1,189 @@
+import { randomUUID } from "node:crypto"
+import type { ClientSession } from "mongoose"
+import { DomainError } from "@/lib/api/route"
+import type { SessionPrepDoc } from "../../models/session-prep"
+import type { CampaignPlanDoc } from "../../models/plan"
+import { applyEdit, PlanError } from "../../plan/commands"
+import type { PlanCommand } from "../../plan/schema"
+import type { PlanContent } from "../../plan/types"
+import { bodyImages } from "../../journal/blocks"
+import { aliveIn, placeBlock, sceneIndex } from "../../session-prep/arrange"
+import { fitsPlace, PREP_BLOCK_LABELS, PREP_LIMITS as L, type PrepAlert } from "../../session-prep/constants"
+import { sameContent } from "../../session-prep/merge"
+import type { BlockAddInput, BlockCommand, PrepContent, SceneCommand } from "../../session-prep/schema"
+import { independentRoutes, refsOf, textsOf, type PrepBlock } from "../../session-prep/types"
+import { planDocOf } from "../chapters/round"
+import { catalogNames } from "../journal/catalog"
+import { ownerTransaction } from "../journal/entries"
+import type { JournalViewer } from "../journal/visibility"
+import type { Master } from "../materials/access"
+import { contentOf, planConflict, storePlan } from "../plan/plan"
+import { notifyPlan } from "../plan/realtime"
+import { aliveResources, checkReferences } from "../plan/references"
+import { snapshot } from "../plan/versions"
+import { blockMissing, isPlayed, livedSession, playedScene, prepConflict, requireSession } from "./access"
+import { storePrepBlocks } from "./blocks"
+import { announce } from "./commands"
+import { beforeEdit, ensurePrep, existingEntries, readScript } from "./versions"
+
+/** Edição do roteiro pelo mestre (DND-130). Cada trecho tem a sua revisão: mexer num não atrapalha quem mexe em outro. */
+
+export interface Editing {
+    viewer: JournalViewer
+    session: ClientSession
+    plan: CampaignPlanDoc
+    content: PlanContent
+    prep: SessionPrepDoc
+    scenes: Awaited<ReturnType<typeof readScript>>["scenes"]
+    blocks: PrepBlock[]
+}
+/** Abre o roteiro numa transação do mestre. `keep`: guarda uma cópia antes, mesmo que ele tenha acabado de editar. */
+export async function editScript<T>(master: Master, sessionId: string, fn: (editing: Editing) => Promise<T>, keep = false): Promise<T> {
+    const editing = ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        const plan = await planDocOf(viewer.campaignId, session)
+        const content = contentOf(plan)
+        const node = requireSession(content, sessionId)
+        if (node.entryId) throw livedSession()
+        const prep = await ensurePrep(viewer.campaignId, viewer.ownerId, sessionId, session)
+        const script = await readScript(viewer.campaignId, sessionId, content, session)
+        await beforeEdit(prep, script, session, keep)
+        return fn({ viewer, session, plan: plan!, content, prep, ...script })
+    })
+    return editing.catch((error: { code?: number }) => {
+        throw error.code === 11000 ? prepConflict() : error
+    })
+}
+
+const wrong = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
+const full = () => new DomainError(400, `Uma cena aceita até ${L.blocks} trechos. Remova algum antes.`, "PREP_LIMIT")
+
+/** Só o que entrou agora precisa existir: algo excluído depois não impede salvar outra mudança. */
+async function checkContent({ viewer, session, scenes }: Editing, content: PrepContent, before: PrepContent | null) {
+    const known = new Set((before ? refsOf(before) : []).map((ref) => ref.id))
+    const added = refsOf(content).filter((ref) => !known.has(ref.id))
+    const entries = [...new Set(added.flatMap((ref) => (ref.type === "entry" ? [ref.id] : [])))]
+    if ((await existingEntries(viewer.campaignId, entries, session)).size !== entries.length) throw wrong("Um registro escolhido não existe mais na campanha.")
+    const catalog = added.flatMap((ref) => (ref.type === "catalog" ? [{ kind: ref.kind, id: ref.id }] : []))
+    if (catalog.length && (await catalogNames(catalog, session)).size !== new Set(catalog.map((ref) => `${ref.kind}:${ref.id}`)).size) throw wrong("Algo escolhido não está mais no catálogo.")
+    const had = new Set((before ? textsOf(before) : []).flatMap(bodyImages))
+    const images = [...new Set(textsOf(content).flatMap(bodyImages))].filter((id) => !had.has(id))
+    if ((await aliveResources(viewer.campaignId, { scenes: [], images }, session)).size !== images.length) throw wrong("Uma imagem escolhida não está mais na biblioteca da campanha.")
+    if (content.kind !== "clue") return
+    const places = new Set([...scenes.map((scene) => scene.id), ...(before?.kind === "clue" ? before.ways.flatMap((way) => way.sceneId ?? []) : [])])
+    if (content.ways.some((way) => way.sceneId && !places.has(way.sceneId))) throw wrong("A cena de uma das formas de descobrir não está mais na sessão.")
+}
+const alertsOf = (content: PrepContent): PrepAlert[] => (content.kind === "clue" && content.important && independentRoutes(content.ways) < L.routes ? ["single"] : [])
+
+function checkPlace({ content, scenes, blocks }: Editing, kind: PrepContent["kind"], sceneId: string | null, id: string) {
+    if (sceneId && !scenes.some((scene) => scene.id === sceneId)) throw wrong("Esta cena não está mais na sessão.")
+    if (sceneId && isPlayed(content, sceneId)) throw playedScene()
+    if (!fitsPlace(kind, Boolean(sceneId))) throw wrong(`${PREP_BLOCK_LABELS[kind]} não fica ${sceneId ? "dentro de uma cena" : "fora das cenas"}.`)
+    const there = aliveIn(blocks, sceneId).filter((block) => block.id !== id)
+    if (there.length >= L.blocks) throw full()
+    if (kind === "pace" && there.some((block) => block.content.kind === "pace")) throw wrong("Esta cena já tem duração e ritmo.")
+}
+
+export async function addBlock(master: Master, sessionId: string, input: BlockAddInput) {
+    await editScript(master, sessionId, async (editing) => {
+        const { viewer, session, blocks } = editing
+        checkPlace(editing, input.content.kind, input.sceneId, input.id)
+        await checkContent(editing, input.content, null)
+        if (blocks.some((block) => block.id === input.id)) return
+        const block: PrepBlock = { id: input.id, sessionId, sceneId: input.sceneId, order: 0, content: input.content, trace: [], alerts: alertsOf(input.content), edited: true, locked: false, removed: false, suggestion: null, revision: 1 }
+        await storePrepBlocks(viewer.campaignId, blocks, placeBlock(blocks, block, input.sceneId, input.index), session)
+    })
+    await announce(master, sessionId, "adicionar-trecho", { kind: input.content.kind })
+}
+
+export async function commandBlock(master: Master, sessionId: string, blockId: string, revision: number, command: BlockCommand) {
+    const kind = await editScript(
+        master,
+        sessionId,
+        async (editing) => {
+            const { viewer, session, blocks, content } = editing
+            const block = blocks.find((row) => row.id === blockId && !row.removed)
+            if (!block) throw blockMissing()
+            if (block.revision !== revision) throw prepConflict()
+            if (block.sceneId && isPlayed(content, block.sceneId)) throw playedScene()
+            const next = await changed(editing, block, command)
+            await storePrepBlocks(viewer.campaignId, blocks, next, session)
+            return block.content.kind
+        },
+        command.type === "remove" || (command.type === "suggestion" && command.use),
+    )
+    await announce(master, sessionId, command.type, { kind })
+}
+
+async function changed(editing: Editing, block: PrepBlock, command: BlockCommand): Promise<PrepBlock[]> {
+    const { blocks } = editing
+    const swap = (next: PrepBlock) => blocks.map((row) => (row === block ? next : row))
+    switch (command.type) {
+        case "edit":
+            if (command.content.kind !== block.content.kind) throw wrong("O tipo de um trecho não muda. Crie outro.")
+            if (sameContent(command.content, block.content)) return [...blocks]
+            await checkContent(editing, command.content, block.content)
+            return swap({ ...block, content: command.content, alerts: alertsOf(command.content), edited: true })
+        case "lock":
+            return swap({ ...block, locked: command.locked })
+        case "move":
+            checkPlace(editing, block.content.kind, command.sceneId, block.id)
+            // Levado para outra cena, o trecho é escolha do mestre: preparar de novo não o tira de lá.
+            return placeBlock(blocks, command.sceneId === block.sceneId ? block : { ...block, edited: true }, command.sceneId, command.index)
+        case "remove":
+            return swap({ ...block, removed: true, suggestion: null })
+        case "suggestion": {
+            const { suggestion } = block
+            if (!suggestion) throw blockMissing()
+            return swap(command.use ? { ...block, content: suggestion.content, trace: suggestion.trace, alerts: suggestion.alerts, suggestion: null } : { ...block, suggestion: null })
+        }
+    }
+}
+
+/** Grava no plano uma mudança feita na página do roteiro. A linha do tempo mostra o mesmo. */
+async function changePlan({ viewer, session, plan, content }: Editing, revision: number, commands: PlanCommand[]) {
+    if (plan.revision !== revision) throw planConflict()
+    const after = (() => {
+        try {
+            return applyEdit(content, commands)
+        } catch (error) {
+            throw error instanceof PlanError ? new DomainError(400, error.message, error.code) : error
+        }
+    })()
+    await checkReferences(viewer.campaignId, content, after, session)
+    const removes = commands.some((command) => command.type === "remove")
+    const lastVersion = removes ? await snapshot(viewer, plan.lastVersion + 1, "auto", content, session) : plan.lastVersion
+    await storePlan(viewer, plan, after, { operation: `session:${randomUUID()}`, lastVersion, originalVersion: plan.originalVersion }, session)
+}
+
+export async function commandScene(master: Master, sessionId: string, planRevision: number, command: SceneCommand) {
+    await editScript(
+        master,
+        sessionId,
+        async (editing) => {
+            const { content, scenes } = editing
+            const { id } = command
+            if (command.type === "add") {
+                if (scenes.length >= L.scenes * 2) throw new DomainError(400, `Uma sessão aceita até ${L.scenes * 2} cenas.`, "PREP_LIMIT")
+                return changePlan(editing, planRevision, [{ type: "add", id, kind: "scene", parentId: sessionId, index: sceneIndex(content, sessionId, id, command.index), changes: { title: command.title } }])
+            }
+            if (!scenes.some((scene) => scene.id === id)) throw wrong("Esta cena não está mais na sessão.")
+            if (isPlayed(content, id)) throw playedScene()
+            if (command.type === "edit") return changePlan(editing, planRevision, [{ type: "update", id, changes: { title: command.title, summary: command.summary } }])
+            if (command.type === "move") return changePlan(editing, planRevision, [{ type: "move", id, parentId: sessionId, index: sceneIndex(content, sessionId, id, command.index) }])
+            return changePlan(editing, planRevision, [{ type: "remove", id }])
+        },
+        command.type === "remove",
+    )
+    await announce(master, sessionId, `cena-${command.type}`)
+    await notifyPlan(master.campaignId, master.userId)
+}
+
+/** Liga à cena uma cena da mesa ou uma imagem que já existe. Nada é ativado nem mostrado aos jogadores. */
+export async function linkResource(master: Master, sessionId: string, planRevision: number, sceneId: string, { kind, id }: { kind: "scene" | "image"; id: string | null }) {
+    await editScript(master, sessionId, async (editing) => {
+        if (!editing.scenes.some((scene) => scene.id === sceneId)) throw wrong("Esta cena não está mais na sessão.")
+        await changePlan(editing, planRevision, [{ type: "update", id: sceneId, changes: kind === "scene" ? { sceneId: id } : { imageId: id } }])
+    })
+    await announce(master, sessionId, "ligar-recurso", { kind, linked: Boolean(id) })
+    await notifyPlan(master.campaignId, master.userId)
+}

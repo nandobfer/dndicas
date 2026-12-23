@@ -41,8 +41,8 @@ interface Props {
     catalogImages?: Record<string, string>
     /** Avisa de uma menção nova; sem ele, o próprio editor guarda os dados dela. */
     onMention?: (mention: JournalMentionDto) => void
-    /** Imagens e blocos privados: só nas entradas do diário. */
-    entryBlocks?: boolean
+    /** Imagens e blocos privados, das entradas do diário; `"images"`, só as imagens, onde não há o que revelar. */
+    entryBlocks?: boolean | "images"
     compact?: boolean
     /** Entrada dona do texto, para sugerir relações; `false` esconde o recurso. Só o mestre o vê. */
     identify?: IdentifyTarget | false
@@ -146,7 +146,7 @@ export function JournalMarkdownEditor({ campaignId, id, label, value, onChange, 
                     {notice === "load" ? "O editor visual não carregou. O texto continua editável aqui." : "Este texto tem um formato que o editor visual não mostra sem perda. Edite-o aqui como texto."}
                 </p>
             )}
-            {!entryBlocks && hasHiddenMarker(value) && (
+            {entryBlocks !== true && hasHiddenMarker(value) && (
                 <p className="text-xs text-amber-300" role="alert">
                     Blocos privados e reveláveis só funcionam nas entradas do diário. Tire-os daqui para salvar.
                 </p>

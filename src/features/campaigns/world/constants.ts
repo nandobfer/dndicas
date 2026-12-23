@@ -27,7 +27,7 @@ export type WorldAudience = (typeof WORLD_AUDIENCES)[number]
 export const WORLD_AUDIENCE_LABELS: Record<WorldAudience, string> = { ...JOURNAL_VISIBILITY_LABELS, pending: "Jogadores leem o texto anterior" }
 
 /** Áreas da central. Só entram aqui as que já funcionam. */
-export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "mundo", "materiais", "estruturar", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const
+export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "sessoes", "mundo", "materiais", "estruturar", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const
 export type PreparationArea = (typeof PREPARATION_AREAS)[number]
 export const PREPARATION_DEFAULT_AREA: PreparationArea = PREPARATION_AREAS[0]
 
