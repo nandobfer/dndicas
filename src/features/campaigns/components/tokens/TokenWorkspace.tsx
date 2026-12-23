@@ -57,6 +57,7 @@ import { TokenLibrary } from "./TokenLibrary"
 import { TokenLayers } from "./TokenLayers"
 import { TokenInspector } from "./TokenInspector"
 import { PassageBar } from "../floors/PassageBar"
+import { drawAreas, useShownAreas } from "../../encounters/areas"
 import { drawPassage } from "../../floors/view"
 import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 function clearPlacement(ref: RefObject<Point | undefined>) {
@@ -401,6 +402,18 @@ function Session({
         vision.current?.update(view)
     }, [view, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
     const passages = data?.passages
+    // Áreas do encontro (DND-137): só no mapa do mestre, nesta tela.
+    const shownAreas = useShownAreas()
+    const encounterAreas = owner && !draft && shownAreas?.campaignId === campaign.id && shownAreas.sceneId === map.id ? shownAreas.areas : null
+    useLayoutEffect(() => {
+        if (!control || !encounterAreas) return
+        const off = control.register("objects", (ctx, frame) => drawAreas(ctx, frame.camera.zoom, encounterAreas))
+        control.invalidate()
+        return () => {
+            off()
+            control.invalidate()
+        }
+    }, [control, encounterAreas])
     useEffect(() => {
         if (!control || !passages?.length || switching) return
         const reached = (id: string) => !!passages.find((p) => p.id === id)?.reach.length

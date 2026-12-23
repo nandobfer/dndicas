@@ -112,3 +112,28 @@ describe("revisões após salvar e legado (rodada 1)", () => {
         expect(battlemapFlow(draft(real, { upload: true, accepted: real }), on, false).approval).toBe("ai")
     })
 })
+describe("pedido ajustado depois da planta (DND-154)", () => {
+    const outdoor = { ...settings, environment: "outdoor" as const }
+    const planned = { description: settings.description, style: settings.style }
+    const approvedMap = content({ plan, asset: "art", approval: "manual" })
+    it("ambiente novo pede outra planta antes da arte, mesmo com a planta aprovada", () => {
+        const f = battlemapFlow(draft(content({ plan }), { settings: outdoor, accepted: content({ plan }) }), on, false)
+        expect(f.primary).toMatchObject({ id: "plan", label: "Repetir planta" })
+        expect(f.secondary.map((a) => a.id)).not.toContain("plan")
+        expect(f.notices.find((n) => n.id === "environment")?.text).toContain("Exterior")
+    })
+    it("mapa aprovado continua podendo ser salvo; só a repetição da arte espera a planta nova", () => {
+        const f = battlemapFlow(draft(approvedMap, { settings: outdoor, accepted: approvedMap }), on, false)
+        expect(f.primary?.id).toBe("save")
+        expect(f.secondary.find((a) => a.id === "image")?.disabled).toContain("Repita a planta")
+    })
+    it("mudar só o texto avisa, mas não trava a arte", () => {
+        const f = battlemapFlow(draft(content({ plan }), { settings: { ...settings, description: "Outra" }, planned, accepted: content({ plan }) } as Partial<Draft>), on, false)
+        expect(f.primary?.id).toBe("image")
+        expect(f.notices.map((n) => n.id)).toContain("reworded")
+    })
+    it("rascunho antigo, sem ambiente nem registro do pedido, segue sem aviso", () => {
+        const f = battlemapFlow(draft(content({ plan }), { accepted: content({ plan }) }), on, false)
+        expect(f.notices).toEqual([])
+    })
+})

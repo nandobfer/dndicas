@@ -4,7 +4,7 @@ import { DomainError, withRoute } from "@/lib/api/route"
 import { ok } from "@/lib/api/responses"
 import { withBasePath } from "@/lib/base-path"
 import { CAMPAIGNS_PLAY_PERMISSION } from "../constants"
-import { MemberModel } from "../models"
+import { CampaignModel, MemberModel } from "../models"
 import { Scenes } from "../models/scenes"
 import { Tokens } from "../models/tokens"
 import type { ScenePreviewDto } from "../scene-prep/dto"
@@ -17,6 +17,8 @@ import { normal } from "../vision/schema"
 import { missing } from "./access"
 import { loadBarriers, projectBarriers } from "./barrier-scenes"
 import { userLabels } from "./dto"
+import { reservedTokens } from "./encounters/reserved"
+import { floorAt } from "./floors/access"
 import { loadMaster } from "./materials/access"
 import { snapshot } from "./maps"
 import { privateHeaders } from "./table"
@@ -50,7 +52,14 @@ export const scenePreviewRoute = withRoute<{ id: string; sceneId: string }>(asyn
                 await loadBarriers(scope, session),
                 await MemberModel.find({ campaignId, status: "joined", role: { $ne: "owner" } }).session(session).lean(),
             ]
-            const list = rows.flatMap((row) => prepared(row).value ?? [])
+            // Como a publicação: quem um encontro reserva só aparece quando o mestre o leva para a mesa.
+            const reserved = await reservedTokens(campaignId, params.sceneId, session)
+            const campaign = await CampaignModel.findById(campaignId).select("table").session(session).lean()
+            const onTable = !!campaign && !!floorAt(campaign, params.sceneId)
+            const list = rows.flatMap((row) => {
+                const { value } = prepared(row)
+                return value && !(reserved(value, !!row.live) && !(onTable && row.live)) ? [value] : []
+            })
             const base = `/api/campaigns/${campaignId}/scenes/${params.sceneId}/tokens`
             const member = "memberId" in input ? input.memberId : POINT
             if (member !== POINT && !members.some((row) => String(row._id) === member)) throw missing()

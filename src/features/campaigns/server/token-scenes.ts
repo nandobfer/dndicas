@@ -3,6 +3,9 @@ import { isDeepStrictEqual as equal } from "node:util"
 import { DomainError } from "@/lib/api/route"
 import { Tokens, TokenOps, type Row } from "../models/tokens"
 import type { Token } from "../tokens/schema"
+import type { CurrentCast } from "./cast/sync"
+import { reservedTokens } from "./encounters/reserved"
+import { markSeen } from "./encounters/seen"
 export const conflict = () => new DomainError(409, "O token ou a cena mudou. Confira a posição atual e tente novamente.")
 // Merge por campo: não reproduzir uma posição antiga ao publicar só uma mudança visual.
 export function mergeFields(base: Token | null, next: Token | null, current: Token | null) {
@@ -32,6 +35,10 @@ export async function sceneTokens(
     id: string,
     revision: number,
     session: ClientSession,
+    /** A cena já está na mesa: o que os jogadores veem agora não some ao publicar de novo. */
+    onTable = false,
+    /** O elenco já lido nesta transação, para os andares do mesmo lugar. */
+    readCast?: CurrentCast,
 ) {
     const filter = { campaignId, sceneId }
     if (action === "delete") {
@@ -41,13 +48,18 @@ export async function sceneTokens(
     }
     if (action !== "duplicate" && action !== "activate") return
     const rows = await Tokens.find(filter).session(session).lean()
+    const reserved = await reservedTokens(campaignId, sceneId, session, readCast)
     for (const row of rows) {
         const { value, conflict: collision } = prepared(row)
+        const held = reserved(value, !!row.live)
         if (action === "duplicate") {
             if (value) {
                 const key = String(new Types.ObjectId())
-                await new Tokens({ campaignId, sceneId: id, id: key, live: { ...value, id: key, revision } }).save({ session })
+                await new Tokens({ campaignId, sceneId: id, id: key, live: { ...value, id: key, revision, ...(held ? { hidden: true } : {}) } }).save({ session })
             }
+        } else if (held && !(onTable && row.live)) {
+            // Reservado por um encontro: continua na preparação até o mestre iniciar ou chamar o reforço.
+            if (row.live) await Tokens.updateOne({ _id: row._id }, { $set: { live: null, base: null, draft: value } }, { session })
         } else if (row.draft !== undefined) {
             if (collision) throw new DomainError(409, "Há alterações conflitantes. Revise os tokens na preparação antes de publicar.")
             await Tokens.updateOne(
@@ -57,6 +69,8 @@ export async function sceneTokens(
             )
         }
     }
-    if (action === "activate")
+    if (action === "activate") {
+        await markSeen(campaignId, sceneId, rows.map((row) => row.id), session)
         await TokenOps.updateMany({ ...filter, draft: true, state: { $ne: "done" } }, { $set: { state: "done", changes: [] } }, { session })
+    }
 }

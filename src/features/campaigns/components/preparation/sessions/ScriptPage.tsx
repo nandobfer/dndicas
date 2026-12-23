@@ -68,7 +68,7 @@ export function ScriptPage(props: ScriptPageProps) {
     const gone = query.isError && lostAccess(query.error)
     return (
         <section aria-label="Roteiro da sessão" data-testid="script-page" className="space-y-4">
-            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false })}>
+            <Button ref={back} size="sm" variant="ghost" onClick={() => navigation.go({ script: null, cast: false, encounter: null })}>
                 <ArrowLeft aria-hidden /> Todas as sessões
             </Button>
             {query.data && !gone ? (
@@ -155,6 +155,7 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
         ask,
         places,
         openPlace,
+        openEncounter: (encounter) => go({ encounter }),
         show,
     }
     const openSource = useCallback((ref: SourceRef) => go({ area: "materiais", material: ref.materialId, version: ref.version, place: formatPlace(ref), term: "", prep: null, tab: null, fromProposal: true }), [go])

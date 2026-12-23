@@ -16,8 +16,11 @@ export const CAMPAIGN_EVENTS = {
     sessionPrep: 'campaigns.session-prep.changed',
     /** Elenco da sessão: fichas, retratos e andamento, só do mestre. */
     cast: 'campaigns.cast.changed',
+    /** Plano dos encontros: posições, reforços e desfecho, só do mestre. */
+    encounters: 'campaigns.encounters.changed',
     scenePrep: 'campaigns.scene-prep.changed',
     play: 'campaigns.play.changed',
+    atlas: 'campaigns.atlas.changed',
     tools:'campaigns.tools.changed',
     tokens: 'campaigns.tokens.changed',
     preview: 'campaigns.tokens.preview',

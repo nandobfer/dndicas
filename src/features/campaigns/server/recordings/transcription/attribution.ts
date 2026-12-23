@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose"
 import { z } from "zod"
 import { logger } from "@/lib/logger"
 import { aiEndUserOf } from "@/lib/ai/end-user"
@@ -18,13 +19,14 @@ const WINDOW = 80
 export type Candidate = CharacterRef & { id: string; member?: string; controller?: string }
 export type Cast = { characters: Candidate[]; npcs: Candidate[]; roles: Map<string, string> }
 
-/** Personagens e NPCs ativos da campanha, só com o nome, e o papel de cada participante da sessão. */
-export async function loadCast(campaignId: string, session: string): Promise<Cast> {
-    const [chars, npcs, members] = await Promise.all([
-        Characters.find({ campaignId, active: true }).select("memberId sheet.name").lean(),
-        Npcs.find({ campaignId, active: true }).select("controllerMemberId instanceNumber statBlock.name").lean(),
-        people().find({ session }).project<{ member: string; role: string }>({ member: 1, role: 1 }).toArray(),
-    ])
+/**
+ * Personagens e NPCs ativos da campanha, só com o nome, e o papel de cada participante da sessão gravada. Com `transaction`, tudo é lido
+ * nela, uma consulta por vez: o Mongo não aceita operações paralelas na mesma transação.
+ */
+export async function loadCast(campaignId: string, session: string, transaction: ClientSession | null = null): Promise<Cast> {
+    const chars = await Characters.find({ campaignId, active: true }).select("memberId sheet.name").session(transaction).lean()
+    const npcs = await Npcs.find({ campaignId, active: true }).select("controllerMemberId instanceNumber statBlock.name").session(transaction).lean()
+    const members = await people().find({ session }, { session: transaction ?? undefined }).project<{ member: string; role: string }>({ member: 1, role: 1 }).toArray()
     return {
         characters: chars.map((c) => ({ kind: "character", id: String(c._id), label: c.sheet?.name?.trim() || "Personagem", member: c.memberId })),
         npcs: npcs.map((n) => {

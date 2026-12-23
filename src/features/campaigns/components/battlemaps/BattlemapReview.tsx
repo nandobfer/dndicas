@@ -75,6 +75,15 @@ export function BattlemapReview({
         g = c.graph,
         items = c.issues.filter((i) => !c.resolved.includes(i.key)),
         selected = items[issue % items.length]
+    // Salas, caminhos, obstáculos e elementos da planta, para localizar no mapa.
+    const middle = (r: { name: string; x: number; y: number; w: number; h: number }) => ({ name: r.name, at: { x: r.x + r.w / 2, y: r.y + r.h / 2 } })
+    const spots = c.plan
+        ? [
+              ...c.plan.rooms.map(middle),
+              ...(c.plan.paths ?? []).map((r) => ({ name: r.name, at: r.points[Math.floor(r.points.length / 2)] })),
+              ...[...(c.plan.solids ?? []), ...(c.plan.features ?? [])].map(middle),
+          ]
+        : []
     const preview = test ? { ...g, doors: g.doors.map((o) => (open.includes(o.id) ? { ...o, locked: false, open: !o.open } : o)) } : g
     const image = withBasePath(
         `/api/campaigns/${campaignId}/battlemaps/${d.id}/versions/${accepted ? acceptedRevision : imageRevision}/${accepted ? "accepted" : (reference && !d.upload) || !c.asset ? "reference" : "image"}`,
@@ -395,13 +404,8 @@ export function BattlemapReview({
                                 )}
                             </section>
                         )}
-                        {c.plan?.rooms.map((r, n) => (
-                            <Button
-                                key={n}
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => ctrl?.centerOn(gridToWorld(d.grid, { x: r.x + r.w / 2, y: r.y + r.h / 2 }))}
-                            >
+                        {spots.map((r, n) => (
+                            <Button key={n} variant="ghost" size="sm" onClick={() => ctrl?.centerOn(gridToWorld(d.grid, r.at))}>
                                 {r.name}
                             </Button>
                         ))}

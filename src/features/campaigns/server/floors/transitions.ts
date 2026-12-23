@@ -14,6 +14,7 @@ import { membersOf, withoutGroup } from "../../tokens/groups"
 import type { Token } from "../../tokens/schema"
 import { requireActiveCampaign, requireCampaignMember } from "../access"
 import { readBarrierGeometry } from "../barrier-scenes"
+import { markSeen } from "../encounters/seen"
 import { exploreActive } from "../exploration"
 import { snapshot } from "../maps"
 import { retire } from "../table-history"
@@ -98,6 +99,7 @@ async function carry(campaign: Campaign, rows: Found[], from: Floor, to: Floor, 
         )
         if (!done.matchedCount) throw stale()
     }
+    await markSeen(campaignId, to.sceneId, ids, session)
     // Um grupo não existe com um só membro: quem sobrou sozinho sai dele na mesma troca.
     const rest = (await Tokens.find({ campaignId, sceneId: from.sceneId }).session(session).lean()).flatMap((r) => (r.live ? [r.live] : []))
     for (const t of rest)

@@ -21,6 +21,8 @@ export type CastMemberDoc = {
     order: number
     /** Ainda está no roteiro. Quem saiu continua aqui enquanto tiver ficha. */
     listed: boolean
+    /** Saiu do roteiro de agora, mas a partida em andamento usa uma versão que o cita: fica guardado para ela. */
+    played?: { play: string; key: string } | null
     /** Quantidade no roteiro; `count` é a do mestre, quando ele muda. */
     scripted: number
     count: number | null

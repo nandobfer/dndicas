@@ -173,7 +173,7 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - Página `/campanhas/[id]/diario` (`JournalPage.tsx`, URL compartilhável) e janela de vidro (`JournalWindow.tsx`) no lobby
   (`CampaignPage`) e no cabeçalho da mesa (`CampaignTable`). A janela navega em estado local e volta à aba padrão ao fechar.
 - Abas (`CAMPAIGN_JOURNAL_TABS`, primeira = padrão; `parseJournalTab` cai no padrão para valor desconhecido): Capítulos,
-  Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, Anotações (evento/relação/referência/pista/segredo), Minhas
+  Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, [Atlas](campaign-atlas.md), Anotações (evento/relação/referência/pista/segredo), Minhas
   notas (Notas para o mestre), Sessões (análises publicadas, feitos e ganchos, DND-103). Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
   fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. "Salvar" vale na hora e a

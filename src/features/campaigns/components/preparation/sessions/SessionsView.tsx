@@ -22,6 +22,7 @@ import { PreparationToolbar } from "../PreparationToolbar"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { useUnsavedGuard } from "../useUnsavedGuard"
 import { CastPage } from "../cast/CastPage"
+import { EncounterPage } from "../encounters/EncounterPage"
 import { LostDrafts } from "./LostDrafts"
 import { PreparedMark, PrepRun } from "./PrepRun"
 import type { ScriptDraft, SetDraft } from "./script-context"
@@ -77,7 +78,9 @@ export function SessionsView({ campaign, navigation, active }: { campaign: Campa
                 {data && (
                     <div className="space-y-4">
                         <LostDrafts drafts={homeless} onDiscard={(id) => setDraft(id, null)} />
-                        {script && navigation.location.cast ? (
+                        {script && navigation.location.encounter ? (
+                            <EncounterPage key={navigation.location.encounter} campaign={campaign} navigation={navigation} sessionId={script} blockId={navigation.location.encounter} />
+                        ) : script && navigation.location.cast ? (
                             <CastPage key={script} campaign={campaign} navigation={navigation} sessionId={script} title={data.sessions.find((session) => session.id === script)?.title ?? null} />
                         ) : script ? (
                             <ScriptPage key={script} campaign={campaign} navigation={navigation} sessionId={script} list={data} actions={actions} drafts={drafts} setDraft={setDraft} onSaved={onSaved} onPrepare={(before) => setSetup({ ids: [script], before })} />

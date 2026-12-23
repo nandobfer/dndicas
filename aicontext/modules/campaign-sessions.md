@@ -22,7 +22,8 @@ dos [capítulos](campaign-chapters.md) (DND-129).
   em `session-prep/schema.ts`. Os textos seguem a gramática do diário.
 - `ref` aponta para um registro **desta campanha** (`entry`) ou para um modelo do **catálogo**. Três goblins são uma linha com quantidade 3;
   as fichas, os retratos e os tokens saem do [elenco da sessão](campaign-cast.md) (DND-135), e o mapa e a imagem de cada cena, da
-  [preparação do lugar](campaign-scene-prep.md) (DND-136). O balanceamento é etapa seguinte.
+  [preparação do lugar](campaign-scene-prep.md) (DND-136). Dificuldade, posições e reforços são do
+  [encontro](campaign-encounters.md) (DND-137).
 - Remover um trecho o marca (`removed`): ele pode ser restaurado, e a IA não o traz de volta.
 
 ## Regras puras (`session-prep/`)

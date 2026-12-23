@@ -231,8 +231,19 @@ describe("solicitar", () => {
         click("Solicitar planta")
         expect(within(dialog()).getByText(/cobrança/)).toBeTruthy()
         confirmIn("Solicitar planta")
-        expect(m.request).toHaveBeenCalledWith(settings, expect.objectContaining({ onError: expect.any(Function) }))
+        // Sem mexer no seletor, a criação avulsa continua sendo de interior.
+        expect(m.request).toHaveBeenCalledWith({ ...settings, environment: "indoor" }, expect.objectContaining({ onError: expect.any(Function) }))
         expect(m.run).not.toHaveBeenCalled()
+    })
+    it("escolhe o ambiente na criação avulsa, e a confirmação diz o que será desenhado", () => {
+        render(view())
+        fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Praça" } })
+        fireEvent.change(screen.getByLabelText("Descrição"), { target: { value: "Praça com um poço" } })
+        fireEvent.click(screen.getByRole("radio", { name: "Exterior" }))
+        click("Solicitar planta")
+        expect(within(dialog()).getByText(/sem salas nem portas/)).toBeTruthy()
+        confirmIn("Solicitar planta")
+        expect(m.request).toHaveBeenCalledWith(expect.objectContaining({ environment: "outdoor", description: "Praça com um poço" }), expect.anything())
     })
     it("separa novo mapa da retomada e mostra skeleton da lista", () => {
         m.loading.list = true
@@ -248,6 +259,46 @@ describe("solicitar", () => {
         m.id = "a"
         render(view())
         expect(screen.getByTestId("battlemap-draft-skeleton")).toBeTruthy()
+    })
+})
+describe("ajustar o pedido de um rascunho", () => {
+    /** A etapa entra depois de a anterior sair. */
+    const openRequest = async () => {
+        fireEvent.click(within(screen.getByRole("list", { name: "Etapas do battlemap" })).getByText("Solicitar"))
+        await screen.findByLabelText("Descrição")
+    }
+    it("guarda texto e ambiente sem recomeçar, e a mudança sobrevive à consulta de outra etapa", async () => {
+        render(view())
+        await openRequest()
+        fireEvent.change(screen.getByLabelText("Descrição"), { target: { value: "Praça aberta" } })
+        fireEvent.click(screen.getByRole("radio", { name: "Exterior" }))
+        fireEvent.click(within(screen.getByRole("list", { name: "Etapas do battlemap" })).getByText("Planta"))
+        await waitFor(() => expect(screen.queryByLabelText("Descrição")).toBeNull())
+        await openRequest()
+        expect(screen.getByLabelText("Descrição")).toHaveValue("Praça aberta")
+        m.run.mockImplementationOnce((_cmd: string, _input: unknown, o: RunOptions) => o.onSuccess?.(capture()))
+        click("Guardar pedido")
+        expect(m.run).toHaveBeenCalledWith("describe", { description: "Praça aberta", style: "", environment: "outdoor" }, expect.anything())
+        expect(screen.queryByRole("button", { name: "Guardar pedido" })).toBeNull()
+    })
+    it("com o pedido por guardar, nenhuma geração usa o texto antigo e a saída pergunta", async () => {
+        render(view())
+        await openRequest()
+        fireEvent.change(screen.getByLabelText("Descrição"), { target: { value: "Outra" } })
+        expect(screen.getByText(/Guarde ou desfaça os ajustes/)).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Repetir planta" })).toBeNull()
+        click("Fechar janela")
+        expect(close).not.toHaveBeenCalled()
+        confirmIn("Voltar")
+        click("Desfazer mudanças")
+        expect(screen.getByLabelText("Descrição")).toHaveValue(settings.description)
+        click("Fechar janela")
+        expect(close).toHaveBeenCalledOnce()
+    })
+    it("a revisão lista os elementos da planta aberta", () => {
+        m.draft!.current.plan = { environment: "outdoor", rooms: [], openings: [], lights: [], paths: [{ name: "Estrada de terra", width: 2, points: [{ x: 0, y: 2 }, { x: 15, y: 2 }] }], features: [{ name: "Quadro de avisos", kind: "object", x: 5, y: 5, w: 1, h: 1 }], solids: [] }
+        render(view())
+        for (const name of ["Estrada de terra", "Quadro de avisos"]) expect(screen.getByRole("button", { name })).toBeTruthy()
     })
 })
 it("durante a geração da arte mantém a prévia da planta e bloqueia as ações", () => {

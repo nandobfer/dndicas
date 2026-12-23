@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft, FileUser, Globe2, Library, Link2, Link2Off, PenLine, TriangleAlert, type LucideIcon } from "lucide-react"
+import { ArrowLeft, FileUser, Globe2, Library, Link2, Link2Off, MapPinned, PenLine, TriangleAlert, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { EmptyState } from "@/components/feedback/EmptyState"
@@ -110,6 +110,7 @@ function Warnings({ campaignId, record }: { campaignId: string; record: WorldRec
 
 export function WorldRecordPanel({ campaignId, id, color, onBack }: { campaignId: string; id: string; color: string; onBack: () => void }) {
     const record = useWorldRecord(campaignId, id)
+    const navigation = usePreparationNavigation()
     const back = useRef<HTMLButtonElement>(null)
     // Quem abriu o registro pelo teclado continua dentro dele.
     useEffect(() => back.current?.focus({ preventScroll: true }), [id])
@@ -130,6 +131,11 @@ export function WorldRecordPanel({ campaignId, id, color, onBack }: { campaignId
             ) : (
                 <>
                     <Layers campaignId={campaignId} record={data} />
+                    {data.entry.kind === "location" && navigation && (
+                        <Button size="sm" variant="outline" onClick={() => navigation.go({ area: "atlas", atlas: null, spot: id })}>
+                            <MapPinned aria-hidden /> Ver no atlas
+                        </Button>
+                    )}
                     <Warnings campaignId={campaignId} record={data} />
                     <JournalEntryCard entry={data.entry} campaignId={campaignId} color={color} highlighted={false} showKind />
                     {data.incoming.length > 0 && (
