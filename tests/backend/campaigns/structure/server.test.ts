@@ -756,6 +756,33 @@ describe("aprovação", () => {
                 expect(await change([...traders(), ...GUARDS], [...GUARDS, ...traders()], [...GUARDS, ...traders("Novo aviso.")])).toEqual([...traders("Novo aviso."), ...GUARDS])
             })
         })
+        describe("blocos trocados de seção, com os títulos no lugar", () => {
+            const chief = (row = OPEN) => ["O chefe falou.", row, "O chefe assinou."]
+            const agent = (row = OPEN) => ["O agente falou.", row, "O agente assinou."]
+            const text = (guards: string[], traders: string[]) => ["## Vigias", ...guards, "## Mercadores", ...traders]
+            it.each([
+                ["blocos inteiros", text(chief(), agent()), text(agent(), chief()), text(agent(), chief(CLOSED))],
+                ["com texto novo no meio", text(chief(), agent()), text(agent(), ["O chefe falou.", "Ainda não contei.", OPEN]), text(agent(), ["O chefe falou.", "Ainda não contei.", CLOSED])],
+                ["só o começo de cada bloco", text(chief(), [...agent(), "Fim."].slice(0, 2)), text(agent().slice(0, 2), chief()), text(agent().slice(0, 2), chief(CLOSED))],
+                ["o aviso do outro bloco era diferente", text(chief("A ponte está interditada."), agent()), text(agent("Nada."), chief()), text(agent("Nada."), chief(CLOSED))],
+                ["texto novo depois da frase", text(chief(), agent()), text(agent(), chief()), text(agent(), ["O chefe falou.", OPEN, "Novo aviso.", "O chefe assinou."])],
+            ])("%s: o aviso do outro bloco fica como estava", async (_, shown, draft, next) => {
+                expect(await change(shown, draft, next)).toEqual(shown)
+            })
+            it("só um parágrafo vizinho veio de outra seção: a frase muda", async () => {
+                const shown = text(["Um boato.", OPEN], agent())
+                const draft = (row: string) => text([OPEN], ["O agente falou.", "Um boato.", row, "O agente assinou."])
+                expect(await change(shown, draft(OPEN), draft(CLOSED))).toEqual(text(["Um boato.", OPEN], agent(CLOSED)))
+            })
+        })
+        it.each([
+            ["cercado por crases", "```\n# Exemplo\n```"],
+            ["com linha em branco no meio", "~~~md\n# Exemplo\n\n**Outro**\n~~~"],
+            ["recuado", "    # Exemplo"],
+        ])("bloco de código %s entre os títulos não vira título: a frase muda e o bloco fica com o mestre", async (_, code) => {
+            const text = (row: string, ...extra: string[]) => ["## Mercadores", ...extra, "### Aviso", "Um boato.", row, "Fim."]
+            expect(await change(text(OPEN), text(OPEN, code), text(CLOSED, code))).toEqual(text(CLOSED))
+        })
         it("texto novo antes do primeiro título não cai dentro de uma seção", async () => {
             const text = (...extra: string[]) => [...extra, "## Vigias", OPEN]
             expect(await change(text(), text("Ainda não contei."), text("Ainda não contei.", "Novo aviso."))).toEqual(text("Novo aviso."))

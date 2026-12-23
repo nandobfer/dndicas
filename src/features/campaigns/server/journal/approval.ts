@@ -1,6 +1,7 @@
 import type { ClientSession } from "mongoose"
 import { diffRows } from "../../analysis/diff"
 import { hideAliases, nameKey } from "../../journal/aliases"
+import { parseMarkdown, textOf, type MdNode } from "../../journal/blocks"
 import { canShareDetail, emptyDetails, hasDetail, JOURNAL_DETAIL_FIELDS, type JournalDetailField, type JournalDetails } from "../../journal/details"
 import type { JournalEntryContent, JournalPublication } from "../../models/journal"
 import { maskLabels, publicText, secretNames } from "./blocks"
@@ -41,12 +42,27 @@ function changesOf(before: string[], next: string[]) {
 
 const occurrences = (rows: string[], wanted: string[]) => (wanted.length ? rows.flatMap((_, i) => (wanted.every((text, j) => rows[i + j] === text) ? [i] : [])) : [])
 
-/** Títulos do parágrafo, na ordem: `## Vigias`, sublinhado com `===` ou `---`, ou uma linha inteira em negrito (abaixo de todos). */
-function titlesIn(row: string) {
-    const lines = row.split("\n").map((line) => line.trim())
-    return lines.flatMap((text, i) => {
-        const level = /^#{1,6}(?=\s|$)/.exec(text)?.[0].length ?? (/^(\*\*|__)(?:(?!\1).)+\1:?$/.test(text) ? 7 : text && /^=+$/.test(lines[i + 1] ?? "") ? 1 : text && /^-+$/.test(lines[i + 1] ?? "") ? 2 : 0)
-        return level ? [{ level, text }] : []
+interface Title {
+    level: number
+    text: string
+    row: number
+}
+
+/**
+ * Títulos do texto, lidos com a mesma gramática da tela: `## Vigias`, sublinhado, ou uma linha inteira em negrito (abaixo de todos).
+ * O que está num bloco de código, numa citação ou em HTML não é título.
+ */
+function titlesOf(rows: string[], secrets: string[]): Title[] {
+    const source = rows.join("\n\n")
+    const ends: number[] = []
+    for (const row of rows) ends.push((ends.at(-1) ?? -2) + 2 + row.length)
+    return (parseMarkdown(source).children ?? []).flatMap((block) => {
+        const bold = (node: MdNode) => {
+            const { start, end } = node.position!
+            return node.type === "strong" && !source.slice(source.lastIndexOf("\n", start.offset! - 1) + 1, start.offset).trim() && /^:?[ \t]*(?:\n|$)/.test(source.slice(end.offset))
+        }
+        const titles = block.type === "heading" ? [block] : block.type === "paragraph" ? block.children!.filter(bold) : []
+        return titles.map((node) => ({ level: node.depth ?? 7, text: hideAliases(textOf(node), secrets).trim(), row: ends.findIndex((end) => node.position!.start.offset! <= end) }))
     })
 }
 
@@ -57,13 +73,13 @@ interface Section {
     end: number
     root: number
 }
-function sectionsOf(rows: string[]): Section[] {
+function sectionsOf(rows: string[], titles: Title[]): Section[] {
     const sections: Section[] = [{ path: "[]", start: 0, end: 0, root: 0 }]
-    let open: { level: number; text: string; row: number }[] = []
-    rows.forEach((row, i) => {
-        const titles = titlesIn(row)
-        for (const title of titles) open = [...open.filter((above) => above.level < title.level), { ...title, row: i }]
-        if (titles.length) sections.push({ path: JSON.stringify(open.map(({ level, text }) => [level, text])), start: i, end: i, root: open[0]!.row })
+    let open: Title[] = []
+    rows.forEach((_, i) => {
+        const own = titles.filter((title) => title.row === i)
+        for (const title of own) open = [...open.filter((above) => above.level < title.level), title]
+        if (own.length) sections.push({ path: JSON.stringify(open.map(({ level, text }) => [level, text])), start: i, end: i, root: open[0]!.row })
         sections[sections.length - 1]!.end = i + 1
     })
     return sections
@@ -81,18 +97,69 @@ function anchorsOf(before: string[], shown: string[]): [number, number][] {
     return before.flatMap((row, i) => (row && mine.get(row) === i && (theirs.get(row) ?? -1) >= 0 ? [[i, theirs.get(row)!] as [number, number]] : []))
 }
 
+/** Um texto dividido em parágrafos (`keys`, como os jogadores os leriam), com os títulos e as seções dele. */
+interface Outline {
+    keys: string[]
+    titled: Set<number>
+    sections: Section[]
+}
+function outlineOf(rows: string[], keys: string[], secrets: string[]): Outline {
+    const titles = titlesOf(rows, secrets)
+    return { keys, titled: new Set(titles.map((title) => title.row)), sections: sectionsOf(rows, titles) }
+}
+
+/** Um trecho num dos textos: onde está, a seção dele e as outras ocorrências, fora da seção. */
+interface Passage {
+    text: Outline
+    section: Section
+    start: number
+    end: number
+    others: number[]
+}
+
+/**
+ * O que os parágrafos únicos mais próximos do trecho, acima e abaixo e na mesma seção, dizem dele no outro texto: continuam ao lado
+ * (`agree`), foram para outra seção (`gone`) e, destes, os que lá estão ao lado de outra ocorrência do trecho (`elsewhere`).
+ */
+function neighbours(from: Passage, to: Passage, anchors: [number, number][]) {
+    const around = anchors.filter(([i]) => within(from.section, i) && !from.text.titled.has(i))
+    const sides = [
+        { near: around.findLast(([i]) => i < from.start), points: (at: number, other: number) => other > at },
+        { near: around.find(([i]) => i >= from.end), points: (at: number, other: number) => other < at },
+    ]
+    const votes = { agree: 0, gone: 0, elsewhere: 0 }
+    for (const { near, points } of sides) {
+        if (!near) continue
+        const at = near[1]
+        if (within(to.section, at)) votes.agree++
+        else {
+            votes.gone++
+            const home = to.text.sections.find((section) => within(section, at))!
+            if (to.others.some((other) => within(home, other) && points(at, other))) votes.elsewhere++
+        }
+    }
+    return votes
+}
+
+/** Os vizinhos do trecho, vistos dos dois textos, indicam que ele é outro: o texto mudou de seção e o título ficou. */
+function pointsAway(mine: Passage, theirs: Passage, anchors: [number, number][]) {
+    const [a, b] = [neighbours(mine, theirs, anchors), neighbours(theirs, mine, anchors.map(([i, at]) => [at, i] as [number, number]).sort((x, y) => x[0] - y[0]))]
+    const [agree, elsewhere] = [a.agree + b.agree, a.elsewhere + b.elsewhere]
+    return (elsewhere > 0 && elsewhere >= agree) || (!agree && a.gone > 0 && b.gone > 0)
+}
+
 /**
  * Acha no texto dos jogadores (`shown`) o trecho que está em `start` no do mestre (`before`). O mesmo texto pode estar em seções
  * diferentes: primeiro vem a seção, pela hierarquia inteira de títulos, e só depois o trecho dentro dela. A ordem das outras seções não
  * importa. `null` = não está lá; `"ambiguous"` = não dá para saber.
  */
-function locate(before: string[], shown: string[], start: number, old: string[], form: string[]): number | "ambiguous" | null {
+function locate(master: Outline, readers: Outline, start: number, old: string[], form: string[]): number | "ambiguous" | null {
+    const [before, shown] = [master.keys, readers.keys]
     const [all, own] = [occurrences(shown, form), occurrences(before, old)]
     if (!all.length) return null
     const after = start + old.length
-    const [mySections, readSections] = [sectionsOf(before), sectionsOf(shown)]
-    const { path, root } = mySections.find((section) => within(section, start))!
-    const [mine, theirs] = [mySections, readSections].map((sections) => sections.filter((section) => section.path === path)) as [Section[], Section[]]
+    const { path, root } = master.sections.find((section) => within(section, start))!
+    const [mine, theirs] = [master, readers].map(({ sections }) => sections.filter((section) => section.path === path)) as [Section[], Section[]]
     const repeated = mine.length > 1 || theirs.length > 1
     const anchors = anchorsOf(before, shown).filter(([i]) => i < start || i >= after)
 
@@ -117,7 +184,16 @@ function locate(before: string[], shown: string[], start: number, old: string[],
     const places = near.filter((at) => at > first && at + form.length <= last)
     const copies = inside.filter((at) => at > top && at + old.length <= bottom).length
     if (!places.length) return inside.length - copies >= near.length ? null : "ambiguous"
-    return places.length === 1 && copies === 1 ? places[0]! : "ambiguous"
+    if (places.length !== 1 || copies !== 1) return "ambiguous"
+    const at = places[0]!
+    // O título é a própria seção: não há vizinho que o desminta.
+    if (master.titled.has(start)) return at
+    const outside = (sections: Section[], found: number[]) => found.filter((i) => !sections.some((section) => within(section, i)))
+    const [ours, read] = [
+        { text: master, section: mine[0]!, start, end: after, others: outside(mine, own) },
+        { text: readers, section: theirs[0]!, start: at, end: at + form.length, others: outside(theirs, all) },
+    ]
+    return pointsAway(ours, read, anchors.filter(([, i]) => i < at || i >= at + form.length)) ? "ambiguous" : at
 }
 
 /** `null` = não dá para saber com certeza onde a mudança entra no texto dos jogadores. */
@@ -125,6 +201,7 @@ async function approvedBody(campaignId: string, shown: string, before: string, n
     const key = (row: string) => withoutJournalLinks(hideAliases(row, secrets)).trim()
     const [own, rows] = [paragraphs(before), paragraphs(shown)]
     const [ownKeys, keys] = [own.map(key), rows.map(key)]
+    const [master, readers] = [outlineOf(own, ownKeys, secrets), outlineOf(rows, keys, secrets)]
     const edits: { at: number; drop: number; added: string[] }[] = []
     for (const { start, removed, added } of changesOf(own, paragraphs(next))) {
         const old = removed.map(key)
@@ -132,7 +209,7 @@ async function approvedBody(campaignId: string, shown: string, before: string, n
         const visible = publicText(removed.join("\n\n"), secrets)
         const forms = [old, paragraphs(maskLabels(visible, await targetSecrets(campaignId, visible, session))).map(key)]
         const form = forms.find((rows) => occurrences(keys, rows).length)
-        const at = form ? locate(ownKeys, keys, start, old, form) : null
+        const at = form ? locate(master, readers, start, old, form) : null
         if (at === "ambiguous") return null
         if (at !== null) {
             edits.push({ at, drop: form!.length, added })
@@ -144,13 +221,12 @@ async function approvedBody(campaignId: string, shown: string, before: string, n
         // nenhum, fica antes do primeiro título.
         let place = rows.length
         if (removed.length || start < own.length) {
-            const titled = keys.findIndex((row) => titlesIn(row).length)
-            if (titled >= 0) place = titled
+            if (readers.titled.size) place = Math.min(...readers.titled)
             for (let i = start - 1; i >= 0; i--) {
-                const found = locate(ownKeys, keys, i, [ownKeys[i]!], [ownKeys[i]!])
+                const found = locate(master, readers, i, [ownKeys[i]!], [ownKeys[i]!])
                 if (found === "ambiguous") return null
                 // Numa seção que os jogadores ainda não leem, não há lugar certo para ele.
-                if (found === null && titlesIn(ownKeys[i]!).length) return null
+                if (found === null && master.titled.has(i)) return null
                 if (found === null) continue
                 place = found + 1
                 break

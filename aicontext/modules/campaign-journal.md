@@ -71,7 +71,8 @@ Não existe publicar entrada por entrada. O único controle é **Quem vê** (`vi
   que eles já leem, e ela continua pendente: aprovar não libera o que o mestre não salvou. Se a limpeza recusar, se a
   cópia limpa passar do limite de tamanho ou se não der para saber em que ponto do texto deles a mudança entra (parágrafo repetido,
   ou a mesma frase em outra seção), nada chega a eles. O
-  trecho é procurado primeiro pela seção, com a hierarquia inteira de títulos: mover outra seção sem salvar não atrapalha. O
+  trecho é procurado primeiro pela seção, com a hierarquia inteira de títulos: mover outra seção sem salvar não atrapalha.
+  Se os parágrafos vizinhos apontarem para outra seção (blocos trocados de lugar), nada muda. Títulos vêm da leitura do Markdown. O
   compartilhamento dos detalhes é o da cópia que eles leem (`publication.sharedFields`), não o marcado depois sem salvar: a proposta é
   montada também sobre `readersInput`.
 - **Já aconteceu na história** (`happened`, só do mestre): marca própria, independente de quem vê. É o que o
