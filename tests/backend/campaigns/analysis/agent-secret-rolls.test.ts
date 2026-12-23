@@ -97,7 +97,8 @@ const critical = (rollId: string, sequence: number, visibility: string) => ({
     visibility,
     readers: [world.members.b],
 })
-const leak = /(Autor|Rotulo)-(secreta|privada)|9731/
+// O total só conta solto: um UUID sorteado também pode ter "9731" no meio.
+const leak = /(Autor|Rotulo)-(secreta|privada)|(?<![\da-f])9731(?![\da-f])/
 async function publishSession() {
     await DiceRolls.collection.insertMany([critical("aberta", 1, "public"), critical("secreta", 2, "secret"), critical("privada", 3, "private")] as never[])
     await queueAnalysis(await seedSession(world))
