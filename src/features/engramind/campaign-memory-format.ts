@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto"
 import { normalizeCatalogName } from "@/features/maddox/catalog-markup"
 import { MADDOX_CAMPAIGN_MEMORY_KINDS, MADDOX_QUEST_STATUSES, MADDOX_TOOL_TAGS_MAX, type MaddoxCampaignMemoryKind, type MaddoxQuestStatus, type MaddoxVisibility } from "@/features/maddox/constants"
+import { TURN_TAG, WRITTEN_TAG } from "./campaign-memory-tags"
 import { CAMPAIGN_CATEGORIES, parseCampaignChannel } from "./constants"
+
+export { turnOfTags, writtenAtOfTags } from "./campaign-memory-tags"
 
 /**
  * Memórias das campanhas Maddox no Engramind (módulo PURO). Desde a revisão da DND-21 a rede é a ÚNICA
@@ -22,12 +25,6 @@ export const KEY_MAX = 80
 export const TAG_MAX = 40
 export const TAGS_MAX = 20
 const STATUS_TAG = "status:"
-const TURN_TAG = "turno:"
-/**
- * Instante da gravação no relógio do dndicas (DND-44): a volta a um turno compara cada revisão de uma memória com o
- * retrato do turno (`takenAt`) sem depender do relógio do Engramind. Reservada: não aparece no Diário.
- */
-const WRITTEN_TAG = "gravado:"
 
 const hash8 = (value: string) => createHash("sha1").update(value).digest("hex").slice(0, 8)
 
@@ -83,18 +80,6 @@ const isReserved = (tag: string) => tag.startsWith(STATUS_TAG) || tag.startsWith
 /** Tags do turno de uma gravação (DND-44): `turno:<n>` (quando há turno) e `gravado:<ms>`. */
 export function rewindTags(turnNumber: number | null | undefined, writtenAt = Date.now()): string[] {
     return [...(turnNumber ? [`${TURN_TAG}${turnNumber}`] : []), `${WRITTEN_TAG}${writtenAt}`]
-}
-
-/** Turno (`turno:<n>`) de uma lista de tags; `null` sem a tag. */
-export function turnOfTags(tags: readonly string[] | null | undefined): number | null {
-    const value = Number((tags ?? []).find((tag) => tag.startsWith(TURN_TAG))?.slice(TURN_TAG.length))
-    return Number.isInteger(value) && value > 0 ? value : null
-}
-
-/** Instante da gravação (`gravado:<ms>`); `null` nas gravações anteriores à DND-44. */
-export function writtenAtOfTags(tags: readonly string[] | null | undefined): number | null {
-    const value = Number((tags ?? []).find((tag) => tag.startsWith(WRITTEN_TAG))?.slice(WRITTEN_TAG.length))
-    return Number.isFinite(value) && value > 0 ? value : null
 }
 
 /** Tags gravadas: as do narrador (cortadas, sem repetir, sem as reservadas) + status, turno e instante da gravação. */

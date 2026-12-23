@@ -11,44 +11,47 @@
  *    materiais (DND-127) e as estruturações de campanha (DND-128).
  */
 export async function register() {
-    if (process.env.NEXT_RUNTIME !== "nodejs") return
-    const {invalidateRooms}=await import('@/features/hocuspocus/server/lifecycle')
-    process.once('exit',()=>invalidateRooms())
+    // O bloco positivo é necessário: o Webpack também compila este arquivo para o edge e só descarta os `import()`
+    // que estão dentro dele. Com `return` antecipado, o build falha ao resolver módulos do Node.
+    if (process.env.NEXT_RUNTIME === "nodejs") {
+        const {invalidateRooms}=await import('@/features/hocuspocus/server/lifecycle')
+        process.once('exit',()=>invalidateRooms())
 
-    const [{ dbConnect }, { logger }] = await Promise.all([import("@/lib/db"), import("@/lib/logger")])
-    try {
-        await dbConnect()
-        void import('@/features/livekit/server/recovery').then(m=>m.recover()).catch(()=>logger.warn('Recuperação LiveKit pendente.'))
-    } catch (error) {
-        logger.error({ err: error }, "[boot] Falha ao conectar no banco ou rodar as migrações; nova tentativa no primeiro acesso")
+        const [{ dbConnect }, { logger }] = await Promise.all([import("@/lib/db"), import("@/lib/logger")])
+        try {
+            await dbConnect()
+            void import('@/features/livekit/server/recovery').then(m=>m.recover()).catch(()=>logger.warn('Recuperação LiveKit pendente.'))
+        } catch (error) {
+            logger.error({ err: error }, "[boot] Falha ao conectar no banco ou rodar as migrações; nova tentativa no primeiro acesso")
+        }
+
+        // Central de integrações (`@nandobfer/integracoes`, DND-79) e o agendador dela.
+        const { startCronScheduler } = await import("@/lib/integrations/scheduler")
+        startCronScheduler()
+
+        // DND-75: preparações de combate do Maddox que o reinício deixou sem job (a fila vive só na memória) voltam à fila.
+        void import("@/features/maddox/server/combat-prep-recovery")
+            .then(({ recoverCombatPreps }) => recoverCombatPreps())
+            .catch((error: unknown) => logger.error({ err: error }, "[boot] Falha ao retomar as preparações de combate do Maddox"))
+
+        // DND-28: tarefas do mestre pelo terminal que o reinício deixou sem job expiram (a retomada do turno as recria).
+        void import("@/features/maddox/server/harness-recovery")
+            .then(({ recoverHarnessTasks }) => recoverHarnessTasks())
+            .catch((error: unknown) => logger.error({ err: error }, "[boot] Falha ao recuperar as tarefas do mestre pelo terminal"))
+
+        // DND-127: leituras de materiais das campanhas que o reinício interrompeu (a fila e a posse ficam no banco).
+        void import("@/features/campaigns/server/materials/recovery")
+            .then(({ recoverMaterials }) => recoverMaterials())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura dos materiais"))
+
+        // DND-128: estruturações interrompidas no meio de uma rodada ou de uma aprovação.
+        void import("@/features/campaigns/server/structure/recovery")
+            .then(({ recoverStructures }) => recoverStructures())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a estruturação das campanhas"))
+
+        // DND-129: capítulos cuja preparação o reinício interrompeu.
+        void import("@/features/campaigns/server/chapters/recovery")
+            .then(({ recoverChapters }) => recoverChapters())
+            .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos capítulos"))
     }
-
-    // Central de integrações (`@nandobfer/integracoes`, DND-79) e o agendador dela.
-    const { startCronScheduler } = await import("@/lib/integrations/scheduler")
-    startCronScheduler()
-
-    // DND-75: preparações de combate do Maddox que o reinício deixou sem job (a fila vive só na memória) voltam à fila.
-    void import("@/features/maddox/server/combat-prep-recovery")
-        .then(({ recoverCombatPreps }) => recoverCombatPreps())
-        .catch((error: unknown) => logger.error({ err: error }, "[boot] Falha ao retomar as preparações de combate do Maddox"))
-
-    // DND-28: tarefas do mestre pelo terminal que o reinício deixou sem job expiram (a retomada do turno as recria).
-    void import("@/features/maddox/server/harness-recovery")
-        .then(({ recoverHarnessTasks }) => recoverHarnessTasks())
-        .catch((error: unknown) => logger.error({ err: error }, "[boot] Falha ao recuperar as tarefas do mestre pelo terminal"))
-
-    // DND-127: leituras de materiais das campanhas que o reinício interrompeu (a fila e a posse ficam no banco).
-    void import("@/features/campaigns/server/materials/recovery")
-        .then(({ recoverMaterials }) => recoverMaterials())
-        .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura dos materiais"))
-
-    // DND-128: estruturações interrompidas no meio de uma rodada ou de uma aprovação.
-    void import("@/features/campaigns/server/structure/recovery")
-        .then(({ recoverStructures }) => recoverStructures())
-        .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a estruturação das campanhas"))
-
-    // DND-129: capítulos cuja preparação o reinício interrompeu.
-    void import("@/features/campaigns/server/chapters/recovery")
-        .then(({ recoverChapters }) => recoverChapters())
-        .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos capítulos"))
 }
