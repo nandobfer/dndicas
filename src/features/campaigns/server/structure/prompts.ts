@@ -102,7 +102,7 @@ export const foundationPrompt = (context: Context, input: { idea: string; rules:
 
 /** Exceção a `SEGMENTS`, comum à preparação de capítulos. Fica fora dele: mudá-lo faria pagar de novo as outras etapas. */
 export const QUEST_TEXTS = `- steps: só para missões. Exceção à regra dos trechos: lista de textos simples, um por etapa, sem "cites" nem "invented", com nomes em vez de códigos. Exemplo de formato: ["Achar a entrada da mina","Libertar o prisioneiro"]. Se não for missão, [].
-- reward: só para missões. Também exceção: um texto simples, sem "cites" nem "invented". Exemplo de formato: "200 PO e a gratidão da vila". Se não for missão, "".`
+- reward: só para missões. Também exceção: um texto simples, sem "cites" nem "invented", com nomes em vez de códigos. Exemplo de formato: "200 PO e a gratidão da vila". Se não for missão, "".`
 const SHEET_COMMON = `- text: quem é ou o que é, em até 4 trechos.
 - motivation: um trecho com o que a pessoa ou a facção quer, ou null.
 - location: código do local onde fica, ou null.

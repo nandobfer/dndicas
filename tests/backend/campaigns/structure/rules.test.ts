@@ -111,9 +111,9 @@ describe("etapas e recompensa de uma missão", () => {
 
     it("os quatro pedidos dizem que são textos simples, com exemplo", () => {
         for (const text of [castInstructions("", "free"), redoInstructions("", "free", "sheet"), chapterCastInstructions("", "free"), partRedoInstructions("", "free", "cast")]) {
-            expect(text).toContain('- steps: só para missões. Exceção à regra dos trechos: lista de textos simples, um por etapa, sem "cites" nem "invented"')
+            expect(text).toContain('- steps: só para missões. Exceção à regra dos trechos: lista de textos simples, um por etapa, sem "cites" nem "invented", com nomes em vez de códigos.')
             expect(text).toContain('["Achar a entrada da mina","Libertar o prisioneiro"]. Se não for missão, [].')
-            expect(text).toContain('um texto simples, sem "cites" nem "invented". Exemplo de formato: "200 PO e a gratidão da vila". Se não for missão, "".')
+            expect(text).toContain('um texto simples, sem "cites" nem "invented", com nomes em vez de códigos. Exemplo de formato: "200 PO e a gratidão da vila". Se não for missão, "".')
         }
         expect(chapterCastInstructions("", "free")).toContain('- scope: "main" para a missão principal, "side" para as demais.')
     })
