@@ -719,7 +719,8 @@ breadcrumb no header.
   conteúdo. A borda oposta nunca se move. O teto de 90vw vale só para o tamanho de abertura; depois, o limite é a área
   útil. No toque, as alças crescem para fora da janela (`globals.css`). Pego no meio de uma transição, o gesto parte do
   retângulo que está na tela. A alça do canto inferior direito não cobre a barra de rolagem: no Chromium e no Safari a
-  trilha termina antes; no Firefox, que não aceita isso, a alça vira um L em volta da barra (`clip-path`).
+  trilha termina antes; no Firefox, que não aceita isso, a alça vira um L em volta da barra (`clip-path`) e as
+  marcas dos cantos (`data-window-mark`) encostam na borda, dentro dela.
 - **Maximizar:** o botão fica entre minimizar e fechar. É um estado à parte: a posição e o tamanho de antes, em px,
   ficam gravados, então restaurar não depende de a tela ter mudado, e o conteúdo não remonta. A rolagem volta depois que
   a largura e a altura chegam ao destino. Maximizada, a janela ocupa a área útil, acompanha a tela e não tem alças nem arraste.
@@ -728,8 +729,8 @@ breadcrumb no header.
 - **Mudança de tela:** a posição é corrigida e gravada no `resize`, quando a janela muda de tamanho ou reaparece, e quando o
   header entra ou sai (`APP_HEADER_EVENT`, emitido pelo `GlassHeader`). O teclado virtual sobe a janela só pelo CSS, com
   `--window-top` e `--window-y`, sem mudar a posição gravada. Movida ou redimensionada enquanto o teclado a cobre, ela usa
-  topo e altura próprios (`data-window-lifted`, `--window-lift-*`) e volta aos gravados quando ele fecha; X e largura
-  ficam. Todo gesto tem o topo do teclado como limite de baixo.
+  topo e altura próprios (`data-window-lifted`, `--window-lift-*`) e volta aos gravados quando ele fecha, sem
+  reaplicá-los na próxima abertura; X e largura ficam. Maximizar e restaurar com o teclado aberto preserva esse retângulo. Todo gesto tem o topo do teclado como limite de baixo.
 - **Defeitos que o gesto próprio corrigiu:** o Framer reaplicava, num simples clique, os limites do arraste anterior (a
   janela voltava sozinha e não alcançava mais a borda); o fim do arraste somava o deslocamento à posição do React, e não
   à da tela; e o `max-width: 90vw` contradizia o limite do redimensionamento. Não volte a usar `drag` nas janelas.

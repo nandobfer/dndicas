@@ -111,11 +111,11 @@ beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => natural.height)
 })
 
-afterEach(() => {
+afterEach(async () => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     MotionGlobalConfig.skipAnimations = true
-    document.documentElement.removeAttribute("data-table-keyboard")
+    await act(async () => document.documentElement.removeAttribute("data-table-keyboard"))
     document.documentElement.style.removeProperty("--keyboard")
     Object.defineProperty(window, "innerWidth", { configurable: true, value: originalSize.width })
     Object.defineProperty(window, "innerHeight", { configurable: true, value: originalSize.height })
@@ -313,6 +313,10 @@ describe("teclado virtual aberto", () => {
         document.documentElement.setAttribute("data-table-keyboard", "")
         document.documentElement.style.setProperty("--keyboard", "320px")
     }
+    const closeKeyboard = () => {
+        document.documentElement.removeAttribute("data-table-keyboard")
+        document.documentElement.style.setProperty("--keyboard", "0px")
+    }
     const lifted = () => {
         const { style } = windowElement()
         return ["--window-lift-y", "--window-lift-height"].map((name) => style.getPropertyValue(name))
@@ -330,6 +334,55 @@ describe("teclado virtual aberto", () => {
         await drag(-60, -30)
         expect(lifted()[0]).toBe("78px")
         expect(rectOf()).toEqual({ x: 240, y: 400, width: 400, height: 300 })
+    })
+
+    it("fechar o teclado encerra o topo temporário: reabrir não o reaplica", async () => {
+        await openWindow({ x: 300, y: 400 }, null)
+        openKeyboard()
+        await drag(0, -40)
+        expect(windowElement()).toHaveAttribute("data-window-lifted")
+        closeKeyboard()
+        await waitFor(() => expect(windowElement()).not.toHaveAttribute("data-window-lifted"))
+        openKeyboard()
+        await settle()
+        expect(windowElement()).not.toHaveAttribute("data-window-lifted")
+        // O gesto seguinte parte de onde o teclado põe a janela (148), e não do topo anterior (108).
+        await drag(0, -10)
+        expect(lifted()[0]).toBe("138px")
+    })
+
+    it("maximizar e restaurar com o teclado aberto devolve o retângulo que estava visível", async () => {
+        await openWindow({ x: 300, y: 400 }, null)
+        openKeyboard()
+        await resize("n", 0, -40)
+        expect(lifted()).toEqual(["108px", "340px"])
+
+        fireEvent.click(button(maximize))
+        await settle()
+        expect(windowElement()).not.toHaveAttribute("data-window-lifted")
+        fireEvent.click(button(restoreSize))
+        await settle()
+        expect(windowElement()).toHaveAttribute("data-window-lifted")
+        expect(lifted()).toEqual(["108px", "340px"])
+
+        closeKeyboard()
+        await waitFor(() => expect(windowElement()).not.toHaveAttribute("data-window-lifted"))
+        expect(rectOf()).toEqual({ x: 300, y: 400, width: 400, height: 300 })
+    })
+
+    it("se o teclado fecha com a janela maximizada, restaurar devolve o retângulo gravado", async () => {
+        await openWindow({ x: 300, y: 400 }, null)
+        openKeyboard()
+        await resize("n", 0, -40)
+        fireEvent.click(button(maximize))
+        await settle()
+        closeKeyboard()
+        await settle()
+        openKeyboard()
+        fireEvent.click(button(restoreSize))
+        await settle()
+        expect(windowElement()).not.toHaveAttribute("data-window-lifted")
+        expect(rectOf()).toEqual({ x: 300, y: 400, width: 400, height: 300 })
     })
 
     it("fora do alcance do teclado, o gesto vale normalmente e para acima dele", async () => {

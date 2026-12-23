@@ -362,12 +362,25 @@ button {
 
 /* Janela glass: a rolagem termina antes da alça do canto inferior direito. */
 [data-window-scroll]::-webkit-scrollbar-track { margin-bottom: 1.25rem; }
-/* O Firefox não encurta a trilha: lá a barra sai de baixo das bordas, e a alça do canto vira um L em volta dela. */
+/*
+ * O Firefox não encurta a trilha: lá a rolagem recua 3 px da borda da janela (1 px é a borda do card), acompanha a curva
+ * do canto (raio de 12 px), e a alça ocupa só essa faixa. As marcas dos cantos ficam dentro dela.
+ */
 @supports not selector(::-webkit-scrollbar) {
-  [data-window-scroll] { margin: 0 1px 1px 0; }
+  [data-window-scroll] { margin: 0 2px 2px 0; clip-path: inset(0 round 0 0 9px 0); }
+  [data-window-mark] { bottom: 0; }
+  [data-window-mark=se] { right: 0; border-bottom-right-radius: 11px; }
+  [data-window-mark=sw] { left: 0; border-bottom-left-radius: 11px; }
   [data-window-resize=se] {
-    --arm: calc(100% + var(--out, -.375rem) - 2px);
-    clip-path: polygon(var(--arm) 0, 100% 0, 100% 100%, 0 100%, 0 var(--arm), var(--arm) var(--arm));
+    --arm: calc(100% + var(--out, -.375rem) - 3px);
+    --curve: calc(var(--arm) - 9px);
+    clip-path: polygon(
+      var(--arm) 0, 100% 0, 100% 100%, 0 100%, 0 var(--arm), var(--curve) var(--arm),
+      calc(var(--curve) + 3.44px) calc(var(--curve) + 8.31px),
+      calc(var(--curve) + 6.36px) calc(var(--curve) + 6.36px),
+      calc(var(--curve) + 8.31px) calc(var(--curve) + 3.44px),
+      var(--arm) var(--curve)
+    );
   }
 }
 

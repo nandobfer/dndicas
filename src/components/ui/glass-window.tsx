@@ -284,10 +284,19 @@ export function GlassWindow({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [target.x, target.y, target.width, target.height])
 
+    // Fechado o teclado, a próxima abertura parte da posição gravada, e não de onde a janela estava na anterior.
+    React.useEffect(() => {
+        if (!isLifted) return
+        const observer = new MutationObserver(() => {
+            if (!getWindowKeyboard()) setIsLifted(false)
+        })
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-table-keyboard", "data-table-compact"] })
+        return () => observer.disconnect()
+    }, [isLifted])
+
     const toggleMaximized = () => {
         const element = windowRef.current
         if (!element) return
-        setIsLifted(false)
         if (!layout.maximized) {
             scrolled.current = Array.from(element.querySelectorAll("*"))
                 .filter((node) => node.scrollTop > 0)
@@ -338,7 +347,7 @@ export function GlassWindow({
         <motion.div
             ref={windowRef}
             data-glass-window
-            data-window-lifted={isDesktopWindow && isLifted ? "" : undefined}
+            data-window-lifted={isDesktopWindow && isLifted && !layout.maximized ? "" : undefined}
             data-maximized={isDesktopWindow && layout.maximized ? "" : undefined}
             role="group"
             aria-label={title}
@@ -447,8 +456,8 @@ export function GlassWindow({
                 {/* Marcas dos cantos: a alça fica fora do card, que recorta o que passa da borda. */}
                 {isResizable && (
                     <>
-                        <div className="pointer-events-none absolute bottom-2 right-2 z-50 w-3 h-3 border-r-2 border-b-2 border-white/30 rounded-br-sm" />
-                        <div className="pointer-events-none absolute bottom-2 left-2 z-50 w-3 h-3 border-l-2 border-b-2 border-white/30 rounded-bl-sm" />
+                        <div data-window-mark="se" className="pointer-events-none absolute bottom-2 right-2 z-50 w-3 h-3 border-r-2 border-b-2 border-white/30 rounded-br-sm" />
+                        <div data-window-mark="sw" className="pointer-events-none absolute bottom-2 left-2 z-50 w-3 h-3 border-l-2 border-b-2 border-white/30 rounded-bl-sm" />
                     </>
                 )}
             </GlassCard>
