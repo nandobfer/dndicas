@@ -269,7 +269,7 @@ export async function prepare(job: PrepJob): Promise<Generated> {
         await progress(job, "scene", ++done, setups.length)
         return answer
     })
-    const names = await loadNames(context, reading, answers.flatMap(({ output }) => namesIn(output)))
+    const names = await loadNames(job.doc.campaignId, context, reading, answers.flatMap(({ output }) => namesIn(output)))
     const drafts = joinClues(answers.flatMap((answer) => sceneDrafts(reading, names, answer)))
     const important = new Set(told.clues.filter((clue) => clue.important).map((clue) => nameKey(titleOf(clue))))
     for (const draft of drafts) if (draft.content.kind === "clue" && important.has(nameKey(draft.content.title))) draft.content.important = true
@@ -319,7 +319,7 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
         await progress(job, "scene", 0, 1)
         const clues = alive.flatMap(({ content }) => (content.kind === "clue" && content.ways.some((way) => way.sceneId === scene!.id) ? [`- ${content.title}${content.important ? " (importante)" : ""}: ${text(content.truth)}`] : [])).join("\n")
         const answer = await askScene(job, reading, setups, scene!, clues, guidance)
-        const drafts = joinClues(sceneDrafts(reading, await loadNames(context, reading, namesIn(answer.output)), answer))
+        const drafts = joinClues(sceneDrafts(reading, await loadNames(job.doc.campaignId, context, reading, namesIn(answer.output)), answer))
         return { type: "scene", id: scene!.id, drafts: await routeClues(job, reading, setups, drafts) }
     }
 
@@ -333,7 +333,7 @@ export async function rewrite(job: PrepJob, input: RewriteInput): Promise<Rewrit
     }
     const stage = sceneId ? "scene" : "frame"
     const run = asks(job)
-    const at = async (names: readonly string[]): Promise<Place> => ({ reading, book, names: await loadNames(context, reading, names), sceneId })
+    const at = async (names: readonly string[]): Promise<Place> => ({ reading, book, names: await loadNames(job.doc.campaignId, context, reading, names), sceneId })
     const draft = await (async (): Promise<BlockDraft> => {
         if (shape === "npc") {
             const row = await writeStage(run, reading, book, stage, rewriteOutput.npc, request)

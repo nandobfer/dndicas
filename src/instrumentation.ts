@@ -51,4 +51,9 @@ export async function register() {
     void import("@/features/campaigns/server/chapters/recovery")
         .then(({ recoverChapters }) => recoverChapters())
         .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação dos capítulos"))
+
+    // DND-130: sessões cuja preparação o reinício interrompeu.
+    void import("@/features/campaigns/server/session-prep/recovery")
+        .then(({ recoverPreps }) => recoverPreps())
+        .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a preparação das sessões"))
 }

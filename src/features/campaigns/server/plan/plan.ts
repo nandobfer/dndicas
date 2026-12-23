@@ -9,6 +9,7 @@ import type { PlanCommand } from "../../plan/schema"
 import type { CampaignPlanDto, PlanContent, PlanEditDto, StoredPlanContent } from "../../plan/types"
 import { ownerTransaction } from "../journal/entries"
 import type { JournalViewer } from "../journal/visibility"
+import { followSessions } from "../session-prep/follow"
 import { readFacts } from "./facts"
 import { notifyPlan } from "./realtime"
 import { checkReferences, readReferences } from "./references"
@@ -44,11 +45,15 @@ interface Stored {
     originalVersion?: number | null
 }
 
-export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: Pick<CampaignPlanDoc, "revision"> | null, content: PlanContent, { operation, ...versions }: Stored, session: ClientSession) {
+export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: CampaignPlanDoc | null, content: PlanContent, { operation, ...versions }: Stored, session: ClientSession) {
     if (Buffer.byteLength(JSON.stringify(content)) > MAX_BYTES) throw new DomainError(400, "O plano ficou grande demais. Encurte alguns textos.", "PLAN_LIMIT")
     const { campaignId, userId } = viewer
     const fields = { ...content, ...versions, lastOperation: operation, editedAt: new Date(), updatedBy: userId }
-    if (before) await CampaignPlans.updateOne({ campaignId, revision: before.revision }, { $set: fields, $inc: { revision: 1 } }, { session })
+    if (before) {
+        await CampaignPlans.updateOne({ campaignId, revision: before.revision }, { $set: fields, $inc: { revision: 1 } }, { session })
+        // O roteiro de uma sessão unida a outra vai junto, seja qual for a tela que as uniu (DND-130).
+        await followSessions(campaignId, userId, contentOf(before), content, session)
+    }
     else await CampaignPlans.create([{ campaignId, ...fields, revision: 1 }], { session })
 }
 

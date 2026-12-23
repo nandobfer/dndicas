@@ -9,6 +9,7 @@ import { emptyBlock, sameRef, type BlockDraft, type PrepTrace } from "../../sess
 import { plainRefs, type RefBook, type RefKind } from "../../structure/refs"
 import type { AiSegment } from "../../structure/schema"
 import { fitSegments } from "../chapters/stages"
+import { loadRecords } from "../analysis/records"
 import { catalogByName } from "../journal/catalog"
 import { writer, type Reading, type Writer } from "../structure/reading"
 
@@ -29,16 +30,21 @@ export const aloudBook = (book: RefBook): RefBook => ({
 })
 
 export interface Names {
-    records: PrepContext["records"]
+    /** Todas as fichas da campanha: a cena pode nomear quem não estava no contexto do pedido. */
+    records: { id: string; kind: string; names: string[] }[]
     catalog: Awaited<ReturnType<typeof catalogByName>>
     /** Modo Fiel: só entra na cena quem as fontes ou a campanha conhecem. */
     allowed: (name: string) => boolean
 }
-export async function loadNames(context: PrepContext, reading: Reading, names: readonly string[]): Promise<Names> {
+export async function loadNames(campaignId: string, context: PrepContext, reading: Reading, names: readonly string[]): Promise<Names> {
     const faithful = reading.context.freedom === "faithful"
+    const [records, catalog] = await Promise.all([loadRecords(campaignId, null), catalogByName([...names])])
     return {
-        records: context.records,
-        catalog: await catalogByName([...names]),
+        records: [
+            ...records.flatMap((record) => (record.entry ? [{ id: record.entry.id, kind: record.kind, names: record.names }] : [])),
+            ...context.records.flatMap((record) => (record.kind === "encounter" && record.entryId ? [{ id: record.entryId, kind: record.kind, names: [record.title] }] : [])),
+        ],
+        catalog,
         allowed: (name) => !faithful || reading.facts.some((fact) => fact.key.includes(nameKey(name))),
     }
 }
@@ -60,7 +66,7 @@ export function identify(raw: string, book: RefBook, { records, catalog }: Names
     const coded = book.get(codeIn(raw))
     if (coded && (kinds.includes(coded.kind) || coded.kind === "block")) return { title: coded.title.slice(0, L.title), ref: coded.href ? { type: "entry", id: coded.id } : null, alerts: [] }
     const title = plainRefs(raw, book).slice(0, L.title)
-    const { target, options } = resolveTarget({ name: title, aliases: [], claimed: null }, records.flatMap((record) => (record.entryId && kinds.includes(record.kind as RefKind) ? [{ id: record.entryId, names: [record.title] }] : [])))
+    const { target, options } = resolveTarget({ name: title, aliases: [], claimed: null }, records.filter((record) => kinds.includes(record.kind as RefKind)))
     if (target && target !== "new") return { title, ref: { type: "entry", id: target }, alerts: [] }
     const definitions = from ? (catalog.get(nameKey(title)) ?? []).flatMap((row) => catalogRef(row.href) ?? []).filter((ref) => ref.type === "catalog" && ref.kind === from) : []
     if (definitions.length === 1) return { title, ref: definitions[0]!, alerts: [] }

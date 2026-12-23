@@ -29,13 +29,13 @@ import { chapterState } from "./state"
 const ORIGIN = "campaign-chapters"
 const iso = (at: number | undefined) => (at ? new Date(at).toISOString() : null)
 
-async function partyDto(campaignId: string): Promise<PartyDto | null> {
+export async function partyDto(campaignId: string): Promise<PartyDto | null> {
     const levels = (await partyOf(campaignId)).map((row) => row.level)
     return levels.length ? { count: levels.length, from: Math.min(...levels), to: Math.max(...levels) } : null
 }
 
 /** Duração comum das últimas sessões gravadas; as muito curtas são testes ou interrupções. */
-async function recentOf(campaignId: string): Promise<ChaptersDto["recent"]> {
+export async function recentOf(campaignId: string): Promise<ChaptersDto["recent"]> {
     const rows = await recordings()
         .find({ campaignId, open: false, duration: { $gte: 45 * 60_000 } }, { projection: { duration: 1 } })
         .sort({ startedAt: -1 })
@@ -89,7 +89,7 @@ export async function readChapters(master: Master): Promise<ChaptersDto> {
     }
 }
 
-async function scopeDtos(campaignId: string, scopes: readonly ChapterScope[]): Promise<ScopeDto[]> {
+export async function scopeDtos(campaignId: string, scopes: readonly ChapterScope[]): Promise<ScopeDto[]> {
     if (!scopes.length) return []
     const titles = new Map((await materials().find({ campaignId, _id: { $in: scopes.map((row) => row.materialId) } }, { projection: { title: 1 } }).toArray()).map((row) => [row._id, row.title]))
     return scopes.map(({ materialId, version, from, to }) => ({ materialId, version, from, to, title: titles.get(materialId) ?? "Material excluído" }))

@@ -61,7 +61,8 @@ export const prepContentSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("reward"), title, text: long(L.text), items: z.array(z.strictObject({ id: uuid, name: title.min(1), ref, count })).max(L.items) }),
 ])
 export type PrepContent = z.infer<typeof prepContentSchema>
-export type PrepContentOf<K extends PrepContent["kind"]> = Extract<PrepContent, { kind: K }>
+type Holding<C, K> = C extends { kind: infer Kinds } ? (K extends Kinds ? C : never) : never
+export type PrepContentOf<K extends PrepContent["kind"]> = Holding<PrepContent, K>
 
 /* ------------------------------------------------------------------ o que a tela envia */
 

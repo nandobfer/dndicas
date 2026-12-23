@@ -9,6 +9,8 @@ import { PREP_LIMITS as L, type PrepVersionKind } from "../../session-prep/const
 import type { PrepBlock } from "../../session-prep/types"
 import { ownerTransaction } from "../journal/entries"
 import type { Master } from "../materials/access"
+import { instance } from "../materials/uploads"
+import { setHouseRules } from "../plan/house-rules"
 import { contentOf, planConflict, storePlan } from "../plan/plan"
 import { notifyPlan } from "../plan/realtime"
 import { snapshot } from "../plan/versions"
@@ -20,6 +22,21 @@ import { auditPrep, notifyPreps } from "./realtime"
 /** Versões do roteiro (DND-130): as que o mestre salva com nome e as cópias automáticas, com as cenas como estavam. */
 
 export const versionMissing = () => new DomainError(404, "Versão não encontrada.", "NOT_FOUND")
+
+/** O mestre pode escrever o roteiro à mão, sem nunca chamar a IA. */
+export async function ensurePrep(campaignId: string, ownerId: string, sessionId: string, session: ClientSession): Promise<SessionPrepDoc> {
+    const known = await sessionPreps().findOne({ _id: sessionId, campaignId }, { session })
+    if (known) return known
+    const now = Date.now()
+    const pacing = (await planDocOf(campaignId, session))?.pacing
+    const doc: SessionPrepDoc = {
+        _id: sessionId, campaignId, instance: instance(), ownerId, config: { minutes: pacing?.minutes ?? null, pace: pacing?.pace ?? "normal", freedom: "balanced", scopes: [], guidance: "" },
+        state: "ready", revision: 1, generation: 1, round: 0, batch: randomUUID(), waits: [], alone: [], context: null, wrote: [], progress: { stage: "scope", done: 0, total: 1 },
+        gaps: [], trimmed: 0, attempts: 0, next: now, startedAt: now, updatedAt: now, lastVersion: 0,
+    }
+    await sessionPreps().insertOne(doc, { session })
+    return doc
+}
 
 interface Script {
     scenes: readonly PlanNode[]
@@ -55,6 +72,7 @@ export async function savePrepVersion(master: Master, sessionId: string, name: s
     const { viewer, version } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
         const content = contentOf(await planDocOf(viewer.campaignId, session))
         requireSession(content, sessionId)
+        await ensurePrep(viewer.campaignId, viewer.ownerId, sessionId, session)
         if ((await sessionVersions().countDocuments({ campaignId: viewer.campaignId, sessionId, kind: "manual" }, { session })) >= L.manualVersions) throw new DomainError(400, `Cada sessão guarda até ${L.manualVersions} versões com nome.`, "PREP_LIMIT")
         const version = await snapshotPrep(viewer.campaignId, sessionId, "manual", await readScript(viewer.campaignId, sessionId, content, session), session, name)
         if (version === null) throw new DomainError(400, "O roteiro ainda está vazio.", "PREP_EMPTY")
@@ -151,4 +169,14 @@ export async function existingEntries(campaignId: string, ids: readonly string[]
     const { JournalEntries } = await import("../../models/journal")
     const rows = await JournalEntries.find({ campaignId, deletedAt: null, _id: { $in: [...ids] } }).select({ _id: 1 }).session(session ?? null).lean()
     return new Set(rows.map((row) => String(row._id)))
+}
+
+/** As regras da casa valem para as três preparações; mudá-las aqui muda para todas. */
+export async function saveHouseRules(master: Master, houseRules: string) {
+    const { viewer } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
+        await setHouseRules(viewer.campaignId, houseRules, session)
+        return { viewer }
+    })
+    await auditPrep(master.userId, viewer.campaignId, { action: "regras-da-casa" })
+    await notifyPreps(viewer.campaignId, viewer.ownerId)
 }
