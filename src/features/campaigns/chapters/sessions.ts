@@ -1,4 +1,4 @@
-import { applyPlan, PlanError } from "../plan/commands"
+import { applyEdit, PlanError } from "../plan/commands"
 import { PLAN_LIMITS, SESSION_SIZES, type SessionSize } from "../plan/constants"
 import { planIssues } from "../plan/reachability"
 import type { PlanChanges, PlanCommand, PlanSession } from "../plan/schema"
@@ -360,20 +360,6 @@ export function splitCommands(content: PlanContent, id: string, at: number, adde
     ]
 }
 
-/** Situações previstas numa sessão anterior à daquilo de que dependem. */
-function lateSituations(content: PlanContent, chapterId: string | null): { key: string; text: string }[] {
-    const tree = planTree(content)
-    const brief = (chapterId && tree.byId.get(chapterId)?.brief) || []
-    const titles = new Map(brief.map((block) => [block.id, block.title || "Situação"]))
-    const at = new Map(
-        tree
-            .childrenOf(chapterId)
-            .filter((node) => node.kind === "session")
-            .flatMap((node, i) => (node.session?.covers ?? []).map((cover) => [cover.id, i] as const)),
-    )
-    return brief.flatMap(({ id, requires }) => requires.flatMap((need) => (titles.has(need) && at.has(id) && at.has(need) && at.get(need)! > at.get(id)! ? [{ key: `${id}:${need}`, text: `“${titles.get(id)}” depende de “${titles.get(need)}”, que ficaria numa sessão depois.` }] : [])))
-}
-
 /** Troca a sessão de lugar com a vizinha. Recusa a ordem que quebra uma dependência e diz qual. */
 export function moveCommands(content: PlanContent, id: string, step: -1 | 1): PlanCommand[] {
     const session = openSession(content, id)
@@ -385,9 +371,7 @@ export function moveCommands(content: PlanContent, id: string, step: -1 | 1): Pl
     const commands: PlanCommand[] = [{ type: "move", id, parentId: session.parentId, index: other.order }]
     const late = (plan: PlanContent) => planIssues(plan).filter((issue) => issue.kind === "late")
     const known = new Set(late(content).map((issue) => issue.nodeId))
-    const after = applyPlan(content, commands)
-    const before = new Set(lateSituations(content, session.parentId).map((row) => row.key))
-    const broken = late(after).find((issue) => !known.has(issue.nodeId)) ?? lateSituations(after, session.parentId).find((row) => !before.has(row.key))
+    const broken = late(applyEdit(content, commands)).find((issue) => !known.has(issue.nodeId))
     if (broken) throw new PlanError("IMPOSSIBLE_DEPENDENCY", broken.text)
     return commands
 }

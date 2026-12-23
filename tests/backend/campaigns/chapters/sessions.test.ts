@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { estimateOf, isLived, mergeCommands, mergeSessions, moveCommands, moveSession, orderUnits, sessionUnits, splitCommands, splitSession, suggest, type SessionUnit } from "@/features/campaigns/chapters/sessions"
 import type { SessionDraft } from "@/features/campaigns/chapters/types"
-import { applyPlan } from "@/features/campaigns/plan/commands"
+import { applyEdit, applyPlan } from "@/features/campaigns/plan/commands"
 import type { PlanBlock, PlanCommand } from "@/features/campaigns/plan/schema"
 import type { PlanContent, PlanNode } from "@/features/campaigns/plan/types"
-import { add, all, any, childrenOf, connect, node, P, plan, update } from "../plan/build"
+import { add, all, any, childrenOf, connect, move, node, P, plan, update } from "../plan/build"
 
 const unit = (id: string, minutes = 60, over: Partial<SessionUnit> = {}): SessionUnit => ({ id, title: id, minutes, stop: 1, requires: [], ...over })
 const draft = (id: string, ...covers: string[]): SessionDraft => ({ id, title: id, summary: `resumo ${id}`, covers })
@@ -146,6 +146,21 @@ describe("mexer nas sessões do plano", () => {
         expect(() => moveCommands(chained, P("s1"), 1)).toThrow("“sit2” depende de “sit1”")
         expect(moveCommands(chained, P("s3"), -1)).toHaveLength(1)
         expect(() => moveCommands(before, P("s1"), -1)).toThrow("primeira sessão")
+    })
+
+    it("mover pela linha do tempo também não põe uma situação antes daquilo de que ela depende", () => {
+        const before = base(add("antes", "chapter", null, {}, 0), update("cap", { brief: [block("sit1"), block("sit2", "sit1"), block("sit3")] }))
+        const refused = "“sit2” depende de “sit1”"
+        expect(() => applyEdit(before, [move("s2", "cap", 0)])).toThrow(refused)
+        expect(() => applyEdit(before, [move("s1", "cap", 1)])).toThrow(refused)
+        // Em outro capítulo a ordem conta do mesmo jeito.
+        expect(() => applyEdit(before, [move("s2", "antes")])).toThrow(refused)
+        expect(() => applyEdit(before, [move("s1", "fim")])).toThrow(refused)
+        expect(childrenOf(applyEdit(before, [move("s2", "fim")]), "fim")).toEqual(["s2"])
+        // Vale o resultado do lote, e uma ordem que já estava errada não trava o resto do plano.
+        expect(childrenOf(applyEdit(before, [move("s2", "cap", 0), move("s1", "cap", 0)]), "cap")).toEqual(["s1", "s2", "s3"])
+        const wrong = run(before, [move("s2", "cap", 0)])
+        expect(childrenOf(applyEdit(wrong, [move("s3", "cap", 0)]), "cap")).toEqual(["s3", "s2", "s1"])
     })
 
     it("sessão que aconteceu ou está acontecendo não é unida, dividida nem reordenada", () => {

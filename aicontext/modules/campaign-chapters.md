@@ -13,7 +13,7 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 |---|---|
 | `campaign_chapter_preps` (`models/chapters.ts`) | Uma por capítulo (`_id` = id do capítulo): escolhas, estado, `revision`, `generation`, posse, lote, contexto congelado, divisões em sessões e impactos |
 | `campaign_chapter_parts` | Cada parte da proposta: `machine`, `edit`, `update`, decisão, bloqueio e `last` (como ela ficou no plano da última vez) |
-| `campaign_structure_stages` | Respostas da IA, as mesmas da estruturação: pedido igual não é pago duas vezes |
+| `campaign_structure_stages` | Respostas da IA, as mesmas da estruturação: pedido igual não é pago duas vezes. `rounds` liga a resposta às rodadas de capítulo que já contam com ela |
 | `PlanNode.brief` (capítulo) | O capítulo aplicado: até 40 trechos `{ id, section, title, text, entryId, ways, requires }` e 100 mil caracteres ao todo |
 | `PlanNode.session` (sessão) | `{ minutes, size, covers }`: tempo ou tamanho, e as situações e marcos previstos |
 | `campaign_plans.pacing` | Duração e ritmo escolhidos da última vez. Fica **fora do conteúdo versionado** |
@@ -30,7 +30,8 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
 - `sessions.ts`: `suggest` propõe até duas divisões, na ordem da história; `mergeSessions` mantém o id da primeira, `splitSession` cria um e `moveSession` recusa
   ordem que quebre dependência. As versões para o plano aplicado (`mergeCommands`, `splitCommands`, `moveCommands`) devolvem comandos do
   `applyPlan`. Sessão vivida ou do "Agora" não se une, divide nem muda de lugar.
-- A dependência entre situações vai para o plano (`requires` do trecho), então a ordem também é conferida depois de aplicar. Unir não descarta
+- A dependência entre situações vai para o plano (`requires` do trecho), então a ordem também é conferida depois de aplicar, em **toda** edição
+  do mestre (`applyEdit`): organizar as sessões, o menu e o arraste da linha do tempo, dentro do capítulo ou para outro. Unir não descarta
   nada: grupos de dependências equivalentes viram um, e o que passar do limite do plano é recusado com o motivo.
 - A IA estima minutos por situação e marco; **o servidor soma e divide**. Sem duração informada, a divisão segue os pontos de parada e a
   tela mostra curta, média ou longa, nunca horas.
@@ -51,6 +52,8 @@ referências, as origens e o agente da [estruturação](campaign-structure.md) (
   do mestre à parte, o que ele escreveu ou bloqueou, o plano, o grupo e as fontes (nome dos materiais, páginas lidas, fatos já pagos e
   divergências decididas). Renomear um material no meio não paga a leitura de novo. A retomada repete os mesmos pedidos. O plano só é comparado de novo ao
   gravar a proposta, e nesse momento o acesso do mestre e a campanha ativa são conferidos de novo, mesmo com todas as respostas já guardadas.
+- Mudar as instruções do agente no meio da rodada só vale para as etapas que faltam: a concluída é achada pela rodada, etapa e pedido
+  (`StageJob.round`), sem as instruções na chave. Preparar de novo ou refazer uma parte abre outra rodada, já com as instruções novas.
 - Toda falha conta como tentativa, espera e, no fim, para com motivo, inclusive a de ler a configuração do agente.
 - Descoberta precisa de duas formas que não dependam da mesma pista. Com uma só, há um pedido complementar; se não bastar, fica o aviso
   "Só um caminho leva a esta descoberta".

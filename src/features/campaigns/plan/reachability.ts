@@ -62,6 +62,23 @@ function mandatory(node: PlanNode, tree: PlanTree): string[] {
     return [node, ...tree.ancestorsOf(node.id)].flatMap(({ requires }) => requires.flatMap((group) => (group.mode === "all" || group.nodeIds.length === 1 ? group.nodeIds : [])))
 }
 
+/** Situações previstas numa sessão anterior à daquilo de que dependem, onde quer que as sessões estejam no plano. */
+export function lateSituations(content: Pick<PlanContent, "nodes">): { key: string; text: string }[] {
+    const blocks = content.nodes.flatMap((node) => node.brief)
+    if (!blocks.some((block) => block.requires.length)) return []
+    const titles = new Map(blocks.map((block) => [block.id, block.title || "Situação"]))
+    const at = new Map<string, number>()
+    planTree(content).sequence.forEach((node, i) => {
+        for (const { id } of node.session?.covers ?? []) if (!at.has(id)) at.set(id, i)
+    })
+    return blocks.flatMap(({ id, requires }) =>
+        requires.flatMap((need) => {
+            const [here, there] = [at.get(id), at.get(need)]
+            return titles.has(need) && here !== undefined && there !== undefined && there > here ? [{ key: `${id}:${need}`, text: `“${titles.get(id)}” depende de “${titles.get(need)}”, que ficaria numa sessão depois.` }] : []
+        }),
+    )
+}
+
 /** Avisos do plano. Só o que é novo e impossível é recusado (`applyPlan`); aqui aparece também o que sobrou de uma exclusão. */
 export function planIssues(content: PlanContent): PlanIssue[] {
     const tree = planTree(content)

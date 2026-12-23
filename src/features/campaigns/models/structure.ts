@@ -64,6 +64,8 @@ export type StageDoc = {
     /** Etapa da estruturação (DND-128) ou da preparação de um capítulo (DND-129). */
     stage: string
     output: unknown
+    /** Pedidos de rodadas que já contam com esta resposta (`StageJob.round`): continuam com ela se as instruções do agente mudarem. */
+    rounds?: string[]
     updatedAt: number
 }
 
@@ -109,6 +111,7 @@ export async function structureIndexes() {
     await Promise.all([
         structures().createIndex({ instance: 1, state: 1, next: 1 }),
         structureStages().createIndex({ campaignId: 1, updatedAt: -1 }),
+        structureStages().createIndex({ rounds: 1 }, { sparse: true }),
         structureItems().createIndex({ campaignId: 1, at: 1 }),
         identifications().createIndex({ instance: 1, state: 1, next: 1 }),
         identifications().createIndex({ createdAt: 1 }, { expireAfterSeconds: 86400 }),

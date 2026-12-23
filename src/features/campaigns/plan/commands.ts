@@ -1,5 +1,5 @@
 import { PLAN_KIND_LABELS, PLAN_LIMITS, PLAN_PARENTS, type PlanKind } from "./constants"
-import { impossibleChain, impossibleNodes } from "./reachability"
+import { impossibleChain, impossibleNodes, lateSituations } from "./reachability"
 import type { PlanChanges, PlanCommand, PlanMilestone, PlanPath } from "./schema"
 import { forwardSources, planRoutes, planTree, siblingSources } from "./tree"
 import type { PlanContent, PlanNode, StoredPlanContent } from "./types"
@@ -185,6 +185,15 @@ export function applyPlan(before: PlanContent, commands: readonly PlanCommand[])
         const created = [...impossible].find((id) => !known.has(id))
         if (created) throw new PlanError("IMPOSSIBLE_DEPENDENCY", `Esta dependência nunca seria cumprida: ${impossibleChain(created, impossible, planTree(after))}`)
     }
+    return after
+}
+
+/** Uma edição do mestre, já inteira: além de caber no plano, não pode pôr uma situação antes daquilo de que ela depende. */
+export function applyEdit(before: PlanContent, commands: readonly PlanCommand[]): PlanContent {
+    const after = applyPlan(before, commands)
+    const known = new Set(lateSituations(before).map((row) => row.key))
+    const broken = lateSituations(after).find((row) => !known.has(row.key))
+    if (broken) throw new PlanError("IMPOSSIBLE_DEPENDENCY", broken.text)
     return after
 }
 

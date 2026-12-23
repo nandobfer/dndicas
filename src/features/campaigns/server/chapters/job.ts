@@ -43,6 +43,7 @@ export const asks =
                 settings: job.settings,
                 signal: job.signal,
                 origin: "campaign-chapters",
+                round: `${job.doc._id}:${job.doc.round}`,
                 keyOf: (name, hash) => `chapters:${job.doc._id}:${job.doc.round}:${name}:${hash}:${job.claim}`,
                 owns: async () => Boolean(await chapterPreps().findOne(owned(job), { projection: { _id: 1 } })),
                 settled: () => commit(job, { attempts: 0 }),

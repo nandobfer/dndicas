@@ -64,6 +64,8 @@ export interface StageJob<S extends string> {
     settings: CampaignStructurerSettings
     signal: AbortSignal
     origin: Ask["origin"]
+    /** Rodada em que uma etapa concluída vale até o fim, mesmo que as instruções do agente mudem antes da retomada. */
+    round?: string
     /** O registro de consumo é comum a todos os agentes: a rodada e a etapa de cada chamada vão na chave, e o custo as lê de volta. */
     keyOf: (stage: S, hash: string) => string
     owns: () => Promise<boolean>
@@ -87,11 +89,16 @@ export const stageId = (campaignId: string, stage: string, { instructions, promp
 /** Resposta de uma etapa. O mesmo pedido, com o mesmo conteúdo, nunca é pago duas vezes nesta campanha. */
 export async function payStage<S extends string, T extends z.ZodType>(job: StageJob<S>, stage: S, schema: T, request: StageRequest): Promise<z.infer<T>> {
     const id = stageId(job.campaignId, stage, request)
-    const known = await structureStages().findOne({ _id: id })
-    // O esquema pode ter mudado desde a gravação: só vale o que ainda passa por ele.
-    const kept = known && schema.safeParse(known.output)
-    if (kept?.success) {
-        await structureStages().updateOne({ _id: id }, { $set: { updatedAt: Date.now() } })
+    // Sem as instruções na chave: na mesma rodada, a etapa e o pedido dizem qual é a resposta.
+    const bound = job.round && `${job.campaignId}:${job.round}:${sha256(stage, "\0", request.prompt)}`
+    const binding = bound ? { $addToSet: { rounds: bound } } : {}
+    // A desta rodada vem antes da que outra pagou com as instruções de agora.
+    const known = [...(bound ? await structureStages().find({ rounds: bound }).toArray() : []), ...(await structureStages().find({ _id: id }).toArray())]
+    for (const row of known) {
+        // O esquema pode ter mudado desde a gravação: só vale o que ainda passa por ele.
+        const kept = schema.safeParse(row.output)
+        if (!kept.success) continue
+        await structureStages().updateOne({ _id: row._id }, { $set: { updatedAt: Date.now() }, ...binding })
         return kept.data
     }
     await clearance(job)
@@ -107,7 +114,7 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         throw new StageError("invalid")
     }
     await job.settled()
-    await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.campaignId, stage, output: raw, updatedAt: Date.now() } }, { upsert: true })
+    await structureStages().updateOne({ _id: id }, { $set: { campaignId: job.campaignId, stage, output: raw, updatedAt: Date.now() }, ...binding }, { upsert: true })
     return parsed.data
 }
 

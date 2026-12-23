@@ -18,6 +18,7 @@ import { chaptersRoute } from "@/features/campaigns/server/chapters/route"
 import { holdChapterWorker } from "@/features/campaigns/server/chapters/wake"
 import { sweepChapters } from "@/features/campaigns/server/chapters/worker"
 import { contentOf } from "@/features/campaigns/server/plan/plan"
+import { planRoute } from "@/features/campaigns/server/plan/route"
 import { AiConsumption } from "@/lib/db/models/AiConsumption"
 import { add, all, connect, P, plan, update } from "../plan/build"
 import { addMaterial, part } from "../structure/mocks"
@@ -47,6 +48,7 @@ beforeEach(async () => {
 })
 
 const api = caller("chapters", chaptersRoute as unknown as Handler)
+const planApi = caller("plan", planRoute as unknown as Handler)
 const CRYPT = P("A cripta")
 const load = (id = CRYPT) => read(api(id)) as Promise<ChapterDto>
 const list = () => read(api("")) as Promise<ChaptersDto>
@@ -545,6 +547,11 @@ describe("sessões", () => {
         expect(brief.find((row) => row.title === "O guardião")!.requires).toEqual([item(dto, "A porta selada").id])
         const second = planTree(now).childrenOf(CRYPT)[1]!
         expect(() => moveCommands(now, second.id, -1)).toThrow("“O guardião” depende de “A porta selada”")
+        // O menu e o arraste da linha do tempo mandam o comando comum do plano: o servidor recusa a mesma troca.
+        const rev = (await load()).planRevision
+        const move = (parentId: string, index: number | null, status: number) => read(planApi("commands", "POST", { commands: [{ type: "move", id: second.id, parentId, index }] }, { rev }), status)
+        for (const [parentId, index] of [[CRYPT, 0], [P("Chegada"), null]] as const) expect(await move(parentId, index, 400)).toMatchObject({ code: "IMPOSSIBLE_DEPENDENCY", error: expect.stringContaining("“O guardião” depende de “A porta selada”") })
+        expect(await content()).toEqual(now)
     })
 })
 
@@ -610,6 +617,41 @@ describe("fila", () => {
         await work()
         expect((await load()).run.state).toBe("ready")
         expect(calls()).toEqual(["routes", "minutes", "names"])
+    })
+
+    it("mudar as instruções do agente no meio da rodada só vale para o que ainda falta", async () => {
+        const book = await addMaterial(world.id, "Livro", "A cripta tem uma porta selada.")
+        const scopes = [{ materialId: book, from: 1, to: 1 }]
+        const instruct = (instructions: string) => {
+            ai.settings = { ...ai.settings, structurer: { ...ai.settings.structurer, instructions } }
+        }
+        const asked = () => ai.generate.mock.calls.map(([call]) => call.instructions)
+        await seed()
+        // No modo Fiel, as conferências também são respostas pagas.
+        await start({ freedom: "faithful", chapters: [{ id: CRYPT, revision: 0, scopes }] })
+        ai.before = (stage) => {
+            if (stage === "routes") throw new Error("fora")
+        }
+        for (let i = 0; i < 2; i++) await work()
+        expect((await load()).run.state).toBe("failed")
+        expect(calls()).toEqual(expect.arrayContaining(["read", "situations", "check"]))
+        instruct("Prefira frases curtas.")
+        ai.before = null
+        ai.generate.mockClear()
+        await post("retry")
+        await work()
+        expect((await load()).run.state).toBe("ready")
+        expect(calls()[0]).toBe("routes")
+        expect(calls().filter((stage) => ["read", "situations", "ways", "cast"].includes(stage))).toEqual([])
+        expect(asked()[0]).toContain("Prefira frases curtas.")
+
+        // Uma rodada nova já nasce com as instruções de agora.
+        instruct("Prefira frases longas.")
+        ai.generate.mockClear()
+        await start({ freedom: "faithful", chapters: [{ id: CRYPT, revision: (await load()).run.revision, scopes }] })
+        await work()
+        expect(calls().slice(0, 2)).toEqual(["read", "situations"])
+        expect(asked()[0]).toContain("Prefira frases longas.")
     })
 
     it("sem conseguir ler a configuração do agente, conta a falha, espera e para com motivo", async () => {

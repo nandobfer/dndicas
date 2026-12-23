@@ -20,7 +20,9 @@ cenas, acontecimentos e marcos, num mapa com zoom semântico, numa linha com ram
 ## Uma regra só para a tela e o servidor
 
 `plan/` é puro, sem React nem banco. `applyPlan(conteúdo, comandos)` (`plan/commands.ts`) é a única forma de mudar o plano: a tela a
-usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de edição entra ali, nunca só num dos lados.
+usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de edição entra ali, nunca só num dos lados. A edição do mestre
+passa por `applyEdit`, que aplica o lote e recusa o que põe uma situação antes daquilo de que ela depende
+([capítulo aprofundado](campaign-chapters.md)).
 
 - `If-Match` leva a revisão que o mestre viu; no arraste, a do **começo do gesto**. 409 recarrega o plano, mantém o texto digitado (também o de um item
   cuja exclusão foi recusada) e não reenvia nada sozinho.

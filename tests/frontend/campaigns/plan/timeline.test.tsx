@@ -155,6 +155,18 @@ describe("Linha do tempo — lista", () => {
         expect(posts()[0]).toMatchObject({ url: "/campaigns/c1/plan/commands", body: { commands: [{ type: "move", id: P("Porto"), parentId: null, index: 0 }] }, headers: { "If-Match": "4" } })
     })
 
+    it("mover antes uma sessão que depende da anterior avisa o motivo e não muda nada", async () => {
+        const block = (name: string, ...requires: string[]) => ({ id: P(name), section: "situation" as const, title: name, text: "", entryId: null, ways: [], requires: requires.map(P) })
+        const session = (name: string) => ({ minutes: null, size: "medium" as const, covers: [{ id: P(name), minutes: null }] })
+        const content = plan(add("Cofre", "chapter", null, { brief: [block("Encontrar a chave"), block("Abrir o cofre", "Encontrar a chave")] }), add("Busca", "session", "Cofre", { session: session("Encontrar a chave") }), add("Assalto", "session", "Cofre", { session: session("Abrir o cofre") }))
+        server = { ...server, ...content, issues: [] }
+        await open()
+        await chooseAction("Assalto", "Mover antes")
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith("“Abrir o cofre” depende de “Encontrar a chave”, que ficaria numa sessão depois."))
+        expect(rows()).toEqual(["Cofre", "Busca", "Assalto"])
+        expect(posts()).toHaveLength(0)
+    })
+
     it("cria dentro do item e já deixa o título pronto para escrever", async () => {
         await open()
         await chooseAction("Navio", "Adicionar cena")
