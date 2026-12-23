@@ -13,6 +13,7 @@ import { notifyPlay } from "../plays/realtime"
 import { withdrawEntry } from "./corrections"
 import { effective } from "./dto"
 import { createFrom, EMPTY_ADDITION, entrySources, fieldsOf, liveEntry, nextOrder, saveFields, type Done } from "./entry-fields"
+import { editWith } from "./epochs"
 import { textChanged, type ApplyContext, type OnChanged } from "./proposals"
 
 /**
@@ -58,13 +59,13 @@ export async function applyPlan(viewer: JournalViewer, session: ClientSession, i
     }
     if (outcome !== "happened" || choice === "none") {
         const undone = await unlink(viewer, session, item)
-        return { set, unset: { applied: 1, linked: 1 }, done: [...done, ...undone, ...(await withdrawEntry(viewer, session, item, changed))] }
+        return { set, unset: { applied: 1, linked: 1 }, done: [...done, ...undone, ...(await withdrawEntry(viewer, session, source, item, changed))] }
     }
     if (kind === "session" && play.closing?.finished !== true) throw refuse("Esta sessão continua em outro dia. Diga no encerramento que ela terminou antes de dá-la como vivida.", "SESSION_CONTINUES")
 
     const sources = entrySources(source, item.evidence)
     const applied = item.applied && (choice === "new" || choice === item.applied.entryId) ? item.applied : undefined
-    if (item.applied && !applied) done.push(...(await withdrawEntry(viewer, session, item, changed)))
+    if (item.applied && !applied) done.push(...(await withdrawEntry(viewer, session, source, item, changed)))
     const known = applied ?? (choice === "new" ? undefined : { entryId: choice })
     const doc = known && /^[a-f0-9]{24}$/.test(known.entryId) ? await liveEntry(viewer.campaignId, known.entryId, session) : null
     if (choice !== "new" && (!doc || doc.kind === "encounter")) throw refuse("A entrada escolhida não existe mais. Escolha outra.")
@@ -82,11 +83,11 @@ export async function applyPlan(viewer: JournalViewer, session: ClientSession, i
         const { entry, contribution } = applied?.made ? revise(fields, applied.made, own) : contribute(fields, own)
         entryId = String(doc._id)
         const same = JSON.stringify(entry) === JSON.stringify(fields)
-        if (!same) done.push(await saveFields(viewer, session, doc, entry))
+        if (!same) done.push(await saveFields(viewer, session, doc, entry, { source, item: item._id, made: contribution, edit: (was, made, held) => editWith({ ...own, text: made?.text ? text : "" }, changed === "append")(was, made, held) }))
         const revision = doc.revision + (same ? 0 : 1)
         set.applied = { entryId, at: Date.now(), made: contribution, title: entry.title, ...(applied?.created ? { created: true, ...(applied.revision === doc.revision ? { revision } : {}) } : { revision }) }
     } else {
-        const born = await createFrom(viewer, session, item, kind === "session" ? "chapter" : "event", title, { ...EMPTY_ADDITION, text, sources, timeline: { order: await nextOrder(viewer.campaignId, later, session), label: "" }, happened: true })
+        const born = await createFrom(viewer, session, source, item, kind === "session" ? "chapter" : "event", title, { ...EMPTY_ADDITION, text, sources, timeline: { order: await nextOrder(viewer.campaignId, later, session), label: "" }, happened: true })
         done.push(born.done)
         set.applied = born.applied
         entryId = born.applied.entryId
@@ -115,5 +116,5 @@ export async function withdrawPlan(viewer: JournalViewer, session: ClientSession
     const { nodeId } = planReviewOf(item)
     const { play } = source
     const marked = item.marked && nodeId && play && play.scenes[nodeId]?.mark === item.marked.after ? await markScene(viewer, session, play, nodeId, item.marked.before) : []
-    return [...marked, ...(await unlink(viewer, session, item)), ...(await withdrawEntry(viewer, session, item, changed))]
+    return [...marked, ...(await unlink(viewer, session, item)), ...(await withdrawEntry(viewer, session, source, item, changed))]
 }

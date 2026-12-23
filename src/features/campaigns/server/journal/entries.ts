@@ -19,6 +19,7 @@ import { cleanup } from "../covers"
 import { catalogNames } from "./catalog"
 import { bodyIndex, entryDraftDto, entryDtos } from "./dto"
 import { normalizeBody } from "./mentions"
+import { closeIfNarrowed } from "./moments"
 import { contentKey, nextPublication, settleChanges, syncPortrait, type PublicCopy } from "./publication"
 import { notifyJournal, type JournalAudience } from "./realtime"
 import { subjectIds, subjectKey, subjectRef } from "./subjects"
@@ -236,6 +237,7 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
     const approved = review ? { ...content, body: review.body === input.body ? content.body : (await contentFrom(viewer, review, before, session)).content.body, details: detailsOf(review.kind, review.details) } : null
     const { publication, dirty, audience, dropped } = await nextPublication(viewer.campaignId, before, next, session, { review: approved })
     if (history) await keepVersion(viewer, before, next, session)
+    await closeIfNarrowed(viewer.campaignId, entryId, before, next, session)
     const updated = await JournalEntries.updateOne(
         { _id: entryId, revision },
         { $set: { ...next, publication, dirty, happened: input.happened ?? before.happened ?? false, updatedBy: viewer.userId }, $inc: { revision: 1 } },
@@ -328,6 +330,7 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         const next = { kind, draft, visibility: doc.visibility }
         const copy: PublicCopy = await nextPublication(viewer.campaignId, doc, next, session)
         await keepVersion(viewer, doc, next, session)
+        await closeIfNarrowed(viewer.campaignId, entryId, doc, next, session)
         const updated = await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind, draft, publication: copy.publication, dirty: copy.dirty, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         if (!updated.modifiedCount) throw conflict()
         return { viewer, copy }

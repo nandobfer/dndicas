@@ -141,7 +141,7 @@ async function change(viewer: JournalViewer, session: ClientSession, item: ItemD
     }
     if (input.kind === "withdraw") {
         if (!written) throw refuse("Este item ainda não entrou na campanha. Basta rejeitá-lo.")
-        const done = wiki ? await withdrawEntry(viewer, session, item, input.changed) : group === "plan" ? await withdrawPlan(viewer, session, item, await load(), input.changed) : await withdrawState(viewer, session, item)
+        const done = wiki ? await withdrawEntry(viewer, session, (await load()).source, item, input.changed) : group === "plan" ? await withdrawPlan(viewer, session, item, await load(), input.changed) : await withdrawState(viewer, session, item)
         return { set: { status: "rejected" }, unset: { applied: 1, linked: 1, marked: 1, stated: 1, waiting: 1 }, done }
     }
     if (input.kind === "approve" || input.kind === "apply" || input.kind === "apply-plan" || input.kind === "apply-state") {
@@ -161,7 +161,7 @@ async function change(viewer: JournalViewer, session: ClientSession, item: ItemD
             return { set: { ...set, status: "approved" }, unset, done, ...(entryId ? { applied: { id: entryId, revision: set.applied?.revision ?? 0 } } : {}) }
         }
         const { applied, waiting, done, names, kind } = await applyProposal(viewer, session, item, context, input.entry, input.changed)
-        const links = await completeLinks(viewer, session, item.session, context.later, { entryId: applied.entryId, names, kind })
+        const links = await completeLinks(viewer, session, context.source, context.later, { entryId: applied.entryId, names, kind })
         return { set: { status: "approved", applied, waiting }, applied: { id: applied.entryId, revision: applied.revision ?? 0 }, done: [done, ...links] }
     }
     if (item.status === "rejected" || (own && item.status === "approved")) throw refuse("Reabra o item antes de editar.")

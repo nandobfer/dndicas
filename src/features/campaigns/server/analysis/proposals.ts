@@ -13,6 +13,7 @@ import { missing } from "../access"
 import type { JournalViewer } from "../journal/visibility"
 import { effective } from "./dto"
 import { createFrom, entrySources, fieldsOf, liveEntry, nextOrder, saveFields, type Done } from "./entry-fields"
+import { editWith } from "./epochs"
 import { laterThan, type Later } from "./later"
 import { loadRecords, recordOf } from "./records"
 import { evidenceKey, loadSource, type AnalysisSource } from "./source"
@@ -191,9 +192,10 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
     }
     const names = [content.title, ...content.aliases.map((alias) => alias.name), ...(record?.names ?? [])]
     if (!before) {
-        const created = await createFrom(viewer, session, item, kind, content.title, add, record?.subject ?? null)
+        const created = await createFrom(viewer, session, source, item, kind, content.title, add, record?.subject ?? null)
         return { ...created, waiting, names, kind }
     }
+    const edit = editWith({ ...add }, changed === "append")
     const fields = fieldsOf(before)
     const held = later.fields.get(String(before._id)) ?? new Set()
     const again = item.applied?.entryId === String(before._id) ? item.applied : undefined
@@ -204,7 +206,7 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
     // A cronologia que veio desta proposta sai junto com ela e volta no mesmo lugar.
     if (again?.made?.timeline && fields.timeline) Object.assign(add, { timeline: { order: fields.timeline.order, label: content.timeline?.label || fields.timeline.label }, happened: true })
     const { entry, contribution } = again?.made ? revise(fields, again.made, add, held) : contribute(fields, add, held)
-    const done = await saveFields(viewer, session, before, entry)
+    const done = await saveFields(viewer, session, before, entry, { source, item: item._id, made: contribution, edit })
     const revision = before.revision + 1
     return { applied: { entryId: String(before._id), at: Date.now(), made: contribution, title: entry.title, ...(again?.created ? { created: true, ...(again.revision === before.revision ? { revision } : {}) } : { revision }) }, waiting, done, names, kind }
 }

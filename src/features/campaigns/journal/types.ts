@@ -253,3 +253,11 @@ export interface JournalSubjectOption {
     /** Registro que já usa esta ficha: cada ficha pertence a um só. */
     entry: { id: string; title: string } | null
 }
+
+/** Uma sessão que dá para comparar; `moment` é a época usada (a dela ou a última antes dela). */
+export interface JournalMomentsDto {
+    sessions: { id: string; startedAt: number; moment: string | null }[]
+    moments: { session: string; startedAt: number; entry: JournalEntryDto }[]
+    /** Só para o mestre: algum jogador ainda vê épocas anteriores. */
+    open?: boolean
+}

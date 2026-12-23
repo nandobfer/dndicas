@@ -9,6 +9,7 @@ import type { Applied, Evidence, ItemDoc } from "../../models/session-analysis"
 import { createEntryIn, entryCreated, entryUpdated, updateEntryIn } from "../journal/entries"
 import { subjectRef } from "../journal/subjects"
 import type { JournalViewer } from "../journal/visibility"
+import { editWith, recordEpoch, type Epoch } from "./epochs"
 import type { Later } from "./later"
 import { recordingOf, type AnalysisSource } from "./source"
 
@@ -38,8 +39,8 @@ const parsed = (input: Record<string, unknown>): JournalEntryInput => {
     return result.data
 }
 
-/** Grava os campos numa entrada que já existe, sem mexer em quem a vê. */
-export async function saveFields(viewer: JournalViewer, session: ClientSession, before: JournalEntryDoc, fields: EntryFields): Promise<Done> {
+/** Grava os campos numa entrada que já existe, sem mexer em quem a vê, e a época da sessão junto. */
+export async function saveFields(viewer: JournalViewer, session: ClientSession, before: JournalEntryDoc, fields: EntryFields, epoch: Epoch): Promise<Done> {
     const { draft, visibility } = before
     const input = parsed({
         ...fields,
@@ -50,15 +51,17 @@ export async function saveFields(viewer: JournalViewer, session: ClientSession, 
     })
     const id = String(before._id)
     const change = await updateEntryIn(viewer, session, id, before.revision, input)
+    await recordEpoch(viewer.campaignId, id, before, epoch, session)
     return () => entryUpdated(viewer, id, change)
 }
 
 /** Entrada que nasce de um item da revisão, para quem o mestre escolheu nele. */
-export async function createFrom(viewer: JournalViewer, session: ClientSession, item: Pick<ItemDoc, "_id" | "revision" | "visibility">, kind: JournalEntryKind, title: string, add: Addition, subject: { kind: "character" | "npc"; id: string } | null = null): Promise<{ applied: Applied; done: Done }> {
+export async function createFrom(viewer: JournalViewer, session: ClientSession, source: Epoch["source"], item: Pick<ItemDoc, "_id" | "revision" | "visibility">, kind: JournalEntryKind, title: string, add: Addition, subject: { kind: "character" | "npc"; id: string } | null = null): Promise<{ applied: Applied; done: Done }> {
     const blank: EntryFields = { kind, title, body: "", status: null, aliases: [], relations: [], attachments: [], sources: [], timeline: null, details: null, happened: false }
     const { entry, contribution } = contribute(blank, { ...add, title: null })
     const input = parsed({ ...entry, subject, visibility: { mode: item.visibility.mode, memberIds: item.visibility.memberIds } })
     const { id } = await createEntryIn(viewer, session, `analysis:${item._id}:${item.revision}`, input)
+    await recordEpoch(viewer.campaignId, id, null, { source, item: item._id, made: contribution, edit: editWith(add) }, session)
     return { applied: { entryId: id, at: Date.now(), made: contribution, title, created: true, revision: 1 }, done: () => entryCreated(viewer, id) }
 }
 

@@ -8,6 +8,7 @@ import { missing } from "../access"
 import { bodyIndex, targetSecrets } from "./dto"
 import { conflict, entryChanged, entryResult, ownerTransaction } from "./entries"
 import { rewriteJournalLinks, unlinkLabels } from "./markdown"
+import { closeMoments } from "./moments"
 import { nextPublication } from "./publication"
 import type { JournalAudience } from "./realtime"
 import { isPending, publicOf } from "./visibility"
@@ -81,6 +82,8 @@ export async function changeBlock(campaignId: string, userId: string, entryId: s
         }
         const updated = await JournalEntries.updateOne({ _id: entryId, revision }, { $set: set, $inc: { revision: 1 } }, { session })
         if (!updated.modifiedCount) throw conflict()
+        // As épocas anteriores podem mostrar o que acabou de ser escondido.
+        if (action.action === "hide") await closeMoments(viewer.campaignId, entryId, session)
         return { viewer, audience, shown: Boolean(publication) && (!pending || sealedBody !== null) }
     })
     await entryChanged(viewer, entryId, { reveal: "revelar", hide: "ocultar", task: "tarefa" }[action.action], audience)
