@@ -395,11 +395,18 @@ it("a máscara do jogador cobre as entidades: terreno, tokens e só então o que
             draw(target, f)
         })
     const image = document.createElement("img")
-    mountVision({ register, invalidate: vi.fn(), source: () => image, still: () => image } as unknown as Control, undefined, grid, 1000, 1000, () => [], null)
+    const control = { register, invalidate: vi.fn(), source: () => image, still: () => image } as unknown as Control
+    const eye = { key: "k", position: { x: 500, y: 500 }, rotation: 0, sight: { range: 20, dark: 0, angle: 360, direction: 0 } }
+    mountVision(control, undefined, grid, 1000, 1000, () => [], null).update({
+        shared: false,
+        empty: false,
+        walls: [],
+        scene: { ambient: daylight, sources: [eye] },
+    })
     calls = []
     renderer.draw(frame)
     expect(order).toEqual(["terrain", "tokens", "mask"])
-    expect(calls.filter((c) => c.target === "mapa" && c.name === "drawImage")).toHaveLength(2)
+    expect(calls.filter((c) => c.target === "mapa" && c.name === "drawImage")).toHaveLength(3)
 })
 
 it("pinta a luz sobre o mapa e antes da grade, dos tokens e das marcações", () => {

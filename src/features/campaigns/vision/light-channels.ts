@@ -17,7 +17,7 @@ export type LightSource = { raster: Raster; origin: Point; radius: number; brigh
 export function reduced([, , width, height]: Rect, step: number) {
     return { width: Math.ceil(width / step), height: Math.ceil(height / step) }
 }
-export const touches = ({ origin, radius }: LightSource, [x, y, width, height]: Rect) =>
+export const touches = ({ origin, radius }: Pick<LightSource, "origin" | "radius">, [x, y, width, height]: Rect) =>
     origin.x + radius >= x && origin.y + radius >= y && origin.x - radius < x + width && origin.y - radius < y + height
 
 /**

@@ -6,13 +6,13 @@ import { spatialIndex } from "../barriers/collision"
 import { cssColor, masterFloor, masterTile } from "./master-light"
 import { touches, type LightSource, type Rect } from "./light-channels"
 import { lightFields } from "./perception"
-import { block, lightSurface } from "./light-surface"
+import { block, lightSurface, type Area } from "./light-surface"
+import { COVER, LIT, NIGHT, playerLight } from "./player-light"
 import type { Grid } from "../maps/schema"
-import { daylight } from "./schema"
+import { daylight, type Vision } from "./schema"
 import type { TableSession } from "../table/realtime/session"
 import { memoryLayer } from "../exploration/renderer"
-import type { Manifest } from "../exploration/schema"
-import { context, cut, shade, VEIL, type LightMask, type MapSource } from "./light-mask"
+import { context, shade, VEIL } from "./light-mask"
 
 /** Pontos de luz do mestre calculados por quadro. */
 const budget = 2 * block * block
@@ -84,6 +84,62 @@ function masterLight(control: Control, graph: Graph, grid: Grid, width: number, 
     }
     return { destroy, update: () => {} }
 }
+/** Luz, visão e cobertura do jogador, calculadas a cada quadro na posição em que os tokens aparecem. */
+function mountPlayer(control: Control, grid: Grid, width: number, height: number, items: () => View[], room: TableSession | null) {
+    const light = playerLight({ grid, width, height, items })
+    const memory = room ? memoryLayer(room, control.invalidate, { width, height }, control.still) : undefined
+    /** Lembranças já pintadas na cobertura, por bloco. */
+    const painted = new Map<string, HTMLCanvasElement>()
+    let area: Area | undefined,
+        vision: Vision | undefined
+    const off = control.register("terrain", (ctx, frame) => {
+        const source = control.source()
+        area = undefined
+        if (!source || !vision?.scene) return
+        light.read()
+        area = light.paint(frame)
+        if (!area) return
+        if (area.moved) painted.clear()
+        for (const key of area.painted) painted.delete(key)
+        ctx.drawImage(source, 0, 0, width, height)
+        shade(ctx, area.canvases[LIT]!, area.canvases[NIGHT], area.from, area.rect)
+        if (area.pending) control.invalidate()
+    })
+    // A cobertura deve continuar ocultando entidades inclusive sobre lembranças.
+    // Pinte a lembrança só nos pixels opacos da máscara, antes de sobrepor à mesa.
+    const end = control.register("mask", (ctx, frame) => {
+        const canvas = area?.canvases[COVER]
+        if (!area || !canvas) {
+            ctx.fillStyle = VEIL
+            ctx.fillRect(0, 0, width, height)
+            return
+        }
+        if (memory) {
+            const cover = context(canvas),
+                { scale, corner } = area
+            cover.save()
+            cover.setTransform(1 / scale, 0, 0, 1 / scale, -corner[0] / scale, -corner[1] / scale)
+            cover.globalCompositeOperation = "source-atop"
+            memory.draw(cover, frame, painted)
+            cover.restore()
+        }
+        ctx.drawImage(canvas, ...area.from, ...area.rect)
+    })
+    return {
+        update(next?: Vision) {
+            vision = next
+            light.update(next)
+            memory?.update(next?.memory, room?.observing)
+            control.invalidate()
+        },
+        destroy() {
+            off()
+            end()
+            memory?.reset()
+            light.release()
+        },
+    }
+}
 export function mountVision(
     control: Control,
     graph: Graph | undefined,
@@ -92,136 +148,7 @@ export function mountVision(
     height: number,
     items: () => View[],
     room: TableSession | null,
-) {
+): { destroy: () => void; update: (vision?: Vision) => void } {
     if (graph) return masterLight(control, graph, grid, width, height, items)
-    const size = { width, height }
-    const surface = () => {
-        const canvas = document.createElement("canvas")
-        canvas.width = width
-        canvas.height = height
-        return canvas
-    }
-    const mask = surface(),
-        scratch = document.createElement("canvas"),
-        cover = context(mask)
-    cover.fillStyle = VEIL
-    cover.fillRect(0, 0, width, height)
-    /**
-     * Mapa parado: cada bloco é iluminado uma vez e guardado em `map`. Vídeo: `light` e `night` guardam só a luz, aplicada
-     * sobre o quadro atual a cada pintura.
-     */
-    let baked: { source: MapSource; map: HTMLCanvasElement } | undefined,
-        live: { light: HTMLCanvasElement; night?: HTMLCanvasElement } | undefined
-    /** Pedaços da prévia já iluminados. Com mapa parado, valem até a próxima prévia; os Canvas são reaproveitados. */
-    let lit: { frame: object; source: MapSource } | undefined
-    const previews: HTMLCanvasElement[] = []
-    const drawn = new Map<string, LightMask>()
-    const memory = room ? memoryLayer(room, control.invalidate, size, control.still) : undefined
-    const painted = new Map<string, HTMLCanvasElement>()
-    const rectOf = (key: string): Rect => {
-        const [x, y] = key.split(":").map(Number)
-        return [x, y, Math.min(block, width - x), Math.min(block, height - y)]
-    }
-    function put(key: string, part: LightMask | undefined) {
-        const [x, y, w, h] = rectOf(key)
-        if (baked) {
-            const terrain = context(baked.map)
-            terrain.clearRect(x, y, w, h)
-            if (part) terrain.drawImage(cut(scratch, baked.source, size, [x, y, w, h], part), x, y)
-        }
-        if (live) {
-            const light = context(live.light)
-            light.fillStyle = "#000"
-            light.fillRect(x, y, w, h)
-            if (part) light.drawImage(part.light, x, y)
-            if (live.night) context(live.night).clearRect(x, y, w, h)
-            if (part?.night) context((live.night ??= surface())).drawImage(part.night, x, y)
-        }
-    }
-    function discard() {
-        for (const canvas of [baked?.map, live?.light, live?.night]) if (canvas) canvas.width = canvas.height = 1
-        baked = live = undefined
-    }
-    /** Prepara as camadas do tipo de mapa atual. Trocar entre vídeo e imagem estática refaz os blocos já recebidos. */
-    function ensure(source: MapSource) {
-        if ("videoWidth" in source) {
-            if (live) return
-            discard()
-            live = { light: surface() }
-            const light = context(live.light)
-            light.fillStyle = "#000"
-            light.fillRect(0, 0, width, height)
-        } else {
-            if (baked?.source === source) return
-            discard()
-            baked = { source, map: surface() }
-        }
-        for (const [key, part] of drawn) put(key, part)
-    }
-    let scope: string | undefined
-    function update(tiles: Record<string, string> = {}, manifest?: Manifest) {
-        const source = control.source()
-        if (source) ensure(source)
-        if (scope !== manifest?.scope) {
-            scope = manifest?.scope
-            cover.globalCompositeOperation = "source-over"
-            cover.fillRect(0, 0, width, height)
-            for (const key of drawn.keys()) put(key, undefined)
-            drawn.clear()
-            painted.clear()
-        }
-        memory?.update(manifest, room?.observing)
-        for (const key of new Set([...drawn.keys(), ...Object.keys(tiles)])) {
-            const part = room?.terrain.mask(key, tiles[key])
-            if (part === drawn.get(key)) continue
-            painted.delete(key)
-            const [x, y, w, h] = rectOf(key)
-            cover.globalCompositeOperation = "source-over"
-            cover.fillRect(x, y, w, h)
-            put(key, part)
-            if (!part) drawn.delete(key)
-            else {
-                cover.globalCompositeOperation = "destination-out"
-                cover.drawImage(part.light, x, y)
-                drawn.set(key, part)
-            }
-        }
-        control.invalidate()
-    }
-    const off = control.register("terrain", (ctx) => {
-        const source = control.source()
-        if (!source) return
-        ensure(source)
-        if (baked) ctx.drawImage(baked.map, 0, 0)
-        else if (live) {
-            ctx.drawImage(source, 0, 0, width, height)
-            shade(ctx, live.light, live.night, width, height)
-        }
-        const frame = room?.terrainPreview
-        if (!frame) return
-        const ready = !!baked && lit?.frame === frame && lit.source === source
-        ctx.fillStyle = VEIL
-        for (const [i, { x, y, w, h, mask }] of frame.parts.entries()) {
-            ctx.fillRect(x, y, w, h)
-            if (!mask) continue
-            const canvas = (previews[i] ??= document.createElement("canvas"))
-            ctx.drawImage(ready ? canvas : cut(canvas, source, size, [x, y, w, h], mask), x, y)
-        }
-        lit = { frame, source }
-    })
-    // A cobertura deve continuar ocultando entidades inclusive sobre lembranças.
-    // Pinte a lembrança só nos pixels opacos da máscara, antes de sobrepor à mesa.
-    const end = control.register("mask", (ctx, frame) => {
-        cover.globalCompositeOperation = "source-atop"
-        memory?.draw(cover, frame, painted)
-        ctx.drawImage(mask, 0, 0)
-    })
-    function destroy() {
-        off()
-        end()
-        memory?.reset()
-        discard()
-        for (const canvas of [mask, scratch, ...previews]) canvas.width = 1
-    }
-    return { destroy, update }
+    return mountPlayer(control, grid, width, height, items, room)
 }

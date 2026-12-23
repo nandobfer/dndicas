@@ -368,8 +368,8 @@ function Session({
         tokenRealtime.frames,
     )
     const graph = data?.barriers?.graph,
-        hasVision = !!data?.vision,
-        tiles = data?.vision?.tiles
+        view = data?.vision,
+        hasVision = !!view
     const vision = useRef<ReturnType<typeof mountVision> | null>(null)
     const admission = room?.admission
     const switching = room?.switching || room?.ready === false
@@ -390,8 +390,8 @@ function Session({
         }
     }, [graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
     useLayoutEffect(() => {
-        vision.current?.update(tiles, data?.vision?.memory)
-    }, [tiles, data?.vision?.memory, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+        vision.current?.update(view)
+    }, [view, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
     const passages = data?.passages
     useEffect(() => {
         if (!control || !passages?.length || switching) return
@@ -595,7 +595,7 @@ function Session({
                     )
                 }
             />
-            {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !data?.vision?.tiles)))) && (
+            {!draft && (paused || (room && (!room.ready || room.switching || (!owner && !view?.scene)))) && (
                 <div className="absolute inset-0 z-20 bg-black" />
             )}
             {watch && (

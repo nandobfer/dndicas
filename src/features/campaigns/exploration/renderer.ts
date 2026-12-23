@@ -2,7 +2,7 @@ import { api } from "@/lib/api"
 import type { Manifest } from "./schema"
 import type { Frame } from "../maps/renderer"
 import type { TableSession } from "../table/realtime/session"
-import { remember, type MapSource } from "../vision/light-mask"
+import { remember, VEIL, type MapSource } from "../vision/light-mask"
 import type { Dimensions } from "../maps/schema"
 
 export function region({ camera: c, view }: Pick<Frame, "camera" | "view">, parts: Manifest["parts"]) {
@@ -84,19 +84,29 @@ export function memoryLayer(room: TableSession, paint: () => void, map: Dimensio
         }
         state = next
         as = target
-        for (const [key, i] of images) if (i.revision !== next?.parts[key]) images.delete(key)
+        // A lembrança anterior fica até a nova chegar: apagá-la antes piscaria o que acabou de sair da visão.
+        for (const key of images.keys()) if (next?.parts[key] === undefined) images.delete(key)
     }
-    // A máscara do jogador é persistente. Já a prévia do mestre usa o Canvas limpo a cada quadro.
+    // A cobertura do jogador é persistente. Já a prévia do mestre usa o Canvas limpo a cada quadro.
     function draw(ctx: CanvasRenderingContext2D, frame: Frame, painted?: Map<string, HTMLCanvasElement>) {
+        const rectOf = (key: string) => {
+            const [x, y] = key.split(":").map(Number)
+            return [x, y, Math.min(256, frame.map.width - x), Math.min(256, frame.map.height - y)] as const
+        }
+        for (const [key, img] of painted ?? [])
+            if (images.get(key)?.img !== img) {
+                ctx.fillStyle = VEIL
+                ctx.fillRect(...rectOf(key))
+                painted!.delete(key)
+            }
         if (!state || room.switching || !room.ready || !still()) return
         const { scale, keys } = region(frame, state.parts),
             missing: string[] = []
         for (const key of keys) {
             const part = images.get(key)
-            if (!part || part.scale > scale) missing.push(key)
+            if (!part || part.revision !== state.parts[key] || part.scale > scale) missing.push(key)
             if (part && painted?.get(key) !== part.img) {
-                const [x, y] = key.split(":").map(Number)
-                ctx.drawImage(part.img, x, y, Math.min(256, frame.map.width - x), Math.min(256, frame.map.height - y))
+                ctx.drawImage(part.img, ...rectOf(key))
                 painted?.set(key, part.img)
             }
         }

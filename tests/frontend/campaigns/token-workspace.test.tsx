@@ -134,7 +134,7 @@ it.each(["sem arraste", "novo arraste", "novo arraste com luz", "cancelar", "can
         expect(x()).toBe(99)
         expect(room.terrainPreview).toBe(light)
         await act(async () => decoding.resolve())
-        await waitFor(() => expect(drawImage).toHaveBeenCalledWith(room.terrain.mask("0:0", "webp")?.light, 0, 0))
+        await waitFor(() => expect(room.terrainPreview).not.toBe(light))
         if (nextLight && !cancel) expect(room.terrainPreview?.parts).toMatchObject([{ x: 256, y: 0, w: 40, h: 30 }])
         else expect(room.terrainPreview).toBeUndefined()
         expect(x()).toBe(again && !cancel ? 161 : 105)
