@@ -1,9 +1,10 @@
 # Módulo: Atlas da campanha (DND-140)
 
 Mapas do mundo ao interior de uma construção, ligados aos locais do [diário](campaign-journal.md). O mestre edita na área **Atlas** da
-[central de preparação](campaign-preparation.md); cada jogador explora na aba **Atlas** do diário só o que foi revelado a ele.
+[central de preparação](campaign-preparation.md); cada jogador explora na aba **Atlas** do diário só o que foi revelado a ele. A IA pode preenchê-lo: veja a
+[montagem do atlas](campaign-atlas-assembly.md).
 
-Fora daqui: calendário e passagem de tempo, cálculo de distância ou de rota, névoa pintada, geração de mapas por IA e rede de relações.
+Fora daqui: calendário e passagem de tempo, cálculo de distância ou de rota, névoa pintada e rede de relações.
 
 ## Dados
 
@@ -61,7 +62,7 @@ Um campo novo do atlas entra em `view.ts` para o mestre e, só se for do jogador
 
 `POST nodes/:id/scenes` cria uma cena privada a partir de um mapa com grade calibrada, ou liga uma existente. A cena nova e o vínculo são gravados na mesma
 transação (`within` de `runSceneCommand`), e repetir o pedido devolve o mesmo `sceneId`. As cenas dos roteiros que citam o lugar aparecem como
-"Do roteiro". "Preparar" abre o editor de sempre (`SceneEditorHost`). **Nada do atlas publica**: a mesa ativa não muda.
+"Do roteiro", e as que ainda não têm cena na mesa ficam listadas à parte (`planned`). "Preparar" abre o editor de sempre (`SceneEditorHost`). **Nada do atlas publica**: a mesa ativa não muda.
 
 ## API
 
