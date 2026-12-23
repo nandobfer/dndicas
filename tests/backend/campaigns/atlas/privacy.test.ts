@@ -27,19 +27,19 @@ describe("o que o jogador recebe do atlas", () => {
     it("ponto público com entrada secreta não aparece em lugar nenhum", async () => {
         const { places } = await buildRegion()
         const secret = await addLocation("Cripta de Strahd")
-        await addMark(places.region, { entryId: secret.id, points: [{ x: 777, y: 555 }], visibility: party })
+        await addMark(places.region, { entryId: secret.id, points: [{ x: 777.25, y: 555.75 }], visibility: party })
         const text = await everything(U.A)
-        for (const leak of ["Cripta", secret.id, "777", "555"]) expect(text).not.toContain(leak)
+        for (const leak of ["Cripta", secret.id, "777.25", "555.75"]) expect(text).not.toContain(leak)
         const mark = (await mapOf(places.region)).marks.find((item) => item.entryId === secret.id)!
         expect(mark).toMatchObject({ title: "Cripta de Strahd", master: { entryHidden: true } })
     })
 
     it("marca só do mestre e lugar só do mestre somem, e a imagem, as cenas e os ids do mapa não saem", async () => {
         const { places, maps } = await buildRegion()
-        await addMark(places.city, { shape: "path", label: "Túnel secreto", points: [{ x: 611, y: 1 }, { x: 622, y: 2 }] })
+        await addMark(places.city, { shape: "path", label: "Túnel secreto", points: [{ x: 611.25, y: 1 }, { x: 622, y: 2 }] })
         await patchPlace(places.cellar, { visibility: master })
         const text = await everything(U.A)
-        for (const leak of ["Túnel", "611", "Porão", places.cellar, "master", "sceneIds", maps.city.mapId, maps.city.versionId, maps.city.assetId, "suggest", "mapa/"]) expect(text).not.toContain(leak)
+        for (const leak of ["Túnel", "611.25", "Porão", places.cellar, "master", "sceneIds", maps.city.mapId, maps.city.versionId, maps.city.assetId, "suggest", "mapa/"]) expect(text).not.toContain(leak)
         expect((await mapOf(places.tavern)).marks[0]!.master).toMatchObject({ placeHidden: true, entryHidden: false })
         const unknown = await read(atlas(`nodes/${"f".repeat(24)}`, "GET", undefined, { as: U.A }), 404)
         expect(await read(atlas(`nodes/${places.cellar}`, "GET", undefined, { as: U.A }), 404)).toEqual(unknown)

@@ -180,17 +180,17 @@ describe("marcas", () => {
         await read(atlas(`marks/${mark.id}`, "DELETE", undefined, { rev: 2 }))
         await read(atlas(`marks/${mark.id}`, "DELETE", undefined, { rev: 2 }))
         expect((await mapOf(places.region)).marks).toHaveLength(1)
-        const foreign = await JournalEntries.create({ campaignId: world.other, kind: "location", draft: { title: "Outra" }, visibility: party, revision: 1, createdBy: U.gm, updatedBy: U.gm, operation: op() })
+        const foreign = await JournalEntries.create({ campaignId: world.other, kind: "location", draft: { title: "Outra" }, visibility: { mode: "party" as const, memberIds: [] }, revision: 1, createdBy: U.gm, updatedBy: U.gm, operation: op() })
         await addMark(places.region, { entryId: String(foreign._id) }, 400)
     })
 
     it("a auditoria registra só ids e ações", async () => {
         const { places } = await buildRegion()
         audit.mockClear()
-        await addMark(places.region, { label: "Passagem secreta", points: [{ x: 612, y: 613 }] })
+        await addMark(places.region, { label: "Passagem secreta", points: [{ x: 612.25, y: 613.75 }] })
         const text = JSON.stringify(audit.mock.calls)
         expect(text).toContain("MarcaAtlas")
-        for (const leak of ["Passagem", "612", "613"]) expect(text).not.toContain(leak)
+        for (const leak of ["Passagem", "612.25", "613.75"]) expect(text).not.toContain(leak)
     })
 })
 

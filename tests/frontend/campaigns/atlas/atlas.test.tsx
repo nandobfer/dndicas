@@ -1,0 +1,347 @@
+/** @vitest-environment happy-dom */
+import { useState } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { renderWithQueryClient } from "../../test-utils"
+import type { AtlasCardDto, AtlasDto, AtlasMapDto, AtlasMarkDto, AtlasPlaceDto } from "@/features/campaigns/atlas/types"
+import type { Campaign } from "@/features/campaigns/types"
+import { parsePreparation, preparationQuery, PREPARATION_START, type PreparationLocation } from "@/features/campaigns/world/links"
+import { centerCamera, fitToViewport, screenToWorld, worldToScreen, zoomAtPoint, type Camera, type Point } from "@/features/campaigns/maps/geometry"
+
+const VIEW = { width: 800, height: 600 }
+type Tool = { start: (at: Point, event: object) => boolean; finish: (at: Point, event: object) => void; key?: (event: object) => boolean }
+/** O canvas do mapa aberto, com a câmera de verdade e sem desenho. */
+const canvas = vi.hoisted(() => ({ current: null as null | { camera: () => Camera; zoom: (factor: number) => void; centerOn: (at: Point) => boolean; tools: Set<Tool>; strokes: number[][] } }))
+const http = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn() }))
+
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/campanhas/c1", useSearchParams: () => new URLSearchParams() }))
+vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u-ana", isSignedIn: true, isLoaded: true, can: () => true }) }))
+vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api: http }))
+vi.mock("@/features/campaigns/components/preparation/scene-prep/place-editors", () => ({ SceneEditorHost: ({ id }: { id: string }) => <p>Editor da cena {id}</p> }))
+vi.mock("@/features/campaigns/maps/interaction", () => ({
+    attachMap: (element: HTMLCanvasElement, map: { width: number; height: number }) => {
+        let camera = fitToViewport(VIEW, map)
+        const layers = new Set<(ctx: CanvasRenderingContext2D, frame: object) => void>()
+        const tools = new Set<Tool>()
+        const strokes: number[][] = []
+        const ctx = new Proxy({} as Record<string, unknown>, {
+            get: (target, name: string) => target[name] ?? (name === "measureText" ? () => ({ width: 8 }) : name === "setLineDash" ? (dash: number[]) => void strokes.push(dash) : () => undefined),
+        }) as unknown as CanvasRenderingContext2D
+        const paint = () => layers.forEach((draw) => draw(ctx, { camera, view: VIEW }))
+        const move = (next: Camera) => {
+            camera = next
+            paint()
+        }
+        const control = {
+            register: (_slot: string, draw: (ctx: CanvasRenderingContext2D, frame: object) => void) => {
+                layers.add(draw)
+                paint()
+                return () => void layers.delete(draw)
+            },
+            invalidate: paint,
+            addTool: (tool: Tool) => {
+                tools.add(tool)
+                return () => void tools.delete(tool)
+            },
+            element: () => element,
+            camera: () => camera,
+            toWorld: (at: Point) => screenToWorld(camera, at),
+            toWorldClient: (x: number, y: number) => screenToWorld(camera, { x, y }),
+            toScreen: (at: Point) => worldToScreen(camera, at),
+            zoom: (factor: number) => move(zoomAtPoint(camera, { x: VIEW.width / 2, y: VIEW.height / 2 }, camera.zoom * factor)),
+            centerOn: (at: Point) => {
+                move(centerCamera(camera, at, VIEW))
+                return true
+            },
+            fit: () => move(fitToViewport(VIEW, map)),
+            update: () => undefined,
+            destroy: () => undefined,
+            tools,
+            strokes,
+        }
+        canvas.current = control
+        return control
+    },
+}))
+
+const ID = (n: number) => n.toString(16).padStart(24, "0")
+const ok = <T,>(data: T) => ({ data: { success: true, data } })
+const failure = (status: number, error: string, code?: string) => Object.assign(new Error(error), { isAxiosError: true, response: { status, data: { success: false, error, code } } })
+const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
+const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
+const secret = { mode: "master" as const, memberIds: [] }
+
+const NAMES = ["Baróvia", "Vallaki", "Estalagem", "Porão"]
+/** Região 1 → cidade 2 → taverna 3 → porão 4. O registro do diário de cada um é 11, 12, 13 e 14. */
+const place = (n: number, over: Partial<AtlasPlaceDto> = {}): AtlasPlaceDto => ({ id: ID(n), entryId: ID(10 + n), parentId: n > 1 ? ID(n - 1) : null, level: null, title: NAMES[n - 1]!, hasMap: true, ...over })
+const mastered = (n: number, over: Partial<NonNullable<AtlasPlaceDto["master"]>> = {}) => place(n, { master: { revision: 7, visibility: secret, missing: false, entryHidden: false, map: { id: ID(30 + n), versionId: ID(40 + n), name: `Mapa ${n}`, archived: false }, playerVersionId: null, playerImage: "none", marks: 1, scenes: 0, ...over } })
+const pin = (n: number, x: number, y: number, over: Partial<AtlasMarkDto> = {}): AtlasMarkDto => ({ id: ID(20 + n), shape: "point", points: [{ x, y }], color: "#fbbf24", title: NAMES[n - 1]!, entryId: ID(10 + n), kind: "location", ...over })
+
+let atlas: AtlasDto
+let maps: Record<string, AtlasMapDto>
+let cards: Record<string, Partial<AtlasCardDto>>
+let fail: Record<string, Error>
+let suggestions: object[]
+const writes = () => http.request.mock.calls.map(([config]) => config as { method: string; url: string; data: Record<string, unknown>; headers: Record<string, string> })
+
+beforeEach(() => {
+    vi.clearAllMocks()
+    window.sessionStorage.clear()
+    canvas.current = null
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined)
+    vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(VIEW.width)
+    vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(VIEW.height)
+    atlas = { canEdit: false, places: [1, 2, 3, 4].map((n) => place(n)), journeys: [] }
+    maps = Object.fromEntries([1, 2, 3, 4].map((n) => [ID(n), { placeId: ID(n), image: { width: 1000, height: 800, key: `k${n}` }, marks: n < 4 ? [pin(n + 1, 300, 200)] : [], routes: [] }]))
+    cards = {}
+    fail = {}
+    suggestions = []
+    http.get.mockImplementation(async (url: string) => {
+        if (fail[url]) throw fail[url]
+        const [, , , area, kind, id] = url.split("/")
+        if (area === "journal") return kind === "summary" ? ok({ campaignId: "c1", name: "Brumas", color: "#8b5cf6", status: "active", canEdit: true, myMemberId: "m1", counts: {}, state: {}, activeQuests: [], members: [{ memberId: "m2", name: "Bia" }] }) : ok({ items: [], next: null })
+        if (area === "scenes") return ok({ items: [], version: 1, published: [], active: null })
+        if (area === "maps") return ok({ items: [{ id: ID(90), name: "Vallaki maior", revision: 1, versionId: ID(91), version: 1, image: "/m", thumbnail: "/t", grid: {}, calibrated: true, width: 2000, height: 800, updatedAt: "", status: "active" }], total: 1, page: 1 })
+        if (area !== "atlas") throw failure(500, `rota inesperada ${url}`)
+        if (!kind) return ok(atlas)
+        if (kind === "nodes") return ok(maps[id!])
+        if (kind === "suggestions") return ok(suggestions)
+        const title = NAMES[parseInt(id!, 16) - 11] ?? "Registro"
+        return ok({ entry: { id, kind: "location", status: null, title, body: `Sobre ${title}.`, tags: [], aliases: [], relations: [], attachments: [], subject: null, portraitUrl: null, sources: [], timeline: null, publishedAt: null, mentions: [], images: [], details: null }, imageUrl: null, lastSeen: null, sheet: null, placeId: null, npcs: [], quests: [], events: [], ...cards[id!] })
+    })
+    http.request.mockResolvedValue(ok({ id: ID(99), revision: 1 }))
+})
+afterEach(() => vi.restoreAllMocks())
+
+const { JournalAtlas } = await import("@/features/campaigns/components/atlas/JournalAtlas")
+const { AtlasPreparation } = await import("@/features/campaigns/components/atlas/AtlasPreparation")
+
+function Preparation({ start }: { start?: Partial<PreparationLocation> }) {
+    const [location, show] = useState({ ...PREPARATION_START, area: "atlas" as const, ...start } as PreparationLocation)
+    return <AtlasPreparation campaign={campaign} active navigation={{ location, go: (next: Partial<PreparationLocation>) => show((before) => ({ ...before, ...next })) } as never} />
+}
+const asMaster = () => {
+    atlas = { ...atlas, canEdit: true, places: [1, 2, 3, 4].map((n) => mastered(n)) }
+    for (const map of Object.values(maps)) map.marks = map.marks.map((mark) => ({ ...mark, master: { revision: 3, visibility: secret, label: "", missing: false, entryHidden: false, placeHidden: false } }))
+}
+const items = () => screen.findByRole("list", { name: "Itens do mapa" })
+const pinOf = async (name: string | RegExp) => within(await items()).findByRole("button", { name })
+const trail = () => within(screen.getByRole("navigation", { name: "Trilha do atlas" }))
+const ready = () => waitFor(() => expect(canvas.current?.tools.size).toBeGreaterThan(0))
+const tap = (x: number, y: number) =>
+    act(() => {
+        const tool = [...canvas.current!.tools].find((other) => other.start({ x, y }, { type: "pointerdown" }))!
+        tool.finish({ x, y }, { type: "pointerup" })
+    })
+
+describe("navegar pelo atlas", () => {
+    it("desce da região ao porão, e a trilha devolve o centro e o zoom de antes", async () => {
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        await pinOf("Vallaki")
+        await ready()
+        act(() => {
+            canvas.current!.zoom(1.5)
+            canvas.current!.centerOn({ x: 420, y: 310 })
+        })
+        const before = canvas.current!.camera()
+        fireEvent.click(await pinOf("Vallaki"))
+        const card = await screen.findByRole("complementary", { name: "Cartão do lugar" })
+        expect(await within(card).findByText("Sobre Vallaki.")).toBeTruthy()
+        fireEvent.click(within(card).getByRole("button", { name: "Entrar em Vallaki" }))
+        fireEvent.click(await pinOf("Estalagem"))
+        fireEvent.click(await screen.findByRole("button", { name: "Entrar em Estalagem" }))
+        fireEvent.click(await pinOf("Porão"))
+        fireEvent.click(await screen.findByRole("button", { name: "Entrar em Porão" }))
+        await waitFor(() => expect(trail().getByText("Porão").getAttribute("aria-current")).toBe("page"))
+        fireEvent.click(trail().getByRole("button", { name: "Baróvia" }))
+        await pinOf("Vallaki")
+        await waitFor(() => {
+            const camera = canvas.current!.camera()
+            expect([camera.x, camera.y, camera.zoom].map(Math.round)).toEqual([before.x, before.y, before.zoom].map(Math.round))
+            expect(camera.zoom).toBeCloseTo(before.zoom)
+        })
+    })
+
+    it("o zoom só oferece entrar e voltar: nunca troca de mapa sozinho", async () => {
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        await pinOf("Vallaki")
+        await ready()
+        act(() => {
+            canvas.current!.centerOn({ x: 300, y: 200 })
+            canvas.current!.zoom(6)
+        })
+        const enter = await screen.findByRole("button", { name: "Entrar em Vallaki" })
+        expect(trail().getByText("Baróvia").getAttribute("aria-current")).toBe("page")
+        fireEvent.click(enter)
+        await pinOf("Estalagem")
+        await ready()
+        act(() => canvas.current!.zoom(0.4))
+        fireEvent.click(await screen.findByRole("button", { name: "Voltar a Baróvia" }))
+        expect(await pinOf("Vallaki")).toBeTruthy()
+    })
+
+    it("com o mapa indisponível, a lista e os cartões continuam", async () => {
+        fail[`/campaigns/c1/atlas/nodes/${ID(1)}`] = failure(500, "falhou")
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        expect(await screen.findByText("Não foi possível carregar este mapa.")).toBeTruthy()
+        fireEvent.click(within(screen.getByRole("navigation", { name: "Lugares do atlas" })).getByRole("button", { name: "Vallaki" }))
+        expect(await screen.findByText("Sobre Vallaki.")).toBeTruthy()
+    })
+
+    it("o registro que deixou de ser liberado sai da tela", async () => {
+        fail[`/campaigns/c1/atlas/places/${ID(12)}`] = failure(404, "não encontrado")
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        fireEvent.click(await pinOf("Vallaki"))
+        expect(await screen.findByText("Este registro não está mais disponível.")).toBeTruthy()
+    })
+
+    it("sem nada revelado, o jogador vê um atlas em branco sem ações de mestre", async () => {
+        atlas = { canEdit: false, places: [], journeys: [] }
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        expect(await screen.findByText("Os lugares aparecem aqui quando o mestre os revelar.")).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Criar o primeiro lugar" })).toBeNull()
+    })
+
+    it("o jogador não recebe ferramentas de edição", async () => {
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        fireEvent.click(await pinOf("Vallaki"))
+        await screen.findByText("Sobre Vallaki.")
+        for (const name of ["Marcar", "Novo lugar"]) expect(screen.queryByRole("button", { name })).toBeNull()
+        expect(screen.queryByRole("region", { name: "Editar lugar" })).toBeNull()
+    })
+})
+
+describe("rotas", () => {
+    const stops = [{ id: "a", entryId: ID(12), title: "Vallaki" }]
+    const route = (id: string) => ({ journeyId: id, stops: [{ point: { x: 1, y: 1 }, numbers: [1], titles: ["Vallaki"] }], lines: [[{ x: 1, y: 1 }, { x: 9, y: 9 }]] })
+    it("percorrida e planejada têm nome e traço próprios, e cada uma pode ser escondida", async () => {
+        atlas.journeys = [
+            { id: "j1", kind: "traveled", name: "A chegada", color: "#fbbf24", stops },
+            { id: "j2", kind: "planned", name: "O plano", color: "#60a5fa", stops },
+        ]
+        maps[ID(1)]!.routes = [route("j1"), route("j2")]
+        renderWithQueryClient(<JournalAtlas campaignId="c1" />)
+        fireEvent.click(await screen.findByRole("button", { name: "Rotas" }))
+        const panel = within(screen.getByRole("complementary", { name: "Rotas" }))
+        expect(panel.getByText(/Rota percorrida · 1 parada/)).toBeTruthy()
+        expect(panel.getByText(/Itinerário planejado · 1 parada/)).toBeTruthy()
+        await waitFor(() => expect(canvas.current?.strokes).toContainEqual([10, 8]))
+        fireEvent.click(panel.getByRole("button", { name: "Mostrar O plano no mapa" }))
+        await act(async () => void canvas.current!.strokes.splice(0))
+        act(() => canvas.current!.zoom(1.1))
+        expect(canvas.current!.strokes.length).toBeGreaterThan(0)
+        expect(canvas.current!.strokes).not.toContainEqual([10, 8])
+    })
+
+    it("a sugestão só vira parada quando o mestre aceita", async () => {
+        asMaster()
+        atlas.journeys = [{ id: "j1", kind: "traveled", name: "A chegada", color: "#fbbf24", stops: [], master: { revision: 4, visibility: secret, stops: [], traces: [], dismissed: [] } }]
+        suggestions = [
+            { key: "entry:1", source: "entry", entryId: ID(12), title: "Vallaki", reason: "A festa", when: "" },
+            { key: "play:1", source: "play", entryId: ID(13), title: "Estalagem", reason: "Emboscada", when: "" },
+        ]
+        renderWithQueryClient(<Preparation />)
+        fireEvent.click(await screen.findByRole("button", { name: "Rotas" }))
+        fireEvent.click(await screen.findByRole("checkbox", { name: "Vallaki, A festa" }))
+        expect(writes()).toHaveLength(0)
+        fireEvent.click(screen.getByRole("button", { name: "Adicionar marcadas" }))
+        await waitFor(() => expect(writes()).toHaveLength(1))
+        expect(writes()[0]).toMatchObject({ method: "patch", url: "/campaigns/c1/atlas/journeys/j1", headers: { "If-Match": "4" }, data: { stops: [{ entryId: ID(12), source: { kind: "entry", key: "entry:1" } }] } })
+    })
+})
+
+describe("edição do mestre", () => {
+    it("marca um ponto; a falha mantém o desenho, e tentar de novo grava", async () => {
+        asMaster()
+        renderWithQueryClient(<Preparation />)
+        await pinOf(/Vallaki/)
+        fireEvent.keyDown(screen.getByRole("button", { name: "Marcar" }), { key: "Enter" })
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Ponto" }))
+        const bar = within(await screen.findByRole("region", { name: "Desenho em andamento" }))
+        await ready()
+        tap(640, 120)
+        fireEvent.change(bar.getByRole("textbox", { name: "Nome no mapa" }), { target: { value: "Moinho" } })
+        http.request.mockRejectedValueOnce(failure(500, "falhou"))
+        fireEvent.click(bar.getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(writes()).toHaveLength(1))
+        await waitFor(() => expect((bar.getByRole("button", { name: "Salvar" }) as HTMLButtonElement).disabled).toBe(false))
+        fireEvent.click(bar.getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(screen.queryByRole("region", { name: "Desenho em andamento" })).toBeNull())
+        expect(writes()[1]).toMatchObject({ method: "post", url: `/campaigns/c1/atlas/nodes/${ID(1)}/marks`, data: { shape: "point", points: [{ x: 640, y: 120 }], label: "Moinho", entryId: null } })
+    })
+
+    it("a área pede três pontos, com o centro da tela como alternativa ao toque", async () => {
+        asMaster()
+        renderWithQueryClient(<Preparation />)
+        await pinOf(/Vallaki/)
+        await ready()
+        fireEvent.keyDown(screen.getByRole("button", { name: "Marcar" }), { key: "Enter" })
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Área" }))
+        const bar = within(await screen.findByRole("region", { name: "Desenho em andamento" }))
+        const save = bar.getByRole("button", { name: "Salvar" }) as HTMLButtonElement
+        await waitFor(() => expect(canvas.current!.tools.size).toBe(2))
+        tap(10, 10)
+        tap(200, 10)
+        expect(save.disabled).toBe(true)
+        fireEvent.click(bar.getByRole("button", { name: "Marcar o centro" }))
+        expect(save.disabled).toBe(false)
+        fireEvent.click(save)
+        await waitFor(() => expect(writes()).toHaveLength(1))
+        expect(writes()[0]!.data.points).toEqual([{ x: 10, y: 10 }, { x: 200, y: 10 }, { x: 500, y: 400 }])
+    })
+
+    it("abre a cena do lugar para preparar sem nenhum pedido de publicação", async () => {
+        asMaster()
+        cards[ID(12)] = { placeId: ID(2), master: { scenes: [{ id: ID(70), name: "Briga", revision: 1, thumbnailUrl: "/t", from: "atlas" }], suggestedMap: null } }
+        renderWithQueryClient(<Preparation />)
+        fireEvent.click(await pinOf(/Vallaki/))
+        fireEvent.click(await screen.findByRole("button", { name: "Preparar Briga" }))
+        expect(await screen.findByText(`Editor da cena ${ID(70)}`)).toBeTruthy()
+        expect(writes()).toHaveLength(0)
+    })
+
+    it("a imagem de outras medidas só é salva depois da conferência", async () => {
+        asMaster()
+        renderWithQueryClient(<Preparation start={{ atlas: ID(1), spot: ID(12) }} />)
+        fireEvent.click(await screen.findByRole("button", { name: "Trocar imagem" }))
+        const dialog = within(await screen.findByRole("dialog"))
+        fireEvent.click(await dialog.findByRole("button", { name: "Vallaki maior" }))
+        http.request.mockRejectedValueOnce(failure(409, "Confira", "MAP_RESIZED"))
+        fireEvent.click(dialog.getByRole("button", { name: "Usar este mapa" }))
+        expect(await dialog.findByRole("img", { name: "1 itens sobre a imagem nova" })).toBeTruthy()
+        expect(writes()[0]!.data).toEqual({ map: { mapId: ID(90), versionId: ID(91), adjust: false } })
+        fireEvent.click(dialog.getByRole("button", { name: "Salvar com os itens assim" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(writes()[1]!.data).toEqual({ map: { mapId: ID(90), versionId: ID(91), adjust: true } })
+    })
+
+    it("“Alguns” só é gravado com ao menos um destinatário", async () => {
+        asMaster()
+        renderWithQueryClient(<Preparation start={{ atlas: ID(1), spot: ID(13) }} />)
+        const group = within(await screen.findByRole("group", { name: "Quem vê este lugar" }))
+        fireEvent.click(group.getByText("Destinatários"))
+        expect(writes()).toHaveLength(0)
+        fireEvent.click(group.getByRole("checkbox", { name: "Bia" }))
+        await waitFor(() => expect(writes()).toHaveLength(1))
+        expect(writes()[0]).toMatchObject({ url: `/campaigns/c1/atlas/nodes/${ID(3)}`, headers: { "If-Match": "7" }, data: { visibility: { mode: "members", memberIds: ["m2"] } } })
+    })
+
+    it("“Ver como” pede a leitura daquele jogador e desliga a edição", async () => {
+        asMaster()
+        renderWithQueryClient(<Preparation />)
+        await pinOf(/Vallaki/)
+        fireEvent.click(screen.getByRole("combobox", { name: "Ver como" }))
+        fireEvent.click(await screen.findByText("Ver como Bia"))
+        expect(await screen.findByText(/exatamente o que Bia recebe/)).toBeTruthy()
+        await waitFor(() => expect(http.get).toHaveBeenCalledWith("/campaigns/c1/atlas", expect.objectContaining({ params: { as: "m2" } })))
+        await pinOf(/Vallaki/)
+        expect(screen.queryByRole("button", { name: "Novo lugar" })).toBeNull()
+    })
+})
+
+it("a posição do atlas vai e volta pela URL", () => {
+    const query = preparationQuery({ ...PREPARATION_START, area: "atlas", atlas: ID(1), spot: ID(12) })
+    expect(parsePreparation(new URLSearchParams(query))).toMatchObject({ area: "atlas", atlas: ID(1), spot: ID(12) })
+    expect(parsePreparation(new URLSearchParams("area=atlas&lugar=x&ponto=1"))).toMatchObject({ atlas: null, spot: null })
+})

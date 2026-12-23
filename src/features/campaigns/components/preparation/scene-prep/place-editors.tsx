@@ -43,10 +43,10 @@ export function MapEditorHost({ campaign, id, close }: HostProps) {
 }
 
 /** O editor de cenas de sempre: paredes, portas, visão, luz e tokens, em rascunho privado. */
-export function SceneEditorHost({ campaign, id, close, maps }: HostProps & { maps: () => void }) {
+export function SceneEditorHost({ campaign, id, close, maps, missing = "Ligue outra cena ao roteiro em Conferir." }: HostProps & { maps: () => void; /** O que fazer quando a cena não existe mais. */ missing?: string }) {
     const { list, locked, busy, save, requireRevision, isCurrent } = useCampaignScenes(campaign, false)
     const scene = list.data?.items.find((row) => row.id === id)
-    if (list.data && !scene) return <ConfirmDialog open onOpenChange={(open) => !open && close()} title="Esta cena não existe mais." description="Ligue outra cena ao roteiro em Conferir." confirmLabel="Entendi" onConfirm={close} />
+    if (list.data && !scene) return <ConfirmDialog open onOpenChange={(open) => !open && close()} title="Esta cena não existe mais." description={missing} confirmLabel="Entendi" onConfirm={close} />
     if (!scene) return list.isError ? <Failed title="Não foi possível abrir a cena." error={list.error} retry={() => void list.refetch()} close={close} /> : <OpeningStatus label="Abrindo a cena" />
     return (
         <Suspense fallback={<OpeningStatus label="Abrindo a cena" />}>

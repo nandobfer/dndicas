@@ -39,6 +39,22 @@ export function markAt<T extends { shape: MarkShape; points: readonly AtlasPoint
 }
 const areaOf = (points: readonly AtlasPoint[]) => Math.abs(points.reduce((sum, a, i) => sum + a.x * points[(i + 1) % points.length]!.y - points[(i + 1) % points.length]!.x * a.y, 0)) / 2
 
+export interface LabelBox {
+    x: number
+    y: number
+    width: number
+    height: number
+}
+/** Quais rótulos cabem sem cobrir outro. A ordem é a prioridade: o primeiro sempre aparece. */
+export function visibleLabels(boxes: readonly LabelBox[]): boolean[] {
+    const placed: LabelBox[] = []
+    return boxes.map((box) => {
+        const free = placed.every((other) => box.x + box.width <= other.x || other.x + other.width <= box.x || box.y + box.height <= other.y || other.y + other.height <= box.y)
+        if (free) placed.push(box)
+        return free
+    })
+}
+
 /** Onde fica o rótulo e o botão: o ponto, o meio da área ou o meio do caminho. */
 export function anchorOf(shape: MarkShape, points: readonly AtlasPoint[]): AtlasPoint {
     if (shape === "path") {

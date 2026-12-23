@@ -40,3 +40,7 @@ export function saveView(userId: string, campaignId: string, placeId: string, vi
 
 /** O ponto continua dentro da imagem, mesmo se ela mudou de medidas. */
 export const clampCenter = ({ x, y }: AtlasPoint, { width, height }: Dimensions): AtlasPoint => ({ x: Math.min(width, Math.max(0, x)), y: Math.min(height, Math.max(0, y)) })
+
+/** A partir daqui o mapa oferece entrar no lugar que está no meio da tela, ou voltar ao mapa de fora. Nunca troca sozinho. */
+export const ZOOM_ENTER = 3
+export const ZOOM_LEAVE = 0.7
