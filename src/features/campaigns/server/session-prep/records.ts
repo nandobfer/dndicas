@@ -12,7 +12,7 @@ import type { Master } from "../materials/access"
 import { blockMissing } from "./access"
 import { storePrepBlocks } from "./blocks"
 import { announce } from "./commands"
-import { editScript } from "./edit"
+import { editScript, type Editing } from "./edit"
 import { existingEntries } from "./versions"
 
 /** Fichas no diário para o que o roteiro cita (DND-130). Só quando o mestre pede, sempre como "Só mestre" e sem repetir quem já existe. */
@@ -40,9 +40,16 @@ function wantedIn({ content }: PrepBlock, rowId: string | null): Wanted {
     return { kind: content.kind, name: content.title, ref: content.ref, fill: { body: bodyOf(content), ...(content.kind === "encounter" ? { details: encounterDetails(content) } : {}) } }
 }
 
-/** A mesma pessoa, criatura ou coisa em todo o roteiro passa a apontar para a ficha. */
-function linkedTo(content: PrepContent, { kind, name, ref }: Wanted, entryId: string): PrepContent {
-    const same = (other: { name: string; ref: PrepRef | null }) => nameKey(other.name) === nameKey(name) && (other.ref?.id ?? null) === (ref?.id ?? null)
+interface Mention {
+    /** Linha do encontro ou da recompensa; sem id, é o trecho inteiro. */
+    id?: string
+    name: string
+    ref: PrepRef | null
+}
+const sameName = (a: Mention, b: Mention) => nameKey(a.name) === nameKey(b.name)
+
+/** As menções que passam em `same` passam a apontar para a ficha. */
+function linkedTo(content: PrepContent, kind: JournalEntryKind, entryId: string, same: (other: Mention) => boolean): PrepContent {
     const entry: PrepRef = { type: "entry", id: entryId }
     if (content.kind === kind && "ref" in content && same({ name: content.title, ref: content.ref })) return { ...content, ref: entry }
     if (kind === "npc" && content.kind === "encounter" && content.participants.some(same)) return { ...content, participants: content.participants.map((row) => (same(row) ? { ...row, ref: entry } : row)) }
@@ -72,11 +79,31 @@ export async function createRecords(master: Master, sessionId: string, { items }
                 entryId = (await createEntryIn(viewer, session, `session-prep:${randomUUID()}`, input)).id
                 created.push(entryId)
             }
-            next = next.map((row) => ({ ...row, content: linkedTo(row.content, wanted, entryId) }))
+            // A mesma pessoa, criatura ou coisa em todo o roteiro.
+            const same = (other: Mention) => sameName(other, wanted) && (other.ref?.id ?? null) === (wanted.ref?.id ?? null)
+            next = next.map((row) => ({ ...row, content: linkedTo(row.content, wanted.kind, entryId, same) }))
         }
         await storePrepBlocks(viewer.campaignId, blocks, next, session)
         return { viewer, created }
     })
     for (const id of created) await entryCreated(viewer, id)
     await announce(master, sessionId, "criar-fichas", { asked: items.length, created: created.length })
+}
+
+/**
+ * Dá um registro a quem o elenco prepara (DND-135), na transação do roteiro: o escolhido pelo mestre ou um novo, "Só mestre", e o
+ * roteiro passa a apontar para ele só em `places`, onde o elenco já sabe que é esta pessoa: outra linha com o mesmo nome pode ser um
+ * homônimo. `ref`: o vínculo que ela tinha no roteiro; quem já aponta para outro lugar fica como está. `subject`: a ficha que a
+ * pessoa já tem na mesa.
+ */
+export async function bindRecord({ viewer, session }: Editing, blocks: PrepBlock[], places: readonly { blockId: string; rowId: string | null }[], { entryId, ref, subject, operation }: { entryId: string | null; ref: PrepRef | null; subject: { kind: "npc"; id: string } | null; operation: string }) {
+    const place = places[0]
+    const block = blocks.find((row) => row.id === place?.blockId && !row.removed)
+    if (!place || !block) throw blockMissing()
+    const wanted = wantedIn(block, place.rowId)
+    const catalog = wanted.ref?.type === "catalog" && wanted.ref.kind === "monster" ? { kind: wanted.ref.kind, id: wanted.ref.id } : null
+    const id = entryId ?? (await createEntryIn(viewer, session, operation, journalEntryInputSchema.parse({ kind: "npc", title: wanted.name.slice(0, J.title), subject, catalog, ...wanted.fill }))).id
+    const at = new Set(places.map(({ blockId, rowId }) => `${blockId}:${rowId ?? ""}`))
+    const free = (other: Mention) => !other.ref || other.ref.id === ref?.id
+    return { entryId: id, created: !entryId, blocks: blocks.map((row) => ({ ...row, content: linkedTo(row.content, "npc", id, (other) => at.has(`${row.id}:${other.id ?? ""}`) && free(other)) })) }
 }

@@ -4,6 +4,7 @@ import type { Grid } from "../maps/schema"
 import { newToken, point, type Command, type Token } from "../tokens/schema"
 import { normalizeFraming, resolveTokenOrder, snapTokenPosition, translateTokenGroup } from "../tokens/geometry"
 import { add } from "../maps/geometry"
+import { clusterPositions } from "../tokens/arrange"
 import { GROUP_LIMIT, canGroup, followers, joined, leaders, membersOf, withoutGroup } from "../tokens/groups"
 import { DomainError } from "@/lib/api/route"
 import { conflict } from "./token-scenes"
@@ -65,6 +66,16 @@ export function executeCommand(
             if (tok.kind === "image") tok.framing = normalizeFraming(tok.framing)
             tok.position = snapTokenPosition(grid, cmd.position, tok.size, cmd.free)
             return [inserted(tok)]
+        }
+        case "place": {
+            const present = new Set([...scene.values()].flatMap((item) => (item.kind === "npc" ? [item.npcId] : [])))
+            const wanted = [...new Map(cmd.items.map((item) => [item.npcId, item])).values()].filter((item) => !present.has(item.npcId))
+            const spots = clusterPositions(wanted.map((item) => item.side), grid, cmd.position)
+            return wanted.map(({ npcId, name, side, hidden }, i) => {
+                const tok: Token = { ...newToken({ kind: "npc", npcId, name }, uuid(), revision, spots[i]!, order + i), size: { width: side, height: side }, hidden }
+                if (access(tok).missing) throw invalid()
+                return inserted({ ...tok, position: point.parse(snapTokenPosition(grid, tok.position, tok.size, false)) })
+            })
         }
         case "edit":
             return selected.map((item, index) => {

@@ -1,15 +1,19 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { TriangleAlert, UserPlus } from "lucide-react"
+import { TriangleAlert, UserPlus, Users } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
+import type { CastMemberDto } from "../../../cast/dto"
+import { CAST_ATTENTION, CAST_STATUS_LABELS, castStatus } from "../../../cast/view"
 import { CHAPTER_PACE_LABELS } from "../../../chapters/constants"
+import { useCampaignCast } from "../../../hooks/useCampaignCast"
 import { JOURNAL_ENTRY_KIND_LABELS } from "../../../journal/constants"
 import { readiness } from "../../../session-prep/resources"
 import { timeText, timingWarning } from "../../../session-prep/timing"
 import { castOf, missingRecords, recordItems } from "../../../session-prep/view"
 import { STRUCTURE_FREEDOM_LABELS } from "../../../structure/constants"
 import { plural } from "../materials/materials-ui"
+import { usePreparationNavigation } from "../preparation-navigation"
 import { RefBadge } from "./BlockText"
 import { PrepCosts } from "./PrepRun"
 import { useScript } from "./script-context"
@@ -23,6 +27,12 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
     )
 }
 
+/** Como está a ficha de alguém na mesa; em vários encontros, vale a situação de quem ainda pede atenção. */
+function CastSituation({ members }: { members: readonly CastMemberDto[] }) {
+    const status = CAST_ATTENTION.find((wanted) => members.some((member) => castStatus(member) === wanted))
+    return status ? <p className="text-xs text-white/60">Na mesa: {CAST_STATUS_LABELS[status].toLowerCase()}</p> : null
+}
+
 /** Duração, recursos, elenco, fichas que faltam e fontes, ao lado do roteiro. */
 export function ScriptSide() {
     const { dto, editable, actions, show } = useScript()
@@ -31,6 +41,8 @@ export function ScriptSide() {
     const cast = castOf(dto.blocks, dto)
     const missing = missingRecords(dto.blocks, dto)
     const warning = timingWarning(timing)
+    const navigation = usePreparationNavigation()
+    const sheets = useCampaignCast(dto.campaignId, dto.session.id).data?.members ?? []
     const create = (rows: typeof missing) => void actions.records(dto.session.id, recordItems(rows))
     return (
         <div className="space-y-3">
@@ -55,6 +67,7 @@ export function ScriptSide() {
                         {cast.map((member) => (
                             <li key={member.key} className="space-y-0.5">
                                 <RefBadge name={member.name} value={member.ref} known={dto} />
+                                <CastSituation members={sheets.filter((row) => (member.ref?.type === "entry" && row.entry?.id === member.ref.id) || row.name === member.name)} />
                                 <p className="flex flex-wrap gap-x-2 text-xs">
                                     {member.scenes.map((id) => {
                                         const at = dto.scenes.findIndex((scene) => scene.id === id)
@@ -70,6 +83,11 @@ export function ScriptSide() {
                             </li>
                         ))}
                     </ul>
+                    {navigation && (
+                        <Button size="sm" variant="outline" onClick={() => navigation.go({ cast: true })}>
+                            <Users aria-hidden /> Abrir elenco da mesa
+                        </Button>
+                    )}
                 </Part>
             )}
             {missing.length > 0 && (

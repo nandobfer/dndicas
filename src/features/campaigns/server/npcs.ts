@@ -1,10 +1,5 @@
 import { z } from "zod"
-import { UserNpcModel } from "@/features/monsters/models/user-npc"
-import { MonsterModel } from "@/features/monsters/models/monster"
 import { createMonsterSchema, instanceChangesSchema } from "@/features/monsters/api/validation"
-import { getMonsterHitPointAverage } from "@/features/monsters/utils/monster-calculations"
-import { parseHpDiceFormula, parseStaticHpValue } from "@/features/dice-roller/utils/hp-dice"
-import { rollDice } from "@/features/dice-roller/server/dice-engine"
 import { HpPreviews, Npcs } from "../models/preparation"
 import { MemberModel } from "../models"
 import { type Context, type Result, checkVersion, operation, objectId, invalid, forbidden, conflict, sourceKey } from "./preparation"
@@ -12,9 +7,9 @@ import { missing } from "./access"
 import { adjust } from "../combat/rules"
 import { lifeOf, recordHp } from "./combat-facts"
 import type { HpSource } from "../models/combat-facts"
-import { followSheet, linkRecord } from "./world/links"
+import { followSheet } from "./world/links"
+import { createNpc, initialLife, life, retireNpc, setPortrait, sourceBlock } from "./npc-create"
 
-const life = z.number().int().min(0).max(1000000)
 const hp = z.strictObject({
     delta: z.number().int().min(-1000000).max(1000000).optional(),
     hpTemp: life.optional(),
@@ -72,24 +67,6 @@ function dto(doc: Npc, ctx: Context) {
             : {}),
     }
 }
-export function initialLife(
-    block: Pick<z.infer<typeof createMonsterSchema>, "attributes" | "hitPointsFormula">,
-    input: Pick<z.infer<typeof create>, "method" | "value">,
-) {
-    const formula = block.hitPointsFormula
-    if (input.method === "manual") return { value: life.min(1).parse(input.value) }
-    if (input.method === "average") return { value: life.parse(parseStaticHpValue(formula) ?? getMonsterHitPointAverage(formula)) }
-    const dice = parseHpDiceFormula(formula)
-    if (!dice) throw invalid()
-    const count = dice.terms.reduce((sum, t) => sum + t.quantity, 0)
-    if (count > 1000) throw invalid()
-    const roll = rollDice({
-        ...dice,
-        modifier: dice.modifier || Math.floor((block.attributes.constitution - 10) / 2) * count,
-        mode: "normal",
-    })
-    return { value: life.parse(Math.max(0, roll.total)), roll }
-}
 async function add(ctx: Context): Promise<Result> {
     if (!ctx.owner) throw forbidden()
     const input = create.parse(ctx.body),
@@ -101,17 +78,9 @@ async function add(ctx: Context): Promise<Result> {
         return { data: dto(existing, ctx), revision: existing.revision }
     }
     if (sourceKind === "custom" ? !input.statBlock || sourceId : !sourceId || input.statBlock) throw invalid()
-    // Projete apenas campos públicos do bloco, sem identificadores, dono ou metadados da origem.
-    const fields = [...Object.keys(createMonsterSchema.shape), "-_id"]
-    const source =
-        sourceKind === "custom"
-            ? null
-            : sourceKind === "monster"
-              ? await MonsterModel.findOne({ _id: sourceId, status: "active" }).select(fields).session(ctx.session)
-              : await UserNpcModel.findOne({ _id: sourceId, userId: ctx.userId, status: "active" }).select(fields).session(ctx.session)
     // O formulário já validou o bloco custom. Origens persistidas seguem o modelo do catálogo,
     // que também aceita descrições curtas e expressões de dano do seed.
-    const statBlock = input.statBlock ?? source?.toObject({ virtuals: false, flattenMaps: true, flattenObjectIds: true, versionKey: false })
+    const statBlock = input.statBlock ?? (sourceKind === "custom" ? null : await sourceBlock(sourceKind, sourceId!, ctx.userId, ctx.session))
     if (!statBlock) throw missing()
     if (sourceKind === "custom" || input.skipPortrait) statBlock.image = ""
     const binding = {
@@ -138,29 +107,14 @@ async function add(ctx: Context): Promise<Result> {
     const { value, roll } = preview
         ? { value: life.parse(Math.max(0, preview.roll.total)), roll: preview.roll }
         : initialLife(statBlock, input)
-    const instanceNumber = 1 + (await Npcs.countDocuments({ campaignId: ctx.id, sourceKind, sourceId }).session(ctx.session))
-    const doc = new Npcs({
-        ...filter,
-        updatedBy: ctx.userId,
-        sourceKind,
-        sourceId,
-        instanceNumber,
-        statBlock,
-        hpMax: value,
-        hpCurrent: value,
-        hpTemp: input.hpTemp,
-        roll,
-    })
-    if (ctx.portraitKey) {
-        doc.portraitKey = ctx.portraitKey
-        doc.statBlock.image = `/api/campaigns/${ctx.id}/npcs/${doc._id}/portrait?v=1`
-    }
-    await doc.save({ session: ctx.session })
-    const linked = input.entryId ? await linkRecord({ campaignId: ctx.id, userId: ctx.userId }, input.entryId, { kind: "npc", id: String(doc._id) }, null, ctx.session) : null
+    const { doc, linked } = await createNpc(
+        { ...filter, userId: ctx.userId, sourceKind, sourceId, statBlock, hp: value, hpTemp: input.hpTemp, roll, portraitKey: ctx.portraitKey, entryId: input.entryId },
+        ctx.session,
+    )
     return {
         data: dto(doc, ctx),
         records: linked ? { changes: [linked], action: "vincular" } : undefined,
-        effect: { id: String(doc._id), members: [], revision: doc.revision, after: { sourceKind, sourceId, instanceNumber, hpMax: value } },
+        effect: { id: String(doc._id), members: [], revision: doc.revision, after: { sourceKind, sourceId, instanceNumber: doc.instanceNumber, hpMax: value } },
     }
 }
 export async function npcs(ctx: Context): Promise<Result> {
@@ -225,21 +179,10 @@ export async function npcs(ctx: Context): Promise<Result> {
             doc.set("permissions", memberId ? permissions : undefined)
         } else if (action === "portrait" && ["DELETE", "POST"].includes(method)) {
             if (ctx.preflight) return { data: null }
-            previous = doc.portraitKey
-            const choice=ctx.body as import('../media/schema').Selection|null
-            doc.portraitAsset=choice?.assetId;doc.portraitFrame=choice?.framing
-            doc.portraitKey = ctx.portraitKey
-            doc.statBlock = {
-                ...doc.statBlock,
-                image: ctx.portraitKey ? `/api/campaigns/${campaignId}/npcs/${resource}/portrait?v=${doc.revision + 1}` : "",
-            }
+            const choice = ctx.body as import("../media/schema").Selection | null
+            previous = setPortrait(doc, { key: ctx.portraitKey, asset: choice?.assetId, frame: choice?.framing })
         } else if (!action && method === "DELETE") {
-            previous = doc.portraitKey
-            doc.portraitKey = undefined
-            doc.portraitAsset=undefined;doc.portraitFrame=undefined
-            doc.active = false
-            doc.controllerMemberId = null
-            doc.set("permissions", undefined)
+            previous = retireNpc(doc)
         } else if (!action && method === "PATCH") {
             const patch = z
                 .strictObject({ statBlock: instanceChangesSchema(doc.statBlock).optional(), masterNotes: notes.optional() })

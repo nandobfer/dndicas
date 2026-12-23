@@ -1,0 +1,276 @@
+import { randomUUID } from "node:crypto"
+import type { ClientSession } from "mongoose"
+import { MonsterModel } from "@/features/monsters/models/monster"
+import { nameScore, type WikiRecord } from "../../analysis/matching"
+import { fitSlots, matchSeed, pairSeeds, seedsOf, type CastCreature, type CastRecord } from "../../cast/match"
+import type { CastImage, CastSeed } from "../../cast/types"
+import { castMembers, type CastMemberDoc } from "../../models/cast"
+import { Assets } from "../../models/media"
+import { Npcs } from "../../models/preparation"
+import type { PlanContent } from "../../plan/types"
+import { loadRecords } from "../analysis/records"
+import { planDocOf } from "../chapters/round"
+import { instance } from "../materials/uploads"
+import type { Master } from "../materials/access"
+import { contentOf } from "../plan/plan"
+import { sourceKey } from "../preparation"
+import { requireSession } from "../session-prep/access"
+import { readScript } from "../session-prep/versions"
+
+/** O elenco acompanha o roteiro (DND-135): quem entrou aparece, quem saiu some, e o que o mestre decidiu fica. Sem IA e sem custo. */
+
+export interface CastStock {
+    records: CastRecord[]
+    creatures: CastCreature[]
+    /** Criaturas do catálogo que têm retrato. */
+    portraits: ReadonlySet<string>
+    /** Imagens da biblioteca e anexos dos registros, para sugerir o retrato. */
+    images: { id: string; name: string }[]
+    attachments: ReadonlyMap<string, readonly string[]>
+}
+const PICTURE = ["image/png", "image/jpeg", "image/webp"]
+
+async function peopleOf(campaignId: string, session: ClientSession | null) {
+    const records = await loadRecords(campaignId, null, session)
+    const active = new Set((await Npcs.find({ campaignId, active: true }).session(session).distinct("_id")).map(String))
+    const sheetOf = (record: WikiRecord) => {
+        const own = record.subject?.kind === "npc" ? record.subject.id : record.same?.startsWith("npc:") ? record.same.slice(4) : null
+        return own && active.has(own) ? own : null
+    }
+    return records
+        .filter((record) => record.kind === "npc" || record.kind === "character")
+        .map((record) => ({ attachments: record.entry?.attachments ?? [], person: { id: record.id, names: record.names, entryId: record.entry?.id ?? null, npcId: sheetOf(record), guessed: !record.subject, character: record.kind === "character" || record.subject?.kind === "character" } satisfies CastRecord }))
+}
+/** Quem está no mundo agora, lido na transação de quem vai decidir. */
+export const castRecords = async (campaignId: string, session: ClientSession): Promise<CastRecord[]> => (await peopleOf(campaignId, session)).map((row) => row.person)
+
+const hasPortrait = (url?: string | null) => {
+    try {
+        return Boolean(sourceKey(url, "npcs"))
+    } catch {
+        return false
+    }
+}
+
+export async function castStock(campaignId: string): Promise<CastStock> {
+    const [people, monsters, assets] = await Promise.all([
+        peopleOf(campaignId, null),
+        MonsterModel.find({ status: "active" }).select({ name: 1, originalName: 1, image: 1 }).lean<{ _id: unknown; name: string; originalName?: string; image?: string }[]>(),
+        Assets.find({ campaignId, status: "ready", mime: { $in: PICTURE }, size: { $lte: 5 * 1024 * 1024 } }).select({ name: 1 }).sort({ _id: -1 }).limit(500).lean(),
+    ])
+    const usable = new Set(assets.map((asset) => String(asset._id)))
+    return {
+        records: people.map((row) => row.person),
+        creatures: monsters.map((row) => ({ id: String(row._id), names: [row.name, ...(row.originalName ? [row.originalName] : [])] })),
+        portraits: new Set(monsters.flatMap((row) => (hasPortrait(row.image) ? [String(row._id)] : []))),
+        images: assets.map((asset) => ({ id: String(asset._id), name: asset.name.replace(/\.[a-z0-9]{2,5}$/i, "") })),
+        attachments: new Map(people.flatMap(({ person, attachments }) => (person.entryId ? [[person.entryId, attachments.filter((id) => usable.has(id))] as const] : []))),
+    }
+}
+
+/** A criatura do catálogo de onde a ficha sai tem retrato para copiar? */
+export const catalogPortrait = ({ sheet: { choice } }: Pick<CastMemberDoc, "sheet">, stock: Pick<CastStock, "portraits">) => Boolean(choice && "id" in choice && stock.portraits.has(choice.id))
+
+function suggestedImage(doc: Pick<CastMemberDoc, "name" | "entryId" | "sheet">, stock: CastStock): Pick<CastImage, "kind" | "assetId"> {
+    const attachment = doc.entryId ? stock.attachments.get(doc.entryId)?.[0] : undefined
+    if (doc.sheet.choice?.kind === "linked") return { kind: "current", assetId: null }
+    if (attachment) return { kind: "attachment", assetId: attachment }
+    const named = stock.images.filter((image) => nameScore(doc.name, { names: [image.name] }) === 1)
+    if (named.length === 1) return { kind: "library", assetId: named[0]!.id }
+    return { kind: doc.sheet.choice?.kind === "catalog" && catalogPortrait(doc, stock) ? "catalog" : "none", assetId: null }
+}
+
+/** Imagem, token e controle antes de qualquer decisão do mestre. */
+const undecided = (attempt = 1): Pick<CastMemberDoc, "image" | "token" | "control"> => ({
+    image: { kind: "none", chosen: false, assetId: null, prompt: "", attempt, retryAt: null, state: "idle", failure: null },
+    token: { name: null, side: null, hidden: true },
+    control: { memberId: null, permissions: { read: false, edit: false, move: false } },
+})
+const fresh = (campaignId: string, ownerId: string, sessionId: string, seed: CastSeed): CastMemberDoc => ({
+    _id: randomUUID(),
+    campaignId,
+    instance: instance(),
+    ownerId,
+    sessionId,
+    key: seed.key,
+    name: seed.name,
+    ref: seed.ref,
+    person: seed.person,
+    among: seed.among,
+    places: seed.places,
+    order: 0,
+    listed: true,
+    scripted: seed.count,
+    count: null,
+    entryId: null,
+    keep: false,
+    doubt: null,
+    chosen: false,
+    other: false,
+    slots: [],
+    issued: 0,
+    hp: "average",
+    sheet: { choice: null, guidance: "", task: null, state: "idle", failure: null },
+    ...undecided(),
+    written: null,
+    trace: [],
+    warnings: [],
+    suggestion: null,
+    review: false,
+    revision: 1,
+    round: 1,
+    asked: [],
+    busy: false,
+    attempts: 0,
+    next: 0,
+    updatedAt: Date.now(),
+})
+
+export const countOf = (doc: Pick<CastMemberDoc, "count" | "scripted">) => doc.count ?? doc.scripted
+/** Alguém único da história ganha registro; grupo nunca, porque o registro só aceita uma ficha. */
+export const needsRecord = (doc: Pick<CastMemberDoc, "person" | "keep" | "count" | "scripted">) => (doc.person || doc.keep) && countOf(doc) === 1
+/** O roteiro já aponta para o registro escolhido. */
+export const isBound = (doc: Pick<CastMemberDoc, "ref" | "entryId">) => doc.entryId !== null && doc.ref?.type === "entry" && doc.ref.id === doc.entryId
+export const ownSheets = (doc: Pick<CastMemberDoc, "slots" | "sheet">) => doc.sheet.choice?.kind !== "linked" && doc.slots.some((slot) => slot.state === "ready")
+export const seedOf = (doc: CastMemberDoc) => ({ name: doc.name, ref: doc.ref, count: countOf(doc), person: doc.person || doc.keep, among: doc.among })
+
+/** Fichas que a linha usa agora, próprias ou de alguém que já existia. */
+const heldSheets = ({ sheet: { choice }, slots }: Pick<CastMemberDoc, "slots" | "sheet">) => (choice?.kind === "linked" ? [choice.npcId] : slots.flatMap((slot) => (slot.state === "ready" && slot.npcId ? [slot.npcId] : [])))
+
+/** A ficha da linha é de outra pessoa: o registro já tem a sua, ou ela pertence a outro registro. */
+export function foreignSheet(doc: CastMemberDoc, records: readonly CastRecord[]): boolean {
+    const held = heldSheets(doc)
+    const record = doc.entryId === null ? undefined : records.find((row) => row.entryId === doc.entryId)
+    if (!record || !held.length || countOf(doc) !== 1 || (record.npcId && held.includes(record.npcId))) return false
+    return record.character || record.npcId !== null || records.some((row) => row.entryId !== null && row.npcId !== null && held.includes(row.npcId))
+}
+
+/** Ligado no roteiro depois da escolha: a pessoa é aquele registro, e não um novo com o mesmo nome. */
+function cited(before: CastMemberDoc, seed: CastSeed, records: readonly CastRecord[]): CastMemberDoc {
+    const doc = { ...before, scripted: seed.count }
+    const { ref } = seed
+    if (ref?.type !== "entry" || ref.id === before.ref?.id) return doc
+    const held = heldSheets(before)
+    const loose = (row: CastRecord) => row.npcId === null || (Boolean(row.guessed) && held.includes(row.npcId))
+    return { ...doc, entryId: ref.id, other: false, owes: held.length > 0 && records.some((row) => row.entryId === ref.id && loose(row)) }
+}
+
+/**
+ * Quem esta pessoa é no mundo de agora, sem mudar de onde vem a ficha: outra sessão pode ter criado o registro ou a ficha dela depois
+ * que o mestre abriu o elenco. Quem ele disse ser outra pessoa não é procurado pelo nome. Nulo: é personagem de jogador.
+ */
+export function recognize(before: CastMemberDoc, stock: Pick<CastStock, "records" | "creatures">): CastMemberDoc | null {
+    const { choice } = before.sheet
+    if (choice?.kind === "linked" && foreignSheet(before, stock.records)) {
+        // A ficha escolhida antes continua em NPCs; aqui vale a do registro, ou a que falta criar para ele. O que o mestre ajustou era
+        // para a outra pessoa: o nome, a visibilidade e o acesso dela não passam para esta.
+        const match = matchSeed({ ...seedOf(before), ref: { type: "entry", id: before.entryId! } }, stock.records, stock.creatures)
+        return match && { ...before, ...undecided(before.image.attempt + 1), ...match, chosen: false, owes: false, slots: [], written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, guidance: "", choice: match.choice, state: "idle", failure: null, task: null } }
+    }
+    if (choice?.kind === "linked") {
+        const record = before.entryId ? undefined : stock.records.find((row) => row.npcId === choice.npcId && row.entryId)
+        return record ? { ...before, entryId: record.entryId } : before
+    }
+    if (countOf(before) !== 1 || before.slots.some((slot) => slot.state !== "pending")) return before
+    if (!before.entryId && (before.other || !needsRecord(before))) return before
+    const known = stock.records.some((row) => row.entryId !== null && row.entryId === before.entryId)
+    const match = matchSeed({ ...seedOf(before), ref: known ? { type: "entry", id: before.entryId! } : null }, stock.records, stock.creatures)
+    if (!match) return null
+    if (match.choice?.kind === "linked") return { ...before, entryId: match.entryId, doubt: null, written: null, trace: [], warnings: [], suggestion: null, review: false, sheet: { ...before.sheet, choice: match.choice, state: "idle", failure: null, task: null } }
+    const rivals = match.doubt?.entries ?? []
+    // Sobre uma escolha do mestre, só um homônimo de verdade volta a ser pergunta.
+    const namesake = (id: string) => before.among.includes(id) || stock.records.some((row) => row.entryId === id && nameScore(before.name, row) === 1)
+    if (rivals.length && (!before.chosen || rivals.some(namesake))) return { ...before, chosen: false, entryId: null, doubt: match.doubt, sheet: { ...before.sheet, choice: null, state: "idle", failure: null, task: null } }
+    return rivals.length ? before : { ...before, entryId: match.entryId }
+}
+
+/** Vagas, ficha ligada e retrato sugerido depois de qualquer mudança. */
+export function settleMember(before: CastMemberDoc, stock: CastStock): CastMemberDoc {
+    const doc = structuredClone(before)
+    const { choice } = doc.sheet
+    if (choice?.kind === "linked") {
+        if (doc.slots[0]?.npcId !== choice.npcId || doc.slots.length !== 1) doc.slots = [{ n: 1, attempt: 1, npcId: choice.npcId, state: "ready", pictured: null, base: 0 }]
+        doc.sheet.state = "ready"
+    } else {
+        doc.slots = fitSlots(doc.slots, countOf(doc), doc.issued).slots
+        const pending = doc.slots.some((slot) => slot.state === "pending")
+        if (doc.sheet.state === "ready" && pending) doc.sheet.state = "idle"
+        if (doc.sheet.state === "idle" && !pending && ownSheets(doc)) doc.sheet.state = "ready"
+    }
+    // Sem retrato para copiar, a imagem está faltando: pode ser gerada, em vez de falhar.
+    if (doc.image.kind === "catalog" && (doc.image.state === "idle" || doc.image.state === "failed") && !catalogPortrait(doc, stock)) Object.assign(doc.image, { chosen: false, state: "idle", failure: null })
+    if (!doc.image.chosen && doc.image.state === "idle") Object.assign(doc.image, suggestedImage(doc, stock))
+    return doc
+}
+
+function follow(before: CastMemberDoc, seed: CastSeed, sessionId: string, order: number, active: ReadonlySet<string>, stock: CastStock): CastMemberDoc | null {
+    const doc = structuredClone({ ...cited(before, seed, stock.records), sessionId, key: seed.key, name: seed.name, ref: seed.ref, person: seed.person, among: seed.among, places: seed.places, scripted: seed.count, order, listed: true })
+    // A ficha removida pelo mestre não volta sozinha; a ligada que sumiu volta a ser uma pergunta.
+    if (doc.sheet.choice?.kind === "linked" && !active.has(doc.sheet.choice.npcId)) Object.assign(doc, { chosen: false, slots: [], sheet: { ...doc.sheet, choice: null, state: "idle", failure: null } })
+    doc.slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
+    if (!doc.chosen && !ownSheets(doc) && !doc.slots.some((slot) => slot.state === "gone")) {
+        const match = matchSeed(seedOf(doc), stock.records, stock.creatures)
+        if (!match) return null
+        if (JSON.stringify(match.choice) !== JSON.stringify(doc.sheet.choice)) doc.sheet = { ...doc.sheet, choice: match.choice, state: "idle", failure: null }
+        if (doc.sheet.choice?.kind !== "linked") doc.slots = doc.slots.filter((slot) => slot.state !== "ready")
+        doc.entryId = match.entryId
+        doc.doubt = match.doubt
+        doc.owes = false
+        return settleMember(doc, stock)
+    }
+    const known = recognize(doc, stock)
+    // Ligada a um personagem de jogador: ele já tem a própria ficha.
+    if (!known && foreignSheet(doc, stock.records)) return null
+    return settleMember(known ?? doc, stock)
+}
+
+const plain = ({ updatedAt: _updated, revision: _revision, ...doc }: CastMemberDoc) => JSON.stringify(doc, (_key, value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value))
+
+/** Confere o elenco com o roteiro de agora. Campanha arquivada só lê: nada é gravado. */
+export async function syncCast(master: Master, sessionId: string): Promise<{ members: CastMemberDoc[]; content: PlanContent; stock: CastStock; scenes: Awaited<ReturnType<typeof readScript>>["scenes"] }> {
+    const { campaignId } = master
+    const content = contentOf(await planDocOf(campaignId))
+    requireSession(content, sessionId)
+    const [{ scenes, blocks }, stock] = await Promise.all([readScript(campaignId, sessionId, content), castStock(campaignId)])
+    const seeds = seedsOf(blocks)
+    const here = new Set(blocks.map((block) => block.id))
+    const rows = await castMembers().find({ campaignId, $or: [{ sessionId }, { "places.blockId": { $in: [...here] } }] }).sort({ order: 1, _id: 1 }).toArray()
+    // A cena que mudou de sessão traz o seu elenco.
+    const before = rows.filter((doc) => doc.sessionId === sessionId || doc.places.every((place) => here.has(place.blockId)))
+    const active = new Set((await Npcs.find({ campaignId, active: true, _id: { $in: before.flatMap((doc) => doc.slots.flatMap((slot) => slot.npcId ?? [])) } }).distinct("_id")).map(String))
+    for (const record of stock.records) if (record.npcId) active.add(record.npcId)
+    const kept = new Map(before.map((doc) => [doc._id, doc]))
+    const next: CastMemberDoc[] = []
+    pairSeeds(seeds, before.map((doc) => ({ id: doc._id, key: doc.key, name: doc.name, entryId: doc.entryId, places: doc.places }))).forEach(({ seed, member }, order) => {
+        const paired = member && kept.get(member.id)
+        // As fichas feitas para esta linha não são da pessoa que ela cita agora: ficam guardadas, fora da lista.
+        const old = paired && !paired.busy && ownSheets(paired) && foreignSheet(cited(paired, seed, stock.records), stock.records) ? null : paired
+        // Em preparo, o participante só acompanha o roteiro quando terminar.
+        const doc = old?.busy ? old : follow(old ?? fresh(campaignId, master.userId, sessionId, seed), seed, sessionId, order, active, stock)
+        if (old) kept.delete(old._id)
+        if (doc) next.push(doc)
+        else if (old) kept.set(old._id, old)
+    })
+    const gone: CastMemberDoc[] = []
+    const keys = new Set(seeds.map((seed) => seed.key))
+    for (const doc of kept.values()) {
+        const slots = doc.slots.map((slot) => (slot.npcId && !active.has(slot.npcId) ? { ...slot, npcId: null, state: "gone" as const, pictured: null } : slot))
+        if (doc.busy) next.push(doc)
+        else if (ownSheets({ ...doc, slots })) next.push({ ...doc, slots, listed: false, key: keys.has(doc.key) ? `gone:${doc._id}` : doc.key })
+        else gone.push(doc)
+    }
+    if (master.status !== "active") return { members: next, content, stock, scenes }
+    const known = new Map(before.map((doc) => [doc._id, doc]))
+    // Primeiro quem saiu: a chave dele pode ser de outro agora.
+    if (gone.length) await castMembers().deleteMany({ campaignId, busy: false, $or: gone.map((doc) => ({ _id: doc._id, revision: doc.revision })) })
+    for (const doc of [...next].sort((a, b) => Number(a.listed) - Number(b.listed))) {
+        const old = known.get(doc._id)
+        if (old && plain(old) === plain(doc)) continue
+        const { _id, revision, ...set } = { ...doc, updatedAt: Date.now() }
+        // Outra aba pode ter gravado antes, ou a chave estar com quem ainda não mudou: a próxima leitura acerta.
+        await (old ? castMembers().updateOne({ _id, revision, busy: false }, { $set: set, $inc: { revision: 1 } }) : castMembers().insertOne(doc)).catch((error: { code?: number }) => {
+            if (error.code !== 11000) throw error
+        })
+    }
+    return { members: await castMembers().find({ campaignId, sessionId }).sort({ listed: -1, order: 1, _id: 1 }).toArray(), content, stock, scenes }
+}

@@ -283,6 +283,13 @@ describe("mundo", () => {
         expect(other.textContent).not.toMatch(/ublicad/)
     })
 
+    it("a entrada só do mestre aparece com o texto em opacidade normal", () => {
+        renderWithQueryClient(<JournalEntryCard entry={entry()} campaignId="c1" color="#8b5cf6" highlighted={false} />)
+        const card = screen.getByTestId(`journal-entry-${ID(1)}`)
+        expect(card.textContent).toContain("Só mestre")
+        expect(card.className).not.toContain("opacity-")
+    })
+
     it("o cartão resume as relações, com limite", async () => {
         const relation = (n: number, title: string, label: string) => ({ entryId: ID(n), kind: "location" as const, title, label })
         records = [record({ entry: entry({ relations: [relation(20, "Vallaki", "mora em"), relation(21, "Guarda do Barão", "serve a"), relation(22, "Izek", ""), relation(23, "Torre", ""), relation(24, "Ponte", "")] }) }), faction]

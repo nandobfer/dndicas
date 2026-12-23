@@ -14,17 +14,19 @@ import { notifyStructure } from "./realtime"
 export interface Ask {
     settings: CampaignStructurerSettings
     userId: string
-    /** Identificar nomes e preparar capítulos ou sessões têm as suas: o gasto da proposta soma só `campaign-structure`. */
-    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions"
+    /** Identificar nomes e preparar capítulos, sessões ou elenco têm as suas: o gasto da proposta soma só `campaign-structure`. */
+    origin: "campaign-structure" | "campaign-entity-linking" | "campaign-chapters" | "campaign-sessions" | "campaign-cast"
     subject: string
     key: string
     signal: AbortSignal
     instructions: string
     prompt: string
+    /** Na hora do envio: o que falhar depois pode ter sido cobrado sem deixar registro. */
+    sending?: () => Promise<void>
 }
 
 /** Uma chamada de texto do agente "Estruturador de campanhas", sem ferramentas. A mensagem do provedor nunca sai daqui. */
-export async function askStructurer({ settings, userId, origin, subject, key, signal, instructions, prompt }: Ask): Promise<string> {
+export async function askStructurer({ settings, userId, origin, subject, key, signal, instructions, prompt, sending }: Ask): Promise<string> {
     const agent = settings.structurer
     if (!agent.provider || !agent.model) throw new StageError("unavailable", true)
     const timeout = AbortSignal.timeout(settings.timeoutSeconds * 1000)
@@ -45,7 +47,7 @@ export async function askStructurer({ settings, userId, origin, subject, key, si
             consumption: { origin, subject },
             consumptionKey: key,
             // `dispatch` impede as repetições internas da SDK e tira o texto do erro do log.
-            dispatch: async () => {},
+            dispatch: async () => void (await sending?.()),
         })
         return text
     } catch {
@@ -73,6 +75,7 @@ export interface StageJob<S extends string> {
     /** O registro de consumo é comum a todos os agentes: a rodada e a etapa de cada chamada vão na chave, e o custo as lê de volta. */
     keyOf: (stage: S, hash: string) => string
     owns: () => Promise<boolean>
+    sending?: Ask["sending"]
     /** Uma resposta aproveitada zera a conta de falhas: só falhas seguidas param a rodada. */
     settled: () => Promise<void>
 }
@@ -108,7 +111,7 @@ export async function payStage<S extends string, T extends z.ZodType>(job: Stage
         return kept.data
     }
     await clearance(job)
-    const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal }).catch((error: unknown) => {
+    const answer = await askStructurer({ instructions: request.instructions, prompt: request.prompt, settings: job.settings, userId: job.ownerId, origin: job.origin, subject: job.campaignId, key: job.keyOf(stage, id.split(":")[1]!), signal: job.signal, sending: job.sending }).catch((error: unknown) => {
         stopped(job)
         throw error
     })

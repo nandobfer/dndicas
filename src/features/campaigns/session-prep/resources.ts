@@ -26,6 +26,8 @@ export interface TableStock {
     images: readonly { id: string; name: string }[]
     /** Registros da campanha; `sheet`: há personagem ou NPC da mesa por trás dele; `files`: tem anexo. */
     entries: ReadonlyMap<string, { sheet: boolean; files: boolean }>
+    /** Quem o elenco da sessão já preparou (`trecho:linha`): grupos têm ficha sem ter registro. */
+    cast?: ReadonlySet<string>
 }
 
 /** Palavras que não dizem de que lugar se fala. */
@@ -53,16 +55,16 @@ export function resourcesOf(scene: Pick<PlanNode, "id" | "title" | "sceneId" | "
         return { key: kind, kind, label: linked?.name ?? RESOURCE_KIND_LABELS[kind], state, note: "", options }
     }
     const out = new Map<string, PrepResource>()
-    const person = (name: string, ref: PrepRef | null) => {
+    const person = (name: string, ref: PrepRef | null, place: string) => {
         const entry = ref?.type === "entry" ? stock.entries.get(ref.id) : undefined
         const kind = ref?.type === "catalog" ? "creature" : "npc"
-        const [state, note]: [ResourceState, string] = entry?.sheet ? ["linked", ""] : entry ? ["available", "Tem registro, sem ficha na mesa"] : ref?.type === "catalog" ? ["available", "Está no catálogo"] : ["pending", "Ainda não está no mundo"]
+        const [state, note]: [ResourceState, string] = entry?.sheet || stock.cast?.has(place) ? ["linked", ""] : entry ? ["available", "Tem registro, sem ficha na mesa"] : ref?.type === "catalog" ? ["available", "Está no catálogo"] : ["pending", "Ainda não está no mundo"]
         const key = `${kind}:${ref?.id ?? nameKey(name)}`
         if (name && !out.has(key)) out.set(key, { key, kind, label: name, state, note, options: [] })
     }
-    for (const { content } of own) {
-        if (content.kind === "npc") person(content.title, content.ref)
-        if (content.kind === "encounter") for (const row of content.participants) person(row.name, row.ref)
+    for (const { id, content } of own) {
+        if (content.kind === "npc") person(content.title, content.ref, `${id}:`)
+        if (content.kind === "encounter") for (const row of content.participants) person(row.name, row.ref, `${id}:${row.id}`)
         if (content.kind === "reward")
             for (const { name, ref } of content.items) {
                 const entry = ref?.type === "entry" ? stock.entries.get(ref.id) : undefined
