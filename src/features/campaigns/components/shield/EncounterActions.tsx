@@ -27,12 +27,12 @@ type Wave = EncounterDto["waves"][number]
 type Ask = { type: "wave"; wave: Wave; operation: string } | { type: "outcome" }
 
 /** O encontro preparado, na mão do mestre durante a partida: iniciar, chamar reforço, revelar e encerrar com ou sem luta. */
-export function EncounterActions({ blockId }: { blockId: string }) {
-    const { campaign, script, play, paused } = useShield()
+export function EncounterActions({ sessionId, blockId }: { sessionId: string; blockId: string }) {
+    const { campaign, play, paused } = useShield()
     // A partida conduz a versão do roteiro que está usando, mesmo que o de agora tenha mudado.
     const playId = play?.play.id ?? null
-    const query = useCampaignEncounter(campaign.id, script.session.id, blockId, playId)
-    const actions = useEncounterActions(campaign.id, script.session.id, blockId, playId)
+    const query = useCampaignEncounter(campaign.id, sessionId, blockId, playId)
+    const actions = useEncounterActions(campaign.id, sessionId, blockId, playId)
     const [asked, ask] = useState<Ask>()
     const shown = useShownAreas()
     const { data: dto } = query

@@ -1,6 +1,7 @@
 import type { JournalAlias } from "../journal/aliases"
 import { mentions, nameKey } from "../journal/aliases"
 import type { JournalEntryKind, JournalEntryStatus } from "../journal/constants"
+import type { WikiDetails } from "./wiki"
 
 /**
  * Correspondência entre um nome citado na sessão e os registros da campanha (DND-103). O servidor decide: a escolha do
@@ -24,6 +25,8 @@ export type WikiRecord = {
         aliases: JournalAlias[]
         attachments: string[]
         timeline: boolean
+        /** Campos que uma sessão pode mudar, com os nomes no lugar dos ids. */
+        details?: WikiDetails | null
         /** Os jogadores ainda leem o texto anterior. */
         pending: boolean
         visibility: { mode: "party" | "members" | "master"; memberIds: string[] }

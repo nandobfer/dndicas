@@ -75,6 +75,29 @@ const applied = (content: PlanContent, commands: PlanCommand[]) => {
     }
 }
 
+/**
+ * Edição dentro de uma transação do mestre já aberta: guarda a versão de antes, confere as referências e grava. `operation` com o mesmo valor
+ * da última gravação não guarda outra cópia: uma revisão inteira gasta uma versão, e não uma por item.
+ */
+export async function editPlanIn(viewer: Pick<JournalViewer, "campaignId" | "userId">, doc: CampaignPlanDoc, commands: PlanCommand[], operation: string, session: ClientSession): Promise<number> {
+    const before = contentOf(doc)
+    const after = applied(before, commands)
+    await checkReferences(viewer.campaignId, before, after, session)
+    let { lastVersion, originalVersion } = doc
+    if (originalVersion === null && commands.some(marks)) originalVersion = lastVersion = await snapshot(viewer, lastVersion + 1, "original", before, session)
+    else if (doc.lastOperation !== operation) lastVersion = await snapshot(viewer, lastVersion + 1, "auto", before, session)
+    await storePlan(viewer, doc, after, { operation, lastVersion, originalVersion, joined: joinsOf(commands) }, session)
+    return doc.revision + 1
+}
+
+/** Auditoria e aviso da edição, depois do commit. Só ação, contagem e revisão: nenhum texto do plano vai para a auditoria nem para os logs. */
+export async function planEdited(viewer: Pick<JournalViewer, "campaignId" | "userId" | "ownerId">, commands: PlanCommand[], revision: number) {
+    const actions: Record<string, number> = {}
+    for (const { type } of commands) actions[type] = (actions[type] ?? 0) + 1
+    await recordAudit({ userId: viewer.userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "ATUALIZAR", depois: { action: "editar", actions, revision } })
+    await notifyPlan(viewer.campaignId, viewer.ownerId)
+}
+
 export async function editPlan(campaignId: string, userId: string, revision: number, operation: string, commands: PlanCommand[]): Promise<PlanEditDto> {
     const saving = ownerTransaction(campaignId, userId, async (viewer, session) => {
         const doc = await CampaignPlans.findOne({ campaignId: viewer.campaignId }).session(session).lean<CampaignPlanDoc>()
@@ -96,12 +119,6 @@ export async function editPlan(campaignId: string, userId: string, revision: num
         // Duas primeiras gravações ao mesmo tempo: a segunda esbarra na unicidade do plano.
         throw error.code === 11000 ? planConflict() : error
     })
-    if (done) {
-        const actions: Record<string, number> = {}
-        for (const { type } of commands) actions[type] = (actions[type] ?? 0) + 1
-        // Só ação, contagem e revisão: nenhum texto do plano vai para a auditoria nem para os logs.
-        await recordAudit({ userId, entidade: "PlanoCampanha", entidadeId: viewer.campaignId, acao: "ATUALIZAR", depois: { action: "editar", actions, revision: savedRevision } })
-        await notifyPlan(viewer.campaignId, viewer.ownerId)
-    }
+    if (done) await planEdited(viewer, commands, savedRevision)
     return { ...(await readPlan(viewer)), savedRevision }
 }

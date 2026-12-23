@@ -1,12 +1,13 @@
 "use client"
 
 import Link from "next/link"
-import { Mic, Sparkles } from "lucide-react"
+import { Mic, NotebookPen, Sparkles } from "lucide-react"
 import { GlassCard } from "@/components/ui/glass-card"
 import { RarityChip } from "@/features/campaign-shared/components/visuals"
 import { JournalText } from "@/features/campaign-shared/journal/JournalLists"
 import { rarityColors } from "@/lib/config/colors"
 import { alertLabels, analysisSections, itemStatusLabels, natureLabels, recapSections } from "../../analysis/constants"
+import { originLabels } from "../../analysis/origins"
 import type { AnalysisItem } from "../../analysis/types"
 import { clock } from "../../recordings/types"
 
@@ -15,15 +16,20 @@ export function EvidenceList({ item, startedAt }: { item: AnalysisItem; startedA
     if (!item.evidence.length) return null
     return (
         <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Evidências">
-            {item.evidence.map((e) => {
+            {item.evidence.map((e, i) => {
                 const chip = "inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/70"
-                const time = (
+                // O que o mestre escreveu não tem um instante da sessão.
+                const time = e.from ? (
                     <>
-                        <Mic className="h-3 w-3" aria-hidden /> {clock(e.at - startedAt)}
+                        <NotebookPen className="h-3 w-3" aria-hidden /> {originLabels[e.from]}
+                    </>
+                ) : (
+                    <>
+                        <Mic className="h-3 w-3" aria-hidden /> {clock(Math.max(0, e.at - startedAt))}
                     </>
                 )
                 return (
-                    <li key={`${e.lineId ?? "mesa"}:${e.at}`}>
+                    <li key={`${e.from ?? e.lineId ?? "mesa"}:${e.at}:${i}`}>
                         {e.link ? (
                             <Link href={e.link} className={`${chip} hover:text-white`}>
                                 {time}
@@ -35,6 +41,31 @@ export function EvidenceList({ item, startedAt }: { item: AnalysisItem; startedA
                 )
             })}
         </ul>
+    )
+}
+
+/** Fontes para o mestre conferir: quem falou, o que foi dito e de onde veio. */
+export function EvidenceQuotes({ item, startedAt }: { item: AnalysisItem; startedAt: number }) {
+    const quotes = item.evidence.filter((e) => e.text)
+    if (!quotes.length) return <EvidenceList item={item} startedAt={startedAt} />
+    return (
+        <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer pointer-coarse:py-2">
+                {item.evidence.length === 1 ? "1 fonte" : `${item.evidence.length} fontes`}
+            </summary>
+            <ul className="mt-2 space-y-2" aria-label="Evidências">
+                {quotes.map((e, i) => {
+                    const where = e.from ? originLabels[e.from] : clock(Math.max(0, e.at - startedAt))
+                    return (
+                        <li key={i} className="border-l-2 border-white/15 pl-3">
+                            <span className="font-medium text-white/80">{e.link ? <Link className="text-primary hover:underline" href={e.link}>{where}</Link> : where}</span>
+                            {e.speaker && ` · ${e.speaker}`}
+                            <q className="mt-0.5 block whitespace-pre-wrap break-words">{e.text}</q>
+                        </li>
+                    )
+                })}
+            </ul>
+        </details>
     )
 }
 

@@ -1,15 +1,19 @@
+import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/core/hooks/useAuth"
-import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
+import { api, apiErrorCode, apiErrorMessage, unwrapApi } from "@/lib/api"
 import type { ApiResponse } from "@/lib/types/api"
 import { randomId } from "@/lib/random-id"
 import type { Campaign } from "../types"
-import type { AnalysisItem, SceneReference, SessionAnalysis, SessionsOverview } from "../analysis/types"
+import type { AnalysisItem, BatchResult, SceneReference, SessionAnalysis, SessionsOverview } from "../analysis/types"
+import type { PlanOutcome } from "../analysis/plan-review"
 import type { WikiEdit } from "../analysis/wiki"
-import type { JournalVisibilityMode } from "../journal/constants"
+import type { JournalEntryKind, JournalVisibilityMode } from "../journal/constants"
 import type { Availability, ImageRequest } from "../media/schema"
 import { campaignJournalKey } from "./useCampaignJournal"
+import { campaignPlanKey } from "./useCampaignPlan"
+import { campaignPlaysKey } from "./useCampaignPlay"
 import { preparationOverviewKey } from "./useCampaignWorld"
 import { base, readMedia } from "./useCampaignMedia"
 
@@ -53,27 +57,82 @@ export function useAnalyzedSessions(campaignId: string) {
 
 type ItemRef = { id: string; revision: number }
 type One = { item: string; revision: number }
+/** O que fazer com o trecho que o mestre mudou no diário depois de aprovar. */
+export type OnChanged = "keep" | "append"
 export type ReviewCommand =
     | ({ kind: "edit"; content: { title?: string; text?: string; about?: string; reason?: string } } & One)
     | ({ kind: "edit-proposal"; content: WikiEdit } & One)
     | ({ kind: "restore" } & One)
-    | ({ kind: "apply"; entry: number | null } & One)
+    | ({ kind: "apply"; entry: number | null; changed?: OnChanged } & One)
+    | ({ kind: "edit-plan"; content: { title: string; text: string; outcome: PlanOutcome } } & One)
+    /** `entry`: uma entrada do diário, uma nova (`new`) ou só a partida (`none`). */
+    | ({ kind: "apply-plan"; entry: string; changed?: OnChanged } & One)
+    | { kind: "apply-state"; items: ItemRef[]; state: number }
+    | ({ kind: "withdraw"; changed?: OnChanged } & One)
+    | ({ kind: "happened"; title: string } & One)
     | { kind: "approve" | "reject" | "reopen"; items: ItemRef[] }
     | { kind: "visibility"; items: ItemRef[]; visibility: { mode: JournalVisibilityMode; memberIds: string[] } }
-export function useAnalysisReview(c: Campaign, rid: string) {
+/** O que a revisão grava na campanha aparece no diário, no roteiro, nas partidas e na visão geral. */
+function useReviewRefresh(c: Campaign) {
     const client = useQueryClient()
+    return (written: boolean) => {
+        const { userId } = c.me
+        const keys: (readonly unknown[])[] = [["campaigns", userId, c.id, "analysis"], preparationOverviewKey(userId, c.id)]
+        if (written) keys.push(campaignJournalKey(userId, c.id), campaignPlanKey(userId, c.id), campaignPlaysKey(userId, c.id))
+        for (const queryKey of keys) void client.invalidateQueries({ queryKey })
+    }
+}
+const WRITES: ReviewCommand["kind"][] = ["apply", "apply-plan", "apply-state", "withdraw"]
+type Changed = Extract<ReviewCommand, { changed?: OnChanged }>
+/** Recusas que pedem a escolha do mestre sobre o trecho. */
+const CHOICES = ["TEXT_CHANGED", "TEXT_UNKNOWN"]
+const asksChoice = (error: unknown) => CHOICES.includes(apiErrorCode(error) ?? "")
+
+export function useAnalysisReview(c: Campaign, rid: string) {
+    const refresh = useReviewRefresh(c)
+    /** Comando recusado porque o mestre mudou o trecho no diário, ou pode tê-lo escrito (`unknown`): espera ele escolher o que fazer. */
+    const [conflict, setConflict] = useState<{ command: Changed; unknown: boolean; done?: () => void } | null>(null)
     const mutation = useMutation({
         mutationFn: async (data: ReviewCommand & { operation: string }) => unwrapApi((await api.post<ApiResponse<{ warning: string | null }>>(`${root(c, rid)}/review`, data)).data),
         // A aprovação já foi gravada: o que falhou depois é aviso, não erro.
         onSuccess: ({ warning }) => void (warning && toast.warning(warning)),
-        onError: (e) => toast.error(apiErrorMessage(e, "Não foi possível salvar a revisão.")),
-        onSettled: (_data, _error, { kind }) => {
-            void client.invalidateQueries({ queryKey: ["campaigns", c.me.userId, c.id, "analysis"] })
-            void client.invalidateQueries({ queryKey: preparationOverviewKey(c.me.userId, c.id) })
-            if (kind === "apply") void client.invalidateQueries({ queryKey: campaignJournalKey(c.me.userId, c.id) })
-        },
+        onError: (e) => void (!asksChoice(e) && toast.error(apiErrorMessage(e, "Não foi possível salvar a revisão."))),
+        onSettled: (_data, _error, { kind }) => refresh(WRITES.includes(kind)),
     })
-    return { pending: mutation.isPending, send: (command: ReviewCommand, done?: () => void) => mutation.mutate({ operation: randomId(), ...command }, { onSuccess: done }) }
+    const send = (command: ReviewCommand, done?: () => void) =>
+        mutation.mutate(
+            { operation: randomId(), ...command },
+            {
+                onSuccess: () => {
+                    setConflict(null)
+                    done?.()
+                },
+                onError: (e) => {
+                    if (asksChoice(e)) setConflict({ command: command as Changed, unknown: apiErrorCode(e) === "TEXT_UNKNOWN", done })
+                },
+            },
+        )
+    return { pending: mutation.isPending, send, conflict, resolve: (changed: OnChanged | null) => (changed && conflict ? send({ ...conflict.command, changed }, conflict.done) : setConflict(null)) }
+}
+
+/** Aprovação em conjunto: devolve o que entrou e o que ficou, com o motivo. */
+export function useBatchApply(c: Campaign, rid: string) {
+    const refresh = useReviewRefresh(c)
+    return useMutation({
+        mutationFn: async (data: { operation: string; items: { id: string; revision: number; entry: number | null }[] }) => unwrapApi((await api.post<ApiResponse<BatchResult>>(`${root(c, rid)}/batch`, data)).data),
+        onError: (e) => toast.error(apiErrorMessage(e, "Não foi possível aprovar. Tente de novo.")),
+        onSettled: () => refresh(true),
+    })
+}
+
+/** Fato que nenhuma fonte trouxe: vira uma proposta para o diário. */
+export function useFact(c: Campaign, rid: string) {
+    const refresh = useReviewRefresh(c)
+    return useMutation({
+        mutationFn: async (data: { operation: string; title: string; text: string; kind: JournalEntryKind }) => unwrapApi((await api.post<ApiResponse<{ item: string }>>(`${root(c, rid)}/fact`, data)).data),
+        onError: (e) => toast.error(apiErrorMessage(e, "Não foi possível registrar o fato.")),
+        onSettled: () => refresh(false),
+    })
 }
 
 /** Arquivo da ilustração, servido pela rota da análise: o jogador não depende de acesso à biblioteca. */

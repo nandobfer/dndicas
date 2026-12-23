@@ -13,13 +13,36 @@ import { cn } from "@/lib/utils"
 import type { ItemStatus } from "../../analysis/constants"
 import { diffLines } from "../../analysis/diff"
 import type { AnalysisItem, SessionAnalysis, WikiProposal } from "../../analysis/types"
-import { nextBody, WIKI_GROUPS, wikiGroupOf, wikiGroups, type WikiEdit } from "../../analysis/wiki"
+import type { SingleField } from "../../analysis/contribution"
+import { nextBody, WIKI_GROUPS, wikiDetailsOf, wikiGroupOf, wikiGroups, type WikiDetails, type WikiEdit } from "../../analysis/wiki"
 import { analysisImageUrl } from "../../hooks/useSessionAnalysis"
 import { JOURNAL_ENTRY_KIND_LABELS, JOURNAL_LIMITS, JOURNAL_STATUS_LABELS, JOURNAL_VISIBILITY_LABELS, statusesOf, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
+import { detailFieldsOf, JOURNAL_DETAIL_LABELS, JOURNAL_DETAIL_LIMITS } from "../../journal/details"
 import type { Campaign } from "../../types"
+import { CheckboxField } from "../CheckboxField"
 import type { Review } from "./ReviewItem"
 
 const statusName = (status: JournalEntryStatus | null) => (status ? JOURNAL_STATUS_LABELS[status] : "sem situação")
+
+const FIELD_LABELS: Record<SingleField, string> = { status: "situação", holder: JOURNAL_DETAIL_LABELS.holder.toLowerCase(), location: JOURNAL_DETAIL_LABELS.location.toLowerCase(), bond: JOURNAL_DETAIL_LABELS.bond.toLowerCase() }
+const NO_DETAILS: WikiDetails = { holder: null, location: null, bond: "", steps: [] }
+
+/** Posse, local, vínculo e etapas que a sessão mudou. */
+function DetailChanges({ now, next }: { now: WikiDetails | null; next: WikiDetails }) {
+    return (
+        <>
+            {(["holder", "location", "bond"] as const).map((field) => {
+                const [from, to] = [now?.[field], next[field]]
+                return to ? (
+                    <li key={field}>
+                        {JOURNAL_DETAIL_LABELS[field]}: {from && from !== to ? `${from} → ${to}` : to}
+                    </li>
+                ) : null
+            })}
+            {next.steps.length > 0 && <li>{JOURNAL_DETAIL_LABELS.steps}: {next.steps.map((step) => `${step.text}${step.done ? " (concluída)" : ""}`).join("; ")}</li>}
+        </>
+    )
+}
 
 /** "Hoje no diário × Proposta", com o que muda no texto e nos demais campos. */
 export function ProposalCompare({ proposal: p, status }: { proposal: WikiProposal; status: ItemStatus }) {
@@ -27,12 +50,12 @@ export function ProposalCompare({ proposal: p, status }: { proposal: WikiProposa
         unknown = p.relations.filter((r) => !r.known)
     // Aprovada, a entrada já tem o texto: comparar de novo mostraria um acréscimo que não vai acontecer.
     const open = status !== "approved"
-    const lines = diffLines(p.current?.body ?? "", nextBody(p.current?.body ?? "", p))
+    const lines = diffLines(p.current?.body ?? "", p.applied?.next ?? nextBody(p.current?.body ?? "", p))
     return (
         <div className="space-y-3 text-sm">
             <h4 className="font-semibold">{p.title}</h4>
             <p className="text-xs text-muted-foreground">
-                {p.current ? `Atualiza a entrada “${p.current.title}” (${JOURNAL_VISIBILITY_LABELS[p.current.visibility].toLowerCase()}${p.current.pending ? ", jogadores ainda leem o texto anterior" : ""}).` : p.target === "new" ? "Cria uma entrada no diário." : p.target ? `Cria a entrada vinculada a “${p.options.find((o) => o.id === p.target)?.title ?? p.title}”.` : "Pode ser mais de um registro: edite e escolha qual."}
+                {!open && p.current ? `No diário como “${p.current.title}”.` : p.applied && p.current ? `Corrige o que esta proposta pôs em “${p.current.title}”.` : p.current ? `Atualiza a entrada “${p.current.title}” (${JOURNAL_VISIBILITY_LABELS[p.current.visibility].toLowerCase()}${p.current.pending ? ", jogadores ainda leem o texto anterior" : ""}).` : p.target === "new" ? "Cria uma entrada no diário." : p.target ? `Cria a entrada vinculada a “${p.options.find((o) => o.id === p.target)?.title ?? p.title}”.` : "Pode ser mais de um registro: edite e escolha qual."}
             </p>
             {!p.target && open && p.options.length > 0 && (
                 <ul className="list-inside list-disc text-xs text-amber-300" aria-label="Registros possíveis">
@@ -48,6 +71,7 @@ export function ProposalCompare({ proposal: p, status }: { proposal: WikiProposa
                     A sessão contradiz este trecho do diário: “{p.conflict}”
                 </div>
             )}
+            {p.applied && !p.applied.intact && p.current && <p className="text-xs text-amber-300">{p.applied.unknown ? "Este texto está no diário, mas não dá para saber se foi a aprovação que o acrescentou." : "Você mudou ou repetiu este trecho no diário depois de aprovar."}</p>}
             {open && p.current ? (
                 <div className="grid gap-3 md:grid-cols-2">
                     <Side title="Hoje no diário" lines={lines.filter((l) => l.type !== "added")} />
@@ -60,7 +84,10 @@ export function ProposalCompare({ proposal: p, status }: { proposal: WikiProposa
                 {p.status && <li>Situação: {p.current ? `${statusName(p.current.status)} → ${statusName(p.status)}` : statusName(p.status)}</li>}
                 {p.aliases.length > 0 && <li>Apelidos: {p.aliases.map((a) => `${a.name}${a.secret ? " (só mestre)" : ""}`).join(", ")}</li>}
                 {known.length > 0 && <li>Relações: {known.map((r) => (r.label ? `${r.name} (${r.label})` : r.name)).join(", ")}</li>}
-                {unknown.length > 0 && open && <li className="text-amber-300">Sem entrada no diário, a relação fica de fora: {unknown.map((r) => r.name).join(", ")}</li>}
+                {unknown.length > 0 && open && <li className="text-amber-300">A relação entra quando houver uma entrada para: {unknown.map((r) => r.name).join(", ")}</li>}
+                {p.details && <DetailChanges now={p.current?.details ?? null} next={p.details} />}
+                {p.locked.length > 0 && open && <li className="text-amber-300">Uma sessão posterior já mudou e fica como está: {p.locked.map((field) => FIELD_LABELS[field]).join(", ")}</li>}
+                {p.waiting.length > 0 && <li>Ligação à espera da entrada: {p.waiting.join(", ")}</li>}
                 {p.timeline && <li>Cronologia: {p.timeline.label || (p.timeline.order === null ? "no fim" : `ordem ${p.timeline.order}`)}</li>}
                 {p.attachments.length > 0 && <li>{p.attachments.length === 1 ? "1 ilustração anexada" : `${p.attachments.length} ilustrações anexadas`}</li>}
             </ul>
@@ -111,10 +138,56 @@ export function ProposalActions({ item, proposal: p, review }: { item: AnalysisI
     )
 }
 
+/** Posse e local vão pelo nome: a entrada citada pode nascer desta mesma revisão. */
+function DetailsForm({ kind, value, onChange }: { kind: JournalEntryKind; value: WikiDetails; onChange: (details: WikiDetails) => void }) {
+    const fields = detailFieldsOf(kind)
+    const names = (["holder", "location"] as const).filter((field) => fields.includes(field))
+    const step = (at: number, change: Partial<WikiDetails["steps"][number]>) => onChange({ ...value, steps: value.steps.map((other, i) => (i === at ? { ...other, ...change } : other)) })
+    if (!names.length && !fields.includes("bond") && !fields.includes("steps")) return null
+    return (
+        <fieldset className="space-y-2">
+            <legend>O que mudou na ficha</legend>
+            <div className="grid gap-3 md:grid-cols-2">
+                {names.map((field) => (
+                    <label key={field} className="space-y-1">
+                        <span className="block text-xs text-muted-foreground">{JOURNAL_DETAIL_LABELS[field]}</span>
+                        <Input value={value[field] ?? ""} maxLength={JOURNAL_LIMITS.title} placeholder="Nome no diário (vazio = não mudou)" onChange={(e) => onChange({ ...value, [field]: e.target.value || null })} />
+                    </label>
+                ))}
+            </div>
+            {fields.includes("bond") && (
+                <label className="block space-y-1">
+                    <span className="block text-xs text-muted-foreground">{JOURNAL_DETAIL_LABELS.bond}</span>
+                    <Textarea rows={2} value={value.bond} maxLength={JOURNAL_DETAIL_LIMITS.text} onChange={(e) => onChange({ ...value, bond: e.target.value })} />
+                </label>
+            )}
+            {fields.includes("steps") && (
+                <div className="space-y-2">
+                    <span className="block text-xs text-muted-foreground">{JOURNAL_DETAIL_LABELS.steps}</span>
+                    {value.steps.map((row, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                            <Checkbox checked={row.done} onCheckedChange={(done) => step(i, { done })} aria-label={`Etapa ${i + 1} concluída`} />
+                            <Input className="h-8 min-w-0 flex-1" aria-label={`Etapa ${i + 1}`} value={row.text} maxLength={JOURNAL_DETAIL_LIMITS.step} onChange={(e) => step(i, { text: e.target.value })} />
+                            <Button type="button" size="icon" variant="ghost" aria-label={`Remover etapa ${i + 1}`} onClick={() => onChange({ ...value, steps: value.steps.filter((_, at) => at !== i) })}>
+                                <X aria-hidden />
+                            </Button>
+                        </div>
+                    ))}
+                    {value.steps.length < JOURNAL_DETAIL_LIMITS.steps && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => onChange({ ...value, steps: [...value.steps, { text: "", done: false }] })}>
+                            Adicionar etapa
+                        </Button>
+                    )}
+                </div>
+            )}
+        </fieldset>
+    )
+}
+
 const NONE = "none"
 export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onCancel }: { c: Campaign; analysis: SessionAnalysis; proposal: WikiProposal; pending: boolean; onSave: (content: WikiEdit) => void; onCancel: () => void }) {
     const id = useId()
-    const [form, setForm] = useState<WikiEdit>(() => ({ title: p.title, kind: p.kind as WikiEdit["kind"], text: p.text, status: p.status, aliases: p.aliases, relations: p.relations.map(({ name, label }) => ({ name, label })), timeline: p.timeline, attachments: p.attachments, mode: p.mode, target: p.target as WikiEdit["target"] }))
+    const [form, setForm] = useState<WikiEdit>(() => ({ title: p.title, kind: p.kind as WikiEdit["kind"], text: p.text, status: p.status, aliases: p.aliases, relations: p.relations.map(({ name, label }) => ({ name, label })), timeline: p.timeline, details: p.details ?? null, attachments: p.attachments, mode: p.mode, target: p.target as WikiEdit["target"] }))
     const set = (next: Partial<WikiEdit>) => setForm((current) => ({ ...current, ...next }))
     const chosen = p.options.find((o) => o.id === form.target)
     const existing = !!chosen?.entry
@@ -127,7 +200,8 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
             className="space-y-3 text-sm"
             onSubmit={(e) => {
                 e.preventDefault()
-                onSave({ ...form, mode: existing ? form.mode : "append" })
+                const details = wikiDetailsOf(form.kind, { ...form.details, steps: form.details?.steps.filter((step) => step.text.trim()), holder: form.details?.holder?.trim(), location: form.details?.location?.trim() })
+                onSave({ ...form, details, mode: existing ? form.mode : "append" })
             }}
         >
             <div className="grid gap-3 md:grid-cols-2">
@@ -192,14 +266,15 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
                     <GlassSelector className="max-w-full flex-wrap" size="sm" layoutId={`${id}-status`} options={[{ value: "", label: existing ? "Não mudar" : "Sem situação" }, ...statuses.map((status) => ({ value: status as string, label: JOURNAL_STATUS_LABELS[status] }))]} value={form.status ?? ""} onChange={(value) => set({ status: (value as string) || null })} />
                 </div>
             )}
+            <DetailsForm kind={form.kind} value={form.details ?? NO_DETAILS} onChange={(details) => set({ details })} />
             <fieldset className="space-y-2">
                 <legend>Apelidos</legend>
                 {form.aliases.map((alias, i) => (
                     <div key={i} className="flex flex-wrap items-center gap-2">
                         <Input className="h-8 max-w-64" aria-label={`Apelido ${i + 1}`} value={alias.name} maxLength={JOURNAL_LIMITS.alias} onChange={(e) => set({ aliases: form.aliases.map((other, at) => (at === i ? { ...other, name: e.target.value } : other)) })} />
-                        <label className="flex items-center gap-2 text-xs">
-                            <Checkbox checked={alias.secret} onCheckedChange={(secret) => set({ aliases: form.aliases.map((other, at) => (at === i ? { ...other, secret } : other)) })} aria-label={`Apelido ${i + 1} só para o mestre`} /> Só mestre
-                        </label>
+                        <CheckboxField className="text-xs" checked={alias.secret} onChange={(secret) => set({ aliases: form.aliases.map((other, at) => (at === i ? { ...other, secret } : other)) })} label={`Apelido ${i + 1} só para o mestre`}>
+                            Só mestre
+                        </CheckboxField>
                         <Button type="button" size="icon" variant="ghost" aria-label={`Remover apelido ${i + 1}`} onClick={() => set({ aliases: form.aliases.filter((_, at) => at !== i) })}>
                             <X aria-hidden />
                         </Button>
@@ -226,9 +301,9 @@ export function ProposalForm({ c, analysis: a, proposal: p, pending, onSave, onC
                 </fieldset>
             )}
             <div className="space-y-2">
-                <label className="flex items-center gap-2">
-                    <Checkbox checked={!!form.timeline} onCheckedChange={(on) => set({ timeline: on ? { order: null, label: "" } : null })} aria-label="Mostrar na cronologia" /> Mostrar na cronologia
-                </label>
+                <CheckboxField checked={!!form.timeline} onChange={(on) => set({ timeline: on ? { order: null, label: "" } : null })}>
+                    Mostrar na cronologia
+                </CheckboxField>
                 {form.timeline && (
                     <div className="grid gap-2 sm:grid-cols-[10rem_1fr]">
                         <Input type="number" placeholder="Ordem (vazio = fim)" aria-label="Ordem na cronologia" value={form.timeline.order ?? ""} onChange={(e) => set({ timeline: { label: form.timeline!.label, order: e.target.value === "" ? null : Number.parseInt(e.target.value, 10) || 0 } })} />

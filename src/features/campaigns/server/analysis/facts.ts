@@ -1,15 +1,18 @@
 import { singleD20 } from "../../dice/composition"
 import { CombatFacts, type CombatFactKind, type HpSource } from "../../models/combat-facts"
 import { DiceRolls } from "../../models/dice-rolls"
-import { events, lines, people, type LineDoc, type Recording } from "../../models/recordings"
+import { MemberModel } from "../../models"
+import { events, lines, people, type LineDoc } from "../../models/recordings"
 import { objectiveFeatsOf, within, type RollFact, type Span } from "../../analysis/feats"
 import { publicRolls } from "../dice-access"
+import { userLabels } from "../dto"
 import { loadCast } from "../recordings/transcription/attribution"
 import type { Draft } from "./items"
+import { evidenceAt, spansOf, type AnalysisSource } from "./source"
 
 /**
  * Etapa `facts` (DND-103): o que o sistema registrou na sessão, sem IA. Só nomes de personagens e NPCs: nada de ficha,
- * bloco de estatísticas ou nota do mestre. Tudo dentro dos intervalos gravados (pausas ficam fora).
+ * bloco de estatísticas ou nota do mestre. Tudo dentro do período da sessão (`spansOf`; pausas da gravação ficam fora).
  */
 export type CombatEntry = {
     id: string
@@ -40,22 +43,33 @@ export const textOf = (line: Pick<LineDoc, "machine" | "edit">) => (line.edit?.t
 export const usable = (line: Pick<LineDoc, "machine" | "edit" | "uncertain">) =>
     !!textOf(line) && (line.edit?.text !== undefined || !line.uncertain.some((mark) => mark === "ruido" || mark === "eco"))
 
-export async function loadFacts(r: Recording): Promise<SessionFacts> {
-    const intervals = r.intervals.map((i) => ({ start: i.start, end: i.cutoff ?? i.end ?? r.endedAt }))
-    const range = { $gte: new Date(r.startedAt), $lte: new Date(r.endedAt) }
+/** Quem participou: os microfones gravados ou, sem gravação, quem está na campanha. */
+async function participantsOf({ campaignId, recordings }: AnalysisSource): Promise<{ id: string; name: string; owner: boolean }[]> {
+    const rows = await people().find({ session: { $in: recordings.map((r) => r._id) } }).toArray()
+    if (rows.length) return [...new Map(rows.map((p) => [p.member, { id: p.member, name: p.name, owner: p.role === "owner" }])).values()]
+    const members = await MemberModel.find({ campaignId, status: "joined" }).sort({ role: 1, joinedAt: 1, _id: 1 }).select({ userId: 1, role: 1 }).lean()
+    const labels = await userLabels(members.map((member) => member.userId))
+    return members.map((member) => ({ id: String(member._id), name: labels.get(member.userId)?.name ?? (member.role === "owner" ? "Mestre" : "Jogador"), owner: member.role === "owner" }))
+}
+
+export async function loadFacts(source: AnalysisSource): Promise<SessionFacts> {
+    const { campaignId } = source
+    const ids = source.recordings.map((r) => r._id)
+    const intervals = spansOf(source)
+    const range = { $gte: new Date(source.startedAt), $lte: new Date(source.endedAt) }
     const [members, marks, rolls, combat, spoken, cast] = await Promise.all([
-        people().find({ session: r._id }).toArray(),
-        events().find({ session: r._id, kind: "markers" }).sort({ at: 1 }).toArray(),
+        participantsOf(source),
+        events().find({ session: { $in: ids }, kind: "markers" }).sort({ at: 1 }).toArray(),
         // O material da análise é publicado aos jogadores: rolagem secreta ou privada não entra nem na versão do mestre.
-        DiceRolls.find({ campaignId: r.campaignId, createdAt: range, ...publicRolls }).sort({ createdAt: 1 }).lean(),
-        CombatFacts.find({ campaignId: r.campaignId, at: range }).sort({ at: 1, _id: 1 }).lean(),
-        lines().find({ session: r._id }).toArray(),
-        loadCast(r.campaignId, r._id),
+        DiceRolls.find({ campaignId, createdAt: range, ...publicRolls }).sort({ createdAt: 1 }).lean(),
+        CombatFacts.find({ campaignId, at: range }).sort({ at: 1, _id: 1 }).lean(),
+        lines().find({ session: { $in: ids } }).toArray(),
+        loadCast(campaignId, source.id),
     ])
     const speech: Record<string, number> = {}
     for (const line of spoken) if (usable(line)) speech[speakerOf(line)] = (speech[speakerOf(line)] ?? 0) + Math.max(0, line.end - line.at)
     return {
-        people: members.map((p) => ({ id: p.member, name: p.name, owner: p.role === "owner", characters: cast.characters.filter((c) => c.member === p.member).map((c) => c.label) })),
+        people: members.map((p) => ({ ...p, characters: cast.characters.filter((c) => c.member === p.id).map((c) => c.label) })),
         intervals,
         markers: marks.map((m) => ({ at: m.at, title: m.title ?? "" })),
         rolls: rolls
@@ -107,7 +121,7 @@ export function describeCombat(fact: CombatEntry): string | null {
 }
 
 /** Feitos calculados: saem com os fatos, mesmo sem IA. */
-export function objectiveDrafts(facts: SessionFacts): Draft[] {
+export function objectiveDrafts(source: Pick<AnalysisSource, "id" | "recordings">, facts: SessionFacts): Draft[] {
     const nameOf = new Map(facts.people.map((p) => [p.id, p.name]))
     const feats = objectiveFeatsOf({
         players: facts.people.filter((p) => !p.owner).map((p) => p.id),
@@ -127,7 +141,7 @@ export function objectiveDrafts(facts: SessionFacts): Draft[] {
             members: feat.members.map((id) => ({ id, name: nameOf.get(id) ?? "Jogador" })),
             sources: feat.sources.slice(0, 50),
         },
-        evidence: feat.sources.slice(0, 10).map((source) => ({ lineId: null, at: source.at })),
+        evidence: feat.sources.slice(0, 10).map(({ at }) => evidenceAt(source, at)),
         alerts: [],
     }))
 }

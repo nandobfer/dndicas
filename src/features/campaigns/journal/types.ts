@@ -1,3 +1,4 @@
+import type { JournalSource } from "../models/journal"
 import type { JournalSearchGroup } from "@/features/campaign-shared/journal/SearchResults"
 import type { JournalAlias } from "./aliases"
 import type { JournalDetailField, JournalDetails } from "./details"
@@ -60,13 +61,7 @@ export interface JournalSubjectDto {
     name: string
 }
 
-export interface JournalSourceDto {
-    kind: "recording"
-    recordingId: string
-    at: number | null
-    lineId: string | null
-    link: string
-}
+export type JournalSourceDto = JournalSource & { link: string }
 
 /** Só para o mestre: quem vê e o que falta chegar aos jogadores. */
 export interface JournalEntryMasterDto {
@@ -108,6 +103,8 @@ export interface JournalEntryDto {
     /** Retrato da ficha para o mestre; para o jogador, a cópia feita ao salvar. */
     portraitUrl: string | null
     sources: JournalSourceDto[]
+    /** Há épocas anteriores que o leitor pode ver (DND-132). */
+    moments?: true
     timeline: { order: number; label: string } | null
     publishedAt: string | null
     master?: JournalEntryMasterDto
@@ -127,7 +124,7 @@ export interface JournalEntryDraftDto {
     subject: { kind: "character" | "npc"; id: string } | null
     /** Origem no catálogo (só o mestre); `name` é nulo quando o item saiu do catálogo. */
     catalog: { kind: JournalCatalogKind; id: string; name: string | null } | null
-    sources: { kind: "recording"; recordingId: string; at: number | null; lineId: string | null }[]
+    sources: JournalSource[]
     timeline: { order: number; label: string } | null
     details: JournalDetails | null
     /** Nome do mapa escolhido nos detalhes; nulo quando não há mapa ou ele foi arquivado. */
@@ -257,4 +254,12 @@ export interface JournalSubjectOption {
     name: string
     /** Registro que já usa esta ficha: cada ficha pertence a um só. */
     entry: { id: string; title: string } | null
+}
+
+/** Uma sessão que dá para comparar; `moment` é a época usada (a dela ou a última antes dela). */
+export interface JournalMomentsDto {
+    sessions: { id: string; startedAt: number; moment: string | null }[]
+    moments: { session: string; startedAt: number; entry: JournalEntryDto }[]
+    /** Só para o mestre: algum jogador ainda vê épocas anteriores. */
+    open?: boolean
 }

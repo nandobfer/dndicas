@@ -20,7 +20,8 @@ export interface PlayedScript {
 export async function playedScript(campaignId: string, session?: ClientSession): Promise<PlayedScript | null> {
     const play = await plays().findOne({ campaignId, status: "open" }, { session, projection: { sessionId: 1, versions: 1 } })
     const version = play?.versions.at(-1)?.version
-    if (!play || version == null) return null
+    // A partida em andamento sempre tem sessão do plano; sem ela não há roteiro.
+    if (!play?.sessionId || version == null) return null
     const doc = await sessionVersions().findOne({ campaignId, sessionId: play.sessionId, version }, { session, projection: { blocks: 1, "scenes.id": 1, "scenes.sceneId": 1 } })
     const blocks = doc?.blocks ?? []
     return {

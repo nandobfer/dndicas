@@ -1,19 +1,24 @@
 import { randomUUID } from "node:crypto"
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
+import { logger } from "@/lib/logger"
 import { CampaignModel } from "../../models"
+import { JournalNotes } from "../../models/journal"
 import { playNotes, plays, type PlayDoc } from "../../models/plays"
+import { emptyClosing, type PlayClosing } from "../../play/closing"
+import type { ClosingInput } from "../../play/closing-schema"
 import { NOTE_KIND_LABELS, PLAY_LIMITS as L } from "../../play/constants"
 import { applyPlay, emptyPlay, isFresh, sameScript } from "../../play/rules"
 import type { PlayCommand } from "../../play/types"
+import { queuePlayAnalysis } from "../analysis/worker"
 import { planDocOf } from "../chapters/round"
 import { ownerTransaction } from "../journal/entries"
-import type { JournalViewer } from "../journal/visibility"
+import { noteVisibilityFilter, type JournalViewer } from "../journal/visibility"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
 import { blockMissing, requireSession } from "../session-prep/access"
-import { ensurePrep, loadPrepVersion, readScript, snapshotPrep } from "../session-prep/versions"
-import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf } from "./access"
+import { ensurePrep, readScript, snapshotPrep } from "../session-prep/versions"
+import { loadPlay, noteOf, playClosed, playConflict, playOpen, stateOf, usedScript } from "./access"
 import { auditPlay, notifyPlay } from "./realtime"
 import { openRecording, requireRecording } from "./recordings"
 
@@ -21,10 +26,10 @@ import { openRecording, requireRecording } from "./recordings"
  * Comandos da partida (DND-131). Nenhum muda o plano, o diário, a cena da mesa ou a gravação. Cada um lembra a sua operação: repetir o
  * pedido devolve o estado de agora, sem aplicar de novo.
  */
-const remember = (operation: string) => ({ $push: { operations: { $each: [operation], $slice: -L.operations } }, $inc: { revision: 1 } })
+export const remember = (operation: string) => ({ $push: { operations: { $each: [operation], $slice: -L.operations } }, $inc: { revision: 1 } })
 
 /** Muda a partida numa transação; `fn` devolve `false` quando não havia o que mudar. */
-async function change(master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: (play: PlayDoc, viewer: JournalViewer, session: ClientSession) => Promise<Partial<PlayDoc> | false>) {
+export async function change(master: Master, id: string, operation: string, audit: Record<string, unknown>, fn: (play: PlayDoc, viewer: JournalViewer, session: ClientSession) => Promise<Partial<PlayDoc> | false>) {
     const { viewer, changed } = await ownerTransaction(master.campaignId, master.userId, async (viewer, session) => {
         const play = await loadPlay(viewer.campaignId, id, session)
         if (play.operations.includes(operation)) return { viewer, changed: false }
@@ -36,10 +41,15 @@ async function change(master: Master, id: string, operation: string, audit: Reco
     if (!changed) return
     await auditPlay(master.userId, id, audit)
     await notifyPlay(viewer.campaignId, viewer.ownerId)
+    await handOver(id)
 }
+/** Entrega à análise o que ficou pendente. Se falhar, a rotina de retomada repete: a pendência está gravada na partida. */
+export const handOver = (id: string) => queuePlayAnalysis(id).catch(() => logger.warn({ play: id }, "Fila da análise pendente."))
+/** Mudou o que a análise lê depois de ela existir: volta à fila, que só a marca como desatualizada. */
+const reread = (play: Pick<PlayDoc, "status" | "analysisId">): Partial<PlayDoc> => (play.status === "closed" && play.analysisId ? { analyze: randomUUID() } : {})
 
 /** Guarda o roteiro de agora como a versão que a partida usa. Sem nada escrito, não há versão. */
-async function keepScript(viewer: JournalViewer, sessionId: string, session: ClientSession) {
+export async function keepScript(viewer: JournalViewer, sessionId: string, session: ClientSession) {
     const content = contentOf(await planDocOf(viewer.campaignId, session))
     const node = requireSession(content, sessionId)
     const script = await readScript(viewer.campaignId, sessionId, content, session)
@@ -83,16 +93,35 @@ export async function startPlay(master: Master, sessionId: string, operation: st
     return id
 }
 
-export const endPlay = (master: Master, id: string, operation: string) =>
-    change(master, id, operation, { action: "encerrar" }, async (play) => (play.status === "closed" ? false : { status: "closed", endedAt: Date.now() }))
+/** Encerra e deixa a partida pendente para a análise, que espera as transcrições. `closing`: o que o mestre preencheu ao encerrar. */
+export const endPlay = (master: Master, id: string, operation: string, closing?: ClosingInput) =>
+    change(master, id, operation, { action: "encerrar" }, async (play, viewer, session) =>
+        play.status === "closed" ? false : { status: "closed", endedAt: Date.now(), analyze: randomUUID(), ...(closing ? { closing: await closingOf(viewer, play, closing, session) } : {}) },
+    )
+
+/** O que pode ser escolhido é conferido de novo ao gravar; o que deixou de existir sai da lista, sem impedir o resto. */
+export async function closingOf(viewer: JournalViewer, { _id: playId, closing = emptyClosing() }: Pick<PlayDoc, "_id" | "closing">, input: ClosingInput, session: ClientSession): Promise<PlayClosing> {
+    const notes = new Map((await playNotes().find({ campaignId: viewer.campaignId, playId, removedAt: null, _id: { $in: [...input.notes, ...input.without] } }, { session }).toArray()).map((note) => [note._id, note.kind]))
+    const shared = input.shared.length ? (await JournalNotes.find({ ...noteVisibilityFilter(viewer), _id: { $in: input.shared } }).select({ _id: 1 }).session(session).lean()).map((note) => String(note._id)) : []
+    return {
+        summary: input.summary,
+        notes: input.notes.filter((id) => notes.get(id) === "note"),
+        without: input.without.filter((id) => notes.get(id) === "fact"),
+        shared: input.shared.filter((id) => shared.includes(id)),
+        finished: input.finished,
+        revision: closing.revision + 1,
+        updatedAt: Date.now(),
+    }
+}
 
 /** Passa a usar o roteiro como está agora. As marcas ficam, e a versão anterior também. */
 export const adoptScript = (master: Master, id: string, operation: string) =>
     change(master, id, operation, { action: "usar-roteiro-atual" }, async (play, viewer, session) => {
-        if (play.status === "closed") throw playClosed()
+        // Só a partida registrada depois fica fora do plano, e ela já nasce encerrada.
+        if (play.status === "closed" || play.sessionId === null) throw playClosed()
         const { node, script, save } = await keepScript(viewer, play.sessionId, session)
-        const { version: used, summary } = play.versions.at(-1)!
-        if (sameScript({ ...(used === null ? { scenes: [], blocks: [] } : await loadPrepVersion(viewer.campaignId, play.sessionId, used, session)), summary }, { ...script, summary: node.summary })) return false
+        const { summary } = play.versions.at(-1)!
+        if (sameScript({ ...(await usedScript(play, session)), summary }, { ...script, summary: node.summary })) return false
         if (play.versions.length >= L.versions) throw new DomainError(400, "Esta partida já trocou de roteiro vezes demais. Encerre-a e comece outra.", "PLAY_LIMIT")
         const version = await save()
         // Uma cena que saiu do roteiro não pode continuar em jogo.
@@ -105,18 +134,17 @@ export const linkRecording = (master: Master, id: string, recordingId: string, o
         await requireRecording(viewer.campaignId, recordingId, session)
         if (play.recordings.includes(recordingId)) return false
         if (play.recordings.length >= L.recordings) throw new DomainError(400, `Uma partida pode ter até ${L.recordings} gravações.`, "PLAY_LIMIT")
-        return { recordings: [...play.recordings, recordingId] }
+        return { recordings: [...play.recordings, recordingId], ...reread(play) }
     })
 export const unlinkRecording = (master: Master, id: string, recordingId: string, operation: string) =>
-    change(master, id, operation, { action: "desvincular-gravacao" }, async (play) => (play.recordings.includes(recordingId) ? { recordings: play.recordings.filter((row) => row !== recordingId) } : false))
+    change(master, id, operation, { action: "desvincular-gravacao" }, async (play) => (play.recordings.includes(recordingId) ? { recordings: play.recordings.filter((row) => row !== recordingId), ...reread(play) } : false))
 
 /** Cena em jogo, marca ou pista: o alvo precisa estar no roteiro que a partida usa. */
 async function requireTarget(play: PlayDoc, command: PlayCommand, session: ClientSession) {
     const scene = "sceneId" in command ? command.sceneId : null
     const block = command.type === "clue" ? command.blockId : null
     if (!scene && !block) return
-    const version = play.versions.at(-1)!.version
-    const script = version === null ? { scenes: [], blocks: [] } : await loadPrepVersion(play.campaignId, play.sessionId, version, session)
+    const script = await usedScript(play, session)
     if (scene && !script.scenes.some((row) => row.id === scene)) throw new DomainError(404, "Esta cena não está no roteiro desta partida.", "NOT_FOUND")
     if (block && !script.blocks.some((row) => row.id === block && !row.removed && row.content.kind === "clue")) throw blockMissing()
 }
@@ -147,5 +175,7 @@ export const applyToPlay = (master: Master, id: string, operation: string, comma
             const $set = command.type === "note-edit" ? { kind: command.kind, text: command.text } : { removedAt: now }
             await playNotes().updateOne({ _id: command.id, campaignId, playId: id }, { $set, $inc: { revision: 1 } }, { session })
         }
-        return {}
+        // Só o que a análise lê: os fatos, e as anotações que o mestre autorizou.
+        const read = [note?.kind, "kind" in command ? command.kind : null].includes("fact") || play.closing?.notes.includes(command.id)
+        return read ? reread(play) : {}
     })

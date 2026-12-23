@@ -95,19 +95,20 @@ export async function suggestStops(campaignId: string, journeyId: string | null)
     ])
     const done = sessions.flatMap((play) =>
         Object.entries(play.scenes ?? {}).flatMap(([sceneId, { mark, at }]) => {
-            const version = mark === "done" ? scriptAt(play, at) : null
-            return version === null ? [] : [{ play, sceneId, at, version }]
+            // Sem sessão do plano (DND-132), não há roteiro de onde tirar os lugares da cena.
+            const version = mark === "done" && play.sessionId !== null ? scriptAt(play, at) : null
+            return version === null ? [] : [{ play, sessionId: play.sessionId!, sceneId, at, version }]
         }),
     )
     const scripts = done.length
         ? await sessionVersions()
-              .find({ campaignId, sessionId: { $in: [...new Set(done.map(({ play }) => play.sessionId))] }, version: { $in: [...new Set(done.map(({ version }) => version))] } }, { projection: { sessionId: 1, version: 1, "scenes.id": 1, "scenes.title": 1, "scenes.involved": 1 } })
+              .find({ campaignId, sessionId: { $in: [...new Set(done.map(({ sessionId }) => sessionId))] }, version: { $in: [...new Set(done.map(({ version }) => version))] } }, { projection: { sessionId: 1, version: 1, "scenes.id": 1, "scenes.title": 1, "scenes.involved": 1 } })
               .toArray()
         : []
     const scenesOf = new Map(scripts.map((row) => [scriptKey(row.sessionId, row.version), row.scenes]))
     const found: { key: string; source: "entry" | "play"; entryId: string; reason: string; when: string; at: number }[] = []
-    for (const { play, sceneId, at, version } of done) {
-        const scene = scenesOf.get(scriptKey(play.sessionId, version))?.find((row) => row.id === sceneId)
+    for (const { play, sessionId, sceneId, at, version } of done) {
+        const scene = scenesOf.get(scriptKey(sessionId, version))?.find((row) => row.id === sceneId)
         for (const entryId of scene?.involved ?? []) found.push({ key: `play:${play._id}:${sceneId}:${entryId}`, source: "play", entryId, reason: scene!.title, when: new Date(at).toISOString(), at })
     }
     const order = (row: Row) => row.draft.timeline?.order ?? Infinity

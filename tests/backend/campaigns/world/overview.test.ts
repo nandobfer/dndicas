@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { sessions, type Recording } from "@/features/campaigns/models/recordings"
+import { plays, type PlayDoc } from "@/features/campaigns/models/plays"
 import { Scenes } from "@/features/campaigns/models/scenes"
-import { analyses, type AnalysisDoc } from "@/features/campaigns/models/session-analysis"
+import { analyses, items, type AnalysisDoc, type ItemDoc } from "@/features/campaigns/models/session-analysis"
 import { nextAction, type NextActionInput } from "@/features/campaigns/world/next-action"
 import type { PreparationOverviewDto } from "@/features/campaigns/world/types"
 import { recording } from "../analysis/fixture"
@@ -52,7 +53,7 @@ describe("visão geral", () => {
         const chapter = await addEntry({ kind: "chapter", title: "A névoa", body: "O grupo **chegou** a Barovia." })
 
         let now = await overview()
-        expect(now.session).toEqual({ id: "ultima", startedAt: 5000, endedAt: 6000, review: true })
+        expect(now.session).toEqual({ id: "ultima", recording: "ultima", title: "", startedAt: 5000, endedAt: 6000, review: true })
         expect(now.chapter).toEqual({ id: chapter.id, title: "A névoa", excerpt: "O grupo chegou a Barovia.", masterOnly: true })
         expect(now.next).toBe("review")
 
@@ -74,6 +75,32 @@ describe("visão geral", () => {
         now = await overview()
         expect(now.next).toBe("play")
         expect(now.scene?.name).toBe("Taverna")
+    })
+
+    it("a partida sem gravação também conta como a última sessão", async () => {
+        const play = { campaignId: world.id, sessionId: null, chapter: "", origin: "manual", status: "closed", recordings: [] }
+        await plays().insertMany([
+            { ...play, _id: "gravada", title: "Descida", startedAt: 4900, endedAt: 6100, recordings: ["ultima"], analysisId: "ultima" },
+            { ...play, _id: "manual", title: "Na taverna", startedAt: 9000, endedAt: 9500 },
+        ] as unknown as PlayDoc[])
+        await sessions().deleteMany({})
+        await analyses().deleteMany({})
+        const base = { campaignId: world.id, members: { a: "", b: "", c: "" }, characters: { b: "", c: "" }, npc: "" }
+        await sessions().insertOne(recording(base, { _id: "ultima", startedAt: 5000, endedAt: 6000 }) as Recording)
+        await analyses().insertOne({ _id: "manual", instance: recording(base).instance, campaignId: world.id, status: "review", published: 0, revision: 1 } as AnalysisDoc)
+        const now = await overview()
+        expect(now.session).toEqual({ id: "manual", recording: null, title: "Na taverna", startedAt: 9000, endedAt: 9500, review: true })
+        expect(now.next).toBe("review")
+        // Revisada sem nada para os jogadores: não há o que publicar, e a próxima ação segue adiante.
+        const item = { _id: "i1", session: "manual", group: "recap", section: "summary", status: "pending", visibility: { mode: "master", memberIds: [] } }
+        await items().insertOne(item as unknown as ItemDoc)
+        expect((await overview()).session?.review).toBe(true)
+        await items().updateOne({ _id: "i1" }, { $set: { status: "approved" } })
+        expect((await overview()).session?.review).toBe(false)
+        await items().updateOne({ _id: "i1" }, { $set: { "visibility.mode": "party" } })
+        expect((await overview()).session?.review).toBe(true)
+        await plays().deleteOne({ _id: "manual" })
+        expect((await overview()).session).toMatchObject({ id: "ultima", recording: "ultima", title: "Descida", startedAt: 4900 })
     })
 
     it("arquivada é só consulta, e um bloco com falha não derruba os demais", async () => {

@@ -104,7 +104,7 @@ const openPage = async (tab?: string) => {
 }
 const openShield = async (over: Partial<Shield> = {}) => {
     const shield = { campaign, script: { session: { id: S } }, paused: false, ...over } as unknown as Shield
-    renderWithQueryClient(<ShieldProvider value={shield}><EncounterActions blockId={B} /></ShieldProvider>)
+    renderWithQueryClient(<ShieldProvider value={shield}><EncounterActions sessionId={S} blockId={B} /></ShieldProvider>)
     await screen.findByText("Emboscada")
 }
 

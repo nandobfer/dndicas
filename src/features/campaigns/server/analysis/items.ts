@@ -17,7 +17,8 @@ export type Draft = {
 }
 
 export const hashOf = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32)
-const linesOf = (evidence: Evidence[]) => [...new Set(evidence.flatMap((e) => (e.lineId ? [e.lineId] : [])))].sort()
+/** Falas e trechos escritos citados: o instante da mesa, sozinho, não identifica um acontecimento. */
+const linesOf = (evidence: Evidence[]) => [...new Set(evidence.flatMap((e) => e.ref ?? e.lineId ?? []))].sort()
 export function fingerprintOf(draft: Draft) {
     if (draft.fingerprint) return draft.fingerprint
     if (draft.identity) return hashOf(draft.section, draft.identity)
@@ -25,16 +26,19 @@ export function fingerprintOf(draft: Draft) {
     return cited.length ? hashOf(draft.section, cited) : hashOf(draft.section, draft.machine)
 }
 
+/** O nome identifica pessoas, lugares e coisas; o acontecimento pode voltar com outro título (DND-132). */
+const isEvent = (section: string, machine: Record<string, unknown>) => section === "entry" && machine.kind === "event"
 /** Mesmo item gerado de novo: metade ou mais das falas citadas em comum, na mesma seção. */
 function overlaps(item: ItemDoc, draft: Draft) {
-    if (draft.identity || item.section !== draft.section) return false
+    if (item.section !== draft.section) return false
+    if (draft.identity && !(isEvent(draft.section, draft.machine) && isEvent(item.section, item.machine))) return false
     const before = linesOf(item.evidence),
         after = linesOf(draft.evidence)
     const shared = after.filter((id) => before.includes(id)).length
     return shared > 0 && shared * 2 >= new Set([...before, ...after]).size
 }
 /** Destaque com imagem conta como mexido: a ilustração foi feita para aquele texto. */
-export const touched = (item: Pick<ItemDoc, "status" | "edit" | "image">) => item.status !== "pending" || !!item.edit || !!item.image
+export const touched = (item: Pick<ItemDoc, "status" | "edit" | "image" | "manual" | "applied" | "became">) => item.status !== "pending" || !!item.edit || !!item.image || !!item.manual || !!item.applied || !!item.became
 
 /**
  * Grava os itens de uma etapa na transação dela. O que o mestre editou, aprovou ou rejeitou nunca é reescrito nem

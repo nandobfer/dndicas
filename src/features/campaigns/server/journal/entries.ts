@@ -6,9 +6,11 @@ import { CampaignModel, MemberModel } from "../../models"
 import { Maps } from "../../models/maps"
 import { Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
+import { plays } from "../../models/plays"
 import { sessions } from "../../models/recordings"
 import { JournalEntries, JournalVersions, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
 import { detailsOf, detailEntries } from "../../journal/details"
+import { sourceSession } from "../../journal/sources"
 import { catalogKindOf, JOURNAL_LIMITS, type JournalEntryKind, type JournalEntryStatus } from "../../journal/constants"
 import type { JournalEntryInput } from "../../journal/schema"
 import type { JournalEntryDraftDto, JournalEntryPage, JournalVersionDto } from "../../journal/types"
@@ -17,6 +19,7 @@ import { cleanup } from "../covers"
 import { catalogNames } from "./catalog"
 import { bodyIndex, entryDraftDto, entryDtos } from "./dto"
 import { normalizeBody } from "./mentions"
+import { closeIfNarrowed } from "./moments"
 import { contentKey, nextPublication, settleChanges, syncPortrait, type PublicCopy } from "./publication"
 import { notifyJournal, type JournalAudience } from "./realtime"
 import { subjectIds, subjectKey, subjectRef } from "./subjects"
@@ -104,8 +107,11 @@ async function checkReferences(viewer: JournalViewer, input: JournalEntryInput, 
     const monsters = [...new Set((details?.participants ?? []).flatMap((item) => (item.kind === "monster" && !fought.has(item.id) ? [item.id] : [])))]
     if (monsters.length && (await catalogNames(monsters.map((id) => ({ kind: "monster" as const, id })), session)).size !== monsters.length) throw invalid("Um participante não está mais no catálogo.")
     if (details?.map && details.map !== before?.draft.details?.map && !(await Maps.exists({ _id: details.map, campaignId: viewer.campaignId, status: "active" }).session(session))) throw invalid("Este mapa não está mais na campanha.")
-    const recordings = [...new Set(input.sources.map((source) => source.recordingId))]
+    const heard = new Set((before?.draft.sources ?? []).map(sourceSession))
+    const recordings = [...new Set(input.sources.flatMap((source) => (source.kind === "recording" && !heard.has(source.recordingId) ? [source.recordingId] : [])))]
     if (recordings.length && (await sessions().countDocuments({ ...recordingFilter(viewer), _id: { $in: recordings } }, { session })) !== recordings.length) throw invalid("Uma sessão gravada citada não está disponível.")
+    const played = [...new Set(input.sources.flatMap((source) => (source.kind === "play" && !heard.has(source.playId) ? [source.playId] : [])))]
+    if (played.length && (await plays().countDocuments({ campaignId: viewer.campaignId, _id: { $in: played } }, { session })) !== played.length) throw invalid("Uma sessão citada não existe mais.")
     const members = [...new Set(input.visibility.memberIds)]
     if (input.visibility.mode === "members" && (await MemberModel.countDocuments({ campaignId: viewer.campaignId, status: "joined", role: "player", _id: { $in: members } }).session(session)) !== members.length) throw invalid("Um destinatário não participa mais da campanha.")
 }
@@ -193,7 +199,7 @@ export async function createEntry(campaignId: string, userId: string, operation:
 }
 
 /** Guarda o texto que vai ser trocado, se ele ainda não for a última versão. A mais antiga sai quando passa do limite. */
-async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next: Pick<JournalEntryDoc, "kind" | "draft">, session: ClientSession) {
+async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next: Pick<JournalEntryDoc, "kind" | "draft">, session: ClientSession, byReview = false) {
     const key = (kind: JournalEntryKind, content: JournalEntryContent) => contentKey(kind, content, content.subject && subjectKey(content.subject))
     const current = key(before.kind, before.draft)
     if (current === key(next.kind, next.draft)) return
@@ -204,7 +210,7 @@ async function keepVersion(viewer: JournalViewer, before: JournalEntryDoc, next:
     // A versão é do mestre e serve para restaurar: guarda os apelidos secretos, mas não a origem no catálogo.
     const snapshot = { ...before.draft, kind: before.kind }
     delete snapshot.catalog
-    await JournalVersions.create([{ ...filter, version, snapshot, visibility: before.visibility, correction: "", publishedBy: before.updatedBy, publishedAt: before.updatedAt }], { session })
+    await JournalVersions.create([{ ...filter, version, snapshot, visibility: before.visibility, correction: "", publishedBy: before.updatedBy, publishedAt: before.updatedAt, ...(byReview ? { byReview } : {}) }], { session })
     await JournalVersions.deleteMany({ ...filter, version: { $lte: version - JOURNAL_LIMITS.versions } }, { session })
 }
 
@@ -216,10 +222,12 @@ export interface UpdateOptions {
     review?: JournalEntryInput
     /** `false` na segunda passada de uma ficha recém-criada: o texto vazio não vira versão. */
     history?: boolean
+    /** Quem grava é um item da revisão da sessão: a versão guardada registra isso. */
+    byReview?: boolean
 }
 
 /** Atualiza dentro de uma transação do mestre já aberta; a revisão tem de ser a que ele viu. */
-export async function updateEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number, input: JournalEntryInput, { review, history = true }: UpdateOptions = {}) {
+export async function updateEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number, input: JournalEntryInput, { review, history = true, byReview }: UpdateOptions = {}) {
     const before = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
     if (!before) throw missing()
     if (before.revision !== revision) throw conflict()
@@ -230,7 +238,8 @@ export async function updateEntryIn(viewer: JournalViewer, session: ClientSessio
     // O texto só difere do gravado quando uma motivação longa ainda não pode ficar aberta para os jogadores.
     const approved = review ? { ...content, body: review.body === input.body ? content.body : (await contentFrom(viewer, review, before, session)).content.body, details: detailsOf(review.kind, review.details) } : null
     const { publication, dirty, audience, dropped } = await nextPublication(viewer.campaignId, before, next, session, { review: approved })
-    if (history) await keepVersion(viewer, before, next, session)
+    if (history) await keepVersion(viewer, before, next, session, byReview)
+    await closeIfNarrowed(viewer.campaignId, entryId, before, next, session)
     const updated = await JournalEntries.updateOne(
         { _id: entryId, revision },
         { $set: { ...next, publication, dirty, happened: input.happened ?? before.happened ?? false, updatedBy: viewer.userId }, $inc: { revision: 1 } },
@@ -275,18 +284,26 @@ export async function setHappened(campaignId: string, userId: string, entryId: s
     return entryResult(campaignId, userId, entryId)
 }
 
+/** Exclui dentro de uma transação do mestre já aberta. */
+export async function deleteEntryIn(viewer: JournalViewer, session: ClientSession, entryId: string, revision: number) {
+    const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
+    if (!doc) throw missing()
+    if (doc.revision !== revision) throw conflict()
+    await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { deletedAt: new Date(), updatedBy: viewer.userId }, $inc: { revision: 1 } }, { session })
+    return doc
+}
+
+/** Retrato, auditoria e aviso da exclusão, depois do commit. */
+export async function entryDeleted(viewer: JournalViewer, doc: JournalEntryDoc) {
+    if (doc.publication?.subject?.portraitKey) await cleanup(doc.publication.subject.portraitKey)
+    await audit(viewer, String(doc._id), "EXCLUIR", "excluir")
+    await notifyJournal(viewer.campaignId, viewer.ownerId, publicOf(doc) ? { kind: "visibility", before: doc.visibility, after: null } : { kind: "owner" })
+}
+
 export async function deleteEntry(campaignId: string, userId: string, entryId: string, revision: number) {
     if (!mongoose.isObjectIdOrHexString(entryId)) throw missing()
-    const result = await ownerTransaction(campaignId, userId, async (viewer, session) => {
-        const doc = await JournalEntries.findOne({ campaignId: viewer.campaignId, _id: entryId, deletedAt: null }).session(session).lean<JournalEntryDoc>()
-        if (!doc) throw missing()
-        if (doc.revision !== revision) throw conflict()
-        await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { deletedAt: new Date(), updatedBy: userId }, $inc: { revision: 1 } }, { session })
-        return { viewer, doc }
-    })
-    if (result.doc.publication?.subject?.portraitKey) await cleanup(result.doc.publication.subject.portraitKey)
-    await audit(result.viewer, entryId, "EXCLUIR", "excluir")
-    await notifyJournal(result.viewer.campaignId, result.viewer.ownerId, publicOf(result.doc) ? { kind: "visibility", before: result.doc.visibility, after: null } : { kind: "owner" })
+    const { viewer, doc } = await ownerTransaction(campaignId, userId, async (viewer, session) => ({ viewer, doc: await deleteEntryIn(viewer, session, entryId, revision) }))
+    await entryDeleted(viewer, doc)
     return null
 }
 
@@ -315,6 +332,7 @@ export async function restoreVersion(campaignId: string, userId: string, entryId
         const next = { kind, draft, visibility: doc.visibility }
         const copy: PublicCopy = await nextPublication(viewer.campaignId, doc, next, session)
         await keepVersion(viewer, doc, next, session)
+        await closeIfNarrowed(viewer.campaignId, entryId, doc, next, session)
         const updated = await JournalEntries.updateOne({ _id: entryId, revision }, { $set: { kind, draft, publication: copy.publication, dirty: copy.dirty, updatedBy: userId }, $inc: { revision: 1 } }, { session })
         if (!updated.modifiedCount) throw conflict()
         return { viewer, copy }

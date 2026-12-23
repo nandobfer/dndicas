@@ -20,6 +20,8 @@ export const stageLabels = {
     feats: "Feitos",
     highlights: "Destaques para ilustrar",
     wiki: "Propostas para o diário",
+    plan: "Comparação com o roteiro",
+    state: "Situação atual",
     image: "Ilustração",
 } as const
 export type StageKind = keyof typeof stageLabels
@@ -85,7 +87,10 @@ export const alertLabels = {
     changed: "O diário mudou depois da proposta",
     unpublished: "Cita alguém que os jogadores ainda não conhecem",
     secret: "Contém um apelido secreto",
+    private: "Baseado em anotação privada",
 } as const
 export type AnalysisAlert = keyof typeof alertLabels
+/** Pedem uma decisão: a proposta com um destes só é aprovada sozinha. */
+export const BLOCKING_ALERTS: AnalysisAlert[] = ["evidence", "ambiguous", "divergent", "changed", "private"]
 
 export const ANALYSIS_PLAYER_MESSAGE = "A análise desta sessão ainda não foi publicada."

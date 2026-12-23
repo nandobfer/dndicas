@@ -24,7 +24,7 @@ export function SourcePicker({ campaignId, value, onAdd }: { campaignId: string;
     const offset = parseSourceOffset(moment)
     const at = session && typeof offset === "number" ? session.startedAt + offset : null
     const invalid = offset === undefined || (session !== undefined && at !== null && at > session.endedAt)
-    const repeated = session !== undefined && value.some((source) => source.recordingId === session.id && source.at === at)
+    const repeated = session !== undefined && value.some((source) => source.kind === "recording" && source.recordingId === session.id && source.at === at)
 
     if (!open) {
         return (
