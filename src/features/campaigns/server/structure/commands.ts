@@ -139,10 +139,13 @@ export async function commandStructure(master: Master, revision: number, command
         }
         const item = find(command.id)
         switch (command.type) {
-            case "edit":
+            case "edit": {
                 pendingOnly(item)
                 await checkEdit(campaignId, item, command.changes, items, session)
-                return save({ ...item, edit: { ...item.edit, ...changesOf(item, command.changes) }, news: false, alerts: item.alerts.filter((alert) => alert !== "reference") })
+                // Sem mudanças, a edição só confirma o que está escrito e tira os avisos.
+                const edit = { ...item.edit, ...changesOf(item, command.changes) }
+                return save({ ...item, edit: Object.keys(edit).length ? edit : null, news: false, alerts: item.alerts.filter((alert) => alert !== "reference") })
+            }
             case "revert":
                 pendingOnly(item)
                 return save({ ...item, edit: null, news: false })

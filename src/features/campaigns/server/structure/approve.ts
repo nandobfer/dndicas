@@ -14,7 +14,7 @@ import type { PlanChanges, PlanClause, PlanCommand, PlanMilestone } from "../../
 import { EMPTY_STORY, storyOrNull } from "../../plan/story"
 import type { PlanContent } from "../../plan/types"
 import { isSheet } from "../../structure/constants"
-import { previewApproval } from "../../structure/preview"
+import { approvalList, arcColor } from "../../structure/preview"
 import { effective, type Clause, type Segment, type StructureContent } from "../../structure/types"
 import { loadRecords, recordOf } from "../analysis/records"
 import { createEntryIn, ownerTransaction, updateEntryIn } from "../journal/entries"
@@ -222,18 +222,6 @@ function onlyNews(item: StoredItem, changes: PlanChanges, plan: PlanContent): Pl
     return out
 }
 
-/** Cor própria de cada arco, espaçada pelo ângulo de ouro para que vizinhos nunca se pareçam. */
-function arcColor(index: number) {
-    const hue = (index * 137.508) % 360
-    const channel = (n: number) => {
-        const k = (n + hue / 30) % 12
-        return Math.round(255 * (0.62 - 0.27 * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
-            .toString(16)
-            .padStart(2, "0")
-    }
-    return `#${channel(0)}${channel(8)}${channel(4)}`
-}
-
 /** Lugar entre os irmãos: antes do primeiro que a proposta põe depois dele. Item criado à mão não sai do lugar. */
 function indexOf(plan: PlanContent, item: StoredItem, parentId: string | null, orders: ReadonlyMap<string, number>) {
     const siblings = plan.nodes.filter((node) => node.parentId === parentId).sort((a, b) => a.order - b.order)
@@ -320,17 +308,13 @@ const approved = (item: StoredItem): StoredItem => {
     return { ...item, status: "approved", machine: { ...item.machine, ...item.update }, edit: Object.keys(edit).length ? edit : null, update: null, news: false }
 }
 const idsOf = (items: readonly StoredItem[]) => new Set(items.map((item) => item.id))
-const lists = (ids: readonly string[], items: readonly StoredItem[]) => {
-    const updates = items.filter((item) => ids.includes(item.id) && item.status === "approved" && item.update).map((item) => item.id)
-    return [...previewApproval(ids, items).ids, ...updates]
-}
 
 export async function approveItems(campaignId: string, userId: string, revision: number, ids: string[], expected: string[]) {
     // Primeira transação: confere a revisão e a lista que o mestre viu, e marca que a aprovação começou.
     const { viewer, wanted } = await ownerTransaction(campaignId, userId, async (viewer, session) => {
         const records = await loadRecords(viewer.campaignId, null, session)
         const items = await loadItems(viewer.campaignId, session)
-        const wanted = lists(ids, items.map((item) => settleItem(item, records, idsOf(items))))
+        const wanted = approvalList(ids, items.map((item) => settleItem(item, records, idsOf(items))))
         if (!wanted.length) throw new DomainError(409, "Escolha a quem cada ficha se refere antes de aprovar.", "AMBIGUOUS")
         if (wanted.length !== expected.length || wanted.some((id) => !expected.includes(id))) throw structureConflict()
         const saved = await structures().updateOne({ _id: viewer.campaignId, revision, state: { $ne: "running" } }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } }, { session })

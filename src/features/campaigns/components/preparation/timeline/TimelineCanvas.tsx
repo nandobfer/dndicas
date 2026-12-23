@@ -188,7 +188,7 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
                 open(null)
                 camera.fit()
             }
-        } else if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) || event.key.toLowerCase() === "m") && at) {
+        } else if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) || event.key.toLowerCase() === "m") && at && menu) {
             const box = root.current?.querySelector(`[id="plan-item-${at}"]`)?.getBoundingClientRect()
             menu(at, { x: (box?.left ?? 0) + 24, y: (box?.top ?? 0) + 24 })
         } else if (event.key === "+" || event.key === "=") void flow.zoomIn()
@@ -205,7 +205,7 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
                 ref={root}
                 role="application"
                 tabIndex={0}
-                aria-label="Mapa da linha do tempo. Use as setas para andar entre os itens, Enter para abrir, M para as ações e Esc para voltar um nível."
+                aria-label={`Mapa da linha do tempo. Use as setas para andar entre os itens, Enter para abrir${menu ? ", M para as ações" : ""} e Esc para voltar um nível.`}
                 aria-activedescendant={cursor ? `plan-item-${cursor}` : undefined}
                 className="absolute inset-0 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
                 style={{ "--plan-scale": LEVEL_SCALE[level] } as React.CSSProperties}
@@ -241,7 +241,7 @@ function Canvas({ selected, start, right, className, children }: TimelineCanvasP
                             else focusItem(node.id)
                         }}
                         onNodeContextMenu={(event, node) => {
-                            if (node.type === "arc") return
+                            if (node.type === "arc" || !menu) return
                             event.preventDefault()
                             menu(node.id, { x: event.clientX, y: event.clientY })
                         }}

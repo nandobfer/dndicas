@@ -132,19 +132,21 @@ const PlanCard = memo(function PlanCard({ id }: NodeProps) {
                 </div>
                 {node.kind === "event" && (current || stage === "lived") && (current ? <NowBadge /> : <StageBadge stage={stage} />)}
                 {node.kind === "event" && <IssueMark count={issues.get(id)?.length ?? 0} />}
-                <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={`Ações de ${node.title}`}
-                    className={cn("nopan absolute right-0 top-0 rounded-lg bg-zinc-900/90 text-white/60 opacity-0 transition-opacity hover:text-white group-hover:opacity-100 pointer-coarse:opacity-100")}
-                    style={{ padding: px(3) }}
-                    onClick={(event) => {
-                        event.stopPropagation()
-                        menu(id, { x: event.clientX, y: event.clientY })
-                    }}
-                >
-                    <MoreHorizontal style={{ width: px(16), height: px(16) }} aria-hidden />
-                </button>
+                {menu && (
+                    <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={`Ações de ${node.title}`}
+                        className={cn("nopan absolute right-0 top-0 rounded-lg bg-zinc-900/90 text-white/60 opacity-0 transition-opacity hover:text-white group-hover:opacity-100 pointer-coarse:opacity-100")}
+                        style={{ padding: px(3) }}
+                        onClick={(event) => {
+                            event.stopPropagation()
+                            menu(id, { x: event.clientX, y: event.clientY })
+                        }}
+                    >
+                        <MoreHorizontal style={{ width: px(16), height: px(16) }} aria-hidden />
+                    </button>
+                )}
             </div>
             <Handle id="in" type="target" position={anchors.in.position} style={at(anchors.in)} isConnectable={editable} className={handle} />
             <Handle id="out" type="source" position={anchors.out.position} style={at(anchors.out)} isConnectable={editable} className={handle} title="Arraste até outro item para criar um caminho" />

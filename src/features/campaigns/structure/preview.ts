@@ -59,3 +59,21 @@ export function previewApproval(ids: readonly string[], items: readonly Structur
         blocked: [...chosen].flatMap((id) => (blockers.has(id) ? [{ id, by: blockers.get(id)! }] : [])),
     }
 }
+
+/** Tudo o que uma aprovação aplica: os itens novos com o que precisam e as atualizações dos já aprovados. É a lista que a tela confirma. */
+export function approvalList(ids: readonly string[], items: readonly StructureItem[]): string[] {
+    const updates = items.filter((item) => ids.includes(item.id) && item.status === "approved" && item.update).map((item) => item.id)
+    return [...previewApproval(ids, items).ids, ...updates]
+}
+
+/** Cor própria de cada arco, espaçada pelo ângulo de ouro para que vizinhos nunca se pareçam. */
+export function arcColor(index: number) {
+    const hue = (index * 137.508) % 360
+    const channel = (n: number) => {
+        const k = (n + hue / 30) % 12
+        return Math.round(255 * (0.62 - 0.27 * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
+            .toString(16)
+            .padStart(2, "0")
+    }
+    return `#${channel(0)}${channel(8)}${channel(4)}`
+}

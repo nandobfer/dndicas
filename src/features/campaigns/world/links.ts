@@ -21,14 +21,22 @@ export interface PreparationLocation {
     version: number | null
     place: string | null
     term: string
+    /** Estruturar: a aba da revisão e o item da proposta aberto (DND-128). */
+    section: StructureSection | null
+    proposal: string | null
+    /** O material foi aberto a partir da proposta: o botão de voltar leva a ela. */
+    fromProposal: boolean
 }
+
+export const STRUCTURE_SECTIONS = ["historia", "linha", "elenco", "decisoes"] as const
+export type StructureSection = (typeof STRUCTURE_SECTIONS)[number]
 
 export const TIMELINE_VIEWS = ["mapa", "lista"] as const
 export type TimelineViewMode = (typeof TIMELINE_VIEWS)[number]
 
-export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, publication: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "" }
+export const PREPARATION_START: PreparationLocation = { area: PREPARATION_DEFAULT_AREA, kind: null, status: null, publication: null, q: "", record: null, item: null, entity: null, view: null, material: null, version: null, place: null, term: "", section: null, proposal: null, fromProposal: false }
 
-/** Lê `?area=&tipo=&situacao=&publicacao=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=`; valores desconhecidos são ignorados. */
+/** Lê `?area=&tipo=&situacao=&publicacao=&busca=&registro=&item=&entidade=&visao=&material=&versao=&local=&termo=&aba=&proposta=&volta=`; valores desconhecidos são ignorados. */
 export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const area = params.get("area")
     const kind = params.get("tipo")
@@ -42,6 +50,8 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
     const material = params.get("material")
     const version = params.get("versao")
     const place = parsePlace(params.get("local"))
+    const section = params.get("aba")
+    const proposal = params.get("proposta")
     const opened = isMaterialId(material) ? material : null
     return {
         area: (PREPARATION_AREAS as readonly string[]).includes(area ?? "") ? (area as PreparationArea) : record ? "mundo" : opened ? "materiais" : PREPARATION_DEFAULT_AREA,
@@ -57,6 +67,10 @@ export function parsePreparation(params: URLSearchParams): PreparationLocation {
         version: opened && /^[1-9]\d{0,4}$/.test(version ?? "") ? Number(version) : null,
         place: opened && place ? formatPlace(place) : null,
         term: (params.get("termo") ?? "").slice(0, 100),
+        section: (STRUCTURE_SECTIONS as readonly string[]).includes(section ?? "") ? (section as StructureSection) : null,
+        // Fichas usam o id da entrada que vão virar; o que é do plano, o id do item do plano.
+        proposal: proposal && /^(?:[a-f0-9]{24}|[0-9a-f-]{36})$/.test(proposal) ? proposal : null,
+        fromProposal: !!opened && params.get("volta") === "proposta",
     }
 }
 
@@ -76,6 +90,9 @@ export function preparationQuery(location: PreparationLocation): string {
     if (location.version) params.set("versao", String(location.version))
     if (location.place) params.set("local", location.place)
     if (location.term) params.set("termo", location.term)
+    if (location.section) params.set("aba", location.section)
+    if (location.proposal) params.set("proposta", location.proposal)
+    if (location.fromProposal && location.material) params.set("volta", "proposta")
     return params.toString()
 }
 

@@ -84,7 +84,8 @@ export interface TimelineActions {
     open: (id: string | null, focus?: boolean) => void
     add: (kind: PlanKind, parentId: string | null, index?: number | null) => void
     branch: (id: string) => void
-    menu: (id: string, at: { x: number; y: number }) => void
+    /** Nulo quando só se lê: uma proposta, por exemplo, tem as ações em outro lugar. */
+    menu: ((id: string, at: { x: number; y: number }) => void) | null
     ask: (dialog: TimelineDialog) => void
     /** Itens com texto não salvo. */
     unsaved: ReadonlySet<string>

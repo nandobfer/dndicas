@@ -107,7 +107,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                     aria-haspopup="menu"
                     onClick={(event) => {
                         const box = event.currentTarget.getBoundingClientRect()
-                        menu(node.id, { x: box.left, y: box.bottom })
+                        menu?.(node.id, { x: box.left, y: box.bottom })
                     }}
                 >
                     Ações
