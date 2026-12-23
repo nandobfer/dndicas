@@ -3,6 +3,7 @@ import { rotate, worldToGrid, type Point } from "../maps/geometry"
 import type { Dimensions, Grid } from "../maps/schema"
 import { clusterPositions } from "../tokens/arrange"
 import { snapTokenPosition } from "../tokens/geometry"
+import type { Shape } from "../tokens/schema"
 import type { Segment } from "../barriers/schema"
 import type { Area } from "./schema"
 
@@ -14,6 +15,8 @@ export interface Piece {
     position: Point
     /** Lado, em casas. */
     size: number
+    /** Medidas do token que já existe, na mesa ou na preparação; sem ele, um quadrado de `size`. */
+    shape?: Pick<Shape, "size" | "rotation" | "circle">
     hero: boolean
     hidden: boolean
     lit: boolean
@@ -30,17 +33,26 @@ export interface Issue {
 }
 export const isProblem = (issue: Issue) => (PROBLEMS as readonly string[]).includes(issue.kind)
 
+/** Casas que o token ocupa em cada eixo da grade, com o tamanho e a rotação que ele tem. */
+export function footprint({ size: { width, height }, rotation, circle }: Pick<Shape, "size" | "rotation" | "circle">, grid: Pick<Grid, "rotation">): Shape["size"] {
+    const angle = ((rotation - grid.rotation) * Math.PI) / 180, c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle))
+    const along = (a: number, b: number) => Math.round((circle ? Math.hypot(a, b) : a + b) * 1e6) / 1e6
+    return { width: along(width * c, height * s), height: along(width * s, height * c) }
+}
+const measures = (piece: Pick<Piece, "size" | "shape">) => piece.shape?.size ?? { width: piece.size, height: piece.size }
+export const extentOf = (piece: Pick<Piece, "size" | "shape">, grid: Pick<Grid, "rotation">) => (piece.shape ? footprint(piece.shape, grid) : measures(piece))
+
 const EDGE = 1e-6
 /** Canto a canto não é sobreposição: a folga absorve só o arredondamento. */
-const apart = (a: Piece, b: Piece, grid: Grid) => {
-    const from = worldToGrid(grid, a.position), to = worldToGrid(grid, b.position), reach = (a.size + b.size) / 2 - 1e-3
-    return Math.abs(from.x - to.x) >= reach || Math.abs(from.y - to.y) >= reach
+export const apart = (a: Piece, b: Piece, grid: Grid) => {
+    const from = worldToGrid(grid, a.position), to = worldToGrid(grid, b.position), [one, two] = [extentOf(a, grid), extentOf(b, grid)]
+    return Math.abs(from.x - to.x) >= (one.width + two.width) / 2 - 1e-3 || Math.abs(from.y - to.y) >= (one.height + two.height) / 2 - 1e-3
 }
-/** Cantos do quadrado que o token ocupa, na rotação da grade. */
+/** Cantos da área que o token ocupa, na rotação da grade. */
 function corners(piece: Piece, grid: Grid) {
-    const half = (piece.size * grid.size) / 2
+    const { width, height } = extentOf(piece, grid)
     return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => {
-        const offset = rotate({ x: x! * half, y: y! * half }, grid.rotation)
+        const offset = rotate({ x: (x! * width * grid.size) / 2, y: (y! * height * grid.size) / 2 }, grid.rotation)
         return { x: piece.position.x + offset.x, y: piece.position.y + offset.y }
     })
 }
@@ -56,8 +68,8 @@ export function clearLine(from: Point, to: Point, walls: Walls) {
 }
 /** Alguma parte da criatura aparece de algum dos pontos: o centro ou o meio de um lado. */
 function seen(piece: Piece, from: readonly Point[], grid: Grid, walls: Walls) {
-    const half = piece.size * grid.size * 0.45
-    const targets = [[0, 0], [half, 0], [-half, 0], [0, half], [0, -half]].map(([x, y]) => ({ x: piece.position.x + x!, y: piece.position.y + y! }))
+    const { width, height } = extentOf(piece, grid), reach = grid.size * 0.45
+    const targets = [[0, 0], [width * reach, 0], [-width * reach, 0], [0, height * reach], [0, -height * reach]].map(([x, y]) => ({ x: piece.position.x + x!, y: piece.position.y + y! }))
     return from.some((eye) => targets.some((target) => clearLine(eye, target, walls)))
 }
 export const centerOf = (area: Area): Point => ({ x: area.at.x + area.width / 2, y: area.at.y + area.height / 2 })
@@ -72,12 +84,12 @@ export function checkPlacement({ pieces, areas, map, walls }: { pieces: readonly
     pieces.forEach((piece, i) => {
         const add = (kind: IssueKind, other?: string) => issues.push({ kind, key: piece.key, name: piece.name, ...(other ? { other } : {}) })
         if (corners(piece, grid).some((p) => p.x < -EDGE * grid.size || p.y < -EDGE * grid.size || p.x > map.width + EDGE * grid.size || p.y > map.height + EDGE * grid.size)) add("outside")
-        if (walls && restsOnWall({ position: piece.position, rotation: grid.rotation, circle: true, size: { width: piece.size, height: piece.size } }, grid.size, walls)) add("wall")
+        if (walls && restsOnWall({ position: piece.position, rotation: grid.rotation, circle: true, size: extentOf(piece, grid) }, grid.size, walls)) add("wall")
         // Uma vez por par, no segundo da lista.
         const other = pieces.slice(0, i).find((before) => !apart(before, piece, grid))
         if (other) add("overlap", other.name)
         if (grid.enabled && grid.snap) {
-            const at = snapTokenPosition(grid, piece.position, { width: piece.size, height: piece.size }, false)
+            const at = snapTokenPosition(grid, piece.position, measures(piece), false)
             if (Math.hypot(at.x - piece.position.x, at.y - piece.position.y) > grid.size * 0.05) add("offgrid")
         }
         for (const area of areas) if ((area.kind === "obstacle" || area.kind === "hazard") && inside(area, piece.position)) add(area.kind, area.name || undefined)

@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest"
 import { spatialIndex } from "@/features/campaigns/barriers/collision"
 import { assess, partyBudget, rate, suggest } from "@/features/campaigns/encounters/difficulty"
 import { dueWaves, editPlan, emptyPlan, entered, formation, inWave, stageOf, type EditContext } from "@/features/campaigns/encounters/lineup"
-import { checkPlacement, clearLine, isProblem, landings, spread, type Piece } from "@/features/campaigns/encounters/placement"
+import { checkPlacement, clearLine, footprint, isProblem, landings, spread, type Piece } from "@/features/campaigns/encounters/placement"
 import type { Area } from "@/features/campaigns/encounters/schema"
 import type { Hero, Unit } from "@/features/campaigns/encounters/types"
 import { initialGrid } from "@/features/campaigns/maps/schema"
 
-const hero = (level: number | null, over: Partial<Hero> = {}): Hero => ({ characterId: "a".repeat(24), name: "Lia", owner: "Ana", level, out: false, hp: { current: 10, max: 10 }, exhaustion: 0, conditions: [], position: null, tokenId: null, draftId: null, elsewhere: false, ...over })
+const hero = (level: number | null, over: Partial<Hero> = {}): Hero => ({ characterId: "a".repeat(24), name: "Lia", owner: "Ana", level, out: false, hp: { current: 10, max: 10 }, exhaustion: 0, conditions: [], position: null, size: 1, tokenId: null, draftId: null, elsewhere: false, ...over })
 const CAST = "11111111-1111-4111-8111-111111111111"
 const unit = (slot: number, xp: number | null = 50, over: Partial<Unit> = {}): Unit => ({ key: `${CAST}:${slot}`, castId: CAST, slot, name: "Goblin", npcId: String(slot).padStart(24, "b"), listed: true, out: false, waveId: null, side: "enemy", hidden: false, position: null, size: 1, kin: "monster:goblin", cr: xp === null ? null : "1/4", xp, hp: { current: 7, max: 7 }, conditions: [], lit: false, tokenId: null, draftId: null, veiled: false, elsewhere: false, ...over })
 const units = (count: number, xp = 50, over: Partial<Unit> = {}) => Array.from({ length: count }, (_, i) => unit(i + 1, xp, over))
@@ -124,6 +124,19 @@ describe("posições", () => {
         expect(kinds([piece("a", 25, 25), piece("b", 75, 25), piece("c", 75, 75)])).toEqual([])
         expect(kinds([piece("a", 25, 25), piece("b", 25, 25)])).toEqual(["b:overlap"])
         expect(kinds([piece("ogro", 100, 100, { size: 2 }), piece("a", 75, 75)])).toEqual(["a:overlap"])
+    })
+    it("o token que já existe ocupa o que mede, com a rotação dele", () => {
+        const shape = (width: number, height: number, rotation = 0, circle = false) => ({ size: { width, height }, rotation, circle })
+        expect(footprint(shape(1, 3), grid)).toEqual({ width: 1, height: 3 })
+        expect(footprint(shape(1, 3, 90), grid)).toEqual({ width: 3, height: 1 })
+        expect(footprint(shape(1, 3, 90), { rotation: 90 })).toEqual({ width: 1, height: 3 })
+        expect(footprint(shape(2, 2, 45, true), grid)).toEqual({ width: 2, height: 2 })
+        const long = (rotation: number) => piece("lança", 125, 125, { size: 3, shape: shape(1, 3, rotation) })
+        // Em pé, a lança cobre a casa de cima, e não a do lado; deitada, o contrário.
+        expect(kinds([long(0), piece("a", 125, 75), piece("b", 75, 125)])).toEqual(["a:overlap"])
+        expect(kinds([long(90), piece("a", 125, 75), piece("b", 75, 125)])).toEqual(["b:overlap"])
+        // Girar um token grande no lugar dele não o tira da casa.
+        expect(kinds([piece("ogro", 200, 200, { size: 3, shape: shape(2, 2, 45) })])).toEqual([])
     })
     it("encostar na parede vale; ficar em cima dela, não", () => {
         const walls = wall(100, 0, 100, 500)

@@ -3,7 +3,7 @@ import { isDeepStrictEqual as equal } from "node:util"
 import { DomainError } from "@/lib/api/route"
 import { Tokens, TokenOps, type Row } from "../models/tokens"
 import type { Token } from "../tokens/schema"
-import { reservedNpcs } from "./encounters/reserved"
+import { reservedTokens } from "./encounters/reserved"
 export const conflict = () => new DomainError(409, "O token ou a cena mudou. Confira a posição atual e tente novamente.")
 // Merge por campo: não reproduzir uma posição antiga ao publicar só uma mudança visual.
 export function mergeFields(base: Token | null, next: Token | null, current: Token | null) {
@@ -44,10 +44,10 @@ export async function sceneTokens(
     }
     if (action !== "duplicate" && action !== "activate") return
     const rows = await Tokens.find(filter).session(session).lean()
-    const reserved = await reservedNpcs(campaignId, sceneId, session)
+    const reserved = await reservedTokens(campaignId, sceneId, session)
     for (const row of rows) {
         const { value, conflict: collision } = prepared(row)
-        const held = value?.kind === "npc" && reserved.has(value.npcId)
+        const held = reserved(value, !!row.live)
         if (action === "duplicate") {
             if (value) {
                 const key = String(new Types.ObjectId())

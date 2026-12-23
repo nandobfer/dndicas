@@ -17,7 +17,7 @@ import { normal } from "../vision/schema"
 import { missing } from "./access"
 import { loadBarriers, projectBarriers } from "./barrier-scenes"
 import { userLabels } from "./dto"
-import { reservedNpcs } from "./encounters/reserved"
+import { reservedTokens } from "./encounters/reserved"
 import { floorAt } from "./floors/access"
 import { loadMaster } from "./materials/access"
 import { snapshot } from "./maps"
@@ -53,12 +53,12 @@ export const scenePreviewRoute = withRoute<{ id: string; sceneId: string }>(asyn
                 await MemberModel.find({ campaignId, status: "joined", role: { $ne: "owner" } }).session(session).lean(),
             ]
             // Como a publicação: quem um encontro reserva só aparece quando o mestre o leva para a mesa.
-            const reserved = await reservedNpcs(campaignId, params.sceneId, session)
+            const reserved = await reservedTokens(campaignId, params.sceneId, session)
             const campaign = await CampaignModel.findById(campaignId).select("table").session(session).lean()
             const onTable = !!campaign && !!floorAt(campaign, params.sceneId)
             const list = rows.flatMap((row) => {
                 const { value } = prepared(row)
-                return value && !(value.kind === "npc" && reserved.has(value.npcId) && !(onTable && row.live)) ? [value] : []
+                return value && !(reserved(value, !!row.live) && !(onTable && row.live)) ? [value] : []
             })
             const base = `/api/campaigns/${campaignId}/scenes/${params.sceneId}/tokens`
             const member = "memberId" in input ? input.memberId : POINT

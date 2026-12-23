@@ -106,6 +106,8 @@ export interface Hero {
     exhaustion: number
     conditions: string[]
     position: Point | null
+    /** Lado do token, em casas. */
+    size: number
     tokenId: string | null
     draftId: string | null
     /** Está em outro andar da mesa: não é trazido. */

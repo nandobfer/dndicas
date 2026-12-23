@@ -38,7 +38,7 @@ export function EncounterMap({ dto, actions, editable, running }: PanelProps & {
     const { scene, scenes, waves, areas, issues } = dto
     const markers = useMemo<Marker[]>(
         () => [
-            ...dto.heroes.filter((hero) => !hero.out).map((hero) => ({ key: hero.characterId, name: hero.name, size: 1, hero: true, waveId: null, hidden: false, position: hero.position })),
+            ...dto.heroes.filter((hero) => !hero.out).map((hero) => ({ key: hero.characterId, name: hero.name, size: hero.size, hero: true, waveId: null, hidden: false, position: hero.position })),
             ...dto.units.filter((unit) => unit.listed && !unit.out).map((unit) => ({ key: unit.key, name: dto.units.some((other) => other.castId === unit.castId && other.key !== unit.key) ? `${unit.name} ${unit.slot}` : unit.name, size: unit.size, hero: false, waveId: unit.waveId, hidden: unit.hidden, position: unit.position })),
         ],
         [dto.heroes, dto.units],

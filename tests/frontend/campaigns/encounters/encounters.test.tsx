@@ -56,7 +56,7 @@ const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", pri
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
 
 const goblin = (slot: number, over: Partial<Unit> = {}): Unit => ({ key: `${CAST}:${slot}`, castId: CAST, slot, name: "Goblin", npcId: `n${slot}`, listed: true, out: false, waveId: null, side: "enemy", hidden: false, position: null, size: 1, kin: "goblin", cr: "1/4", xp: 50, hp: { current: 7, max: 7 }, conditions: [], lit: false, tokenId: null, draftId: null, veiled: false, elsewhere: false, ...over })
-const hero = (n: number, over: Partial<Hero> = {}): Hero => ({ characterId: `h${n}`, name: `Herói ${n}`, owner: "Bruno", level: 1, out: false, hp: { current: 10, max: 10 }, exhaustion: 0, conditions: [], position: null, tokenId: null, draftId: null, elsewhere: false, ...over })
+const hero = (n: number, over: Partial<Hero> = {}): Hero => ({ characterId: `h${n}`, name: `Herói ${n}`, owner: "Bruno", level: 1, out: false, hp: { current: 10, max: 10 }, exhaustion: 0, conditions: [], position: null, size: 1, tokenId: null, draftId: null, elsewhere: false, ...over })
 const wave = (over = {}) => ({ id: W, name: "Reforço 1", trigger: "Quando o alarme tocar", round: 3, entryId: null, appliedAt: null, ...over })
 const area = { id: "55555555-5555-4555-8555-555555555555", kind: "party" as const, name: "", note: "", at: { x: 0, y: 0 }, width: 200, height: 200 }
 

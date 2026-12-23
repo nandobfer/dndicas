@@ -38,7 +38,7 @@ import { MonsterModel } from "@/features/monsters/models/monster"
 import { resetCast } from "../cast/mocks"
 import { add, P, plan } from "../plan/build"
 import { resetPreps } from "../session-prep/mocks"
-import { caller, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, addNpc, caller, link, read, setupWorld, world, type Handler } from "../world/fixture"
 import { audit, publish, state, U } from "../world/mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -408,6 +408,39 @@ describe("a cena publicada antes da hora (F2)", () => {
         await callWave(wave)
         expect((await goblins()).map((token) => token.id).sort()).toEqual(drafts)
     })
+    it("a outra cópia do token continua na preparação depois que uma delas entra", async () => {
+        const { keys } = await stage()
+        await edit({ type: "units", keys: [keys[0]!], patch: { hidden: true } })
+        await place()
+        const { npcId } = (await load()).units[0]!
+        const copies = async () => (await Tokens.find({ sceneId }).lean()).filter((row) => [row.live, row.draft].some((token) => token?.kind === "npc" && token.npcId === npcId))
+        const { id, draft } = (await copies())[0]!
+        const headers = new Headers({ "If-Match": String((await Scenes.findById(sceneId).lean())!.revision), "X-Operation": randomUUID() })
+        await tokenService(true, { id: world.id, sceneId, path: ["commands"] }, { method: "POST", headers, url: "https://local.invalid", json: async () => ({ action: "duplicate", targets: [{ id, revision: draft!.revision }] }) }, { id: U.gm })
+        expect((await copies()).map((row) => row.draft!.hidden)).toEqual([false, false])
+
+        await publishScene()
+        expect(await goblins()).toEqual([])
+        await start()
+        await publishScene()
+        const rows = await copies()
+        expect(rows.filter((row) => row.live).map((row) => row.live!.hidden)).toEqual([true])
+        expect(rows.filter((row) => !row.live)).toHaveLength(1)
+        expect(JSON.stringify(await board())).not.toContain("Goblin 1")
+        // Resolver sem revelar também não entrega a cópia.
+        await settle("retreat", false)
+        await publishScene()
+        expect(JSON.stringify(await board())).not.toContain("Goblin 1")
+        await settle(null, false)
+        await send("reveal", { operation: randomUUID(), keys: [keys[0]] }, (await load()).revision)
+        await publishScene()
+        expect((await goblins()).filter((token) => token.kind === "npc" && token.npcId === npcId)).toHaveLength(1)
+        expect(JSON.stringify(await board())).toContain("Goblin 1")
+        // Resolvido e já visto pelos jogadores, a cópia volta a seguir a publicação normal.
+        await settle("defeated", false)
+        await publishScene()
+        expect((await goblins()).filter((token) => token.kind === "npc" && token.npcId === npcId)).toHaveLength(2)
+    })
     it("a prévia como jogador e a cópia da cena também não entregam ninguém", async () => {
         await stage()
         await place()
@@ -464,6 +497,38 @@ describe("posições que ninguém marcou (F3)", () => {
         expect(await goblins()).toHaveLength(3)
         await callWave(wave, { accept: true })
         expect((await goblins()).at(-1)!.position).toEqual(cell(15, 15))
+    })
+})
+
+describe("o tamanho de verdade do token de personagem (F3)", () => {
+    const size = { width: 3, height: 3 }
+    it("a chegada automática sobre um token redimensionado pede aceite", async () => {
+        const { keys, wave } = await stage()
+        const entry = randomUUID()
+        await edit({ type: "area", area: { id: entry, kind: "entry", name: "", note: "", at: { x: 15 * initialGrid.size, y: 15 * initialGrid.size }, width: initialGrid.size, height: initialGrid.size } })
+        await edit({ type: "wave", wave: { id: wave, name: "Guardas", trigger: "", round: null, entryId: entry } })
+        await edit({ type: "positions", items: [{ key: keys[3]!, position: null }] })
+        await start()
+        const lia = (await live()).find((token) => token.kind === "character" && token.characterId === ana)!
+        await Tokens.updateOne({ id: lia.id }, { $set: { "live.position": cell(14, 15) } })
+        expect((await load()).problems.waves[wave]).toEqual([])
+        await Tokens.updateOne({ id: lia.id }, { $set: { "live.size": size } })
+        const now = await load()
+        expect(now.heroes.find((row) => row.characterId === ana)!.size).toBe(3)
+        expect(now.problems.waves[wave]).toEqual([{ kind: "overlap", key: keys[3], name: "Goblin 4", other: "Lia" }])
+        expect(await callWave(wave, {}, 409)).toMatchObject({ code: "PLACEMENT" })
+        await callWave(wave, { accept: true })
+    })
+    it("o personagem que só está na preparação entra com o tamanho que tem lá", async () => {
+        await stage()
+        await edit({ type: "positions", items: [{ key: ana, position: cell(9, 10) }] })
+        expect((await load()).problems.start).toEqual([])
+        const draft = { ...newToken({ kind: "character", characterId: ana, name: "Lia" }, "d".repeat(24), 1, cell(1, 1), 1), size }
+        await Tokens.create({ campaignId: world.id, sceneId, id: draft.id, live: null, base: null, draft })
+        expect((await load()).problems.start.some((issue) => issue.kind === "overlap")).toBe(true)
+        expect(await start({}, 409)).toMatchObject({ code: "PLACEMENT" })
+        await start({ accept: true })
+        expect((await live()).find((token) => token.id === draft.id)).toMatchObject({ size, position: cell(9, 10) })
     })
 })
 
@@ -534,6 +599,33 @@ describe("a confirmação vale para o que a janela mostrou (F5)", () => {
     })
 })
 
+describe("o aceite vale para quem ocupa a casa (F5)", () => {
+    const guard = (id: string, x: number, y: number) => ({ ...newToken({ kind: "npc", npcId: id, name: "Guarda" }, id, 1, cell(x, y), 1) })
+    const [one, two] = ["a1".repeat(12), "b2".repeat(12)] as [string, string]
+    const move = (id: string, x: number, y: number) => Tokens.updateOne({ id }, { $set: { "live.position": cell(x, y) } })
+    it("outro token de mesmo nome na mesma casa, ou o mesmo em outro ponto dela, pede nova conferência", async () => {
+        const { wave } = await stage()
+        await start()
+        await Tokens.create([guard(one, 13, 10), guard(two, 18, 18)].map((token) => ({ campaignId: world.id, sceneId, id: token.id, live: token })))
+        const seen = await load()
+        expect(seen.problems.waves[wave]).toMatchObject([{ kind: "overlap", other: "Guarda" }])
+        // Um token longe dali não invalida o que o mestre aceitou.
+        await move(two, 17, 18)
+        expect((await load()).stamps.waves[wave]).toBe(seen.stamps.waves[wave])
+
+        await move(one, 18, 18)
+        await move(two, 13, 10)
+        const now = await load()
+        expect(now.problems.waves[wave]).toEqual(seen.problems.waves[wave])
+        expect(now.revision).toBe(seen.revision)
+        expect(await callWave(wave, { accept: true, seen: seen.stamps.waves[wave] }, 409)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
+        await Tokens.updateOne({ id: two }, { $set: { "live.size": { width: 2, height: 2 } } })
+        expect(await callWave(wave, { accept: true, seen: now.stamps.waves[wave] }, 409)).toMatchObject({ code: "CONFIRMATION_CHANGED" })
+        expect((await goblins()).some((token) => token.name === "Goblin 4")).toBe(false)
+        await callWave(wave, { accept: true })
+    })
+})
+
 describe("reforço com ficha faltando (F8)", () => {
     it("não entra pela metade: espera a ficha, e então entram todos", async () => {
         const { keys, wave } = await stage()
@@ -574,5 +666,58 @@ describe("a versão em jogo no Escudo (F9)", () => {
         expect(await shield("outcome", { outcome: { kind: "defeated", note: "" }, endCombat: true }, shown.encounter.revision)).toMatchObject({ outcome: { kind: "defeated" }, combat: { status: "ended" } })
         await read(api(`${ONE}/${block}?play=${randomUUID()}`), 404)
         await read(api(`${ONE}/${block}?play=${opened.id}`, "GET", undefined, { as: U.A }), 403)
+    })
+    describe("com um NPC recorrente, de ficha vinculada", () => {
+        const row = async () => ((await read(script(ONE))) as SessionPrepDto).blocks.find((entry) => entry.id === block)!
+        /** Emboscada só do Varn, que já existe no mundo, iniciada e oculta na mesa. */
+        async function ambush() {
+            const npc = await addNpc("Varn"), entry = await addEntry({ title: "Varn" })
+            await read(link("npc", npc.id, { id: entry.id, revision: entry.revision }), 201)
+            block = randomUUID()
+            const participants = [{ id: randomUUID(), name: "Varn", ref: { type: "entry" as const, id: entry.id }, count: 1, role: "" }]
+            await read(script(`${ONE}/blocks`, "POST", { id: block, sceneId: P("Portão"), index: null, content: { ...emptyBlock("encounter", "Traição"), type: "combat", participants } }))
+            const { members } = (await read(cast(ONE))) as CastDto
+            expect(members.find((member) => member.name === "Varn")!.sheet.choice).toEqual({ kind: "linked", npcId: npc.id })
+            await edit({ type: "scene", sceneId })
+            const { play: opened } = (await read(play("", "POST", { sessionId: ONE }), 201)) as { play: { id: string } }
+            await start()
+            const shield = (action = "", body?: unknown, rev?: number) => read(api(`${ONE}/${block}${action && `/${action}`}?play=${opened.id}`, body ? "POST" : "GET", body, { rev })) as Promise<EncounterDto>
+            return { npc, opened, shield, key: (await load()).units[0]!.key }
+        }
+        const varn = async () => (await goblins()).find((token) => token.name === "Varn")!
+        it("remover o trecho em outra janela não o tira de quem o mestre pode revelar", async () => {
+            const { npc, opened, shield, key } = await ambush()
+            expect((await varn()).hidden).toBe(true)
+            await read(script(`${ONE}/blocks/${block}`, "POST", { type: "remove" }, { rev: (await row()).revision }))
+            for (let i = 0; i < 2; i++) await read(cast(ONE))
+            const seen = await shield()
+            expect(seen.units).toMatchObject([{ key, name: "Varn", npcId: npc.id, listed: true, veiled: true }])
+            await shield("reveal", { operation: randomUUID(), keys: [key] }, seen.revision)
+            expect((await varn()).hidden).toBe(false)
+
+            // Encerrada a partida, a linha que ninguém mais cita sai do Elenco, e a ficha fica.
+            await read(play(`${opened.id}/end`, "POST", {}))
+            expect(((await read(cast(ONE))) as CastDto).members.some((member) => member.name === "Varn")).toBe(false)
+            expect(await Npcs.findById(npc.id).lean()).toMatchObject({ active: true })
+        })
+        it("a linha que passa a citar outra pessoa não troca quem está em jogo", async () => {
+            const { npc, shield, key } = await ambush()
+            const other = await addNpc("Mira"), entry = await addEntry({ title: "Mira" })
+            await read(link("npc", other.id, { id: entry.id, revision: entry.revision }), 201)
+            const now = await row(), content = now.content as Extract<typeof now.content, { kind: "encounter" }>
+            await read(script(`${ONE}/blocks/${block}`, "POST", { type: "edit", content: { ...content, participants: [{ ...content.participants[0]!, name: "Mira", ref: { type: "entry", id: entry.id } }] } }, { rev: now.revision }))
+            for (let i = 0; i < 2; i++) await read(cast(ONE))
+            expect((await load()).units.filter((unit) => unit.listed)).toMatchObject([{ name: "Mira", npcId: other.id }])
+            expect((await shield()).units).toMatchObject([{ key, name: "Varn", npcId: npc.id, veiled: true }])
+        })
+        it("o trecho que volta ao roteiro reencontra a mesma linha", async () => {
+            const { key } = await ambush()
+            const now = await row(), content = now.content as Extract<typeof now.content, { kind: "encounter" }>
+            await read(script(`${ONE}/blocks/${block}`, "POST", { type: "edit", content: { ...content, participants: [] } }, { rev: now.revision }))
+            await read(cast(ONE))
+            await read(script(`${ONE}/blocks/${block}`, "POST", { type: "edit", content }, { rev: (await row()).revision }))
+            expect((await load()).units).toMatchObject([{ key, name: "Varn", listed: true }])
+            expect(await castMembers().countDocuments({ campaignId: world.id, name: "Varn" })).toBe(1)
+        })
     })
 })

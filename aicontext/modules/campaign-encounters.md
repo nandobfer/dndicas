@@ -30,6 +30,8 @@ são um token e um combatente só, e contam uma vez na dificuldade, no primeiro 
 - `placement.ts`: conferência das posições. **Problemas** (fora do mapa, sobre parede, sobreposto) pedem que o mestre confirme;
   **avisos** (fora da casa, em obstáculo ou área de risco, sem linha com o grupo, oculto mas à vista, oculto com luz) só informam.
   `landings` dá lugar a quem não tem posição: a entrada do grupo ou do reforço, ou o meio do mapa.
+  Criatura ou personagem com token, na mesa ou só na preparação, ocupa o que esse token mede, com a rotação dele (`footprint`). Só o
+  token que ainda vai ser criado usa o tamanho padrão.
 - `lineup.ts`: junta plano, elenco e mesa, aplica as edições (`editPlan`) e diz quem entra em cada momento.
 
 ## Servidor (`server/encounters/`)
@@ -38,7 +40,8 @@ são um token e um combatente só, e contam uma vez na dificuldade, no primeiro 
 nova no Perfix: é a mesma cobertura do elenco. Simulação de outro usuário recebe 404. Todo `POST` leva `If-Match` com a revisão vista.
 
 `?play=<partida>` é usado pelo Escudo: o encontro é lido na versão do roteiro que a partida usa. Remover ou mover o trecho no roteiro
-de agora não tira do mestre o encontro em jogo. Sem o parâmetro, vale o roteiro atual.
+de agora não tira do mestre o encontro em jogo. Sem o parâmetro, vale o roteiro atual. Os participantes também são os da versão em
+jogo: o elenco guarda quem ela cita (`played`, em `campaign-cast.md`), inclusive o NPC recorrente de ficha vinculada.
 
 | Pedido | O que faz |
 | --- | --- |
@@ -57,7 +60,8 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
 - `arrivalOf` (`load.ts`) calcula quem entra, onde e com que problemas, **já com os lugares automáticos**. A tela mostra e a transação
   grava exatamente isso: não calcule posição em outro ponto.
 - `seen` é a impressão (`stamps`) do que a janela mostrou: combate, cena publicada, quem entra, lugares e problemas. Se mudou, o
-  servidor responde `CONFIRMATION_CHANGED` e o mestre confere de novo. A rodada do combate não entra na impressão.
+  servidor responde `CONFIRMATION_CHANGED` e o mestre confere de novo. Na sobreposição entram o id, o lugar e o tamanho de quem ocupa a
+  casa: outro token de mesmo nome pede nova conferência. A rodada do combate e os tokens longe dali não entram na impressão.
 - O reforço entra inteiro ou não entra: com ficha faltando, a resposta é `SHEETS_MISSING`.
 - Quem está em outro andar não ganha um segundo token.
 - Com outro combate em curso, o servidor recusa (`COMBAT_OPEN`) até o mestre escolher entrar nele. Nunca encerra nem reinicia sozinho.
@@ -72,8 +76,10 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
   ser chamado, nem como oculto.
 - **Publicar a cena não mostra quem está reservado** (`reserved.ts`): fichas de um encontro desta cena que ainda não foram para a mesa
   continuam na preparação, mesmo que "Levar à cena" as tenha criado visíveis. Vale para publicar, duplicar e para a prévia como jogador.
-  `started.npcIds` guarda quem já entrou. Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token
-  que já estava à vista numa cena em jogo não some ao publicar de novo.
+  `started.npcIds` guarda quem já entrou, e o token que entrou é liberado; **outra cópia da mesma ficha, só na preparação, continua
+  nela**. As cópias voltam à publicação normal quando o encontro é resolvido e os jogadores já viram a criatura na cena.
+  Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token que já estava à vista numa cena em jogo
+  não some ao publicar de novo.
 - `campaigns.encounters.changed` vai só ao canal do mestre, com `{ campaignId }`. Auditoria e logs levam ação, contagens e códigos.
 - As áreas no mapa da mesa são desenhadas só no navegador do mestre (`encounters/areas.ts`). Não as leve para os desenhos da sala.
 
