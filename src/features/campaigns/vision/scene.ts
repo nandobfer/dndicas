@@ -1,5 +1,7 @@
 import type { Segment } from "../barriers/schema"
+import type { Drawing } from "../drawings/schema"
 import type { Point } from "../maps/geometry"
+import type { View } from "../tokens/schema"
 import { normal, type Ambient, type Light, type Sight, type Vision } from "./schema"
 
 /** Parede ou porta fechada, só com as coordenadas: `[ax, ay, bx, by]`. Não informa quais são portas secretas. */
@@ -17,12 +19,21 @@ export type SceneSource = {
     light?: Lamp
     sight?: Eye
 }
+/** Nova posição, durante um arraste, de uma fonte que o jogador não acompanha como token. */
+export type SourceMove = { key: string; position: Point }
+/** Token que entrou na visão durante um arraste. `lead`: ele acompanha um token do gesto do próprio jogador. */
+export type Revealed = View & Pick<SceneSource, "lead">
+/** O que só aparece enquanto houver um arraste em curso. Nada disto foi gravado. */
+export type Glimpse = { items: Revealed[]; drawings: Drawing[] }
 export type SceneView = { ambient: Pick<Ambient, "level" | "color" | "intensity">; sources: SceneSource[] }
 
 type Emitter = { id: string; groupId?: string; position: Point; rotation: number; missing?: boolean; light?: Light; sight?: Sight }
 
 export const encodeWalls = (segments: Segment[]) => segments.map(({ a, b }): Wall => [a.x, a.y, b.x, b.y])
 export const decodeWalls = (walls: Wall[]) => walls.map(([ax, ay, bx, by]): Segment => ({ a: { x: ax, y: ay }, b: { x: bx, y: by } }))
+
+/** Luz acesa do token. Fonte apagada, sem intensidade ou de ficha ausente não existe para o jogador. */
+export const litLamp = (t: Pick<Emitter, "light" | "missing">) => (t.light?.enabled && t.light.intensity && !t.missing ? t.light : undefined)
 
 /** Cena de um destinatário: todas as luzes acesas, porque o observador pode chegar a qualquer uma, e os olhos dele. */
 export function sceneView(
@@ -33,7 +44,7 @@ export function sceneView(
     keyOf: (id: string) => string,
 ): SceneView {
     const sources = items.flatMap((t): SceneSource[] => {
-        const lit = t.light?.enabled && t.light.intensity && !t.missing ? t.light : undefined,
+        const lit = litLamp(t),
             eye = observes(t.id) ? (t.sight ?? normal) : undefined
         if (!lit && !eye) return []
         const seen = ids.has(t.id),

@@ -1,9 +1,9 @@
 import { edit } from "../../table/editor/schema"
-import { tileCache, type PreviewRaster, type VisionMetrics } from "../vision-assets"
+import { tileCache, type VisionMetrics } from "../vision-assets"
 import { loggerFor } from "@/lib/logger"
-import { visibleVisual, visibleShape, type Perspective } from "../vision-projection"
+import { visibleVisual, visibleShape, type Perspective, type Sight } from "../vision-projection"
 import { fragments, memoryDelta } from "../../vision/reconciliation"
-import { sceneDelta } from "../../vision/scene"
+import { sceneDelta, type Glimpse, type Revealed } from "../../vision/scene"
 import { encodeDrawings } from "./vision-drawings"
 import { performance } from "node:perf_hooks"
 import { readBarrierGeometry } from "../barrier-scenes"
@@ -18,6 +18,8 @@ import { departures, shareTable, tableListeners, type TableNotice } from "../flo
 import { tokenService } from "../tokens"
 import { drawingService } from "../drawings"
 import { Gestures, advance, cutTrail, packet, staleCut } from "./gestures"
+import { Drags, type Lead } from "./drags"
+import { reveal } from "./glimpses"
 import type { Board, View } from "../../tokens/schema"
 import type { Drawing } from "../../drawings/schema"
 import { command } from "../../drawings/schema"
@@ -43,18 +45,14 @@ import type { SoundEvent, SoundView } from "../../sound/schema"
 
 type Identity = { id: string; realUserId: string; viewAs: string; expires: number; sessionVersion: unknown }
 type Scope = { id: string; sceneId: string; version: number; accessVersion: number }
-/** Intervalo mínimo para um gesto oculto renovar um recorte idêntico: acima da cadência de um gesto parado (500 ms) e abaixo da validade no cliente (1500 ms). */
-const LIGHT_RENEWAL = 800
+/** Intervalo mínimo entre duas buscas do que os arrastes em curso revelam. */
+const GLIMPSE_INTERVAL = 100
 type Peer = {
     gesturesSeen?: Map<string, string>
-    dragging?: Map<string, { connection: string; session: string; moved: (Position & { lead?: Lead })[]; hidden: boolean }>
-    rendering?: boolean
-    pendingLight?: () => Promise<void>
-    lightEpoch?: number
-    /** O último recorte provisório enviado, que mudou algum pixel e ainda precisa ser desfeito. */
-    lit?: { signature: string; text: string; at: number }
-    /** Um gesto que o destinatário acompanha pediu a prévia: ela sai mesmo idêntica, para não expirar no cliente. */
-    renewLight?: boolean
+    /** Percepção com os arrastes em curso, refeita quando a perspectiva ou algum arraste muda. */
+    sight?: { base: Perspective; version: number; view: Sight }
+    /** O que este destinatário recebeu por causa de um arraste ainda não gravado. */
+    glimpse?: Glimpse
     map?: { mapId: string; mapVersionId: string }
     visibleDrawings?: Drawing[]
     perspective?: Perspective
@@ -88,7 +86,6 @@ type Peer = {
     /** Ordem da última rolagem legível na entrada: as anteriores não são animadas. */
     diceSince: number
 }
-type Lead = { id: string; position: Point }
 type Position = Pick<View, "id" | "position" | "revision"> & Partial<Pick<View, "size" | "rotation">>
 function metrics(): VisionMetrics {
     return { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "process" }
@@ -148,8 +145,8 @@ async function execute(
           : drawingService(params, req, a, true))
     return (await response.json()).data
 }
-export function allowedPositions(board: Board, items: Position[]) {
-    return items.filter((i) => board.items.some((t) => t.id === i.id))
+export function allowedPositions(known: { id: string }[], items: Position[]) {
+    return items.filter((i) => known.some((t) => t.id === i.id))
 }
 async function open(s: Scope, first: Identity, remove: () => void) {
     let scale = 0,
@@ -164,7 +161,10 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         stamp = next
     }
     const peers = new Map<string, Peer>(),
-        gestures = new Gestures()
+        gestures = new Gestures(),
+        drags = new Drags()
+    let looked = 0,
+        looking: ReturnType<typeof setTimeout> | undefined
     /** Código de cada fonte de luz ou visão nesta sala: o id de um token oculto não sai do servidor. */
     const sourceKeys = new Map<string, string>()
     function sourceKey(id: string) {
@@ -433,9 +433,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     if (finishing) committing.delete(finishing)
                     settle()
                     pending--
-                    if (spatial && --spatialWrites === 0 && !closed) {
-                        for (const [peer, q] of peers) if (q.pendingLight && valid(q)) drainLights(peer, q)
-                    }
+                    if (spatial) spatialWrites--
                 })
         },
         () => {
@@ -447,34 +445,72 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             tableListeners.delete(relayed)
             departures.delete(depart)
             clearInterval(lifetime.timer)
+            clearTimeout(looking)
             tiles.dispose()
             remove()
         },
     )
     const log = loggerFor({ module: "campaign-vision", campaignId: s.id })
-    function clearLight(p: Peer) {
-        p.lightEpoch = (p.lightEpoch ?? 0) + 1
-        p.pendingLight = undefined
-        const hadPreview = !!p.lit
-        p.lit = undefined
-        p.renewLight = false
-        p.dragging?.clear()
-        return hadPreview
+    /** Percepção do destinatário com os arrastes em curso. Sem perspectiva própria, ele é o mestre e vê tudo. */
+    function sight(q: Peer): Sight | undefined {
+        const base = (q.shown ?? q).perspective
+        if (!base) return
+        if (q.sight?.base !== base || q.sight.version !== drags.version)
+            q.sight = { base, version: drags.version, view: base.during(drags.moves()) ?? base }
+        return q.sight.view
     }
-    /** Só desfaz um recorte já enviado: um vazio avulso denunciaria o movimento de uma luz oculta sem efeito na tela. */
-    function endLight(id: string, p: Peer) {
-        if (!p.lit) return
-        p.lit = undefined
-        link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
+    /** Tokens e desenhos que só aparecem por causa dos arrastes em curso. */
+    function glimpseOf(q: Peer): Glimpse | undefined {
+        const view = sight(q)
+        if (!view || !q.perspective) return
+        const own = new Map(drags.get(q.member)?.moved.map((t) => [t.id, t]))
+        const items = view.revealed().map(({ groupId: _, ...t }): Revealed => {
+            // Quem arrasta não recebe os próprios quadros: o acompanhante revelado segue o token que o conduz.
+            const lead = own.get(t.id)?.lead
+            return lead ? { ...t, lead: { id: lead.id, offset: add(t.position, lead.position, -1) } } : t
+        })
+        if (!q.as)
+            reveal(
+                { campaignId: s.id, sceneId: s.sceneId },
+                q.member,
+                items.map((t) => t.id),
+            )
+        const known = new Set(q.visibleDrawings)
+        const shapes = view === q.perspective ? [] : [...drawings.values()].filter((d) => !known.has(d) && visibleShape(view, d.shape))
+        return items.length || shapes.length ? { items, drawings: shapes } : undefined
     }
-    function pruneLights(id: string, p: Peer) {
-        if (!p.dragging?.size) return false
-        let removed = false
-        for (const [member, drag] of p.dragging) {
-            const gesture = gestures.current.get(member)
-            const sender = peers.get(drag.connection)
-            if (
-                sender &&
+    /** A posição de um token revelado em movimento segue pelos quadros: só a entrada ou saída de algo pede envio. */
+    const glimpseSignature = (glimpse?: Glimpse) =>
+        JSON.stringify([glimpse?.items.map(({ position: _, ...t }) => t) ?? [], glimpse?.drawings.map((d) => [d.id, d.revision]) ?? []])
+    function sendGlimpse(id: string, q: Peer, glimpse?: Glimpse) {
+        const same = glimpseSignature(q.glimpse) === glimpseSignature(glimpse)
+        q.glimpse = glimpse
+        if (same) return
+        const text = JSON.stringify(glimpse ?? { items: [], drawings: [] })
+        for (let i = 0; i < text.length; i += 32000)
+            link.send(id, { type: "glimpse", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
+    }
+    function look() {
+        clearTimeout(looking)
+        looking = undefined
+        looked = Date.now()
+        // Uma reconstrução em curso leva o revelado no próprio lote.
+        for (const [id, q] of peers) if (!closed && valid(q) && q.perspective && !q.shown) sendGlimpse(id, q, glimpseOf(q))
+    }
+    /** No máximo uma busca por intervalo, sempre com uma última na posição final. */
+    function lookSoon() {
+        if (looking) return
+        const wait = looked + GLIMPSE_INTERVAL - Date.now()
+        if (wait <= 0) look()
+        else looking = setTimeout(look, wait)
+    }
+    /** Encerra os arrastes expirados, substituídos, de quem saiu ou de quem entrou em "Ver como". */
+    function pruneDrags() {
+        const removed = drags.prune((member, drag) => {
+            const gesture = gestures.current.get(member),
+                sender = peers.get(drag.connection)
+            return (
+                !!sender &&
                 valid(sender) &&
                 !sender.as &&
                 gesture?.connection === drag.connection &&
@@ -482,135 +518,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 !gesture.cancelled &&
                 gesture.until > Date.now()
             )
-                continue
-            p.dragging.delete(member)
-            removed = true
-        }
-        if (removed) renderLights(id, p)
-        return removed
-    }
-    function previewLight(
-        id: string,
-        p: Peer,
-        member: string,
-        connection: string,
-        session: string,
-        moved?: Position[],
-        leads?: Map<string, Lead>,
-    ) {
-        const view = p.perspective
-        if (!view) return
-        pruneLights(id, p)
-        if (!moved?.length) return
-        const active = (p.dragging ??= new Map())
-        const visible = moved
-            .map((move) => ({ ...move, lead: leads?.get(move.id) }))
-            .filter((move) => view.movingLight({ ...move, sender: member }))
-        if (visible.length) {
-            const hidden = !visible.some((move) => view.followed({ ...move, sender: member }))
-            active.set(member, { connection, session, moved: visible, hidden })
-            if (!hidden) p.renewLight = true
-        } else if (!active.delete(member)) return
-        renderLights(id, p, !visible.length)
-    }
-    function renderLights(id: string, p: Peer, invalidate = true) {
-        const view = p.perspective,
-            active = p.dragging
-        if (!view || !active) return
-        if (invalidate) p.lightEpoch = (p.lightEpoch ?? 0) + 1
-        if (!active.size) {
-            p.pendingLight = undefined
-            return endLight(id, p)
-        }
-        const epoch = p.lightEpoch,
-            queued = performance.now()
-        p.pendingLight = async () => {
-            if (pruneLights(id, p)) return
-            const measured = metrics()
-            measured.queueMs = performance.now() - queued
-            const drags = [...active]
-            const compose = (list: typeof drags) =>
-                view.preview(list.flatMap(([sender, drag]) => drag.moved.map((move) => ({ ...move, sender })))) ?? view.lights
-            // Só o recorte da composição candidata fica na memória, ainda sem compressão, para ser reaproveitado no envio.
-            let raster: PreviewRaster | undefined
-            const crop = (list: typeof drags, frame?: Perspective["lights"][]) =>
-                tiles.raster(view, compose(list), Object.keys(p.tiles ?? {}), measured, frame, raster)
-            const halted = () => {
-                if (closed || !valid(p) || peers.get(id) !== p || p.perspective !== view || p.lightEpoch !== epoch) return true
-                // Um comando pode começar durante o recorte. Recalcule quando a fila liberar a entrega.
-                if (spatialWrites) {
-                    renderLights(id, p, false)
-                    return true
-                }
-                return pruneLights(id, p)
-            }
-            // Repetir o mesmo recorte a cada quadro de um gesto oculto denunciaria o movimento.
-            const recent = () => !p.renewLight && !!p.lit && Date.now() - p.lit.at < LIGHT_RENEWAL
-            let effective = drags,
-                text: string
-            // Um gesto oculto que não muda a composição dos demais fica fora: a caixa dele mudaria a grade do recorte.
-            // Compare com e sem ele, e não o gesto sozinho: duas luzes sobrepostas só escurecem a área se ambas saírem.
-            // Função própria: no corpo do laço, o recorte descartado ficaria retido durante os próximos `await`.
-            const weigh = async (drag: (typeof drags)[number]) => {
-                const rest = effective.filter((other) => other !== drag)
-                const frame = [compose(effective), compose(rest)]
-                raster = await crop(effective, frame)
-                const without = await crop(rest, frame)
-                if (raster.signature !== without.signature) return
-                effective = rest
-                raster = without
-            }
-            try {
-                if (drags.length > 1) for (const drag of drags.filter(([, d]) => d.hidden)) await weigh(drag)
-                raster = await crop(effective)
-                if (halted()) return
-                // Pixels iguais aos do último envio: nada a comprimir, só a renovar se for a hora.
-                const same = p.lit?.signature === raster.signature ? p.lit : undefined
-                if (same && recent()) return
-                text = same?.text ?? JSON.stringify(await tiles.encode(raster, measured))
-            } catch (error) {
-                // A prévia é descartável: sem ela, o gesto segue e a reconstrução ao soltar entrega a luz.
-                log.warn({ err: error }, "campaign.vision.light-failed")
-                return
-            }
-            if (halted()) return
-            // A compressão pode igualar pixels quase idênticos.
-            if (p.lit?.text === text && recent()) return
-            const sending = performance.now(),
-                count = Object.keys(raster.parts).length
-            p.renewLight = false
-            if (!count) endLight(id, p)
-            else {
-                p.lit = { signature: raster.signature, text, at: Date.now() }
-                for (let i = 0; i < text.length; i += 32000)
-                    link.send(id, { type: "terrain-preview", first: i === 0, last: i + 32000 >= text.length, chunk: text.slice(i, i + 32000) })
-            }
-            log.info(
-                measurement({
-                    ...measured,
-                    tiles: count,
-                    sendMs: performance.now() - sending,
-                    bytes: Buffer.byteLength(text),
-                }),
-                "campaign.vision.light",
-            )
-        }
-        drainLights(id, p)
-    }
-    function drainLights(id: string, p: Peer) {
-        if (p.rendering || spatialWrites) return
-        p.rendering = true
-        void (async () => {
-            try {
-                while (p.pendingLight && !spatialWrites && !closed && peers.get(id) === p) {
-                    const run = p.pendingLight
-                    p.pendingLight = undefined
-                    await run()
-                }
-            } finally {
-                p.rendering = false
-            }
-        })().catch(() => link.close())
+        })
+        if (removed) look()
     }
     const drawings = new Map<string, Drawing>(),
         meta = link.doc.getMap("metadata")
@@ -629,7 +538,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     function drop(id: string) {
         watching.delete(id)
         peers.delete(id)
-        for (const [peer, q] of peers) pruneLights(peer, q)
+        pruneDrags()
         gestures.orders.delete(id)
         link.revoke(id)
         roster()
@@ -672,10 +581,12 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                       style: { color: shape.color, opacity: shape.opacity, stroke: shape.stroke },
                   }
                 : { kind: "preview", shape }
-        if (p.perspective && !visibleShape(p.perspective, shape)) return
-        const recipients = [...peers].filter(
-            ([, q]) => valid(q) && q.member !== p.member && (!q.perspective || visibleShape(q.perspective, shape)),
-        )
+        const from = sight(p)
+        if (from && !visibleShape(from, shape)) return
+        const recipients = [...peers].filter(([, q]) => {
+            const view = sight(q)
+            return valid(q) && q.member !== p.member && (!view || visibleShape(view, shape))
+        })
         for (const [peer] of recipients)
             link.send(peer, { type: "finishing", member: p.member, operation: m.operation, session, sequence, visual, ...(name ? { name } : {}) })
         return () => {
@@ -714,7 +625,6 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     /** `ready`: chamado quando o quadro autoritativo do destinatário está calculado, antes de esperar os recortes. */
     async function rebuild(id: string, p: Peer, operation?: string, scene?: RoomScene, drawingSequence?: number, ready?: () => void) {
         p.names?.clear()
-        const hadPreview = clearLight(p)
         const previous = p.generation ? p.board : undefined
         const started = performance.now()
         const oldView = p.perspective
@@ -787,10 +697,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         p.board = board
         if (p.spatial === board) p.spatial = undefined
         p.shown = undefined
-        if (!board.vision) {
-            if (hadPreview) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
-            return deliver(id, p)
-        }
+        if (!board.vision) return deliver(id, p)
         const removed = Object.keys(p.tiles ?? {}).filter((k) => !next[k])
         const diff = Object.fromEntries(Object.entries(next).filter(([k, v]) => p.tiles?.[k] !== v))
         p.tiles = next
@@ -806,6 +713,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
         const lostDrawing = changed && p.visibleDrawings?.some((old) => !visible.some((d) => d.id === old.id))
         p.visibleDrawings = visible
         const document = changed ? encodeDrawings(visible) : undefined
+        // Um arraste em curso continua revelando o mesmo, agora sobre o estado novo.
+        const glimpse = glimpseOf(p)
         const byId = new Map(previous?.items.map((t) => [t.id, t]))
         const replace = previous?.vision?.as !== board.vision.as
         const items = replace ? board.items : board.items.filter((t) => JSON.stringify(byId.get(t.id)) !== JSON.stringify(t))
@@ -822,11 +731,9 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             JSON.stringify(previous.vision) === JSON.stringify(board.vision) &&
             JSON.stringify(previous.passages) === JSON.stringify(board.passages) &&
             !operation
-        ) {
-            // Sem nova perspectiva, a prévia precisa de uma limpeza explícita.
-            if (hadPreview) link.send(id, { type: "terrain-preview", chunk: "{}", last: true, first: true })
-            return
-        }
+        )
+            return sendGlimpse(id, p, glimpse)
+        p.glimpse = glimpse
         const generation = ++p.generation
         p.gesturesSeen?.clear()
         const batch = {
@@ -845,6 +752,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             order,
             revoked,
             document,
+            glimpse: p.glimpse,
             operation,
             revision: Number(meta.get("revision")),
         }
@@ -980,6 +888,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             // Cursores à espera do nome não podem sair depois da troca de perspectiva.
             p.cursorSequence = (p.cursorSequence ?? 0) + 1
             p.as = m.member
+            pruneDrags()
             await rebuild(id, p)
             p.active = true
             await distribute(id)
@@ -1007,7 +916,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                         link.send(peer, {
                             type: "cursor",
                             id,
-                            point: point && q.perspective && !q.perspective.sees(point) ? null : point,
+                            point: point && sight(q)?.sees(point) === false ? null : point,
                             ...(name ? { name } : {}),
                         })
             }
@@ -1140,7 +1049,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                                 q.member !== p.member &&
                                 !result.updates.some(
                                     ({ id, after }: { id: string; after?: Drawing }) =>
-                                        q.visibleDrawings?.some((d) => d.id === id) || (after && visibleShape(q.perspective!, after.shape)),
+                                        [q.visibleDrawings, q.glimpse?.drawings].some((list) => list?.some((d) => d.id === id)) ||
+                                        (after && visibleShape(sight(q)!, after.shape)),
                                 )
                             )
                                 return
@@ -1190,7 +1100,7 @@ async function open(s: Scope, first: Identity, remove: () => void) {
             const name = await acting(p, m.as).promise
             if (closed || peers.get(id) !== p) return
             const session = gestures.reserve(p.member, id, m.requestId, m.order, Date.now(), name)
-            if (session) for (const [peer, q] of peers) pruneLights(peer, q)
+            if (session) pruneDrags()
             if (session) link.send(id, { type: "reserved", requestId: m.requestId, session, ...(name ? { name } : {}) })
             return
         }
@@ -1246,10 +1156,13 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                     moved.push(place(t))
                 }
         } else if (value && ((value.kind === "focus" && !p.owner) || (value.kind === "preview" && value.shape.text))) return
-        const authorized = (q: Peer) => q.shown ?? { board: q.board, perspective: q.perspective }
+        const dragging = moved && value && "action" in value && value.action === "move"
+        // O revelado sai antes do quadro: ele traz o token que o quadro move e, no fim, some antes de voltar à origem.
+        if (dragging) {
+            drags.set(p.member, { connection: id, session: m.session, moved: moved!.map((t) => ({ ...t, lead: leads.get(t.id) })) })
+            lookSoon()
+        } else if (!value && drags.end(p.member)) look()
         for (const [peer, q] of peers) {
-            if (valid(q) && q.perspective && ((moved && value && "action" in value && value.action === "move") || !value))
-                previewLight(peer, q, p.member, id, m.session, moved, leads)
             if (!valid(q) || q.member === p.member) continue
             if (q.revalidating) {
                 // O encerramento de um gesto que este destinatário já vê espera a aprovação; o resto não sai.
@@ -1257,23 +1170,28 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 if (shown) (q.heldEnds ??= new Map()).set(p.member, { session: shown, sequence: m.sequence })
                 continue
             }
-            const view = authorized(q).perspective
-            const items = moved && allowedPositions(authorized(q).board, moved).filter((t) => !view || view.sees(t.position))
+            const view = sight(q)
+            const known = moved && allowedPositions([...(q.shown ?? q).board.items, ...(q.glimpse?.items ?? [])], moved)
+            const items = view ? known?.filter((t) => view.shows(t.id, t.position)) : known
+            const unseen = (t: Position) => !items!.some((i) => i.id === t.id)
+            // Um token que sai da visão some até o fim do gesto; a luz dele, ou a de um token oculto, segue sem identificação.
+            const gone = dragging && view ? known!.filter(unseen).map((t) => t.id) : [],
+                sources =
+                    dragging && view
+                        ? moved!.filter((t) => unseen(t) && view.emits(t.id)).map((t) => ({ key: sourceKey(t.id), position: t.position }))
+                        : []
+            const shows = !items || items.length || gone.length || sources.length
             let session = m.session
-            if (!value || (items && !items.length)) {
+            if (!value || !shows) {
                 // Outra aba pode ter substituído o gesto sem ficar visível para este destinatário.
                 const shown = q.gesturesSeen?.get(p.member)
                 if (!shown) continue
                 session = shown
                 q.gesturesSeen?.delete(p.member)
             }
-            if (
-                value &&
-                "kind" in value &&
-                ((view && !visibleVisual(view, value)) || (authorized(p).perspective && !visibleVisual(authorized(p).perspective!, value)))
-            )
-                continue
-            if (!pulse && value && (!items || items.length)) (q.gesturesSeen ??= new Map()).set(p.member, session)
+            const from = sight(p)
+            if (value && "kind" in value && ((view && !visibleVisual(view, value)) || (from && !visibleVisual(from, value)))) continue
+            if (!pulse && value && shows) (q.gesturesSeen ??= new Map()).set(p.member, session)
             const name = gestures.current.get(p.member)?.name
             link.send(peer, {
                 type: "frame",
@@ -1281,6 +1199,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
                 session,
                 sequence: m.sequence,
                 items,
+                ...(gone.length ? { gone } : {}),
+                ...(sources.length ? { sources } : {}),
                 visual: moved ? undefined : value,
                 ...(name && !moved ? { name } : {}),
             })
@@ -1308,8 +1228,8 @@ async function open(s: Scope, first: Identity, remove: () => void) {
     lifetime.timer = setInterval(() => {
         if (peers.size) idle = Date.now()
         if (Date.now() - idle > 35000) link.close()
+        pruneDrags()
         for (const [id, p] of peers) {
-            pruneLights(id, p)
             if (p.actor.expires <= Date.now() || (!p.active && p.until <= Date.now()) || Date.now() - p.checked >= 10000) drop(id)
             else if (Date.now() - p.checked >= 5000) void verify(p).catch(() => drop(id))
         }

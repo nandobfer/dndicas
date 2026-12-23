@@ -1,5 +1,6 @@
 import type { Board } from "../tokens/schema"
 import type { Manifest } from "../exploration/schema"
+import type { Glimpse } from "./scene"
 export function memoryDelta(before: Manifest | undefined, next: Manifest | undefined) {
     if (!before || !next || before.scope !== next.scope) return next
     const parts = Object.fromEntries(Object.entries(next.parts).filter(([k, v]) => before.parts[k] !== v))
@@ -18,6 +19,8 @@ export type Batch = {
     revoked?: string[]
     operation?: string
     revision: number
+    /** Substitui o que estava revelado: o lote vale também para os arrastes em curso. */
+    glimpse?: Glimpse
 }
 export type Fragment = { type: "perspective"; generation: number; index: number; total: number; chunk: string }
 export function fragments(batch: Batch, generation: number) {

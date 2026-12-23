@@ -80,14 +80,9 @@ export function sampler({ observers, lights, base, tone }: Fields, owner = false
         return [red * v, green * v, blue * v, 0]
     }
 }
-export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
-    const tree = spatialIndex(segments),
-        unit = grid.size / grid.distance
-    const observers = observerFields(items, tree, unit, member, ambient.shared)
-    const lights = lightFields(items, tree, unit)
-    const base = ambientBase(ambient),
-        tone = rgb(ambient.color)
-    const sample = sampler({ observers, lights, base, tone }, owner)
+/** O que `member` percebe com estes campos de visão e luz. */
+export function perceive(fields: Fields, member: string, owner = false) {
+    const sample = sampler(fields, owner)
     const sees = (p: Point) => !!sample(p)
     function path(points: Point[]) {
         let budget = 16384
@@ -99,12 +94,21 @@ export function perception(items: Source[], segments: Segment[], grid: Grid, amb
         }
         return true
     }
-    const ids = new Set(
-        items
-            .filter((t) => owner || (t.public && ((t.kind === "character" && member === t.responsible) || sees(t.position))))
-            .map((t) => t.id),
-    )
-    return { ids, sample, sees, path, observers, lights, base, tone, empty: !owner && !observers.length }
+    /** O token aparece com o centro em `position`. O próprio personagem aparece mesmo no escuro. */
+    const finds = (t: Source, position = t.position) =>
+        owner || (t.public && ((t.kind === "character" && member === t.responsible) || sees(position)))
+    return { sample, sees, path, finds }
+}
+export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
+    const tree = spatialIndex(segments),
+        unit = grid.size / grid.distance
+    const observers = observerFields(items, tree, unit, member, ambient.shared)
+    const lights = lightFields(items, tree, unit)
+    const base = ambientBase(ambient),
+        tone = rgb(ambient.color)
+    const view = perceive({ observers, lights, base, tone }, member, owner)
+    const ids = new Set(items.filter((t) => view.finds(t)).map((t) => t.id))
+    return { ids, ...view, observers, lights, base, tone, empty: !owner && !observers.length }
 }
 export function falloff(r: number, bright: number, radius: number) {
     if (r <= bright) return 1 - (0.22 * r) / Math.max(1, bright)

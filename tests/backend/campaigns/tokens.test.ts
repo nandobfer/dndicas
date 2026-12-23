@@ -21,6 +21,7 @@ import { NextRequest } from "next/server"
 import { DomainError } from "@/lib/api/route"
 import { closers } from "@/features/hocuspocus/server/lifecycle"
 import { Gestures } from "@/features/campaigns/server/realtime/gestures"
+import { reveal } from "@/features/campaigns/server/realtime/glimpses"
 import { GESTURE_TTL } from "@/features/campaigns/table/gestures"
 import { CampaignModel, MemberModel } from "@/features/campaigns/models"
 import { Scenes } from "@/features/campaigns/models/scenes"
@@ -1002,6 +1003,25 @@ it("revoga a imagem quando a visibilidade muda durante a abertura do arquivo", a
     m.actor = "p"
     expect((await call(undefined, { path: [items[0].id, "image"] })).status).toBe(404)
     expect(cancel).toHaveBeenCalledOnce()
+})
+it("entrega a imagem do token fora da visão só enquanto um arraste o revela, e nunca a de um token oculto", async () => {
+    await call(add({ kind: "npc", name: "Pet", npcId }))
+    const [token] = (await read()).items,
+        scope = { campaignId: id, sceneId }
+    m.get.mockImplementation(async () => ({ body: new Response("png").body, contentType: "image/png" }))
+    m.actor = "p"
+    const status = async () => (await call(undefined, { path: [token.id, "image"] })).status
+    expect((await read()).items).toEqual([])
+    expect(await status()).toBe(404)
+    reveal(scope, oid(), [token.id])
+    expect(await status()).toBe(404)
+    reveal(scope, responsible, [token.id])
+    expect(await status()).toBe(200)
+    await Tokens.updateOne({ ...scope, id: token.id }, { "live.hidden": true })
+    expect(await status()).toBe(404)
+    await Tokens.updateOne({ ...scope, id: token.id }, { "live.hidden": false })
+    reveal(scope, responsible, [])
+    expect(await status()).toBe(404)
 })
 it("não aceita publicar uma posição conflitante e permite manter a versão da mesa", async () => {
     await call(add())
