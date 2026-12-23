@@ -6,7 +6,7 @@ import { logger } from "@/lib/logger"
 import { jsonOf } from "../../../analysis/schema"
 import { ASSEMBLY_LIMITS as L, readingAnswerSchema } from "../../../atlas/assembly-schema"
 import { AtlasNodes } from "../../../models/atlas"
-import { atlasPages, type AtlasPageDoc } from "../../../models/atlas-assembly"
+import { atlasPages, placementId, placements, type AtlasPageDoc } from "../../../models/atlas-assembly"
 import { Maps, MapAssets, MapVersions } from "../../../models/maps"
 import { clampRect } from "../../../scene-prep/edit"
 import { FULL, NO_EDIT, type ImageEdit } from "../../../scene-prep/schema"
@@ -68,11 +68,12 @@ async function mapFromPage(page: AtlasPageDoc): Promise<{ map: NonNullable<Atlas
     return null
 }
 
-/** Antes de pagar: o lugar ainda precisa deste mapa? */
-async function needed(page: AtlasPageDoc, known: Awaited<ReturnType<typeof mapFromPage>>) {
-    if (!page.entryId) return !!page.name
+/** Antes de pagar: o lugar ainda precisa deste mapa? `doubt`: ele não está no atlas, mas o mestre também não o tirou. */
+async function needOf(page: AtlasPageDoc, known: Awaited<ReturnType<typeof mapFromPage>>): Promise<"read" | "none" | "doubt"> {
+    if (!page.entryId) return page.name ? "read" : "none"
     const node = await AtlasNodes.findOne({ campaignId: page.campaignId, entryId: page.entryId }).select("mapId masterVersionId").lean()
-    return !!node && (!node.mapId || node.masterVersionId === known?.map.versionId)
+    if (!node) return (await placements().findOne({ _id: placementId(page.campaignId, page.entryId) }, { projection: { removed: 1 } }))?.removed ? "none" : "doubt"
+    return !node.mapId || node.masterVersionId === known?.map.versionId ? "read" : "none"
 }
 
 export async function readMaps(job: AssemblyJob) {
@@ -120,8 +121,9 @@ async function editOf(page: AtlasPageDoc): Promise<ImageEdit | null> {
 async function readMap(job: AssemblyJob, page: AtlasPageDoc, settings: Inspector | null): Promise<boolean> {
     const { _id: campaignId, ownerId } = job.doc
     const known = await mapFromPage(page)
-    if (!(await needed(page, known))) {
-        await save(page, { state: "none" })
+    const need = await needOf(page, known)
+    if (need !== "read") {
+        await save(page, { state: need })
         return true
     }
     if (!page.reading && (!settings || job.doc.budget <= 0)) return false

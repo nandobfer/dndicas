@@ -1,4 +1,3 @@
-import type { AtlasLevel } from "../../../atlas/constants"
 import type { ClientSession } from "mongoose"
 import { ASSEMBLY_LIMITS as L } from "../../../atlas/assembly-schema"
 import { JournalEntries, type JournalEntryDoc } from "../../../models/journal"
@@ -112,5 +111,3 @@ export async function loadMapPages(campaignId: string): Promise<MapPage[]> {
             .map((row) => ({ materialId: doc._id, version: own!.version!, page: row.n, title: doc.title, label: row.label, description: row.visual!.description, headings: (row.headings ?? []).map((heading) => heading.title), text: line(row.text ?? "").slice(0, 400) }))
     })
 }
-
-export type LevelOf = ReadonlyMap<string, AtlasLevel | null>
