@@ -315,7 +315,10 @@ describe("DND-74 — Conversar com o Mestre", () => {
     it("a mensagem é conversa fora da mesa: identificada pelo usuário, vista por todos e válida em qualquer fase", async () => {
         const { id, owner, player } = await activeTable()
         await start(id, owner)
-        // Turno do mestre aguardando testes: a conversa continua liberada e não mexe no turno.
+        // Turno do mestre aguardando testes: a conversa continua liberada e não mexe no turno. Com o teste pendente: sem
+        // ele, a leitura da mesa retoma a narração assim que a fila fica ociosa.
+        const member = (await MaddoxCampaignMemberModel.findOne({ campaignId: id, userId: player }).lean())!
+        await MaddoxCampaignMessageModel.create({ campaignId: id, turnNumber: 1, phase: "master", kind: "check", memberId: member._id, userId: player, check: { round: 0, kind: "ability", ability: "wisdom", dc: 10 } })
         await MaddoxCampaignModel.updateOne({ _id: id }, { $set: { "turn.phase": "master", "turn.awaitingChecks": true } })
         const state = await reminders.submitTalk(id, { texto: "O que tem no chão?" }, player)
         await waitForCampaignIdle(id)
