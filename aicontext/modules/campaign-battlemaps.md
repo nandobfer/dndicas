@@ -3,7 +3,7 @@
 ## Uso
 
 1. Em **Integrações → Agentes → Battlemaps**, ligue a chave **Planta por IA** e escolha um modelo de texto. Em **Detecção e conferência por IA** (opcional), escolha um modelo multimodal que receba imagens. Cada etapa tem a sua chave, independente da outra. Não há cota interna de análises nem de imagens (DND-115). A arte requer o Gerador de imagens (**Integrações → Agentes → Gerador de imagens**) com modelo que aceite referências.
-2. Em **Campanhas → Preparação → Mapas → Gerar mapa com IA**, informe nome, descrição, dimensões, escala e estilo. O padrão é 40 × 30, 1,5 m. **Solicitar planta** cria o rascunho e já reserva a planta numa ação só. A opção de reforço recompõe paredes e vãos com `sharp`. Revise a planta, guarde ajustes, **Aprovar planta** e **Gerar arte**.
+2. Em **Campanhas → Preparação → Mapas → Gerar mapa com IA**, informe nome, ambiente, descrição, dimensões, escala e estilo. O padrão é Interior, 40 × 30, 1,5 m. Pela janela do lugar de uma cena, a descrição vem da [própria cena](campaign-scene-prep.md) e fica salva nela. **Solicitar planta** cria o rascunho e já reserva a planta numa ação só. A opção de reforço recompõe paredes e vãos com `sharp`. Revise a planta, guarde ajustes, **Aprovar planta** e **Gerar arte**.
 3. Na revisão, **Aprovar revisão** é a ação principal: o mestre confere a sobreposição e aprova manualmente. **Conferir com IA** é secundária e voluntária; desligada ou indisponível, mostra o motivo e não bloqueia a aprovação. Se uma análise foi feita, as pendências dela precisam ser decididas antes de aprovar.
 4. Para uploads, confirme a grade no editor. No menu do mapa ou na preparação de uma cena, abra o battlemap da versão. **Detectar paredes e portas** é opcional; também dá para desenhar e aprovar manualmente. A entrada pela cena inclui o grafo existente. Segredos desenhados no upload podem ser vistos por jogadores depois da publicação.
 5. Use as camadas, a comparação com a versão aceita, o histórico e as ferramentas T12. Para cada ocorrência, confira o local, aceite a sugestão ou mantenha o resultado manual. **Testar passagem** posiciona e move um token local por cliques. Marcadores de luz podem ser ajustados ou descartados e não alteram a iluminação da cena.
@@ -18,6 +18,18 @@
 - A configuração é gravada pelo schema estrito sem `campaign`/`user`; a leitura usa `storedBattlemapSettings`, que descarta esses campos de documentos antigos sem perder modelos e instruções.
 - Falha de etapa grava `Draft.failure = { stage, code }` além de `error`. `providerLimited` (`battlemaps/provider-limit.ts`) classifica 429/cota/plano do provedor como `provider-limit`, com mensagem segura; o rascunho, a imagem e os ajustes ficam preservados.
 - Nenhuma caixa nativa (`alert`/`confirm`/`prompt`): o catálogo `components/battlemaps/battlemap-confirmations.ts` define título, consequência, ação e variante, e `useBattlemapConfirm` renderiza com `ConfirmDialog` (pending até a mutação responder, erro dentro do diálogo, foco devolvido ao gatilho). Ações de IA avisam da possível cobrança; descartes avisam da perda. A saída com ajustes usa o `PreparationCloseGuard`. `useCampaignBattlemaps.run(cmd, input, { onSuccess, onError })` e `request(setup, options)` (criar + planta).
+
+## Ambientes (DND-154)
+
+- `battlemaps/environment.ts`: **Exterior**, **Interior**, **Misto** e **Subterrâneo**. O pedido (`settings.environment`) e a planta (`plan.environment`) guardam cada um o seu. Sem valor, vale Interior: rascunhos antigos não foram migrados e seguem as regras de antes.
+- Interior e Subterrâneo usam salas, aberturas e paredes de contorno (`closedAnswer` exige ao menos uma sala e uma abertura). Exterior e Misto (`isOpen`) são terreno contínuo até a borda, que **nunca** vira parede:
+  - `paths`: linhas com largura, curvas e diagonais livres;
+  - `features`: desenhados e sem bloqueio (objeto, vegetação, água, desnível);
+  - `solids`: construção fechada, rochedo ou muro. São os únicos obstáculos que viram parede, porque as paredes da mesa bloqueiam movimento e visão juntos. Um caminho sempre abre passagem por eles;
+  - `rooms` e `openings`: só no Misto, com porta entre o cômodo e o terreno. Num Exterior, o que a IA devolver é descartado (`readOpenPlan`, em `battlemaps/open-plan.ts`) sem perder a geração paga.
+- `server/battlemaps/prompts.ts` monta os pedidos da planta e da arte por ambiente. O ambiente confirmado prevalece sobre as instruções do agente. **O nome do mapa não vai à IA**: "A estrada até a cervejaria" traria o destino para o mapa.
+- A referência da arte desenha terreno, caminhos, elementos e sólidos. O reforço de paredes ignora rochedos e não faz nada quando a planta não tem paredes.
+- `POST /:id/describe` ajusta texto, estilo e ambiente de um rascunho, na etapa **Solicitar**, sem recomeçar. Planta, arte, mapa salvo e cena vinculada não mudam. Mudar o texto só avisa (`planned` guarda o pedido que gerou a planta). Mudar o ambiente exige repetir a planta antes de gerar arte (409 `BATTLEMAP_ENVIRONMENT_CHANGED`); um mapa já aprovado continua podendo ser salvo.
 
 ## Contratos e isolamento
 

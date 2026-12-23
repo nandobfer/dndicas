@@ -1,3 +1,5 @@
+import { isOpen, type Environment } from "../../battlemaps/environment"
+
 /**
  * Catálogo das confirmações do fluxo de Battlemaps (DND-115): título, consequência, rótulo da ação e variante.
  * Nada aqui usa caixa nativa do navegador; a janela renderiza cada item com o `ConfirmDialog` do sistema.
@@ -11,11 +13,37 @@ export type Confirmation = {
 }
 
 const CHARGE = "A chamada pode gerar cobrança no provedor de IA."
+const drawn = (environment?: Environment) =>
+    environment === "mixed" ? "o terreno, os caminhos, os obstáculos e a construção acessível" : isOpen(environment) ? "o terreno, os caminhos e os obstáculos, sem salas nem portas," : "salas, paredes e portas"
 
 export const confirmations = {
-    plan: (repeat = false, art = false): Confirmation => ({
+    /** Descrição do lugar da cena (DND-154). `manual`: há um texto do mestre que a IA vai substituir. */
+    describe: (manual: boolean): Confirmation => ({
+        title: "Gerar a descrição do lugar?",
+        description: `A IA lê a cena e descreve só o lugar em que ela acontece. ${CHARGE}${manual ? " O texto que você escreveu será substituído." : ""}`,
+        confirmLabel: "Gerar descrição",
+        variant: manual ? "destructive" : "default",
+    }),
+    stopDescription: (): Confirmation => ({
+        title: "Parar a geração?",
+        description: "O resultado será descartado e o seu texto fica como está. A chamada já enviada ainda pode ser cobrada.",
+        confirmLabel: "Parar geração",
+    }),
+    useSuggestion: (): Confirmation => ({
+        title: "Usar a sugestão da IA?",
+        description: "O texto que você escreveu será substituído pela sugestão.",
+        confirmLabel: "Usar sugestão",
+        variant: "destructive",
+    }),
+    leaveUnsaved: (reason: string): Confirmation => ({
+        title: "Sair sem salvar a descrição?",
+        description: `${reason} Se você sair agora, as últimas mudanças se perdem.`,
+        confirmLabel: "Sair sem salvar",
+        variant: "destructive",
+    }),
+    plan: (repeat = false, art = false, environment?: Environment): Confirmation => ({
         title: repeat ? "Gerar outra planta?" : "Solicitar a planta?",
-        description: `A IA desenha salas, paredes e portas a partir da descrição. ${CHARGE}${repeat ? " A planta atual será substituída pela nova candidata." : ""}${art ? " A arte atual deixa a candidata e será preciso gerar outra; a versão aprovada continua válida até você aprovar a nova." : ""}`,
+        description: `A IA desenha ${drawn(environment)} a partir da descrição. ${CHARGE}${repeat ? " A planta atual será substituída pela nova candidata." : ""}${art ? " A arte atual deixa a candidata e será preciso gerar outra; a versão aprovada continua válida até você aprovar a nova." : ""}`,
         confirmLabel: repeat ? "Gerar outra planta" : "Solicitar planta",
     }),
     image: (repeat = false): Confirmation => ({

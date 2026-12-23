@@ -1,0 +1,187 @@
+/** @vitest-environment happy-dom */
+import type { ReactNode } from "react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { renderWithQueryClient } from "../test-utils"
+import type { Availability } from "@/features/campaigns/battlemaps/schema"
+import BattlemapWindow from "@/features/campaigns/components/battlemaps/BattlemapWindow"
+import type { RunOptions } from "@/features/campaigns/hooks/useCampaignBattlemaps"
+import type { PlaceDescriptionDto, PlaceRequest } from "@/features/campaigns/scene-prep/description"
+import type { Campaign } from "@/features/campaigns/types"
+
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+const m = vi.hoisted(() => ({ draft: undefined, id: undefined, forbidden: false, busy: false, list: [], loading: { list: false, draft: false, capacity: false }, scenes: [], run: vi.fn(), request: vi.fn(), open: vi.fn(), capacity: undefined as Availability | undefined }))
+vi.mock("@/core/hooks/useAuth", () => ({ useAuth: () => ({ userId: "u" }) }))
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: http }))
+vi.mock("@/features/campaigns/hooks/useCampaignBattlemaps", () => ({ useCampaignBattlemaps: () => m }))
+vi.mock("@/components/ui/glass-window", () => ({
+    GlassWindow: ({ children, onClose }: { children: ReactNode; onClose: () => void }) => (
+        <>
+            <button onClick={onClose}>Fechar janela</button>
+            {children}
+        </>
+    ),
+}))
+
+const path = "/campaigns/c/scene-prep/estrada/description"
+const suggestion = { description: "Estrada de terra que sobe a colina.", environment: "outdoor" as const, outside: ["porão da cervejaria"] }
+const blank: PlaceRequest = { name: "A estrada até a cervejaria", description: "", style: "", environment: "indoor", columns: 40, rows: 30, distance: 1.5, unit: "m" }
+/** Servidor simulado: guarda o pedido, confere a revisão e preenche a descrição quando o teste termina a geração. */
+let server: { dto: PlaceDescriptionDto; fail?: Error }
+const ok = <T,>(data: T) => ({ data: { success: true, data } })
+const refused = (error: string, code: string, status = 409) => Object.assign(new Error(error), { isAxiosError: true, response: { status, data: { success: false, error, code } } })
+const set = (over: Partial<PlaceDescriptionDto>) => (server.dto = { ...server.dto, ...over })
+const finish = () => set({ generating: false, suggestion, revision: server.dto.revision + 1, request: { ...server.dto.request, description: suggestion.description, environment: suggestion.environment } })
+const calls = (action: string) => http.post.mock.calls.filter(([url]) => url === `${path}/${action}`)
+
+beforeEach(() => {
+    vi.clearAllMocks()
+    m.capacity = { plan: { available: true }, image: { available: true }, vision: { available: true }, configurable: true }
+    m.request.mockImplementation((_setup: unknown, o: RunOptions) => o.onSuccess?.({} as never))
+    server = { dto: { sceneId: "estrada", revision: 0, canEdit: true, source: { title: "A estrada até a cervejaria", summary: "O grupo sobe a colina." }, request: blank, suggestion: null, changed: false, generating: false, failure: null } }
+    http.get.mockImplementation(async () => ok(server.dto))
+    http.post.mockImplementation(async (url: string, body: PlaceRequest, { headers }: { headers: Record<string, number> }) => {
+        if (server.fail) throw server.fail
+        if (!url.endsWith("/stop") && headers["If-Match"] !== server.dto.revision) throw refused("Mudou em outra janela.", "REVISION_CONFLICT")
+        if (url.endsWith("/save")) set({ request: body, revision: server.dto.revision + 1 })
+        else set({ generating: url.endsWith("/generate"), revision: Math.max(1, server.dto.revision) })
+        return ok(server.dto)
+    })
+})
+const open = async () => {
+    const close = vi.fn()
+    const ui = renderWithQueryClient(<BattlemapWindow campaign={{ id: "c" } as Campaign} sceneId="estrada" close={close} />)
+    await screen.findByLabelText("Descrição")
+    return { close, ui }
+}
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }))
+const confirm = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name }))
+const text = () => screen.getByLabelText("Descrição")
+const write = (value: string) => fireEvent.change(text(), { target: { value } })
+const chosen = (name: string) => screen.getByRole("radio", { name }).getAttribute("aria-checked")
+
+describe("descrição vinda da cena", () => {
+    it("abre com o nome da cena, sem o resumo no campo e sem chamar a IA", async () => {
+        await open()
+        expect(screen.getByLabelText("Nome")).toHaveValue("A estrada até a cervejaria")
+        expect(text()).toHaveValue("")
+        expect(screen.getByText("O grupo sobe a colina.")).toBeTruthy()
+        expect(http.post).not.toHaveBeenCalled()
+    })
+    it("gera, edita, troca o ambiente, pede a planta e reabre com o que ficou salvo", async () => {
+        const { close, ui } = await open()
+        click("Gerar descrição com IA")
+        expect(screen.getByRole("alertdialog").textContent).toMatch(/cobrança/)
+        confirm("Gerar descrição")
+        await screen.findByText(/Gerando a descrição/)
+        expect(screen.getByRole("button", { name: "Solicitar planta" })).toBeDisabled()
+        finish()
+        await waitFor(() => expect(text()).toHaveValue(suggestion.description))
+        expect(chosen("Exterior")).toBe("true")
+        expect(screen.getByText("porão da cervejaria")).toBeTruthy()
+        write("Estrada com cercas.")
+        fireEvent.click(screen.getByRole("radio", { name: "Misto" }))
+        click("Solicitar planta")
+        confirm("Solicitar planta")
+        await waitFor(() => expect(m.request).toHaveBeenCalledWith(expect.objectContaining({ description: "Estrada com cercas.", environment: "mixed" }), expect.anything()))
+        // Salvo antes de a planta ser pedida.
+        expect(server.dto.request).toMatchObject({ description: "Estrada com cercas.", environment: "mixed" })
+        click("Fechar janela")
+        await waitFor(() => expect(close).toHaveBeenCalled())
+        ui.unmount()
+        await open()
+        expect(text()).toHaveValue("Estrada com cercas.")
+        expect(chosen("Misto")).toBe("true")
+        expect(calls("generate")).toHaveLength(1)
+    })
+    it("avisa antes de substituir o texto escrito à mão", async () => {
+        await open()
+        write("Meu texto.")
+        click("Gerar descrição com IA")
+        expect(screen.getByRole("alertdialog").textContent).toMatch(/será substituído/)
+        confirm("Voltar")
+        expect(calls("generate")).toHaveLength(0)
+        expect(text()).toHaveValue("Meu texto.")
+    })
+    it("o texto escrito durante a geração fica, e a sugestão só entra com o aceite", async () => {
+        set({ revision: 3, request: { ...blank, description: "Meu texto." }, suggestion })
+        await open()
+        expect(text()).toHaveValue("Meu texto.")
+        click("Usar sugestão")
+        confirm("Usar sugestão")
+        expect(text()).toHaveValue(suggestion.description)
+        await waitFor(() => expect(server.dto.request).toMatchObject({ description: suggestion.description, environment: "outdoor" }))
+    })
+    it("falha mostra o motivo, mantém o texto e aceita nova tentativa", async () => {
+        set({ revision: 2, request: { ...blank, description: "Meu texto." }, failure: "O provedor de IA recusou por limite de uso." })
+        await open()
+        expect(screen.getByRole("alert").textContent).toContain("limite de uso")
+        expect(text()).toHaveValue("Meu texto.")
+        expect(screen.getByRole("button", { name: "Gerar descrição com IA" })).toBeEnabled()
+    })
+    it("sem IA, ainda dá para escrever e salvar", async () => {
+        m.capacity = { ...m.capacity!, plan: { available: false, reason: "disabled" } }
+        const { close } = await open()
+        expect(screen.getByRole("button", { name: "Gerar descrição com IA" })).toBeDisabled()
+        write("À mão.")
+        click("Fechar janela")
+        await waitFor(() => expect(close).toHaveBeenCalled())
+        expect(server.dto.request.description).toBe("À mão.")
+    })
+    it("não fecha nem pede a planta em silêncio quando o texto não foi salvo", async () => {
+        const { close } = await open()
+        write("Meu texto.")
+        server.fail = refused("Sem conexão.", "INTERNAL", 500)
+        click("Solicitar planta")
+        confirm("Solicitar planta")
+        await waitFor(() => expect(within(screen.getByRole("alertdialog")).getByRole("alert").textContent).toContain("Sem conexão."))
+        expect(m.request).not.toHaveBeenCalled()
+        confirm("Voltar")
+        click("Fechar janela")
+        await screen.findByText("Sair sem salvar a descrição?")
+        expect(close).not.toHaveBeenCalled()
+        confirm("Sair sem salvar")
+        expect(close).toHaveBeenCalled()
+    })
+    it.each([
+        ["Manter o meu texto", "Meu texto."],
+        ["Usar o texto salvo", "Da outra janela."],
+    ])("conflito preserva os dois textos até a escolha: %s", async (choice, final) => {
+        await open()
+        set({ revision: 5, request: { ...blank, description: "Da outra janela." } })
+        write("Meu texto.")
+        await screen.findByRole("button", { name: choice })
+        expect(text()).toHaveValue("Meu texto.")
+        await screen.findByText(/Da outra janela\./)
+        expect(server.dto.request.description).toBe("Da outra janela.")
+        click(choice)
+        await waitFor(() => expect([text().getAttribute("disabled"), (text() as HTMLTextAreaElement).value, server.dto.request.description]).toEqual([null, final, final]))
+    })
+    it("perder a resposta da geração repete a mesma operação", async () => {
+        await open()
+        server.fail = new Error("rede")
+        click("Gerar descrição com IA")
+        confirm("Gerar descrição")
+        await within(screen.getByRole("alertdialog")).findByRole("alert")
+        server.fail = undefined
+        confirm("Gerar descrição")
+        await screen.findByText(/Gerando a descrição/)
+        const operations = calls("generate").map(([, , { headers }]) => headers["X-Operation"])
+        expect(operations).toHaveLength(2)
+        expect(operations[0]).toBe(operations[1])
+    })
+    it("cena já jogada mostra a descrição só para consulta", async () => {
+        set({ canEdit: false, revision: 1, request: { ...blank, description: "Praça." } })
+        await open()
+        expect(text()).toBeDisabled()
+        expect(screen.queryByRole("button", { name: /Gerar/ })).toBeNull()
+        expect(screen.getByRole("button", { name: "Solicitar planta" })).toBeDisabled()
+    })
+    it("mostra o erro da leitura com nova tentativa", async () => {
+        http.get.mockRejectedValueOnce(refused("Fora do ar.", "INTERNAL", 500))
+        renderWithQueryClient(<BattlemapWindow campaign={{ id: "c" } as Campaign} sceneId="estrada" close={vi.fn()} />)
+        await screen.findByText("Não foi possível abrir a descrição da cena.")
+        click(/Tentar/)
+        expect(await screen.findByLabelText("Descrição")).toBeTruthy()
+    })
+})

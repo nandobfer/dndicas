@@ -1,18 +1,22 @@
 import { motion } from "framer-motion"
 import { FilePlus2, History, Loader2 } from "lucide-react"
+import { ErrorState } from "@/components/ui/error-state"
 import { Button } from "@/components/ui/opex/button"
 import { Input } from "@/components/ui/opex/input"
-import { Textarea } from "@/components/ui/opex/textarea"
 import { Badge } from "@/components/ui/opex/badge"
 import { OptionTabs } from "@/components/ui/opex/option-tabs"
+import { Skeleton } from "@/components/ui/opex/skeleton"
 import { Checkbox } from "@/core/ui/checkbox"
 import { listContainer, listItem } from "@/components/motion/presets"
 import { unavailableMessage } from "../../battlemaps/flow"
 import type { Setup } from "../../battlemaps/schema"
 import type { Workspace } from "../../hooks/useCampaignBattlemaps"
+import type { PlaceDescriptionState } from "../../hooks/usePlaceDescription"
 import { confirmations } from "./battlemap-confirmations"
+import { BriefFields, briefOf } from "./BattlemapBrief"
 import type { Ask } from "./BattlemapConfirm"
 import { DraftListSkeleton } from "./BattlemapSkeletons"
+import { PlaceDescription, PlaceSaveStatus } from "./PlaceDescription"
 
 type Source = { mapId: string; versionId: string; sceneId?: string }
 const group = "space-y-3 rounded-xl border bg-muted/20 p-4"
@@ -24,16 +28,22 @@ export function BattlemapRequest({
     settings,
     update,
     ask,
+    place,
 }: {
     w: Workspace
     source?: Source
-    settings: Setup
+    /** Ausente enquanto a descrição da cena não chegou. */
+    settings?: Setup
     update: (s: Setup) => void
     ask: Ask
+    /** A cena do roteiro que pediu o mapa: a descrição é dela e fica salva nela (DND-154). */
+    place?: PlaceDescriptionState
 }) {
     const plan = w.capacity?.plan,
         drafts = w.list.filter((row) => !source || source.versionId === row.versionId)
-    const missing = !settings.name.trim() || !settings.description.trim()
+    const missing = !settings?.name.trim() || !settings.description.trim()
+    const locked = !!place && !place.dto?.canEdit,
+        waiting = !!place?.dto?.generating
     return (
         <div className="mx-auto w-full max-w-3xl space-y-5">
             <section className="space-y-3" aria-labelledby="battlemap-new">
@@ -47,28 +57,21 @@ export function BattlemapRequest({
                             Preparar revisão {source.sceneId ? "com as paredes da cena" : "nesta versão"}
                         </Button>
                     </div>
+                ) : place?.failed ? (
+                    <ErrorState card size="sm" title="Não foi possível abrir a descrição da cena." description={place.failed} onRetry={place.retry} />
+                ) : !settings ? (
+                    <Skeleton className="h-72 rounded-xl" data-testid="place-description-loading" />
                 ) : (
                     <>
                         <fieldset className={group}>
                             <legend className="px-1 text-xs font-semibold uppercase text-muted-foreground">Descrição e estilo</legend>
+                            {place && <PlaceDescription place={place} plan={plan} ask={ask} />}
                             <label className="block space-y-1 text-sm">
                                 Nome
-                                <Input maxLength={120} value={settings.name} onChange={(e) => update({ ...settings, name: e.target.value })} />
+                                <Input maxLength={120} disabled={locked} value={settings.name} onChange={(e) => update({ ...settings, name: e.target.value })} />
                             </label>
-                            <label className="block space-y-1 text-sm">
-                                Descrição
-                                <Textarea
-                                    className="min-h-28"
-                                    maxLength={4000}
-                                    placeholder="Descreva as salas, passagens, portas e entradas…"
-                                    value={settings.description}
-                                    onChange={(e) => update({ ...settings, description: e.target.value })}
-                                />
-                            </label>
-                            <label className="block space-y-1 text-sm">
-                                Orientação artística
-                                <Input value={settings.style} onChange={(e) => update({ ...settings, style: e.target.value })} />
-                            </label>
+                            <BriefFields value={briefOf(settings)} disabled={locked} update={(change) => update({ ...settings, ...change })} />
+                            {place && <PlaceSaveStatus place={place} />}
                         </fieldset>
                         <fieldset className={group}>
                             <legend className="px-1 text-xs font-semibold uppercase text-muted-foreground">Dimensões e escala</legend>
@@ -80,13 +83,16 @@ export function BattlemapRequest({
                                             type="number"
                                             min={k === "distance" ? 0.01 : 2}
                                             step={k === "distance" ? 0.01 : 1}
+                                            disabled={locked}
                                             value={settings[k]}
-                                            onChange={(e) => update({ ...settings, [k]: +e.target.value })}
+                                            onChange={(e) => update({ ...settings, [k]: Math.max(0, +e.target.value) })}
                                         />
                                     </label>
                                 ))}
                                 <div className="flex items-end">
                                     <OptionTabs
+                                        aria-label="Unidade"
+                                        disabled={locked}
                                         value={settings.unit}
                                         options={[
                                             { label: "Metros", value: "m" },
@@ -100,21 +106,30 @@ export function BattlemapRequest({
                         <fieldset className={group}>
                             <legend className="px-1 text-xs font-semibold uppercase text-muted-foreground">Opções de geração</legend>
                             <label className="flex items-center gap-2 text-sm">
-                                <Checkbox checked={!!settings.controlled} onCheckedChange={(b) => update({ ...settings, controlled: !!b })} />
+                                <Checkbox checked={!!settings.controlled} disabled={locked} onCheckedChange={(b) => update({ ...settings, controlled: !!b })} />
                                 Reforçar paredes e vãos da planta sobre a arte gerada
                             </label>
                         </fieldset>
                         <div className="flex flex-wrap items-center justify-end gap-3">
                             <p className="text-xs text-muted-foreground">
-                                {!plan
-                                    ? "Consultando disponibilidade…"
-                                    : plan.available
-                                      ? "Pode gerar cobrança no provedor de IA."
-                                      : unavailableMessage("plan", plan.reason)}
+                                {waiting
+                                    ? "Espere a descrição terminar ou pare a geração."
+                                    : !plan
+                                      ? "Consultando disponibilidade…"
+                                      : plan.available
+                                        ? "Pode gerar cobrança no provedor de IA."
+                                        : unavailableMessage("plan", plan.reason)}
                             </p>
                             <Button
-                                disabled={missing || w.busy || !plan?.available}
-                                onClick={() => ask(confirmations.plan(), (o) => w.request(settings, { onSuccess: () => o.onSuccess(), onError: o.onError }))}
+                                disabled={missing || locked || waiting || w.busy || !plan?.available}
+                                onClick={() =>
+                                    ask(confirmations.plan(false, false, settings.environment), (o) => {
+                                        const send = () => w.request(settings, { onSuccess: () => o.onSuccess(), onError: o.onError })
+                                        // Vindo de uma cena, o texto usado na planta precisa ficar salvo nela.
+                                        if (place) void place.flush().then((unsaved) => (unsaved ? o.onError(unsaved) : send()))
+                                        else send()
+                                    })
+                                }
                             >
                                 {w.pendingCmd === "create" || w.pendingCmd === "plan" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
                                 Solicitar planta

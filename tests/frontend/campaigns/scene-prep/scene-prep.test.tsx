@@ -35,8 +35,9 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/
 vi.mock("@/features/campaigns/components/preparation/scene-prep/place-editors", () => ({ MapEditorHost: ({ id }: { id: string }) => <p>Editor do mapa {id}</p>, SceneEditorHost: ({ id }: { id: string }) => <p>Editor da cena {id}</p> }))
 vi.mock("@/features/campaigns/components/preparation/scene-prep/ScenePreview", () => ({ ScenePreview: ({ scene }: { scene: { name: string } }) => <p>Prévia de {scene.name}</p> }))
 vi.mock("@/features/campaigns/components/battlemaps/BattlemapWindow", () => ({
-    default: ({ onSaved, close }: { onSaved?: (map: { mapId: string; versionId: string; name: string }) => void; close: () => void }) => (
+    default: ({ sceneId, onSaved, close }: { sceneId?: string; onSaved?: (map: { mapId: string; versionId: string; name: string }) => void; close: () => void }) => (
         <button
+            data-scene={sceneId}
             onClick={() => {
                 onSaved?.({ mapId: "novo", versionId: "novo-1", name: "Mapa gerado" })
                 close()
@@ -227,7 +228,10 @@ describe("Preparar lugar", () => {
     it("o mapa criado com Battlemaps vira a imagem escolhida", async () => {
         await open()
         fireEvent.click(button("Criar com Battlemaps"))
-        fireEvent.click(await screen.findByRole("button", { name: "Salvar mapa gerado" }))
+        const save = await screen.findByRole("button", { name: "Salvar mapa gerado" })
+        // A descrição do lugar é a desta cena.
+        expect(save.dataset.scene).toBe(CRYPT)
+        fireEvent.click(save)
         expect(await screen.findByRole("img", { name: "Original de Mapa gerado" })).toBeTruthy()
         expect(http.post).not.toHaveBeenCalled()
     })

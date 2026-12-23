@@ -89,7 +89,7 @@ export default function PlaceWindow({ campaign, sessionId, sceneId, initial, clo
                     <Battlemap
                         campaign={campaign}
                         source={editor.source}
-                        seed={{ name: place.title.slice(0, 120), description: place.summary }}
+                        sceneId={place.id}
                         // Só um mapa novo vira origem; a geometria de um mapa que já é deste lugar fica na cena.
                         onSaved={
                             editor.source
