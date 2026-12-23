@@ -54,6 +54,8 @@ export type StructureDoc = {
     finishedAt?: number
     /** O mestre concluiu a revisão. */
     reviewedAt?: number
+    /** Última aprovação concluída: a montagem do atlas (DND-155) parte dela. */
+    approvedAt?: number
 }
 
 /** Resposta aproveitável de uma etapa. O id vem do conteúdo pedido: pedido igual nunca é pago duas vezes. */

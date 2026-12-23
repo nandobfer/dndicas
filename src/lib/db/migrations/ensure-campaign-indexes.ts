@@ -21,6 +21,7 @@ import { castIndexes } from "@/features/campaigns/models/cast"
 import { sessionPrepIndexes } from "@/features/campaigns/models/session-prep"
 import { sceneDescriptionIndexes } from "@/features/campaigns/models/scene-description"
 import { scenePrepIndexes } from "@/features/campaigns/models/scene-prep"
+import { assemblyIndexes } from "@/features/campaigns/models/atlas-assembly"
 import { atlasIndexes } from "@/features/campaigns/models/atlas"
 import { playIndexes } from "@/features/campaigns/models/plays"
 import { CampaignPlans, CampaignPlanVersions } from "@/features/campaigns/models/plan"
@@ -57,7 +58,7 @@ export async function ensureCampaignIndexes(): Promise<void> {
         MapPlaybacks.createIndexes(),
         Places.createIndexes(), Passages.createIndexes(), FloorSeats.createIndexes(), Transitions.createIndexes(),
         CombatFacts.createIndexes(), analysisIndexes(),
-        materialIndexes(), structureIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), atlasIndexes(),
+        materialIndexes(), structureIndexes(), chapterIndexes(), sessionPrepIndexes(), castIndexes(), encounterIndexes(), scenePrepIndexes(), sceneDescriptionIndexes(), playIndexes(), atlasIndexes(), assemblyIndexes(),
     ])
 }
 import { Barriers } from "@/features/campaigns/models/barriers"

@@ -20,6 +20,7 @@ import { settleChanges, type EntryChange } from "../journal/publication"
 import { notifyJournal } from "../journal/realtime"
 import type { JournalViewer } from "../journal/visibility"
 import { contentOf, storePlan } from "../plan/plan"
+import { requestAssembly } from "../atlas/assembly/request"
 import { notifyPlan } from "../plan/realtime"
 import { checkReferences } from "../plan/references"
 import { snapshot } from "../plan/versions"
@@ -353,6 +354,7 @@ export async function approveItems(campaignId: string, userId: string, revision:
         if (error) throw error
         journal = (await updateSheets(campaignId, userId, approval)) || journal
         await approvePlan(campaignId, userId, approval)
+        await structures().updateOne({ _id: own }, { $set: { approvedAt: Date.now() } })
     } finally {
         // Mesmo interrompida, o que já entrou aparece nas telas abertas.
         await structures().updateOne({ _id: own }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } })
@@ -360,6 +362,7 @@ export async function approveItems(campaignId: string, userId: string, revision:
         await notifyPlan(own, viewer.ownerId)
         await notifyStructure(own, viewer.ownerId)
     }
+    await requestAssembly(own, viewer.ownerId, "structure")
 }
 
 function updateInput(item: StoredItem, doc: JournalEntryDoc | null, resolve: Resolve, forReaders = false) {

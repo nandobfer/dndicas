@@ -53,6 +53,8 @@ interface Props {
     source?: { mapId: string; versionId: string; sceneId?: string }
     /** Cena do roteiro que pediu o mapa: nome e descrição do lugar vêm dela (DND-154). */
     sceneId?: string
+    /** Nome e descrição que já abrem preenchidos num pedido novo: um lugar do atlas (DND-155). */
+    request?: Pick<Setup, "name" | "description">
     /** O mapa foi salvo na biblioteca enquanto a janela estava aberta. */
     onSaved?: (map: { mapId: string; versionId: string; name: string }) => void
     close: () => void
@@ -64,10 +66,10 @@ function SceneBattlemap(props: Props & { sceneId: string }) {
     return <BattlemapWorkspace {...props} place={usePlaceDescription(props.campaign.id, props.sceneId)} />
 }
 
-function BattlemapWorkspace({ campaign, source, place, onSaved, close }: Props & { place?: PlaceDescriptionState }) {
+function BattlemapWorkspace({ campaign, source, request, place, onSaved, close }: Props & { place?: PlaceDescriptionState }) {
     const w = useCampaignBattlemaps(campaign),
         { ask, dialog } = useBattlemapConfirm(),
-        [settings, update] = useState<Setup>(BLANK_SETUP),
+        [settings, update] = useState<Setup>({ ...BLANK_SETUP, ...request }),
         // Pedido do rascunho em edição: sobrevive à consulta de outras etapas até ser guardado ou desfeito.
         [brief, rewrite] = useState<Brief>(),
         [view, setView] = useState<{ step: StepId; at: StepId }>(),

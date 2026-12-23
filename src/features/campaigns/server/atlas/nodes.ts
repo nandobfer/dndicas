@@ -16,6 +16,8 @@ import type { Master } from "../materials/access"
 import { runSceneCommand } from "../scenes"
 import { sameCoordinates } from "../scene-prep/link"
 import { inputOf, readersInput } from "../structure/sheets"
+import { changedByMaster, markedByMaster, placedByMaster, removedByMaster } from "./assembly/decisions"
+import { placements, type PlacementField } from "../../models/atlas-assembly"
 import { announceAtlas, auditAtlas, lockAtlas, trackAtlas } from "./realtime"
 import { atlasConflict, atlasTransaction, badReference, checkVisibility, limited, requireEntries, requireImage, requireInside, requireNode, same, type Announced, type Written } from "./store"
 import { placeMissing, versionImages } from "./view"
@@ -73,10 +75,12 @@ export async function createPlace(master: Master, operation: string, input: Plac
         const [node] = await AtlasNodes.create([{ ...common, entryId, parentId: input.parentId, order: (last?.order ?? -1) + 1, level: input.level, mapId: input.map?.mapId ?? null, masterVersionId: input.map?.versionId ?? null }], { session })
         // De volta ao atlas, quem o vê é decidido no próprio lugar, que nasce "Só mestre".
         await Atlases.updateOne({ campaignId }, { $pull: { withheld: { entryId } } }, { session })
+        await placedByMaster(campaignId, entryId, session)
         if (parent && input.point) {
             await requireInside(parent, [input.point], session)
             if ((await AtlasMarks.countDocuments({ campaignId, nodeId: input.parentId }).session(session)) >= L.marks) throw limited(`Cada mapa aceita até ${L.marks} itens.`)
             await AtlasMarks.create([{ ...common, nodeId: input.parentId!, shape: "point", entryId, label: "", points: [input.point], color: ATLAS_COLORS[0] }], { session })
+            await markedByMaster(campaignId, entryId, input.parentId!, false, session)
         }
         return { viewer, entry: created?.created ? created.id : null, id: String(node!._id), revision: 1, changed: true }
     })
@@ -106,7 +110,8 @@ async function replaceImage(node: AtlasNodeDoc, map: NonNullable<PlaceChanges["m
     return false
 }
 
-export async function updatePlace(master: Master, id: string, revision: number, operation: string, changes: PlaceChanges) {
+/** `reviewed`: o mestre aceitou o que a montagem perguntou; não é uma correção dela. */
+export async function updatePlace(master: Master, id: string, revision: number, operation: string, changes: PlaceChanges, { reviewed = false }: { reviewed?: boolean } = {}) {
     const { viewer, entry, ...result } = await atlasTransaction(master.campaignId, master.userId, async (viewer, session) => {
         const { campaignId, userId } = viewer
         const node = await requireNode(campaignId, id, session)
@@ -156,6 +161,11 @@ export async function updatePlace(master: Master, id: string, revision: number, 
             if (!doc) throw badReference("O registro deste lugar não está mais no diário.")
             if (doc.draft.title !== changes.title) entry = { id: node.entryId, change: await updateEntryIn(viewer, session, node.entryId, doc.revision, { ...inputOf(doc), title: changes.title }, { review: { ...readersInput(doc), title: changes.title } }) }
         }
+        const decided = ([["parent", changes.parentId, node.parentId], ["level", changes.level, node.level], ["map", changes.map === undefined ? undefined : (changes.map?.versionId ?? null), node.masterVersionId]] as const).filter(([, next]) => next !== undefined)
+        const moved = decided.flatMap(([field, next, before]): PlacementField[] => (next === before || reviewed ? [] : [field]))
+        await changedByMaster(campaignId, node.entryId, decided.map(([field]) => field), moved, session)
+        // Os pontos em dúvida eram da imagem de antes.
+        if (changes.map !== undefined && set.masterVersionId !== node.masterVersionId) await placements().updateMany({ campaignId, "doubts.nodeId": id }, { $pull: { doubts: { nodeId: id } } as never }, { session })
         const saved = await AtlasNodes.updateOne({ _id: id, campaignId, revision }, { $set: set, $inc: { revision: 1 } }, { session })
         if (!saved.matchedCount) throw atlasConflict()
         return { viewer, entry, id, revision: revision + 1, changed: true }
@@ -185,6 +195,7 @@ export async function removePlace(master: Master, id: string, revision: number, 
         const { deletedCount: marks } = await AtlasMarks.deleteMany({ campaignId, nodeId: id }, { session })
         await AtlasJourneys.updateMany({ campaignId, "traces.nodeId": id }, { $pull: { traces: { nodeId: id } }, $inc: { revision: 1 } }, { session })
         const { entryId, visibility } = node
+        await removedByMaster(campaignId, entryId, id, session)
         if (visibility.mode !== "party" && ((await AtlasMarks.exists({ campaignId, entryId }).session(session)) || (await AtlasJourneys.exists({ campaignId, "stops.entryId": entryId }).session(session))))
             await Atlases.updateOne({ campaignId }, { $push: { withheld: { entryId, visibility } } }, { session })
         return { viewer, children: children.length, marks, id, revision, changed: true }

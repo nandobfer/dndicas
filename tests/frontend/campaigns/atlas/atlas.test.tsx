@@ -312,7 +312,7 @@ describe("edição do mestre", () => {
 
     it("abre a cena do lugar para preparar sem nenhum pedido de publicação", async () => {
         asMaster()
-        cards[ID(12)] = { placeId: ID(2), master: { scenes: [{ id: ID(70), name: "Briga", revision: 1, thumbnailUrl: "/t", from: "atlas" }], suggestedMap: null } }
+        cards[ID(12)] = { placeId: ID(2), master: { scenes: [{ id: ID(70), name: "Briga", revision: 1, thumbnailUrl: "/t", from: "atlas" }], planned: [], brief: "", suggestedMap: null } }
         renderWithQueryClient(<Preparation />)
         fireEvent.click(await pinOf(/Vallaki/))
         fireEvent.click(await screen.findByRole("button", { name: "Preparar Briga" }))
