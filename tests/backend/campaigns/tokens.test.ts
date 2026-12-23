@@ -683,7 +683,7 @@ it("recupera por UUID o mesmo comando WebSocket atrasado depois do fechamento da
         expect(post).toHaveBeenCalledWith(
             `${room.base}/tokens/commands`,
             packet.cmd,
-            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1 } }),
+            expect.objectContaining({ headers: { "X-Operation": operation, "If-Match": 1, "X-Access-Version": 1, "X-Scene": sceneId } }),
         )
         const board = await read()
         expect(board.items[0].position).toEqual(point)

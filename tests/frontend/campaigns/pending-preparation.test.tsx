@@ -27,7 +27,7 @@ it("aparece e some com a mesa j\u00e1 conectada, pelo evento privado de cenas, s
     m.get.mockResolvedValueOnce({ data: { data: { stamp: "a", doors: [] } } })
     const { result } = renderHook(() => usePendingPreparation(campaign, "s1", true), { wrapper })
     await waitFor(() => expect(result.current).toEqual({ pending: false, stamp: "a" }))
-    expect(m.get).toHaveBeenCalledWith("/campaigns/c1/table/barriers")
+    expect(m.get).toHaveBeenCalledWith("/campaigns/c1/table/barriers", { headers: { "X-Scene": "s1" } })
     m.get.mockResolvedValueOnce({ data: { data: { stamp: "a", doors: [], pending: true } } })
     handlers.get(CAMPAIGN_EVENTS.scenes)!({ campaignId: "c1" })
     await waitFor(() => expect(result.current?.pending).toBe(true))

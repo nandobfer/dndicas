@@ -72,6 +72,7 @@ export async function tokenAccess(
             revision,
             framing,
             kind,
+            ...(t.elevation ? { elevation: t.elevation } : {}),
             ...(t.groupId ? { groupId: t.groupId } : {}),
             color: colors.get(char?.memberId ?? npc?.controllerMemberId ?? "") ?? fallback,
             ...capabilities(

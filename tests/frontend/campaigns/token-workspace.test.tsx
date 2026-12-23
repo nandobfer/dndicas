@@ -45,6 +45,7 @@ vi.mock("@/features/campaigns/hooks/useCampaignTable", () => ({
     denied: () => false,
     useCampaignResource: (_: Campaign, section: string) => section === "scenes" ? library() : { data: table },
 }))
+vi.mock("@/features/campaigns/hooks/useCampaignPlaces", () => ({ useCampaignPlaces: () => ({ items: [], ready: true }) }))
 vi.mock("@/features/campaigns/hooks/useCampaignMaps", () => ({ useCampaignMaps: () => ({ q: "", list: { data: { items: [] } } }) }))
 vi.mock("@/features/campaigns/components/preparation/CampaignPreparation", () => ({ CampaignPreparation: () => null }))
 vi.mock("@/features/campaigns/hooks/useTokenRealtime", () => ({ useTokenRealtime: () => ({ frames: [] }) }))

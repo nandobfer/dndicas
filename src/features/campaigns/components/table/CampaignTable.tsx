@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { ArrowLeft, Compass, Ellipsis, Eye, EyeOff, Layers, Map as MapIcon, MousePointer2, MousePointer2Off } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
@@ -27,6 +27,10 @@ import { closeDock, toggleDock, useDock } from "../../table/dock"
 import { TableDock } from "./TableDock"
 import { TableParticipants } from "./TableParticipants"
 import { TableQuality } from "./TableQuality"
+import { useCampaignFloors } from "../../hooks/useCampaignFloors"
+import { FloorCurtain } from "../floors/FloorCurtain"
+import { FloorRequests } from "../floors/FloorRequests"
+import { FloorSwitcher } from "../floors/FloorSwitcher"
 import { HistoryButton, SceneLessHistory } from "../dice/TableDiceHistory"
 
 export default function CampaignTable({
@@ -65,6 +69,22 @@ export default function CampaignTable({
     const [history, showHistory] = useState(false)
     const disconnected = paused || table.paused
     const { room, publish, toggle, hidden, hide } = useTableSession(campaign, disconnected ? undefined : scene?.id, table.data?.version)
+    const floors = useCampaignFloors(campaign, table.data, disconnected)
+    // "Ver como" de quem está em outro andar: o mestre vai até lá e a visão abre quando a sala do andar responder.
+    const following = useRef<{ sceneId: string; member: string }>(undefined),
+        opened = !!room?.ready
+    useEffect(() => {
+        const target = following.current
+        if (!opened || !room || !target || room.sceneId !== target.sceneId) return
+        following.current = undefined
+        room.observe(target.member)
+    }, [opened, room])
+    function observe(member: string) {
+        const at = floors.state?.floors.find((f) => f.members?.includes(member))
+        if (!at || at.id === scene?.id) return room?.observe(member)
+        following.current = { sceneId: at.id, member }
+        floors.visit(at.id, { onError: () => (following.current = undefined) })
+    }
     const { compact, side } = useTableShell(),
         more = useDock().panel === "more"
     const reconnecting = room && !room.ready && (
@@ -88,6 +108,7 @@ export default function CampaignTable({
                         {scene?.name ?? (compact ? "Na mesa" : "—")}
                     </h1>
                 </div>
+                <FloorSwitcher campaign={campaign} floors={floors} />
                 {compact && reconnecting}
                 <TableParticipants campaign={campaign} room={room} presence={presence} compact={compact} />
                 <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 max-sm:[&_button]:px-1.5">
@@ -147,6 +168,8 @@ export default function CampaignTable({
                 </div>
             </header>
             <TableCallOverlay />
+            <FloorRequests campaign={campaign} floors={floors} />
+            <FloorCurtain table={table.data} />
             {disconnected && (
                 <p role="status" className="text-sm text-amber-400">
                     {table.lost ? "Acesso indisponível." : "Reconectando à mesa…"}{" "}
@@ -163,6 +186,8 @@ export default function CampaignTable({
                         campaign={campaign}
                         publication={table.data?.version}
                         paused={disconnected}
+                        floors={floors}
+                        observe={observe}
                     />
                 </TableContext.Provider>
             ) : (

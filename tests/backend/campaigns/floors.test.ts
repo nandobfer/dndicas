@@ -45,7 +45,7 @@ beforeAll(async () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     await mongoose.connect(db.getUri())
     const models = [CampaignModel, MemberModel, FloorSeats, Passages, Places, Transitions, MapAssets, Maps, MapVersions, Characters, Npcs, Scenes, SceneOperations, Changes, TableOps, TokenOps, Tokens]
-    await Promise.all(models.map((model) => (model as mongoose.Model<never>).createIndexes()))
+    await Promise.all(models.map((model) => (model as unknown as mongoose.Model<never>).createIndexes()))
 }, 180000)
 afterAll(async () => {
     await mongoose.disconnect()

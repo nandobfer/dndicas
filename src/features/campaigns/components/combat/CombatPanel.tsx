@@ -84,6 +84,7 @@ export function CombatPanel({ campaign, view, sheets, send, open, roll, disabled
                             {[
                                 a.active && "Vez atual",
                                 campaign.members.find((m) => m.id === a.member)?.name,
+                                a.floor && `Em ${a.floor}`,
                                 !a.public && "Sem token público",
                                 manage && a.initiative != null && order.some((b) => b !== a && b.initiative === a.initiative) && "Empate",
                             ]

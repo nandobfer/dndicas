@@ -23,6 +23,8 @@ const props = z.strictObject({
     flipX: z.boolean(),
     circle: z.boolean(),
     ring: z.number().min(0).max(12),
+    /** Altura em relação ao chão do andar, na unidade do mapa. Só exibição: não muda visão, colisão nem distância. */
+    elevation: z.number().min(-1000).max(1000).optional(),
 })
 export const origin = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("character"), characterId: objectId, name }),

@@ -52,6 +52,9 @@ import type { Drawing, Shape } from "../../drawings/schema"
 import { TokenLibrary } from "./TokenLibrary"
 import { TokenLayers } from "./TokenLayers"
 import { TokenInspector } from "./TokenInspector"
+import { PassageBar } from "../floors/PassageBar"
+import { drawPassage } from "../../floors/view"
+import type { CampaignFloors } from "../../hooks/useCampaignFloors"
 function clearPlacement(ref: RefObject<Point | undefined>) {
     ref.current = undefined
 }
@@ -96,6 +99,8 @@ function Session({
     draft = false,
     paused,
     saved,
+    floors,
+    observe,
 }: {
     campaign: Campaign
     camera: RefObject<Camera | null>
@@ -105,6 +110,9 @@ function Session({
     draft?: boolean
     paused: boolean
     saved?: BarrierSaved
+    floors?: CampaignFloors
+    /** "Ver como" que também alcança quem está em outro andar. */
+    observe?: (member: string) => void
 }) {
     const [control, attach] = useState<Control | null>(null),
         [pan, mode] = useState(false),
@@ -195,6 +203,8 @@ function Session({
             realtime.end({ kind: "ping", at })
         },
         focus: (at) => void realtime.sendFocus(at),
+        floors: floors?.state?.floors.filter((f) => f.id !== map.id),
+        transfer: (tokens, to) => floors?.send({ action: "transfer", to, tokens }),
         doors:
             data?.barriers && !(draft && editingWalls)
                 ? {
@@ -378,6 +388,19 @@ function Session({
     useLayoutEffect(() => {
         vision.current?.update(tiles, data?.vision?.memory)
     }, [tiles, data?.vision?.memory, graph, control, map.grid, map.width, map.height, positions, hasVision, room, watch, admission, switching])
+    const passages = data?.passages
+    useEffect(() => {
+        if (!control || !passages?.length || switching) return
+        const reached = (id: string) => !!passages.find((p) => p.id === id)?.reach.length
+        const off = control.register("tokens", (ctx, f) => {
+            for (const p of passages) drawPassage(ctx, p, f, !owner && reached(p.id))
+        })
+        control.invalidate()
+        return () => {
+            off()
+            control.invalidate()
+        }
+    }, [control, passages, switching, owner])
     const revision = data?.revision
     useLayoutEffect(() => {
         if (revision !== undefined) room?.renderedTokens(revision)
@@ -428,7 +451,8 @@ function Session({
                     room
                         ? (id) => {
                               escape()
-                              room.observe(id)
+                              if (observe) observe(id)
+                              else room.observe(id)
                           }
                         : undefined
                 }
@@ -782,6 +806,17 @@ function Session({
                             })
                         setDrawingConfirm(null)
                     }}
+                />
+            )}
+            {floors && control && !watch && !placing && !editingWalls && !switching && (
+                <PassageBar
+                    passages={passages}
+                    items={items}
+                    selection={tools.selection.flatMap((r) => (r.type === "token" ? [r.id] : []))}
+                    owner={owner}
+                    memberId={campaign.me.id}
+                    disabled={blocked || moving || paused}
+                    floors={floors}
                 />
             )}
             {placing && (
