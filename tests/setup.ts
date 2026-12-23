@@ -6,6 +6,14 @@ vi.mock('server-only', () => ({}));
 // `tests/backend/campaigns/vision-pool.test.ts` cobre os workers com `node:worker_threads` falso.
 process.env.VISION_POOL_SIZE ??= '0';
 
+// Teto das esperas por condição; elas terminam assim que a condição vale (ver `testTimeout` em `vitest.config.ts`).
+const WAIT_TIMEOUT_MS = 10_000;
+const { waitFor, waitUntil } = vi;
+const patient = (options?: number | { timeout?: number; interval?: number }) =>
+    typeof options === 'number' ? options : { timeout: WAIT_TIMEOUT_MS, ...options };
+vi.waitFor = (callback, options) => waitFor(callback, patient(options));
+vi.waitUntil = (callback, options) => waitUntil(callback, patient(options));
+
 beforeEach(() => {
     vi.stubEnv('NODE_ENV', 'test');
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -21,7 +29,8 @@ afterEach(() => {
 // testes de node não pagam o grafo do Testing Library nem do Framer Motion.
 if (typeof window !== 'undefined') {
     await import('@testing-library/jest-dom/vitest');
-    const { cleanup } = await import('@testing-library/react');
+    const { cleanup, configure } = await import('@testing-library/react');
+    configure({ asyncUtilTimeout: WAIT_TIMEOUT_MS });
 
     // O Framer Motion usa as animações nativas do happy-dom: quando um componente desmonta no
     // meio da animação, o cancelamento rejeita uma promise fora do teste ("AbortError: The

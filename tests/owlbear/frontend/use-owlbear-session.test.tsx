@@ -154,7 +154,7 @@ describe("useOwlbearSession", () => {
         const { result } = renderHook(() => useOwlbearSession(playerRuntime))
 
         await waitFor(() => expect(result.current.session.sessionStatus).toBe("loading"))
-        await waitFor(() => expect(result.current.session.sessionToken).toBe("token-player"), { timeout: 1500 })
+        await waitFor(() => expect(result.current.session.sessionToken).toBe("token-player"))
         expect(openOwlbearBackendSessionMock).toHaveBeenCalledTimes(2)
     })
 

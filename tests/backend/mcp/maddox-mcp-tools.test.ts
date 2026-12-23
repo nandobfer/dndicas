@@ -106,7 +106,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     campaignMemoriesStore.reset()
@@ -208,9 +208,10 @@ describe("get_game com espera", () => {
         const created = await campaigns.createCampaign({ name: "Brumas", rigor: "narrativo" }, owner, { engine: "harness" })
         const { notifyCampaignWaiters } = await import("@/features/maddox/server/game-waiters")
         const started = Date.now()
-        setTimeout(() => notifyCampaignWaiters(created.id), 150)
-        const state = await out(OWNER, "get_game", { campaignId: created.id, waitSeconds: 5 })
-        expect(Date.now() - started).toBeLessThan(4_000)
+        // Repete o aviso: numa máquina lenta, um único poderia sair antes de a espera começar.
+        const notify = setInterval(() => notifyCampaignWaiters(created.id), 50)
+        const state = await out(OWNER, "get_game", { campaignId: created.id, waitSeconds: 20 }).finally(() => clearInterval(notify))
+        expect(Date.now() - started).toBeLessThan(15_000)
         expect(state).toMatchObject({ campaignId: created.id, status: "lobby", master: { engine: "harness" } })
     })
 })

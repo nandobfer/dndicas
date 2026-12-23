@@ -86,7 +86,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db?.stop()
-}, 30000)
+})
 beforeEach(async () => {
     m.actor = "owner"
     m.vision = true
@@ -163,7 +163,7 @@ it("aceita mais etapas que o antigo limite de 20 com a configuração legada zer
     for (let n = 0; n < 22; n++) d = await generate(d, "plan")
     expect(d.error).toBeFalsy()
     expect(await Jobs.countDocuments({ campaignId: id, battlemap: d.id, status: "done" })).toBe(22)
-}, 30000)
+})
 it.each([true, false])("controla a cota após falha com despacho=%s", async (sent) => {
     m.generate.mockImplementationOnce(async ({ dispatch }) => {
         if (sent) await dispatch()
@@ -283,7 +283,7 @@ it("atualiza a base após renomear e rejeita outra edição concorrente até nov
     expect(renewed.original).toEqual(graph)
     await update(renewed, "apply", fresh)
     expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(graph.walls.length)
-}, 30000)
+})
 it("exige resolver a troca A → B antes de salvar C pelo editor de cenas", async () => {
     const a = await correctedMap(),
         b = await correctedMap(),
@@ -312,7 +312,7 @@ it("exige resolver a troca A → B antes de salvar C pelo editor de cenas", asyn
     expect((await edit(c, 4)).status).toBe(200)
     expect((await discard(5)).status).toBe(409)
     expect(await Scenes.findById(sceneId).lean()).toMatchObject({ ...link(c), grid: c.grid, revision: 5 })
-}, 30000)
+})
 it("descarta mapa e grade junto com as barreiras sem desfazer a abertura ao vivo", async () => {
     const d = await correctedMap(),
         grid = { ...initialGrid, size: 60, rotation: 1 }
@@ -341,7 +341,7 @@ it("descarta mapa e grade junto com as barreiras sem desfazer a abertura ao vivo
     expect(after.baseMap).toBeUndefined()
     expect(after.live.doors[0].open).toBe(true)
     expect((await CampaignModel.findById(id))?.table?.activeScene?.mapId).toBe(link.mapId)
-}, 30000)
+})
 it("gera com referência privada, revisa, salva uma vez e desfaz/refaz na preparação", async () => {
     let d = await generate(await start(), "plan")
     expect(d.error).toBeFalsy()
@@ -385,7 +385,7 @@ it("gera com referência privada, revisa, salva uma vez e desfaz/refaz na prepar
     }
     expect(JSON.stringify(m.audit.mock.calls)).not.toContain(settings.description)
     expect(m.generate.mock.calls[0][0]).toMatchObject({ endUser: "owner", consumption: { origin: "campaign-battlemap-plan" } })
-}, 30000)
+})
 
 // DND-115: aprovação manual independente da análise por IA, sem cotas internas.
 async function artReady() {
@@ -413,7 +413,7 @@ it("aprova manualmente a arte com a conferência desativada, salva e aplica sem 
     expect((await call(saved.id + "/review", {}, applied.revision)).status).toBe(409)
     const audit = JSON.stringify(m.audit.mock.calls)
     expect(audit).toContain('"approval":"manual"')
-}, 30000)
+})
 it("exige decidir as pendências de uma análise feita e registra a aprovação com IA", async () => {
     let d = await generate(await artReady(), "review")
     expect(d.current.issues.length).toBeGreaterThan(0)
@@ -421,7 +421,7 @@ it("exige decidir as pendências de uma análise feita e registra a aprovação 
     d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: d.current.issues.map((i) => i.key) })
     d = await update(d, "approve")
     expect(d.current.approval).toBe("ai")
-}, 30000)
+})
 it("mantém salvável o rascunho aprovado antes do DND-115 (checked sem approval)", async () => {
     let d = await generate(await artReady(), "review")
     d = await update(d, "edit", { graph: d.current.graph, lights: [], resolved: d.current.issues.map((i) => i.key) })
@@ -430,7 +430,7 @@ it("mantém salvável o rascunho aprovado antes do DND-115 (checked sem approval
     const legacy = await data(call(d.id))
     expect(legacy.current.approval).toBeUndefined()
     expect((await update(legacy, "save")).mapId).toBeTruthy()
-}, 30000)
+})
 it("upload legado editado manualmente (checked só pela pendência manual) é aprovado e auditado como manual", async () => {
     const d = await artReady()
     const manual = { key: "manual", message: "Confira a geometria editada manualmente.", a: { x: 0, y: 0 }, b: { x: d.width, y: d.height } }
@@ -445,7 +445,7 @@ it("upload legado editado manualmente (checked só pela pendência manual) é ap
     expect(approved.current.approval).toBe("manual")
     expect(JSON.stringify(m.audit.mock.calls)).toContain('"approval":"manual"')
     expect(JSON.stringify(m.audit.mock.calls)).not.toContain('"approval":"ai"')
-}, 30000)
+})
 it("limpa a aprovação ao editar e recusa salvar sem nova aprovação", async () => {
     let d = await update(await artReady(), "approve")
     expect(d.current.approval).toBe("manual")
@@ -454,7 +454,7 @@ it("limpa a aprovação ao editar e recusa salvar sem nova aprovação", async (
     expect(d.current.approval).toBeUndefined()
     expect((await call(d.id + "/save", {}, d.revision)).status).toBe(409)
     expect(await Maps.countDocuments({ campaignId: id })).toBe(0)
-}, 30000)
+})
 it("falha da conferência preserva a arte e a aprovação manual continua possível", async () => {
     const d = await artReady()
     m.generate.mockImplementationOnce(async ({ dispatch }) => {
@@ -466,7 +466,7 @@ it("falha da conferência preserva a arte e a aprovação manual continua possí
     expect(failed.current.asset).toBe(d.current.asset)
     expect(JSON.stringify(failed)).not.toContain("chave-secreta")
     expect((await update(failed, "approve")).current.approval).toBe("manual")
-}, 30000)
+})
 it("classifica o limite do provedor sem expor a mensagem bruta", async () => {
     m.generate.mockImplementationOnce(async () => {
         throw Object.assign(Error("Limite do plano atingido (HTTP 429) conta-privada"), { status: 429 })
@@ -498,7 +498,7 @@ it("imagens de battlemap não consomem nem são bloqueadas pela cota de mídia",
     expect((await quota(who, { campaign: 1, user: 1 })).remaining).toBe(1)
     await Jobs.collection.insertOne({ campaignId: id, createdBy: "owner", counts: true, status: "done", createdAt: new Date() })
     expect((await quota(who, { campaign: 1, user: 1 })).remaining).toBe(0)
-}, 30000)
+})
 
 // DND-117: a geometria aprovada acompanha a versão do mapa escolhida pela biblioteca de cenas.
 function sceneCall(method: string, path: string[], revision: number, body?: unknown, version = 0) {
@@ -542,7 +542,7 @@ it("cena nova pela biblioteca recebe as paredes do battlemap como preparação p
     expect(published.live.walls).toHaveLength(d.current.graph.walls.length)
     expect(published.stamp).not.toBe("")
     expect(published.draft).toBeUndefined()
-}, 30000)
+})
 it("cena nova com versão sem geometria salva continua sem barreiras", async () => {
     const d = await correctedMap()
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.lastSaved": 1 } })
@@ -551,7 +551,7 @@ it("cena nova com versão sem geometria salva continua sem barreiras", async () 
     const { id: sceneId } = (await created.json()).data
     expect(await Barriers.findOne({ campaignId: id, sceneId })).toBeNull()
     expect(JSON.stringify(m.audit.mock.calls)).not.toContain('"barriers":"battlemap"')
-}, 30000)
+})
 it("cena existente usa as paredes do battlemap mesclando ajustes, recusa conflito e carimbo antigo e permite desfazer", async () => {
     const d = await correctedMap()
     const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Antiga", revision: 1 })
@@ -576,7 +576,7 @@ it("cena existente usa as paredes do battlemap mesclando ajustes, recusa conflit
     const undo = await prep(sceneId, 2, { action: "undo", stamp: merged.draftStamp, operation: after.undo })
     expect(undo.status).toBe(200)
     expect((await Barriers.findOne(scope).orFail()).draft?.walls).toHaveLength(1)
-}, 30000)
+})
 it("recusa as paredes do battlemap quando cruzam uma parede da cena, sem gravar", async () => {
     const d = await correctedMap()
     const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Cruzada", revision: 1 })
@@ -591,7 +591,7 @@ it("recusa as paredes do battlemap quando cruzam uma parede da cena, sem gravar"
     const row = await Barriers.findOne(scope).orFail()
     expect(row.draft).toBeUndefined()
     expect((await Scenes.findById(sceneId).orFail()).revision).toBe(1)
-}, 30000)
+})
 
 // Revisão nova de um rascunho que herda `lastSaved` sem Salvar mapa não pode trocar a geometria vinculada à versão.
 async function forkSaved(d: Draft, secret: boolean, savedAt?: string, audited = true) {
@@ -640,7 +640,7 @@ it("vale o último Salvar mapa da versão mesmo depois de editar sem salvar um r
     const edited = await update(a, "edit", { graph: a.current.graph, lights: [], resolved: a.current.issues.map((i) => i.key) })
     expect(edited.savedAt).toBe(a.savedAt)
     expect(await sceneDoorSecret(a)).toBe(false)
-}, 30000)
+})
 it("rascunhos legados sem savedAt usam a revisão que de fato salvou, não a última herdeira", async () => {
     const a = await correctedMap()
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
@@ -660,7 +660,7 @@ it("rascunhos legados sem savedAt usam a revisão que de fato salvou, não a úl
     expect(discarded.saved).toBe(discarded.revision)
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(false)
-}, 30000)
+})
 // POST sem corpo: a rota assina com `null` e o comando Salvar mapa ignora o corpo.
 function bare(d: Draft, cmd: string) {
     return data(
@@ -688,7 +688,7 @@ it.each([
     expect(JSON.stringify(resaved.lastSaved)).toBe(JSON.stringify(a.lastSaved))
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(true)
-}, 30000)
+})
 it("rascunhos legados: salvar A de novo após B normalizando uma aprovação anterior ao DND-115 mantém a geometria de A", async () => {
     const a = await correctedMap()
     await new Promise((r) => setTimeout(r, 5))
@@ -703,7 +703,7 @@ it("rascunhos legados: salvar A de novo após B normalizando uma aprovação ant
     expect(saved.versionId).toBe(a.versionId)
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(true)
-}, 30000)
+})
 it("rascunhos legados sem auditoria: o primeiro Salvar mapa com corpo não vazio prova-se por criar lastSaved", async () => {
     const a = await correctedMap()
     await new Promise((r) => setTimeout(r, 5))
@@ -712,7 +712,7 @@ it("rascunhos legados sem auditoria: o primeiro Salvar mapa com corpo não vazio
     await forkSaved(a, true, undefined, false)
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(true)
-}, 30000)
+})
 it("rascunhos legados: descartar com JSON não vazio num A já salvo, depois de B, mantém B", async () => {
     const a = await correctedMap()
     await new Promise((r) => setTimeout(r, 5))
@@ -723,7 +723,7 @@ it("rascunhos legados: descartar com JSON não vazio num A já salvo, depois de 
     expect(JSON.stringify(d.lastSaved)).toBe(JSON.stringify(a.lastSaved))
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(false)
-}, 30000)
+})
 it("rascunhos legados sem auditoria: só a assinatura do Salvar mapa prova o salvamento", async () => {
     const a = await correctedMap()
     await new Promise((r) => setTimeout(r, 5))
@@ -738,7 +738,7 @@ it("rascunhos legados sem auditoria: só a assinatura do Salvar mapa prova o sal
     await AuditLog.deleteMany({ documentId: a.id })
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(true)
-}, 30000)
+})
 it("rascunhos legados: descartes em A, com ou sem corpo, não contam como salvamento", async () => {
     const a = await correctedMap()
     await new Promise((r) => setTimeout(r, 5))
@@ -755,7 +755,7 @@ it("rascunhos legados: descartes em A, com ou sem corpo, não contam como salvam
     expect((await update(dirty, "discard", { qualquer: 1 })).saved).toBe(dirty.revision + 1)
     await Versions.updateMany({ campaignId: id }, { $unset: { "data.savedAt": 1 } })
     expect(await sceneDoorSecret(a)).toBe(false)
-}, 30000)
+})
 it("porta aprovada ausente na cena liga a recuperação e entra na parede existente sem mexer nas outras portas", async () => {
     const d = await correctedMap()
     const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Sem porta", revision: 1 })
@@ -771,7 +771,7 @@ it("porta aprovada ausente na cena liga a recuperação e entra na parede existe
     expect(row.draft!.doors).toHaveLength(1)
     expect(row.draft!.doors[0]).toMatchObject({ wall: d.current.graph.doors[0].wall, secret: true, start: 0.25, end: 0.75 })
     expect((await (await prep(sceneId, 2)).json()).data.battlemap).toBeUndefined()
-}, 30000)
+})
 it("porta já editada na cena conserva o estado e um vão sobreposto diferente é conflito", async () => {
     const d = await correctedMap()
     const scene = await Scenes.create({ campaignId: id, mapId: d.mapId, mapVersionId: d.versionId, grid: d.grid, name: "Editada", revision: 1 })
@@ -787,7 +787,7 @@ it("porta já editada na cena conserva o estado e um vão sobreposto diferente �
     const r = await prep(sceneId, 1, { action: "battlemap", stamp: "editada" })
     expect(r.status).toBe(409)
     expect((await Barriers.findOne(scope).orFail()).draft).toBeUndefined()
-}, 30000)
+})
 it("o resumo do descarte informa mapa restaurado, perdas, histórico e o que continua publicado", async () => {
     const d = await correctedMap()
     const other = await Maps.create({ campaignId: id, operation: crypto.randomUUID(), createdBy: "owner", status: "active", name: "Praça", revision: 1 })
@@ -854,4 +854,4 @@ it("o resumo do descarte informa mapa restaurado, perdas, histórico e o que con
     expect(restored).toMatchObject({ enabled: false })
     expect(restored.graph.ambient).toBeUndefined()
     expect(restored.discard).toBeUndefined()
-}, 30000)
+})

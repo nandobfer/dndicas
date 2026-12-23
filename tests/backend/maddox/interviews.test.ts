@@ -155,7 +155,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     await mongoose.connection.db!.dropDatabase()
@@ -667,7 +667,7 @@ describe("entrevista de personagem", () => {
         expect((generateAndStoreDndImage.mock.calls[0]![0] as { prompt: string }).prompt).toContain("Raça:")
         expect((await MaddoxCharacterModel.findOne({ userId: ids.ana }).lean())!.portraitUrl).toBe("/api/upload?key=maddox/retrato.png")
         expect((await CharacterSheet.findById(character!.sheetId).lean())!.photo).toBe("/api/upload?key=maddox/retrato.png")
-    }, 20_000)
+    })
 
     it("rigor equilibrado sem as escolhas da ficha: concluir responde 409 com o que falta, sem consolidar", async () => {
         const campaignId = await newCampaign("equilibrado")

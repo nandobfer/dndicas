@@ -15,7 +15,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 async function seed(defaultSlug: "user" | "mesa") {
     const admin = await AccessRole.create({ slug: "admin", nome: "Administrador", cor: "vermelho", permissoes: ["*"], ativo: true, version: 0 })

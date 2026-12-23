@@ -2,7 +2,7 @@
 import { useState } from "react"
 import type { Editor } from "@tiptap/core"
 import { NodeSelection } from "@tiptap/pm/state"
-import { act, configure, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../../test-utils"
 import { emptyDetails } from "@/features/campaigns/journal/details"
@@ -27,9 +27,6 @@ const { markdownToSlice, sliceToMarkdown } = await import("@/features/campaigns/
 const { useJournalMaster } = await import("@/features/campaigns/components/journal/journal-master")
 const { default: _editor } = await import("@/features/campaigns/components/journal/editor/VisualEditor")
 void _editor
-
-// No runner do CI as respostas simuladas já passaram do 1 s padrão das esperas.
-configure({ asyncUtilTimeout: 3000 })
 
 const ok = <T,>(data: T) => ({ data: { success: true, data } })
 const fail = (status = 500) => Object.assign(new Error("falhou"), { response: { status, data: { success: false, error: "falhou" } } })
@@ -153,6 +150,38 @@ describe("menção com @", () => {
         fireEvent.click(await within(list).findByRole("option", { name: /Dario/ }))
         await waitFor(() => expect(text).toContain(`[Dario](#diario:npc:${ID(6)})`))
         expect(text).not.toContain(ID(5))
+    })
+
+    it("o foco que volta ao texto depois de a lista abrir não fecha a lista", async () => {
+        options = [option(NPC, "Bartolomeu")]
+        const editor = await open()
+        type(editor, "@barto")
+        const list = await screen.findByTestId("journal-mention-list")
+        // O Tiptap devolve o foco no quadro seguinte: numa máquina lenta, ele chega com a lista já aberta.
+        fireEvent.focusIn(editor.view.dom)
+        fireEvent.click(await within(list).findByRole("option", { name: /Bartolomeu/ }))
+        await waitFor(() => expect(text).toContain(`[Bartolomeu](#diario:npc:${NPC})`))
+    })
+
+    it("Enter no instante em que a opção fica desatualizada não escolhe a do termo anterior", async () => {
+        options = [option(ID(5), "Dalva")]
+        const editor = await open()
+        type(editor, "@dalva")
+        const list = await screen.findByTestId("journal-mention-list")
+        await waitFor(() => expect(within(list).getByRole("option", { name: /Dalva/ }).getAttribute("aria-disabled")).toBeNull())
+        // O observador roda logo depois de a tela mudar, antes dos efeitos que o React adia.
+        let pressed = false
+        const observer = new MutationObserver(() => {
+            if (pressed || !list.querySelector('[role="option"][aria-disabled="true"]')) return
+            pressed = true
+            press(editor, "Enter")
+        })
+        observer.observe(list, { subtree: true, attributes: true, childList: true })
+        const to = editor.state.selection.to
+        editor.chain().insertContentAt({ from: to - 3, to }, "rio").run()
+        await waitFor(() => expect(pressed).toBe(true))
+        observer.disconnect()
+        expect(text).toBe("@dario")
     })
 
     it("o catálogo mostra a miniatura, ou o ícone do tipo, na lista e no badge", async () => {

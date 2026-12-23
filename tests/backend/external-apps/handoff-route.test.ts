@@ -57,7 +57,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
     await mocks.stopMongo()
-}, 30_000)
+})
 
 beforeEach(async () => {
     mocks.resetMocks()

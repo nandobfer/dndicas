@@ -51,7 +51,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await repl?.stop()
-}, 30000)
+})
 beforeEach(async () => {
     vi.clearAllMocks()
     resolveHost.mockResolvedValue({ address: "93.184.216.34", family: 4 })
@@ -117,7 +117,7 @@ it("aplica o wizard no agregado e não grava a subida em Minhas Fichas", async (
     await call(chars, path, "POST", { targetLevel: 2, hp: { method: "average" } })
     expect(await call(chars, a._id)).toMatchObject({ level: 2, hpMax: 15, hpCurrent: 13 })
     expect(await CharacterSheet.exists({ _id: a._id })).toBeNull()
-}, 30000)
+})
 const add = (operation = crypto.randomUUID()) => call(npcs, "", "POST", { operation, sourceKind: "custom", statBlock: block, method: "roll" })
 it("o cabeçalho do lobby consome temporários e cura como a mesa, com revisão", async () => {
     const sheet = { name: "Bia", hpCurrent: 15, hpMax: 25, hpTemp: 3 }

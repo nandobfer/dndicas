@@ -137,7 +137,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     await Promise.all([mongoose.connection.collection("users").deleteMany({}), MaddoxCampaignModel.deleteMany({}), MaddoxCampaignMemberModel.deleteMany({}), MaddoxCharacterModel.deleteMany({}), MaddoxCampaignMessageModel.deleteMany({})])
@@ -483,7 +483,7 @@ describe("reinício da campanha com o Personagem Opex decidindo (DND-50)", () =>
         const { resetCampaign, waitForCampaignResets } = await import("@/features/maddox/server/campaign-reset")
         const startedAt = Date.now()
         await resetCampaign(id, owner)
-        expect(Date.now() - startedAt).toBeLessThan(4_000)
+        expect(Date.now() - startedAt).toBeLessThan(15_000)
         release()
         await settle(id)
         await waitForCampaignResets()

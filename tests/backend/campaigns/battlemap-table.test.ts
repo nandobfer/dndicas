@@ -87,7 +87,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db?.stop()
-}, 30000)
+})
 beforeEach(async () => {
     m.actor = "gm"
     m.generate.mockReset().mockImplementation(async ({ dispatch, messages }) => {

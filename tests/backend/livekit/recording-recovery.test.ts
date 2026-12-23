@@ -33,7 +33,7 @@ it("retoma gravações na subida depois de conectar ao banco", async () => {
     await register()
     await vi.waitFor(() => expect(m.recover).toHaveBeenCalledOnce(), { timeout: 10000 })
     expect(m.db).toHaveBeenCalledBefore(m.recover)
-}, 20000)
+})
 it("a rotina registrada do LiveKit repassa falhas da recuperação", async () => {
     await import("@/features/integrations/registry/server")
     const mongoose = (await import("mongoose")).default
@@ -43,4 +43,4 @@ it("a rotina registrada do LiveKit repassa falhas da recuperação", async () =>
     m.recover.mockRejectedValueOnce(Error("indisponível"))
     await expect(m.jobs[LIVEKIT_JOB]()).rejects.toThrow("Confira o LiveKit")
     expect(m.recover).toHaveBeenCalledOnce()
-}, 30000)
+})

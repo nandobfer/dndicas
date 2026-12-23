@@ -84,8 +84,6 @@ const { MADDOX_RESET_TEXTS } = await import("@/features/maddox/constants")
 // Carrega o módulo falso antes dos ajustes: dois imports concorrentes durante a fábrica do mock recebem o original.
 await import("@/features/maddox/server/sheet-builder")
 
-vi.setConfig({ testTimeout: 30_000 })
-
 let mongo: MongoMemoryServer
 let seq = 0
 
@@ -150,7 +148,7 @@ afterAll(async () => {
     await waitForOpexIdle()
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 
 beforeEach(async () => {
     const db = mongoose.connection.db!

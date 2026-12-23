@@ -187,7 +187,7 @@ describe("pergunta pelo crítico secreto no chat do Diário", () => {
                 expect(await OpexMessage.countDocuments({ sessionId: new mongoose.Types.ObjectId(id) })).toBe(count)
                 expect((await OpexSession.findById(id).lean())!.status).not.toBe("running")
                 expect(m.turnDone).toHaveBeenCalledTimes(count / 2)
-            }, 8000)
+            })
         }
         const outputs: unknown[] = [],
             again: unknown[] = []

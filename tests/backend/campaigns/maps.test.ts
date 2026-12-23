@@ -34,7 +34,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await repl?.stop()
-}, 30000)
+})
 beforeEach(async () => {
     vi.resetAllMocks()
     m.get.mockResolvedValue({ body: png })

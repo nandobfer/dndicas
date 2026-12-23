@@ -16,8 +16,6 @@ const { runBootstrap } = await import("@/features/engramind/server/bootstrap")
 const { agentMemoryBlock, getAgentMemoryContext, markContextDirty } = await import("@/features/engramind/server/memory-context")
 const { resetEngramindLazyForTests } = await import("@/features/engramind/server/client")
 
-vi.setConfig({ testTimeout: 20_000 })
-
 let mongo: MongoMemoryServer | undefined
 
 beforeAll(async () => {
@@ -92,18 +90,20 @@ describe("contexto das memórias dos agentes", () => {
         const fake = await configureEngramind()
         resetEngramindLazyForTests({ waitMs: 50 })
         const original = fake.fetch
+        // O provisionamento só anda depois do turno: sem o prazo, a leitura abaixo não voltaria.
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
         vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-            await new Promise((resolve) => setTimeout(resolve, 200))
+            await gate
             return original(input as string, init)
         }) as typeof fetch)
-        const started = Date.now()
         const result = await getAgentMemoryContext("opex", ["dndicas/opex/global"])
-        expect(Date.now() - started).toBeLessThan(1000)
         expect(result.source).toBe("none")
         // O provisionamento continua em segundo plano: espera terminar para não vazar no próximo teste.
         vi.stubGlobal("fetch", original)
+        release()
         await (globalThis as typeof globalThis & { __engramindBootstrap?: Promise<unknown> | null }).__engramindBootstrap
-    }, 20_000)
+    })
 
     it("o webhook marca o bloco do canal como sujo (a próxima leitura vem sem If-None-Match)", async () => {
         const fake = await seed()

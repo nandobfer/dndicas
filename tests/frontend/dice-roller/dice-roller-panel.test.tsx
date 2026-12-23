@@ -876,7 +876,7 @@ describe("DiceRollerPanel", () => {
         // The button should eventually be released (after 1 second) and say "JOGAR" again
         await waitFor(() => {
             expect(screen.getByRole("button", { name: "JOGAR" })).not.toBeDisabled()
-        }, { timeout: 2500 })
+        })
     })
 
     it("hides the roll results, critical glows, and result total until the animation completes", async () => {

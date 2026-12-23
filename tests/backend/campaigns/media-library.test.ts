@@ -68,7 +68,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await db.stop()
-}, 30000)
+})
 beforeEach(async () => {
     vi.clearAllMocks()
     m.user = "gm"
@@ -134,7 +134,7 @@ it("repassa 3:2 do POST pelo gerador central até o SDK e conclui a operação",
     m.generate.mockImplementationOnce(central.generateAndStoreDndImage)
     m.sdk.mockResolvedValueOnce({ image: { uint8Array: png, mediaType: "image/png" }, usage: { totalTokens: 12 }, responses: [] })
     const job = await data(call("generations", "POST", { ...input, ratio: "3:2" }))
-    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "done", counts: true }), { timeout: 3000 })
+    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "done", counts: true }))
     expect(m.sdk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ size: "1536x1024" }))
     expect(m.consumption).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ dedupKey: `campaign-image:${job.id}` }))
     expect((await data(call(`generations/${job.id}`))).assetId).toBeTruthy()
@@ -295,7 +295,7 @@ it("serializa última vaga e deduplica mesmo UUID sem devolver prompt nem chave"
     const [first, second] = await Promise.all([data(send()), data(send())])
     expect(first.id).toBe(second.id)
     expect(JSON.stringify(first)).not.toContain(input.description)
-    await vi.waitFor(async () => expect((await Jobs.findById(first.id))?.status).toBe("done"), { timeout: 5000 })
+    await vi.waitFor(async () => expect((await Jobs.findById(first.id))?.status).toBe("done"))
     expect(m.generate).toHaveBeenCalledOnce()
     expect(m.generate.mock.calls[0][0]).toMatchObject({
         userId: "gm",
@@ -313,7 +313,7 @@ it("serializa última vaga e deduplica mesmo UUID sem devolver prompt nem chave"
     const race = await Promise.all([call("generations", "POST", input), call("generations", "POST", input)])
     expect(race.map((r) => r.status).sort()).toEqual([200, 429])
     await vi.waitFor(async () => expect(await Jobs.countDocuments({ campaignId: id, status: "done" })).toBe(2))
-}, 15000)
+})
 it("conserva consumo após falha de storage e não repete chamadas interrompidas", async () => {
     m.upload.mockRejectedValueOnce(Error("SEGREDO"))
     const j = await data(call("generations", "POST", input))
@@ -343,7 +343,7 @@ it("não publica geração quando o solicitante saiu enquanto o provedor trabalh
         await request.privateGeneration!.save({ buffer: png, mimeType: "image/png", durationMs: 2, referencesUsed: 0 })
     })
     const job = await data(call("generations", "POST", { ...input, kind: "characters", target }))
-    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "failed", counts: true }), { timeout: 5000 })
+    await vi.waitFor(async () => expect(await Jobs.findById(job.id)).toMatchObject({ status: "failed", counts: true }))
     expect(await Assets.exists({ generationId: job.id, status: "ready" })).toBeNull()
     expect((await call(`generations/${job.id}`)).status).toBe(404)
 })

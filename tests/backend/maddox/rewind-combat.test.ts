@@ -44,8 +44,6 @@ const rewind = await import("@/features/maddox/server/rewind")
 const tactical = await import("@/features/maddox/server/tactical-combat")
 const { waitForCampaignIdle } = await import("@/features/maddox/server/game-live")
 
-vi.setConfig({ testTimeout: 30_000 })
-
 let mongo: MongoMemoryServer
 
 beforeAll(async () => {
@@ -56,7 +54,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await mongoose.disconnect()
     await mongo?.stop()
-}, 30_000)
+})
 beforeEach(async () => {
     const db = mongoose.connection.db!
     for (const collection of await db.collections()) await collection.deleteMany({})

@@ -117,6 +117,11 @@ Antes de implementar, leia nesta ordem:
   inteiro mesmo com todos os testes verdes. Assertivas olham o estado final, não a transição.
 - **Mock de construtor é `function`, não seta.** No Vitest 5, `vi.fn(() => …)` chamado com `new`
   lança "is not a constructor": use `vi.fn(function () { return … })`.
+- **Espere a condição, nunca o relógio.** Os limites são globais: 60 s por teste (`vitest.config.ts`) e 10 s por espera
+  (`waitFor`/`findBy*` e `vi.waitFor`/`vi.waitUntil`, em `tests/setup.ts`). Não declare teto menor nem use `setTimeout`
+  para dar tempo a algo que precisa acontecer. "Terminou em menos de X ms" só com folga larga (15 s): prefira segurar a
+  dependência com uma promise e soltá-la no teste. Se um teste falhar de vez em quando mesmo assim, procure a corrida
+  (inclusive no código do app) antes de aumentar o prazo.
 - **Não ligue `isolate: false`.** Reusa o worker entre arquivos, mas o estado de módulo vaza (mocks,
   DOM acumulado, singletons como o do Pusher e `process.env`). O motivo também está em comentário
   no `vitest.config.ts`.

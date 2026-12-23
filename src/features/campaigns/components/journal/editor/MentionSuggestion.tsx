@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useMemo, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useMemo, useState } from "react"
 import type { Editor, Range } from "@tiptap/core"
 import { exitSuggestion } from "@tiptap/suggestion"
 import { Plus } from "lucide-react"
@@ -53,7 +53,8 @@ function MentionList({ campaignId, editor, bridge, state, canCreate, onPick, onC
         } else if (row.type === "create") setCreating(title)
         else onCreate(title, row.kind)
     }
-    useEffect(() => {
+    // Junto com a tela: num efeito adiado, um Enter rápido ainda escolheria a opção do termo anterior.
+    useLayoutEffect(() => {
         bridge.onKey((event) => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 if (!rows.length) return false
@@ -205,6 +206,8 @@ export function MentionSuggestion({ campaignId, editor, bridge, canCreate, onMen
                     className="z-[110] max-h-[min(20rem,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto glass-scrollbar pointer-events-auto motion-reduce:animate-none [&>div]:p-1.5"
                     onOpenAutoFocus={(event) => event.preventDefault()}
                     onCloseAutoFocus={(event) => event.preventDefault()}
+                    // O Tiptap devolve o foco ao texto no quadro seguinte, às vezes com a lista já aberta: o texto não é "fora" dela.
+                    onFocusOutside={(event) => editor.view.dom.contains(event.target as Node) && event.preventDefault()}
                     onWheel={(event) => event.stopPropagation()}
                     onTouchMove={(event) => event.stopPropagation()}
                 >

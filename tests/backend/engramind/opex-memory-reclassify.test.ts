@@ -43,8 +43,6 @@ const { reclassifyOpexMemoriesOnce, waitForOpexMemoryReclassify } = await import
 const { opexCharacterChannel, opexNpcChannel, OPEX_CHARACTER_GLOBAL_CHANNEL } = await import("@/features/engramind/constants")
 const { MaddoxCampaignModel, MaddoxCampaignMemberModel } = await import("@/features/maddox/models")
 
-vi.setConfig({ testTimeout: 30_000 })
-
 let mongo: MongoMemoryServer | undefined
 let fake: FakeEngramind
 

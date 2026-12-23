@@ -283,7 +283,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         window.location.hash = "#anotacao-inexistente"
         try {
             await renderJournal("aba=anotacoes&tipo=evento")
-            expect(await screen.findByTestId("journal-too-far", {}, { timeout: 3000 })).toHaveTextContent("Item muito antigo: use “Carregar mais” para chegar até ele.")
+            expect(await screen.findByTestId("journal-too-far")).toHaveTextContent("Item muito antigo: use “Carregar mais” para chegar até ele.")
             expect(calls).toBe(MADDOX_JOURNAL_SEEK_PAGES)
             expect(screen.getByRole("button", { name: "Carregar mais" })).toBeInTheDocument()
         } finally {
@@ -337,7 +337,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         fireEvent.change(box, { target: { value: "j" } })
         expect(screen.getByText("Digite ao menos 2 caracteres.")).toBeInTheDocument()
         fireEvent.change(box, { target: { value: "javali" } })
-        const results = await screen.findByTestId("journal-search-results", {}, { timeout: 2000 })
+        const results = await screen.findByTestId("journal-search-results")
         expect(within(results).getByTestId("search-group-state")).toHaveTextContent("Porão da Taverna do Javali.")
         expect(within(results).getByTestId("search-group-places")).toHaveTextContent("Locais (1)")
         expect(within(results).queryByTestId("search-group-messages")).toBeNull()
@@ -346,7 +346,7 @@ describe("Diário da campanha (Maddox 9) — tela", () => {
         expect(hrefs).toEqual(["/campanhas-maddox/c1/diario", "/campanhas-maddox/c1/diario?aba=locais#anotacao-l1"])
 
         fireEvent.change(box, { target: { value: "dragão" } })
-        expect(await screen.findByTestId("journal-search-empty", {}, { timeout: 2000 })).toHaveTextContent("Nada encontrado para “dragão”.")
+        expect(await screen.findByTestId("journal-search-empty")).toHaveTextContent("Nada encontrado para “dragão”.")
     })
 
     it("campanha que não existe ou de que não participo", async () => {
@@ -417,7 +417,7 @@ describe("Diário da campanha — imagens (DND-22)", () => {
         })
         await renderJournal()
         fireEvent.change(screen.getByRole("searchbox", { name: "Buscar no diário" }), { target: { value: "taverna" } })
-        const group = await screen.findByTestId("search-group-images", {}, { timeout: 2000 })
+        const group = await screen.findByTestId("search-group-images")
         expect(group).toHaveTextContent("Imagens (2)")
         expect(group).toHaveTextContent("Imagem da cena")
         expect(group).toHaveTextContent("Retrato de Bartolomeu")
