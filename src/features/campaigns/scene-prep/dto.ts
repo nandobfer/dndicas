@@ -51,7 +51,7 @@ export interface PlaceRunDto {
     scene: StepDto
 }
 /** Cena da mesa ligada à cena do roteiro. */
-export interface LinkedSceneDto {
+export interface LinkedSceneDto extends Dimensions {
     id: string
     name: string
     revision: number

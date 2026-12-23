@@ -50,11 +50,14 @@ async function imageDtos(campaignId: string, ids: string[]): Promise<Map<string,
 async function sceneDtos(campaignId: string, ids: string[]): Promise<Map<string, LinkedSceneDto>> {
     if (!ids.length) return new Map()
     const [scenes, barriers, campaign] = await Promise.all([Scenes.find({ campaignId, _id: { $in: ids } }).lean(), Barriers.find({ campaignId, sceneId: { $in: ids } }).lean(), CampaignModel.findById(campaignId).select("table").lean()])
+    const versions = await MapVersions.find({ campaignId, _id: { $in: scenes.map((scene) => scene.mapVersionId) } }).select("assetId").lean()
+    const assets = await MapAssets.find({ campaignId, _id: { $in: versions.map((row) => row.assetId) } }).select("width height").lean()
+    const sizes = new Map(versions.map((row) => [String(row._id), assets.find((asset) => String(asset._id) === row.assetId)]))
     const graphs = new Map(barriers.map((row) => [row.sceneId, row.draft ?? row.live]))
     const live = new Set([campaign?.table?.activeScene?.sceneId, ...(campaign?.table?.floors ?? []).map((floor) => floor.sceneId)])
     return new Map(scenes.map((scene) => {
         const id = String(scene._id)
-        return [id, { id, name: scene.name, revision: scene.revision, mapId: scene.mapId, mapVersionId: scene.mapVersionId, live: live.has(id), walls: graphs.get(id)?.walls.length ?? 0, doors: graphs.get(id)?.doors.length ?? 0 }]
+        return [id, { id, name: scene.name, revision: scene.revision, mapId: scene.mapId, mapVersionId: scene.mapVersionId, width: sizes.get(scene.mapVersionId)?.width ?? 0, height: sizes.get(scene.mapVersionId)?.height ?? 0, live: live.has(id), walls: graphs.get(id)?.walls.length ?? 0, doors: graphs.get(id)?.doors.length ?? 0 }]
     }))
 }
 

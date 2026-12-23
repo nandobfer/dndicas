@@ -6,7 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalTitle } from "@/components/ui/glass-modal"
-import { apiErrorMessage } from "@/lib/api"
+import { apiErrorCode, apiErrorMessage } from "@/lib/api"
 import { randomId } from "@/lib/random-id"
 import { requestOpenCombat } from "../../combat/open-combat"
 import { base, readMedia } from "../../hooks/useCampaignMedia"
@@ -15,7 +15,8 @@ import { useCampaignScenes, type Command } from "../../hooks/useCampaignScenes"
 import type { Material } from "../../media/schema"
 import type { PlayScriptDto } from "../../play/dto"
 import { hasEncounter } from "../../play/view"
-import { publishText } from "../../scenes/publish"
+import { masterOnlyMaps, publishText } from "../../scenes/publish"
+import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { MediaShareDialog } from "../media/MediaShareDialog"
 import { WindowSection } from "../window"
 import { useShield } from "./shield-context"
@@ -56,38 +57,52 @@ function PublishScene({ sceneId }: { sceneId: string }) {
     const { list, save, locked, busy } = useCampaignScenes(campaign, paused)
     const places = useCampaignPlaces(campaign, true)
     const [confirm, ask] = useState<Command>()
+    const [allowed, allow] = useState(false)
+    /** O servidor recusou: a marca chegou depois que a janela abriu. */
+    const [refused, refuse] = useState(false)
     const scene = list.data?.items.find((item) => item.id === sceneId)
     const active = list.data?.active
     if (!list.data) return list.lost ? null : <Loader2 className="size-4 animate-spin text-white/50 motion-reduce:animate-none" aria-label="Conferindo a cena da mesa" />
     if (!scene) return null
     const current = active?.id === scene.id
+    const place = places.items.find((row) => row.floors.some((floor) => floor.sceneId === scene.id))
+    const found = masterOnlyMaps(scene, place, list.data.items)
+    const secret = found.length || !refused ? found : [scene.mapName]
     if (current && active.revision === scene.revision) return <span className="rounded-full border border-emerald-400/40 px-2.5 py-1 text-xs text-emerald-200">Os jogadores estão vendo “{scene.name}”</span>
     return (
         <>
-            <Button size="sm" variant="outline" disabled={locked || !places.ready} onClick={() => ask({ scene, action: "activate", operation: randomId(), version: list.data?.version })}>
+            <Button size="sm" variant="outline" disabled={locked || !places.ready} onClick={() => {
+                    allow(false)
+                    refuse(false)
+                    ask({ scene, action: "activate", operation: randomId(), version: list.data?.version })
+                }}>
                 <MonitorUp aria-hidden /> {current ? "Publicar alterações" : "Publicar na mesa"}
             </Button>
             <ConfirmDialog
                 open={Boolean(confirm)}
                 onOpenChange={(open) => !open && ask(undefined)}
                 title={`Publicar “${scene.name}” na mesa?`}
-                description={publishText(active, places.items.find((place) => place.floors.some((floor) => floor.sceneId === scene.id)))}
+                description={publishText(active, place)}
                 confirmLabel="Publicar"
                 pending={busy}
+                confirmDisabled={!!secret.length && !allowed}
                 onConfirm={() => {
                     if (!confirm) return
-                    save(confirm).then(
+                    save({ ...confirm, confirmed: allowed }).then(
                         () => {
                             ask(undefined)
                             toast.success("Cena publicada na mesa.")
                         },
                         (error) => {
+                            if (apiErrorCode(error) === "MASTER_ONLY") return refuse(true)
                             ask(undefined)
                             toast.error(apiErrorMessage(error, "Não foi possível publicar a cena. Confira a mesa e tente de novo."))
                         },
                     )
                 }}
-            />
+            >
+                <MasterOnlyCheck names={secret} checked={allowed} onChange={allow} />
+            </ConfirmDialog>
         </>
     )
 }

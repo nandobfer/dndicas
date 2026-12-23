@@ -8,7 +8,7 @@ export async function readMedia<T>(url: string, signal?: AbortSignal): Promise<T
     if (!response.ok) throw new Error("Material indisponível.", { cause: response.status })
     return (await response.json()).data
 }
-export async function writeMedia<T>(url: string, body?: unknown, revision?: number, method = "POST", operation = randomId()): Promise<T> {
+export async function writeMedia<T>(url: string, body?: unknown, revision?: number, method = "POST", operation = randomId(), confirmed = false): Promise<T> {
     const file = body instanceof File
     const response = await fetch(url, {
         method,
@@ -17,10 +17,11 @@ export async function writeMedia<T>(url: string, body?: unknown, revision?: numb
             "Content-Type": file ? body.type : "application/json",
             "X-Operation": operation,
             ...(revision ? { "If-Match": String(revision) } : {}),
+            ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}),
         },
     })
     const payload = await response.json()
-    if (!response.ok) throw new Error(payload.error || "Não foi possível salvar.", { cause: response.status })
+    if (!response.ok) throw Object.assign(new Error(payload.error || "Não foi possível salvar.", { cause: response.status }), { code: payload.code })
     return payload.data
 }
 type EventData = { campaignId?: string; revoked?: boolean; shareId?: string; shared?: boolean }

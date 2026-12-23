@@ -1,13 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, History, PanelRight, Plus, RefreshCw, Route, Shield, Sparkles } from "lucide-react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ArrowLeft, History, MapPinned, PanelRight, Plus, RefreshCw, Route, Shield, Sparkles } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { GlassModal, GlassModalContent, GlassModalHeader, GlassModalTitle } from "@/components/ui/glass-modal"
 import { Button } from "@/components/ui/opex/button"
 import { apiErrorMessage } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { usePlaceActions, usePlaces } from "../../../hooks/useCampaignScenePrep"
 import { useSessionPrep, type SessionPrepActions } from "../../../hooks/useCampaignSessionPrep"
 import { lostAccess } from "../../../hooks/useCampaignWorld"
 import { formatPlace } from "../../../materials/references"
@@ -21,9 +22,11 @@ import { isBlank } from "../../../session-prep/types"
 import { prepNotice, sessionEnds } from "../../../session-prep/view"
 import type { SourceRef } from "../../../structure/types"
 import type { Campaign } from "../../../types"
+import { OpeningStatus } from "../../maps/CampaignMaps"
 import { PreparationToolbar } from "../PreparationToolbar"
 import type { PreparationNavigation } from "../preparation-navigation"
 import { ProposalTextProvider, type ProposalTextScope } from "../structure/structure-context"
+import { PlacesDialog } from "../scene-prep/PlacesDialog"
 import { useWidth, WIDE } from "../timeline/useWidth"
 import { BlockList } from "./BlockList"
 import { LostDrafts } from "./LostDrafts"
@@ -34,6 +37,8 @@ import { ScriptProvider, type ScriptDialog, type ScriptDraft, type ScriptScope, 
 import { ScriptSide } from "./ScriptSide"
 import { SceneBones, ScriptSkeleton } from "./SessionsSkeleton"
 import { SortableItem, SortableList } from "./sortable"
+
+const PlaceWindow = lazy(() => import("../scene-prep/PlaceWindow"))
 
 /** Com esta largura cabem as cenas, o roteiro e o apoio lado a lado. */
 const FULL = 1180
@@ -89,6 +94,11 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
     const [width, measure] = useWidth()
     const root = useRef<HTMLDivElement>(null)
     const [dialog, ask] = useState<ScriptDialog | null>(null)
+    const [place, openPlace] = useState<string | null>(null)
+    const [batching, setBatching] = useState(false)
+    const lots = usePlaces(campaign.id, session.id)
+    const placeActions = usePlaceActions(campaign.id)
+    const places = useMemo(() => new Map((lots.data?.places ?? []).map((row) => [row.id, row])), [lots.data])
     const [aside, setAside] = useState(false)
     const [sending, setSending] = useState<string | null>(null)
     const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map())
@@ -143,6 +153,8 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
         save: (id, over) => void save(id, over),
         errors,
         ask,
+        places,
+        openPlace,
         show,
     }
     const openSource = useCallback((ref: SourceRef) => go({ area: "materiais", material: ref.materialId, version: ref.version, place: formatPlace(ref), term: "", prep: null, tab: null, fromProposal: true }), [go])
@@ -197,6 +209,11 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                                 <Button size="sm" variant="ghost" onClick={() => go({ area: "linha-do-tempo", item: session.id, prep: null, tab: null })}>
                                     <Route aria-hidden /> Ver no plano
                                 </Button>
+                                {scenes.length > 0 && lots.data && (
+                                    <Button size="sm" variant="ghost" onClick={() => setBatching(true)}>
+                                        <MapPinned aria-hidden /> Lugares
+                                    </Button>
+                                )}
                                 {navigation.windowed && (
                                     <Button size="sm" variant="outline" onClick={() => requestOpenShield({ campaignId: campaign.id, sessionId: session.id })}>
                                         <Shield aria-hidden /> Abrir no Escudo
@@ -269,6 +286,24 @@ function Script({ campaign, navigation, list, actions, drafts, setDraft, onSaved
                             </div>
                         </GlassModalContent>
                     </GlassModal>
+                )}
+                {batching && lots.data && (
+                    <PlacesDialog
+                        sessionId={session.id}
+                        dto={lots.data}
+                        editable={editable}
+                        actions={placeActions}
+                        onClose={() => setBatching(false)}
+                        onOpen={(id) => {
+                            setBatching(false)
+                            openPlace(id)
+                        }}
+                    />
+                )}
+                {place && (
+                    <Suspense fallback={<OpeningStatus label="Abrindo o lugar" />}>
+                        <PlaceWindow key={place} campaign={campaign} sessionId={session.id} sceneId={place} close={() => openPlace(null)} />
+                    </Suspense>
                 )}
                 {dialog && <ScriptDialogs dialog={dialog} onClose={() => ask(null)} />}
             </ProposalTextProvider>

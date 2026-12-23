@@ -27,6 +27,8 @@ interface ConfirmDialogProps {
     /** `destructive` para ações que cancelam, excluem ou descartam. */
     variant?: "default" | "destructive"
     pending?: boolean
+    /** Falta algo para confirmar; "Voltar" continua valendo. */
+    confirmDisabled?: boolean
     onConfirm: () => void
     children?: ReactNode
 }
@@ -36,7 +38,7 @@ interface ConfirmDialogProps {
  * crm-marketing-campanhas): título, descrição, itens afetados, botão principal com carregamento e
  * "Voltar". Enquanto `pending`, nada fecha o diálogo.
  */
-export function ConfirmDialog({ open, onOpenChange, title, description, items, confirmLabel, cancelLabel = "Voltar", variant = "default", pending = false, onConfirm, children }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, onOpenChange, title, description, items, confirmLabel, cancelLabel = "Voltar", variant = "default", pending = false, confirmDisabled = false, onConfirm, children }: ConfirmDialogProps) {
     return (
         <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
             <AlertDialogContent>
@@ -58,7 +60,7 @@ export function ConfirmDialog({ open, onOpenChange, title, description, items, c
                 {children}
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>
-                    <Button variant={variant === "destructive" ? "destructive" : "default"} onClick={onConfirm} disabled={pending}>
+                    <Button variant={variant === "destructive" ? "destructive" : "default"} onClick={onConfirm} disabled={pending || confirmDisabled}>
                         {pending && <Loader2 className="animate-spin" aria-hidden />} {confirmLabel}
                     </Button>
                 </AlertDialogFooter>

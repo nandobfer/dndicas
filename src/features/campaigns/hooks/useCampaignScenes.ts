@@ -11,6 +11,8 @@ export type Command = {
     scene?: Scene
     input?: SceneInput
     version?: number
+    /** O mestre confirmou que os jogadores podem ver um mapa “Só mestre”. */
+    confirmed?: boolean
     action: "create" | "edit" | "duplicate" | "activate" | "delete"
 }
 export function useCampaignScenes(campaign: Campaign, paused: boolean, { active = true }: { active?: boolean } = {}) {
@@ -36,7 +38,7 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
         gcTime: 0,
         networkMode: "always",
         retry: false,
-        mutationFn: async ({ scene, action, operation, input, version }: Command) => {
+        mutationFn: async ({ scene, action, operation, input, version, confirmed }: Command) => {
             if (locked || controller.current || !navigator.onLine) throw Error("Salvamento pausado.")
             const abort = new AbortController()
             controller.current = abort
@@ -49,7 +51,7 @@ export function useCampaignScenes(campaign: Campaign, paused: boolean, { active 
                         (["duplicate", "activate"].includes(action) ? `/${action}` : ""),
                     data: input,
                     signal: abort.signal,
-                    headers: { "X-Operation": operation, "If-Match": scene?.revision, "X-Table-Version": version },
+                    headers: { "X-Operation": operation, "If-Match": scene?.revision, "X-Table-Version": version, ...(confirmed ? { "X-Confirm-Exposure": "true" } : {}) },
                 })
             } finally {
                 controller.current = null

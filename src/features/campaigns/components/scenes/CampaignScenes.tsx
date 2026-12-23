@@ -6,11 +6,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuIte
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
 import { cn } from "@/core/utils"
 import { randomId } from "@/lib/random-id"
-import { apiErrorMessage } from "@/lib/api"
+import { apiErrorCode, apiErrorMessage } from "@/lib/api"
 import type { Campaign } from "../../types"
-import { publishText } from "../../scenes/publish"
+import { masterOnlyMaps, publishText } from "../../scenes/publish"
 import type { Scene } from "../../scenes/schema"
 import { useCampaignScenes, type Command } from "../../hooks/useCampaignScenes"
+import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { SceneEditorWindow } from "./SceneEditorWindow"
 import { CampaignPlaces } from "../floors/CampaignPlaces"
 import { PlaceEditorWindow } from "../floors/PlaceEditorWindow"
@@ -40,7 +41,8 @@ export function CampaignScenes({
         [placeEditor, editPlace] = useState<{ id?: string }>()
     const placeOf = (id: string) => places.items.find((p) => p.floors.some((f) => f.sceneId === id)),
         published = list.data?.published ?? []
-    const [confirm, ask] = useState<{ cmd: Command; title: string; description: string; label: string }>(),
+    const [confirm, ask] = useState<{ cmd: Command; title: string; description: string; label: string; secret: string[] }>(),
+        [allowed, allow] = useState(false),
         [error, fail] = useState("")
     const active = list.data?.active
     const writable = campaign.status === "active"
@@ -56,11 +58,13 @@ export function CampaignScenes({
                       : "O mapa continuará na biblioteca."
                   : publishText(active, placeOf(scene.id))
         fail("")
+        allow(false)
         ask({
             cmd: { scene, action, operation: randomId(), version: list.data?.version },
             label,
             title: `${label} · ${scene.name}?`,
             description,
+            secret: action === "activate" ? masterOnlyMaps(scene, placeOf(scene.id), list.data?.items ?? []) : [],
         })
     }
     if (list.lost)
@@ -279,15 +283,19 @@ export function CampaignScenes({
                     confirmLabel={confirm.label}
                     variant={confirm.cmd.action === "delete" ? "destructive" : "default"}
                     pending={busy}
+                    confirmDisabled={!!confirm.secret.length && !allowed}
                     onConfirm={async () => {
                         try {
-                            await save(confirm.cmd)
+                            await save({ ...confirm.cmd, confirmed: allowed })
                             ask(undefined)
                         } catch (e) {
+                            // A marca chegou depois que a janela abriu.
+                            if (apiErrorCode(e) === "MASTER_ONLY" && confirm.cmd.scene) ask({ ...confirm, secret: [confirm.cmd.scene.mapName] })
                             fail(apiErrorMessage(e, "Falha na operação. Confira a biblioteca e tente novamente."))
                         }
                     }}
                 >
+                    <MasterOnlyCheck names={confirm.secret} checked={allowed} onChange={allow} />
                     {error && <p role="alert">{error}</p>}
                 </ConfirmDialog>
             )}

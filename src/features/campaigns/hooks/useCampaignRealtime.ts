@@ -69,6 +69,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             structure = invalidate("structure"),
             chapters = invalidate("chapters"),
             sessions = invalidate("sessions"),
+            places = invalidate("scene-prep"),
             // A estruturação avisa quando um material usado ganha outra versão.
             materials = (event: { campaignId: string }) => {
                 invalidate("materials")(event)
@@ -105,6 +106,9 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         // As cenas do roteiro são as do plano, e o que a mesa tem para elas muda com cenas, imagens e NPCs.
         const sessionEvents = [CAMPAIGN_EVENTS.sessionPrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.npcs, CAMPAIGN_EVENTS.media]
         sessionEvents.forEach((event) => channel.bind(event, sessions))
+        // O lugar de uma cena depende do mapa, da imagem e da cena da mesa que ele produziu.
+        const placeEvents = [CAMPAIGN_EVENTS.scenePrep, CAMPAIGN_EVENTS.plan, CAMPAIGN_EVENTS.scenes, CAMPAIGN_EVENTS.maps, CAMPAIGN_EVENTS.media, CAMPAIGN_EVENTS.materials]
+        placeEvents.forEach((event) => channel.bind(event, places))
         // O escudo lê a partida, avisa quando o roteiro muda e confere o que a mesa tem para cada cena.
         const playEvents = [CAMPAIGN_EVENTS.play, ...sessionEvents, CAMPAIGN_EVENTS.journal, CAMPAIGN_EVENTS.recording, CAMPAIGN_EVENTS.recordingHistory]
         const plays = ({ campaignId }: { campaignId: string }) => {
@@ -175,6 +179,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.structure, structure)
             chapterEvents.forEach((event) => channel.unbind(event, chapters))
             sessionEvents.forEach((event) => channel.unbind(event, sessions))
+            placeEvents.forEach((event) => channel.unbind(event, places))
             releaseChannel(name)
         }
     }, [userId, client, revoke])

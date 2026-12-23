@@ -9,6 +9,7 @@ import { base, writeMedia } from "../../hooks/useCampaignMedia"
 import { presenceLabel, type useCampaignPresence } from "../../hooks/useCampaignRealtime"
 import type { Campaign } from "../../types"
 import type { Material } from "../../media/schema"
+import { MasterOnlyCheck } from "../preparation/scene-prep/MasterOnlyCheck"
 import { TextField, WindowError, WindowSection } from "../window"
 
 const audiences = [
@@ -34,7 +35,9 @@ export function MediaShareDialog({
         [all, mode] = useState(!item.shareId),
         [error, fail] = useState(""),
         [busy, wait] = useState(false),
-        [revoking, revoke] = useState(false)
+        [revoking, revoke] = useState(false),
+        [secret, mark] = useState(item.exposure === "master"),
+        [allowed, allow] = useState(false)
     const prefix = useId()
     const players = campaign.members.filter((m) => m.role === "player"),
         url = base(campaign) + (item.shareId ? "/shares/" + item.shareId : "/" + item.id + "/shares")
@@ -47,10 +50,13 @@ export function MediaShareDialog({
                 action === "save" ? { title, recipients: all ? "all" : ids } : undefined,
                 item.revision,
                 action === "delete" ? "DELETE" : action === "save" && item.shareId ? "PATCH" : "POST",
+                undefined,
+                allowed,
             )
             changed()
             close()
         } catch (e) {
+            if ((e as { code?: string }).code === "MASTER_ONLY") mark(true)
             fail(e instanceof Error ? e.message : "Não foi possível apresentar.")
         } finally {
             wait(false)
@@ -93,6 +99,7 @@ export function MediaShareDialog({
                 ) : (
                     <p className="text-xs text-muted-foreground">Nenhum jogador entrou na campanha ainda.</p>
                 )}
+                <MasterOnlyCheck names={secret ? [item.name] : []} checked={allowed} onChange={allow} />
                 <WindowError>{!revoking && error}</WindowError>
                 <div className="flex flex-wrap justify-end gap-2">
                     {item.shareId && (
@@ -113,11 +120,11 @@ export function MediaShareDialog({
                         Cancelar
                     </Button>
                     {item.shareId && (
-                        <Button type="button" size="sm" variant="outline" onClick={() => save("present")}>
+                        <Button type="button" size="sm" variant="outline" disabled={secret && !allowed} onClick={() => save("present")}>
                             Apresentar novamente
                         </Button>
                     )}
-                    <Button type="button" size="sm" disabled={!title.trim() || !(all ? players : ids).length} onClick={() => save("save")}>
+                    <Button type="button" size="sm" disabled={(secret && !allowed) || !title.trim() || !(all ? players : ids).length} onClick={() => save("save")}>
                         {busy && !revoking && <Loader2 className="animate-spin" aria-hidden />}
                         {item.shareId ? "Salvar acesso" : "Confirmar e apresentar"}
                     </Button>
