@@ -47,8 +47,8 @@ export function holderIn(content: Plan, joins: Joins): (id: string) => string | 
 }
 
 /**
- * As uniões que valem depois de uma mudança do plano. `known` são as que ele já tinha e as que a edição, ou a versão restaurada, diz
- * ter; para a sessão que saiu sem destino conhecido, vale para onde foi o conteúdo dela.
+ * As uniões que valem depois de uma edição do plano. `known` são as que ele já tinha e as que a edição diz fazer; para a sessão que
+ * saiu sem destino conhecido, vale para onde foi o conteúdo dela.
  */
 export function joinsAfter(before: Plan, after: Plan, known: Joins): Joins {
     const now = new Map(after.nodes.map((node) => [node.id, node]))

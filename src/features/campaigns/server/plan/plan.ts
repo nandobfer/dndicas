@@ -44,14 +44,16 @@ interface Stored {
     operation: string
     lastVersion: number
     originalVersion?: number | null
-    /** Sessões que esta gravação uniu a outra, ou que estavam unidas na versão restaurada: de qual para qual. */
+    /** Sessões que esta gravação uniu a outra: de qual para qual. Somam-se às que o plano já tinha. */
     joined?: Joins
+    /** Todas as uniões da versão restaurada, no lugar das do plano. Ausente nas versões de antes da DND-130, que não as guardavam. */
+    joins?: Joins
 }
 
-export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: CampaignPlanDoc | null, content: PlanContent, { operation, joined, ...versions }: Stored, session: ClientSession) {
+export async function storePlan(viewer: Pick<JournalViewer, "campaignId" | "userId">, before: CampaignPlanDoc | null, content: PlanContent, { operation, joined, joins: restored, ...versions }: Stored, session: ClientSession) {
     if (Buffer.byteLength(JSON.stringify(content)) > MAX_BYTES) throw new DomainError(400, "O plano ficou grande demais. Encurte alguns textos.", "PLAN_LIMIT")
     const { campaignId, userId } = viewer
-    const joins = { before: before?.joins ?? {}, after: joinsAfter(contentOf(before), content, { ...before?.joins, ...joined }) }
+    const joins = { before: before?.joins ?? {}, after: restored ?? joinsAfter(contentOf(before), content, { ...before?.joins, ...joined }) }
     const fields = { ...content, ...versions, joins: joins.after, lastOperation: operation, editedAt: new Date(), updatedBy: userId }
     if (before) {
         await CampaignPlans.updateOne({ campaignId, revision: before.revision }, { $set: fields, $inc: { revision: 1 } }, { session })

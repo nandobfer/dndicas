@@ -8,7 +8,8 @@ import { ensurePrep, snapshotPrep } from "./versions"
 /**
  * O roteiro acompanha as sessões unidas e separadas (DND-130), por qualquer tela. O das cenas já vai com elas. O que é da própria
  * sessão vai para a que a recebeu, depois do que ela tinha, e lembra onde nasceu (`home`): é assim que volta, como está agora, se a
- * união for desfeita. A cópia de antes fica guardada nas sessões que mudam.
+ * união for desfeita. Se a sessão dele não existe nem está unida a nenhuma, ele volta para ela do mesmo jeito: fora do roteiro, à
+ * espera de uma versão que a traga. A cópia de antes fica guardada nas sessões que mudam.
  */
 export async function followSessions(campaignId: string, ownerId: string, before: PlanContent, after: PlanContent, joins: { before: Joins; after: Joins }, session: ClientSession) {
     const [was, now] = [holderIn(before, joins.before), holderIn(after, joins.after)]
@@ -24,10 +25,11 @@ export async function followSessions(campaignId: string, ownerId: string, before
             if (!sessionId || (sceneId && scenes.has(sceneId))) return []
             // Um trecho que está fora de onde a união o deixou é da sessão em que está.
             const home = born && [null, sessionId].includes(was(born)) ? born : sessionId
-            const to = now(home) ?? now(sessionId)
+            const held = now(home)
+            const to = held ?? (now(sessionId) ? home : null)
             if (!to || to === sessionId) return []
             // O que o mestre pôs numa cena que saiu volta à sessão dele, mas não abandona a cena quando a sessão toda sai com ela.
-            if (sceneId && (home === sessionId || (now(sessionId) !== sessionId && to !== home))) return []
+            if (sceneId && (!held || home === sessionId || (now(sessionId) !== sessionId && to !== home))) return []
             return [{ id, from: sessionId, to, home, order }]
         })
         .sort((a, b) => (at.get(a.from) ?? -1) - (at.get(b.from) ?? -1) || a.order - b.order)

@@ -837,6 +837,64 @@ describe("unir sessões sem cenas", () => {
         expect((await load()).blocks.every((row) => !("home" in row))).toBe(true)
     })
 
+    it("restaurar a versão em que a sessão só foi excluída tira da outra o que era dela, e guarda para quando ela voltar", async () => {
+        await seed()
+        await write(ONE, "hook", "Um.")
+        await write(TWO, "hook", "Dois.")
+        await edit({ type: "remove", id: TWO })
+        const [apart] = await planVersions()
+        await restorePlan(apart!)
+        const [deleted] = await planVersions()
+        await edit(...mergeCommands(await content(), ONE))
+        expect(await texts(ONE)).toEqual(["Dois.", "Um."])
+        const hook = (await load()).blocks.find((row) => (row as Row<"hook">).content.text === "Dois.")!
+        await onBlock(hook, { type: "edit", content: { ...hook.content, text: "Dois, reescrito." } as typeof hook.content })
+
+        await restorePlan(deleted!)
+        const [joined] = await planVersions()
+        expect(await texts(ONE)).toEqual(["Um."])
+        await read(api(TWO), 404)
+        // Mudar o plano depois não a traz de volta para a primeira.
+        await edit({ type: "update", id: ONE, changes: { title: "Noite um" } })
+        expect(await texts(ONE)).toEqual(["Um."])
+
+        await restorePlan(joined!)
+        expect(await texts(ONE)).toEqual(["Dois, reescrito.", "Um."])
+        await restorePlan(deleted!)
+        await restorePlan(apart!)
+        expect([await texts(ONE), await texts(TWO)]).toEqual([["Um."], ["Dois, reescrito."]])
+    })
+
+    it("a versão restaurada não ganha uma união só porque a cena estava na outra sessão", async () => {
+        await seed(add("Portão", "scene", "Noite 1"))
+        await write(TWO, "hook", "Dois.")
+        await edit({ type: "remove", id: TWO })
+        const [apart] = await planVersions()
+        await restorePlan(apart!)
+        const [deleted] = await planVersions()
+        await edit({ type: "move", id: P("Portão"), parentId: TWO, index: 0 })
+        await restorePlan(deleted!)
+        expect(await texts(ONE)).toEqual([])
+        await restorePlan(apart!)
+        expect([await texts(ONE), await texts(TWO)]).toEqual([[], ["Dois."]])
+    })
+
+    it("numa sequência de uniões, volta para a versão em que a do meio foi excluída sem levar nada para a primeira", async () => {
+        await seed()
+        for (const [id, text] of [[ONE, "Um."], [TWO, "Dois."], [THREE, "Três."]] as const) await write(id, "hook", text)
+        await edit(...mergeCommands(await content(), TWO))
+        await edit({ type: "remove", id: TWO })
+        const [half] = await planVersions()
+        await restorePlan(half!)
+        const [deleted] = await planVersions()
+        await edit(...mergeCommands(await content(), ONE))
+        expect(await texts(ONE)).toEqual(["Dois.", "Três.", "Um."])
+        await restorePlan(deleted!)
+        expect(await texts(ONE)).toEqual(["Um."])
+        await restorePlan(half!)
+        expect([await texts(ONE), await texts(TWO)]).toEqual([["Um."], ["Dois.", "Três."]])
+    })
+
     it("o trecho que o mestre pôs numa cena fica com ela; se a cena sai, volta para a sessão dele", async () => {
         await seed(add("Portão", "scene", "Noite 1"))
         await read(api(`${TWO}/blocks`, "POST", { id: randomUUID(), sceneId: null, index: null, content: { ...emptyBlock("notes"), text: "Fica." } }))
