@@ -97,3 +97,46 @@ it("os atalhos somem ao serem acionados e deixam o foco na janela que abriram", 
     expect(layerOf("Preparação · Torre").hidden).toBe(false)
     expect(document.activeElement).toBe(titleOf("Preparação · Torre"))
 })
+
+it("a janela chamada de novo passa à frente do grupo, e o atalho do som a anuncia; uma nova janela vem por cima dela", () => {
+    function Stack() {
+        const [called, call] = useState(0)
+        const [sound, play] = useState(0)
+        const [third, open] = useState(false)
+        return (
+            <>
+                <button onClick={() => call(called + 1)}>Chamar</button>
+                <button onClick={() => play(sound + 1)}>Som</button>
+                <button onClick={() => open(true)}>Terceira</button>
+                <PreparationWindow title="Biblioteca" attention={called} close={() => {}}>
+                    a
+                </PreparationWindow>
+                <PreparationWindow title="Cenas" close={() => {}}>
+                    b
+                </PreparationWindow>
+                {third && (
+                    <PreparationWindow title="Ficha" close={() => {}}>
+                        c
+                    </PreparationWindow>
+                )}
+                {sound > 0 && (
+                    <PreparationWindow compact title="Som da mesa" attention={sound} close={() => {}}>
+                        d
+                    </PreparationWindow>
+                )}
+            </>
+        )
+    }
+    render(<Stack />)
+    const layers = (...names: string[]) => names.map((name) => /z-\[\d+\]/.exec(layerOf(name).className)![0])
+    expect(layers("Biblioteca", "Cenas")).toEqual(["z-[48]", "z-[48]"])
+    click("Chamar")
+    expect(layers("Biblioteca", "Cenas")).toEqual(["z-[48]", "z-[47]"])
+    click("Som")
+    expect(layers("Som da mesa", "Biblioteca", "Cenas")).toEqual(["z-[48]", "z-[47]", "z-[46]"])
+    expect(back()!.textContent).toBe("Mostrar · Biblioteca")
+    fireEvent.click(back()!)
+    expect(layers("Biblioteca", "Cenas", "Som da mesa")).toEqual(["z-[48]", "z-[47]", "z-[46]"])
+    click("Terceira")
+    expect(layers("Ficha", "Biblioteca", "Cenas", "Som da mesa")).toEqual(["z-[48]", "z-[48]", "z-[48]", "z-[47]"])
+})

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { useIsPresent } from "framer-motion"
 import { GlassWindow } from "@/components/ui/glass-window"
@@ -47,7 +47,7 @@ export function PreparationWindow({
     compact?: boolean
     size?: keyof typeof sizes
     hidden?: boolean
-    /** Muda quando alguém pede a janela de novo: ela volta à frente e, minimizada, reabre com tudo o que estava aberto. */
+    /** Muda quando alguém pede a janela de novo: ela volta à frente de todas e, minimizada, reabre com tudo o que estava aberto. */
     attention?: number
     /** Onde a janela estava da última vez, lido só ao abrir. */
     layout?: WindowLayout
@@ -66,15 +66,22 @@ export function PreparationWindow({
         visible = present && !mini
     const guard = useRef<CloseGuard | null>(null)
     const root = useRef<HTMLDivElement>(null)
-    const { behind, layer } = useWindowLayer(group)
+    const id = useId()
+    const { behind, layer } = useWindowLayer(group, id)
     const covered = useCovered(),
         docked = useCompactWindows()
-    useEffect(() => (visible ? showWindow(group) : undefined), [visible, group, attention])
+    const answered = useRef(attention)
+    useEffect(() => {
+        if (!visible) return
+        const again = answered.current !== attention
+        answered.current = attention
+        return showWindow(group, again ? id : null)
+    }, [visible, group, attention, id])
     useOpenerFocus(root, leaving)
     useCoverable(root, title, present && group === "preparation", mini, () => minimize(false))
     return createPortal(
         <>
-            <div ref={root} inert={leaving} data-window-group={group} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
+            <div ref={root} inert={leaving} data-window-group={group} data-window-id={id} data-touch-targets hidden={hidden || mini} className={`safe-window-layer pointer-events-none fixed inset-0 ${layer}`}>
                 <GlassWindow
                     docked={docked}
                     id={wide ? "battlemap-editor" : editor ? "scene-editor" : group}

@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-import { useEffect, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
@@ -16,6 +16,7 @@ import { emptyBlock } from "@/features/campaigns/session-prep/types"
 import type { Campaign } from "@/features/campaigns/types"
 import { CombatProvider } from "@/features/campaigns/components/combat/CombatProvider"
 import { ShieldButton } from "@/features/campaigns/components/shield/ShieldButton"
+import { PreparationWindow } from "@/features/campaigns/components/table/PreparationWindow"
 import { DiceContext, type TableDice } from "@/features/campaigns/hooks/useCampaignDice"
 import { campaignPlaysKey } from "@/features/campaigns/hooks/useCampaignPlay"
 
@@ -299,6 +300,62 @@ describe("combate já aberto", () => {
         expect(combat().className).toContain("z-[48]")
         expect(shield.className).not.toContain("z-[48]")
         expect(table.save).not.toHaveBeenCalled()
+    })
+})
+
+describe("combate atrás da Preparação", () => {
+    it("o pedido põe o Combate à frente das outras janelas do grupo dele, até outra ser clicada", async () => {
+        const dice = { enabled: true, to: { visibility: "public" }, destination: { suffix: "" }, sheet: vi.fn() } as unknown as TableDice
+        const Desk = () => {
+            const [preparing, prepare] = useState(false)
+            return (
+                <>
+                    <DiceContext.Provider value={dice}>
+                        <CombatProvider campaign={campaign}>{null}</CombatProvider>
+                    </DiceContext.Provider>
+                    <button onClick={() => prepare(true)}>Preparar</button>
+                    {preparing && (
+                        <PreparationWindow title="Preparação" close={() => prepare(false)}>
+                            <p>Linha do tempo</p>
+                        </PreparationWindow>
+                    )}
+                </>
+            )
+        }
+        await openShield(<Desk />)
+        const portao = await openScene("Portão")
+        const rootOf = (text: string) => screen.getByText(text).closest<HTMLElement>("[data-window-group]")!
+        const combat = () => rootOf("Sem combate ativo")
+        const level = (root: HTMLElement) => Number(/z-\[(\d+)\]/.exec(root.className)![1])
+        const abrir = () => fireEvent.click(within(portao).getByRole("button", { name: /Abrir combate/ }))
+        abrir()
+        await waitFor(() => expect(level(combat())).toBe(48))
+        fireEvent.click(within(combat()).getByRole("button", { name: /Minimizar/ }))
+        // A Preparação abre depois: no DOM, vem por cima do Combate.
+        fireEvent.click(screen.getByRole("button", { name: "Preparar" }))
+        const preparation = rootOf("Linha do tempo")
+        expect(combat().compareDocumentPosition(preparation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        fireEvent.pointerDown(portao)
+        abrir()
+        expect(combat().hidden).toBe(false)
+        const shield = portao.closest<HTMLElement>("[data-window-group]")!
+        expect(level(combat())).toBe(48)
+        expect(level(preparation)).toBe(47)
+        expect(level(shield)).toBe(46)
+        // Trazer o escudo e pedir de novo, com o Combate aberto atrás dos dois, dá no mesmo.
+        fireEvent.pointerDown(portao)
+        expect([level(shield), level(combat()), level(preparation)]).toEqual([48, 47, 46])
+        abrir()
+        expect([level(combat()), level(preparation), level(shield)]).toEqual([48, 47, 46])
+        // Clicar na Preparação a devolve para cima, sem tirar o Combate do lugar no grupo.
+        fireEvent.pointerDown(preparation.querySelector("p")!)
+        expect([level(preparation), level(combat()), level(shield)]).toEqual([48, 48, 47])
+        abrir()
+        expect(level(preparation)).toBe(47)
+        // Fechado o Combate, a pilha volta ao normal.
+        fireEvent.click(within(combat()).getByRole("button", { name: /Fechar/ }))
+        await waitFor(() => expect(level(preparation)).toBe(48))
+        expect(level(shield)).toBe(47)
     })
 })
 
