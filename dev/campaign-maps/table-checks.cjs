@@ -291,6 +291,8 @@ exports.run = async ({ pages, route, base, out }) => {
     await shot(watcher, "ver-como")
     // Ao voltar, o mestre recupera a secreta com a própria contagem.
     await watcher.getByRole("button", { name: /Voltar à visão do mestre/ }).click()
+    // A mesa remonta com a barra de dados recolhida.
+    await press(watcher, "Abrir dados da mesa")
     await press(watcher, "Histórico de dados")
     await watcher.getByText("Secreta", { exact: true }).first().waitFor({ timeout: 12000 })
     await watcher.close()
@@ -322,6 +324,11 @@ exports.run = async ({ pages, route, base, out }) => {
         await card.waitFor()
         await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
         await p.waitForTimeout(500)
+        // Em tela estreita quem abre os dados é a barra de navegação.
+        if (!(await p.getByRole("button", { name: "Adicionar d20", exact: true }).isVisible())) {
+            await press(p, "Dados")
+            await p.waitForTimeout(500)
+        }
         const [a, b] = await Promise.all([card, p.getByRole("button", { name: "Adicionar d20", exact: true })].map((item) => item.boundingBox()))
         assert(a && b && (a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y), "card livre da barra em " + width)
         await shot(p, `jogador-${width}`)

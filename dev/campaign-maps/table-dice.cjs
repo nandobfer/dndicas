@@ -237,6 +237,8 @@ exports.run = async ({ pages, route, base, out, command, mapId, mapVersionId }) 
         }
     })
     await q.goto(route)
+    // Em tela estreita quem abre os dados é a barra de navegação.
+    await press(q, "Dados")
     await press(q, "Histórico de dados")
     await q.locator("[data-roll]").nth(1).waitFor()
     assert.equal(await q.locator("[data-launch]").count(), 0)

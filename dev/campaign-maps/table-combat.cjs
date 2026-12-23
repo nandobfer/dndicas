@@ -211,7 +211,7 @@ exports.run = async ({ pages: [gm, p], route, base, out, command, scene }) => {
     await turn.locator(`input[aria-label="${first}"]`).waitFor()
     const rolls = (await (await p.request.get(base + "/table/rolls")).json()).data.items.map((r) => [r.label, r.result.total])
     assert.equal(rolls.length, 10)
-    assert.deepEqual(rolls[1], ["Dano · Goblin 1", 5])
+    assert.deepEqual(rolls[1], ["Dano", 5])
     assert(rolls[0][1] >= 3 && rolls[0][1] <= 8)
     const current = p.getByLabel("PV atuais da ficha")
     const checkHp = (hp) => p.waitForFunction((value) => document.querySelector('[aria-label="PV atuais da ficha"]')?.value === value, String(hp), {timeout: 10000})

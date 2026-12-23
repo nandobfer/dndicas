@@ -135,6 +135,8 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     }
     const panel = (page) => page.locator("[data-glass-window]").filter({ hasText: "Som da mesa" })
     const button = (page, name) => page.getByRole("button", { name, exact: true })
+    /** Em tela estreita, Som fica dentro de Mais. */
+    const more = (page) => page.getByRole("button", { name: "Mais opções da mesa", exact: true }).click()
     const open = async (page) => {
         await page.getByRole("button", { name: /^Som/ }).click()
         await panel(page).waitFor()
@@ -284,13 +286,14 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
         assert.ok(!covered || !(await reachable(covered)))
         assert.ok(await preparation.isVisible(), "a Preparação continua aberta")
     }
+    // No celular o botão Preparação do cabeçalho fica dentro de Mais.
     for (const [name, viewport] of [["computador", size], ["celular", { width: 390, height: 844 }]]) {
         await m.setViewportSize(viewport)
         await m.waitForTimeout(600)
         report[`Preparação cobre o som (${name})`] = !(await reachable(pause))
         await shot(m, `som-atras-${name}`)
         await swap(button(m, "Mostrar · Som da mesa"), pause)
-        report[`Som cobre a Preparação e o botão dela (${name})`] = !(await reachable(area)) && !(await reachable(button(m, "Preparação")))
+        report[`Som cobre a Preparação e o botão dela (${name})`] = !(await reachable(area)) && !((await button(m, "Preparação").count()) && (await reachable(button(m, "Preparação"))))
         await shot(m, `som-a-frente-${name}`)
         await swap(toPreparation, area, pause)
     }
@@ -458,6 +461,7 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     const phone = await device.newPage()
     await phone.addInitScript(probe)
     await phone.goto(route)
+    await more(phone)
     await phone.getByRole("button", { name: /^Som/ }).click()
     await until(phone, (h) => h.musica && h.peak > 0.001, "celular sem sala ouve")
     assert.equal((await phone.evaluate(() => window.labSockets.filter((socket) => socket.readyState === WebSocket.OPEN).length)), 0)
@@ -479,6 +483,7 @@ exports.run = async ({ pages, route, base, command, mapId, mapVersionId }) => {
     await b.setViewportSize({ width: 390, height: 844 })
     await b.getByText("Entrar na mesa").click()
     await ready(b)
+    await more(b)
     await open(b)
     await b.waitForTimeout(600)
     await shot(b, "celular")
