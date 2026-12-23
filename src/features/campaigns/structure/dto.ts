@@ -20,6 +20,8 @@ export interface StructureRecordDto {
     entryId: string | null
     kind: JournalEntryKind
     title: string
+    /** Começo do texto, para distinguir registros de mesmo nome. */
+    excerpt: string
 }
 
 export interface ContradictionDto {
@@ -71,6 +73,8 @@ export interface IdentifyOptionDto {
     href: string
     title: string
     kind: JournalEntryKind | "catalog"
+    /** Só dos registros da campanha. */
+    excerpt?: string
 }
 export interface IdentifiedDto {
     /** Como está escrito no texto. */

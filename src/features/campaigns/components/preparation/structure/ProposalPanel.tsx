@@ -47,7 +47,7 @@ export function TargetField({ item }: { item: StructureItemDto }) {
                 <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", checked ? "border-primary bg-primary text-primary-foreground" : "border-white/40")}>{checked && <Check className="size-3" aria-hidden />}</span>
                 <span className="min-w-0">
                     <span className="block break-words text-sm text-white">{title}</span>
-                    <span className="block text-xs text-white/55">{detail}</span>
+                    <span className="line-clamp-2 break-words text-xs text-white/55">{detail}</span>
                 </span>
             </button>
         )
@@ -55,7 +55,7 @@ export function TargetField({ item }: { item: StructureItemDto }) {
     return (
         <Section title="A quem se refere" hint={item.target === null ? "Já existe registro com este nome. Escolha para não misturar duas pessoas ou lugares." : item.target === "new" ? undefined : "O texto novo é acrescentado ao registro. O que você já escreveu nele continua."}>
             <div role="radiogroup" aria-label="A quem se refere" className="space-y-1.5">
-                {records.map((record) => option(record.id, record.title, `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} que já existe na campanha`))}
+                {records.map((record) => option(record.id, record.title, record.excerpt ? `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} · ${record.excerpt}` : `${JOURNAL_ENTRY_KIND_LABELS[record.kind]} que já existe na campanha`))}
                 {option("new", `Criar ${records.length ? "outro registro" : "um registro novo"}`, "Só você vê até publicar")}
             </div>
             {editable &&

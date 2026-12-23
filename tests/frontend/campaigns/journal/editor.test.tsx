@@ -443,7 +443,7 @@ describe("identificar nomes", () => {
     const npc = (id: string, title: string) => ({ href: `#diario:npc:${id}`, title, kind: "npc" as const })
     const found = (over: Partial<IdentificationDto> = {}): IdentificationDto => ({ id: "00000000-0000-4000-8000-000000000001", state: "done", failure: null, mentions: [], relations: [], ...over })
     const known = { text: "Bartolomeu", kind: "npc" as const, name: "Bartolomeu", count: 1, chosen: npc(NPC, "Bartolomeu"), options: [npc(NPC, "Bartolomeu")] }
-    const twins = { text: "Varn", kind: "npc" as const, name: "Varn", count: 1, chosen: null, options: [npc(OLD, "Varn, o Velho"), npc(CITY, "Varn, o Jovem")] }
+    const twins = { text: "Varn", kind: "npc" as const, name: "Varn", count: 1, chosen: null, options: [{ ...npc(OLD, "Varn"), excerpt: "O velho." }, { ...npc(CITY, "Varn"), excerpt: "O jovem." }] }
     const fresh = { text: "Torre Alta", kind: "location" as const, name: "Torre Alta", count: 1, chosen: null, options: [] }
     const answer = (dto: IdentificationDto) =>
         http.post.mockImplementation(async (url: string, body: { kind: string; title: string }) => {
@@ -465,7 +465,7 @@ describe("identificar nomes", () => {
         const editor = await open(before)
         const dialog = await analyze()
         expect(http.post.mock.calls[0]).toEqual(["/campaigns/c1/structure/identify", { text: before, entryId: null }])
-        await choose(dialog, "Varn", "Varn, o Velho (NPC)")
+        await choose(dialog, "Varn", "Varn (NPC) · O velho.")
         await choose(dialog, "Torre Alta", "Criar: Local")
         fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
         await waitFor(() => expect(text).toBe(`[Bartolomeu](#diario:npc:${NPC}) traiu [Varn](#diario:npc:${OLD}) na [Torre Alta](#diario:location:${ID(7)}).`))

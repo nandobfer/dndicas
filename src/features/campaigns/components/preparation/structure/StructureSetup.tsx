@@ -190,7 +190,7 @@ export function StructureSetup({ campaignId, data, actions, onMaterials, onClose
                                 inputMode="numeric"
                                 min={1}
                                 max={L.chapters}
-                                className="w-28"
+                                className="w-36"
                                 placeholder="A IA decide"
                                 value={chapters}
                                 onChange={(event) => {

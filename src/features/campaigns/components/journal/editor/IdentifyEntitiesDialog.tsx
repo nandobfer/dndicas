@@ -237,7 +237,7 @@ function Review({ campaignId, data, text, maxLength, target, onMention, onApply,
                                             <SelectItem value={SKIP}>Deixar como texto</SelectItem>
                                             {optionsOf(row).map((option) => (
                                                 <SelectItem key={option.href} value={option.href}>
-                                                    {option.title} ({kindLabel(option.kind)})
+                                                    {option.title} ({kindLabel(option.kind)}){option.excerpt && ` · ${option.excerpt}`}
                                                 </SelectItem>
                                             ))}
                                             {row.kind !== "catalog" &&

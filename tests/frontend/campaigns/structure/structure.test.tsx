@@ -215,14 +215,14 @@ describe("aprovar", () => {
 
     it("homônimo em aberto bloqueia quem depende dele até o mestre escolher", async () => {
         patch(DUKE, { target: null, options: [`entry:${OTHER}`] })
-        server = { ...server, records: [{ id: `entry:${OTHER}`, entryId: OTHER, kind: "npc", title: "Duque Varn, o Velho" }] }
+        server = { ...server, records: [{ id: `entry:${OTHER}`, entryId: OTHER, kind: "npc", title: "Duque Varn", excerpt: "Governou antes da guerra." }] }
         show(`area=estruturar&aba=linha&visao=lista&proposta=${MILESTONE}`)
         click(await panel(), "Aprovar")
         expect(await screen.findByText("Marco: A queda (depende de Duque Varn)")).toBeTruthy()
         click(screen, "Entendi")
         expect(sent("approve")).toHaveLength(0)
         fireEvent.click(screen.getByRole("radio", { name: "Decisões (1)" }))
-        const choice = await screen.findByRole("radio", { name: /Duque Varn, o Velho/ })
+        const choice = await screen.findByRole("radio", { name: /Duque Varn.*Governou antes da guerra/ })
         fireEvent.click(choice)
         await waitFor(() => expect(sent("commands")[0]!.body).toEqual({ type: "target", id: DUKE, target: `entry:${OTHER}` }))
         expect(await screen.findByText("Nada espera uma decisão sua.")).toBeTruthy()

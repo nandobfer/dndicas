@@ -18,6 +18,7 @@ import { loadRecords } from "../analysis/records"
 import { catalogByName } from "../journal/catalog"
 import { mayRead, type Master } from "../materials/access"
 import { instance } from "../materials/uploads"
+import { excerptOf } from "../world/records"
 import { askStructurer } from "./ai"
 import { StageError } from "./job"
 import { identifyInstructions, identifyPrompt } from "./prompts"
@@ -98,7 +99,7 @@ export async function runIdentification(doc: IdentifyDoc, settings: CampaignStru
 /** Candidatos a nome próprio, para escolher que registros mostrar à IA. */
 const namesIn = (text: string) => [...new Set(text.match(/\p{Lu}[\p{L}'’-]+(?:\s+(?:d[aeo]s?\s+)?\p{Lu}[\p{L}'’-]+)*/gu) ?? [])].slice(0, 300)
 
-const optionOf = (record: WikiRecord): IdentifyOptionDto => ({ href: entryLink(record.kind, record.entry!.id), title: record.title, kind: record.kind })
+const optionOf = (record: WikiRecord): IdentifyOptionDto => ({ href: entryLink(record.kind, record.entry!.id), title: record.title, kind: record.kind, excerpt: excerptOf(record.entry!.body, 80) })
 
 async function identificationDto(doc: IdentifyDoc): Promise<IdentificationDto> {
     const records = await linkable(doc)

@@ -9,6 +9,7 @@ import { effective, type Segment, type StructureContent } from "../../structure/
 import { loadRecords } from "../analysis/records"
 import { journalLinkTargets } from "../journal/markdown"
 import type { Master } from "../materials/access"
+import { excerptOf } from "../world/records"
 import { stageId } from "./ai"
 import { loadBlocks, loadSources } from "./blocks"
 import { loadItems, settleItem, type StoredItem } from "./items"
@@ -45,7 +46,7 @@ export async function readStructure(master: Master): Promise<StructureDto> {
         ...base,
         run: await runDto(doc),
         items: items.map(itemDto),
-        records: records.filter((record) => wanted.has(record.id) || (record.entry && cited.has(record.entry.id))).map((record): StructureRecordDto => ({ id: record.id, entryId: record.entry?.id ?? null, kind: record.kind, title: record.title })),
+        records: records.filter((record) => wanted.has(record.id) || (record.entry && cited.has(record.entry.id))).map((record): StructureRecordDto => ({ id: record.id, entryId: record.entry?.id ?? null, kind: record.kind, title: record.title, excerpt: excerptOf(record.entry?.body ?? "", 120) })),
         sources: await sourcesDto(campaignId, refs),
     }
 }

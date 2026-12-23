@@ -275,6 +275,8 @@ describe("aprovação", () => {
         const duke = item(dto, "Duque Varn")
         expect(duke.target).toBeNull()
         expect(duke.options).toHaveLength(2)
+        // Mesmo nome e mesmo tipo: só o texto diz ao mestre qual é qual.
+        expect(dto.records.filter((row) => duke.options.includes(row.id)).map((row) => row.excerpt).sort()).toEqual(["O jovem.", "O velho."])
         const after = await approve("all")
         expect(item(after, "Duque Varn").status).toBe("pending")
         expect(item(after, "A cripta").status).toBe("pending")
@@ -454,15 +456,15 @@ describe("identificar num texto do diário", () => {
 
     it("acha o conhecido na hora e o resto pela IA, sem tocar no texto", async () => {
         const duke = await addEntry({ title: "Duque Varn" })
-        await addEntry({ title: "Ravena", kind: "location" })
-        await addEntry({ title: "Ravena", kind: "location" })
+        await addEntry({ title: "Ravena", kind: "location", body: "O reino." })
+        await addEntry({ title: "Ravena", kind: "location", body: "A cidade." })
         const own = await addEntry({ title: "Diário do escriba", kind: "event" })
         const text = `O duque varn chegou a Ravena com Lady Olga. Já conhecia o [Duque Varn](#diario:npc:${duke.id}).`
         const first = await ask(text, own.id)
         expect(first.state).toBe("running")
         expect(first.mentions).toMatchObject([
             { text: "duque varn", count: 1, chosen: { href: `#diario:npc:${duke.id}` } },
-            { text: "Ravena", chosen: null, options: [{ kind: "location" }, { kind: "location" }] },
+            { text: "Ravena", chosen: null, options: [{ kind: "location", excerpt: "A cidade." }, { kind: "location", excerpt: "O reino." }] },
         ])
         ai.answers.identify = (prompt) => ({ mentions: [{ text: "Lady Olga", kind: "npc", code: null, name: "Lady Olga" }, { text: "Fantasma", kind: "npc", code: null }], relations: [{ to: code(prompt, "Duque Varn"), label: "viu" }, { to: "N99", label: "x" }] })
         await sweepStructures({ schedule: false })
