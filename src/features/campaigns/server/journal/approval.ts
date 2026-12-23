@@ -59,7 +59,7 @@ function titlesOf(rows: string[], secrets: string[]): Title[] {
     return (parseMarkdown(source).children ?? []).flatMap((block) => {
         const bold = (node: MdNode) => {
             const { start, end } = node.position!
-            return node.type === "strong" && !source.slice(source.lastIndexOf("\n", start.offset! - 1) + 1, start.offset).trim() && /^:?[ \t]*(?:\n|$)/.test(source.slice(end.offset))
+            return node.type === "strong" && !source.slice(start.offset, end.offset).includes("\n") && !source.slice(source.lastIndexOf("\n", start.offset! - 1) + 1, start.offset).trim() && /^:?[ \t]*(?:\n|$)/.test(source.slice(end.offset))
         }
         const titles = block.type === "heading" ? [block] : block.type === "paragraph" ? block.children!.filter(bold) : []
         return titles.map((node) => ({ level: node.depth ?? 7, text: hideAliases(textOf(node), secrets).trim(), row: ends.findIndex((end) => node.position!.start.offset! <= end) }))
@@ -118,34 +118,56 @@ interface Passage {
 }
 
 /**
- * O que os parágrafos únicos mais próximos do trecho, acima e abaixo e na mesma seção, dizem dele no outro texto: continuam ao lado
- * (`agree`), foram para outra seção (`gone`) e, destes, os que lá estão ao lado de outra ocorrência do trecho (`elsewhere`).
+ * Quantos parágrafos separam o trecho que vai de `start` a `end` do primeiro `row` acima (`-1`) ou abaixo (`1`) dele, na mesma seção.
+ * Os que não existem no outro texto (`known`) não contam. `Infinity` = não está desse lado.
  */
-function neighbours(from: Passage, to: Passage, anchors: [number, number][]) {
-    const around = anchors.filter(([i]) => within(from.section, i) && !from.text.titled.has(i))
-    const sides = [
-        { near: around.findLast(([i]) => i < from.start), points: (at: number, other: number) => other > at },
-        { near: around.find(([i]) => i >= from.end), points: (at: number, other: number) => other < at },
-    ]
-    const votes = { agree: 0, gone: 0, elsewhere: 0 }
-    for (const { near, points } of sides) {
-        if (!near) continue
-        const at = near[1]
-        if (within(to.section, at)) votes.agree++
-        else {
-            votes.gone++
-            const home = to.text.sections.find((section) => within(section, at))!
-            if (to.others.some((other) => within(home, other) && points(at, other))) votes.elsewhere++
+function gap({ keys, sections }: Outline, start: number, end: number, side: -1 | 1, row: string, known: Set<string>) {
+    const section = sections.find((one) => within(one, start))!
+    let between = 0
+    for (let i = side < 0 ? start - 1 : end; within(section, i); i += side) {
+        if (keys[i] === row) return between
+        if (known.has(keys[i]!)) between++
+    }
+    return Infinity
+}
+
+/**
+ * O que a sequência de vizinhos do trecho, acima e abaixo e na mesma seção, diz dele no outro texto. Vizinho que também acompanha outra
+ * ocorrência do trecho não prova nada: vale o seguinte. `agree` = só acompanha este trecho (`sure`: e não existe em outra seção);
+ * `gone` = foi para outra seção; `elsewhere` = lá está mais perto de outra ocorrência do trecho.
+ */
+function neighbours(from: Passage, to: Passage) {
+    const [mine, theirs] = [new Set(from.text.keys), new Set(to.text.keys)]
+    const own = from.text.keys.slice(from.start, from.end)
+    const aside = ({ text, others, start, end }: Passage, side: -1 | 1, row: string, known: Set<string>) =>
+        Math.min(...others.map((other) => gap(text, other, other + end - start, side, row, known)), Infinity)
+    const only = ({ text, section }: Passage, row: string) => text.keys.every((key, i) => key !== row || within(section, i))
+    const votes = { agree: 0, sure: 0, gone: 0, elsewhere: 0 }
+    for (const side of [-1, 1] as const) {
+        let agree = 0
+        for (let i = side < 0 ? from.start - 1 : from.end; within(from.section, i); i += side) {
+            const row = from.text.keys[i]!
+            if (!row || !theirs.has(row) || own.includes(row) || from.text.titled.has(i)) continue
+            const [here, there] = [gap(to.text, to.start, to.end, side, row, mine), aside(to, side, row, mine)]
+            if (there < here) votes.elsewhere++
+            if (here === Infinity) votes.gone++
+            if (there < here || here === Infinity) break
+            if (there < Infinity || aside(from, side, row, theirs) < Infinity) continue
+            agree = 1
+            if (!only(from, row) || !only(to, row)) continue
+            votes.sure++
+            break
         }
+        votes.agree += agree
     }
     return votes
 }
 
 /** Os vizinhos do trecho, vistos dos dois textos, indicam que ele é outro: o texto mudou de seção e o título ficou. */
-function pointsAway(mine: Passage, theirs: Passage, anchors: [number, number][]) {
-    const [a, b] = [neighbours(mine, theirs, anchors), neighbours(theirs, mine, anchors.map(([i, at]) => [at, i] as [number, number]).sort((x, y) => x[0] - y[0]))]
-    const [agree, elsewhere] = [a.agree + b.agree, a.elsewhere + b.elsewhere]
-    return (elsewhere > 0 && elsewhere >= agree) || (!agree && a.gone > 0 && b.gone > 0)
+function pointsAway(mine: Passage, theirs: Passage) {
+    const [a, b] = [neighbours(mine, theirs), neighbours(theirs, mine)]
+    const elsewhere = a.elsewhere + b.elsewhere
+    return (elsewhere > 0 && elsewhere >= a.agree + b.agree) || (!a.sure && !b.sure && a.gone > 0 && b.gone > 0)
 }
 
 /**
@@ -193,7 +215,7 @@ function locate(master: Outline, readers: Outline, start: number, old: string[],
         { text: master, section: mine[0]!, start, end: after, others: outside(mine, own) },
         { text: readers, section: theirs[0]!, start: at, end: at + form.length, others: outside(theirs, all) },
     ]
-    return pointsAway(ours, read, anchors.filter(([, i]) => i < at || i >= at + form.length)) ? "ambiguous" : at
+    return pointsAway(ours, read) ? "ambiguous" : at
 }
 
 /** `null` = não dá para saber com certeza onde a mudança entra no texto dos jogadores. */

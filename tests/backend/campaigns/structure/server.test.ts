@@ -769,6 +769,28 @@ describe("aprovação", () => {
             ])("%s: o aviso do outro bloco fica como estava", async (_, shown, draft, next) => {
                 expect(await change(shown, draft, next)).toEqual(shown)
             })
+            describe("com os vizinhos repetidos em outras seções", () => {
+                const SHUT = "A ponte está interditada."
+                const ARCHIVE = ["## Arquivo", "O chefe falou.", "O chefe assinou.", "O agente falou.", "O agente assinou."]
+                const sealed = (who: string, row: string) => [`O ${who} falou.`, "Selo.", row, "Fim."]
+                it.each([
+                    ["uma terceira seção repete os vizinhos", [...text(chief(), agent()), ...ARCHIVE], [...text(agent(SHUT), chief()), ...ARCHIVE], [...text(agent(SHUT), chief(CLOSED)), ...ARCHIVE]],
+                    ["os dois avisos começam e terminam igual", text(sealed("chefe", OPEN), sealed("agente", OPEN)), text(sealed("agente", SHUT), sealed("chefe", OPEN)), text(sealed("agente", SHUT), sealed("chefe", CLOSED))],
+                    ["e a frase só existe num dos avisos", text(sealed("chefe", SHUT), sealed("agente", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", OPEN)), text(sealed("agente", "Nada."), sealed("chefe", CLOSED))],
+                    ["a seção já citava o outro aviso", text(chief(), ["O chefe falou.", ...agent(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(), "O chefe assinou."]), text(agent(SHUT), ["O chefe falou.", ...chief(CLOSED), "O chefe assinou."])],
+                ])("%s: o aviso do outro bloco fica como estava", async (_, shown, draft, next) => {
+                    expect(await change(shown, draft, next)).toEqual(shown)
+                })
+                it.each([
+                    ["sem troca, com texto novo", agent(), (row: string) => ["O agente falou.", "Ainda não contei.", row, "O agente assinou."]],
+                    ["com um vizinho vindo de outra seção", agent(), (row: string) => ["O agente falou.", "Um boato.", row, "O agente assinou."]],
+                ])("%s: a frase muda", async (_, shown, draft) => {
+                    const all = (first: string[], second: string[]) => [...text(first, second), ...ARCHIVE]
+                    const readers = ["Um boato.", OPEN]
+                    const mine = draft(OPEN).includes("Um boato.") ? [OPEN] : readers
+                    expect(await change(all(readers, shown), all(mine, draft(OPEN)), all(mine, draft(CLOSED)))).toEqual(all(readers, agent(CLOSED)))
+                })
+            })
             it("só um parágrafo vizinho veio de outra seção: a frase muda", async () => {
                 const shown = text(["Um boato.", OPEN], agent())
                 const draft = (row: string) => text([OPEN], ["O agente falou.", "Um boato.", row, "O agente assinou."])
@@ -782,6 +804,11 @@ describe("aprovação", () => {
         ])("bloco de código %s entre os títulos não vira título: a frase muda e o bloco fica com o mestre", async (_, code) => {
             const text = (row: string, ...extra: string[]) => ["## Mercadores", ...extra, "### Aviso", "Um boato.", row, "Fim."]
             expect(await change(text(OPEN), text(OPEN, code), text(CLOSED, code))).toEqual(text(CLOSED))
+        })
+        it("parágrafo em negrito de duas linhas não vira título: a frase muda e ele fica com o mestre", async () => {
+            const text = (row: string, ...extra: string[]) => ["## Mercadores", "Um boato.", ...extra, row, "Fim."]
+            const note = "**Nota\nem revisão.**"
+            expect(await change(text(OPEN), text(OPEN, note), text(CLOSED, note))).toEqual(text(CLOSED))
         })
         it("texto novo antes do primeiro título não cai dentro de uma seção", async () => {
             const text = (...extra: string[]) => [...extra, "## Vigias", OPEN]
