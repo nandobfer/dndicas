@@ -26,7 +26,6 @@ import { useProposalText, useStructure } from "./structure-context"
 type FieldName = keyof StructureContent
 const chip = "inline-flex max-w-full items-center gap-1 rounded-full border border-white/15 bg-white/[0.04] px-2 py-0.5 text-xs text-white/85"
 const remove = "grid size-5 shrink-0 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white pointer-coarse:size-8"
-const ROUTE: readonly StructureKind[] = ["chapter", "milestone"]
 
 /** Capítulo, marco ou arco da proposta: leva ao item. */
 export function ProposalLink({ id }: { id: string }) {
@@ -51,8 +50,8 @@ export const list = (ids: readonly string[], render: (id: string) => ReactNode) 
         </ul>
     )
 
-/** Valor de um campo, só para ler; vazio devolve `null`. */
-function valueOf(field: FieldName, content: StructureContent): ReactNode {
+/** Valor de um campo, só para ler; vazio devolve `null`. `link` mostra um item do plano ou da proposta. */
+export function valueOf(field: FieldName, content: StructureContent, link: (id: string) => ReactNode): ReactNode {
     switch (field) {
         case "title":
             return content.title
@@ -61,10 +60,10 @@ function valueOf(field: FieldName, content: StructureContent): ReactNode {
         case "levels":
             return content.levels && (content.levels.from === content.levels.to ? `Nível ${content.levels.from}` : `Do nível ${content.levels.from} ao ${content.levels.to}`)
         case "parent":
-            return content.parent && <ProposalLink id={content.parent} />
+            return content.parent && link(content.parent)
         case "arcs":
         case "requires":
-            return list(content[field], (id) => <ProposalLink id={id} />)
+            return list(content[field], link)
         case "involved":
             return list(content.involved, (id) => <ProposalMention id={id} />)
         case "conditions":
@@ -78,7 +77,7 @@ function valueOf(field: FieldName, content: StructureContent): ReactNode {
                                 <SegmentView segment={row} />
                                 {"target" in row && typeof row.target === "string" && (
                                     <span className="flex flex-wrap items-center gap-1 text-xs text-white/60">
-                                        Leva a <ProposalLink id={row.target} />
+                                        Leva a {link(row.target)}
                                     </span>
                                 )}
                             </li>
@@ -121,13 +120,15 @@ function valueOf(field: FieldName, content: StructureContent): ReactNode {
     }
 }
 
+const itemLink = (id: string) => <ProposalLink id={id} />
+
 export function ProposalContent({ item, content = item.content }: { item: StructureItemDto; content?: StructureContent }) {
     const [first, ...rest] = EDITABLE_FIELDS[item.kind].filter((field) => field !== "title").sort((a, b) => Number(b === "segments") - Number(a === "segments"))
     return (
         <div className="space-y-4">
             {first && <Segments segments={content.segments} />}
             {rest.map((field) => {
-                const value = valueOf(field, content)
+                const value = valueOf(field, content, itemLink)
                 return (
                     value && (
                         <Section key={field} title={STRUCTURE_FIELD_LABELS[field]}>
@@ -142,16 +143,20 @@ export function ProposalContent({ item, content = item.content }: { item: Struct
 
 /** Dois lados do que mudou, campo a campo. */
 export function ProposalCompare({ fields, before, after, labels }: { fields: readonly FieldName[]; before: StructureContent; after: StructureContent; labels: readonly [string, string] }) {
+    return <CompareFields rows={fields.map((field) => ({ label: STRUCTURE_FIELD_LABELS[field], sides: [valueOf(field, before, itemLink), valueOf(field, after, itemLink)] }))} labels={labels} />
+}
+
+export function CompareFields({ rows, labels }: { rows: readonly { label: string; sides: readonly [ReactNode, ReactNode] }[]; labels: readonly [string, string] }) {
     return (
         <div className="space-y-4">
-            {fields.map((field) => (
-                <section key={field} aria-label={STRUCTURE_FIELD_LABELS[field]} className="space-y-2">
-                    <h5 className="text-xs font-semibold text-white/80">{STRUCTURE_FIELD_LABELS[field]}</h5>
+            {rows.map(({ label, sides }) => (
+                <section key={label} aria-label={label} className="space-y-2">
+                    <h5 className="text-xs font-semibold text-white/80">{label}</h5>
                     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2">
-                        {[before, after].map((content, side) => (
+                        {sides.map((value, side) => (
                             <div key={side} className={cn("min-w-0 space-y-1 rounded-lg border p-2 text-sm", side ? "border-primary/40 bg-primary/5" : "border-white/10 bg-white/[0.02]")}>
                                 <p className="text-[11px] font-medium text-white/50">{labels[side]}</p>
-                                {valueOf(field, content) || <p className="text-xs text-white/50">Vazio</p>}
+                                {value || <p className="text-xs text-white/50">Vazio</p>}
                             </div>
                         ))}
                     </div>
@@ -235,15 +240,21 @@ export function AddRecord({ exclude, kinds, onPick }: { exclude: readonly string
     )
 }
 
-function AddItem({ kinds, exclude, label, onPick }: { kinds: readonly StructureKind[]; exclude: readonly string[]; label: string; onPick: (id: string) => void }) {
-    const { dto } = useStructure()
-    const options = dto.items.filter((item) => kinds.includes(item.kind) && item.status !== "rejected" && !exclude.includes(item.id))
+/** Item do plano ou da proposta para o qual um campo pode apontar. */
+export interface FieldOption {
+    id: string
+    title: string
+    kind: string
+}
+const OPTION_KEYS: (keyof FieldOption)[] = ["title"]
+
+export function AddItem({ options, exclude, label, onPick }: { options: readonly FieldOption[]; exclude: readonly string[]; label: string; onPick: (id: string) => void }) {
     return (
         <SearchPicker
             modal
-            items={options}
+            items={options.filter((item) => !exclude.includes(item.id))}
             getKey={(item) => item.id}
-            searchKeys={["content.title"]}
+            searchKeys={OPTION_KEYS}
             selectedKey={null}
             onPick={(item) => onPick(item.id)}
             searchLabel="Buscar na proposta"
@@ -253,7 +264,7 @@ function AddItem({ kinds, exclude, label, onPick }: { kinds: readonly StructureK
             contentClassName={picker}
             renderItem={(item) => (
                 <span className="min-w-0 truncate">
-                    {item.content.title} <span className="text-xs text-white/50">{STRUCTURE_KIND_LABELS[item.kind]}</span>
+                    {item.title} <span className="text-xs text-white/50">{item.kind}</span>
                 </span>
             )}
             trigger={
@@ -279,20 +290,49 @@ export function Chips({ ids, nameOf, onRemove }: { ids: readonly string[]; nameO
 const CLAUSES = { conditions: "Condição", choices: "Alternativa", consequences: "Consequência" } as const
 type FormClause = { id: string; text: string; target?: string | null }
 
-/** Campos de um item, conforme o tipo. Os textos aceitam menções como no diário. */
+/** Para onde os campos podem apontar. */
+export type FieldOptions = Record<"parent" | "arcs" | "requires" | "targets", readonly FieldOption[]>
+
+/** Campos de um item da estruturação, conforme o tipo. */
 export function ProposalFields({ item, form, picked, onChange }: { item: StructureItemDto; form: ProposalForm; picked: readonly JournalMentionDto[]; onChange: (change: ProposalForm, picked?: JournalMentionDto) => void }) {
-    const { campaignId, dto, items, mentions, known } = useStructure()
-    const { content } = item
-    const fid = (field: string) => `proposal-${field}-${item.id}`
+    const { dto } = useStructure()
+    const of = (...kinds: StructureKind[]) => dto.items.flatMap((other): FieldOption[] => (kinds.includes(other.kind) && other.status !== "rejected" ? [{ id: other.id, title: other.content.title, kind: STRUCTURE_KIND_LABELS[other.kind] }] : []))
+    return <ContentFields id={item.id} fields={EDITABLE_FIELDS[item.kind]} titleLabel={isSheet(item.kind) ? "Nome" : "Título"} content={item.content} form={form} picked={picked} options={{ parent: of("chapter"), arcs: of("arc"), requires: of("milestone"), targets: of("chapter", "milestone") }} onChange={onChange} />
+}
+
+/** Os textos aceitam menções como no diário. */
+export function ContentFields({
+    id: itemId,
+    fields,
+    titleLabel,
+    labels = STRUCTURE_FIELD_LABELS,
+    content,
+    form,
+    picked,
+    options,
+    onChange,
+}: {
+    id: string
+    fields: readonly FieldName[]
+    titleLabel: string
+    labels?: Record<FieldName, string>
+    content: StructureContent
+    form: ProposalForm
+    picked: readonly JournalMentionDto[]
+    options: FieldOptions
+    onChange: (change: ProposalForm, picked?: JournalMentionDto) => void
+}) {
+    const { campaignId, mentions, known } = useProposalText()
+    const fid = (field: string) => `proposal-${field}-${itemId}`
     const names = [...mentions, ...picked]
-    const nameOf = (id: string) => known.get(id)?.title ?? picked.find((entry) => entry.id === id)?.title ?? items.get(id)?.content.title ?? "Item removido"
+    const nameOf = (id: string) => known.get(id)?.title ?? picked.find((entry) => entry.id === id)?.title ?? Object.values(options).flat().find((option) => option.id === id)?.title ?? "Item removido"
     const editor = (id: string, label: string, value: string, set: (text: string) => void, max: number = L.segment, compact = true) => <JournalMarkdownEditor campaignId={campaignId} id={fid(id)} label={label} value={value} maxLength={max} mentions={names} compact={compact} identify={false} onChange={set} />
     const render = (field: FieldName): ReactNode => {
-        const label = STRUCTURE_FIELD_LABELS[field]
+        const label = labels[field]
         switch (field) {
             case "title":
                 return (
-                    <Field id={fid(field)} label={isSheet(item.kind) ? "Nome" : "Título"}>
+                    <Field id={fid(field)} label={titleLabel}>
                         <Input id={fid(field)} value={form.title ?? content.title} maxLength={L.title} onChange={(event) => onChange({ title: event.target.value })} />
                     </Field>
                 )
@@ -305,16 +345,14 @@ export function ProposalFields({ item, form, picked, onChange }: { item: Structu
                     <Section title={label}>
                         <Select value={form.parent ?? content.parent ?? undefined} onValueChange={(parent) => onChange({ parent })}>
                             <SelectTrigger aria-label={label}>
-                                <SelectValue placeholder="Escolha um capítulo" />
+                                <SelectValue placeholder={`Escolha: ${label.toLowerCase()}`} />
                             </SelectTrigger>
                             <SelectContent>
-                                {dto.items
-                                    .filter((other) => other.kind === "chapter" && other.status !== "rejected")
-                                    .map((other) => (
-                                        <SelectItem key={other.id} value={other.id}>
-                                            {other.content.title}
-                                        </SelectItem>
-                                    ))}
+                                {options.parent.map((other) => (
+                                    <SelectItem key={other.id} value={other.id}>
+                                        {other.title}
+                                    </SelectItem>
+                                ))}
                             </SelectContent>
                         </Select>
                     </Section>
@@ -325,7 +363,7 @@ export function ProposalFields({ item, form, picked, onChange }: { item: Structu
                 return (
                     <Section title={label}>
                         <Chips ids={ids} nameOf={nameOf} onRemove={(id) => onChange({ [field]: ids.filter((other) => other !== id) })} />
-                        <AddItem kinds={field === "arcs" ? ["arc"] : ["milestone"]} exclude={[item.id, ...ids]} label={field === "arcs" ? "Arco" : "Marco"} onPick={(id) => onChange({ [field]: [...ids, id] })} />
+                        <AddItem options={options[field]} exclude={[itemId, ...ids]} label={field === "arcs" ? "Arco" : (options.requires[0]?.kind ?? "Marco")} onPick={(id) => onChange({ [field]: [...ids, id] })} />
                     </Section>
                 )
             }
@@ -351,7 +389,7 @@ export function ProposalFields({ item, form, picked, onChange }: { item: Structu
                                 <li key={row.id} className="space-y-2 rounded-lg border border-white/10 p-2">
                                     {editor(row.id, `${CLAUSES[field]} ${i + 1}`, row.text, (text) => put(row.id, { text }))}
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                        {field === "choices" && (row.target ? <Chips ids={[row.target]} nameOf={nameOf} onRemove={() => put(row.id, { target: null })} /> : <AddItem kinds={ROUTE} exclude={[item.id]} label="Leva a…" onPick={(target) => put(row.id, { target })} />)}
+                                        {field === "choices" && (row.target ? <Chips ids={[row.target]} nameOf={nameOf} onRemove={() => put(row.id, { target: null })} /> : <AddItem options={options.targets} exclude={[itemId]} label="Leva a…" onPick={(target) => put(row.id, { target })} />)}
                                         <Button type="button" size="sm" variant="ghost" className="ml-auto" aria-label={`Remover ${CLAUSES[field].toLowerCase()} ${i + 1}`} onClick={() => set(rows.filter((other) => other !== row))}>
                                             Remover
                                         </Button>
@@ -384,7 +422,7 @@ export function ProposalFields({ item, form, picked, onChange }: { item: Structu
                 )
             case "location": {
                 const location = form.location === undefined ? content.location : form.location
-                return <Section title={label}>{location ? <Chips ids={[location]} nameOf={nameOf} onRemove={() => onChange({ location: null })} /> : <AddRecord exclude={[item.id]} kinds={["location"]} onPick={(entry) => onChange({ location: entry.id }, entry)} />}</Section>
+                return <Section title={label}>{location ? <Chips ids={[location]} nameOf={nameOf} onRemove={() => onChange({ location: null })} /> : <AddRecord exclude={[itemId]} kinds={["location"]} onPick={(entry) => onChange({ location: entry.id }, entry)} />}</Section>
             }
             case "relations": {
                 const rows = form.relations ?? content.relations
@@ -398,7 +436,7 @@ export function ProposalFields({ item, form, picked, onChange }: { item: Structu
                                 </li>
                             ))}
                         </ul>
-                        {rows.length < L.relations && <AddRecord exclude={[item.id, ...rows.map((row) => row.id)]} onPick={(entry) => onChange({ relations: [...rows, { id: entry.id, label: "" }] }, entry)} />}
+                        {rows.length < L.relations && <AddRecord exclude={[itemId, ...rows.map((row) => row.id)]} onPick={(entry) => onChange({ relations: [...rows, { id: entry.id, label: "" }] }, entry)} />}
                     </Section>
                 )
             }
@@ -408,7 +446,7 @@ export function ProposalFields({ item, form, picked, onChange }: { item: Structu
     }
     return (
         <>
-            {EDITABLE_FIELDS[item.kind].map((field) => (
+            {fields.map((field) => (
                 <div key={field}>{render(field)}</div>
             ))}
         </>
