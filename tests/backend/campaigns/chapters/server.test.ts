@@ -449,6 +449,22 @@ describe("preparar de novo", () => {
         expect((await content()).nodes.some((node) => node.id === pact.id)).toBe(true)
     })
 
+    it("missão com etapas e recompensa em trechos vira texto simples, também ao ser refeita", async () => {
+        await seed()
+        const base = story.cast!
+        ai.answers.cast = (prompt) => {
+            const answer = base(prompt) as { sheets: { steps: unknown[]; reward: unknown }[] }
+            return { ...answer, sheets: answer.sheets.map((row) => ({ ...row, steps: row.steps.map((step) => part(step as string, [], true)), reward: row.reward ? part(row.reward as string, [], true) : [] })) }
+        }
+        const dto = await run()
+        const quest = item(dto, "Quebrar a maldição")
+        expect(quest.content).toMatchObject({ scope: "main", steps: ["Abrir a porta"], reward: "A espada" })
+        ai.answers.redo = () => ({ title: "Quebrar a maldição", aliases: [], text: [part("Outra versão.", [], true)], steps: [[part("Achar o altar."), part("Rezar")], part("")], reward: [part("A coroa"), "100 PO"], scope: "side" })
+        await post(`parts/${quest.id}/redo`, { guidance: "" })
+        await work()
+        expect(item(await load(), "Quebrar a maldição").content).toMatchObject({ scope: "side", steps: ["Achar o altar. Rezar"], reward: "A coroa; 100 PO" })
+    })
+
     it("refaz uma parte só, com a orientação, e recusa a bloqueada", async () => {
         await seed()
         const dto = await run()
@@ -593,6 +609,27 @@ describe("fila", () => {
         }
         for (let i = 0; i < 2; i++) await work()
         expect((await load()).run.state).toBe("failed")
+        ai.before = null
+        ai.generate.mockClear()
+        await post("retry")
+        await work()
+        expect((await load()).run.state).toBe("ready")
+        expect(calls()).toEqual(["routes", "minutes", "names"])
+    })
+
+    it("mudar o texto de um pedido entre a falha e a retomada não paga de novo o elenco que já foi respondido", async () => {
+        await seed()
+        await start()
+        ai.before = (stage) => {
+            if (stage === "routes") throw new Error("fora")
+        }
+        for (let i = 0; i < 2; i++) await work()
+        expect((await load()).run.state).toBe("failed")
+        // Como foi gravado antes da DND-151: a chave tem as instruções daquela época, e o vínculo é o da rodada.
+        const rows = await structureStages().find({ stage: "cast" }).toArray()
+        expect(rows.length).toBeGreaterThan(0)
+        await structureStages().deleteMany({ stage: "cast" })
+        await structureStages().insertMany(rows.map((row, i) => ({ ...row, _id: `${world.id}:antiga-${i}` })))
         ai.before = null
         ai.generate.mockClear()
         await post("retry")
