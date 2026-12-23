@@ -27,6 +27,7 @@ import { controller } from "@/features/hocuspocus/server/controller"
 import { Barriers } from "@/features/campaigns/models/barriers"
 import type { Graph } from "@/features/campaigns/barriers/schema"
 import { tools } from "@/features/campaigns/server/tools"
+import { GESTURE_TTL } from "@/features/campaigns/table/gestures"
 import { Assembly, type Batch, type Fragment } from "@/features/campaigns/vision/reconciliation"
 import { Doc } from "yjs"
 import { POST as editTable } from "@/app/api/campaigns/[id]/table/commands/route"
@@ -242,6 +243,21 @@ it("o pet que vai sozinho não tira o herói do jogador, que pode alternar entre
     expect((await as("ana", () => chooseFloor(req("POST", { sceneId: upper }), at()))).status).toBe(200)
     expect((await board("ana", upper)).items.map((t) => t.id)).toEqual([wolf.id])
 })
+/**
+ * Para a validade dos gestos: a data fica parada e os temporizadores deles não disparam. Os demais seguem reais, porque
+ * o driver do Mongo depende deles.
+ */
+function holdGestures() {
+    const start = globalThis.setTimeout
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const timers = vi
+        .spyOn(globalThis, "setTimeout")
+        .mockImplementation(((run: () => void, ms?: number) => start(run, ms === GESTURE_TTL ? 2 ** 31 - 1 : ms)) as typeof setTimeout)
+    return () => {
+        timers.mockRestore()
+        vi.useRealTimers()
+    }
+}
 /** Sala real do térreo, com só a conexão de rede simulada. */
 async function openRoom() {
     let receive!: Parameters<typeof controller>[1], close!: () => void
@@ -313,19 +329,26 @@ it("a troca pelo seletor encerra o arrasto e o gesto reservados por HTTP, que n�
     const point = (session: string, sequence: number) => tool({ session, sequence, visual: { kind: "pointer", at: { x: 105, y: 105 } } })
     const choose = async (sceneId: string) => expect((await as("ana", () => chooseFloor(req("POST", { sceneId }), at()))).status).toBe(200)
 
-    const running = await drag("start", (await drag("reserve")).ticket),
-        { ticket } = await drag("reserve"),
-        { session } = await tool({ session: "reserve" })
-    expect(running).toMatchObject({ accepted: true })
-    expect(await point(session, 1)).toEqual({ synced: true })
-    await choose(upper)
-    await choose(ground)
-    // A publicação é a mesma: sem a limpeza, as três reservas ainda valeriam.
-    expect(await drag(running.drag)).toMatchObject({ synced: false, rejected: "expired" })
-    expect(await drag("start", ticket)).toEqual({ drag: null, accepted: false })
-    expect(await point(session, 2)).toEqual({ synced: false, rejected: "expired" })
-    expect(await drag("start", (await drag("reserve")).ticket)).toMatchObject({ accepted: true })
-    expect(await point((await tool({ session: "reserve" })).session, 1)).toEqual({ synced: true })
+    // "Expirou" e "foi encerrado" respondem igual: com o prazo parado, só a troca de andar explica as recusas.
+    const release = holdGestures()
+    try {
+        const running = await drag("start", (await drag("reserve")).ticket),
+            { ticket } = await drag("reserve"),
+            { session } = await tool({ session: "reserve" })
+        expect(running).toMatchObject({ accepted: true })
+        expect(await point(session, 1)).toEqual({ synced: true })
+        await choose(upper)
+        await choose(ground)
+        // Passa do intervalo mínimo entre quadros (50 ms), ainda longe do prazo.
+        vi.setSystemTime(Date.now() + 100)
+        expect(await drag(running.drag)).toMatchObject({ synced: false, rejected: "expired" })
+        expect(await drag("start", ticket)).toEqual({ drag: null, accepted: false })
+        expect(await point(session, 2)).toEqual({ synced: false, rejected: "expired" })
+        expect(await drag("start", (await drag("reserve")).ticket)).toMatchObject({ accepted: true })
+        expect(await point((await tool({ session: "reserve" })).session, 1)).toEqual({ synced: true })
+    } finally {
+        release()
+    }
 })
 /** Parede vertical inteira em `x`, com uma porta opcional na altura da escada. */
 async function wall(sceneId: string, x: number, door?: { open: boolean }) {
