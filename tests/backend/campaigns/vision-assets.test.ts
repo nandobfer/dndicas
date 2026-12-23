@@ -143,7 +143,7 @@ it("reaproveita o recorte pronto só com luzes, área e grade iguais", async () 
         run.mockRestore()
     }
 })
-it("a reconstrução entrega os blocos em qualidade total, iguais à máscara da perspectiva", async () => {
+it("a reconstrução entrega o contorno exato da perspectiva e a luz com erro médio menor que 1 nível", async () => {
     const v = view(true)
     const metrics = { rasterMs: 0, encodeMs: 0, queueMs: 0, tiles: 0, rendered: 0, cached: 0, pixels: 0, step: 1, mode: "worker" as const }
     const cache = tileCache("c")
@@ -154,7 +154,14 @@ it("a reconstrução entrega os blocos em qualidade total, iguais à máscara da
             w = Math.min(256, 300 - x)
         const raw = await sharp(Buffer.from(data, "base64")).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
         expect([raw.info.width, raw.info.height]).toEqual([w, 100])
-        expect(raw.data.equals(mask(v, x, 0, w, 100).data)).toBe(true)
+        const { data: exact } = mask(v, x, 0, w, 100)
+        // A luz viaja com perda; o que se vê, não.
+        let error = 0
+        for (let i = 0; i < exact.length; i++) {
+            if (i % 4 === 3) expect(raw.data[i]).toBe(exact[i])
+            else if (exact[i - (i % 4) + 3]) error += Math.abs(raw.data[i] - exact[i])
+        }
+        expect(error / exact.length).toBeLessThan(1)
     }
     expect(metrics).toMatchObject({ rendered: 2, cached: 0, mode: "process" })
     expect(await cache(view(false), { mapId: "m", mapVersionId: "v" })).toBeDefined()

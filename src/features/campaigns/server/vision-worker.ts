@@ -18,9 +18,9 @@ export type PreviewResult = Timing & { kind: "preview"; region: PreviewRegion | 
 export type EncodeResult = Timing & { kind: "encode"; d: string }
 export type VisionResult = TilesResult | PreviewResult | EncodeResult
 
-// Sem perda: a máscara multiplica o mapa no navegador, e o alfa separa o que é visto do que não é.
+// A luz é um degradê: com perda, fica umas seis vezes menor. O alfa, que separa o que é visto, sai sempre exato.
 async function webp(data: Uint8Array, width: number, height: number) {
-    return (await sharp(data, { raw: { width, height, channels: 4 } }).webp({ lossless: true, effort: 0 }).toBuffer()).toString("base64")
+    return (await sharp(data, { raw: { width, height, channels: 4 } }).webp({ quality: 92, effort: 2 }).toBuffer()).toString("base64")
 }
 /** Máscara pronta para envio: `luz` ou `luz.escuro`, cada parte em base64. */
 async function encode(data: Uint8Array, night: Uint8Array | undefined, width: number, height: number) {
