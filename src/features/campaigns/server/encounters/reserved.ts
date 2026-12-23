@@ -40,9 +40,10 @@ async function sessionsOf(campaignId: string, blockIds: readonly string[], { nod
  * ficha, só na preparação, continua nela até o encontro ser resolvido e o token que entrou já ter ficado à vista nesta cena (`seen.ts`).
  * Cada encontro responde pelo próprio registro, e o que o mestre ainda não abriu em "Preparar encontro" também reserva os seus.
  * Os participantes são os do texto de agora, mesmo que o elenco ainda não o tenha acompanhado, e os da versão em jogo. Quem saiu do trecho,
- * quem o mestre deixou fora do encontro e quem um jogador controla não são reservados.
+ * quem o mestre deixou fora do encontro e quem um jogador controla não são reservados. Quem confere vários andares na mesma transação passa
+ * o mesmo `readCast` a todos.
  */
-export async function reservedTokens(campaignId: string, sceneId: string, session: ClientSession): Promise<Reserved> {
+export async function reservedTokens(campaignId: string, sceneId: string, session: ClientSession, readCast = currentCast(campaignId, session)): Promise<Reserved> {
     // O encontro em jogo vale como está na versão da partida, mesmo que o roteiro de agora o tenha perdido.
     const played = await playedScript(campaignId, session)
     const content = contentOf(await planDocOf(campaignId, session))
@@ -52,7 +53,7 @@ export async function reservedTokens(campaignId: string, sceneId: string, sessio
     const docs: Pick<EncounterDoc, "_id" | "sceneId" | "units" | "started" | "outcome">[] = [...stored, ...[...linked].filter((id) => !saved.has(id)).map((id) => ({ _id: id, sceneId, units: [], started: null, outcome: null }))]
     if (!docs.length) return () => false
     const ids = docs.map((doc) => doc._id)
-    const current = await currentCast(campaignId, await sessionsOf(campaignId, ids, content, session), content, session)
+    const current = await readCast(await sessionsOf(campaignId, ids, content, session), content)
     const planned = [...new Set(docs.flatMap((doc) => doc.units.map((unit) => unit.key.split(":")[0]!)))]
     const members = played ? await castMembers().find({ campaignId, $or: [{ "places.blockId": { $in: ids } }, { _id: { $in: planned } }, { sessionId: played.sessionId }, { "played.play": played.id }] }, { session }).toArray() : []
     // A mesma pessoa pode estar no elenco de duas sessões: vale primeiro o da que está em jogo.

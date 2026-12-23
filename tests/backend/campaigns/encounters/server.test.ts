@@ -16,6 +16,8 @@ import { CombatFacts } from "@/features/campaigns/models/combat-facts"
 import { Combats } from "@/features/campaigns/models/combats"
 import { encounters } from "@/features/campaigns/models/encounters"
 import { MapAssets, Maps, MapVersions } from "@/features/campaigns/models/maps"
+import { Places } from "@/features/campaigns/models/floors"
+import { JournalEntries } from "@/features/campaigns/models/journal"
 import { CampaignPlans } from "@/features/campaigns/models/plan"
 import { Characters, Npcs } from "@/features/campaigns/models/preparation"
 import { Scenes } from "@/features/campaigns/models/scenes"
@@ -776,6 +778,57 @@ describe("a cena publicada antes da hora (F2)", () => {
             await publishScene()
             expect(await names()).toEqual(everyone)
         })
+    })
+    it("a prévia reconhece as fichas como estavam quando começou, mesmo renomeadas no meio (F15)", async () => {
+        // Reconhecido só pelo nome: trecho próprio e linha do encontro, sem vínculo com o Diário nem linha no Elenco.
+        const { id: npcId } = await addNpc("Varn"), id = "f".repeat(24)
+        await read(script(`${ONE}/blocks`, "POST", { id: randomUUID(), sceneId: P("Portão"), index: null, content: emptyBlock("npc", "Varn") }))
+        block = randomUUID()
+        await read(script(`${ONE}/blocks`, "POST", { id: block, sceneId: P("Portão"), index: null, content: { ...emptyBlock("encounter", "Tocaia"), type: "combat", participants: [{ id: randomUUID(), name: "Varn", ref: null, count: 1, role: "" }] } }))
+        await encounters().deleteMany({})
+        await CampaignPlans.updateOne({ campaignId: world.id }, { $set: { "nodes.$[scene].sceneId": sceneId } }, { arrayFilters: [{ "scene.id": P("Portão") }] })
+        await Tokens.create({ campaignId: world.id, sceneId, id, live: null, base: null, draft: newToken({ kind: "npc", npcId, name: "Varn" }, id, 1, cell(6, 5), 1) })
+        state.user = U.gm
+        const preview = async () => (await scenePreviewRoute(new NextRequest(`http://localhost/?x=${cell(5, 5).x}&y=${cell(5, 5).y}`), { params: Promise.resolve({ id: world.id, sceneId }) })).text()
+        expect(await preview()).not.toContain("Varn")
+
+        // A prévia para logo depois de ler os tokens, e outra janela renomeia a ficha.
+        const find = Tokens.find.bind(Tokens)
+        const paused = vi.spyOn(Tokens, "find").mockImplementationOnce(((...args: Parameters<typeof find>) => {
+            const query = find(...args), exec = query.exec.bind(query)
+            query.exec = async () => {
+                const rows = await exec()
+                expect((await Npcs.updateOne({ _id: npcId }, { $set: { "statBlock.name": "Zoltan" } })).modifiedCount).toBe(1)
+                return rows
+            }
+            return query
+        }) as typeof find)
+        const during = await preview()
+        paused.mockRestore()
+        expect(JSON.parse(during).data.sceneId).toBe(sceneId)
+        expect(during).not.toContain("Varn")
+        // Na seguinte, o roteiro já não reconhece a ficha renomeada, e o token aparece.
+        expect(await preview()).toContain("Varn")
+    })
+    it("publicar um lugar lê os registros uma vez só, sem o texto do diário, e protege todos os andares (F16)", async () => {
+        const attic = await makeScene("Sótão")
+        const first = (await load()).units.map((unit) => unit.npcId!)
+        await another()
+        await edit({ type: "scene", sceneId: attic })
+        const second = (await load()).units.map((unit) => unit.npcId!)
+        for (const [floor, sheets] of [[sceneId, first], [attic, second]] as const)
+            for (const [i, npcId] of sheets.entries()) {
+                const id = new Types.ObjectId().toString()
+                await Tokens.create({ campaignId: world.id, sceneId: floor, id, live: null, base: null, draft: newToken({ kind: "npc", npcId, name: `Goblin ${i + 1}` }, id, 1, cell(i, 1), 1) })
+            }
+        await Places.create({ campaignId: world.id, name: "Casa", unit: "m", revision: 1, operation: randomUUID(), floors: [{ sceneId, name: "Térreo", elevation: 0 }, { sceneId: attic, name: "Sótão", elevation: 3 }] })
+        const find = vi.spyOn(JournalEntries, "find")
+        await publishScene()
+        const queries = find.mock.results.map(({ value }) => value as ReturnType<typeof JournalEntries.find>)
+        find.mockRestore()
+        expect((await CampaignModel.findById(world.id).lean())!.table!.floors).toHaveLength(2)
+        expect(queries.map((query) => Object.keys(query.projection() ?? {}).sort())).toEqual([["draft.aliases", "draft.attachments", "draft.subject", "draft.title", "kind"]])
+        expect([...(await live()), ...(await live(attic))]).toEqual([])
     })
     it("a prévia como jogador e a cópia da cena também não entregam ninguém", async () => {
         await stage()

@@ -4,49 +4,61 @@ import { nameKey } from "../../journal/aliases"
 import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { subjectRef } from "../journal/subjects"
 import { isPending } from "../journal/visibility"
-import { loadCast } from "../recordings/transcription/attribution"
+import { loadCast, type Cast } from "../recordings/transcription/attribution"
+
+type Entry = NonNullable<WikiRecord["entry"]>
+type Identified<E> = Omit<WikiRecord, "entry"> & { entry: E | null }
+type IdentityDoc = Pick<JournalEntryDoc, "_id" | "kind"> & { draft: Pick<JournalEntryDoc["draft"], "title" | "aliases" | "subject"> }
+
+// O encontro é preparado pelo mestre: a análise não o propõe nem o usa como destino.
+const entriesOf = (campaignId: string, fields: Record<string, 1>, session: ClientSession | null) =>
+    JournalEntries.find({ campaignId, deletedAt: null, kind: { $ne: "encounter" } }).select(fields).sort({ updatedAt: -1 }).limit(2000).session(session)
 
 /**
  * Registros da campanha com que a análise compara nomes (DND-103): entradas do diário e, sem entrada, personagens e NPCs.
- * Da preparação sai só o nome: ficha, estatísticas e notas do mestre nunca entram aqui.
+ * Da preparação sai só o nome: ficha, estatísticas e notas do mestre nunca entram aqui. Com `session`, tudo é lido na transação.
  */
 export async function loadRecords(campaignId: string, recording: string | null, session: ClientSession | null = null): Promise<WikiRecord[]> {
-    const [docs, cast] = await Promise.all([
-        // O encontro é preparado pelo mestre: a análise não o propõe nem o usa como destino.
-        JournalEntries.find({ campaignId, deletedAt: null, kind: { $ne: "encounter" } })
-            .select({ kind: 1, draft: 1, "publication.version": 1, revision: 1, dirty: 1, visibility: 1 })
-            .sort({ updatedAt: -1 })
-            .limit(2000)
-            .session(session)
-            .lean<JournalEntryDoc[]>(),
-        // Sem gravação (DND-128), só não há os papéis de quem participou dela.
-        loadCast(campaignId, recording ?? ""),
-    ])
+    const docs = await entriesOf(campaignId, { kind: 1, draft: 1, "publication.version": 1, revision: 1, dirty: 1, visibility: 1 }, session).lean<JournalEntryDoc[]>()
+    // Sem gravação (DND-128), só não há os papéis de quem participou dela.
+    return identify(docs, await loadCast(campaignId, recording ?? "", session), (doc): Entry => ({
+        id: String(doc._id),
+        revision: doc.revision,
+        body: doc.draft.body,
+        status: doc.draft.status ?? null,
+        aliases: aliasesOf(doc),
+        attachments: [...doc.draft.attachments],
+        timeline: !!doc.draft.timeline,
+        pending: isPending(doc),
+        visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
+    }))
+}
+
+/** Os mesmos registros, só com o que diz quem é quem: sem o texto do diário, para quem não vai lê-lo (DND-137). */
+export async function loadIdentities(campaignId: string, session: ClientSession | null = null): Promise<Identified<Pick<Entry, "id" | "attachments">>[]> {
+    type Doc = IdentityDoc & { draft: Pick<JournalEntryDoc["draft"], "attachments"> }
+    const docs = await entriesOf(campaignId, { kind: 1, "draft.title": 1, "draft.aliases": 1, "draft.subject": 1, "draft.attachments": 1 }, session).lean<Doc[]>()
+    return identify(docs, await loadCast(campaignId, "", session), (doc) => ({ id: String(doc._id), attachments: [...doc.draft.attachments] }))
+}
+
+const aliasesOf = ({ draft }: IdentityDoc) => (draft.aliases ?? []).map((alias) => ({ name: alias.name, secret: alias.secret }))
+
+/** Quem é cada registro, entre as entradas do diário e as fichas da mesa. */
+function identify<D extends IdentityDoc, E>(docs: readonly D[], cast: Cast, entryOf: (doc: D) => E): Identified<E>[] {
     const people = [...cast.characters.map((c) => ({ kind: "character" as const, id: c.id, label: c.label })), ...cast.npcs.map((n) => ({ kind: "npc" as const, id: n.id, label: n.label }))]
     const linked = new Set<string>()
-    const entries = docs.map((doc): WikiRecord => {
+    const entries = docs.map((doc): Identified<E> => {
         const { draft } = doc
         const subject = draft.subject ? subjectRef(draft.subject) : null
         const person = subject && people.find((p) => p.kind === subject.kind && p.id === subject.id)
         if (subject) linked.add(`${subject.kind}:${subject.id}`)
-        const aliases = (draft.aliases ?? []).map((alias) => ({ name: alias.name, secret: alias.secret }))
         return {
             id: `entry:${doc._id}`,
             kind: doc.kind,
             title: draft.title,
-            names: [draft.title, ...aliases.map((alias) => alias.name), ...(person ? [person.label] : [])],
+            names: [draft.title, ...aliasesOf(doc).map((alias) => alias.name), ...(person ? [person.label] : [])],
             subject,
-            entry: {
-                id: String(doc._id),
-                revision: doc.revision,
-                body: draft.body,
-                status: draft.status ?? null,
-                aliases,
-                attachments: [...draft.attachments],
-                timeline: !!draft.timeline,
-                pending: isPending(doc),
-                visibility: { mode: doc.visibility.mode, memberIds: [...doc.visibility.memberIds] },
-            },
+            entry: entryOf(doc),
         }
     })
     const free = people.filter((p) => !linked.has(`${p.kind}:${p.id}`))
@@ -63,7 +75,7 @@ export async function loadRecords(campaignId: string, recording: string | null, 
         ...entries,
         ...single
             .filter((p) => !entries.some((entry) => entry.same === `${p.kind}:${p.id}`))
-            .map((p): WikiRecord => ({ id: `${p.kind}:${p.id}`, kind: p.kind, title: p.label, names: [p.label], subject: { kind: p.kind, id: p.id }, entry: null })),
+            .map((p): Identified<E> => ({ id: `${p.kind}:${p.id}`, kind: p.kind, title: p.label, names: [p.label], subject: { kind: p.kind, id: p.id }, entry: null })),
     ]
 }
 

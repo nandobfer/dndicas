@@ -3,6 +3,7 @@ import { isDeepStrictEqual as equal } from "node:util"
 import { DomainError } from "@/lib/api/route"
 import { Tokens, TokenOps, type Row } from "../models/tokens"
 import type { Token } from "../tokens/schema"
+import type { CurrentCast } from "./cast/sync"
 import { reservedTokens } from "./encounters/reserved"
 import { markSeen } from "./encounters/seen"
 export const conflict = () => new DomainError(409, "O token ou a cena mudou. Confira a posição atual e tente novamente.")
@@ -36,6 +37,8 @@ export async function sceneTokens(
     session: ClientSession,
     /** A cena já está na mesa: o que os jogadores veem agora não some ao publicar de novo. */
     onTable = false,
+    /** O elenco já lido nesta transação, para os andares do mesmo lugar. */
+    readCast?: CurrentCast,
 ) {
     const filter = { campaignId, sceneId }
     if (action === "delete") {
@@ -45,7 +48,7 @@ export async function sceneTokens(
     }
     if (action !== "duplicate" && action !== "activate") return
     const rows = await Tokens.find(filter).session(session).lean()
-    const reserved = await reservedTokens(campaignId, sceneId, session)
+    const reserved = await reservedTokens(campaignId, sceneId, session, readCast)
     for (const row of rows) {
         const { value, conflict: collision } = prepared(row)
         const held = reserved(value, !!row.live)

@@ -82,6 +82,8 @@ Iniciar e chamar reforço são **uma transação só** (`start.ts`):
   **Os participantes são os do texto de agora**: editar o bloco não mexe em `campaign_cast_members`, então a reserva calcula o Elenco na
   própria transação, sem gravar (`currentCast`, a mesma regra de `syncCast`). Quem saiu do bloco volta à publicação normal e quem entrou
   já fica reservado, mesmo sem ninguém abrir o Elenco. Os participantes da versão em jogo contam à parte, até a partida acabar.
+  Tudo sai da mesma transação, inclusive os nomes e o estado das fichas (`loadCast` recebe a sessão). Do diário vem só a identidade
+  (`loadIdentities`, sem o texto), e a publicação de um lugar usa um leitor só (`currentCast`) para todos os andares.
   `started.tokens` guarda o token com que cada ficha entrou e a cena, e esse token é liberado; **outra cópia da mesma ficha, só na
   preparação, continua nela**. As cópias voltam à publicação normal quando o encontro é resolvido **e** aquele token já ficou à vista
   naquela cena. Quem ficou fora do encontro e quem um jogador controla seguem a publicação normal, e o token que já estava à vista numa

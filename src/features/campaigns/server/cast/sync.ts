@@ -9,7 +9,7 @@ import { Assets } from "../../models/media"
 import { Npcs } from "../../models/preparation"
 import type { PlanContent } from "../../plan/types"
 import type { PrepBlock } from "../../session-prep/types"
-import { loadRecords } from "../analysis/records"
+import { loadIdentities } from "../analysis/records"
 import { planDocOf } from "../chapters/round"
 import { instance } from "../materials/uploads"
 import type { Master } from "../materials/access"
@@ -33,9 +33,9 @@ export interface CastStock {
 const PICTURE = ["image/png", "image/jpeg", "image/webp"]
 
 async function peopleOf(campaignId: string, session: ClientSession | null) {
-    const records = await loadRecords(campaignId, null, session)
+    const records = await loadIdentities(campaignId, session)
     const active = new Set((await Npcs.find({ campaignId, active: true }).session(session).distinct("_id")).map(String))
-    const sheetOf = (record: WikiRecord) => {
+    const sheetOf = (record: Pick<WikiRecord, "subject" | "same">) => {
         const own = record.subject?.kind === "npc" ? record.subject.id : record.same?.startsWith("npc:") ? record.same.slice(4) : null
         return own && active.has(own) ? own : null
     }
@@ -276,18 +276,23 @@ async function followScript({ campaignId, userId }: Pick<Master, "campaignId" | 
 /**
  * O elenco destas sessões como o roteiro de agora o deixa, lido na transação de quem vai decidir e sem gravar (DND-137): editar o roteiro
  * não mexe nas linhas guardadas, que só acompanham quando o elenco é aberto. Só quem é e que fichas tem; a criatura do catálogo não conta.
+ * O leitor vale por uma transação: os registros e cada sessão do roteiro são lidos uma vez, mesmo que um lugar publique vários andares.
  */
-export async function currentCast(campaignId: string, sessionIds: readonly string[], content: PlanContent, session: ClientSession): Promise<CastMemberDoc[]> {
-    if (!sessionIds.length) return []
-    const stock: CastStock = { records: await castRecords(campaignId, session), creatures: [], portraits: new Set(), images: [], attachments: new Map() }
-    const out: CastMemberDoc[] = []
-    for (const sessionId of sessionIds) {
-        const { blocks } = await readScript(campaignId, sessionId, content, session)
-        // O participante em preparo só é gravado quando terminar, mas quem ele é no roteiro já mudou.
-        const rows = (await castRows(campaignId, sessionId, blocks, session)).map((doc) => ({ ...doc, busy: false }))
-        out.push(...(await followScript({ campaignId, userId: "" }, sessionId, blocks, rows, stock, session)).next)
+export type CurrentCast = (sessionIds: readonly string[], content: PlanContent) => Promise<CastMemberDoc[]>
+export function currentCast(campaignId: string, session: ClientSession): CurrentCast {
+    let stock: CastStock | undefined
+    const known = new Map<string, CastMemberDoc[]>()
+    return async (sessionIds, content) => {
+        for (const sessionId of sessionIds) {
+            if (known.has(sessionId)) continue
+            stock ??= { records: await castRecords(campaignId, session), creatures: [], portraits: new Set(), images: [], attachments: new Map() }
+            const { blocks } = await readScript(campaignId, sessionId, content, session)
+            // O participante em preparo só é gravado quando terminar, mas quem ele é no roteiro já mudou.
+            const rows = (await castRows(campaignId, sessionId, blocks, session)).map((doc) => ({ ...doc, busy: false }))
+            known.set(sessionId, (await followScript({ campaignId, userId: "" }, sessionId, blocks, rows, stock, session)).next)
+        }
+        return sessionIds.flatMap((sessionId) => known.get(sessionId)!)
     }
-    return out
 }
 
 /** Confere o elenco com o roteiro de agora. Campanha arquivada só lê: nada é gravado. */
