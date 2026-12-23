@@ -1,11 +1,15 @@
 import type { CampaignRatio } from "@/lib/ai/providers"
 import type { JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "../journal/constants"
 import type { WikiContent } from "./wiki"
+import type { EvidenceOrigin } from "./origins"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "./constants"
 
 /** Contratos da análise entre API e tela (DND-103). O que é só do mestre é opcional e nunca chega ao jogador. */
-/** Sem `link` nem `lineId` quando a gravação não está compartilhada com quem lê: fica só o instante. */
-export type AnalysisEvidence = { at: number; lineId?: string | null; link?: string }
+/**
+ * Sem `link` nem `lineId` quando a gravação não está compartilhada com quem lê: fica só o instante. `from`, `speaker` e `text` (de
+ * onde veio, quem falou e o trecho) só vão para o mestre (DND-132).
+ */
+export type AnalysisEvidence = { at: number; lineId?: string | null; link?: string; from?: EvidenceOrigin; speaker?: string; text?: string }
 export type AnalysisContent = {
     title?: string
     text?: string
@@ -19,7 +23,7 @@ export type AnalysisContent = {
 }
 export type AnalysisItem = {
     id: string
-    group: "recap" | "analysis" | "feat" | "highlight" | "wiki"
+    group: "recap" | "analysis" | "feat" | "highlight" | "wiki" | "plan" | "state" | "outside"
     section: string
     nature?: Nature
     content: AnalysisContent
@@ -83,4 +87,9 @@ export type SessionAnalysis = {
     /** Da mais recente à mais antiga. */
     versions?: AnalysisVersion[]
     agent?: { available: boolean; reason: string | null }
+    /** A partida que a análise descreve (DND-132); `null`: gravação solta. */
+    play?: { id: string; title: string; chapter: string; planned: boolean; open: boolean; endedAt: number | null } | null
+    recordings?: { id: string; startedAt: number; endedAt: number }[]
+    /** Análises que outras gravações desta partida já tinham antes do vínculo. */
+    others?: { recordingId: string; startedAt: number }[]
 }

@@ -24,7 +24,7 @@ const facts: SessionFacts = {
 }
 const role = (member: string, over: Partial<LineDoc> = {}) => roleOf(line(1, member, "x", over), facts)
 const event = (nature: DigestEvent["nature"], n: number): DigestEvent => ({ type: "event", nature, text: `evento ${n}`, about: [], evidence: [{ lineId: `l${n}`, at: T0 + n }] })
-const input = (events: DigestEvent[]) => ({ r: {} as never, facts, events, recap: null, insights: [] })
+const input = (events: DigestEvent[]) => ({ source: { id: "s1", startedAt: T0, recordings: [] } as never, facts, events, notes: [], recap: null, insights: [] })
 const points = (events: DigestEvent[], items: object[]) => pointsStage(input(events))!.parse(JSON.stringify({ items })) as { section: string; nature: string; evidence: unknown[] }[]
 
 describe("papel de quem fala", () => {

@@ -20,7 +20,7 @@ import { loadNotes, loadPlay, stateOf, usedScript, type UsedScript } from "./acc
 import { recordingsOf } from "./recordings"
 
 /** Leituras do Escudo do Mestre (DND-131). Nenhuma cria partida, versão ou qualquer outra coisa. */
-const summaryDto = ({ _id: id, sessionId, title, chapter, status, startedAt, endedAt }: PlayDoc): PlaySummaryDto => ({ id, sessionId, title, chapter, status, startedAt, endedAt })
+export const summaryDto = ({ _id: id, sessionId, title, chapter, status, startedAt, endedAt }: PlayDoc): PlaySummaryDto => ({ id, sessionId, title, chapter, status, startedAt, endedAt })
 
 export async function readPlays(master: Master): Promise<PlaysDto> {
     const { campaignId } = master

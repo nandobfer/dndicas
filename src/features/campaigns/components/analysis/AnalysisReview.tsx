@@ -17,7 +17,7 @@ import { ReviewItem } from "./ReviewItem"
 import { VisibilityDialog } from "./VisibilityDialog"
 
 type Group = AnalysisItem["group"]
-const groupLabels: Record<Group, string> = { wiki: "Diário", recap: "Resumo", analysis: "Análise", feat: "Feitos", highlight: "Destaques" }
+const groupLabels: Record<Group, string> = { wiki: "Diário", recap: "Resumo", analysis: "Análise", feat: "Feitos", highlight: "Destaques", plan: "Roteiro", state: "Situação atual", outside: "Fora da história" }
 const GROUPS = Object.keys(groupLabels) as Group[]
 type StatusFilter = ItemStatus | "all"
 const statusFilters: { value: StatusFilter; label: string }[] = [{ value: "pending", label: "Pendentes" }, { value: "approved", label: "Aprovados" }, { value: "rejected", label: "Rejeitados" }, { value: "all", label: "Todos" }]

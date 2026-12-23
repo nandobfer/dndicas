@@ -17,7 +17,8 @@ export type Draft = {
 }
 
 export const hashOf = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32)
-const linesOf = (evidence: Evidence[]) => [...new Set(evidence.flatMap((e) => (e.lineId ? [e.lineId] : [])))].sort()
+/** Falas e trechos escritos citados: o instante da mesa, sozinho, não identifica um acontecimento. */
+const linesOf = (evidence: Evidence[]) => [...new Set(evidence.flatMap((e) => e.ref ?? e.lineId ?? []))].sort()
 export function fingerprintOf(draft: Draft) {
     if (draft.fingerprint) return draft.fingerprint
     if (draft.identity) return hashOf(draft.section, draft.identity)

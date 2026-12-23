@@ -16,7 +16,7 @@ import { coded, resolve, unique, type AiStage, type StageInput } from "./stages"
 type Proposal = { identity: string; content: WikiContent; evidence: Evidence[] }
 
 export async function wikiStage(input: StageInput, group: WikiGroup): Promise<AiStage | null> {
-    const { r, facts, events, recap } = input
+    const { source, facts, events, recap } = input
     const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
     if (!list.length) return null
     const kinds: readonly JournalEntryKind[] = wikiGroups[group].kinds
@@ -26,10 +26,10 @@ export async function wikiStage(input: StageInput, group: WikiGroup): Promise<Ai
         known.set(`A${i + 1}`, { nature: "ocorreu", evidence: row.evidence })
         list.push({ code: `A${i + 1}`, text: `[análise] ${row.about}: ${row.text}` })
     })
-    const records = (await loadRecords(r.campaignId, r._id)).filter((record) => kinds.includes(record.kind))
+    const records = (await loadRecords(source.campaignId, source.id)).filter((record) => kinds.includes(record.kind))
     const cited = events.flatMap((event) => event.about)
     const offered = relevantRecords(records, cited, list.map((row) => row.text).join("\n"))
-    const applied = await items().find({ session: r._id, group: "wiki", stage: `wiki:${group}`, applied: { $exists: true } }).toArray()
+    const applied = await items().find({ session: source.id, group: "wiki", stage: `wiki:${group}`, applied: { $exists: true } }).toArray()
     const chapter = group === "story" && recap ? { title: recap.title, text: recap.summary.text, evidence: recap.summary.evidence } : null
 
     const propose = (row: NonNullable<ReturnType<typeof parseWiki>>[number]): Proposal[] => {

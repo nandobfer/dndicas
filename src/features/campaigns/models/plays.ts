@@ -22,6 +22,8 @@ export type PlayDoc = Pick<PlayState, "current" | "scenes" | "clues"> & {
     closing?: PlayClosing
     /** Análise desta partida, fixada na primeira vez: trocar as gravações não troca a revisão. */
     analysisId?: string
+    /** Encerrada e ainda não entregue à análise: a fila espera as transcrições. Limpo na mesma transação que a enfileira. */
+    analyze?: string
     operations: string[]
     revision: number
     startedAt: number
@@ -50,6 +52,7 @@ export async function playIndexes() {
         plays().createIndex({ campaignId: 1 }, { unique: true, partialFilterExpression: { status: "open" }, name: "one_open_play" }),
         plays().createIndex({ campaignId: 1, startedAt: -1 }),
         plays().createIndex({ campaignId: 1, recordings: 1 }),
+        plays().createIndex({ analyze: 1 }, { sparse: true }),
         plays().createIndex({ analysisId: 1 }, { unique: true, partialFilterExpression: { analysisId: { $exists: true } }, name: "one_play_per_analysis" }),
         playNotes().createIndex({ campaignId: 1, playId: 1, at: 1 }),
     ])

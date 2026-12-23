@@ -1,7 +1,9 @@
 import type { SessionPrepDto } from "../session-prep/dto"
 import type { Summary } from "../recordings/types"
+import type { AnalysisStatus } from "../analysis/constants"
+import type { PlayClosing } from "./closing"
 import type { SceneMark } from "./constants"
-import type { PlayState } from "./types"
+import type { PlayNote, PlayState } from "./types"
 
 /** O que o Escudo do Mestre recebe (DND-131). Só o mestre lê. */
 export interface PlaySummaryDto {
@@ -59,3 +61,21 @@ export interface PlayDto {
 }
 /** Resposta de um comando: o que mudou, sem reler o roteiro. */
 export type PlayStateDto = Pick<PlayDto, "revision" | "play" | "state">
+
+/** O que o mestre confere antes de entregar a partida à revisão (DND-132). */
+export interface ClosingDto {
+    campaignId: string
+    canEdit: boolean
+    play: PlaySummaryDto
+    closing: PlayClosing
+    /** Fatos e anotações do Escudo. */
+    notes: Pick<PlayNote, "id" | "kind" | "text" | "at">[]
+    /** Notas do diário que ele pode usar: as dele (`author` nulo) e as compartilhadas com ele. */
+    journal: { id: string; title: string; excerpt: string; author: string | null }[]
+    scenes: { id: string; title: string; mark: SceneMark | null }[]
+    recordings: PlayRecordingDto[]
+    linkable: PlayRecordingDto[]
+    /** Sessões do plano a que a partida pode ser ligada. */
+    sessions: { id: string; title: string; chapter: string }[]
+    analysis: { id: string; status: AnalysisStatus | "none"; waiting: boolean }
+}

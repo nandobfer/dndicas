@@ -7,13 +7,15 @@ import { analysisAvailability, loadSessionAnalysis } from "@/features/ai/server/
 import { WIKI_GROUPS } from "../../analysis/wiki"
 import type { SessionAnalysisSettings } from "@/features/ai/session-analysis"
 import { ACTIVE_ANALYSIS, stageKindOf, type AnalysisFailure, type AnalysisStatus } from "../../analysis/constants"
-import { sessions, transcripts, type Recording, type TranscriptDoc } from "../../models/recordings"
+import { plays, type PlayDoc } from "../../models/plays"
+import { transcripts, type TranscriptDoc } from "../../models/recordings"
 import { analyses, stages, type AnalysisDoc, type StageDoc } from "../../models/session-analysis"
 import { loadFacts, objectiveDrafts, type SessionFacts } from "./facts"
 import { advanceImages, isImageStage, pickImages, referenceOptions } from "./images"
 import { hashOf, saveItems } from "./items"
 import { notifyAnalysis } from "./realtime"
-import { analysisStage, digestStage, featsStage, highlightsStage, pointsStage, recapStage, sessionWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
+import { analysisIdOf, fixAnalysisId, loadSource, materialOf, USABLE_TRANSCRIPT, type AnalysisSource } from "./source"
+import { analysisStage, digestStage, featsStage, highlightsStage, pointsStage, recapStage, sessionWindows, writtenStage, writtenWindows, type AiStage, type DigestEvent, type InsightOutput, type RecapOutput, type StageInput } from "./stages"
 import { wikiGroupOfKey, wikiStage } from "./wiki"
 
 /**
@@ -40,46 +42,70 @@ const backoff = (attempts: number) => Math.min(60000, 1000 * 2 ** Math.max(0, at
 const stageId = (session: string, key: string) => `${session}:${key}`
 export const pendingStage = (session: string, key: string): StageDoc => ({ _id: stageId(session, key), session, key, state: "pending", attempts: 0, next: 0, updatedAt: Date.now() })
 
-/** Transcrição encerrada: cria ou reabre a análise e limpa a pendência na mesma transação. */
-export async function queueAnalysis(t: TranscriptDoc) {
-    if (!t.analyze) return
-    const { settings } = await loadSessionAnalysis()
-    const automatic = settings.analysis.enabled && settings.automatic && ["done", "partial", "limit"].includes(t.status)
-    const incomplete = t.status !== "done"
+type Ready = Awaited<ReturnType<typeof materialOf>>
+/** Cria ou reabre a análise. Nunca iniciada, pode começar sozinha; já iniciada, só o mestre decide reprocessar. */
+async function enqueue(source: Pick<AnalysisSource, "id" | "instance" | "campaignId" | "createdBy">, { ready, incomplete }: Pick<Ready, "ready" | "incomplete">, settings: SessionAnalysisSettings, session: ClientSession) {
+    const automatic = settings.analysis.enabled && settings.automatic && ready
     const now = Date.now()
-    const analysis = await mongoose.connection.transaction(async (session) => {
-        const owned = await transcripts().updateOne({ _id: t._id, analyze: t.analyze }, { $unset: { analyze: 1 } }, { session })
-        if (!owned.modifiedCount) return null
-        const before = await analyses().findOne({ _id: t._id }, { session })
-        if (!before) {
-            const doc: AnalysisDoc = {
-                _id: t._id,
-                instance: t.instance,
-                campaignId: t.campaignId,
-                createdBy: t.createdBy,
-                status: automatic ? "queued" : "disabled",
-                revision: 1,
-                generation: 1,
-                next: 0,
-                incomplete,
-                published: 0,
-                createdAt: now,
-                updatedAt: now,
-            }
-            await analyses().insertOne(doc, { session })
-            return doc
-        }
-        // Nunca iniciada: a transcrição refeita pode iniciar. Já iniciada: só o mestre decide reprocessar.
-        const start = before.status === "disabled" && automatic
-        return analyses().findOneAndUpdate(
-            { _id: t._id },
-            { $set: { ...(start ? { status: "queued" as const, next: 0 } : before.status === "disabled" ? {} : { stale: true }), incomplete, updatedAt: now }, $inc: { revision: 1 } },
-            { session, returnDocument: "after" },
-        )
-    })
+    const { id, instance, campaignId, createdBy } = source
+    const before = await analyses().findOne({ _id: id }, { session })
+    if (!before) {
+        const doc: AnalysisDoc = { _id: id, instance, campaignId, createdBy, status: automatic ? "queued" : "disabled", revision: 1, generation: 1, next: 0, incomplete, published: 0, createdAt: now, updatedAt: now }
+        await analyses().insertOne(doc, { session })
+        return doc
+    }
+    const start = before.status === "disabled" && automatic
+    return analyses().findOneAndUpdate(
+        { _id: id },
+        { $set: { ...(start ? { status: "queued" as const, next: 0 } : before.status === "disabled" ? {} : { stale: true }), incomplete, updatedAt: now }, $inc: { revision: 1 } },
+        { session, returnDocument: "after" },
+    )
+}
+async function announce(analysis: AnalysisDoc | null) {
     if (!analysis) return
     await notifyAnalysis(analysis)
     if (analysis.status === "queued") wakeAnalyses()
+}
+
+/**
+ * Transcrição encerrada. A gravação solta entra na fila na mesma transação que limpa a pendência. A que pertence a uma partida passa a
+ * pendência para ela (DND-132): uma sessão com três gravações é analisada uma vez, quando a última transcrição terminar.
+ */
+export async function queueAnalysis(t: TranscriptDoc) {
+    if (!t.analyze) return
+    const { settings } = await loadSessionAnalysis()
+    const { analysis, linked } = await mongoose.connection.transaction(async (session) => {
+        const owned = await transcripts().updateOne({ _id: t._id, analyze: t.analyze }, { $unset: { analyze: 1 } }, { session })
+        if (!owned.modifiedCount) return { analysis: null, linked: [] }
+        const linked = await plays().find({ campaignId: t.campaignId, recordings: t._id }, { session }).toArray()
+        if (linked.length) await plays().updateMany({ _id: { $in: linked.map((play) => play._id) }, analyze: { $exists: false } }, { $set: { analyze: randomUUID() } }, { session })
+        // A gravação que já tinha a própria análise antes de entrar na partida continua com ela.
+        const own = linked.length ? (await analyses().findOne({ _id: t._id }, { session, projection: { _id: 1 } })) && !(await ownsAnalysis(linked, t._id, session)) : true
+        const state = { ready: USABLE_TRANSCRIPT.includes(t.status), incomplete: t.status !== "done" }
+        return { analysis: own ? await enqueue({ id: t._id, instance: t.instance, campaignId: t.campaignId, createdBy: t.createdBy }, state, settings, session) : null, linked }
+    })
+    await announce(analysis)
+    for (const play of linked) await queuePlayAnalysis(play._id)
+}
+async function ownsAnalysis(linked: PlayDoc[], id: string, session: ClientSession) {
+    for (const play of linked) if ((await analysisIdOf(play, session)) === id) return true
+    return false
+}
+
+/** Partida encerrada: entra na fila quando nenhuma gravação dela espera transcrição. Até lá, a pendência fica gravada e é retomada. */
+export async function queuePlayAnalysis(playId: string) {
+    const { settings } = await loadSessionAnalysis()
+    const analysis = await mongoose.connection.transaction(async (session) => {
+        const play = await plays().findOne({ _id: playId, status: "closed", analyze: { $exists: true } }, { session })
+        if (!play) return null
+        const material = await materialOf(play, session)
+        if (material.busy) return null
+        const owned = await plays().updateOne({ _id: playId, analyze: play.analyze }, { $unset: { analyze: 1 } }, { session })
+        if (!owned.modifiedCount) return null
+        const { campaignId, createdBy } = play
+        return enqueue({ id: await fixAnalysisId(play, session), instance: instance(), campaignId, createdBy }, material, settings, session)
+    })
+    await announce(analysis)
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -129,7 +155,7 @@ export async function sweepAnalyses(options: { schedule?: boolean } = {}) {
     )
 }
 
-/** Retomada na subida e no cron: primeiro as transcrições encerradas cuja análise não chegou a entrar na fila. */
+/** Retomada na subida e no cron: primeiro as transcrições e partidas encerradas cuja análise não chegou a entrar na fila. */
 export async function recoverAnalyses() {
     if (mongoose.connection.readyState !== 1) return
     const pending = await transcripts()
@@ -137,6 +163,8 @@ export async function recoverAnalyses() {
         .limit(50)
         .toArray()
     for (const t of pending) await queueAnalysis(t).catch(() => logger.warn({ session: t._id }, "Fila da análise pendente."))
+    const closed = await plays().find({ status: "closed", analyze: { $exists: true } }, { projection: { _id: 1 } }).limit(50).toArray()
+    for (const { _id } of closed) await queuePlayAnalysis(_id).catch(() => logger.warn({ play: _id }, "Fila da análise pendente."))
     await sweepAnalyses()
 }
 
@@ -162,10 +190,10 @@ async function work(id: string, settings: SessionAnalysisSettings) {
     )
     renew.unref?.()
     try {
-        const r = await sessions().findOne({ _id: id })
-        if (!r) throw new LostLease()
+        const source = await loadSource(analysis.campaignId, id)
+        if (!source) throw new LostLease()
         await notifyAnalysis(analysis)
-        await advance(analysis, r, claim, settings, lease.signal)
+        await advance(analysis, source, claim, settings, lease.signal)
     } catch (error) {
         if (!(error instanceof LostLease)) {
             logger.warn({ session: id }, "Análise de sessão interrompida.")
@@ -189,7 +217,7 @@ function ready(stage: StageDoc, all: StageDoc[], max: number) {
     return [...digestsOf(all), ...before].every((s) => terminal(s, max))
 }
 
-async function advance(analysis: AnalysisDoc, r: Recording, claim: string, settings: SessionAnalysisSettings, signal: AbortSignal) {
+async function advance(analysis: AnalysisDoc, source: AnalysisSource, claim: string, settings: SessionAnalysisSettings, signal: AbortSignal) {
     const max = settings.attempts,
         id = analysis._id
     await stages().updateOne({ _id: stageId(id, "facts") }, { $setOnInsert: pendingStage(id, "facts") }, { upsert: true })
@@ -204,8 +232,8 @@ async function advance(analysis: AnalysisDoc, r: Recording, claim: string, setti
             return
         }
         try {
-            if (stage.key === "facts") await factsStep(analysis, r, claim)
-            else await aiStep(analysis, r, claim, stage, all, settings, signal)
+            if (stage.key === "facts") await factsStep(analysis, source, claim)
+            else await aiStep(analysis, source, claim, stage, all, settings, signal)
         } catch (error) {
             if (error instanceof LostLease || signal.aborted) throw new LostLease()
             const failure = error instanceof StageFailure ? error : new StageFailure("internal")
@@ -229,25 +257,27 @@ async function commit(id: string, claim: string, write: (session: ClientSession)
     })
 }
 
-/** Dados da mesa e feitos objetivos, sem IA. Define as próximas etapas pelo tamanho da transcrição. */
-async function factsStep(analysis: AnalysisDoc, r: Recording, claim: string) {
+/** Dados da mesa e feitos objetivos, sem IA. Define as próximas etapas pelo que há para ler. */
+async function factsStep(analysis: AnalysisDoc, source: AnalysisSource, claim: string) {
     const id = analysis._id
     // Antes de ler: uma correção feita daqui em diante volta a marcar a análise como desatualizada.
     await analyses().updateOne({ _id: id, claim }, { $unset: { stale: 1 } })
-    const facts = await loadFacts(r)
-    const windows = (await sessionWindows(id)).length
-    const next = windows ? [...Array.from({ length: windows }, (_, n) => `digest:${n}`), "recap", "points", "analysis", "feats", "highlights", ...WIKI_GROUPS.map((group) => `wiki:${group}`)] : []
+    const facts = await loadFacts(source)
+    const spoken = await sessionWindows(source)
+    const written = await writtenWindows(source)
+    const reads = [...spoken.map((_, n) => `digest:${n}`), ...written.w.map((_, n) => `digest:w${n}`), ...written.n.map((_, n) => `digest:n${n}`)]
+    const next = reads.length ? [...reads, "recap", "points", "analysis", "feats", "highlights", ...WIKI_GROUPS.map((group) => `wiki:${group}`)] : []
     await commit(id, claim, async (session) => {
         await stages().updateOne({ _id: stageId(id, "facts") }, { $set: { state: "done", output: facts, updatedAt: Date.now() }, $unset: { code: 1 } }, { session })
         await stages().deleteMany({ session: id, key: { $nin: ["facts", ...next], $not: isImageStage } }, { session })
         for (const key of next) await stages().updateOne({ _id: stageId(id, key) }, { $setOnInsert: pendingStage(id, key) }, { upsert: true, session })
-        await saveItems(analysis, "facts", "feat", objectiveDrafts(facts), session)
+        await saveItems(analysis, "facts", "feat", objectiveDrafts(source, facts), session)
     })
 }
 
 function build(key: string, input: StageInput): Promise<AiStage | null> | AiStage | null {
     const [kind, n] = key.split(":")
-    if (kind === "digest") return digestStage(input, Number(n))
+    if (kind === "digest") return /^\d/.test(n!) ? digestStage(input, Number(n)) : writtenStage(input, n!)
     if (kind === "recap") return recapStage(input)
     if (kind === "points") return pointsStage(input)
     if (kind === "analysis") return analysisStage(input)
@@ -257,14 +287,17 @@ function build(key: string, input: StageInput): Promise<AiStage | null> | AiStag
     throw new StageFailure("internal", true)
 }
 
-async function aiStep(analysis: AnalysisDoc, r: Recording, claim: string, stage: StageDoc, all: StageDoc[], settings: SessionAnalysisSettings, signal: AbortSignal) {
+async function aiStep(analysis: AnalysisDoc, source: AnalysisSource, claim: string, stage: StageDoc, all: StageDoc[], settings: SessionAnalysisSettings, signal: AbortSignal) {
     const digests = digestsOf(all)
     const isDigest = stageKindOf(stage.key) === "digest"
     if (!isDigest && !digests.some((s) => s.state === "done")) throw new StageFailure("dependency", true)
     const facts = all.find((s) => s.key === "facts")!.output as SessionFacts
-    const events = isDigest ? [] : digests.flatMap((s) => (s.state === "done" ? ((s.output as DigestEvent[] | null) ?? []) : []))
+    const read = isDigest ? [] : digests.flatMap((s) => (s.state === "done" ? ((s.output as DigestEvent[] | null) ?? []) : []))
+    // O que veio só de anotação segue à parte: nenhuma etapa que gera texto publicável o recebe (DND-132).
+    const events = read.filter((event) => !event.private)
+    const notes = read.filter((event) => event.private)
     const outputOf = (key: string) => all.find((s) => s.key === key && s.state === "done")?.output ?? null
-    const input = await build(stage.key, { r, facts, events, recap: outputOf("recap") as RecapOutput | null, insights: (outputOf("analysis") as InsightOutput | null) ?? [] })
+    const input = await build(stage.key, { source, facts, events, notes, recap: outputOf("recap") as RecapOutput | null, insights: (outputOf("analysis") as InsightOutput | null) ?? [] })
     let result: Pick<StageDoc, "output" | "inputHash" | "provider" | "model" | "usage"> = { output: null, inputHash: hashOf(null) }
     if (input) {
         const agent = settings.analysis

@@ -9,16 +9,18 @@ export const CLOSING_LIMITS = { summary: 20_000, paragraph: 2000, notes: 200, sh
 export interface PlayClosing {
     /** O que aconteceu, nas palavras do mestre. */
     summary: string
-    /** Anotações do Escudo que a análise pode ler. */
+    /** Anotações do Escudo que a análise pode ler. Só dão contexto: nunca comprovam um fato. */
     notes: string[]
-    /** Notas que um jogador compartilhou com o mestre, escolhidas uma a uma. */
+    /** Fatos do Escudo que o mestre deixou de fora; os demais entram sempre. */
+    without: string[]
+    /** Notas do diário, do mestre ou compartilhadas com ele, escolhidas uma a uma. */
     shared: string[]
     /** `false`: a sessão planejada continua em outra noite. `null`: o mestre ainda não disse. */
     finished: boolean | null
     revision: number
     updatedAt: number
 }
-export const emptyClosing = (): PlayClosing => ({ summary: "", notes: [], shared: [], finished: null, revision: 0, updatedAt: 0 })
+export const emptyClosing = (): PlayClosing => ({ summary: "", notes: [], without: [], shared: [], finished: null, revision: 0, updatedAt: 0 })
 
 /** Parágrafos do resumo, cada um citável sozinho. Os longos demais são divididos no fim de uma frase. */
 export function paragraphsOf(summary: string): string[] {

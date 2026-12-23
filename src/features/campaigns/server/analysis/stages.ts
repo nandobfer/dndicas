@@ -1,21 +1,25 @@
 import { MAX_HIGHLIGHTS, natureLabels, type Nature } from "../../analysis/constants"
+import { isPrivateOrigin } from "../../analysis/origins"
 import { parseAnalysis, parseDigest, parseFeats, parseHighlights, parsePoints, parseRecap, type DigestAnswer } from "../../analysis/schema"
 import { windowsOf } from "../../analysis/windows"
-import { lines, type LineDoc, type Recording } from "../../models/recordings"
+import { lines, type LineDoc } from "../../models/recordings"
 import type { Evidence, ItemDoc } from "../../models/session-analysis"
 import { describeCombat, usable, type SessionFacts } from "./facts"
 import type { Draft } from "./items"
-import { analysisPrompt, digestPrompt, featsPrompt, highlightsPrompt, pointsPrompt, recapPrompt, roleOf, type Coded } from "./prompts"
+import { loadWritten, writtenEvidence, type Written } from "./notes"
+import { analysisPrompt, digestPrompt, featsPrompt, highlightsPrompt, pointsPrompt, recapPrompt, roleOf, writtenPrompt, type Coded } from "./prompts"
+import { evidenceAt, evidenceKey, type AnalysisSource } from "./source"
 
 /**
  * Etapas com IA (DND-103). Cada uma monta a entrada, valida a resposta e diz quais itens grava. O servidor decide a
  * natureza e a evidência: código citado que não existe é descartado, e `ocorreu` que cita algo que não comprova vira `intencao`.
  */
-export type DigestEvent = Omit<DigestAnswer, "refs"> & { evidence: Evidence[] }
+/** `private`: veio de uma anotação autorizada. Só as propostas para o diário o recebem, sempre com alerta. */
+export type DigestEvent = Omit<DigestAnswer, "refs"> & { evidence: Evidence[]; private?: true }
 export type RecapOutput = { title: string; summary: { text: string; evidence: Evidence[] } }
 export type PointsOutput = { section: string; nature: Nature; text: string; evidence: Evidence[] }[]
 export type InsightOutput = { section: string; nature: Nature; about: string; text: string; evidence: Evidence[] }[]
-export type StageInput = { r: Recording; facts: SessionFacts; events: DigestEvent[]; /** Resumo já gerado; `null` se a etapa dele falhou. */ recap: RecapOutput | null; insights: InsightOutput }
+export type StageInput = { source: AnalysisSource; facts: SessionFacts; events: DigestEvent[]; /** Só para as propostas do diário: vieram de anotações. */ notes: DigestEvent[]; /** Resumo já gerado; `null` se a etapa dele falhou. */ recap: RecapOutput | null; insights: InsightOutput }
 export type AiStage = {
     prompt: string
     /** Ids por trás dos códigos: entram no hash da entrada junto com o texto. */
@@ -24,46 +28,85 @@ export type AiStage = {
     drafts: (output: unknown) => { group: ItemDoc["group"]; list: Draft[] } | null
 }
 
-export const sessionWindows = async (session: string) => {
-    const all = await lines().find({ session }).sort({ at: 1, _id: 1 }).toArray()
+export const sessionWindows = async ({ recordings }: Pick<AnalysisSource, "recordings">) => {
+    const all = await lines().find({ session: { $in: recordings.map((r) => r._id) } }).sort({ at: 1, _id: 1 }).toArray()
     // O corte vem antes do filtro de falas úteis: uma correção não muda a divisão das janelas.
     return windowsOf(all, (line: LineDoc) => line.machine.text.length + 40)
 }
 
-export const unique = (evidence: Evidence[]) => [...new Map(evidence.map((e) => [e.lineId ?? `@${e.at}`, e])).values()].sort((a, b) => a.at - b.at).slice(0, 20)
+export const unique = (evidence: Evidence[]) => [...new Map(evidence.map((e) => [evidenceKey(e), e])).values()].sort((a, b) => a.at - b.at).slice(0, 20)
 
-export async function digestStage({ r, facts }: StageInput, n: number): Promise<AiStage | null> {
-    const windows = await sessionWindows(r._id)
-    const window = windows[n]
-    if (!window) return null
-    const from = n ? window[0]!.at : r.startedAt
-    const to = windows[n + 1]?.[0]?.at ?? r.endedAt + 1
+type Citable = Map<string, { evidence: Evidence; proves: boolean }>
+/** Uma narração não confirma o que veio de outra fala: a citação mista rebaixa o item inteiro. */
+const readDigest = (known: Citable) => (answer: string) =>
+    parseDigest(answer)?.map(({ refs, nature, ...event }): DigestEvent => {
+        const cited = refs.flatMap((code) => known.get(code) ?? [])
+        const proven = cited.length > 0 && cited.every((c) => c.proves)
+        const evidence = unique(cited.map((c) => c.evidence))
+        return { ...event, nature: nature === "ocorreu" && !proven ? "intencao" : nature, evidence }
+    }) ?? null
+
+type TableRow = { code: string; at: number; text: string }
+function tableOf(facts: SessionFacts, from: number, to: number): TableRow[] {
     const inside = <T extends { at: number }>(list: T[]) => list.filter((row) => row.at >= from && row.at < to)
-    const coded = window.filter(usable).map((line, i) => ({ code: `L${i + 1}`, line, role: roleOf(line, facts) }))
-    if (!coded.length) return null
     const combat = inside(facts.combat).flatMap((fact) => {
         const text = describeCombat(fact)
         return text ? [{ at: fact.at, text }] : []
     })
-    const table = [
+    return [
         ...combat.map((row, i) => ({ ...row, code: `F${i + 1}` })),
         ...inside(facts.rolls).map((roll, i) => ({ at: roll.at, code: `R${i + 1}`, text: `${roll.actor} rolou ${roll.dice} dado(s)${roll.label ? ` (${roll.label})` : ""}: total ${roll.total}${roll.natural === 20 ? ", 20 natural" : roll.natural === 1 ? ", 1 natural" : ""}` })),
         ...inside(facts.markers).map((mark, i) => ({ at: mark.at, code: `M${i + 1}`, text: `Momento marcado pelo mestre: ${mark.title}` })),
     ].sort((a, b) => a.at - b.at)
-    const known = new Map<string, { evidence: Evidence; proves: boolean }>([
-        ...coded.map(({ code, line, role }) => [code, { evidence: { lineId: line._id, at: line.at }, proves: role.narration }] as const),
-        ...table.map(({ code, at }) => [code, { evidence: { lineId: null, at }, proves: code.startsWith("F") }] as const),
+}
+const citedTable = (source: AnalysisSource, table: TableRow[]) => table.map(({ code, at }) => [code, { evidence: evidenceAt(source, at), proves: code.startsWith("F") }] as const)
+
+/** O que o mestre escreveu, dividido como a transcrição: `w` comprova (resumo e fatos), `n` só dá contexto (anotações). */
+export async function writtenWindows(source: AnalysisSource): Promise<Record<"w" | "n", Written[][]>> {
+    const { proven, context } = await loadWritten(source)
+    const split = (rows: Written[]) => windowsOf(rows, (row) => row.text.length + 40)
+    return { w: split(proven), n: split(context) }
+}
+export async function writtenStage({ source, facts }: StageInput, key: string): Promise<AiStage | null> {
+    const kind = key[0] as "w" | "n"
+    const n = Number(key.slice(1))
+    const rows = (await writtenWindows(source))[kind][n]
+    if (!rows?.length) return null
+    // Sem transcrição, os registros da mesa vão com o texto do mestre: nada mais os leria.
+    const table = kind === "w" && n === 0 && !(await sessionWindows(source)).length ? tableOf(facts, source.startedAt, source.endedAt + 1) : []
+    const list = rows.map((row, i) => ({ ...row, code: `${kind === "w" ? "S" : "A"}${i + 1}` }))
+    const known: Citable = new Map([...list.map((row) => [row.code, { evidence: writtenEvidence(row), proves: true }] as const), ...citedTable(source, table)])
+    // A natureza do que veio de anotação é a que o modelo leu: `private` já impede que ele conte como fato comprovado.
+    const read = readDigest(known)
+    return {
+        prompt: writtenPrompt({ facts, rows: list, table, proves: kind === "w" }),
+        ids: list.map((row) => row.ref),
+        parse: (answer) => {
+            const events = read(answer)
+            return kind === "w" ? events : (events?.flatMap((event): DigestEvent[] => (event.evidence.length && event.nature !== "fora" ? [{ ...event, private: true }] : [])) ?? null)
+        },
+        drafts: () => null,
+    }
+}
+export const isPrivateEvidence = (evidence: Evidence[]) => evidence.some((e) => isPrivateOrigin(e.from))
+
+export async function digestStage({ source, facts }: StageInput, n: number): Promise<AiStage | null> {
+    const windows = await sessionWindows(source)
+    const window = windows[n]
+    if (!window) return null
+    const from = n ? window[0]!.at : source.startedAt
+    const to = windows[n + 1]?.[0]?.at ?? source.endedAt + 1
+    const coded = window.filter(usable).map((line, i) => ({ code: `L${i + 1}`, line, role: roleOf(line, facts) }))
+    if (!coded.length) return null
+    const table = tableOf(facts, from, to)
+    const known: Citable = new Map([
+        ...coded.map(({ code, line, role }) => [code, { evidence: evidenceAt(source, line.at, { id: line._id, recording: line.session }), proves: role.narration }] as const),
+        ...citedTable(source, table),
     ])
     return {
-        prompt: digestPrompt({ facts, startedAt: r.startedAt, lines: coded, table }),
+        prompt: digestPrompt({ facts, startedAt: source.startedAt, lines: coded, table }),
         ids: coded.map(({ line }) => line._id),
-        parse: (answer) =>
-            parseDigest(answer)?.map(({ refs, nature, ...event }): DigestEvent => {
-                const cited = refs.flatMap((code) => known.get(code) ?? [])
-                // Uma narração não confirma o que veio de outra fala: a citação mista rebaixa o item inteiro.
-                const proven = cited.length > 0 && cited.every((c) => c.proves)
-                return { ...event, nature: nature === "ocorreu" && !proven ? "intencao" : nature, evidence: unique(cited.map((c) => c.evidence)) }
-            }) ?? null,
+        parse: readDigest(known),
         drafts: () => null,
     }
 }
@@ -92,7 +135,7 @@ const sessionDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeS
  * Título e resumo: o modelo só recebe o que ocorreu. O parágrafo sem fato, ou que cita algo fora da lista, sai; sem
  * nenhum, é recusado. O título não cita fontes: se algum parágrafo saiu, ele pode afirmar o mesmo e dá lugar à data.
  */
-export function recapStage({ r, facts, events }: StageInput): AiStage | null {
+export function recapStage({ source, facts, events }: StageInput): AiStage | null {
     const { list, known } = coded(events.filter((event) => event.nature === "ocorreu"))
     if (!list.length) return null
     return {
@@ -103,7 +146,7 @@ export function recapStage({ r, facts, events }: StageInput): AiStage | null {
             const kept = value?.summary.filter(({ refs }) => refs.length > 0 && refs.every((code) => known.has(code))) ?? []
             const { evidence } = resolve(kept.flatMap(({ refs }) => refs), known)
             if (!value || !evidence.length) return null
-            const title = kept.length === value.summary.length ? value.title : `Sessão de ${sessionDate.format(r.startedAt)}`
+            const title = kept.length === value.summary.length ? value.title : `Sessão de ${sessionDate.format(source.startedAt)}`
             return { title, summary: { text: kept.map(({ text }) => text).join("\n\n").slice(0, 6000), evidence } }
         },
         drafts: (output) => {
@@ -136,12 +179,12 @@ export function pointsStage({ facts, events }: StageInput): AiStage | null {
     }
 }
 
-export function analysisStage({ facts, events }: StageInput): AiStage | null {
+export function analysisStage({ source, facts, events }: StageInput): AiStage | null {
     const { list, known } = coded(events)
     if (!list.length) return null
     const table = facts.combat.flatMap((fact) => {
         const text = describeCombat(fact)
-        return text ? [{ text, evidence: [{ lineId: null, at: fact.at }] }] : []
+        return text ? [{ text, evidence: [evidenceAt(source, fact.at)] }] : []
     })
     table.forEach((row, i) => known.set(`F${i + 1}`, { nature: "ocorreu", evidence: row.evidence }))
     return {

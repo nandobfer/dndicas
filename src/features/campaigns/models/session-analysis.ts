@@ -1,10 +1,11 @@
 import mongoose from "mongoose"
 import type { AnalysisAlert, AnalysisFailure, AnalysisStatus, ItemStatus, Nature } from "../analysis/constants"
+import type { EvidenceOrigin } from "../analysis/origins"
 import type { JournalVisibilityMode } from "../journal/constants"
 import type { CampaignRatio } from "@/lib/ai/providers"
 
 /**
- * Análise das sessões gravadas (DND-103). `_id` da análise = id da gravação. As etapas guardam a saída da máquina; os
+ * Análise das sessões (DND-103). `_id` da análise = id da gravação ou, sem gravação, o da partida (DND-132). As etapas guardam a saída da máquina; os
  * itens guardam o que o mestre revisa; as versões são os snapshots publicados, a única fonte dos jogadores e do agente.
  */
 export type AnalysisDoc = {
@@ -51,8 +52,11 @@ export type StageDoc = {
     updatedAt: number
 }
 
-/** Sem `lineId`, a evidência é um fato da mesa (rolagem ou combate) naquele instante. */
-export type Evidence = { lineId: string | null; at: number }
+/**
+ * Sem `lineId` nem `from`, a evidência é um fato da mesa (rolagem ou combate) naquele instante. `recording` só aparece quando não é a
+ * gravação que dá o id à análise; `null`: nada foi gravado ali. `ref` identifica o trecho escrito, que não tem fala.
+ */
+export type Evidence = { lineId: string | null; at: number; recording?: string | null; from?: EvidenceOrigin; ref?: string }
 /** Ilustração de um destaque. `assetId` é a imagem em uso; `generation` muda a cada pedido, nunca numa retomada. */
 export type ItemImage = {
     generation: number
@@ -67,7 +71,7 @@ export type ItemDoc = {
     _id: string
     session: string
     campaignId: string
-    group: "recap" | "analysis" | "feat" | "highlight" | "wiki"
+    group: "recap" | "analysis" | "feat" | "highlight" | "wiki" | "plan" | "state" | "outside"
     section: string
     /** Etapa que gerou o item. */
     stage: string
