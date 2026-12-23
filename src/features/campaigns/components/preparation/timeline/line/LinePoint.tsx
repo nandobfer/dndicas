@@ -62,6 +62,7 @@ export const LinePoint = memo(function LinePoint({ mark, label, x, y, descriptio
             onBlur={onBlur}
             onClick={(event) => onPin(mark, event)}
             onContextMenu={(event) => {
+                if (!menu) return
                 event.preventDefault()
                 menu(mark.id, { x: event.clientX, y: event.clientY })
             }}

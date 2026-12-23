@@ -114,6 +114,7 @@ Nenhum segredo é decifrado: as caixas são copiadas como estão.
 | `maddox-opencode-sessions-cleanup` | 60 min | Exclusões pendentes das sessões do OpenCode do Maddox |
 | `maddox-combat-prep-recovery` | 1 min | Retoma as preparações de combate presas |
 | `campaign-materials-recovery` | 1 min | Retoma a leitura dos materiais das campanhas e apaga envios abandonados há 24 h |
+| `campaign-structure-recovery` | 1 min | Retoma as estruturações de campanha paradas e termina as aprovações interrompidas |
 
 O agendador é o da biblioteca (`src/lib/integrations/scheduler.ts`, iniciado em `src/instrumentation.ts`). Os jobs do
 Agente Opex rodam a cada tick como gancho do agendador **e também com ele desligado**. `/api/routines/scheduler-tick`

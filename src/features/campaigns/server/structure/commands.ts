@@ -1,0 +1,179 @@
+import mongoose, { type ClientSession } from "mongoose"
+import { loadCampaignStructurer, structurerAvailability } from "@/features/ai/server/campaign-structurer"
+import { DomainError } from "@/lib/api/route"
+import { JournalEntries } from "../../models/journal"
+import { structures, type StructureDoc } from "../../models/structure"
+import { isSheet, STRUCTURE_FAILURES } from "../../structure/constants"
+import { editedSegment } from "../../structure/provenance"
+import type { StructureCommand, StructureEdit, StructureStartInput } from "../../structure/schema"
+import { effective, type StructureContent } from "../../structure/types"
+import { loadRecords, recordOf } from "../analysis/records"
+import { requireWritable, type Master } from "../materials/access"
+import { instance } from "../materials/uploads"
+import { structureConflict, structureMissing, structureRunning } from "./access"
+import { loadItems, settleItem, writeItem, type StoredItem } from "./items"
+import { configOf } from "./queries"
+import { auditStructure, notifyStructure } from "./realtime"
+import { wakeStructure } from "./wake"
+
+/** Decisões do mestre sobre a estruturação (DND-128). Toda gravação confere a revisão que ele viu. */
+
+async function requireAgent() {
+    const { settings } = await loadCampaignStructurer()
+    if (!(await structurerAvailability(settings)).available) throw new DomainError(409, STRUCTURE_FAILURES.unavailable, "AI_UNAVAILABLE")
+}
+const knownOf = (items: readonly StoredItem[]): StructureDoc["known"] => items.map((item) => ({ id: item.id, kind: item.kind, section: item.section, title: effective(item).title, target: item.target }))
+const begin = () => ({ state: "running" as const, attempts: 0, next: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), progress: { stage: "read" as const, done: 0, total: 1 } })
+
+async function announce(master: Master, action: string, details: Record<string, unknown> = {}) {
+    await auditStructure(master.userId, master.campaignId, "ATUALIZAR", { action, ...details })
+    await notifyStructure(master.campaignId, master.userId)
+}
+
+/** Primeira rodada, ou outra por cima da mesma proposta. */
+export async function startStructure(master: Master, revision: number, input: StructureStartInput) {
+    await requireAgent()
+    const { campaignId, userId } = master
+    const config = await configOf(campaignId, input)
+    if (!config.materials.length && !config.idea) throw new DomainError(400, "Os materiais escolhidos não estão mais na biblioteca. Escolha outros ou escreva uma ideia.")
+    const known = knownOf(await loadItems(campaignId))
+    if (revision === 0) {
+        const doc: StructureDoc = { _id: campaignId, instance: instance(), ownerId: userId, config, revision: 1, generation: 1, round: 1, known, gaps: [], trimmed: 0, contradictions: [], swapped: [], ...begin() }
+        // Duas janelas começando ao mesmo tempo: só a primeira vale.
+        await structures().insertOne(doc).catch((error: unknown) => {
+            throw (error as { code?: number }).code === 11000 ? structureConflict() : error
+        })
+    } else {
+        const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: userId, config, known }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, redo: 1, claim: 1, until: 1, reviewedAt: 1 } })
+        if (!saved.matchedCount) throw structureConflict()
+    }
+    wakeStructure()
+    await announce(master, "iniciar", { materials: config.materials.length, idea: config.idea.length > 0, freedom: config.freedom })
+}
+
+/** Continua de onde parou: a proposta conhecida é a mesma, então o que já foi respondido não é pedido de novo. */
+export async function retryStructure(master: Master, revision: number) {
+    await requireAgent()
+    const saved = await structures().updateOne({ _id: master.campaignId, revision, state: { $in: ["failed", "canceled"] } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId }, $inc: { revision: 1, generation: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
+    if (!saved.matchedCount) throw structureConflict()
+    wakeStructure()
+    await announce(master, "continuar")
+}
+
+export async function cancelStructure(master: Master) {
+    const saved = await structures().updateOne({ _id: master.campaignId, state: "running" }, { $set: { state: "canceled", updatedAt: Date.now() }, $inc: { revision: 1, generation: 1 }, $unset: { claim: 1, until: 1 } })
+    if (saved.matchedCount) await announce(master, "parar")
+}
+
+export async function redoItem(master: Master, revision: number, id: string, guidance: string) {
+    await requireAgent()
+    const { campaignId } = master
+    const item = (await loadItems(campaignId)).find((row) => row.id === id)
+    if (!item) throw structureMissing()
+    if (item.status !== "pending" || item.locked) throw new DomainError(409, "Só dá para refazer um item pendente e desbloqueado.", "INVALID_STATE")
+    const saved = await structures().updateOne({ _id: campaignId, revision, state: { $ne: "running" } }, { $set: { ...begin(), instance: instance(), ownerId: master.userId, redo: { item: id, guidance } }, $inc: { revision: 1, generation: 1, round: 1 }, $unset: { failure: 1, claim: 1, until: 1 } })
+    if (!saved.matchedCount) throw structureConflict()
+    wakeStructure()
+    await announce(master, "refazer-item", { kind: item.kind })
+}
+
+const wrong = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
+/** Textos do mestre viram trechos dele; o que ele não mudou continua com a origem que tinha. */
+function changesOf(item: StoredItem, changes: StructureEdit): Partial<StructureContent> {
+    const before = effective(item)
+    const { segments, motivation, conditions, choices, consequences, ...rest } = changes
+    const next: Partial<StructureContent> = { ...rest }
+    if (segments) next.segments = segments.map((text, i) => editedSegment(before.segments.find((row) => row.text === text) ?? before.segments[i], text))
+    if (motivation !== undefined) next.motivation = motivation ? editedSegment(before.motivation ?? undefined, motivation) : null
+    const clause = <T extends { id: string; text: string }>(list: StructureContent["conditions"], row: T) => ({ ...editedSegment(list.find((other) => other.id === row.id), row.text), id: row.id })
+    if (conditions) next.conditions = conditions.map((row) => clause(before.conditions, row))
+    if (consequences) next.consequences = consequences.map((row) => clause(before.consequences, row))
+    if (choices) next.choices = choices.map((row) => ({ ...clause(before.choices, row), target: row.target }))
+    return next
+}
+
+/** O que a edição aponta precisa existir na proposta ou na campanha, e ser do tipo certo. */
+async function checkEdit(campaignId: string, item: StoredItem, changes: StructureEdit, items: readonly StoredItem[], session: ClientSession) {
+    const kindOf = new Map(items.filter((row) => row.status !== "rejected").map((row) => [row.id, row.kind]))
+    const all = (ids: readonly (string | null)[] | undefined, kinds: readonly string[]) => (ids ?? []).every((id) => !id || (id !== item.id && kinds.includes(kindOf.get(id) ?? "")))
+    if (changes.parent && (item.kind !== "milestone" || !all([changes.parent], ["chapter"]))) throw wrong("Escolha um capítulo desta proposta.")
+    if (!all(changes.arcs, ["arc"])) throw wrong("Um arco escolhido não está mais na proposta.")
+    if (!all(changes.requires, ["milestone"])) throw wrong("Um marco escolhido não está mais na proposta.")
+    if (!all(changes.choices?.map((row) => row.target), ["chapter", "milestone"])) throw wrong("O destino de uma escolha não está mais na proposta.")
+    const people = [...(changes.involved ?? []), ...(changes.relations ?? []).map((row) => row.id), ...(changes.location ? [changes.location] : [])]
+    if (people.includes(item.id)) throw wrong("Um item não pode citar a si mesmo.")
+    const outside = [...new Set(people.filter((id) => !isSheet(kindOf.get(id) ?? "")))]
+    if (outside.length && (await JournalEntries.countDocuments({ campaignId, deletedAt: null, _id: { $in: outside.filter((id) => /^[a-f0-9]{24}$/.test(id)) } }).session(session)) !== outside.length) throw wrong("Um registro escolhido não existe mais.")
+}
+
+const pendingOnly = (item: StoredItem) => {
+    if (item.status !== "pending") throw new DomainError(409, "Este item já foi decidido.", "INVALID_STATE")
+}
+
+export async function commandStructure(master: Master, revision: number, command: StructureCommand) {
+    requireWritable(master)
+    const { campaignId } = master
+    await mongoose.connection.transaction(async (session) => {
+        const doc = await structures().findOneAndUpdate({ _id: campaignId, revision }, { $inc: { revision: 1 }, $set: { updatedAt: Date.now() } }, { session })
+        if (!doc) throw structureConflict()
+        if (command.type === "swap") {
+            if (!doc.contradictions.some((row) => row.id === command.id)) throw structureMissing()
+            // Trocar durante uma rodada não a alcançaria.
+            if (doc.state === "running") throw structureRunning()
+            await structures().updateOne({ _id: campaignId }, command.swapped ? { $addToSet: { swapped: command.id } } : { $pull: { swapped: command.id } }, { session })
+            return
+        }
+        const items = await loadItems(campaignId, session)
+        const find = (id: string) => {
+            const item = items.find((row) => row.id === id)
+            if (!item) throw structureMissing()
+            return item
+        }
+        const save = (item: StoredItem) => writeItem(campaignId, item, session)
+        if (command.type === "reject") {
+            for (const item of command.ids.map(find)) {
+                pendingOnly(item)
+                await save({ ...item, status: "rejected" })
+            }
+            return
+        }
+        const item = find(command.id)
+        switch (command.type) {
+            case "edit": {
+                pendingOnly(item)
+                await checkEdit(campaignId, item, command.changes, items, session)
+                // Sem mudanças, a edição só confirma o que está escrito e tira os avisos.
+                const edit = { ...item.edit, ...changesOf(item, command.changes) }
+                return save({ ...item, edit: Object.keys(edit).length ? edit : null, news: false, alerts: item.alerts.filter((alert) => alert !== "reference") })
+            }
+            case "revert":
+                pendingOnly(item)
+                return save({ ...item, edit: null, news: false })
+            case "reopen":
+                if (item.status !== "rejected") throw new DomainError(409, "Este item não está rejeitado.", "INVALID_STATE")
+                return save({ ...item, status: "pending" })
+            case "lock":
+                return save({ ...item, locked: command.locked })
+            case "target": {
+                pendingOnly(item)
+                if (!isSheet(item.kind)) throw structureMissing()
+                if (command.target === "new") {
+                    // Os homônimos de agora entram nas opções: escolher “novo” diante deles é uma decisão.
+                    const records = await loadRecords(campaignId, null, session)
+                    const seen = settleItem({ ...item, target: "new" }, records, new Set(items.map((row) => row.id)))
+                    return save({ ...item, target: "new", options: seen.options, picked: true })
+                }
+                const record = recordOf(await loadRecords(campaignId, null, session), command.target)
+                if (!record || !(record.kind === item.kind || (item.kind === "npc" && record.kind === "character"))) throw wrong("Este registro não existe mais ou é de outro tipo.")
+                return save({ ...item, target: record.id, options: [...new Set([record.id, ...item.options])], picked: true })
+            }
+            case "dismiss-update": {
+                if (!item.update) return
+                // O que ele dispensou passa a ser o ponto de comparação: a mesma sugestão não volta.
+                const kept = Object.fromEntries(Object.keys(item.update).map((key) => [key, effective(item)[key as keyof StructureContent]]))
+                return save({ ...item, machine: { ...item.machine, ...item.update }, edit: { ...item.edit, ...kept }, update: null })
+            }
+        }
+    })
+    await announce(master, command.type)
+}

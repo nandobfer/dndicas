@@ -1,16 +1,18 @@
-# Módulo: Linha do tempo da campanha (DND-126)
+# Módulo: Linha do tempo da campanha (DND-126, DND-149)
 
 Área "Linha do tempo" da [central de preparação](campaign-preparation.md): o roteiro que o mestre planeja, com capítulos, sessões,
-cenas, acontecimentos e marcos, num mapa com zoom semântico e numa lista equivalente. Só o mestre vê. Geração por IA e comparação
-automática entre plano e história são etapas seguintes.
+cenas, acontecimentos e marcos, num mapa com zoom semântico, numa linha com ramificações e numa lista equivalente. Só o mestre vê. A geração por IA é da
+[estruturação](campaign-structure.md) (DND-128); a comparação automática entre plano e história é etapa seguinte.
 
 ## Dados
 
-- `campaign_plans`: **um documento por campanha** (`nodes`, `paths`, `arcs`, `currentNodeId`, `revision`), para que mover ou reunir
+- `campaign_plans`: **um documento por campanha** (`nodes`, `paths`, `arcs`, `story`, `currentNodeId`, `revision`), para que mover ou reunir
   caminhos valha inteiro ou não valha nada. `campaign_plan_versions`: cópias do conteúdo.
 - NPC, local, pista e acontecimento do mundo **nunca são copiados**: entram pelo `_id` da entrada do [diário](campaign-journal.md)
   (`involved`, `entryIds` das cláusulas do marco, `entryId`). Cena da mesa e imagem da biblioteca entram por `sceneId` e `imageId`.
 - O `id` de um item (UUID do cliente) é permanente: sobrevive a mover, renomear e restaurar.
+- `story` (DND-128): sinopse, premissa, contexto, tom, conflito e desfechos, com menções do diário, editada por `set-story`. O capítulo tem
+  `levels` (faixa de níveis). Plano e versão de antes não têm os campos: são completados na leitura (`contentOf`), sem migração.
 - Hierarquia em `PLAN_PARENTS`, limites em `PLAN_LIMITS` (`plan/constants.ts`).
 
 ## Uma regra só para a tela e o servidor
@@ -41,6 +43,8 @@ usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de ed
 
 - **Caminho** (`paths` e alternativas de marco com destino) é escolha da mesa: rotas paralelas e voltas são sempre válidas. Sem
   caminho desenhado, a ordem dos irmãos vale como sequência; uma volta não a substitui (`forwardSources`).
+- **Rota que não volta** (DND-149): quando duas ou mais rotas da mesma bifurcação se reúnem num ponto, a que ficou de fora termina no
+  próprio destino (`siblingSources`). Vale no mapa, na linha e ao ligar ou ramificar caminhos. Nada muda no que está gravado.
 - **Dependência** (`requires`, grupos "todas" ou "qualquer uma") é exigência. `applyPlan` recusa com 400 a edição que **cria** um item
   impossível, com a volta em nomes. O resto só avisa (`planIssues`): exigência que vem depois na história, duas alternativas do
   mesmo ponto, ou o que sobrou de uma exclusão. Excluir e restaurar nunca são bloqueados.
@@ -51,6 +55,7 @@ usa para mostrar o resultado na hora e o servidor, para gravar. Regra nova de ed
 - `manual`: com nome. `auto`: antes de excluir e quando a edição volta depois de 10 minutos parada. `restore`: antes de restaurar. As
   duas últimas guardam as 50 mais recentes; o original e as com nome nunca são apagadas.
 - Restaurar troca a intenção, não a história (`restoredContent`): "Aconteceu" e "Agora" ficam nos itens que continuam existindo.
+  Versão sem `story` mantém a história de hoje.
 - Abrir uma versão lê os fatos pelos vínculos **dela**, não pelos do plano de hoje.
 
 ## Acesso
@@ -72,13 +77,30 @@ toda escrita devolve o plano inteiro.
 - Os nós do React Flow são reaproveitados quando iguais (`useReused`); seleção, nível e arraste vão por contexto, fora de `data`.
 - A câmera (`plan/camera.ts`, `useTimelineCamera.ts`) só anda por ação do mestre. Salvar nunca reenquadra: se o layout desloca o item
   aberto, ela o acompanha. Com movimento reduzido, a mudança é instantânea.
-- Mapa ou lista: a lista é o padrão quando o **contêiner** é estreito (a janela da mesa é estreita mesmo em tela grande). Tudo o que se
+- Mapa, linha ou lista: a lista é o padrão quando o **contêiner** é estreito (a janela da mesa é estreita mesmo em tela grande). Tudo o que se
   faz arrastando existe no menu do item. No toque, arrastar só move a câmera.
 - O menu prende o foco enquanto está aberto: ação que leva o foco a outro lugar passa por `later` em `PlanItemMenu`.
 - URL: `item`, `entidade` e `visao` (`world/links.ts`). O texto por salvar segura o fechamento da janela (`PreparationCloseGuard`).
 - "Próxima sessão" na visão geral vem de `nextSession` (`plan/view.ts`).
 
+### Linha (`timeline/line/`)
+
+Uma linha só, que se abre em rotas e volta a ser uma nos reencontros. É só leitura: não grava nada; as edições saem do menu e do painel.
+
+- Sem React Flow: o zoom age **só na horizontal** e a distância entre as faixas não muda; senão, enquadrar uma campanha longa
+  juntaria as rotas. Três módulos puros: `plan/line.ts` (posições, faixas e ligações), `plan/line-view.ts` (o que cabe neste zoom:
+  pontos, grupos, rótulos, traçado, prévia) e `plan/line-camera.ts`.
+- Capítulo é um trecho com título; só vira ponto quando está vazio. Cada item fica depois de tudo o que leva até ele e aparece uma vez.
+- O traçado está sempre completo; o zoom muda pontos e rótulos. Pontos próximos viram um grupo (28 px no mouse, 44 px no toque), e as
+  rotas curtas de uma escolha se recolhem juntas ("3 rotas"). O Agora e o item aberto nunca somem.
+- Verde contínuo é o caminho percorrido (`livedLinks`). Se não dá para saber por qual rota se passou, nenhuma fica verde.
+- Prévia (`LinePreview`): passar o mouse abre e sair fecha; clicar, tocar ou Enter fixa. Mostra três filhos e "Ver mais", ou as rotas
+  de uma escolha. Fica dentro da superfície, sem portal, para não disputar camada nem Esc com a janela da mesa.
+- Câmera: a primeira abertura mostra a campanha inteira; trocar de modo e voltar devolve o mesmo trecho; editar não reenquadra.
+- Teclado: ← → ponto, ↑ ↓ rota vizinha, Enter fixa a prévia, Esc fecha, M ou Shift+F10 menu, + − 0 câmera.
+- A revisão da [estruturação](campaign-structure.md) só tem mapa e lista: ali, `visao=linha` vale como o padrão.
+
 ## Testes
 
-`tests/backend/campaigns/plan/` (comandos, dependências, layout, visão e servidor) e `tests/frontend/campaigns/plan/timeline.test.tsx`
+`tests/backend/campaigns/plan/` (comandos, dependências, layout, visão, linha e servidor) e `tests/frontend/campaigns/plan/` (`timeline` e `timeline-line`)
 (a API falsa aplica os comandos com o `applyPlan` de verdade; o React Flow é o de `tests/helpers/xyflow.tsx`).

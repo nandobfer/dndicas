@@ -78,7 +78,7 @@ export function LinePreview({ mark, line, style, pinned, ref, onPin, onClose, on
                         </p>
                     )}
                 </div>
-                {!group && (
+                {!group && menu && (
                     <Button
                         size="icon"
                         variant="ghost"

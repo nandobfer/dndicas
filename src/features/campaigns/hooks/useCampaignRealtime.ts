@@ -65,11 +65,17 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             editor = invalidate("editor"),
             npcs = invalidate("npcs"),
             analysis = invalidate("analysis"),
-            materials = invalidate("materials"),
+            structure = invalidate("structure"),
+            // A estruturação avisa quando um material usado ganha outra versão.
+            materials = (event: { campaignId: string }) => {
+                invalidate("materials")(event)
+                structure(event)
+            },
             // A revisão compara as propostas com o diário de agora.
             journal = (event: { campaignId: string }) => {
                 invalidate("journal")(event)
                 analysis(event)
+                structure(event)
             }
         const control = ({ campaignId }: { campaignId: string }) => {
             const campaign = client.getQueryData<Campaign>(["campaigns", userId, campaignId])
@@ -86,6 +92,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
         channel.bind(CAMPAIGN_EVENTS.journal, journal)
         channel.bind(CAMPAIGN_EVENTS.analysis, analysis)
         channel.bind(CAMPAIGN_EVENTS.materials, materials)
+        channel.bind(CAMPAIGN_EVENTS.structure, structure)
         overviewEvents.forEach((event) => channel.bind(event, overview))
         planEvents.forEach((event) => channel.bind(event, plan))
         events.forEach((event) => channel.bind(event, refresh))
@@ -140,6 +147,7 @@ export function useCampaignRealtime(userId: string | null | undefined, id?: stri
             channel.unbind(CAMPAIGN_EVENTS.journal, journal)
             channel.unbind(CAMPAIGN_EVENTS.analysis, analysis)
             channel.unbind(CAMPAIGN_EVENTS.materials, materials)
+            channel.unbind(CAMPAIGN_EVENTS.structure, structure)
             releaseChannel(name)
         }
     }, [userId, client, revoke])

@@ -1,12 +1,12 @@
 import { Schema, model, models, type Model } from "mongoose"
 import type { PlanKind, PlanVersionKind } from "../plan/constants"
-import type { PlanContent } from "../plan/types"
+import type { StoredPlanContent } from "../plan/types"
 
 /**
  * Plano da campanha (DND-126): um documento por campanha, para que mover ou reunir caminhos valha inteiro ou não valha nada. O
  * conteúdo passa sempre por `applyPlan`; NPCs, locais e acontecimentos entram só pelo `_id` da entrada do diário.
  */
-export interface CampaignPlanDoc extends PlanContent {
+export interface CampaignPlanDoc extends StoredPlanContent {
     campaignId: string
     revision: number
     originalVersion: number | null
@@ -23,6 +23,8 @@ const content = {
     paths: { type: Schema.Types.Mixed, default: () => [] },
     arcs: { type: Schema.Types.Mixed, default: () => [] },
     currentNodeId: { type: String, default: null },
+    // Sem valor padrão: o plano de antes da DND-128 continua distinguível do que ficou sem história.
+    story: { type: Schema.Types.Mixed },
 }
 const plan = new Schema<CampaignPlanDoc>(
     {
@@ -43,7 +45,7 @@ export interface CampaignPlanVersionDoc {
     version: number
     kind: PlanVersionKind
     name: string
-    content: PlanContent
+    content: StoredPlanContent
     counts: Partial<Record<PlanKind, number>>
     createdBy: string
     createdAt: Date

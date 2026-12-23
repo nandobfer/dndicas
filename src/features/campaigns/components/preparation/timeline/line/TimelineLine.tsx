@@ -168,7 +168,7 @@ export function TimelineLine({ selected, right, memory, memoryKey, className, ch
             setEntering(`${at}:${event.timeStamp}`)
         } else if (event.key === "Escape" && selected) {
             open(null)
-        } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) || event.key.toLowerCase() === "m") {
+        } else if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey) || event.key.toLowerCase() === "m") && menu) {
             const place = markElement(at)?.getBoundingClientRect()
             menu(at, { x: place?.left ?? 0, y: place?.bottom ?? 0 })
         } else if (event.key === "+" || event.key === "=" || event.key === "-") {

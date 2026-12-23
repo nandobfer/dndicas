@@ -43,7 +43,7 @@ function randomPlan(seed: number, size: number): PlanContent {
         const id = P(`r${nodes.length}`)
         const order = orders.get(parentId) ?? 0
         orders.set(parentId, order + 1)
-        nodes.push({ id, kind, parentId, order, title: id, summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null })
+        nodes.push({ id, kind, parentId, order, title: id, summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null, levels: null })
         return id
     }
     let [chapter, session, scene] = [put("chapter", null), "", ""]
@@ -62,7 +62,7 @@ function randomPlan(seed: number, size: number): PlanContent {
     })
         .filter(({ from, to }, i, list) => from !== to && !tree.ancestorsOf(from).some((node) => node.id === to) && !tree.ancestorsOf(to).some((node) => node.id === from) && list.findIndex((other) => other.from === from && other.to === to) === i)
         .map((path) => ({ ...path, id: P(`${path.from}>${path.to}`), label: "" }))
-    return { nodes, paths, arcs: [], currentNodeId: null }
+    return { nodes, paths, arcs: [], currentNodeId: null, story: null }
 }
 
 /** Altura do traçado em cada casa, com a mesma curva que a tela desenha. */

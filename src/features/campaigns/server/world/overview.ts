@@ -13,6 +13,7 @@ import type { OverviewBlock, PreparationOverviewDto } from "../../world/types"
 import { stateDto } from "../journal/state"
 import type { JournalViewer } from "../journal/visibility"
 import { livedEntries } from "../plan/facts"
+import { contentOf } from "../plan/plan"
 import { excerptOf, worldCounts } from "./records"
 
 /** Visão geral da preparação (DND-124): onde o grupo parou e a próxima ação útil. Um bloco que falha não derruba os outros. */
@@ -69,8 +70,9 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
             return { counts, pending: pending.map(line), recent: recent.map(line) }
         }),
         block("plan", async () => {
-            const plan = await CampaignPlans.findOne({ campaignId }).select({ nodes: 1, paths: 1, arcs: 1, currentNodeId: 1 }).lean<CampaignPlanDoc>()
-            const next = plan && nextSession(plan, await livedEntries(campaignId, plan))
+            const doc = await CampaignPlans.findOne({ campaignId }).select({ nodes: 1, paths: 1, arcs: 1, currentNodeId: 1 }).lean<CampaignPlanDoc>()
+            const plan = contentOf(doc)
+            const next = doc && nextSession(plan, await livedEntries(campaignId, plan))
             return { next: next ? { id: next.id, title: next.title, summary: excerptOf(next.summary, 280), chapter: plan.nodes.find((node) => node.id === next.parentId)?.title ?? "", prepared: next.status === "prepared" } : null }
         }),
     ])

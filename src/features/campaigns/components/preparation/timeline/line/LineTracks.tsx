@@ -74,6 +74,7 @@ export function LineChapters({ line, scale, x, width, height, selected }: { line
                         style={{ left, top: 10 + chapter.row * CHAPTER_ROW, height: CHAPTER_ROW - 4, maxWidth: room }}
                         onClick={() => open(chapter.id)}
                         onContextMenu={(event) => {
+                            if (!menu) return
                             event.preventDefault()
                             menu(chapter.id, { x: event.clientX, y: event.clientY })
                         }}

@@ -6,6 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { renderWithQueryClient } from "../../test-utils"
 import { emptyDetails } from "@/features/campaigns/journal/details"
+import type { IdentificationDto } from "@/features/campaigns/structure/dto"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalMentionOption, JournalPreviewDto, JournalSummaryDto } from "@/features/campaigns/journal/types"
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
@@ -72,7 +73,10 @@ async function open(initial = "", entryBlocks = false) {
         </JournalMasterProvider>,
     )
     await screen.findByRole("textbox", { name: "Texto" })
-    return editorOf("campo")
+    const editor = editorOf("campo")
+    // `focus()` do Tiptap só age no quadro seguinte: atrasado, chegaria com a lista do `@` aberta e a fecharia.
+    act(() => editor.view.focus())
+    return editor
 }
 const type = (editor: Editor, value: string) => act(() => void editor.chain().focus().insertContent(value).run())
 const press = (editor: Editor, key: string) => fireEvent.keyDown(editor.view.dom, { key })
@@ -463,5 +467,131 @@ describe("teclado no texto", () => {
         act(() => void editor.commands.focus("start"))
         press(editor, "ArrowDown")
         expect(http.get.mock.calls.some(([url]) => String(url).endsWith("/preview"))).toBe(false)
+    })
+})
+
+describe("identificar nomes", () => {
+    const OLD = ID(3)
+    const npc = (id: string, title: string) => ({ href: `#diario:npc:${id}`, title, kind: "npc" as const })
+    const found = (over: Partial<IdentificationDto> = {}): IdentificationDto => ({ id: "00000000-0000-4000-8000-000000000001", state: "done", failure: null, mentions: [], relations: [], ...over })
+    const known = { text: "Bartolomeu", kind: "npc" as const, name: "Bartolomeu", count: 1, chosen: npc(NPC, "Bartolomeu"), options: [npc(NPC, "Bartolomeu")] }
+    const twins = { text: "Varn", kind: "npc" as const, name: "Varn", count: 1, chosen: null, options: [{ ...npc(OLD, "Varn"), excerpt: "O velho." }, { ...npc(CITY, "Varn"), excerpt: "O jovem." }] }
+    const fresh = { text: "Torre Alta", kind: "location" as const, name: "Torre Alta", count: 1, chosen: null, options: [] }
+    const answer = (dto: IdentificationDto) =>
+        http.post.mockImplementation(async (url: string, body: { kind: string; title: string }) => {
+            if (url === "/campaigns/c1/structure/identify") return ok(dto)
+            return ok(draft(ID(7), { kind: body.kind as JournalEntryDraftDto["kind"], title: body.title }))
+        })
+    const analyze = async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Texto: identificar nomes" }))
+        return within(await screen.findByTestId("identify-dialog"))
+    }
+    const choose = async (dialog: ReturnType<typeof within>, name: string, label: string) => {
+        fireEvent.click(dialog.getByRole("combobox", { name: `O que fazer com ${name}` }))
+        fireEvent.click(await screen.findByRole("option", { name: label }))
+    }
+
+    it("liga o conhecido, espera a escolha entre homônimos e cria o que faltava; desfazer volta ao texto", async () => {
+        answer(found({ mentions: [known, twins, fresh] }))
+        const before = "Bartolomeu traiu Varn na Torre Alta."
+        const editor = await open(before)
+        const dialog = await analyze()
+        expect(http.post.mock.calls[0]).toEqual(["/campaigns/c1/structure/identify", { text: before, entryId: null }])
+        await choose(dialog, "Varn", "Varn (NPC) · O velho.")
+        await choose(dialog, "Torre Alta", "Criar: Local")
+        fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(text).toBe(`[Bartolomeu](#diario:npc:${NPC}) traiu [Varn](#diario:npc:${OLD}) na [Torre Alta](#diario:location:${ID(7)}).`))
+        expect(screen.queryByTestId("identify-dialog")).toBeNull()
+        act(() => void editor.commands.undo())
+        expect(text).toBe(before)
+    })
+
+    it("duas pessoas de mesmo nome no texto: cada citação vai para a sua", async () => {
+        const before = "Varn, o velho, traiu Varn, o jovem."
+        const place = (start: number) => ({ start, before: before.slice(0, start), after: before.slice(start + 4) })
+        answer(found({ mentions: [{ ...twins, count: 2, places: [place(0), place(21)] }] }))
+        await open(before)
+        const dialog = await analyze()
+        await choose(dialog, "Varn, citação 2 de 2", "Varn (NPC) · O jovem.")
+        fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(text).toBe(`Varn, o velho, traiu [Varn](#diario:npc:${CITY}), o jovem.`))
+    })
+
+    it("citações com a mesma vizinhança: apagada a primeira, a escolha dela não vai para a segunda", async () => {
+        const [head, tail] = ["Naquela noite de chuva fina, diante do portão velho da cidade, ", " abriu a porta devagar e esperou em silêncio até o sino tocar de novo."]
+        const [one, two] = ["O pai", "O filho"].map((who) => `${who} chegou. ${head}Varn${tail}`) as [string, string]
+        const before = `${one}\n\n${two}`
+        const starts = [before.indexOf("Varn"), before.lastIndexOf("Varn")]
+        answer(found({ mentions: [{ ...twins, count: 2, places: starts.map((start) => ({ start, before: before.slice(start - 60, start), after: before.slice(start + 4, start + 64) })) }] }))
+        const editor = await open(before)
+        await analyze()
+        fireEvent.keyDown(screen.getByTestId("identify-dialog"), { key: "Escape" })
+        act(() => void editor.commands.deleteRange({ from: 0, to: editor.state.doc.firstChild!.nodeSize }))
+        expect(text).toBe(two)
+        fireEvent.click(await screen.findByRole("button", { name: "Texto: ver nomes encontrados" }))
+        const dialog = within(await screen.findByTestId("identify-dialog"))
+        await choose(dialog, "Varn, citação 1 de 2", "Varn (NPC) · O velho.")
+        fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(screen.queryByTestId("identify-dialog")).toBeNull())
+        expect(text).toBe(two)
+        expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("Identifique os nomes de novo"))
+    })
+
+    it("homônimo sem escolha e nome novo ficam como texto", async () => {
+        answer(found({ mentions: [known, twins, fresh] }))
+        await open("Bartolomeu traiu Varn na Torre Alta.")
+        fireEvent.click((await analyze()).getByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(text).toBe(`[Bartolomeu](#diario:npc:${NPC}) traiu Varn na Torre Alta.`))
+        expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
+    it("o que o mestre escreve durante a análise é mantido", async () => {
+        let release!: (value: unknown) => void
+        http.post.mockImplementation(() => new Promise((done) => (release = done)))
+        const editor = await open("Bartolomeu chegou.")
+        fireEvent.click(screen.getByRole("button", { name: "Texto: identificar nomes" }))
+        fireEvent.keyDown(await screen.findByTestId("identify-dialog"), { key: "Escape" })
+        act(() => void editor.chain().focus("end").insertContent(" Chove.").run())
+        await act(async () => release(ok(found({ mentions: [known] }))))
+        fireEvent.click(await screen.findByRole("button", { name: "Texto: ver nomes encontrados" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(text).toBe(`[Bartolomeu](#diario:npc:${NPC}) chegou. Chove.`))
+    })
+
+    it("sem a IA, os nomes conhecidos continuam disponíveis", async () => {
+        answer(found({ state: "failed", failure: "O serviço de IA falhou.", mentions: [known] }))
+        await open("Bartolomeu chegou.")
+        const dialog = await analyze()
+        expect((await dialog.findByRole("alert")).textContent).toContain("O serviço de IA falhou.")
+        expect((dialog.getByRole("button", { name: "Aplicar no texto" }) as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it("falha ao criar não muda o texto, e tentar de novo não cria outra vez o que já existe", async () => {
+        const second = { ...fresh, text: "Rio Fundo", name: "Rio Fundo" }
+        answer(found({ mentions: [fresh, second] }))
+        await open("Da Torre Alta ao Rio Fundo.")
+        const dialog = await analyze()
+        await choose(dialog, "Torre Alta", "Criar: Local")
+        await choose(dialog, "Rio Fundo", "Criar: Local")
+        const titles: string[] = []
+        let broken = true
+        http.post.mockImplementation(async (_url: string, body: { title: string }) => {
+            if (body.title === "Rio Fundo" && broken) throw fail()
+            titles.push(body.title)
+            return ok(draft(ID(titles.length + 6), { kind: "location", title: body.title }))
+        })
+        fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
+        expect(await dialog.findByText(/Nem todos os registros foram criados/)).toBeTruthy()
+        expect(text).toBe("Da Torre Alta ao Rio Fundo.")
+        broken = false
+        fireEvent.click(dialog.getByRole("button", { name: "Aplicar no texto" }))
+        await waitFor(() => expect(text).toBe(`Da [Torre Alta](#diario:location:${ID(7)}) ao [Rio Fundo](#diario:location:${ID(8)}).`))
+        expect(titles).toEqual(["Torre Alta", "Rio Fundo"])
+    })
+
+    it("sem as ações do mestre, o recurso não aparece", async () => {
+        renderWithQueryClient(<Field initial="Bartolomeu chegou." />)
+        await screen.findByRole("textbox", { name: "Texto" })
+        expect(screen.queryByRole("button", { name: /identificar nomes/ })).toBeNull()
     })
 })

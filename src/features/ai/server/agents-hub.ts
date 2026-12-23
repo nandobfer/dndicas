@@ -6,7 +6,7 @@ import type { TesterContext } from "@nandobfer/integracoes/server"
  * modelo escolhidos, provedor configurado e conectado), mais o Redator de termos do módulo Termos.
  */
 async function agentChecks(): Promise<readonly AiAgentCheck[]> {
-    const [settings, maddox, opex, termos, sessions, analyses, readers] = await Promise.all([
+    const [settings, maddox, opex, termos, sessions, analyses, readers, structurers] = await Promise.all([
         import("./settings"),
         import("@/features/maddox/server/settings"),
         import("@/features/opex-agent/server/settings"),
@@ -14,8 +14,9 @@ async function agentChecks(): Promise<readonly AiAgentCheck[]> {
         import("./session-transcription"),
         import("./session-analysis"),
         import("./material-reader"),
+        import("./campaign-structurer"),
     ])
-    const [image, understanding, entityImport, maddoxSettings, opexSettings, transcription, analysis, materials] = await Promise.all([
+    const [image, understanding, entityImport, maddoxSettings, opexSettings, transcription, analysis, materials, structure] = await Promise.all([
         settings.loadImageGeneratorSettings(),
         settings.loadEntityUnderstandingSettings(),
         settings.loadEntityImportSettings(),
@@ -24,6 +25,7 @@ async function agentChecks(): Promise<readonly AiAgentCheck[]> {
         sessions.loadSessionTranscription(),
         analyses.loadSessionAnalysis(),
         readers.loadMaterialReader(),
+        structurers.loadCampaignStructurer(),
     ])
     const own: AiAgentCheck[] = [
         { label: "Gerador de imagens", enabled: image.settings.enabled, availability: await settings.availabilityOfImageGenerator(image.settings) },
@@ -38,6 +40,7 @@ async function agentChecks(): Promise<readonly AiAgentCheck[]> {
         },
         { label: "Análise de sessões", enabled: analysis.settings.analysis.enabled, availability: await analyses.analysisAvailability(analysis.settings) },
         { label: "Leitor de materiais", enabled: materials.settings.reader.enabled, availability: await readers.readerAvailability(materials.settings) },
+        { label: "Estruturador de campanhas", enabled: structure.settings.structurer.enabled, availability: await structurers.structurerAvailability(structure.settings) },
     ]
     return [...own, ...(await termos.termosAiAgentChecks()())]
 }

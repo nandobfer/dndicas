@@ -107,7 +107,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                     aria-haspopup="menu"
                     onClick={(event) => {
                         const box = event.currentTarget.getBoundingClientRect()
-                        menu(node.id, { x: box.left, y: box.bottom })
+                        menu?.(node.id, { x: box.left, y: box.bottom })
                     }}
                 >
                     Ações
@@ -141,6 +141,7 @@ export function PlanItemPanel({ node, draft, saving, error, focus, onChange, onS
                         <Field id={id("summary")} label={node.kind === "milestone" ? "O que está em jogo" : "Resumo"}>
                             <Textarea id={id("summary")} value={value.summary} rows={4} maxLength={PLAN_LIMITS.text} readOnly={!editable} onChange={(event) => onChange({ summary: event.target.value })} />
                         </Field>
+                        {node.kind === "chapter" && <LevelsField id={id("levels")} value={value.levels} editable={editable} onChange={(levels) => onChange({ levels })} />}
                         <Section title="Intenção">
                             <GlassSelector size="sm" value={value.status} disabled={!editable} layoutId={id("status")} options={PLAN_STATUSES.map((status) => ({ value: status, label: PLAN_STATUS_LABELS[status] }))} onChange={(status) => onChange({ status: status as PlanStatus })} />
                         </Section>
@@ -268,6 +269,29 @@ function Lived({ node, fact }: { node: PlanNode; fact: PlanFactDto | undefined }
                 </Button>
             }
         />
+    )
+}
+
+/** Vazio nos dois campos é "sem nível definido"; com um só preenchido, vale o mesmo nível nos dois. */
+export function LevelsField({ id, value, editable, onChange }: { id: string; value: PlanNode["levels"]; editable: boolean; onChange: (levels: PlanNode["levels"]) => void }) {
+    if (!editable && !value) return null
+    const change = (key: "from" | "to", text: string) => {
+        const level = Math.min(PLAN_LIMITS.level, Math.max(1, Math.trunc(Number(text))))
+        if (!text.trim() || !Number.isFinite(level)) return onChange(null)
+        const next = { from: value?.from ?? level, to: value?.to ?? level, [key]: level }
+        onChange(next.from <= next.to ? next : { from: level, to: level })
+    }
+    return (
+        <Section title="Níveis dos personagens">
+            <div className="flex items-center gap-2 text-xs text-white/60">
+                {(["from", "to"] as const).map((key) => (
+                    <label key={key} className="flex items-center gap-2">
+                        {key === "from" ? "Do" : "ao"}
+                        <Input id={`${id}-${key}`} type="number" inputMode="numeric" min={1} max={PLAN_LIMITS.level} aria-label={key === "from" ? "Nível inicial" : "Nível final"} className="w-20" value={value?.[key] ?? ""} readOnly={!editable} onChange={(event) => change(key, event.target.value)} />
+                    </label>
+                ))}
+            </div>
+        </Section>
     )
 }
 

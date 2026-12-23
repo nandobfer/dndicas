@@ -2,7 +2,7 @@ import { PLAN_KIND_LABELS, PLAN_LIMITS, PLAN_PARENTS, type PlanKind } from "./co
 import { impossibleChain, impossibleNodes } from "./reachability"
 import type { PlanChanges, PlanCommand, PlanMilestone, PlanPath } from "./schema"
 import { forwardSources, planRoutes, planTree, siblingSources } from "./tree"
-import type { PlanContent, PlanNode } from "./types"
+import type { PlanContent, PlanNode, StoredPlanContent } from "./types"
 
 /**
  * Edição do plano (DND-126). `applyPlan` é a única porta: o navegador a usa para responder na hora e o servidor, para gravar.
@@ -20,9 +20,11 @@ export class PlanError extends Error {
     }
 }
 
-export const EMPTY_PLAN: PlanContent = { nodes: [], paths: [], arcs: [], currentNodeId: null }
+export const EMPTY_PLAN: PlanContent = { nodes: [], paths: [], arcs: [], currentNodeId: null, story: null }
+/** Plano ou versão de antes da DND-128: completa o que faltava, sem migração. */
+export const completePlan = (stored: StoredPlanContent): PlanContent => ({ nodes: stored.nodes.map((node) => ({ ...node, levels: node.levels ?? null })), paths: stored.paths, arcs: stored.arcs, currentNodeId: stored.currentNodeId, story: stored.story ?? null })
 export const EMPTY_MILESTONE: PlanMilestone = { conditions: [], choices: [], consequences: [] }
-const BLANK: Required<Omit<PlanChanges, "title">> = { summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null }
+const BLANK: Required<Omit<PlanChanges, "title">> = { summary: "", status: "suggested", arcIds: [], involved: [], sceneId: null, imageId: null, entryId: null, requires: [], milestone: null, levels: null }
 
 const gone = () => new PlanError("PLAN_ITEM_MISSING", "Um item deste plano não existe mais. Confira o plano atual.")
 const invalid = (message: string) => new PlanError("INVALID_PLAN", message)
@@ -60,6 +62,7 @@ function withChanges(node: PlanNode, changes: PlanChanges): PlanNode {
     const next = { ...node, ...changes }
     if (next.kind !== "milestone") next.milestone = null
     else next.milestone ??= EMPTY_MILESTONE
+    if (next.kind !== "chapter") next.levels = null
     if (changes.arcIds) next.arcIds = unique(changes.arcIds)
     if (changes.involved) next.involved = unique(changes.involved)
     if (changes.requires) next.requires = changes.requires.map((group) => ({ ...group, nodeIds: unique(group.nodeIds) }))
@@ -157,6 +160,8 @@ function applyOne(content: PlanContent, command: PlanCommand): PlanContent {
         case "set-current":
             if (command.id) find(command.id)
             return { ...content, currentNodeId: command.id }
+        case "set-story":
+            return { ...content, story: command.story }
     }
 }
 
