@@ -97,14 +97,14 @@ export async function listMaterials(master: Master): Promise<MaterialsDto> {
 }
 
 /** Referência antiga a um material juntado a outro: abre a mesma leitura no destino. */
-export async function resolveMaterial(master: Master, id: string, version?: number): Promise<{ material: MaterialDoc; version?: number; moved: MaterialDoc["movedTo"] | null }> {
+export async function resolveMaterial(master: Pick<Master, "campaignId">, id: string, version?: number): Promise<{ material: MaterialDoc; version?: number; moved: MaterialDoc["movedTo"] | null }> {
     const material = await materials().findOne({ _id: id, campaignId: master.campaignId })
     if (!material) throw materialMissing()
     if (!material.movedTo) return { material, version, moved: null }
     const target = await resolveMaterial(master, material.movedTo.materialId, material.movedTo.version)
     return { ...target, moved: material.movedTo }
 }
-export async function versionOf(master: Master, id: string, number: number) {
+export async function versionOf(master: Pick<Master, "campaignId">, id: string, number: number) {
     const { material, version } = await resolveMaterial(master, id, number)
     const doc = await versions().findOne({ material: material._id, version: version!, campaignId: master.campaignId, ...LISTED })
     if (!doc) throw materialMissing()

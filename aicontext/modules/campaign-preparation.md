@@ -1,8 +1,8 @@
 # Módulo: Preparação da campanha (DND-124)
 
 Central do mestre nas campanhas com mestre humano: visão geral, mundo da campanha e as áreas de Personagens, NPCs, Mapas,
-Cenas e Biblioteca num lugar só, com a [linha do tempo](campaign-timeline.md) do plano (DND-126) e os
-[materiais](campaign-materials.md) do mestre (DND-127). Criar registros a partir dos materiais é etapa seguinte; uma área só entra em `PREPARATION_AREAS` quando funcionar.
+Cenas e Biblioteca num lugar só, com a [linha do tempo](campaign-timeline.md) do plano (DND-126), os
+[materiais](campaign-materials.md) do mestre (DND-127) e a [estruturação](campaign-structure.md) da campanha a partir deles (DND-128). Uma área só entra em `PREPARATION_AREAS` quando funcionar.
 
 ## Uma identidade, três camadas
 

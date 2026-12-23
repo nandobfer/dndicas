@@ -3,7 +3,7 @@
 Área "Materiais" da [central de preparação](campaign-preparation.md): o mestre envia livros, mapas, notas, planilhas, áudios e links,
 acompanha a leitura de cada um, organiza, pesquisa e abre a fonte na página, seção, linha ou instante exato. Só o mestre vê.
 É separada da [biblioteca de imagens](campaign-media.md): coleções, rotas e chaves de storage próprias, para que nenhum caminho de
-compartilhamento alcance o livro dele. Criar registros do mundo e do plano a partir daqui é etapa seguinte.
+compartilhamento alcance o livro dele. Criar registros do mundo e do plano a partir daqui é papel da [estruturação](campaign-structure.md) (DND-128).
 
 **O conteúdo lido é o que a fonte diz**, nunca um fato confirmado do mundo.
 
@@ -17,7 +17,7 @@ compartilhamento alcance o livro dele. Criar registros do mundo e do plano a par
 | `campaign_material_marks` | Capítulos, seções, tabelas, fichas, mapas, imagens e referências cruzadas |
 | `campaign_material_conflicts` | Pares divergentes com as citações e a decisão do mestre |
 
-**Referência à fonte** (contrato para as próximas etapas): `{ materialId, version, part, start?, end?, at? }`, em
+**Referência à fonte** (contrato usado pela [estruturação](campaign-structure.md)): `{ materialId, version, part, start?, end?, at? }`, em
 `materials/references.ts`. Abre sempre a versão citada; havendo outra atual, a tela avisa e oferece "Procurar na versão atual". Nunca é
 trocada em silêncio. Se o material foi juntado a outro (`movedTo`), a referência segue para a versão que ele virou.
 

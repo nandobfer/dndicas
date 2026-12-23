@@ -1,0 +1,115 @@
+import mongoose from "mongoose"
+import type { StorySection, StructureFailure, StructureFreedom, StructureKind, StructureStage, StructureState } from "../structure/constants"
+import type { Segment, StructureItem } from "../structure/types"
+import type { PlanLevels } from "../plan/schema"
+
+/**
+ * Estruturação da campanha (DND-128), só do mestre. Uma por campanha: refazer atualiza a mesma proposta. Nada daqui entra no
+ * plano nem no mundo antes da aprovação.
+ */
+export type StructureConfig = {
+    /** Versão de cada material usada nesta rodada: a origem dos trechos aponta para ela. */
+    materials: { materialId: string; versionId: string; version: number }[]
+    idea: string
+    houseRules: string
+    freedom: StructureFreedom
+    levels: PlanLevels | null
+    chapters: number | null
+}
+
+/** Contradição entre fontes ou com o que o mestre escreveu: os dois lados, e qual está valendo. */
+export type Contradiction = { id: string; topic: string; reason: string; kept: Segment; dropped: Segment }
+
+export type StructureDoc = {
+    /** A própria campanha. */
+    _id: string
+    instance: string
+    ownerId: string
+    config: StructureConfig
+    state: StructureState
+    failure?: StructureFailure
+    /** Toda decisão do mestre e toda rodada concluída avançam a revisão; o andamento do worker, não. */
+    revision: number
+    /** Cada início abre uma geração: o resultado de uma anterior nunca é gravado. */
+    generation: number
+    /** Conta os inícios, as atualizações e os pedidos de refazer; continuar de onde parou é a mesma rodada. Separa o gasto de cada uma. */
+    round?: number
+    /** Refazer só um item, com a orientação do mestre. */
+    redo?: { item: string; guidance: string }
+    /** Proposta no início da rodada: o que o mestre mexe durante ela não muda os pedidos já pagos. */
+    known: { id: string; kind: StructureKind; section: StorySection | null; title: string; target: string | null }[]
+    progress: { stage: StructureStage; done: number; total: number }
+    /** Páginas dos materiais que não estavam lidas, e fatos que não couberam. */
+    gaps: { materialId: string; parts: number }[]
+    trimmed: number
+    contradictions: Contradiction[]
+    /** Contradições em que o mestre escolheu o outro lado. */
+    swapped: string[]
+    attempts: number
+    next: number
+    claim?: string
+    until?: number
+    startedAt: number
+    updatedAt: number
+    finishedAt?: number
+    /** O mestre concluiu a revisão. */
+    reviewedAt?: number
+}
+
+/** Resposta aproveitável de uma etapa. O id vem do conteúdo pedido: pedido igual nunca é pago duas vezes. */
+export type StageDoc = {
+    /** `<campanha>:<hash do pedido>`. */
+    _id: string
+    campaignId: string
+    stage: StructureStage
+    output: unknown
+    updatedAt: number
+}
+
+export type ItemDoc = Omit<StructureItem, "id"> & {
+    _id: string
+    campaignId: string
+    /** Posição na lista da proposta. */
+    at: number
+    /**
+     * Ficha aprovada: a entrada, a revisão que a aprovação deixou e se os links e relações já entraram. `relink`: já estava completa e
+     * só espera um link opcional para quem foi aprovado depois.
+     */
+    applied?: { entryId: string; revision: number; linked: boolean; relink?: true }
+    updatedAt: number
+}
+
+/** Texto do diário em que o mestre pediu para achar quem é citado. Some sozinho depois de um dia. */
+export type IdentifyDoc = {
+    _id: string
+    instance: string
+    campaignId: string
+    ownerId: string
+    /** Entrada do texto, para não sugerir ela mesma. */
+    entryId: string | null
+    text: string
+    state: "running" | "done" | "failed"
+    failure?: StructureFailure
+    output?: unknown
+    attempts: number
+    next: number
+    claim?: string
+    until?: number
+    createdAt: Date
+}
+
+const collection = <T extends { _id: string }>(name: string) => mongoose.connection.collection<T>(name)
+export const structures = () => collection<StructureDoc>("campaign_structures"),
+    structureStages = () => collection<StageDoc>("campaign_structure_stages"),
+    structureItems = () => collection<ItemDoc>("campaign_structure_items"),
+    identifications = () => collection<IdentifyDoc>("campaign_identifications")
+
+export async function structureIndexes() {
+    await Promise.all([
+        structures().createIndex({ instance: 1, state: 1, next: 1 }),
+        structureStages().createIndex({ campaignId: 1, updatedAt: -1 }),
+        structureItems().createIndex({ campaignId: 1, at: 1 }),
+        identifications().createIndex({ instance: 1, state: 1, next: 1 }),
+        identifications().createIndex({ createdAt: 1 }, { expireAfterSeconds: 86400 }),
+    ])
+}

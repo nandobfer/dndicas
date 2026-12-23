@@ -150,6 +150,8 @@ export const MADDOX_COMBAT_PREP_RECOVERY_JOB_ID = "maddox-combat-prep-recovery"
 export const MADDOX_HARNESS_TASKS_RECOVERY_JOB_ID = "maddox-harness-tasks"
 /** Materiais da campanha (DND-127): retoma as leituras paradas e limpa os envios abandonados. */
 export const CAMPAIGN_MATERIALS_JOB_ID = "campaign-materials-recovery"
+/** Estruturação das campanhas (DND-128): retoma as rodadas paradas e termina as aprovações interrompidas. */
+export const CAMPAIGN_STRUCTURE_JOB_ID = "campaign-structure-recovery"
 /** Reconciliação das memórias das campanhas Maddox com o Engramind (DND-21). */
 export const ENGRAMIND_CAMPAIGN_SYNC_JOB_ID = "engramind-campaign-memories-sync"
 
@@ -195,6 +197,13 @@ export const DEFAULT_CRON_JOBS: CronJobConfig[] = [
     {
         id: CAMPAIGN_MATERIALS_JOB_ID,
         label: "Retomar a leitura dos materiais das campanhas",
+        kind: "internal",
+        schedule: { type: "interval", minutes: 1 },
+        enabled: true,
+    },
+    {
+        id: CAMPAIGN_STRUCTURE_JOB_ID,
+        label: "Retomar a estruturação das campanhas",
         kind: "internal",
         schedule: { type: "interval", minutes: 1 },
         enabled: true,

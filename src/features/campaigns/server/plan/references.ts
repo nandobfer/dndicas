@@ -5,15 +5,18 @@ import { JournalEntries, type JournalEntryDoc } from "../../models/journal"
 import { Assets } from "../../models/media"
 import { Scenes } from "../../models/scenes"
 import type { CampaignPlanDto, PlanContent, PlanFactDto } from "../../plan/types"
+import { storyTexts } from "../../plan/story"
 import { entriesOf } from "../../plan/view"
 import { mentionDtos } from "../journal/dto"
+import { journalLinkTargets } from "../journal/markdown"
 import type { JournalViewer } from "../journal/visibility"
 
 /** O que o plano cita fora dele (DND-126): entradas do diário, cenas da mesa e imagens da biblioteca, sempre desta campanha. */
 
 const invalid = (message: string) => new DomainError(400, message, "INVALID_REFERENCE")
-const idsOf = (content: Pick<PlanContent, "nodes">) => ({
-    entries: new Set(content.nodes.flatMap(entriesOf)),
+const cited = (content: Pick<PlanContent, "story">) => storyTexts(content.story).flatMap((text) => journalLinkTargets(text).flatMap((target) => ("entryId" in target ? [target.entryId] : [])))
+const idsOf = (content: Pick<PlanContent, "nodes" | "story">) => ({
+    entries: new Set([...content.nodes.flatMap(entriesOf), ...cited(content)]),
     lived: new Set(content.nodes.flatMap((node) => node.entryId ?? [])),
     scenes: new Set(content.nodes.flatMap((node) => node.sceneId ?? [])),
     images: new Set(content.nodes.flatMap((node) => node.imageId ?? [])),
@@ -33,7 +36,7 @@ export async function checkReferences(campaignId: string, before: PlanContent, a
     if (images.length && (await Assets.countDocuments({ campaignId, status: "ready", mime: /^image\//, _id: { $in: images } }).session(session)) !== images.length) throw invalid("Esta imagem não está mais na biblioteca da campanha.")
 }
 
-export async function readReferences(viewer: JournalViewer, content: Pick<PlanContent, "nodes">, facts: readonly PlanFactDto[] = []): Promise<Pick<CampaignPlanDto, "entries" | "scenes" | "images">> {
+export async function readReferences(viewer: JournalViewer, content: Pick<PlanContent, "nodes" | "story">, facts: readonly PlanFactDto[] = []): Promise<Pick<CampaignPlanDto, "entries" | "scenes" | "images">> {
     const { campaignId } = viewer
     const ids = idsOf(content)
     const entries = [...new Set([...ids.entries, ...facts.flatMap((fact) => fact.refs)])].filter((id) => /^[a-f0-9]{24}$/.test(id))

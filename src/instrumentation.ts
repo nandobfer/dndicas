@@ -7,7 +7,8 @@
  *    primeiro acesso;
  * 2. inicia o agendador interno das rotinas (Integrações › Crons) com tick a cada minuto. A rota
  *    `/api/routines/scheduler-tick` executa o MESMO motor sob demanda;
- * 3. retoma as preparações de combate do Maddox que o reinício deixou sem job (DND-75) e as leituras de materiais (DND-127).
+ * 3. retoma as preparações de combate do Maddox que o reinício deixou sem job (DND-75), as leituras de
+ *    materiais (DND-127) e as estruturações de campanha (DND-128).
  */
 export async function register() {
     if (process.env.NEXT_RUNTIME !== "nodejs") return
@@ -40,4 +41,9 @@ export async function register() {
     void import("@/features/campaigns/server/materials/recovery")
         .then(({ recoverMaterials }) => recoverMaterials())
         .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a leitura dos materiais"))
+
+    // DND-128: estruturações interrompidas no meio de uma rodada ou de uma aprovação.
+    void import("@/features/campaigns/server/structure/recovery")
+        .then(({ recoverStructures }) => recoverStructures())
+        .catch((error: unknown) => logger.error({ reason: (error as Error)?.name }, "[boot] Falha ao retomar a estruturação das campanhas"))
 }

@@ -1,0 +1,74 @@
+import mongoose, { type ClientSession } from "mongoose"
+import { nameScore, type WikiRecord } from "../../analysis/matching"
+import { structureItems, type ItemDoc } from "../../models/structure"
+import { isSheet } from "../../structure/constants"
+import { keepClauseIds, mergeItem, mergeStructure } from "../../structure/merge"
+import { effective, type StructureItem } from "../../structure/types"
+import { recordOf } from "../analysis/records"
+import { commit, type Job } from "./job"
+import { newId, type Generated } from "./stages"
+import type { StructureDraft } from "../../structure/merge"
+
+/** Itens da proposta (DND-128): leitura, gravação de uma rodada e a quem cada ficha se refere agora. */
+
+export type StoredItem = StructureItem & Pick<ItemDoc, "applied">
+export const itemOf = ({ _id, campaignId: _campaign, at: _at, updatedAt: _updated, ...item }: ItemDoc): StoredItem => ({ id: _id, ...item })
+
+export async function loadItems(campaignId: string, session?: ClientSession): Promise<StoredItem[]> {
+    return (await structureItems().find({ campaignId }, { session }).sort({ at: 1, _id: 1 }).toArray()).map(itemOf)
+}
+
+const recordKinds = (kind: string) => (kind === "npc" ? ["npc", "character"] : [kind])
+/**
+ * Destino da ficha com os registros de agora. O vínculo automático cai quando surge outro registro tão provável quanto ele; o que o
+ * mestre escolheu fica. "Novo" só vale se não surgiu depois um registro com o mesmo nome que o mestre ainda
+ * não viu entre as opções; registro excluído pede outra escolha. `own` são os itens da proposta: a ficha que ela mesma criou não é
+ * homônimo de surpresa.
+ */
+export function settleItem<T extends StructureItem>(item: T, records: WikiRecord[], own: ReadonlySet<string>): T {
+    if (!isSheet(item.kind) || item.status === "approved") return item
+    const options = [...new Set(item.options.flatMap((id) => recordOf(records, id)?.id ?? []))]
+    const record = recordOf(records, item.target)
+    const kinds = recordKinds(item.kind)
+    const { title, aliases } = effective(item)
+    const score = (row: WikiRecord) => nameScore(title, row)
+    const others = records.filter((row) => row.id !== record?.id && !(row.entry && own.has(row.entry.id)) && kinds.includes(row.kind))
+    if (record) {
+        const rivals = item.picked ? [] : others.filter((row) => (score(row) > 0 && score(row) >= score(record)) || aliases.some((name) => nameScore(name, row) === 1)).map((row) => row.id)
+        return { ...item, target: rivals.length ? null : record.id, options: [...new Set([record.id, ...options, ...rivals])] }
+    }
+    if (item.target !== "new") return { ...item, target: null, options }
+    const twins = others.filter((row) => !options.includes(row.id) && score(row) === 1).map((row) => row.id)
+    return { ...item, target: twins.length ? null : "new", options: [...options, ...twins] }
+}
+
+async function store(campaignId: string, before: readonly StoredItem[], after: readonly StoredItem[], session: ClientSession) {
+    const updatedAt = Date.now()
+    const kept = new Set(after.map((item) => item.id))
+    const gone = before.filter((item) => !kept.has(item.id)).map((item) => item.id)
+    if (gone.length) await structureItems().deleteMany({ campaignId, _id: { $in: gone } }, { session })
+    if (after.length) await structureItems().bulkWrite(after.map(({ id, ...item }, at) => ({ replaceOne: { filter: { _id: id }, replacement: { ...item, campaignId, at, updatedAt }, upsert: true } })), { session, ordered: false })
+}
+
+/** Resultado de uma rodada inteira, sobre os itens como estão agora: o que o mestre decidiu enquanto ela corria continua valendo. */
+export async function saveRound(job: Job, { drafts, contradictions, gaps, trimmed }: Generated) {
+    const campaignId = job.doc._id
+    await mongoose.connection.transaction(async (session) => {
+        const before = await loadItems(campaignId, session)
+        await commit(job, { state: "ready", attempts: 0, contradictions, gaps, trimmed, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
+        // `mergeStructure` devolve os próprios itens, com `applied` junto.
+        await store(campaignId, before, mergeStructure(before, drafts, (draft) => draft.id ?? newId(draft.kind)), session)
+    })
+}
+
+export async function saveRedo(job: Job, id: string, draft: StructureDraft) {
+    await mongoose.connection.transaction(async (session) => {
+        const [item] = (await structureItems().find({ campaignId: job.doc._id, _id: id }, { session }).toArray()).map(itemOf)
+        await commit(job, { state: "ready", attempts: 0, finishedAt: Date.now() }, { unset: ["failure", "redo"], bump: true, session })
+        if (item) await writeItem(job.doc._id, mergeItem(item, { ...draft, content: keepClauseIds(item.machine, draft.content) }), session)
+    })
+}
+
+export async function writeItem(campaignId: string, { id, ...item }: StoredItem, session: ClientSession) {
+    await structureItems().updateOne({ _id: id, campaignId }, { $set: { ...item, updatedAt: Date.now() } }, { session })
+}

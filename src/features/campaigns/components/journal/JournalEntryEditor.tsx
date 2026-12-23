@@ -164,9 +164,9 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
     const mentionOf = (id: string) => mentions.find((mention) => mention.id === id)
     const self = draft?.id
     const relate = useCallback(
-        (entry: JournalMentionDto) => {
+        (entry: JournalMentionDto, label = "") => {
             learn(entry)
-            setForm((current) => (entry.id === self || current.relations.some((relation) => relation.entryId === entry.id) || current.relations.length >= JOURNAL_LIMITS.relations ? current : { ...current, relations: [...current.relations, { entryId: entry.id, label: "" }] }))
+            setForm((current) => (entry.id === self || current.relations.some((relation) => relation.entryId === entry.id) || current.relations.length >= JOURNAL_LIMITS.relations ? current : { ...current, relations: [...current.relations, { entryId: entry.id, label }] }))
         },
         [learn, self],
     )
@@ -254,7 +254,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                     </div>
                     <div className="space-y-1 md:col-span-2">
                         <MentionTargetsContext.Provider value={targets}>
-                            <JournalMarkdownEditor campaignId={campaignId} id="journal-entry-body" label="Texto" value={form.body} maxLength={JOURNAL_LIMITS.body} mentions={mentions} images={draft?.images} catalogImages={draft?.catalogImages} entryBlocks onMention={learn} onChange={(body) => set("body", body)} />
+                            <JournalMarkdownEditor campaignId={campaignId} id="journal-entry-body" label="Texto" value={form.body} maxLength={JOURNAL_LIMITS.body} mentions={mentions} images={draft?.images} catalogImages={draft?.catalogImages} entryBlocks identify={{ entryId: self ?? null, related: relations.map((relation) => relation.entryId), onRelate: relate }} onMention={learn} onChange={(body) => set("body", body)} />
                         </MentionTargetsContext.Provider>
                         <p className="text-[11px] text-white/50">Quem não vê uma entrada citada lê só o nome dela, sem link.</p>
                     </div>
@@ -345,7 +345,7 @@ function EditorForm({ campaignId, draft, start, members, onClose, onSaved, onRel
                                 </ul>
                             )}
                             {form.relations.length < JOURNAL_LIMITS.relations && (
-                                <MentionField campaignId={campaignId} exclude={[...form.relations.map((relation) => relation.entryId), ...(self ? [self] : [])]} label="Relacionar com outra entrada" placeholder="Busque ou arraste uma menção para cá…" onPick={relate} />
+                                <MentionField campaignId={campaignId} exclude={[...form.relations.map((relation) => relation.entryId), ...(self ? [self] : [])]} label="Relacionar com outra entrada" placeholder="Busque ou arraste uma menção para cá…" onPick={(entry) => relate(entry)} />
                             )}
                         </MentionDrop>
                     </JournalMentionsProvider>

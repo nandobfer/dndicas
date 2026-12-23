@@ -1,5 +1,7 @@
 import type { ClientSession, Model, QueryFilter } from "mongoose"
 import { MonsterModel } from "@/features/monsters/models/monster"
+import { MENTION_HREF_PREFIX } from "@/features/opex-agent/mentions"
+import { nameKey } from "../../journal/aliases"
 import type { JournalCatalogKind } from "../../journal/constants"
 import { catalogRefs, type CatalogRef } from "./markdown"
 
@@ -90,4 +92,27 @@ export async function catalogImages(texts: string[]): Promise<Record<string, str
             }),
         ),
     )
+}
+
+/** Itens ativos do catálogo com exatamente um destes nomes, sem ligar para maiúsculas nem acentos (DND-128). Chave: `nameKey`. */
+export async function catalogByName(names: string[]): Promise<Map<string, { href: string; title: string; kind: "catalog" }[]>> {
+    const wanted = [...new Set(names.map((name) => name.trim()).filter((name) => name.length > 2))].slice(0, 120)
+    const found = new Map<string, { href: string; title: string; kind: "catalog" }[]>()
+    if (!wanted.length) return found
+    for (const type of Object.keys(MODELS)) {
+        // Subclasses só têm nome dentro da classe; a menção delas continua pela busca do `@`.
+        if (type === "Subclasse") continue
+        const model = (await MODELS[type]!()) as Model<CatalogRow>
+        const rows = await model
+            .find({ status: "active", $or: [{ name: { $in: wanted } }, { originalName: { $in: wanted } }] })
+            .collation({ locale: "pt", strength: 1 })
+            .select({ name: 1, originalName: 1 })
+            .limit(200)
+            .lean<CatalogRow[]>()
+        for (const row of rows) {
+            const option = { href: `${MENTION_HREF_PREFIX}${encodeURIComponent(type)}:${String(row._id)}`, title: row.name, kind: "catalog" as const }
+            for (const key of new Set([row.name, row.originalName].flatMap((name) => (name ? [nameKey(name)] : [])))) found.set(key, [...(found.get(key) ?? []), option])
+        }
+    }
+    return found
 }
