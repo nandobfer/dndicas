@@ -138,9 +138,8 @@ export async function prepareCast(master: Master, sessionId: string, { items, im
             sheets += plan.sheets
             const next = queued(doc, plan)
             if (plan.record) {
-                const place = doc.places[0]!
                 const subject = doc.sheet.choice?.kind === "linked" ? { kind: "npc" as const, id: doc.sheet.choice.npcId } : ownSheets(doc) ? { kind: "npc" as const, id: doc.slots.find((slot) => slot.npcId)!.npcId! } : null
-                const bound = await bindRecord(editing, blocks, place, { entryId: doc.entryId, subject, operation: `cast:${doc._id}:${doc.revision}` })
+                const bound = await bindRecord(editing, blocks, doc.places, { entryId: doc.entryId, subject, operation: `cast:${doc._id}:${doc.revision}` })
                 if (bound.created) created.push(bound.entryId)
                 else if (subject) {
                     const change = await linkRecord(editing.viewer, bound.entryId, subject, null, editing.session)

@@ -302,6 +302,51 @@ describe("escolhas do mestre", () => {
         const own = (await load()).members.find((other) => other.entry?.id === b.id && other.id !== row.id)!
         expect(chosen.sheet.choice).toEqual({ kind: "linked", npcId: own.sheets[0]!.npcId })
     })
+    it("escolher o homônimo de um encontro não decide o do outro, que pode ser a outra pessoa", async () => {
+        const [a, b] = [await addEntry({ title: "Tobias" }), await addEntry({ title: "Tobias" })]
+        for (const { id } of [a, b]) await write("Portão", { ...emptyBlock("npc", "Tobias"), ref: { type: "entry", id }, attitude: "Calado." } as PrepContent)
+        const [first, second] = [await write("Portão", fight(1, "Tobias")), await write("Fosso", fight(1, "Tobias"))]
+        await run((await load()).members)
+        const npcOf = (dto: CastDto, id: string) => dto.members.find((row) => row.entry?.id === id && row.places.some((place) => place.kind === "npc"))!.sheets[0]!.npcId
+        const at = (dto: CastDto, blockId: string) => dto.members.find((row) => row.places.some((place) => place.blockId === blockId))!
+        const refs = async () => {
+            const { blocks } = (await read(script(ONE))) as SessionPrepDto
+            return [first, second].map((id) => (blocks.find((row) => row.id === id)!.content as Extract<PrepContent, { kind: "encounter" }>).participants[0]!.ref)
+        }
+        const choose = async (blockId: string, entry: string) => {
+            const dto = await on(at(await load(), blockId), "update", { entry, keep: true })
+            await prepare([at(dto, blockId)])
+        }
+        await choose(first, a.id)
+        expect(await refs()).toEqual([{ type: "entry", id: a.id }, null])
+        const waiting = at(await load(), second)
+        expect(waiting).toMatchObject({ entry: null, sheet: { choice: null } })
+        expect(waiting.doubt!.entries.map((entry) => entry.id).sort()).toEqual([a.id, b.id].sort())
+        await choose(second, b.id)
+        expect(await refs()).toEqual([a.id, b.id].map((id) => ({ type: "entry", id })))
+        const dto = await load()
+        expect([first, second].map((id) => at(dto, id).sheets[0]!.npcId)).toEqual([npcOf(dto, a.id), npcOf(dto, b.id)])
+        expect(await sheets()).toHaveLength(2)
+    })
+    it("guardar no mundo quem está num encontro não leva o figurante de mesmo nome de outro", async () => {
+        await write("Portão", fight(1, "Capitão"))
+        await write("Fosso", fight(1, "Capitão"))
+        const [first, second] = (await load()).members
+        await run([(await on(first!, "update", { keep: true })).members.find((row) => row.id === first!.id)!])
+        const after = (await load()).members
+        expect(after.find((row) => row.id === first!.id)!.entry).toMatchObject({ name: "Capitão" })
+        expect(after.find((row) => row.id === second!.id)).toMatchObject({ entry: null, sheet: { state: "idle" } })
+    })
+    it("a pessoa que o roteiro cita em vários lugares fica ligada em todos", async () => {
+        await write("Portão", guide)
+        await write("Portão", { ...guide } as PrepContent)
+        await write("Fosso", fight(1, "Mira"))
+        const mira = of(await run((await load()).members), "Mira")
+        expect(mira.places).toHaveLength(3)
+        const { blocks } = (await read(script(ONE))) as SessionPrepDto
+        const refs = blocks.flatMap(({ content }) => (content.kind === "npc" ? [content.ref] : content.kind === "encounter" ? content.participants.map((row) => row.ref) : []))
+        expect(refs).toEqual(Array(3).fill({ type: "entry", id: mira.entry!.id }))
+    })
     it("aplica o controle às fichas já criadas", async () => {
         await catalog()
         await write("Portão", fight(2))

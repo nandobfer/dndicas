@@ -29,6 +29,7 @@ cena. Posicionar o encontro e balancear o combate são etapas seguintes.
   - Quem já tem ficha usa a ficha **como está**, com PV, condições, retrato e permissões. Nada é copiado.
   - Empate de pessoa ou de criatura é decisão do mestre. O participante fica fora do lote e não trava os outros.
   - Com homônimos no roteiro, a linha de encontro que só diz o nome também espera a escolha (`among`).
+    Guardar a escolha no roteiro muda só os lugares daquele participante (`places`): os outros encontros com o mesmo nome continuam esperando a deles.
   - Registro com quantidade maior que 1 vira grupo: cita o registro, mas não o liga, porque ele só aceita uma ficha.
   - Personagem de jogador não entra no elenco.
 - `fitSlots`: a vaga que o mestre removeu continua contando e só volta com "Criar de novo". Diminuir a quantidade só retira sozinho quem está
