@@ -62,8 +62,8 @@ const APP_JOBS: Readonly<Record<string, InternalJobRunner>> = {
     [CAMPAIGN_SCENE_PREP_JOB_ID]: async () => {
         const { cleanPlaces, recoverPlaces } = await import("@/features/campaigns/server/scene-prep/recovery")
         const resumed = await recoverPlaces()
-        const { failed, removed, waiting } = await cleanPlaces()
-        return `${resumed} preparação(ões) de lugar retomada(s) · ${removed} envio(s) abandonado(s) removido(s)${failed ? ` · ${failed} exclusão(ões) não concluída(s): a rotina tentará de novo; se repetir, confira o armazenamento` : ""}${waiting ? ` · ${waiting} aguardando a próxima passada` : ""}`
+        const { failed, removed, waiting, uncounted } = await cleanPlaces()
+        return `${resumed} preparação(ões) de lugar retomada(s) · ${removed} envio(s) abandonado(s) removido(s)${failed ? ` · ${failed} exclusão(ões) não concluída(s): a rotina tentará de novo; se repetir, confira o armazenamento` : ""}${waiting ? ` · ${waiting} aguardando a próxima passada` : ""}${uncounted ? " · não foi possível contar o que ainda aguarda; a rotina confere de novo na próxima passada" : ""}`
     },
     [ENGRAMIND_CAMPAIGN_SYNC_JOB_ID]: async () => (await import("@/features/engramind/server/campaign-sync")).syncCampaignMemories("system:cron"),
 }

@@ -560,6 +560,36 @@ describe("imagem", () => {
             expect(await routine()).toBe(text(0, 0))
             expect(files.size).toBe(0)
         })
+        const uncounted = "não foi possível contar o que ainda aguarda; a rotina confere de novo na próxima passada"
+        it.each([
+            ["ambientações", 11, 10, async () => void (await abandoned("Solta")), () => vi.spyOn(Assets, "countDocuments")],
+            ["mapas", 21, 20, abandonedMap, () => vi.spyOn(MapAssets, "countDocuments")],
+        ])("só a contagem de %s falha: as exclusões valem e nada conta como falha", async (_, total, batch, add, spy) => {
+            for (let i = 0; i < total; i++) await add()
+            await age(25)
+            const counting = spy().mockRejectedValueOnce(new Error("banco fora do ar"))
+            try {
+                expect(await routine()).toBe(`0 preparação(ões) de lugar retomada(s) · ${batch} envio(s) abandonado(s) removido(s) · ${uncounted}`)
+            } finally {
+                counting.mockRestore()
+            }
+            expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 1 envio(s) abandonado(s) removido(s)")
+            expect(files.size).toBe(0)
+        })
+        it("a limpeza e a contagem falham: o que ficou continua no aviso", async () => {
+            await abandoned("Presa")
+            await age(25)
+            const spies = [vi.spyOn(Assets, "updateMany").mockRejectedValueOnce(new Error("banco fora do ar")), vi.spyOn(Assets, "countDocuments").mockRejectedValueOnce(new Error("banco fora do ar"))]
+            try {
+                const text = await routine()
+                expect(text).toContain("0 envio(s) abandonado(s) removido(s) · 1 exclusão(ões) não concluída(s)")
+                expect(text).toContain(uncounted)
+            } finally {
+                for (const spy of spies) spy.mockRestore()
+            }
+            expect(await routine()).toBe("0 preparação(ões) de lugar retomada(s) · 1 envio(s) abandonado(s) removido(s)")
+            expect(files.size).toBe(0)
+        })
         it.each([
             ["a rotina segue", false],
             ["a rotina falha em seguida", true],

@@ -68,7 +68,8 @@ export async function decodeMap(req: Request) {
     }
 }
 // A mudança condicional disputa a mesma escrita que confirma a versão. Nunca apaga um arquivo confirmado.
-export async function discardAsset(id: string) {
+// Devolve se apagou; sem valor, o registro já não era para apagar (confirmado, removido ou em outra limpeza).
+export async function discardAsset(id: string): Promise<boolean | undefined> {
     try {
         const row = await MapAssets.findOneAndUpdate(
             { _id: id, $or: [{ state: "pending" }, { state: "cleanup", updatedAt: { $lt: new Date(Date.now() - 600000) } }] },
@@ -78,10 +79,12 @@ export async function discardAsset(id: string) {
         const { video } = row
         await Promise.all([row.storageKey, row.thumbnailKey, ...(video ? [video.key, video.upload] : [])].map(deleteFile))
         // O endereço de envio ainda aceita um arquivo atrasado: o registro fica para a próxima limpeza até ele vencer.
-        if (video && Date.now() - row.createdAt.getTime() < UPLOAD_SECONDS * 1000) return
+        if (video && Date.now() - row.createdAt.getTime() < UPLOAD_SECONDS * 1000) return false
         await row.deleteOne()
+        return true
     } catch {
         logger.warn({ assetId: id }, "Limpeza de imagem de mapa pendente")
+        return false
     }
 }
 export async function sweepAssets(campaignId: string) {
