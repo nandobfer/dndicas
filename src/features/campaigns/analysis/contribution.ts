@@ -100,9 +100,18 @@ function titlesIn(body: string): Title[] {
 function titlesAround(body: string, at: number) {
     const titles = titlesIn(body)
     const above = titles.filter(({ start }) => start < at)
-    const sections = above.filter(({ depth }, i) => above.slice(i + 1).every((next) => next.depth > depth))
+    // Do trecho para cima, só contém o texto o título mais alto que o último encontrado.
+    const sections: Title[] = []
+    for (const title of above.toReversed()) if (title.depth < (sections[0]?.depth ?? Infinity)) sections.unshift(title)
     const namesOf = (list: Title[]) => list.map(({ title }) => title)
     return { before: namesOf(above), after: namesOf(titles.slice(above.length)), sections: namesOf(sections) }
+}
+
+/** Quantas vezes cada bloco aparece: uma entrada longa tem milhares, e procurar um a um a cada versão pesa na leitura. */
+function tally(blocks: string[]) {
+    const times = new Map<string, number>()
+    for (const block of blocks) times.set(block, (times.get(block) ?? 0) + 1)
+    return times
 }
 
 /** Um texto salvo. `own`: quem o gravou foi a própria revisão, que só mexe no que os itens dela acrescentaram. */
@@ -125,13 +134,14 @@ export function keptPlace(saved: Saved[], text: string): boolean {
             const count = (blocks: string[], wanted?: string) => blocks.filter((block) => block === wanted).length
             const single = (blocks: string[]) => count(blocks, above) === 1
             // Repetir abaixo um bloco que continua acima não é troca: só pesa se o mestre pôs, tirou ou mudou de ordem o que está acima do trecho.
-            const kept = (blocks: string[], other: string[]) => blocks.filter((block) => other.includes(block)).join("\n\n")
-            const reordered = kept(before, over) !== kept(over, before)
-            const crossed = (now: string[], other: string[]) => now.some((block) => other.includes(block) && (reordered || count(before, block) !== count(over, block)))
+            const [inBefore, inOver] = [tally(before), tally(over)]
+            const kept = (blocks: string[], other: Map<string, number>) => blocks.filter((block) => other.has(block)).join("\n\n")
+            const reordered = kept(before, inOver) !== kept(over, inBefore)
+            const crossed = (now: string[], other: Map<string, number>) => now.some((block) => other.has(block) && (reordered || inBefore.get(block) !== inOver.get(block)))
             if (above !== over.at(-1)) return false
             // Sem nada acima, o trecho abre o texto antes e depois.
             if (above !== undefined && (!single([...before, ...after]) || !single([...over, ...under]))) return false
-            if (crossed(before, under) || crossed(after, over)) return false
+            if (crossed(before, tally(under)) || crossed(after, inOver)) return false
             // Outra seção em volta dele, mesmo com o parágrafo de cima levado junto, pode ser um relato novo do mestre.
             // Um título dela que apareceu ou sumiu abaixo também: pode ser o que sobrou da seção original.
             const [now, then] = [titlesAround(body, at), titlesAround(last.body, last.at)]
