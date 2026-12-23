@@ -103,6 +103,8 @@ export interface JournalEntryDto {
     /** Retrato da ficha para o mestre; para o jogador, a cópia feita ao salvar. */
     portraitUrl: string | null
     sources: JournalSourceDto[]
+    /** Há épocas anteriores que o leitor pode ver (DND-132). */
+    moments?: true
     timeline: { order: number; label: string } | null
     publishedAt: string | null
     master?: JournalEntryMasterDto

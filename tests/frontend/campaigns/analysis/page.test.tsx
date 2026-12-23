@@ -68,7 +68,7 @@ describe("mestre", () => {
 
     it("avisa que a transcrição mudou e só reprocessa depois de confirmar", () => {
         show(master({ status: "review", stale: true, incomplete: true }))
-        expect(screen.getByText(/A transcrição mudou depois desta análise/)).toBeTruthy()
+        expect(screen.getByText(/As gravações ou as fontes mudaram depois desta análise/)).toBeTruthy()
         expect(screen.getByText(/A transcrição está incompleta/)).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: "Reprocessar" }))
         expect(state.send).not.toHaveBeenCalled()

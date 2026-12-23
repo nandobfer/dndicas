@@ -201,6 +201,6 @@ async function drafts(campaignId: string): Promise<NonNullable<SessionsOverview[
     ])
     const pending = new Map(counts.map((c) => [c._id, c.pending]))
     return all
-        .flatMap((a) => (heads.has(a._id) && (pending.get(a._id) || !["review", "disabled"].includes(a.status)) ? [{ recordingId: a._id, startedAt: heads.get(a._id)!.startedAt, status: a.status, pending: pending.get(a._id) ?? 0 }] : []))
+        .flatMap((a) => (heads.has(a._id) && (pending.get(a._id) || !["review", "disabled"].includes(a.status)) ? [{ recordingId: a._id, startedAt: heads.get(a._id)!.startedAt, title: heads.get(a._id)!.title, status: a.status, pending: pending.get(a._id) ?? 0 }] : []))
         .sort((a, b) => b.startedAt - a.startedAt)
 }

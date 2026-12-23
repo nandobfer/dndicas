@@ -2,6 +2,7 @@ import { deployment } from "@/lib/integrations/deployment"
 import { logger } from "@/lib/logger"
 import { CampaignModel, MemberModel } from "../../models"
 import { JournalEntries, JournalStates, type JournalEntryDoc, type JournalStateDoc } from "../../models/journal"
+import { plays } from "../../models/plays"
 import { sessions } from "../../models/recordings"
 import { CampaignPlans, type CampaignPlanDoc } from "../../models/plan"
 import { Scenes } from "../../models/scenes"
@@ -10,6 +11,7 @@ import { nextSession } from "../../plan/view"
 import { WORLD_KINDS } from "../../world/constants"
 import { nextAction } from "../../world/next-action"
 import type { OverviewBlock, PreparationOverviewDto } from "../../world/types"
+import { analysisIdOf, playOfRecording } from "../analysis/source"
 import { stateDto } from "../journal/state"
 import type { JournalViewer } from "../journal/visibility"
 import { livedEntries } from "../plan/facts"
@@ -42,10 +44,16 @@ export async function readOverview(viewer: JournalViewer): Promise<PreparationOv
         block("session", async () => {
             const scope = { instance: deployment("livekit").instance, campaignId }
             const last = await sessions().findOne({ ...scope, open: false }, { sort: { startedAt: -1 }, projection: { startedAt: 1, endedAt: 1 } })
-            if (!last) return { last: null }
-            const analysis = await analyses().findOne({ ...scope, _id: last._id }, { projection: { status: 1, published: 1 } })
+            const newest = await plays().findOne({ campaignId, status: "closed" }, { sort: { startedAt: -1 } })
+            if (!last && !newest) return { last: null }
+            // A partida da última gravação; ou a mais recente, se ela não foi gravada.
+            const play = newest && (!last || newest.startedAt >= last.startedAt) ? newest : last && (await playOfRecording(campaignId, last._id))
+            const id = play ? await analysisIdOf(play) : last!._id
+            const startedAt = play?.startedAt ?? last!.startedAt
+            const recording = play ? (last && play.recordings.includes(last._id) ? last._id : (play.recordings.at(-1) ?? null)) : last!._id
+            const analysis = await analyses().findOne({ ...scope, _id: id }, { projection: { status: 1, published: 1 } })
             const review = Boolean(analysis && !analysis.published && (analysis.status === "review" || analysis.status === "partial"))
-            return { last: { id: last._id, startedAt: last.startedAt, endedAt: last.endedAt ?? null, review } }
+            return { last: { id, recording, title: play?.title ?? "", startedAt, endedAt: (play ? play.endedAt : last!.endedAt) ?? null, review } }
         }),
         block("chapter", async () => {
             const row = await JournalEntries.findOne({ ...live, kind: "chapter" }).sort({ createdAt: -1, _id: -1 }).select({ kind: 1, "draft.title": 1, "draft.body": 1, visibility: 1 }).lean<Row & Pick<JournalEntryDoc, "visibility">>()

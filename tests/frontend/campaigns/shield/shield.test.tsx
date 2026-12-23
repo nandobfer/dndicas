@@ -5,7 +5,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithQueryClient } from "../../test-utils"
 import { P } from "../../../backend/campaigns/plan/build"
-import type { PlayDto, PlayScriptDto, PlaysDto } from "@/features/campaigns/play/dto"
+import type { ClosingDto, PlayDto, PlayScriptDto, PlaysDto } from "@/features/campaigns/play/dto"
 import { onOpenCombat } from "@/features/campaigns/combat/open-combat"
 import { requestOpenShield } from "@/features/campaigns/play/open-shield"
 import { emptyPlay } from "@/features/campaigns/play/rules"
@@ -67,6 +67,19 @@ const script = (): PlayScriptDto => ({
 })
 const summaryOf = (status: "open" | "closed" = "open") => ({ id: "p1", sessionId: S, title: "Descida", chapter: "A cripta", status, startedAt: at, endedAt: status === "open" ? null : at + 1 })
 
+const closing = (): ClosingDto => ({
+    campaignId: "c1",
+    canEdit: true,
+    play: play.play,
+    closing: { summary: "", notes: [], without: [], shared: [], finished: null, updatedAt: 0, revision: 0 },
+    notes: [],
+    journal: [],
+    scenes: [],
+    recordings: play.recordings,
+    linkable: [],
+    sessions: [],
+    analysis: { id: "p1", status: "none", waiting: false },
+})
 let list: PlaysDto
 let play: PlayDto
 let answer: (sent: { method: string; url: string; data?: Record<string, unknown>; headers: Record<string, string> }) => unknown
@@ -92,6 +105,7 @@ beforeEach(() => {
     http.get.mockImplementation(async (url: string) => {
         if (url === path) return ok(list)
         if (url === `${path}/p1`) return ok(play)
+        if (url === `${path}/p1/closing`) return ok(closing())
         if (url.startsWith(`${path}/script`)) return ok(url.endsWith(S) ? script() : { ...script(), session: { ...script().session, id: P("Ritual"), title: "Ritual" }, scenes: [], blocks: [] })
         if (url.endsWith("/journal")) return ok({ campaignId: "c1", name: "Brumas", color: "#fff", status: "active", canEdit: true, myMemberId: "m1", counts: {}, state: {}, activeQuests: [], members: [] })
         return ok({ items: [], more: false })
@@ -105,7 +119,8 @@ beforeEach(() => {
         }
         if (url.endsWith("/end")) {
             list = { ...list, open: null, past: [summaryOf("closed")] }
-            return (play = { ...play, revision: play.revision + 1, play: summaryOf("closed") })
+            play = { ...play, revision: play.revision + 1, play: summaryOf("closed") }
+            return play
         }
         if (url.endsWith("/current")) change({ current: { sceneId: data!.sceneId as string, revision } as PlayState["current"] })
         if (url.includes("/scenes/")) change({ scenes: { ...play.state.scenes, [id]: { mark: data!.mark as "done", at, revision } } })
@@ -241,11 +256,14 @@ describe("conduzir", () => {
         play = { ...play, recordings: [{ id: "g1", startedAt: at, endedAt: 0, status: "recording" } as PlayDto["recordings"][number]] }
         await openShield()
         fireEvent.click(screen.getByRole("button", { name: /Encerrar/ }))
-        const dialog = await screen.findByRole("alertdialog")
-        expect(within(dialog).getByText(/A gravação continua/)).toBeTruthy()
+        const dialog = await screen.findByRole("dialog", { name: "Encerrar a partida" })
+        expect(await within(dialog).findByText(/A gravação continua/)).toBeTruthy()
+        fireEvent.click(within(dialog).getByRole("radio", { name: "Continua outro dia" }))
         fireEvent.click(within(dialog).getByRole("button", { name: "Encerrar partida" }))
+        expect((await screen.findByRole("link", { name: /Revisar a sessão/, hidden: true })).getAttribute("href")).toBe("/campanhas/c1/sessoes/p1/analise")
         expect(await screen.findByText(/encerrada em/)).toBeTruthy()
         expect(http.request).toHaveBeenCalledTimes(1)
+        expect(sent("/p1/end")[0]!.data).toEqual({ closing: { summary: "", notes: [], without: [], shared: [], finished: false } })
     })
 })
 

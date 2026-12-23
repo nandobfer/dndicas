@@ -18,6 +18,7 @@ import { campaignRoutes } from "../../routes"
 import type { Campaign } from "../../types"
 import { CampaignQuery } from "../call/CampaignCallProvider"
 import { AnalysisGallery } from "./AnalysisGallery"
+import { AnalysisPlay } from "./AnalysisPlay"
 import { AnalysisProgress, analysisHeadline } from "./AnalysisProgress"
 import { AnalysisReview, pendingCount } from "./AnalysisReview"
 import { AnalysisSections, FeatSections, RecapSections } from "./AnalysisSections"
@@ -65,12 +66,8 @@ function Analysis({ c, rid }: { c: Campaign; rid: string }) {
             <GlassCard className="space-y-2 p-5">
                 <h1 className="text-xl font-bold">Análise da sessão de {new Date(a.startedAt).toLocaleString("pt-BR")}</h1>
                 {a.owner && <p className="text-sm text-muted-foreground">Rascunho do mestre: os jogadores só veem o que for publicado.</p>}
-                {a.owner && (
-                    <Link className="text-sm text-primary" href={campaignRoutes.recording(c.id, rid)}>
-                        Abrir gravação e transcrição
-                    </Link>
-                )}
             </GlassCard>
+            {a.owner && <AnalysisPlay campaignId={c.id} analysis={a} editable={c.status === "active"} />}
             {a.owner && <AnalysisProgress analysis={a} editable={c.status === "active"} command={command} />}
             <Content c={c} analysis={a} command={command} />
         </main>

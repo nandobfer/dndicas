@@ -14,6 +14,7 @@ import { preparationHref } from "../../world/links"
 import { requestOpenPreparation } from "../../world/open-preparation"
 import { usePreparationNavigation } from "../preparation/preparation-navigation"
 import { EntryDetails } from "./EntryDetails"
+import { EntryMoments, usePastEntry } from "./EntryMoments"
 import { JournalBody } from "./JournalBody"
 import { JournalMasterContext, useJournalMaster, type JournalMasterActions } from "./journal-master"
 import { CampaignJournalTargetLink } from "./journal-navigation"
@@ -27,6 +28,8 @@ export const formatSourceAt = (at: number) => new Date(at).toLocaleString("pt-BR
 /** Card de uma entrada do diário: assunto, situação, corpo, relações, anexos, fontes e, para o mestre, as ações. */
 export function JournalEntryCard({ entry, campaignId, color, highlighted, showKind = false }: { entry: JournalEntryDto; campaignId: string; color: string; highlighted: boolean; showKind?: boolean }) {
     const master = useJournalMaster()
+    const past = usePastEntry(campaignId, entry)
+    const { shown } = past
     const anchor = journalAnchor.entry(entry.id)
     // Dentro da própria central o registro já está aberto.
     const inPreparation = usePreparationNavigation() !== null
@@ -37,63 +40,68 @@ export function JournalEntryCard({ entry, campaignId, color, highlighted, showKi
                 {(entry.subject || entry.portraitUrl) && <StaticMemberAvatar name={entry.subject?.name ?? entry.title} imageUrl={entry.portraitUrl} color={color} className="size-10 shrink-0" />}
                 <div className="min-w-0 flex-1 space-y-1">
                     <h3 className="flex flex-wrap items-center gap-2 break-words text-sm font-semibold text-white">
-                        {entry.title}
-                        {showKind && <EntryKindChip entry={entry} color={color} />}
-                        <EntryStatusChip status={entry.status} />
+                        {(shown ?? entry).title}
+                        {showKind && <EntryKindChip entry={shown ?? entry} color={color} />}
+                        {shown && <EntryStatusChip status={shown.status} />}
                     </h3>
-                    {entry.timeline?.label && (
+                    {shown?.timeline?.label && (
                         <p className="flex items-center gap-1 text-[11px] text-white/50">
-                            <CalendarClock className="h-3 w-3" aria-hidden /> {entry.timeline.label}
+                            <CalendarClock className="h-3 w-3" aria-hidden /> {shown.timeline.label}
                         </p>
                     )}
-                    {entry.aliases.length > 0 && <p className="text-xs text-white/60">Também conhecido como {entry.aliases.join(", ")}</p>}
+                    {shown && shown.aliases.length > 0 && <p className="text-xs text-white/60">Também conhecido como {shown.aliases.join(", ")}</p>}
                     {entry.master && entry.master.secretAliases.length > 0 && <p className="text-xs text-amber-300">Apelidos secretos: {entry.master.secretAliases.join(", ")}</p>}
                     <MasterBadges entry={entry} />
                 </div>
             </header>
-            <JournalBody campaignId={campaignId} mentions={entry.mentions} images={entry.images} catalogImages={entry.catalogImages} entry={entry}>
-                {entry.body}
-            </JournalBody>
-            <EntryDetails campaignId={campaignId} details={entry.details} catalogImages={entry.catalogImages} />
-            {entry.relations.length > 0 && (
-                <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Relações">
-                    {entry.relations.map((relation) => (
-                        <li key={relation.entryId}>
-                            <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: relation.entryId, kind: relation.kind }} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/80 hover:border-primary/50 hover:text-white">
-                                <Link2 className="h-3 w-3" aria-hidden />
-                                {relation.label ? `${relation.label}: ` : ""}
-                                {relation.title}
-                                <span className="text-white/40">({JOURNAL_ENTRY_KIND_LABELS[relation.kind]})</span>
-                            </CampaignJournalTargetLink>
-                        </li>
-                    ))}
-                </ul>
+            {(entry.moments || past.session !== null) && <EntryMoments campaignId={campaignId} entry={entry} past={past} />}
+            {shown && (
+                <>
+                    <JournalBody campaignId={campaignId} mentions={shown.mentions} images={shown.images} catalogImages={shown.catalogImages} entry={shown}>
+                        {shown.body}
+                    </JournalBody>
+                    <EntryDetails campaignId={campaignId} details={shown.details} catalogImages={shown.catalogImages} />
+                    {shown.relations.length > 0 && (
+                        <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Relações">
+                            {shown.relations.map((relation) => (
+                                <li key={relation.entryId}>
+                                    <CampaignJournalTargetLink campaignId={campaignId} target={{ entryId: relation.entryId, kind: relation.kind }} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/80 hover:border-primary/50 hover:text-white">
+                                        <Link2 className="h-3 w-3" aria-hidden />
+                                        {relation.label ? `${relation.label}: ` : ""}
+                                        {relation.title}
+                                        <span className="text-white/40">({JOURNAL_ENTRY_KIND_LABELS[relation.kind]})</span>
+                                    </CampaignJournalTargetLink>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    {shown.attachments.length > 0 && (
+                        <ul className="grid grid-cols-3 gap-2" aria-label="Anexos">
+                            {shown.attachments.map((file) => (
+                                <li key={file.id}>
+                                    <a href={file.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-white/10">
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img src={file.thumbnailUrl ?? file.url} alt={file.name} loading="lazy" className="aspect-square w-full object-cover" />
+                                    </a>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    {shown.sources.length > 0 && (
+                        <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Fontes">
+                            {shown.sources.map((source) => (
+                                <li key={sourceKey(source)}>
+                                    <Link href={source.link} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/70 hover:text-white">
+                                        {source.kind === "play" ? <NotebookPen className="h-3 w-3" aria-hidden /> : <Mic className="h-3 w-3" aria-hidden />} {source.kind === "play" ? "Sessão registrada" : "Sessão gravada"}
+                                        {source.at !== null ? ` · ${formatSourceAt(source.at)}` : ""}
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    <TagList tags={shown.tags} />
+                </>
             )}
-            {entry.attachments.length > 0 && (
-                <ul className="grid grid-cols-3 gap-2" aria-label="Anexos">
-                    {entry.attachments.map((file) => (
-                        <li key={file.id}>
-                            <a href={file.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-white/10">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={file.thumbnailUrl ?? file.url} alt={file.name} loading="lazy" className="aspect-square w-full object-cover" />
-                            </a>
-                        </li>
-                    ))}
-                </ul>
-            )}
-            {entry.sources.length > 0 && (
-                <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Fontes">
-                    {entry.sources.map((source) => (
-                        <li key={sourceKey(source)}>
-                            <Link href={source.link} className="inline-flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-white/70 hover:text-white">
-                                {source.kind === "play" ? <NotebookPen className="h-3 w-3" aria-hidden /> : <Mic className="h-3 w-3" aria-hidden />} {source.kind === "play" ? "Sessão registrada" : "Sessão gravada"}
-                                {source.at !== null ? ` · ${formatSourceAt(source.at)}` : ""}
-                            </Link>
-                        </li>
-                    ))}
-                </ul>
-            )}
-            <TagList tags={entry.tags} />
             {entry.master && (master || openInPreparation) && (
                 <footer className="flex flex-wrap gap-1 border-t border-white/10 pt-2">
                     {openInPreparation && (

@@ -90,7 +90,7 @@ export function JournalView({ summary, color, start }: { summary: JournalSummary
                             <JournalEntryList key={noteKind} campaignId={campaignId} color={color} kinds={[noteKind]} createKind={noteKind} />
                         </div>
                     )}
-                    {tab === "sessoes" && <JournalSessions campaignId={campaignId} />}
+                    {tab === "sessoes" && <JournalSessions campaignId={campaignId} editable={summary.status === "active"} />}
                     {tab === "cronologia" && <JournalTimeline campaignId={campaignId} color={color} />}
                     {tab === "galeria" && <JournalGallery campaignId={campaignId} color={color} />}
                     {tab === "notas" && <JournalNotes campaignId={campaignId} color={color} owner={summary.canEdit} />}

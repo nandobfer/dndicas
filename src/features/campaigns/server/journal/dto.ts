@@ -5,6 +5,7 @@ import { Maps } from "../../models/maps"
 import { Assets } from "../../models/media"
 import { Characters, Npcs } from "../../models/preparation"
 import { JournalEntries, JournalNotes, type JournalEntryContent, type JournalEntryDoc } from "../../models/journal"
+import { JournalMoments } from "../../models/journal-moments"
 import { campaignRoutes } from "../../routes"
 import { HIDDEN_ALIAS, mentions } from "../../journal/aliases"
 import { bodyImages, withoutHiddenBlocks } from "../../journal/blocks"
@@ -171,6 +172,9 @@ const monsterImages = (details: JournalDetails | null | undefined, monsters: Awa
         }),
     )
 
+/** As épocas que o leitor pode ver. */
+export const momentsFor = ({ campaignId, owner, memberId }: JournalViewer) => ({ campaignId, ...(owner ? {} : { closed: false, publication: { $ne: null }, readers: memberId }) })
+
 /** `shorten` encurta o texto antes de resolver o que ele cita (tooltip). */
 export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], shorten?: (body: string) => string): Promise<JournalEntryDto[]> {
     const rows = docs.flatMap((doc) => {
@@ -179,7 +183,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
     })
     const links = rows.map(({ body }) => linkTargets(body))
     const mapIds = viewer.owner ? rows.flatMap(({ content }) => content.details?.map ?? []) : []
-    const [refs, secrets, assets, recordings, monsters, maps, pictures] = await Promise.all([
+    const [refs, secrets, assets, recordings, monsters, maps, pictures, past] = await Promise.all([
         visibleRefs(viewer, rows.flatMap(({ content }, i) => [...links[i]!.entries, ...content.relations.map((relation) => relation.entryId), ...detailEntries(content.details)]), links.flatMap((link) => link.notes)),
         // O apelido pode ter virado secreto depois da publicação: o rótulo é conferido em toda leitura.
         viewer.owner ? undefined : targetSecrets(viewer.campaignId, rows.map(({ body }) => body)),
@@ -188,9 +192,11 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
         catalogNames(rows.flatMap(({ content }) => monstersOf(content.details).map((id) => ({ kind: "monster" as const, id })))),
         mapIds.length ? Maps.find({ campaignId: viewer.campaignId, status: "active", _id: { $in: mapIds } }).select({ name: 1 }).lean() : [],
         catalogImages(rows.map(({ body }) => body)),
+        rows.length ? JournalMoments.distinct("entryId", { ...momentsFor(viewer), entryId: { $in: rows.map(({ doc }) => String(doc._id)) } }) : [],
     ])
     const subjects = await loadSubjects(viewer, [...rows.map(({ doc }) => doc), ...refs.docs])
     const badges = new Map(refs.docs.map((doc) => [String(doc._id), mentionDto(viewer, doc, subjects)]))
+    const remembered = new Set(past.map(String))
     const mapNames = new Map(maps.map((map) => [String(map._id), map.name]))
 
     const detailsDto = (details: JournalDetails | null | undefined): JournalDetailsDto | null => {
@@ -248,6 +254,7 @@ export async function entryDtos(viewer: JournalViewer, docs: JournalEntryDoc[], 
                 if (source.kind === "play") return viewer.owner ? [{ ...sourceOf(source), link: campaignRoutes.analysis(viewer.campaignId, source.playId) }] : []
                 return recordings.has(source.recordingId) ? [{ ...sourceOf(source), link: recordingLink(viewer.campaignId, source.recordingId, source.at ?? null) }] : []
             }),
+            ...(remembered.has(id) ? { moments: true as const } : {}),
             timeline: content.timeline ? { order: content.timeline.order, label: content.timeline.label } : null,
             publishedAt: publicOf(doc)?.publishedAt ? new Date(publicOf(doc)!.publishedAt).toISOString() : null,
         }

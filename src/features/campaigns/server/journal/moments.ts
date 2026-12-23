@@ -10,7 +10,7 @@ import { analyses } from "../../models/session-analysis"
 import { missing } from "../access"
 import { sourceHeads } from "../analysis/source"
 import { publicText, secretNames } from "./blocks"
-import { assetsOf, entryDtos } from "./dto"
+import { assetsOf, entryDtos, momentsFor } from "./dto"
 import { entryChanged, findVisibleEntry, ownerTransaction } from "./entries"
 import type { JournalViewer } from "./visibility"
 
@@ -72,8 +72,8 @@ function todayRules(publication: JournalPublication, secrets: string[]): Journal
 
 export async function readMoments(viewer: JournalViewer, entryId: string): Promise<JournalMomentsDto> {
     const live = await findVisibleEntry(viewer, entryId)
-    const { campaignId, owner, memberId } = viewer
-    const rows = await JournalMoments.find({ campaignId, entryId, ...(owner ? {} : { closed: false, publication: { $ne: null }, readers: memberId }) })
+    const { campaignId, owner } = viewer
+    const rows = await JournalMoments.find({ ...momentsFor(viewer), entryId })
         .sort({ startedAt: -1 })
         .limit(MAX_SESSIONS)
         .lean<JournalMomentDoc[]>()
@@ -87,7 +87,7 @@ export async function readMoments(viewer: JournalViewer, entryId: string): Promi
     })
     const files = new Set(assetsOf(content))
     const entries = await entryDtos(viewer, shown.map(({ doc }) => doc))
-    const strip = ({ master: _master, ...entry }: JournalEntryDto): JournalEntryDto => ({ ...entry, attachments: entry.attachments.filter((file) => files.has(file.id)), images: entry.images.filter((file) => files.has(file.id)) })
+    const strip = ({ master: _master, moments: _moments, ...entry }: JournalEntryDto): JournalEntryDto => ({ ...entry, attachments: entry.attachments.filter((file) => files.has(file.id)), images: entry.images.filter((file) => files.has(file.id)) })
 
     // O jogador só fica sabendo das sessões cuja gravação ele pode abrir e das que têm uma época para ele.
     const heads = await sourceHeads(campaignId, (await analyses().find({ campaignId }).project<{ _id: string }>({ _id: 1 }).toArray()).map((row) => row._id))

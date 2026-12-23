@@ -88,6 +88,10 @@ describe("na época × hoje", () => {
         expect((await mirella()).draft.details!.bond).toBe("Aliada")
         expect(await bodies(U.A)).toEqual(await bodies())
         expect(JSON.stringify(await moments(U.A))).not.toContain('"master"')
+        const listed = async () => ((await read(journal("entries?kind=npc", "GET", undefined, { as: U.A }))) as { items: { moments?: true }[] }).items[0]!.moments
+        expect(await listed()).toBe(true)
+        await read(journal(`entries/${(await mirella())._id}/moments/hide`, "POST"))
+        expect(await listed()).toBeUndefined()
     })
 
     it("corrigir ou retirar um fato antigo vale também nas épocas posteriores", async () => {

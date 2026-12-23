@@ -66,7 +66,7 @@ export type SessionsOverview = {
     sessions: { recordingId: string; startedAt: number; version: number; publishedAt: number; title: string; summary: string }[]
     feats: { member: { id: string; name: string }; feats: { recordingId: string; title: string; objective: boolean }[] }[]
     hooks: { recordingId: string; section: "hook" | "mystery" | "quest"; text: string }[]
-    drafts?: { recordingId: string; startedAt: number; status: AnalysisStatus; pending: number }[]
+    drafts?: { recordingId: string; startedAt: number; /** Título da partida, que vem do plano. */ title: string; status: AnalysisStatus; pending: number }[]
 }
 /** Imagem que pode orientar uma ilustração: retrato de personagem ou NPC, ou anexo de um Local. */
 export type SceneReference = { id: string; name: string; kind: "character" | "npc" | "location" }

@@ -9,11 +9,12 @@ import { Skeleton } from "@/components/ui/opex/skeleton"
 import { analysisLabels, recapSections } from "../../analysis/constants"
 import { useAnalyzedSessions } from "../../hooks/useSessionAnalysis"
 import { campaignRoutes } from "../../routes"
+import { RegisterPlayButton } from "../closing/RegisterPlayButton"
 
 const day = (at: number) => new Date(at).toLocaleDateString("pt-BR")
 
 /** Aba Sessões (DND-103): análises publicadas, feitos por jogador e o que ficou em aberto. O mestre vê o que falta revisar. */
-export function JournalSessions({ campaignId }: { campaignId: string }) {
+export function JournalSessions({ campaignId, editable }: { campaignId: string; /** A campanha está em jogo. */ editable: boolean }) {
     const { data, isError, refetch } = useAnalyzedSessions(campaignId)
     if (isError) return <ErrorState title="Não foi possível carregar as sessões" onRetry={() => void refetch()} />
     if (!data) return <Skeleton className="h-64 w-full rounded-xl" aria-label="Carregando sessões" />
@@ -26,6 +27,11 @@ export function JournalSessions({ campaignId }: { campaignId: string }) {
     )
     return (
         <div className="space-y-6" data-testid="journal-sessions">
+            {data.owner && editable && (
+                <div className="flex justify-end">
+                    <RegisterPlayButton campaignId={campaignId} />
+                </div>
+            )}
             {!!data.drafts?.length && (
                 <GlassCard className="space-y-2 p-4">
                     <h3 className="font-semibold">Para revisar</h3>
@@ -33,7 +39,7 @@ export function JournalSessions({ campaignId }: { campaignId: string }) {
                         {data.drafts.map((d) => (
                             <li key={d.recordingId}>
                                 <Link className="text-primary hover:underline" href={href(d.recordingId)}>
-                                    Sessão de {day(d.startedAt)}
+                                    {d.title || "Sessão"} de {day(d.startedAt)}
                                 </Link>{" "}
                                 · {analysisLabels[d.status]}
                                 {d.pending > 0 && ` · ${d.pending} ${d.pending === 1 ? "pendente" : "pendentes"}`}
@@ -59,7 +65,7 @@ export function JournalSessions({ campaignId }: { campaignId: string }) {
                     ))}
                 </ul>
             ) : (
-                <EmptyState icon={ScrollText} title="Nenhuma sessão publicada" description={data.owner ? "Revise e publique a análise de uma sessão gravada para ela aparecer aqui." : "As análises aparecem aqui quando o mestre publicar."} />
+                <EmptyState icon={ScrollText} title="Nenhuma sessão publicada" description={data.owner ? "Revise e publique uma sessão para ela aparecer aqui. Sem gravação, registre o que aconteceu." : "As análises aparecem aqui quando o mestre publicar."} />
             )}
             {data.feats.length > 0 && (
                 <section className="space-y-3" aria-label="Feitos por jogador">
