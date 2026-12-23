@@ -83,7 +83,7 @@ export const alertLabels = {
     ambiguous: "Mais de um registro possível",
     divergent: "Diverge do diário",
     changed: "O diário mudou depois da proposta",
-    unpublished: "Cita alguém que ainda não foi publicado",
+    unpublished: "Cita alguém que os jogadores ainda não conhecem",
     secret: "Contém um apelido secreto",
 } as const
 export type AnalysisAlert = keyof typeof alertLabels

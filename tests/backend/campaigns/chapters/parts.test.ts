@@ -63,13 +63,20 @@ describe("preparar o capítulo de novo", () => {
     })
 })
 
+/** Entradas marcadas "Já aconteceu na história". */
+const LIVED = new Set([ENTRY])
+
 describe("onde cada parte está no plano", () => {
     const base = plan(add("cap", "chapter", null, { brief: [block("igual"), block("mudou", { text: "do mestre" })] }), add("m", "milestone", "cap"), add("vivido", "milestone", "cap", { entryId: ENTRY }))
     const approved = (name: string, over: Partial<ChapterPart> = {}) => part(name, { status: "approved", update: { segments: [seg("nova")] }, last: blockMark(block(name)), ...over })
     const parts = [part("nova"), approved("igual"), approved("mudou"), approved("tirada"), approved("m", { kind: "milestone", section: null, last: milestoneMark(node(base, "m")) }), approved("vivido", { kind: "milestone", section: null })]
 
     it("reconhece igual, mudada, tirada e vivida", () => {
-        expect([...placesOf(parts, base, P("cap")).values()]).toEqual(["new", "same", "changed", "removed", "same", "lived"])
+        expect([...placesOf(parts, base, P("cap"), LIVED).values()]).toEqual(["new", "same", "changed", "removed", "same", "lived"])
+    })
+
+    it("o vínculo com uma entrada desmarcada não conta como vivido", () => {
+        expect(placesOf(parts, base, P("cap"), new Set()).get(P("vivido"))).not.toBe("lived")
     })
 
     it("a atualização só entra sozinha onde não há texto do mestre", () => {
@@ -84,7 +91,7 @@ describe("onde cada parte está no plano", () => {
 
     it("a prévia lista só o que muda e segura a ficha com homônimo", () => {
         const cast = [part("duque", { kind: "npc", section: null, target: null }), part("guilda", { kind: "faction", section: null }), part("torre", { kind: "location", section: null, target: `entry:${ENTRY}` })]
-        const preview = previewChapter(base, P("cap"), [...parts, ...cast], [{ id: P("s"), title: "S", summary: "", covers: [P("nova")] }])
+        const preview = previewChapter(base, P("cap"), [...parts, ...cast], [{ id: P("s"), title: "S", summary: "", covers: [P("nova")] }], LIVED)
         expect(preview.blocked).toEqual([P("duque")])
         expect(preview.changes).toEqual([`use:${P("duque")}`, `sheet:${P("guilda")}`, `use:${P("torre")}`, `add:${P("nova")}`, `update:${P("igual")}`, `update:${P("m")}`, `session:${P("s")}`])
         expect(preview.counts).toEqual({ sheets: 1, added: 1, updated: 2, sessions: 1 })
@@ -93,7 +100,7 @@ describe("onde cada parte está no plano", () => {
     it("trocar só a ordem das sessões também é mudança", () => {
         const session = { minutes: null, size: null, covers: [] }
         const divided = plan(add("cap", "chapter"), ...["s1", "s2", "s3"].map((name) => add(name, "session", "cap", { session })))
-        const order = (...names: string[]) => previewChapter(divided, P("cap"), [], names.map((name) => ({ id: P(name), title: name, summary: "", covers: [] }))).changes
+        const order = (...names: string[]) => previewChapter(divided, P("cap"), [], names.map((name) => ({ id: P(name), title: name, summary: "", covers: [] })), LIVED).changes
         expect(order("s1", "s2", "s3")).toEqual([])
         expect(order("s2", "s1", "s3")).toEqual([`session:${P("s1")}`])
         expect(order("s3", "s1", "s2")).toEqual([`session:${P("s1")}`, `session:${P("s2")}`])
@@ -105,7 +112,7 @@ describe("onde cada parte está no plano", () => {
         const session = { minutes: null, size: null, covers: [] }
         const choice = { conditions: [], choices: [{ id: P("op"), text: "Voltar", entryIds: [], targetId: P("s2") }], consequences: [] }
         const linked = (...more: Parameters<typeof plan>) => plan(add("cap", "chapter"), add("s1", "session", "cap", { session }), add("s2", "session", "cap", { session }), add("dentro", "milestone", "cap"), add("fora", "chapter"), add("marco", "milestone", "fora"), ...more)
-        const tied = (content: ReturnType<typeof plan>) => previewChapter(content, P("cap"), [], [{ id: P("s1"), title: "s1", summary: "", covers: [] }]).tied
+        const tied = (content: ReturnType<typeof plan>) => previewChapter(content, P("cap"), [], [{ id: P("s1"), title: "s1", summary: "", covers: [] }], LIVED).tied
         expect(tied(linked(connect("s1", "s2"), update("dentro", { requires: [all("s2")] })))).toEqual([])
         expect(tied(linked(connect("s1", "fora")))).toEqual([])
         expect(tied(linked(update("fora", { requires: [all("s2")] })))).toEqual([{ session: "s2", by: "fora" }])
@@ -119,7 +126,7 @@ describe("unidades das sessões", () => {
         const base = plan(add("cap", "chapter"), add("v", "milestone", "cap", { entryId: ENTRY }))
         const milestone = (name: string, order: number, parent: string | null, over: Partial<ChapterPart> = {}) => part(name, { kind: "milestone", section: null, machine: content(name, { order, parent: parent && P(parent) }), ...over })
         const parts = [milestone("solto", 0, null), milestone("fim-a", 1, "a"), part("b", { machine: content("b", { order: 2 }) }), part("a", { machine: content("a", { order: 1, minutes: 45 }) }), milestone("v", 0, "a", { status: "approved" }), part("abertura", { section: "opening" })]
-        const units = unitsOf(parts, placesOf(parts, base, P("cap")))
+        const units = unitsOf(parts, placesOf(parts, base, P("cap"), LIVED))
         expect(units.map((unit) => unit.id)).toEqual(["a", "fim-a", "b", "solto"].map(P))
         expect(units[0]!.minutes).toBe(45)
     })
@@ -141,7 +148,7 @@ describe("unidades das sessões", () => {
     it("o que o mestre pôs numa sessão dele, ou numa que já começou, não muda de lugar", () => {
         const estimate = { minutes: null, size: null, covers: [{ id: P("sit"), minutes: null }] }
         const base = plan(add("cap", "chapter", null, { brief: [block("sit")] }), add("dele", "session", "cap"), add("m1", "milestone", "dele"), add("ia", "session", "cap", { session: { ...estimate, covers: [] } }), add("m2", "milestone", "ia"), add("jogada", "session", "cap", { entryId: ENTRY, session: estimate }))
-        const held = heldUnits(base, P("cap"))
+        const held = heldUnits(base, P("cap"), LIVED)
         expect([held.has(P("m1")), held.has(P("m2")), held.has(P("sit"))]).toEqual([true, false, true])
     })
 })
@@ -151,7 +158,7 @@ describe("os outros capítulos", () => {
 
     it("impactos dizem o motivo e se o capítulo já foi aprofundado, sem mudar o plano", () => {
         const before = JSON.stringify(base)
-        const impacts = impactsOf(base, P("um"), new Set([ENTRY]), [{ chapterId: P("quatro"), reason: "O duque foge." }, { chapterId: "outro", reason: "x" }])
+        const impacts = impactsOf(base, P("um"), new Set([ENTRY]), LIVED, [{ chapterId: P("quatro"), reason: "O duque foge." }, { chapterId: "outro", reason: "x" }])
         expect(impacts).toMatchObject([
             { title: "dois", prepared: true, entries: [ENTRY] },
             { title: "tres", prepared: false, reasons: ["“m3” depende de “m1”."] },

@@ -218,7 +218,7 @@ export function JournalBody({ campaignId, mentions, images, catalogImages, entry
                     open
                     onOpenChange={(open) => !open && setRevealing(null)}
                     title="Revelar este trecho?"
-                    description={entry.master?.published ? "Quem já lê esta entrada passa a ver o trecho agora. As outras edições do rascunho continuam só com você." : "A entrada ainda não foi publicada: o trecho aparece para o grupo quando você publicar."}
+                    description={entry.master?.visibility.mode === "master" ? "Só você vê esta entrada: o trecho aparece para os jogadores quando você mudar quem vê." : "Quem já lê esta entrada passa a ver o trecho agora."}
                     confirmLabel="Revelar"
                     pending={isPending}
                     onConfirm={() =>
@@ -226,7 +226,7 @@ export function JournalBody({ campaignId, mentions, images, catalogImages, entry
                             { id: entry.id, revision: revision!, action: { action: "reveal", blockId: revealing } },
                             {
                                 onSuccess: (result) => {
-                                    if (entry.master?.published && !result.published) toast.info("O trecho ainda não está na versão publicada. Publique a correção para o grupo ver.")
+                                    if (entry.master?.pending && !result.shown) toast.info("O trecho não está no texto que os jogadores leem. Salve a entrada para eles verem.")
                                     else toast.success("Trecho revelado.")
                                 },
                                 onError: toastJournalConflict,

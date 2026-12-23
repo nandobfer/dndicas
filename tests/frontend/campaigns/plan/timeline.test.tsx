@@ -43,7 +43,7 @@ const holdPost = (answer: (url: string, body: { commands: PlanCommand[] }) => un
 
 const me = { id: "m1", userId: "u-ana", role: "owner" as const, name: "Ana", primaryColor: "#8b5cf6", avatarUrl: null }
 const campaign = { id: "c1", me, members: [me], name: "Brumas", ownerName: "Ana", system: "dnd", description: "", accessVersion: 1, status: "active", updatedAt: "", coverUrl: null } as Campaign
-const fact = (n: number, title: string): PlanFactDto => ({ entryId: E(n), kind: "chapter", title, excerpt: "", label: "", refs: [] })
+const fact = (n: number, title: string): PlanFactDto => ({ entryId: E(n), kind: "chapter", title, excerpt: "", label: "", refs: [], masterOnly: false })
 
 let server: CampaignPlanDto
 let location: PreparationLocation
@@ -405,7 +405,7 @@ describe("Linha do tempo — painel", () => {
 })
 
 describe("Linha do tempo — vivido e versões", () => {
-    it("liga um fato publicado a um item, que passa a contar como acontecido", async () => {
+    it("liga o que já aconteceu a um item, que passa a contar como acontecido", async () => {
         server.facts = [fact(9, "A noite na taverna")]
         await open()
         fireEvent.click(screen.getByRole("button", { name: /Vivido fora do plano/ }))
@@ -417,6 +417,24 @@ describe("Linha do tempo — vivido e versões", () => {
         await waitFor(() => expect(row("Taverna").getAttribute("aria-label")).toContain("Aconteceu"))
         expect(screen.queryByTestId("timeline-loose-facts")).toBeNull()
         expect(node(server, "Taverna").status).toBe("prepared")
+    })
+
+    it("item ligado a uma entrada que não aconteceu deixa marcar sem abrir o diário", async () => {
+        const content = applyPlan(server, [{ type: "update", id: P("Navio"), changes: { entryId: E(9) } } as PlanCommand])
+        server = { ...server, ...content }
+        const answer = http.get.getMockImplementation()!
+        http.get.mockImplementation(async (url: string) => (url === `/campaigns/c1/journal/entries/${E(9)}` ? ok({ id: E(9), master: { revision: 6 } }) : answer(url)))
+        const write = http.post.getMockImplementation()!
+        http.post.mockImplementation(async (...args: Parameters<typeof write>) => {
+            if (!String(args[0]).endsWith("/happened")) return write(...args)
+            server = { ...server, facts: [fact(9, "A travessia")] }
+            return ok({})
+        })
+        await open(`item=${P("Navio")}`)
+        expect(row("Navio").getAttribute("aria-label")).not.toContain("Aconteceu")
+        fireEvent.click(await screen.findByRole("button", { name: "Marcar como aconteceu" }))
+        await waitFor(() => expect(row("Navio").getAttribute("aria-label")).toContain("Aconteceu"))
+        expect(posts()[0]).toMatchObject({ url: `/campaigns/c1/journal/entries/${E(9)}/happened`, body: { happened: true }, headers: { "If-Match": "6" } })
     })
 
     it("abre uma versão só para leitura e restaura com confirmação", async () => {
@@ -432,7 +450,7 @@ describe("Linha do tempo — vivido e versões", () => {
         expect(rows()).toEqual(["Rascunho"])
     })
 
-    it("na versão antiga, o que está publicado continua como acontecido mesmo fora dos fatos do plano atual", async () => {
+    it("na versão antiga, o que aconteceu continua como acontecido mesmo fora dos fatos do plano atual", async () => {
         const answer = http.get.getMockImplementation()!
         http.get.mockImplementation(async (url: string) => (url.endsWith("/plan/versions/1") ? ok({ version: 1, kind: "original", name: "", createdAt: "2026-12-01T12:00:00Z", counts: { chapter: 1 }, ...plan(add("Pacto", "chapter", null, { entryId: E(9) })), facts: [fact(9, "O pacto")], entries: [], scenes: [], images: [] }) : answer(url)))
         await open()

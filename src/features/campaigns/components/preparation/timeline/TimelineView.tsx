@@ -269,7 +269,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
                 if (!chapter || !picking) return
                 const next = new Set(picking)
                 if (next.delete(chapter.id)) return setPicking(next)
-                if (!canPrepare(chapter)) return void toast.info(`“${chapter.title}” já aconteceu e não pode ser preparado.`)
+                if (!canPrepare(chapter, model.facts)) return void toast.info(`“${chapter.title}” já aconteceu e não pode ser preparado.`)
                 if (runs.get(chapter.id)?.state === "running") return void toast.info(`“${chapter.title}” já está sendo preparado.`)
                 if (next.size >= CHAPTER_LIMITS.batch) return void toast.info(`Prepare até ${CHAPTER_LIMITS.batch} capítulos por vez.`)
                 setPicking(next.add(chapter.id))
@@ -277,7 +277,7 @@ function Timeline({ campaign, navigation, data, plan, active }: { campaign: Camp
             growth,
             target: list.pacing?.minutes ?? null,
         }
-    }, [viewing, list, editable, openReview, picking, model.tree, growth, setSetup, setPicking])
+    }, [viewing, list, editable, openReview, picking, model.tree, model.facts, growth, setSetup, setPicking])
 
     const [leaving, setLeaving] = useUnsavedGuard(drafts.size > 0 || parts.size > 0)
 

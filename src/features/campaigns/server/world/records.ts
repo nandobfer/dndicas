@@ -101,14 +101,12 @@ export async function worldCounts(viewer: JournalViewer): Promise<Record<WorldKi
     return Object.fromEntries(WORLD_KINDS.map((kind) => [kind, rows.find((row) => row._id === kind)?.count ?? 0])) as Record<WorldKind, number>
 }
 
-const PUBLICATION_FILTER = { private: { publication: null }, changed: { publication: { $ne: null }, dirty: true }, published: { publication: { $ne: null }, dirty: false } } as const
-
-export async function listRecords(viewer: JournalViewer, { kind, status, publication, q, cursor }: WorldFilters): Promise<WorldPage> {
+export async function listRecords(viewer: JournalViewer, { kind, status, audience, q, cursor }: WorldFilters): Promise<WorldPage> {
     const filter: QueryFilter<JournalEntryDoc> = {
         ...base(viewer),
         kind: kind ?? { $in: [...WORLD_KINDS] },
         ...(status ? { "draft.status": status } : {}),
-        ...(publication ? PUBLICATION_FILTER[publication] : {}),
+        ...(audience ? { "visibility.mode": audience } : {}),
         ...(q ? { "draft.search": { $regex: foldAccents(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") } } : {}),
     }
     const [docs, counts] = await Promise.all([

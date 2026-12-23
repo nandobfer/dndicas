@@ -78,7 +78,9 @@ export const addCharacter = (name: string) => read(characters("", "POST", { oper
 export const entryInput = (over: Record<string, unknown> = {}) => ({ kind: "npc", title: "Duque Varn", body: "Senhor da ponte.", ...over })
 export const addEntry = (over: Record<string, unknown> = {}, options: Options = {}) => read(journal("entries", "POST", entryInput(over), options), 201) as Promise<{ id: string; revision: number }>
 export const editEntry = (id: string, revision: number, over: Record<string, unknown> = {}, status = 200) => read(journal(`entries/${id}`, "PATCH", entryInput(over), { rev: revision }), status)
-export const publishEntry = (id: string, revision: number) => read(journal(`entries/${id}/publish`, "POST", { correction: "" }, { rev: revision })) as Promise<{ revision: number }>
+export const party = { mode: "party", memberIds: [] }
+/** Marca "Já aconteceu na história". */
+export const happen = (id: string, revision: number, happened = true) => read(journal(`entries/${id}/happened`, "POST", { happened }, { rev: revision })) as Promise<{ revision: number }>
 export const record = (id: string) => read(prep(`records/${id}`)) as Promise<WorldRecordDto & { incoming: { entryId: string; title: string; label: string }[] }>
 export const recordTitles = async (query = "") => ((await read(prep(`records${query}`))) as { items: WorldRecordDto[] }).items.map((item) => item.entry.title)
 export const link = (kind: "npc" | "character", id: string, entry: { id: string; revision: number } | null = null, options: Options = {}) => prep("links", "POST", { subject: { kind, id }, entry }, options)

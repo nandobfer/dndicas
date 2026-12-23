@@ -28,7 +28,7 @@ import { corridor } from "../barrier-fixture"
 import { pdf } from "../materials/files"
 import { files } from "../materials/mocks"
 import { add, P, plan } from "../plan/build"
-import { caller, op, read, setupWorld, world, type Handler } from "../world/fixture"
+import { addEntry, caller, editEntry, happen, journal, op, party, read, setupWorld, world, type Handler } from "../world/fixture"
 import { state, U } from "../world/mocks"
 
 const ai = vi.hoisted(() => ({ available: true, price: 0.01 as number | null, generate: vi.fn() }))
@@ -287,6 +287,27 @@ describe("jogadores", () => {
     it("a imagem “Só mestre” não é compartilhada sem confirmação", async () => {
         const { id } = await addImage("Segredo", { exposure: "master", revision: 1 })
         expect((await read(media(`${id}/shares`, "POST", { recipients: "all" }), 409)).code).toBe("MASTER_ONLY")
+    })
+    it("a imagem “Só mestre” não chega aos jogadores pelo diário, e liberá-la destrava", async () => {
+        const { id } = await addImage("Segredo", { exposure: "master", revision: 1 })
+        const body = { title: "Porta", body: "Um corredor.", attachments: [id] }
+        // Só para o mestre, a imagem pode ficar na entrada.
+        const entry = await addEntry({ ...body, visibility: { mode: "master", memberIds: [] } })
+        expect((await editEntry(entry.id, entry.revision, { ...body, visibility: party }, 400)).code).toBe("MASTER_ONLY")
+        await read(journal(`entries/${entry.id}`, "GET", undefined, { as: U.A }), 404)
+        await read(api("exposure", "POST", { target: "image", id, exposure: "players" }))
+        const shown = await editEntry(entry.id, entry.revision, { ...body, visibility: party })
+        // Marcar depois avisa que já está à vista e não impede salvar o resto da entrada.
+        expect(await read(api("exposure", "POST", { target: "image", id, exposure: "master" }))).toEqual({ exposure: "master", shown: true })
+        await editEntry(entry.id, shown.revision, { ...body, body: "Um corredor longo.", visibility: party })
+    })
+    it("a cena que já aconteceu não é mais preparada", async () => {
+        const entry = await addEntry({ kind: "event", title: "O duque caiu" })
+        await CampaignPlans.updateOne({ campaignId: world.id, "nodes.id": CRYPT }, { $set: { "nodes.$.entryId": entry.id } })
+        expect((await place()).played).toBe(false)
+        await happen(entry.id, entry.revision)
+        expect((await place()).played).toBe(true)
+        await start([CRYPT], null, 409)
     })
     it("a decisão vale para o mapa e para a imagem do lugar, e o recorte de um segredo nasce “Só mestre”", async () => {
         const secret = await addMap("Cripta", { exposure: "master" })

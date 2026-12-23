@@ -29,44 +29,79 @@ Alterar essas peças exige rodar os testes do Diário Maddox (`tests/frontend/ma
 ## Modelo (`models/journal.ts`)
 
 - `campaign_journal_entries`: `kind` (chapter, character, npc, location, faction, quest, item, event, encounter, relation, reference, clue, secret),
-  `draft` (cópia de trabalho do mestre), `publication` (snapshot lido pelos jogadores, com `version`/`publishedAt`),
-  `visibility {mode: party|members|master, memberIds}`, `revision`, `dirty`, `deletedAt` (exclusão lógica), `operation`
+  `draft` (o texto do mestre), `publication` (a cópia limpa que os jogadores leem, refeita a cada gravação, com `version`/`publishedAt`),
+  `visibility {mode: party|members|master, memberIds}`, `happened`, `revision`, `dirty`, `deletedAt` (exclusão lógica), `operation`
   (idempotência). O conteúdo tem `status`, `title`, `body` (Markdown), `tags`, `relations`, `attachments` (ids da Biblioteca
-  da campanha), `subject` (personagem/NPC), `aliases` (`{name, secret}`; o secreto sai da lista, da busca e do texto ao publicar, DND-103), `sources` (`{kind: "recording", recordingId, at, lineId}` — extensível para
+  da campanha), `subject` (personagem/NPC), `aliases` (`{name, secret}`; o secreto sai da lista, da busca e do texto da cópia, DND-103), `sources` (`{kind: "recording", recordingId, at, lineId}` — extensível para
   conquistas no futuro), `timeline` e `search` (texto sem acento).
   `draft.catalog` (origem no catálogo, DND-124) é privado: nunca entra em `publication` nem nas versões, e restaurar
   mantém a origem atual. Cada ficha se vincula
   a uma única entrada (409 `SUBJECT_LINKED`).
-  A publicação guarda o próprio `kind` e uma cópia do retrato do vínculo: mudar o tipo no rascunho ou o NPC na preparação só
-  chega ao jogador ao publicar de novo. O vínculo (`subject`) é só do mestre (DND-124): até a existência da ficha pode revelar
+  A cópia guarda o próprio `kind` e um arquivo próprio do retrato do vínculo (`portraitSource` diz de que imagem ele veio). O vínculo (`subject`) é só do mestre (DND-124): até a existência da ficha pode revelar
   quem é. O jogador recebe apenas o retrato, em `portraitUrl`, salvo quando o nome da ficha é apelido secreto.
 - `draft.details` / `publication.details` (DND-125): campos próprios por tipo, em `journal/details.ts` (NPC e personagem: local,
   relação com o grupo, motivação, interpretação; facção: motivação (DND-128); missão: etapas, recompensa, importância (`scope`, DND-129); item: raridade, posse; local: mapa; encontro:
-  participantes). Cada campo nasce só do mestre; a publicação leva apenas os que estão em `details.shared`, e o mapa nunca.
+  participantes). Cada campo nasce só do mestre; a cópia dos jogadores leva apenas os que estão em `details.shared`, e o mapa nunca.
 - `refs`: ids das entradas citadas no texto, para a "última aparição".
 - `images`: ids dos anexos e das imagens do texto. A galeria e a contagem do resumo consultam este campo, sem ler o corpo, e conferem
   na biblioteca quais são imagens prontas da campanha. Quem grava corpo ou anexos grava também `bodyIndex` (`search`, `refs`,
   `images`). A migração `journal-entry-refs` preenche `refs` e `images` onde faltam.
-- `publication.sealed`: só do mestre. É o texto publicado com os blocos ainda ocultos, de onde "Revelar" parte.
-- `campaign_journal_entry_versions`: um registro por publicação, com `correction` (nota da correção). A numeração segue o
-  histórico e não reinicia ao despublicar.
+- `publication.sealed`: só do mestre. É o texto que os jogadores leem com os blocos ainda ocultos, de onde "Revelar" parte numa entrada pendente.
+- `campaign_journal_entry_versions`: o texto **anterior** a cada salvamento do mestre que muda o conteúdo, até 50 por entrada
+  (`JOURNAL_LIMITS.versions`; as mais antigas saem). Restaurar também guarda o texto de agora. `correction` só existe nas de antes da DND-153.
 - `campaign_journal_state`: situação atual da campanha (cena, local, situação, decisão pendente), rascunho + publicado para o grupo.
 - `campaign_journal_notes`: notas pessoais (`memberId`, `entryId?`, `sharedWithMaster`).
+
+## Salvar já vale (DND-153)
+
+Não existe publicar entrada por entrada. O único controle é **Quem vê** (`visibility`), e toda entrada nasce "Só mestre".
+
+- **O jogador nunca lê o `draft`**: ele tem apelidos secretos, blocos do mestre, detalhes não marcados, a origem no catálogo e a
+  ficha. `nextPublication` (`server/journal/publication.ts`) monta a cópia limpa na mesma transação de **toda** gravação: criar,
+  editar, restaurar, blocos, vincular ficha, renomear ficha, análise, estruturação e capítulos. Um caminho novo de escrita passa por ela,
+  de preferência por `createEntryIn`/`updateEntryIn`. "Só mestre" = `publication: null`.
+- Não dá para limpar com segurança (apelido secreto no título, bloco malformado): 400 só se a entrada for de jogadores. "Só mestre"
+  salva sempre.
+- **Pendente** (`dirty`, `master.pending`): os jogadores ainda leem o texto anterior. Só acontece quando quem escreveu não foi o mestre
+  ao salvar: entradas publicadas com alterações antes da DND-153, ficha ligada a uma entrada de outro título, nome de ficha que a limpeza
+  recusa e nome ou retrato trocado pelo **jogador** na própria ficha. Abrir e salvar resolve, mesmo sem mudar nada. O mestre vê o selo
+  "Jogadores ainda leem o texto anterior" na entrada; não há filtro nem lista disso.
+- **Aprovar uma proposta da estruturação** (`review: true`) vale na hora numa entrada visível, sem os segredos e avisando quem a lê. O retrato
+  não muda. Numa entrada pendente, `approvedDraft` (`server/journal/approval.ts`) leva aos jogadores só o que a proposta mudou, por cima do
+  que eles já leem, e ela continua pendente: aprovar não libera o que o mestre não salvou. Se a limpeza recusar, se a
+  cópia limpa passar do limite de tamanho ou se não der para saber em que ponto do texto deles a mudança entra (parágrafo repetido,
+  ou a mesma frase em outra seção), nada chega a eles. O
+  trecho é procurado primeiro pela seção, com a hierarquia inteira de títulos: mover outra seção sem salvar não atrapalha.
+  Se a sequência de parágrafos vizinhos, repetidos ou não, apontar para outra seção (blocos trocados de lugar), nada muda.
+  Vizinho que só está repetido, e continua nas mesmas outras seções nos dois textos, não conta como troca. Seção que só mudou
+  de título é reconhecida pelos parágrafos dela, sob o mesmo título de cima, se não houver empate nem parágrafo que tenha
+  ido para outra seção (o que a outra já tinha nos dois textos é só repetição; se não der
+  para saber qual ela é nos dois, conta como troca). Títulos vêm da leitura do Markdown. O
+  compartilhamento dos detalhes é o da cópia que eles leem (`publication.sharedFields`), não o marcado depois sem salvar: a proposta é
+  montada também sobre `readersInput`.
+- **Já aconteceu na história** (`happened`, só do mestre): marca própria, independente de quem vê. É o que o
+  [plano](campaign-timeline.md) conta como acontecido. Nasce ligada em capítulo, acontecimento e item com cronologia criados no Diário ou vindos da
+  análise de uma sessão; no Mundo, no `@`, na estruturação e nos capítulos nasce desligada. Salvar sem informar mantém o valor.
+- **Retrato**: `syncPortrait` copia o arquivo depois do commit e só quando a imagem de origem muda. Virar "Só mestre" apaga a cópia. Se
+  falhar, a entrada fica sem retrato para os jogadores, o cartão avisa o mestre (`portraitFailed`) e salvar de novo tenta outra vez.
+- Mudança que não altera o que os jogadores leem nem quem lê não os avisa e mantém `publishedAt` (a ordem da lista deles).
+- Migração `journal-live-entries` (a cada boot, idempotente, sem mexer em `updatedAt`): a nunca publicada marcada para jogadores
+  vira "Só mestre", com a revisão somada para um editor aberto antes do deploy receber 409; a publicada com alterações fica pendente;
+  `happened` começa ligado no que o plano já contava.
 
 ## Regra única de leitura (`server/journal/visibility.ts`)
 
 `journalVisibilityFilter(viewer)` entra no próprio filtro Mongo de toda leitura (lista, detalhe, busca, contagens,
 cronologia, galeria, anexos, relações, links e ferramentas do agente):
 
-- mestre: tudo que não foi excluído, inclusive rascunhos;
+- mestre: tudo que não foi excluído;
 - jogador: `publication != null`, `deletedAt == null` e (`party` ou `members` contendo o seu `memberId`). `master` nunca.
 
-O DTO do jogador (`dto.ts`) sai de lista explícita de campos a partir de `publication`; o `master` (visibilidade, `dirty`,
-versão e `revision`) só vai para o mestre. Links `#diario:<tipo>:<id>` e relações para algo invisível viram texto puro no servidor;
+O DTO do jogador (`dto.ts`) sai de lista explícita de campos a partir de `publication`; o `master` (visibilidade, `pending`,
+`happened` e `revision`) só vai para o mestre. Links `#diario:<tipo>:<id>` e relações para algo invisível viram texto puro no servidor;
 os trechos (busca, cronologia, notas e ferramentas) e o
 índice `search` são montados sem o destino dos links internos. Fontes gravadas só aparecem se a sessão puder ser aberta pelo
-leitor. Mudar a visibilidade vale na hora também para a
-versão publicada. Sair ou ser removido da campanha faz `$pull` do `memberId` em `visibility.memberIds` na mesma transação
+leitor. Sair ou ser removido da campanha faz `$pull` do `memberId` em `visibility.memberIds` na mesma transação
 (voltar por convite não devolve as concessões).
 
 ## Texto, blocos e menções (DND-125)
@@ -85,18 +120,18 @@ O corpo continua uma string Markdown. `journal/blocks.ts` é a gramática (módu
 | Tarefas, tabela | GFM |
 
 - **Privacidade.** `publicText` (`server/journal/blocks.ts`) retira os blocos ocultos antes de gerar corpo, busca e `refs`, e
-  recusa a publicação (400 `HIDDEN_BLOCK`) se sobrar um marcador. Toda leitura nova do texto publicado parte de `publication`,
-  nunca de `draft` nem de `sealed`. Anexo citado em bloco oculto (ou em definição e nota de rodapé que só ele usa) sai da publicação, da galeria e da rota de
+  recusa salvar para jogadores (400 `HIDDEN_BLOCK`) se sobrar um marcador. Toda leitura nova dos jogadores parte de `publication`,
+  nunca de `draft` nem de `sealed`. Anexo citado em bloco oculto (ou em definição e nota de rodapé que só ele usa) sai da cópia, da galeria e da rota de
   arquivos, a menos que a imagem apareça mesmo no texto visível (`bodyImages`): o código dela solto no texto ou num link não conta.
   Definições (`[x]: …`, notas de rodapé) que o texto visível não cita saem junto, e definição sem uso não conta como imagem.
   Definição repetida sai junto com o bloco: ela não pode passar a valer porque a primeira estava no trecho oculto.
   Destinos e marcadores são decididos pelo que o parser leu, nunca por busca literal no Markdown: escapes e entidades também valem.
-- **Revelar e ocultar** mudam só o bloco na publicação; as outras edições do rascunho esperam "Publicar correção". Tarefa
-  marcada na leitura muda só o rascunho. Tudo com `If-Match`.
-- **Apelido secreto** usado como rótulo vira o título publicado do alvo. Se for o apelido da própria entrada, o link cai junto.
-- **Alvo que o leitor não vê** vira texto. `master.unseen` lista esses nomes na confirmação de publicação.
+- **Revelar, ocultar e marcar tarefa** valem na hora. Numa entrada pendente, revelar e ocultar partem de `sealed`, sem levar junto o
+  texto que ainda espera, e a tarefa fica para quando o mestre salvar. `shown` na resposta diz se chegou aos jogadores. Tudo com `If-Match`.
+- **Apelido secreto** usado como rótulo vira o título que os jogadores veem do alvo. Se for o apelido da própria entrada, o link cai junto.
+- **Alvo que o leitor não vê** vira texto. `master.unseen` lista esses nomes, e o editor avisa ao salvar.
 - **Ao salvar** (`normalizeBody`): referência nova que não existe na campanha ou no catálogo (`catalogEntities`, tipo e id) vira
-  texto, com aviso; no catálogo, rótulo diferente do nome vira o nome. A que já estava no rascunho fica, mesmo apagada.
+  texto, com aviso; no catálogo, rótulo diferente do nome vira o nome. A que já estava no texto fica, mesmo apagada.
 - **Notas e situação atual** aceitam menções, tarefas e tabelas, mas o servidor recusa blocos do mestre ali.
 - **Identificar nomes** (DND-128): o mestre pede ao editor os nomes citados que ainda não são links, escolhe os homônimos e aplica. Ver
   [estruturação](campaign-structure.md#identificar-nomes).
@@ -112,14 +147,14 @@ autor não vê.
 ## API (`/api/campaigns/[id]/journal/[[...path]]` → `server/journal/route.ts`)
 
 `summary`, `entries` (GET com `kind`, `status`, `cursor`; POST com `X-Operation`), `entries/:id` (GET, PATCH, DELETE),
-`entries/:id/{draft,publish,unpublish,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `timeline`, `gallery`,
+`entries/:id/{draft,happened,versions,versions/:v/restore,attachments/:assetId,portrait,preview,blocks}`, `mentions?q=&kind=`, `timeline`, `gallery`,
 `subjects`, `search?q=` (2–80 caracteres), `state` (GET, PUT), `state/publish`, `notes`, `notes/:id`.
 Escritas usam `If-Match` (revisão; 409 em conflito), transação e auditoria `EntradaDiarioCampanha`/`NotaDiarioCampanha`
 sem título nem corpo. Arquivos: `private, no-store`, revalidação depois de abrir o objeto (acesso revogado = 404 e o
 corpo é descartado).
 
 Tempo real: `campaigns.journal.changed` com só `{campaignId}`, nos canais `private-campaigns-u-{userId}` dos afetados
-(rascunho → só o mestre; publicação/visibilidade → destinatários atuais e os que perderam acesso; nota → autor, e o mestre
+(só o que é do mestre → só ele; o que os jogadores leem ou quem vê → destinatários atuais e os que perderam acesso; nota → autor, e o mestre
 se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaignId, "journal"]`.
 
 ## UI (`components/journal/`)
@@ -130,9 +165,9 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
   Cronologia, Galeria, Personagens, NPCs, Locais, Facções, Missões, Itens, Anotações (evento/relação/referência/pista/segredo), Minhas
   notas (Notas para o mestre), Sessões (análises publicadas, feitos e ganchos, DND-103). Situação atual e missões ativas no painel lateral.
 - Mestre: `JournalEntryEditor` (`GlassModal`, `GlassSelector` de visibilidade, `Checkbox` por jogador, relações, anexos,
-  fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. Publicar,
-  publicar correção, despublicar, versões (restaurar no rascunho) e excluir. Conflito (409) nessas confirmações mantém o
-  diálogo e a nota, e o botão passa a "Carregar a versão atual" antes de confirmar de novo.
+  fontes, cronologia), 409 mantém o texto e oferece "Usar a versão atual como base", descarte pede confirmação. "Salvar" vale na hora e a
+  dica abaixo de "Quem vê" diz para quem. Versões anteriores (restaurar) e excluir têm confirmação. Conflito (409) nelas mantém o
+  diálogo, e o botão passa a "Carregar a versão atual" antes de confirmar de novo.
 - **Editor visual** (`editor/`, carregado sob demanda por `JournalMarkdownEditor`): TipTap sobre o conversor próprio
   `journal/markdown-doc.ts`. Bloco de primeiro nível que não mudou volta idêntico; HTML cru ou sintaxe sem representação vira
   "Trecho mantido como texto". Não troque pelo `@tiptap/markdown`: ele usa outro parser e descarta o que não conhece. Se o
@@ -165,13 +200,13 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 - Ferramentas `read` (`server/journal/agent-tools.ts`): `search_campaign_journal`, `get_campaign_journal_entry`,
   `list_campaign_journal`, `get_campaign_state`, `search_campaign_transcripts`, `list_campaign_sessions` e
   `get_campaign_session_analysis` (só o publicado, ver [Análise das sessões](campaign-session-analysis.md)). O `campaignId` vem sempre do escopo, nunca do
-  modelo. O mestre também vê rascunhos (marcados como tal).
+  modelo. O mestre também lê o que é só dele (`soMestre`, `mestre.quemVe`) e sabe quando os jogadores leem outro texto.
 - `journalRefs.blocks` (`<entrada>/<bloco>/<hash do conteúdo>`) guarda os blocos revelados que o jogador recebeu: ocultar de novo, ou
-  publicar outro texto no mesmo bloco, redige as respostas que os leram e interrompe o turno em andamento, mesmo com a entrada
-  publicada. O hash (`revealedBlocks`) inclui as definições e notas de rodapé que o bloco cita e sai do mesmo documento da resposta.
+  salvar outro texto no mesmo bloco, redige as respostas que os leram e interrompe o turno em andamento, mesmo com a entrada
+  visível. O hash (`revealedBlocks`) inclui as definições e notas de rodapé que o bloco cita e sai do mesmo documento da resposta.
 - Toda ferramenta registra em `context.journalRefs` tudo de que o resultado depende, não só os itens listados: destinos dos
   links do corpo, o item que sustenta `haMais` e cada entrada ou nota contada (`visibleSources`). Ferramenta nova segue a
-  mesma regra. Consequência: despublicar, restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.
+  mesma regra. Consequência: restringir ou excluir uma entrada contada redige as respostas que usaram a contagem.
 - Links internos no servidor são lidos por `server/journal/markdown.ts`, com a mesma gramática da tela (`remark-parse` + GFM):
   título opcional, referência, escapes e entidades contam. Não use expressão regular para coletar, filtrar ou remover
   destinos. O link do diário que fica na resposta do agente também entra em `journalRefs`.
@@ -188,10 +223,11 @@ se compartilhada). `useCampaignRealtime` invalida `["campaigns", userId, campaig
 
 ## Testes
 
-- `tests/backend/campaigns/journal/journal.test.ts`: visibilidade (rascunho, grupo, destinatários, só mestre), busca sem
-  acento, correção/versões, links e relações invisíveis, eventos só para afetados, fontes gravadas, idempotência e 409,
+- `tests/backend/campaigns/journal/journal.test.ts`: visibilidade (grupo, destinatários, só mestre), salvar já vale, pendência, "Já aconteceu", busca sem
+  acento, versões, links e relações invisíveis, eventos só para afetados, fontes gravadas, idempotência e 409,
   isolamento entre campanhas, arquivada, exclusão, anexos (inclusive revogação durante a leitura), saída da campanha,
   estado e notas.
+- `tests/backend/campaigns/journal/live-entries.test.ts`: a migração, repetida e com editor aberto antes do deploy.
 - `tests/backend/campaigns/journal/markdown-doc.test.ts` (ida e volta do texto e blocos) e `mentions.test.ts` (blocos ocultos em
   todas as leituras, revelar, menções, detalhes, tooltip e migração).
 - `tests/frontend/campaigns/journal/editor.test.tsx` (`@`, criação, colar, arrastar, janela empilhada, revelar) e

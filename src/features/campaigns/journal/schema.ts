@@ -39,6 +39,8 @@ export const journalEntryInputSchema = z
         timeline: z.strictObject({ order: z.number().int().min(-1_000_000).max(1_000_000), label: text(L.timelineLabel).default("") }).nullable().default(null),
         details: journalDetailsSchema.nullable().default(null),
         visibility: journalVisibilitySchema.default({ mode: "master", memberIds: [] }),
+        /** Já aconteceu na história. Ausente: a entrada nova nasce desmarcada e a que existe fica como está. */
+        happened: z.boolean().optional(),
     })
     .superRefine((value, ctx) => {
         if (value.status && !statusesOf(value.kind).includes(value.status)) ctx.addIssue({ code: "custom", path: ["status"], message: "Situação inválida para este tipo." })
@@ -48,7 +50,7 @@ export const journalEntryInputSchema = z
     })
 export type JournalEntryInput = z.infer<typeof journalEntryInputSchema>
 
-export const journalPublishSchema = z.strictObject({ correction: text(L.correction).default("") })
+export const journalHappenedSchema = z.strictObject({ happened: z.boolean() })
 
 export const journalStateInputSchema = z.strictObject({
     scene: plainText(L.stateField).default(""),

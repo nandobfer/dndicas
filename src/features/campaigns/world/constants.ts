@@ -21,11 +21,6 @@ export const WORLD_KIND_PLURALS: Record<WorldKind, string> = {
     encounter: "Encontros",
 }
 
-/** Situação da publicação de um registro. */
-export const WORLD_PUBLICATIONS = ["private", "changed", "published"] as const
-export type WorldPublication = (typeof WORLD_PUBLICATIONS)[number]
-export const WORLD_PUBLICATION_LABELS: Record<WorldPublication, string> = { private: "Só na preparação", changed: "Alterações não publicadas", published: "Publicado" }
-
 /** Áreas da central. Só entram aqui as que já funcionam. */
 export const PREPARATION_AREAS = ["visao-geral", "linha-do-tempo", "sessoes", "mundo", "materiais", "estruturar", "personagens", "npcs", "mapas", "cenas", "biblioteca"] as const
 export type PreparationArea = (typeof PREPARATION_AREAS)[number]

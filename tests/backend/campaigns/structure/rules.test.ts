@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { chapterCastOutput, partRedoOutput } from "@/features/campaigns/chapters/schema"
 import { chapterCastInstructions, partRedoInstructions } from "@/features/campaigns/server/chapters/prompts"
+import { withoutHiddenBlocks } from "@/features/campaigns/journal/blocks"
 import { sha256 } from "@/features/campaigns/server/materials/job"
 import { castInstructions, castInstructionsBefore, redoInstructions, redoSheetInstructionsBefore } from "@/features/campaigns/server/structure/prompts"
+import { blankSheet, sheetInput } from "@/features/campaigns/server/structure/sheets"
 import { sheetContent, writer } from "@/features/campaigns/server/structure/reading"
 import { STRUCTURE_FREEDOMS, type StructureFreedom } from "@/features/campaigns/structure/constants"
 import { identifyParts, linkMentions, locatePlace, occurrences, placesOf } from "@/features/campaigns/structure/identify"
@@ -269,5 +271,31 @@ describe("vínculos num texto existente", () => {
         expect(parts.join("")).toBe(text)
         expect(parts.every((part) => part.length <= 100)).toBe(true)
         expect(parts[0]).toBe(`${"a".repeat(70)}\n`)
+    })
+})
+
+describe("motivação longa no texto da ficha", () => {
+    const plot = (word: string) => `Quer ${word} o conde.\n\n${"Trama. ".repeat(200)}`.trim()
+    const wants = (word: string, text = "A guia.") => content("Mira", { segments: [seg(text)], motivation: seg(plot(word)) })
+    const place = (body: string, next: StructureContent, previous: StructureContent | null = null) => sheetInput({}, next, { ...blankSheet("npc", "Mira", undefined), body }, () => null, previous).body
+    const first = place("", wants("trair"))
+
+    it("nasce num bloco só do mestre, inteiro, e não se repete", () => {
+        expect(first).toMatch(/^A guia\.\n\n> \[!segredo\] Motivação\n> Quer trair o conde\.\n>\n> Trama\./)
+        expect(withoutHiddenBlocks(first)).toBe("A guia.")
+        expect(place(first, wants("trair"))).toBe(first)
+    })
+    it("a que o mestre revelou continua revelada enquanto não muda; a nova volta a ser só dele", () => {
+        const revealed = first.replace("[!segredo]", "[!revelado:abcd1234]")
+        expect(place(revealed, wants("trair", "A guia da vila."), wants("trair"))).toBe(revealed.replace("A guia.", "A guia da vila."))
+        expect(withoutHiddenBlocks(place(revealed, wants("salvar"), wants("trair")))).toBe("A guia.")
+    })
+    it("a do formato antigo, aberta no texto, é trocada e não duplicada", () => {
+        const next = place(`A guia.\n\n**Motivação:** ${plot("trair")}\n\nMinha nota.`, wants("salvar"), wants("trair"))
+        expect(next).not.toContain("trair")
+        expect(withoutHiddenBlocks(next)).toBe("A guia.\n\nMinha nota.")
+    })
+    it("a que encurtou vai para o campo e sai do texto", () => {
+        expect(place(first, content("Mira", { segments: [seg("A guia.")], motivation: seg("Paz.") }), wants("trair"))).toBe("A guia.")
     })
 })

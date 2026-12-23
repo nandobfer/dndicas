@@ -15,6 +15,7 @@ import type { LinkedSceneDto, PlaceDto, PlaceEstimateDto, PlaceImageDto, PlaceMa
 import { NO_EDIT, type PlaceSource } from "../../scene-prep/schema"
 import { scenesOf } from "../session-prep/blocks"
 import { isPlayed, requireSession } from "../session-prep/access"
+import { livedEntries } from "../plan/facts"
 import { planDocOf } from "../chapters/round"
 import type { Master } from "../materials/access"
 import { contentOf } from "../plan/plan"
@@ -96,6 +97,7 @@ export async function readPlaces(master: Master, sessionId: string): Promise<Pla
         imageDtos(campaignId, docs.flatMap((doc) => doc.image.assetId ?? [])),
         sceneDtos(campaignId, nodes.flatMap((node) => node.sceneId ?? [])),
     ])
+    const lived = await livedEntries(campaignId, content)
     const byId = new Map(docs.map((doc) => [doc._id, doc]))
     return {
         campaignId,
@@ -103,7 +105,7 @@ export async function readPlaces(master: Master, sessionId: string): Promise<Pla
         ai: { available, reason: available ? null : PLACE_FAILURES.unavailable },
         places: nodes.map((node): PlaceDto => {
             const doc = byId.get(node.id)
-            return { id: node.id, sessionId, title: node.title, summary: node.summary, played: isPlayed(content, node.id), imageId: node.imageId ?? null, linked: scenes.get(node.sceneId ?? "") ?? null, run: doc ? runDto(doc, maps, images) : null }
+            return { id: node.id, sessionId, title: node.title, summary: node.summary, played: isPlayed(content, node.id, lived), imageId: node.imageId ?? null, linked: scenes.get(node.sceneId ?? "") ?? null, run: doc ? runDto(doc, maps, images) : null }
         }),
     }
 }

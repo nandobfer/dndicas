@@ -5,7 +5,7 @@ import { nameScore, type WikiRecord } from "../../analysis/matching"
 import type { WikiProposal } from "../../analysis/types"
 import { contradicts, nextBody, wikiGroupOf, type WikiContent } from "../../analysis/wiki"
 import { mentions, mergeAliases, nameKey } from "../../journal/aliases"
-import { JOURNAL_LIMITS as L } from "../../journal/constants"
+import { isStoryFact, JOURNAL_LIMITS as L } from "../../journal/constants"
 import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/schema"
 import { JournalEntries, type JournalEntryDoc, type JournalSource } from "../../models/journal"
 import type { ItemDoc } from "../../models/session-analysis"
@@ -16,7 +16,7 @@ import type { JournalViewer } from "../journal/visibility"
 import { effective } from "./dto"
 import { recordOf } from "./records"
 
-/** Propostas para o diário (DND-103): como estão diante do diário de agora, e a aplicação no rascunho da entrada. */
+/** Propostas para o diário (DND-103): como estão diante do diário de agora, e a aplicação na entrada. */
 export const wikiOf = (item: Pick<ItemDoc, "machine" | "edit">) => effective(item) as unknown as WikiContent
 
 /**
@@ -63,7 +63,7 @@ export function proposalDto(item: ItemDoc, records: WikiRecord[]): { proposal: W
                 return option ? [{ id, title: option.title, kind: option.kind, entry: !!option.entry }] : []
             }),
             conflict: content.conflict,
-            current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, published: entry.published, dirty: entry.dirty, visibility: entry.visibility.mode } : null,
+            current: entry && record ? { entryId: entry.id, revision: entry.revision, kind: record.kind, title: record.title, body: entry.body, status: entry.status, pending: entry.pending, visibility: entry.visibility.mode } : null,
             applied: item.applied ? { entryId: item.applied.entryId } : null,
         },
         alerts,
@@ -77,13 +77,13 @@ function entryNamed(records: WikiRecord[], name: string) {
 }
 
 export type SensitiveNames = { unpublished: { name: string; key: string }[]; secret: { name: string; key: string }[] }
-/** Nomes que os jogadores podem não conhecer: NPC sem entrada publicada para eles e apelido secreto. */
+/** Nomes que os jogadores podem não conhecer: NPC sem entrada que eles vejam e apelido secreto. */
 export function sensitiveNames(records: WikiRecord[]): SensitiveNames {
     const named = (names: string[]) => names.map((name) => ({ name, key: nameKey(name) })).filter(({ key }) => key.length > 1)
     const secrets = (record: WikiRecord) => (record.entry?.aliases ?? []).filter((alias) => alias.secret).map((alias) => alias.name)
     return {
         unpublished: records
-            .filter((record) => record.kind === "npc" && (!record.entry?.published || record.entry.visibility.mode === "master"))
+            .filter((record) => record.kind === "npc" && (!record.entry || record.entry.visibility.mode === "master"))
             .flatMap((record) => named(record.names.filter((name) => !secrets(record).includes(name)))),
         secret: records.flatMap((record) => named(secrets(record))),
     }
@@ -98,7 +98,7 @@ export function nameAlerts(texts: (string | undefined)[], names: SensitiveNames)
 const uniqueSources = (sources: JournalSource[]) => sources.filter((source, i) => sources.findIndex((other) => other.recordingId === source.recordingId && other.at === source.at && other.lineId === source.lineId) === i).slice(0, L.sources)
 const stale = () => new DomainError(409, "O diário mudou desde que você abriu a proposta. Confira a comparação e aprove de novo.", "REVISION_CONFLICT")
 
-/** Leva a proposta ao rascunho da entrada, na transação da revisão. `seen` é a revisão da entrada que o mestre comparou; `revision`, a que resultou. */
+/** Leva a proposta à entrada, na transação da revisão. `seen` é a revisão da entrada que o mestre comparou; `revision`, a que resultou. */
 export async function applyProposal(viewer: JournalViewer, session: ClientSession, item: ItemDoc, records: WikiRecord[], seen: number | null) {
     const { content, record, target } = settleProposal(item, records)
     if (!target) throw new DomainError(409, "Escolha a que registro a proposta se refere antes de aprovar.", "AMBIGUOUS")
@@ -114,6 +114,7 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
         return id && id !== record?.entry?.id ? [{ entryId: id, label }] : []
     })
     const merged = [...(draft?.relations ?? []).map((r) => ({ entryId: r.entryId, label: r.label ?? "" })), ...relations]
+    const timeline = draft?.timeline ? { order: draft.timeline.order, label: draft.timeline.label ?? "" } : content.timeline ? { order: content.timeline.order ?? (await nextOrder(viewer.campaignId, session)), label: content.timeline.label } : null
     const parsed = journalEntryInputSchema.safeParse({
         kind,
         title,
@@ -130,10 +131,12 @@ export async function applyProposal(viewer: JournalViewer, session: ClientSessio
             ...(draft?.sources ?? []).map((s) => ({ kind: "recording" as const, recordingId: s.recordingId, at: s.at ?? null, lineId: s.lineId ?? null })),
             ...item.evidence.map(({ at, lineId }) => ({ kind: "recording" as const, recordingId: item.session, at, lineId })),
         ]),
-        timeline: draft?.timeline ? { order: draft.timeline.order, label: draft.timeline.label ?? "" } : content.timeline ? { order: content.timeline.order ?? (await nextOrder(viewer.campaignId, session)), label: content.timeline.label } : null,
+        timeline,
         details: draft?.details ?? null,
         // A entrada que já existe mantém quem a vê; a nova segue a escolha feita na revisão.
         visibility: before ? { mode: before.visibility.mode, memberIds: [...before.visibility.memberIds] } : { mode: item.visibility.mode, memberIds: item.visibility.memberIds },
+        // Veio do que foi jogado; o que não é acontecimento mantém a marca que tinha.
+        happened: isStoryFact(kind, timeline) || (before?.happened ?? false),
     })
     if (!parsed.success) throw new DomainError(400, parsed.error.issues[0]?.message ?? "Proposta inválida.")
     const input: JournalEntryInput = parsed.data

@@ -9,7 +9,7 @@ import { CharacterClass } from "@/features/classes/models/character-class"
 import { Spell } from "@/features/spells/models/spell"
 import type { JournalEntryDraftDto, JournalEntryDto, JournalMentionOption, JournalPreviewDto } from "@/features/campaigns/journal/types"
 import { journalEntryRefs } from "@/lib/db/migrations/journal-entry-refs"
-import { addEntry, addNpc, editEntry, journal, op, publishEntry, read, setupWorld, world } from "../world/fixture"
+import { addEntry, addNpc, editEntry, journal, op, party, read, setupWorld, world } from "../world/fixture"
 import { audit, state, U } from "../world/mocks"
 
 vi.mock("@/lib/db", async () => (await import("../world/mocks")).db)
@@ -20,12 +20,9 @@ vi.mock("@/features/auth/server/actor", async () => (await import("../world/mock
 
 setupWorld()
 
-const party = { mode: "party", memberIds: [] }
 const at = (kind: string, id: string, label: string) => `[${label}](#diario:${kind}:${id})`
-const published = async (over: Record<string, unknown>) => {
-    const entry = await addEntry({ visibility: party, ...over })
-    return { id: entry.id, revision: (await publishEntry(entry.id, entry.revision)).revision }
-}
+/** Entrada que o grupo vê. */
+const published = (over: Record<string, unknown>) => addEntry({ visibility: party, ...over })
 const seen = (id: string, as = U.A) => read(journal(`entries/${id}`, "GET", undefined, { as })) as Promise<JournalEntryDto>
 const preview = (id: string, as = U.A) => read(journal(`entries/${id}/preview`, "GET", undefined, { as })) as Promise<JournalPreviewDto>
 const options = (q: string, as = U.gm) => read(journal(`mentions?q=${encodeURIComponent(q)}`, "GET", undefined, { as })) as Promise<JournalMentionOption[]>
@@ -197,13 +194,13 @@ describe("blocos privados e reveláveis", () => {
         expect((await journal(`entries/${entry.id}/attachments/${open}`, "GET", undefined, { as: U.A })).status).toBe(200)
     })
 
-    it("revelar leva só o bloco: as outras edições do rascunho esperam a próxima publicação", async () => {
+    it("numa entrada pendente, revelar leva só o bloco: o resto espera o mestre salvar", async () => {
         const hidden = await image("Mapa do cofre")
         const body = `A cripta.\n\n> [!revelar:ab12cd34] Cofre\n> Há um cofre. ![Mapa](#diario-imagem:${hidden})\n\n> [!revelar:ef56ab78] Porão\n> Há um porão.`
         const entry = await published({ kind: "location", title: "Cripta", body })
-        const edited = (await editEntry(entry.id, entry.revision, { kind: "location", title: "Cripta", visibility: party, body: `${body}\n\nTexto que ainda não saiu.` })) as JournalEntryDraftDto
-        const result = await block(entry.id, edited.revision, { action: "reveal", blockId: "ab12cd34" })
-        expect(result.published).toBe(true)
+        await JournalEntries.updateOne({ _id: entry.id }, { $set: { "draft.body": `${body}\n\nTexto que ainda não saiu.`, dirty: true } })
+        const result = await block(entry.id, entry.revision, { action: "reveal", blockId: "ab12cd34" })
+        expect(result).toMatchObject({ shown: true, pending: true })
         expect(result.body).toContain("[!revelado:ab12cd34]")
         expect(result.body).toContain("Texto que ainda não saiu.")
         const player = await seen(entry.id)
@@ -218,6 +215,19 @@ describe("blocos privados e reveláveis", () => {
         expect(await read(journal("gallery", "GET", undefined, { as: U.A }))).toEqual([])
         expect((await journal(`entries/${entry.id}/attachments/${hidden}`, "GET", undefined, { as: U.A })).status).toBe(404)
         expect(JSON.stringify(audit.mock.calls)).not.toMatch(/cofre/i)
+    })
+
+    it("revelar e ocultar valem na hora, e o bloco revelado fica no texto do mestre", async () => {
+        const entry = await published({ title: "Cripta", body: "A cripta.\n\n> [!revelar:ab12cd34] Cofre\n> Há um cofre." })
+        const shown = await block(entry.id, entry.revision, { action: "reveal", blockId: "ab12cd34" })
+        expect(shown).toMatchObject({ shown: true, pending: false })
+        expect((await seen(entry.id)).body).toContain("Há um cofre.")
+        await block(entry.id, shown.revision, { action: "hide", blockId: "ab12cd34" })
+        expect((await seen(entry.id)).body).toBe("A cripta.")
+        // Sem ninguém para ver, revelar muda só o texto do mestre.
+        const own = await addEntry({ body: "> [!revelar:ab12cd34] Cofre\n> Há um cofre." })
+        expect(await block(own.id, own.revision, { action: "reveal", blockId: "ab12cd34" })).toMatchObject({ shown: false, pending: false })
+        expect((await JournalEntries.findById(own.id).lean())!.publication).toBeNull()
     })
 
     it("duas revelações na mesma versão: uma vale e a outra recebe 409", async () => {
@@ -238,19 +248,21 @@ describe("blocos privados e reveláveis", () => {
         await block(entry.id, entry.revision, { action: "apagar" }, 400)
     })
 
-    it("tarefa marcada fica no rascunho até publicar a correção", async () => {
+    it("tarefa marcada vale na hora; numa entrada pendente, espera o mestre salvar", async () => {
         const entry = await published({ kind: "quest", title: "Resgate", status: "active", body: "- [ ] Achar a chave\n- [ ] Abrir o portão" })
         const result = await block(entry.id, entry.revision, { action: "task", index: 1, checked: true })
-        expect(result).toMatchObject({ body: "- [ ] Achar a chave\n- [x] Abrir o portão", published: false })
-        expect((await seen(entry.id)).body).not.toContain("[x]")
-        expect((await seen(entry.id, U.gm)).master?.dirty).toBe(true)
-        await publishEntry(entry.id, result.revision)
+        expect(result).toMatchObject({ body: "- [ ] Achar a chave\n- [x] Abrir o portão", shown: true })
         expect((await seen(entry.id)).body).toContain("[x] Abrir")
+        await JournalEntries.updateOne({ _id: entry.id }, { $set: { dirty: true } })
+        const waiting = await block(entry.id, result.revision, { action: "task", index: 0, checked: true })
+        expect(waiting).toMatchObject({ shown: false, pending: true })
+        expect((await seen(entry.id)).body).toContain("[ ] Achar")
+        expect((await seen(entry.id, U.gm)).master?.pending).toBe(true)
     })
 
-    it("marcador que não dá para retirar com segurança impede a publicação", async () => {
+    it("marcador que não dá para retirar com segurança só salva como “Só mestre”", async () => {
         const entry = await addEntry({ body: "```\n[!segredo] O duque é o traidor\n```" })
-        const failed = await read(journal(`entries/${entry.id}/publish`, "POST", { correction: "" }, { rev: entry.revision }), 400)
+        const failed = await editEntry(entry.id, entry.revision, { body: "```\n[!segredo] O duque é o traidor\n```", visibility: party }, 400)
         expect(failed.error).toMatch(/bloco privado/i)
         expect((await JournalEntries.findById(entry.id).lean())!.publication).toBeNull()
     })
@@ -270,11 +282,11 @@ describe("menções", () => {
         expect(player.body).toBe(`${at("npc", seenNpc.id, "Ireena")} encontrou Strahd.`)
         const master = await seen(chapter.id, U.gm)
         expect(master.mentions.map((mention) => mention.title).sort()).toEqual(["Ireena", "Strahd"])
-        // A confirmação de publicação avisa quem os jogadores lerão sem poder abrir.
+        // O editor avisa quem os jogadores lerão sem poder abrir.
         expect(master.master?.unseen).toEqual(["Strahd"])
     })
 
-    it("rótulo com apelido secreto do alvo vira o título publicado, inclusive quando o apelido vira secreto depois", async () => {
+    it("rótulo com apelido secreto do alvo vira o título que os jogadores veem, inclusive quando o apelido vira secreto depois", async () => {
         const secret = [{ name: "Conde Strahd", secret: true }]
         const npc = await published({ title: "O Viajante", aliases: secret })
         const chapter = await published({ kind: "chapter", title: "Capítulo 1", body: `O grupo viu ${at("npc", npc.id, "Conde Strahd")} partir.`, timeline: { order: 1, label: "" } })
@@ -327,7 +339,7 @@ describe("menções", () => {
 
     it("o filtro por tipo usa o tipo que cada um vê", async () => {
         const entry = await published({ kind: "npc", title: "Ireena" })
-        await editEntry(entry.id, entry.revision, { kind: "character", title: "Ireena", visibility: party })
+        await JournalEntries.updateOne({ _id: entry.id }, { $set: { kind: "character", dirty: true } })
         const ids = async (kind: string, as: string) => ((await read(journal(`mentions?q=ireena&kind=${kind}`, "GET", undefined, { as }))) as JournalMentionOption[]).map((item) => item.id)
         expect([await ids("npc", U.A), await ids("character", U.A)]).toEqual([[entry.id], []])
         expect([await ids("npc", U.gm), await ids("character", U.gm)]).toEqual([[], [entry.id]])
@@ -439,8 +451,7 @@ describe("detalhes e tooltip", () => {
         // Pode ler a ficha, mas o registro não diz que é ele.
         await Npcs.updateOne({ _id: sheet.id }, { $set: { controllerMemberId: world.a, "permissions.read": true } })
         expect(JSON.stringify(await preview(npc.id))).not.toContain("Varn")
-        const revealed = (await editEntry(npc.id, npc.revision, { title: "Duque Varn", visibility: party, subject })) as { revision: number }
-        await publishEntry(npc.id, revealed.revision)
+        await editEntry(npc.id, npc.revision, { title: "Duque Varn", visibility: party, subject })
         expect((await preview(npc.id)).sheet).toMatchObject({ id: sheet.id, name: "Duque Varn" })
         expect((await preview(npc.id, U.B)).sheet).toBeNull()
     })

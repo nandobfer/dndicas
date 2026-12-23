@@ -7,8 +7,10 @@ import { journalEntryInputSchema, type JournalEntryInput } from "../../journal/s
 import type { JournalEntryDoc } from "../../models/journal"
 import type { Segment, StructureContent } from "../../structure/types"
 import type { recordOf } from "../analysis/records"
+import { sharedInCopy } from "../journal/approval"
 import { journalLinkTargets, rewriteJournalLinks, withoutJournalLinks } from "../journal/markdown"
 import { subjectRef } from "../journal/subjects"
+import { isPending } from "../journal/visibility"
 import type { StoredItem } from "./items"
 
 /** Uma ficha proposta como entrada do diário, comum à estruturação (DND-128) e à preparação de capítulos (DND-129). */
@@ -47,19 +49,51 @@ export const inputOf = (doc: JournalEntryDoc): JournalEntryInput => {
     }
 }
 
+/** A entrada com o compartilhamento que já vale para os jogadores: o que o mestre marcou sem salvar não conta numa aprovação. */
+export function readersInput(doc: JournalEntryDoc): JournalEntryInput {
+    const input = inputOf(doc)
+    const copy = isPending(doc) ? doc.publication : null
+    if (!copy || !input.details) return input
+    const shared = sharedInCopy(copy)
+    return { ...input, details: { ...input.details, shared: input.details.shared.filter((field) => shared.includes(field)) } }
+}
+
 /** Ficha nova, só com o nome: textos, links e relações esperam todas as do conjunto existirem. */
 export const blankSheet = (kind: string, title: string, record: ReturnType<typeof recordOf>) => journalEntryInputSchema.parse({ kind: record?.kind ?? kind, title: title.slice(0, J.title), subject: record?.subject ?? null })
 
 /** Troca um texto que já está na entrada, mesmo que alguns nomes dele ainda não fossem links; `null` se o mestre o mudou. */
-function swapParagraphs(body: string, from: string, to: string): string | null {
+function swapParagraphs(body: string, from: string, to: string | ((found: string) => string)): string | null {
     if (!from) return null
     const [rows, wanted] = [body.split("\n\n"), from.split("\n\n").map(plain)]
     const at = rows.findIndex((_, i) => wanted.every((text, j) => rows[i + j] !== undefined && plain(rows[i + j]!) === text))
-    return at < 0 ? null : [...rows.slice(0, at), ...(to ? [to] : []), ...rows.slice(at + wanted.length)].join("\n\n")
+    if (at < 0) return null
+    const text = typeof to === "string" ? to : to(rows.slice(at, at + wanted.length).join("\n\n"))
+    return [...rows.slice(0, at), ...(text ? [text] : []), ...rows.slice(at + wanted.length)].join("\n\n")
 }
 
-/** A ficha por cima do que a entrada já tem: acrescenta texto e completa o que está vazio, sem apagar nada do mestre. */
-export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applied"]>, "entryId"> }, content: StructureContent, base: JournalEntryInput, resolve: Resolve, previous: StructureContent | null = null): JournalEntryInput {
+/** Motivação que não cabe no campo. Segue a regra dele: sem o mestre compartilhar a motivação, vira um bloco só para ele. */
+const motivationText = (text: string, shared: boolean, marker = "[!segredo] ") =>
+    shared
+        ? `**Motivação:** ${text}`
+        : [`${marker}Motivação`, ...text.split(/\r?\n/)].map((line) => `> ${line}`.trimEnd()).join("\n")
+
+/** Põe ou troca a motivação longa no texto. A que não mudou fica como o mestre a deixou, mesmo que ele a tenha revelado. */
+function placeMotivation(body: string, from: string, to: string, shared: boolean): string {
+    const kept = plain(from) === plain(to)
+    for (const open of [false, true]) {
+        const text = (found: string) => (!to ? "" : kept ? motivationText(to, open, /^> (\[![^\]]+\] )?/.exec(found)?.[1] ?? "") : motivationText(to, shared))
+        const swapped = from ? swapParagraphs(body, motivationText(from, open), text) : null
+        if (swapped !== null) return swapped
+    }
+    const present = !to || nameKey(plain(body).replace(/^>[ \t]?/gm, "")).includes(nameKey(plain(to)))
+    return present ? body : [body.trim(), motivationText(to, shared)].filter(Boolean).join("\n\n")
+}
+
+/**
+ * A ficha por cima do que a entrada já tem: acrescenta texto e completa o que está vazio, sem apagar nada do mestre. Com
+ * `forReaders`, é o texto de onde sai a cópia dos jogadores: não é gravado, e o tamanho só é conferido depois de tirar o que é do mestre.
+ */
+export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applied"]>, "entryId"> }, content: StructureContent, base: JournalEntryInput, resolve: Resolve, previous: StructureContent | null = null, forReaders = false): JournalEntryInput {
     const { kind } = base
     const details: JournalDetails = { ...emptyDetails(), ...base.details }
     const fill = (field: "motivation" | "reward", value: string) => {
@@ -67,17 +101,19 @@ export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applie
     }
     const motivation = detailText(content, "motivation")
     // O campo é curto; uma motivação longa continua inteira no texto.
-    const long = motivation.length > D.text
-    fill("motivation", long ? "" : motivation)
+    const isLong = (value: StructureContent) => detailText(value, "motivation").length > D.text
+    fill("motivation", isLong(content) ? "" : motivation)
     fill("reward", content.reward)
     if (content.steps.length && (!details.steps.length || (previous && previous.steps.join("\n") === details.steps.map((step) => step.text).join("\n")))) details.steps = content.steps.map((text) => ({ text, done: false }))
     const place = content.location && resolve(content.location)
     if (place && place.kind === "location" && !details.location) details.location = place.id
 
-    const render = (value: StructureContent) => linked([textOf(value.segments), long && value.motivation ? `**Motivação:** ${value.motivation.text}` : ""].filter(Boolean).join("\n\n"), resolve)
+    const render = (value: StructureContent) => linked(textOf(value.segments), resolve)
+    const longMotivation = (value: StructureContent) => (isLong(value) ? linked(value.motivation!.text.trim(), resolve) : "")
     const text = render(content)
     const present = !text || nameKey(plain(base.body)).includes(nameKey(plain(text)))
-    const body = swapParagraphs(base.body, render(previous ?? content), text) ?? (present ? base.body : [base.body.trim(), text].filter(Boolean).join("\n\n"))
+    const described = swapParagraphs(base.body, render(previous ?? content), text) ?? (present ? base.body : [base.body.trim(), text].filter(Boolean).join("\n\n"))
+    const body = placeMotivation(described, longMotivation(previous ?? content), longMotivation(content), details.shared.includes("motivation"))
 
     const relations = [...base.relations]
     for (const row of content.relations) {
@@ -86,9 +122,9 @@ export function sheetInput(item: { applied?: Pick<NonNullable<StoredItem["applie
     }
     // Apelido vindo de um livro pode ser justamente a identidade escondida: nasce secreto.
     const aliases = mergeAliases(base.aliases, content.aliases.filter((name) => name.trim().length > 1).map((name) => ({ name: name.trim().slice(0, J.alias), secret: true })), base.title).slice(0, J.aliases)
-    if (body.length > J.body) throw longText(content.title, J.body)
-    const parsed = journalEntryInputSchema.safeParse({ ...base, body, aliases, relations: relations.slice(0, J.relations), details: detailsOf(kind, details) })
+    if (!forReaders && body.length > J.body) throw longText(content.title, J.body)
+    const parsed = journalEntryInputSchema.safeParse({ ...base, body: forReaders ? "" : body, aliases, relations: relations.slice(0, J.relations), details: detailsOf(kind, details) })
     if (!parsed.success) throw new DomainError(400, `“${content.title}”: ${parsed.error.issues[0]?.message ?? "confira os dados da ficha."}`)
-    return parsed.data
+    return forReaders ? { ...parsed.data, body: body.trim() } : parsed.data
 }
 const detailText = (content: StructureContent, field: "motivation" | "reward") => (field === "reward" ? content.reward : content.motivation ? plain(content.motivation.text) : "")

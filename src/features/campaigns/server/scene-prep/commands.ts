@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DomainError } from "@/lib/api/route"
 import { CampaignModel } from "../../models"
+import { JournalEntries } from "../../models/journal"
 import { Maps, MapAssets, MapVersions } from "../../models/maps"
 import { Assets, Shares } from "../../models/media"
 import { Scenes } from "../../models/scenes"
@@ -222,7 +223,7 @@ export async function setExposure(master: Master, { target, id, versionId, expos
     } else {
         const saved = await Assets.updateOne({ campaignId, _id: id, status: "ready" }, exposureChange(exposure))
         if (!saved.matchedCount) throw missing()
-        shown = !!(await Shares.exists({ campaignId, assetId: id, revokedAt: null }))
+        shown = !!(await Shares.exists({ campaignId, assetId: id, revokedAt: null })) || !!(await JournalEntries.exists({ campaignId, "publication.images": id, "visibility.mode": { $ne: "master" }, deletedAt: null }))
     }
     await announcePlace(master, id, "classificar", { target, exposure, shown })
     return { exposure, shown }

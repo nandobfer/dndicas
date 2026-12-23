@@ -14,7 +14,7 @@ import { withBasePath } from "@/lib/base-path"
 /** Busca, cronologia, galeria e resumo do diário (DND-102): o filtro de visibilidade entra na própria consulta. */
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")
-/** Corpo que o leitor recebe, por entrada: o jogador nunca vê um apelido que virou secreto depois da publicação. */
+/** Corpo que o leitor recebe, por entrada: o jogador nunca vê um apelido que virou secreto depois de o texto ser salvo. */
 async function readableBodies(viewer: JournalViewer, docs: JournalEntryDoc[]): Promise<string[]> {
     const bodies = docs.map((doc) => contentOf(doc, viewer)?.body ?? "")
     if (viewer.owner) return bodies
@@ -44,7 +44,7 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
     const hits = entries.flatMap((doc, index) => {
         const content = contentOf(doc, viewer)
         const body = bodies[index]!
-        // O índice é o da publicação: se o termo só estava num rótulo que hoje é secreto, a entrada não pode aparecer.
+        // O índice é o da cópia pública: se o termo só estava num rótulo que hoje é secreto, a entrada não pode aparecer.
         return content && (viewer.owner || searchText({ ...content, body }).includes(term)) ? [{ doc, content, body }] : []
     })
     hits.slice(0, limit).forEach(({ doc }) => onEntry?.(doc))
@@ -54,7 +54,7 @@ export async function searchJournal(viewer: JournalViewer, query: string, limit:
         query,
         entries: {
             hasMore: entries.length > limit,
-            items: hits.slice(0, limit).map(({ doc, content, body }) => ({ id: String(doc._id), kind: kindOf(doc, viewer), title: content.title, status: content.status ?? null, excerpt: excerptAround(withoutJournalLinks(body) || content.title, query), ...(viewer.owner && !doc.publication ? { draft: true } : {}) })),
+            items: hits.slice(0, limit).map(({ doc, content, body }) => ({ id: String(doc._id), kind: kindOf(doc, viewer), title: content.title, status: content.status ?? null, excerpt: excerptAround(withoutJournalLinks(body) || content.title, query), ...(viewer.owner && doc.visibility.mode === "master" ? { masterOnly: true } : {}) })),
         },
         notes: {
             hasMore: notes.length > limit,

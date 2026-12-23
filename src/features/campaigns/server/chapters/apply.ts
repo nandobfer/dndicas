@@ -15,10 +15,12 @@ import { PLAN_LIMITS, PLAN_SECTIONS } from "../../plan/constants"
 import type { PlanBlock, PlanCommand } from "../../plan/schema"
 import { planTree } from "../../plan/tree"
 import type { PlanContent } from "../../plan/types"
+import { hasHappened } from "../../plan/view"
 import { recordOf } from "../analysis/records"
 import { createEntryIn, ownerTransaction, updateEntryIn } from "../journal/entries"
 import { notifyJournal } from "../journal/realtime"
 import type { JournalViewer } from "../journal/visibility"
+import { livedEntries } from "../plan/facts"
 import { contentOf, planConflict, storePlan } from "../plan/plan"
 import { notifyPlan } from "../plan/realtime"
 import { checkReferences } from "../plan/references"
@@ -78,7 +80,7 @@ async function placeSheets(viewer: JournalViewer, { parts, records }: ChapterSta
         const content = effectivePart(part)
         const participants = [...new Set(content.participants.flatMap((id) => (PEOPLE.has(resolve(id)?.kind ?? "") ? resolve(id)!.id : [])))]
         const details = { ...emptyDetails(), scope: content.scope, participants: participants.map((id) => ({ kind: "entry" as const, id, count: 1 })) }
-        await updateEntryIn(viewer, session, part.id, 1, sheetInput(part, content, { ...base, details }, resolve))
+        await updateEntryIn(viewer, session, part.id, 1, sheetInput(part, content, { ...base, details }, resolve), { history: false })
     }
     return { parts: placed, resolve, created: fresh.size }
 }
@@ -218,7 +220,7 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         const before = contentOf(plan)
         const chapter = before.nodes.find((node) => node.id === chapterId)
         if (chapter?.kind !== "chapter") throw chapterMissing()
-        if (chapter.entryId) throw new DomainError(409, "Este capítulo já aconteceu e não muda mais.", "PLAN_LIVED")
+        if (hasHappened(chapter, await livedEntries(own, before, session))) throw new DomainError(409, "Este capítulo já aconteceu e não muda mais.", "PLAN_LIVED")
 
         const state = await chapterState(doc, before, session)
         const { changes, blocked, tied, scripted, counts } = state.preview
@@ -230,7 +232,7 @@ export async function applyChapter(campaignId: string, userId: string, chapterId
         if (counts.sheets > L.sheets) throw new DomainError(400, `Uma aplicação cria até ${L.sheets} fichas. Recuse algumas e prepare de novo depois.`, "CHAPTER_LIMIT")
 
         const { parts, resolve, created } = await placeSheets(viewer, state, session)
-        const open = new Set(before.nodes.filter((node) => node.parentId === chapterId && node.kind === "session" && node.session && !isLived(before, node.id)).map((node) => node.id))
+        const open = new Set(before.nodes.filter((node) => node.parentId === chapterId && node.kind === "session" && node.session && !isLived(before, node.id, state.lived)).map((node) => node.id))
         const { plan: after, joined } = (() => {
             try {
                 return planWithChapter(before, chapterId, { ...state, parts }, resolve, open)

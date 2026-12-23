@@ -46,7 +46,7 @@ async function portraitKeyOf(viewer: JournalViewer, entryId: string) {
     const content = contentOf(await findVisibleEntry(viewer, entryId), viewer)
     const subject = content?.subject
     if (!subject) throw missing()
-    // O jogador só recebe a cópia feita na publicação; o retrato atual da preparação é do mestre.
+    // O jogador só recebe a cópia feita ao salvar; o retrato atual da preparação é do mestre.
     if (!viewer.owner) {
         if (!subject.portraitKey) throw missing()
         return subject.portraitKey

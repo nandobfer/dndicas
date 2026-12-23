@@ -4,13 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { History, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/opex/button"
 import { ConfirmDialog } from "@/components/ui/opex/confirm-dialog"
-import { Label } from "@/components/ui/opex/label"
-import { Textarea } from "@/components/ui/opex/textarea"
 import { GlassModal, GlassModalContent, GlassModalDescription, GlassModalFooter, GlassModalTitle } from "@/components/ui/glass-modal"
 import { toast } from "sonner"
 import { apiErrorMessage } from "@/lib/api"
 import { focusOrigin } from "@/features/rules/components/entity-popover"
-import { JOURNAL_LIMITS, type JournalEntryKind } from "../../journal/constants"
+import type { JournalEntryKind } from "../../journal/constants"
 import type { JournalEntryDto, JournalSummaryDto } from "../../journal/types"
 import { isJournalConflict, loadJournalEntry, useCampaignJournalActions, useCampaignJournalVersions } from "../../hooks/useCampaignJournal"
 import { onTokenPlacing } from "../../tokens/place-token"
@@ -77,21 +75,18 @@ function ConflictNotice() {
 }
 
 /**
- * Ações do mestre sobre o diário (editor, publicar com nota de correção, despublicar, versões e exclusão), com confirmação
- * explícita nas ações que mudam o que os jogadores veem. Jogadores e campanha arquivada não recebem o contexto.
+ * Ações do mestre sobre o diário (editor, versões e exclusão), com confirmação explícita nas que mudam o que os jogadores veem.
+ * `preparing`: a tela é da preparação, e o que nasce nela ainda não aconteceu. Jogadores e campanha arquivada não recebem o contexto.
  */
-export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, children }: { summary: JournalSummaryDto; initial?: JournalEntryEditorStart | null; onSaved?: (id: string) => void; onRemoved?: (id: string) => void; children: ReactNode }) {
+export function JournalMasterProvider({ summary, initial, preparing = false, onSaved, onRemoved, children }: { summary: JournalSummaryDto; initial?: JournalEntryEditorStart | null; preparing?: boolean; onSaved?: (id: string) => void; onRemoved?: (id: string) => void; children: ReactNode }) {
     const campaignId = summary.campaignId
     const actions = useCampaignJournalActions(campaignId)
     const { windows, push, close, drop } = useWindows(initial, campaignId)
-    const [publishing, setPublishing] = useState<JournalEntryDto | null>(null)
-    const [correction, setCorrection] = useState("")
-    const [unpublishing, setUnpublishing] = useState<JournalEntryDto | null>(null)
     const [removing, setRemoving] = useState<JournalEntryDto | null>(null)
     const [versions, setVersions] = useState<JournalEntryDto | null>(null)
     const conflict = useConflict(campaignId)
     const clearConflict = conflict.clear
-    const busy = actions.publishEntry.isPending || actions.unpublishEntry.isPending || actions.deleteEntry.isPending || actions.restoreVersion.isPending
+    const busy = actions.deleteEntry.isPending || actions.restoreVersion.isPending
     const enabled = summary.canEdit && summary.status === "active"
 
     const open = (set: (entry: JournalEntryDto | null) => void) => (entry: JournalEntryDto) => {
@@ -123,11 +118,6 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
                 ? {
                       create: (kind: JournalEntryKind) => push({ type: "editor", entryId: null, entry: null, start: { kind } }),
                       edit: (entry) => edit(entry.id, entry),
-                      publish: (entry) => {
-                          setCorrection("")
-                          open(setPublishing)(entry)
-                      },
-                      unpublish: open(setUnpublishing),
                       versions: setVersions,
                       remove: open(setRemoving),
                       busy,
@@ -147,58 +137,15 @@ export function JournalMasterProvider({ summary, initial, onSaved, onRemoved, ch
                     ) : enabled ? (
                         <StackedDetails key={window.key}>
                             {/* Só a janela de baixo leva a tela ao registro salvo; a de cima devolve o mestre ao texto que ele escrevia. */}
-                            <JournalEntryEditor campaignId={campaignId} entryId={window.entryId} entry={window.entry} start={window.start} members={summary.members ?? []} onSaved={index ? undefined : onSaved} onClose={() => close(window)} />
+                            <JournalEntryEditor campaignId={campaignId} entryId={window.entryId} entry={window.entry} start={window.start} played={!preparing} members={summary.members ?? []} onSaved={index ? undefined : onSaved} onClose={() => close(window)} />
                         </StackedDetails>
                     ) : null,
                 )}
                 <ConfirmDialog
-                    open={Boolean(publishing)}
-                    onOpenChange={(open) => !open && setPublishing(null)}
-                    title={publishing?.master?.published ? "Publicar correção?" : "Publicar entrada?"}
-                    description={publishing ? `“${publishing.title}” ficará visível para ${publishing.master?.visibility.mode === "master" ? "ninguém além de você (visibilidade: só mestre)" : publishing.master?.visibility.mode === "members" ? "os destinatários escolhidos" : "todo o grupo"}.` : undefined}
-                    confirmLabel={conflict.conflict ? RELOAD_LABEL : "Publicar"}
-                    pending={actions.publishEntry.isPending || conflict.loading}
-                    onConfirm={() => {
-                        if (!publishing) return
-                        if (conflict.conflict) void conflict.reload(publishing.id, setPublishing)
-                        else actions.publishEntry.mutate({ id: publishing.id, revision: publishing.master?.revision ?? 0, correction }, { onSuccess: () => setPublishing(null), onError: conflict.onError })
-                    }}
-                >
-                    {conflict.conflict && <ConflictNotice />}
-                    {publishing?.master && publishing.master.visibility.mode !== "master" && publishing.master.unseen.length > 0 && (
-                        <div className="space-y-1 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3 text-xs text-amber-100" data-testid="journal-publish-unseen">
-                            <p>Quem lê esta entrada ainda não vê o registro destes nomes. Eles aparecem como texto, sem link:</p>
-                            <p className="font-semibold">{publishing.master.unseen.join(", ")}</p>
-                        </div>
-                    )}
-                    {publishing?.master?.published && (
-                        <div className="space-y-1">
-                            <Label htmlFor="journal-correction">Nota da correção (opcional)</Label>
-                            <Textarea id="journal-correction" rows={2} maxLength={JOURNAL_LIMITS.correction} value={correction} onChange={(event) => setCorrection(event.target.value)} />
-                        </div>
-                    )}
-                </ConfirmDialog>
-                <ConfirmDialog
-                    open={Boolean(unpublishing)}
-                    onOpenChange={(open) => !open && setUnpublishing(null)}
-                    title="Despublicar entrada?"
-                    description={unpublishing ? `Os jogadores deixam de ver “${unpublishing.title}”, inclusive na busca e no Agente Opex. O rascunho continua com você.` : undefined}
-                    confirmLabel={conflict.conflict ? RELOAD_LABEL : "Despublicar"}
-                    variant="destructive"
-                    pending={actions.unpublishEntry.isPending || conflict.loading}
-                    onConfirm={() => {
-                        if (!unpublishing) return
-                        if (conflict.conflict) void conflict.reload(unpublishing.id, setUnpublishing)
-                        else actions.unpublishEntry.mutate({ id: unpublishing.id, revision: unpublishing.master?.revision ?? 0 }, { onSuccess: () => setUnpublishing(null), onError: conflict.onError })
-                    }}
-                >
-                    {conflict.conflict && <ConflictNotice />}
-                </ConfirmDialog>
-                <ConfirmDialog
                     open={Boolean(removing)}
                     onOpenChange={(open) => !open && setRemoving(null)}
                     title="Excluir entrada?"
-                    description={removing ? `“${removing.title}” sai do diário de todos. As versões publicadas ficam guardadas só para auditoria.` : undefined}
+                    description={removing ? `“${removing.title}” sai do diário de todos. As versões anteriores ficam guardadas só para auditoria.` : undefined}
                     confirmLabel={conflict.conflict ? RELOAD_LABEL : "Excluir"}
                     variant="destructive"
                     pending={actions.deleteEntry.isPending || conflict.loading}
@@ -231,7 +178,7 @@ function VersionsDialog({ campaignId, entry, onReload, onClose }: { campaignId: 
     return (
         <GlassModal open onOpenChange={(open) => !open && onClose()}>
             <GlassModalContent size="lg" data-testid="journal-versions">
-                <GlassModalTitle>Versões publicadas</GlassModalTitle>
+                <GlassModalTitle>Versões anteriores</GlassModalTitle>
                 <GlassModalDescription>{entry.title}</GlassModalDescription>
                 <div className="mt-4 max-h-[50dvh] space-y-2 overflow-auto">
                     {versions.isLoading && <Loader2 className="mx-auto h-5 w-5 animate-spin motion-reduce:animate-none" aria-label="Carregando versões" />}
@@ -240,13 +187,13 @@ function VersionsDialog({ campaignId, entry, onReload, onClose }: { campaignId: 
                             {apiErrorMessage(versions.error, "Não foi possível carregar as versões.")}
                         </p>
                     )}
-                    {versions.data?.length === 0 && <p className="text-sm text-white/60">Esta entrada ainda não foi publicada.</p>}
+                    {versions.data?.length === 0 && <p className="text-sm text-white/60">Nenhuma versão anterior: esta entrada ainda não mudou.</p>}
                     {versions.data?.map((version) => (
                         <div key={version.version} className="flex items-start gap-3 rounded-lg border border-white/10 p-3 text-sm">
                             <History className="mt-0.5 h-4 w-4 shrink-0 text-white/50" aria-hidden />
                             <div className="min-w-0 flex-1">
                                 <p className="font-medium">
-                                    v{version.version} · {new Date(version.publishedAt).toLocaleString("pt-BR")}
+                                    v{version.version} · {new Date(version.savedAt).toLocaleString("pt-BR")}
                                 </p>
                                 <p className="truncate text-xs text-white/60">{version.title}</p>
                                 {version.correction && <p className="text-xs text-white/70">Correção: {version.correction}</p>}
@@ -259,7 +206,7 @@ function VersionsDialog({ campaignId, entry, onReload, onClose }: { campaignId: 
                                     setRestoring(version.version)
                                 }}
                             >
-                                Restaurar no rascunho
+                                Restaurar
                             </Button>
                         </div>
                     ))}
@@ -273,8 +220,8 @@ function VersionsDialog({ campaignId, entry, onReload, onClose }: { campaignId: 
             <ConfirmDialog
                 open={restoring !== null}
                 onOpenChange={(open) => !open && setRestoring(null)}
-                title={`Restaurar a v${restoring ?? ""} no rascunho?`}
-                description="O rascunho atual é substituído por esta versão. Os jogadores só veem depois de publicar de novo."
+                title={`Restaurar a v${restoring ?? ""}?`}
+                description={entry.master?.visibility.mode === "master" ? "O texto atual é trocado por esta versão e fica guardado na lista." : "O texto atual é trocado por esta versão e fica guardado na lista. Quem já lê a entrada vê a mudança na hora."}
                 confirmLabel={conflict.conflict ? RELOAD_LABEL : "Restaurar"}
                 pending={actions.restoreVersion.isPending || conflict.loading}
                 onConfirm={() => {

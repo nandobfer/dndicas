@@ -2,7 +2,7 @@ import mongoose from "mongoose"
 import { describe, expect, it, vi } from "vitest"
 import { JournalEntries, JournalVersions } from "@/features/campaigns/models/journal"
 import { WORLD_LIMITS } from "@/features/campaigns/world/constants"
-import { addEntry, addNpc, editEntry, journal, prep, publishEntry, read, record, recordTitles, setupWorld, world } from "./fixture"
+import { addEntry, addNpc, editEntry, journal, party, prep, read, record, recordTitles, setupWorld, world } from "./fixture"
 import { U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
@@ -53,30 +53,34 @@ describe("um registro, duas portas", () => {
         const { insertedIds } = await mongoose.connection.collection("monsters").insertMany([{ name: "Vampiro", status: "active" }, { name: "Lich", status: "active" }])
         const [old, now] = [insertedIds[0], insertedIds[1]].map((id) => ({ kind: "monster", id: String(id) }))
         const npc = await addEntry({ body: "Antes.", catalog: old })
-        const published = await publishEntry(npc.id, npc.revision)
+        const edited = await editEntry(npc.id, npc.revision, { body: "Depois.", catalog: now })
         expect((await JournalVersions.findOne({ entryId: npc.id }).lean())!.snapshot).not.toHaveProperty("catalog")
-        const edited = await editEntry(npc.id, published.revision, { body: "Depois.", catalog: now })
         await read(journal(`entries/${npc.id}/versions/1/restore`, "POST", {}, { rev: edited.revision }))
         expect(await record(npc.id)).toMatchObject({ entry: { body: "Antes." }, catalog: { ...now, name: "Lich" } })
     })
 })
 
 describe("pesquisa e filtros", () => {
-    it("filtra por tipo, situação, publicação e texto sem acento, com as contagens de tudo", async () => {
+    it("filtra por tipo, situação, quem vê e texto sem acento, com as contagens de tudo", async () => {
         await addEntry({ kind: "quest", title: "Achar o sol", status: "active" })
         await addEntry({ kind: "quest", title: "Enterrar o pai", status: "done" })
-        const clue = await addEntry({ kind: "clue", title: "Diário rasgado" })
+        await addEntry({ kind: "clue", title: "Diário rasgado", visibility: party })
         await addEntry({ kind: "secret", title: "Ireena é Tatyana" })
         await addEntry({ kind: "chapter", title: "Sessão 1" })
-        await publishEntry(clue.id, clue.revision)
+        const torn = await addEntry({ kind: "clue", title: "Bilhete", visibility: { mode: "members", memberIds: [world.a] } })
+        await JournalEntries.updateOne({ _id: torn.id }, { $set: { dirty: true } })
 
         expect(await recordTitles("?kind=quest&status=active")).toEqual(["Achar o sol"])
-        expect(await recordTitles("?publication=published")).toEqual(["Diário rasgado"])
+        expect(await recordTitles("?audience=party")).toEqual(["Diário rasgado"])
+        expect(await recordTitles("?audience=members")).toEqual(["Bilhete"])
+        await read(prep("records?audience=pending"), 400)
+        expect((await recordTitles("?audience=master")).sort()).toEqual(["Achar o sol", "Enterrar o pai", "Ireena é Tatyana"])
+        await read(prep("records?audience=qualquer"), 400)
         expect(await recordTitles("?q=diario")).toEqual(["Diário rasgado"])
         // Capítulo é do diário, não um registro do mundo; os caracteres especiais não viram expressão.
-        expect((await recordTitles()).sort()).toEqual(["Achar o sol", "Diário rasgado", "Enterrar o pai", "Ireena é Tatyana"])
+        expect((await recordTitles()).sort()).toEqual(["Achar o sol", "Bilhete", "Diário rasgado", "Enterrar o pai", "Ireena é Tatyana"])
         expect(await recordTitles("?q=.*")).toEqual([])
-        expect((await read(prep("records?kind=clue"))).counts).toMatchObject({ quest: 2, clue: 1, secret: 1, npc: 0 })
+        expect((await read(prep("records?kind=clue"))).counts).toMatchObject({ quest: 2, clue: 2, secret: 1, npc: 0 })
         await read(prep("records?kind=chapter"), 400)
     })
 
@@ -110,9 +114,9 @@ describe("referências removidas", () => {
         expect(broken.entry.relations).toEqual([])
         const saved = await editEntry(npc.id, npc.revision, { title: "Ismark", body: "Mudou.", relations, subject })
         await editEntry(npc.id, saved.revision, { title: "Ismark", relations: [...relations, { entryId: "c".repeat(24), label: "" }], subject }, 400)
-        // Publicar e retirar a referência seguem possíveis.
-        const published = await publishEntry(npc.id, saved.revision)
-        await editEntry(npc.id, published.revision, { title: "Ismark", relations: [], subject: null })
+        // Mostrar ao grupo e retirar a referência seguem possíveis.
+        const shown = await editEntry(npc.id, saved.revision, { title: "Ismark", body: "Mudou.", relations, subject, visibility: party })
+        await editEntry(npc.id, shown.revision, { title: "Ismark", relations: [], subject: null })
         expect(await record(npc.id)).toMatchObject({ sheetRemoved: false, removedRelations: [] })
     })
 })

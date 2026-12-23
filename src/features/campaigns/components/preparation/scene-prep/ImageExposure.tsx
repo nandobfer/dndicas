@@ -13,7 +13,7 @@ export function ImageExposure({ campaignId, item, disabled, onSaved }: { campaig
     const choose = (exposure: Exposure) =>
         void actions.expose({ target: "image", id: item.id, exposure }).then((answer) => {
             if (!answer.ok) return
-            if (answer.data.shown && exposure === "master") toast.warning("Marcada, mas ela já foi apresentada. Revogue o acesso para tirá-la dos jogadores.")
+            if (answer.data.shown && exposure === "master") toast.warning("Marcada, mas os jogadores já a veem. Revogue o acesso ou tire-a do diário.")
             onSaved(exposure)
         })
     return (

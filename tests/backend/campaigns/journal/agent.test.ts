@@ -131,11 +131,11 @@ describe("ferramentas de consulta", () => {
         expect(context.journalRefs!.entries.size).toBe(0)
     })
 
-    it("mestre enxerga rascunhos marcados; jogador não recebe o rascunho do estado", async () => {
-        await seed("Plano do vilão", { published: false })
+    it("mestre enxerga o que só ele vê, marcado; jogador não recebe o rascunho do estado", async () => {
+        await seed("Plano do vilão", { published: false, visibility: { mode: "master", memberIds: [] } })
         await JournalStates.create({ campaignId: id, draft: { scene: "Emboscada", location: "", situation: "", pendingDecision: "" }, publication: null, revision: 1, dirty: true, updatedBy: U.gm })
         const master = await run("search_campaign_journal", { consulta: "vilao" }, contextFor(await scopeFor(U.gm)))
-        expect(master.entradas).toEqual([expect.objectContaining({ titulo: "Plano do vilão", rascunho: true })])
+        expect(master.entradas).toEqual([expect.objectContaining({ titulo: "Plano do vilão", soMestre: true })])
         expect(await run("get_campaign_state", {}, contextFor(await scopeFor(U.gm)))).toMatchObject({ rascunhoDoMestre: { cena: "Emboscada" } })
         const player = await run("get_campaign_state", {}, contextFor(await scopeFor(U.A)))
         expect(player.rascunhoDoMestre).toBeUndefined()

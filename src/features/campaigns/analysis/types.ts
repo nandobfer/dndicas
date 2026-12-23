@@ -38,7 +38,7 @@ export type WikiProposal = Omit<WikiContent, "relations" | "options" | "base"> &
     /** `known`: já existe uma entrada com esse nome para receber a relação. */
     relations: { name: string; label: string; known: boolean }[]
     options: { id: string; title: string; kind: JournalEntryKind; entry: boolean }[]
-    current: { entryId: string; revision: number; kind: JournalEntryKind; title: string; body: string; status: JournalEntryStatus | null; published: boolean; dirty: boolean; visibility: JournalVisibilityMode } | null
+    current: { entryId: string; revision: number; kind: JournalEntryKind; title: string; body: string; status: JournalEntryStatus | null; pending: boolean; visibility: JournalVisibilityMode } | null
     applied: { entryId: string } | null
 }
 /** Visão da campanha: só o publicado e visível a quem lê. `drafts` só para o mestre. */

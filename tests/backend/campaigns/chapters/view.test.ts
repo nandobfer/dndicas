@@ -56,10 +56,12 @@ describe("capítulo na linha do tempo", () => {
     const before = plan(add("cap", "chapter"), add("s1", "session", "cap"), add("cena", "scene", "s1"), add("fim", "chapter", null, { entryId: "a".repeat(24) }))
 
     it("só o que ainda não aconteceu pode ser preparado", () => {
-        expect(canPrepare(node(before, "cap"))).toBe(true)
-        expect(canPrepare(node(before, "fim"))).toBe(false)
-        expect(canPrepare(node(before, "s1"))).toBe(false)
-        expect(canPrepare(undefined)).toBe(false)
+        const lived = new Set(["a".repeat(24)])
+        expect(canPrepare(node(before, "fim"), new Set())).toBe(true)
+        expect(canPrepare(node(before, "cap"), lived)).toBe(true)
+        expect(canPrepare(node(before, "fim"), lived)).toBe(false)
+        expect(canPrepare(node(before, "s1"), lived)).toBe(false)
+        expect(canPrepare(undefined, lived)).toBe(false)
     })
 
     it("acha o capítulo de um item, e o que cresceu dentro dele", () => {

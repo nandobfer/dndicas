@@ -9,6 +9,7 @@ import { CHAPTER_LIMITS, CHAPTER_PART_LABELS, isCast, type ChapterPartKind } fro
 import type { ChapterDto, ChapterPartDto, ChapterRunDto } from "./dto"
 import type { PartEdit } from "./schema"
 import type { PartContent } from "./types"
+import { hasHappened, type LivedEntries } from "../plan/view"
 
 /** O que a revisão de um capítulo mostra e o que o mestre pode mudar nela (DND-129). Módulo puro. */
 
@@ -139,7 +140,7 @@ export function runNotice(run: Pick<ChapterRunDto, "state" | "appliedAt" | "fini
 }
 
 /** O mestre pode preparar: é um capítulo que ainda não aconteceu. */
-export const canPrepare = (node: Pick<PlanNode, "kind" | "entryId"> | undefined) => node?.kind === "chapter" && !node.entryId
+export const canPrepare = (node: Pick<PlanNode, "kind" | "entryId"> | undefined, lived: LivedEntries) => node?.kind === "chapter" && !hasHappened(node, lived)
 
 export const chapterOf = (tree: PlanTree, id: string) => [tree.byId.get(id), ...tree.ancestorsOf(id)].find((node) => node?.kind === "chapter")
 

@@ -78,8 +78,8 @@ export function TaskView({ node, updateAttributes, editor }: NodeViewProps) {
 
 const CALLOUT_HINTS: Partial<Record<JournalBlockKind, string>> = {
     leitura: "Texto para ler aos jogadores.",
-    segredo: "Nunca é publicado: só você lê.",
-    revelar: "Fica com você até escolher “Revelar” na entrada publicada.",
+    segredo: "Nunca chega aos jogadores: só você lê.",
+    revelar: "Fica com você até escolher “Revelar” na entrada.",
     revelado: "Os jogadores já veem este trecho.",
 }
 

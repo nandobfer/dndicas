@@ -3,7 +3,7 @@ import type { JournalAlias } from "./aliases"
 import type { JournalDetailField, JournalDetails } from "./details"
 import type { JournalCatalogKind, JournalEntryKind, JournalEntryStatus, JournalVisibilityMode } from "./constants"
 
-/** DTOs do diário das campanhas com mestre humano (DND-102). O jogador só recebe o que foi publicado para ele. */
+/** DTOs do diário das campanhas com mestre humano (DND-102). O jogador só recebe o que "Quem vê" libera para ele. */
 
 /** Dados do badge de uma entrada citada, já filtrados para o leitor (DND-125). */
 export interface JournalMentionDto {
@@ -68,18 +68,21 @@ export interface JournalSourceDto {
     link: string
 }
 
-/** Só para o mestre: estado da publicação e visibilidade. */
+/** Só para o mestre: quem vê e o que falta chegar aos jogadores. */
 export interface JournalEntryMasterDto {
     visibility: { mode: JournalVisibilityMode; memberIds: string[] }
-    published: boolean
-    dirty: boolean
-    version: number
-    /** Revisão de edição (`If-Match`). O jogador não a recebe: ela muda a cada rascunho salvo. */
+    /** Os jogadores ainda leem o texto anterior: salvar resolve. */
+    pending: boolean
+    /** Já aconteceu na história: independe de quem vê. */
+    happened: boolean
+    /** Revisão de edição (`If-Match`). O jogador não a recebe: ela muda a cada salvamento. */
     revision: number
     /** Apelidos que os jogadores nunca recebem. */
     secretAliases: string[]
-    /** Nomes citados que algum destinatário lerá sem ver a entrada: a confirmação de publicação avisa. */
+    /** Nomes citados que algum destinatário lê sem ver a entrada: aparecem para ele como texto, sem link. */
     unseen: string[]
+    /** Os jogadores estão sem o retrato: a cópia falhou. */
+    portraitFailed: boolean
 }
 
 export interface JournalEntryDto {
@@ -102,7 +105,7 @@ export interface JournalEntryDto {
     details: JournalDetailsDto | null
     /** Ficha vinculada: só para o mestre; o jogador recebe sempre `null`, sem sinal de que ela existe. */
     subject: JournalSubjectDto | null
-    /** Retrato da ficha para o mestre; para o jogador, a cópia feita na publicação. */
+    /** Retrato da ficha para o mestre; para o jogador, a cópia feita ao salvar. */
     portraitUrl: string | null
     sources: JournalSourceDto[]
     timeline: { order: number; label: string } | null
@@ -139,6 +142,10 @@ export interface JournalEntryDraftDto {
     /** Nomes que viraram texto ao salvar: o destino não existe nesta campanha. */
     removedLinks?: string[]
     visibility: { mode: JournalVisibilityMode; memberIds: string[] }
+    happened: boolean
+    pending: boolean
+    unseen: string[]
+    portraitFailed: boolean
     revision: number
 }
 
@@ -149,7 +156,8 @@ export interface JournalEntryPage {
 
 export interface JournalVersionDto {
     version: number
-    publishedAt: string
+    savedAt: string
+    /** Nota das publicações de antes da DND-153. */
     correction: string
     title: string
 }
@@ -206,7 +214,8 @@ export interface JournalSearchEntryHit {
     title: string
     status: JournalEntryStatus | null
     excerpt: string
-    draft?: boolean
+    /** Só para o mestre: ninguém mais vê. */
+    masterOnly?: boolean
 }
 
 export interface JournalSearchNoteHit {

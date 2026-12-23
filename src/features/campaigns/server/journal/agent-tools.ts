@@ -40,7 +40,7 @@ async function viewerOf(context: OpexToolContext) {
 }
 
 const note = (context: OpexToolContext, kind: "entries" | "notes" | "recordings" | "analyses", id: string) => context.journalRefs?.[kind].add(id)
-/** Blocos revelados do texto que o jogador recebeu: a resposta vale enquanto eles continuarem à vista com o mesmo conteúdo. O mestre lê o rascunho inteiro. */
+/** Blocos revelados do texto que o jogador recebeu: a resposta vale enquanto eles continuarem à vista com o mesmo conteúdo. O mestre lê o texto inteiro. */
 const noteBlocks = (context: OpexToolContext, viewer: JournalViewer, doc: JournalEntryDoc) => {
     if (!viewer.owner) blockRefs(doc).forEach((ref) => context.journalRefs?.blocks.add(ref))
 }
@@ -52,7 +52,7 @@ function entrySummary(entry: Pick<JournalEntryDto, "id" | "kind" | "title" | "st
         titulo: entry.title,
         link: entryLink(entry.kind, entry.id),
         ...(entry.status ? { situacao: JOURNAL_STATUS_LABELS[entry.status] } : {}),
-        ...(entry.master ? { mestre: { publicada: entry.master.published, visibilidade: JOURNAL_VISIBILITY_LABELS[entry.master.visibility.mode], alteracoesNaoPublicadas: entry.master.dirty } } : {}),
+        ...(entry.master ? { mestre: { quemVe: JOURNAL_VISIBILITY_LABELS[entry.master.visibility.mode], jogadoresLeemTextoAnterior: entry.master.pending, aconteceu: entry.master.happened } } : {}),
     }
 }
 
@@ -71,7 +71,7 @@ const searchTool = defineTool({
         result.entries.items.forEach((item) => note(context, "entries", item.id))
         result.notes.items.forEach((item) => note(context, "notes", item.id))
         return {
-            entradas: result.entries.items.slice(0, limit).map((item) => ({ ...entrySummary({ ...item, master: undefined }), trecho: item.excerpt, ...(item.draft ? { rascunho: true } : {}) })),
+            entradas: result.entries.items.slice(0, limit).map((item) => ({ ...entrySummary({ ...item, master: undefined }), trecho: item.excerpt, ...(item.masterOnly ? { soMestre: true } : {}) })),
             notas: result.notes.items.slice(0, limit).map((item) => ({ id: item.id, titulo: item.title, trecho: item.excerpt, link: noteLink(item.id), ...(item.shared ? { compartilhadaComOMestre: true } : {}) })),
             estadoAtual: result.state?.excerpt ?? null,
             haMais: result.entries.items.length > limit || result.notes.items.length > limit,
@@ -105,7 +105,7 @@ const getTool = defineTool({
             vinculo: entry.subject ? { tipo: entry.subject.kind === "npc" ? "NPC" : "Personagem", nome: entry.subject.name } : null,
             fontes: entry.sources.map((source) => ({ sessaoGravada: source.recordingId, link: source.link })),
             cronologia: entry.timeline,
-            publicadaEm: entry.publishedAt,
+            jogadoresLeemDesde: entry.publishedAt,
         }
     },
 })
@@ -279,6 +279,6 @@ export function campaignJournalInstructions(campaignName: string, owner: boolean
         '- Se as ferramentas não trouxerem a informação, responda: "Não encontrei isso no diário da campanha."',
         "- Nas análises das sessões, o que vem com `natureza` é plano ou hipótese: nunca apresente como fato. Diga quando um feito foi sugerido pela IA.",
         "- No diário você só consulta: não narra, não joga, não decide pelo mestre e não promete alterar o diário.",
-        owner ? "- Quem conversa é o mestre: rascunhos e entradas só do mestre aparecem marcados (`rascunho`, `mestre.visibilidade`). No texto, os blocos que começam com `[!segredo]` ou `[!revelar]` são só do mestre: avise sempre que usar algo deles. Deixe claro quando a fonte não foi publicada aos jogadores. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que foi publicado para ele.",
+        owner ? "- Quem conversa é o mestre: as entradas que só ele vê aparecem marcadas (`soMestre`, `mestre.quemVe`), e `mestre.jogadoresLeemTextoAnterior` diz que os jogadores ainda leem outro texto. No texto, os blocos que começam com `[!segredo]` ou `[!revelar]` são só do mestre: avise sempre que usar algo deles. Deixe claro quando os jogadores não veem a fonte. Das análises de sessões, você só lê o que já foi publicado." : "- Quem conversa é um jogador: você só enxerga o que o mestre liberou para ele.",
     ].join("\n")
 }

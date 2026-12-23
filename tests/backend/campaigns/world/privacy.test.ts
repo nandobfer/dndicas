@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { MemberModel } from "@/features/campaigns/models"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { Npcs } from "@/features/campaigns/models/preparation"
-import { addEntry, addNpc, journal, op, prep, publishEntry, read, setupWorld, world } from "./fixture"
+import { addEntry, addNpc, editEntry, journal, op, party, prep, read, setupWorld, world } from "./fixture"
 import { audit, publish, state, U } from "./mocks"
 
 vi.mock("@/lib/db", async () => (await import("./mocks")).db)
@@ -46,19 +46,16 @@ describe("central só do mestre", () => {
 })
 
 describe("revelação seletiva", () => {
-    it("pista e segredo não deixam rastro até a publicação, que chega só a quem foi escolhido", async () => {
+    it("pista e segredo não deixam rastro até o mestre mudar quem vê, e a pista chega só a quem foi escolhido", async () => {
         const monster = await mongoose.connection.collection("monsters").insertOne({ name: "Vampiro ancestral", status: "active" })
-        const npc = await addEntry({ title: "O Conde", body: "Vive no castelo.", catalog: { kind: "monster", id: String(monster.insertedId) }, visibility: { mode: "party", memberIds: [] } })
-        await publishEntry(npc.id, npc.revision)
-        const secret = await addEntry({ kind: "secret", title: "Ireena é Tatyana", relations: [{ entryId: npc.id, label: "amada de" }] })
-        const clue = await addEntry({ kind: "clue", title: "Retrato de Ireena", visibility: { mode: "members", memberIds: [world.a] } })
-        // Nasce "Só mestre": publicar assim não revela nada.
-        await publishEntry(secret.id, secret.revision)
+        const npc = await addEntry({ title: "O Conde", body: "Vive no castelo.", catalog: { kind: "monster", id: String(monster.insertedId) }, visibility: party })
+        await addEntry({ kind: "secret", title: "Ireena é Tatyana", relations: [{ entryId: npc.id, label: "amada de" }] })
+        const clue = await addEntry({ kind: "clue", title: "Retrato de Ireena" })
 
         for (const user of [U.A, U.B]) expect(await seen(user)).not.toMatch(/Ireena|Tatyana|catalog|Vampiro ancestral/)
         expect((await read(journal("summary", "GET", undefined, { as: U.A }))).counts).toMatchObject({ clue: 0, secret: 0, npc: 1 })
 
-        await publishEntry(clue.id, clue.revision)
+        await editEntry(clue.id, clue.revision, { kind: "clue", title: "Retrato de Ireena", visibility: { mode: "members", memberIds: [world.a] } })
         expect(await seen(U.A)).toContain("Retrato de Ireena")
         expect(await seen(U.A)).not.toMatch(/Tatyana|catalog|Vampiro ancestral/)
         expect(await seen(U.B)).not.toMatch(/Ireena/)
@@ -69,10 +66,9 @@ describe("revelação seletiva", () => {
         expect(JSON.stringify([publish.mock.calls, audit.mock.calls])).not.toMatch(/Ireena|Tatyana|Vampiro/)
     })
 
-    it("publicar um registro com outro nome não revela a ficha vinculada", async () => {
+    it("mostrar um registro com outro nome não revela a ficha vinculada", async () => {
         const duke = await addNpc("Duque Varn")
         const entry = await addEntry({ title: "O Encapuzado", body: "Vigia a ponte.", subject: { kind: "npc", id: duke.id }, visibility: { mode: "party", memberIds: [] } })
-        await publishEntry(entry.id, entry.revision)
         const text = `${await seen(U.A)}\n${await (await journal(`entries/${entry.id}`, "GET", undefined, { as: U.A })).text()}`
         expect(text).toContain("O Encapuzado")
         expect(text).not.toMatch(new RegExp(`Varn|${duke.id}`))
@@ -87,7 +83,6 @@ describe("revelação seletiva", () => {
         const free = await addEntry({ kind: "clue", title: "Um cartaz", visibility })
         const hidden = await addEntry({ kind: "clue", title: "Pessoa encapuzada", subject: { kind: "npc", id: plain.id }, visibility })
         const face = await addEntry({ title: "Rosto no espelho", subject: { kind: "npc", id: drawn.id }, visibility })
-        for (const entry of [free, hidden, face]) await publishEntry(entry.id, entry.revision)
         const player = (id: string) => read(journal(`entries/${id}`, "GET", undefined, { as: U.A })) as Promise<Record<string, unknown>>
         // A resposta de quem tem ficha é igual, campo a campo, à de quem não tem.
         const varying = { id: "", title: "", publishedAt: "" }

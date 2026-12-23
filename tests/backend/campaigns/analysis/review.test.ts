@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import mongoose from "mongoose"
 import { MongoMemoryReplSet } from "mongodb-memory-server"
 import { defaults } from "@/features/ai/session-analysis"
@@ -6,6 +6,7 @@ import { CampaignModel } from "@/features/campaigns/models"
 import { DiceRolls } from "@/features/campaigns/models/dice-rolls"
 import { JournalEntries } from "@/features/campaigns/models/journal"
 import { sessions } from "@/features/campaigns/models/recordings"
+import { events } from "@/features/campaigns/models/recordings"
 import { analyses, items, stages, versions } from "@/features/campaigns/models/session-analysis"
 import { reprocessAnalysis } from "@/features/campaigns/server/analysis/commands"
 import { publishAnalysis, unpublishAnalysis } from "@/features/campaigns/server/analysis/publish"
@@ -14,7 +15,7 @@ import { reviewCommand, reviewItems } from "@/features/campaigns/server/analysis
 import { holdAnalysisWorker, queueAnalysis, sweepAnalyses } from "@/features/campaigns/server/analysis/worker"
 import { JOURNAL_REDACTED_TEXT, analysisRef, emptyJournalRefs, journalRefsLost, redactJournalHistory, redactJournalMessages, redactJournalSessions, storedRefs } from "@/features/campaigns/server/journal/agent-refs"
 import { campaignJournalTools } from "@/features/campaigns/server/journal/agent-tools"
-import { createEntry, getEntry, publishEntry, updateEntry } from "@/features/campaigns/server/journal/entries"
+import { createEntry, getEntry, updateEntry } from "@/features/campaigns/server/journal/entries"
 import { loadViewer } from "@/features/campaigns/server/journal/visibility"
 import { journalEntryInputSchema } from "@/features/campaigns/journal/schema"
 import { removeMember } from "@/features/campaigns/server/members"
@@ -104,7 +105,7 @@ describe("propostas para o diário", () => {
         const { entryId } = await review({ kind: "apply", ...refOf(duke), entry: null }) as { entryId: string }
         const saved = (await doc(entryId))!
         expect(saved.draft).toMatchObject({ title: "Duque Varn", body: "Perdeu a ponte.", subject: { kind: "npc", id: world.npc }, sources: [{ recordingId: "s1", lineId: "l1" }] })
-        // Nasce rascunho e só do mestre.
+        // Nasce só do mestre.
         expect(saved).toMatchObject({ publication: null, visibility: { mode: "master" } })
         await expect(getEntry(await loadViewer(world.campaignId, "b"), entryId)).rejects.toMatchObject({ status: 404 })
     })
@@ -126,21 +127,20 @@ describe("propostas para o diário", () => {
         expect((await doc(varn))!.draft.body).toBe("Senhor da ponte.")
     })
 
-    it("mostra a divergência, acrescenta sem apagar e só publica quando o mestre pede", async () => {
+    it("mostra a divergência, acrescenta sem apagar e vale na hora para quem vê a entrada", async () => {
         const id = await entry({ status: "dead" })
-        await publishEntry(world.campaignId, "a", id, 1, "")
         wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Reapareceu no portão.", status: "alive", conflict: "O diário o dá como morto.", at: "portão se abriu" }]
         await run()
         const item = await proposal("Duque Varn")
-        expect(item).toMatchObject({ proposal: { conflict: "O diário o dá como morto.", status: "alive", current: { status: "dead", published: true } }, review: { alerts: ["divergent"] } })
+        expect(item).toMatchObject({ proposal: { conflict: "O diário o dá como morto.", status: "alive", current: { status: "dead", pending: false, visibility: "party" } }, review: { alerts: ["divergent"] } })
         await review({ kind: "apply", ...refOf(item), entry: item.proposal!.current!.revision })
         const player = await loadViewer(world.campaignId, "b")
-        expect((await getEntry(player, id)).body).toBe("Senhor da ponte.")
-        expect(await doc(id)).toMatchObject({ dirty: true, draft: { status: "alive", body: "Senhor da ponte.\n\nReapareceu no portão." }, visibility: { mode: "party" } })
-        // Reaberta e aprovada de novo com publicação: o trecho não entra duas vezes.
+        expect((await getEntry(player, id)).body).toBe("Senhor da ponte.\n\nReapareceu no portão.")
+        expect(await doc(id)).toMatchObject({ dirty: false, draft: { status: "alive", body: "Senhor da ponte.\n\nReapareceu no portão." }, visibility: { mode: "party" } })
+        // Reaberta e aprovada de novo: o trecho não entra duas vezes.
         await review({ kind: "reopen", items: listOf([await proposal("Duque Varn")]) })
         const again = await proposal("Duque Varn")
-        expect(await review({ kind: "apply", ...refOf(again), entry: again.proposal!.current!.revision, publish: true })).toEqual({ entryId: id, warning: null })
+        expect(await review({ kind: "apply", ...refOf(again), entry: again.proposal!.current!.revision })).toEqual({ entryId: id, warning: null })
         expect((await getEntry(player, id)).body).toBe("Senhor da ponte.\n\nReapareceu no portão.")
     })
 
@@ -171,7 +171,7 @@ describe("propostas para o diário", () => {
         wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
         await run()
         const item = await proposal("Duque Varn")
-        await publishEntry(world.campaignId, "a", id, 1, "")
+        await JournalEntries.updateOne({ _id: id }, { $inc: { revision: 1 } })
         await expect(review({ kind: "apply", ...refOf(item), entry: item.proposal!.current!.revision })).rejects.toMatchObject({ code: "REVISION_CONFLICT" })
         const now = await proposal("Duque Varn")
         expect(now.review!.alerts).toContain("changed")
@@ -179,39 +179,36 @@ describe("propostas para o diário", () => {
         expect(now.review!.status).toBe("pending")
     })
 
-    it("publica só a revisão aprovada: a edição feita no meio vira aviso, e repetir não publica depois", async () => {
-        const id = await entry({})
-        await publishEntry(world.campaignId, "a", id, 1, "")
-        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
-        await run()
-        const item = await proposal("Duque Varn")
-        const input = { kind: "apply", ...refOf(item), entry: item.proposal!.current!.revision, publish: true, operation: op() }
-        // Outra aba grava uma nota depois da aprovação e antes da publicação.
-        const audit = mock.audit as unknown as Mock<(row: { depois?: { kind?: string } }) => Promise<void>>
-        audit.mockImplementation(async ({ depois }) => {
-            if (depois?.kind !== "analysis-apply") return
-            const { revision } = (await doc(id))!
-            await updateEntry(world.campaignId, "a", id, revision, journalEntryInputSchema.parse({ kind: "npc", title: "Duque Varn", body: "NOTA PRIVADA", visibility: { mode: "party", memberIds: [] } }))
-        })
-        const first = await review(input)
-        audit.mockImplementation(async () => {})
-        expect(first).toMatchObject({ entryId: id, warning: expect.stringContaining("mudou depois da aprovação") })
-        expect((await proposal("Duque Varn")).review!.status).toBe("approved")
-        expect(await review(input)).toEqual(first)
-        await expect(review({ ...input, publish: false })).rejects.toMatchObject({ status: 409 })
-        expect((await getEntry(await loadViewer(world.campaignId, "b"), id)).body).toBe("Senhor da ponte.")
-    })
-
-    it("repetir uma publicação que deu certo devolve o resultado sem levar o rascunho seguinte", async () => {
+    it("repetir a aprovação devolve o resultado sem mexer no que o mestre gravou depois", async () => {
         const id = await entry({})
         wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
         await run()
-        const input = { kind: "apply", ...refOf(await proposal("Duque Varn")), entry: 1, publish: true, operation: op() }
+        const input = { kind: "apply", ...refOf(await proposal("Duque Varn")), entry: 1, operation: op() }
         expect(await review(input)).toEqual({ entryId: id, warning: null })
         const { revision } = (await doc(id))!
-        await updateEntry(world.campaignId, "a", id, revision, journalEntryInputSchema.parse({ kind: "npc", title: "Duque Varn", body: "NOTA PRIVADA", visibility: { mode: "party", memberIds: [] } }))
+        await updateEntry(world.campaignId, "a", id, revision, journalEntryInputSchema.parse({ kind: "npc", title: "Duque Varn", body: "Texto do mestre.", visibility: { mode: "party", memberIds: [] } }))
         expect(await review(input)).toEqual({ entryId: id, warning: null })
-        expect((await getEntry(await loadViewer(world.campaignId, "b"), id)).body).toBe("Senhor da ponte.\n\nFugiu.")
+        expect((await getEntry(await loadViewer(world.campaignId, "b"), id)).body).toBe("Texto do mestre.")
+    })
+
+    it("operação de antes da DND-153, que também publicava, continua legível", async () => {
+        const id = await entry({})
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
+        await run()
+        const input = { kind: "apply", ...refOf(await proposal("Duque Varn")), entry: 1, operation: op() }
+        await review(input)
+        const saved = (await events().findOne({ "entry.id": id }))!
+        await events().updateOne({ _id: saved._id }, { $set: { "entry.publish": true, "entry.warning": "Ela mudou depois da aprovação." } })
+        expect(await review(input)).toEqual({ entryId: id, warning: "Ela mudou depois da aprovação." })
+    })
+
+    it("o que foi jogado nasce como acontecido; pessoa e lugar, não", async () => {
+        wiki.people = [{ name: "Duque Varn", record: "Duque Varn", text: "Fugiu.", at: "ponte desabou" }]
+        await run()
+        for (const [title, happened] of [["A ponte e o portão", true], ["Duque Varn", false]] as const) {
+            const { entryId } = (await review({ kind: "apply", ...refOf(await proposal(title)), entry: null })) as { entryId: string }
+            expect((await doc(entryId))!.happened, title).toBe(happened)
+        }
     })
 
     it("apelido novo nasce secreto e não chega ao jogador", async () => {
@@ -220,7 +217,7 @@ describe("propostas para o diário", () => {
         await run()
         const item = await proposal("Duque Varn")
         expect(item.proposal!.aliases).toEqual([{ name: "Máscara Rubra", secret: true }])
-        await review({ kind: "apply", ...refOf(item), entry: 1, publish: true })
+        await review({ kind: "apply", ...refOf(item), entry: 1 })
         expect(JSON.stringify(await getEntry(await loadViewer(world.campaignId, "a"), id))).toContain("Máscara Rubra")
         const seen = await getEntry(await loadViewer(world.campaignId, "b"), id)
         expect(seen.body).toContain("fugiu")
@@ -382,7 +379,7 @@ describe("revisão e publicação", () => {
         await review({ kind: "edit", ...refOf(item), content: { text: "Duque Varn vigiava a ponte." } })
         const alerts = async () => (await read()).items.find((row) => row.id === item.id)!.review!.alerts
         expect(await alerts()).toEqual(["unpublished"])
-        await publishEntry(world.campaignId, "a", await entry({}), 1, "")
+        await entry({})
         expect(await alerts()).toEqual([])
     })
 
@@ -453,7 +450,7 @@ describe("agente do diário", () => {
         await DiceRolls.collection.insertMany([critical("aberta", 1, "public"), critical("secreta", 2, "secret"), critical("privada", 3, "private")] as never[])
         await run()
         const chapter = await proposal("A ponte e o portão")
-        await review({ kind: "apply", ...refOf(chapter), entry: null, publish: true })
+        await review({ kind: "apply", ...refOf(chapter), entry: null })
         const open = async () => (await read()).items.filter((item) => item.group !== "wiki")
         await review({ kind: "visibility", items: listOf(await open()), visibility: { mode: "party", memberIds: [] } })
         await review({ kind: "approve", items: listOf(await open()) })

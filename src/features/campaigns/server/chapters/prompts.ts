@@ -7,7 +7,7 @@ import { base, bookRows, decisions, factRows, fenced, IS, join, JSON_ONLY, known
 /** Pedidos da preparação de capítulos (DND-129). Como na estruturação, tudo o que vem da campanha entra como dado delimitado. */
 
 const TRUTH = `Quanto vale cada bloco:
-- <aconteceu> e <situacao_atual> são fatos da mesa: nunca os contradiga nem proponha de novo algo que já aconteceu.
+- <aconteceu> e <situacao_atual> são fatos da mesa: nunca os contradiga nem proponha de novo algo que já aconteceu. O que vem com "(os jogadores não sabem)" é segredo do mestre: não conte com o grupo saber nem o entregue sem querer.
 - <rascunho_do_mestre> são anotações dele sobre o agora, ainda não publicadas: leve em conta, mas não trate como acontecido.
 - <do_mestre> é o que o mestre escreveu ou travou neste capítulo: mantenha e construa em volta.
 - <historia>, <capitulos_anteriores> e <capitulos_seguintes> são planos, que os jogadores ainda podem mudar.

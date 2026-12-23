@@ -1,6 +1,7 @@
 import type { ClientSession } from "mongoose"
 import { DomainError } from "@/lib/api/route"
 import type { PlanContent, PlanNode } from "../../plan/types"
+import { livedEntries } from "../plan/facts"
 import { planDocOf } from "../chapters/round"
 import { contentOf } from "../plan/plan"
 import { isPlayed, playedScene } from "../session-prep/access"
@@ -21,6 +22,6 @@ export async function placeNode(campaignId: string, sceneId: string, { open = fa
     const content = contentOf(plan)
     const node = content.nodes.find((row) => row.id === sceneId)
     if (node?.kind !== "scene" || !node.parentId || content.nodes.find((row) => row.id === node.parentId)?.kind !== "session") throw sceneMissing()
-    if (open && isPlayed(content, sceneId)) throw playedScene()
+    if (open && isPlayed(content, sceneId, await livedEntries(campaignId, content, session))) throw playedScene()
     return { node, sessionId: node.parentId, content, planRevision: plan!.revision }
 }

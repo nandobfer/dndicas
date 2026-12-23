@@ -1,6 +1,6 @@
 import { planTree } from "../plan/tree"
 import type { PlanContent } from "../plan/types"
-import { entriesOf } from "../plan/view"
+import { entriesOf, type LivedEntries } from "../plan/view"
 import { isLived } from "./sessions"
 
 /** O que a preparação de um capítulo pede dos outros (DND-129): só mostrado, nunca gravado neles. Módulo puro. */
@@ -31,7 +31,7 @@ export function neededChapters(content: PlanContent, chapterId: string, others: 
 }
 
 /** `entries`: registros que esta preparação usa; `told`: motivos que a IA deu, por capítulo. */
-export function impactsOf(content: PlanContent, chapterId: string, entries: ReadonlySet<string>, told: readonly { chapterId: string; reason: string }[] = []): ChapterImpact[] {
+export function impactsOf(content: PlanContent, chapterId: string, entries: ReadonlySet<string>, lived: LivedEntries, told: readonly { chapterId: string; reason: string }[] = []): ChapterImpact[] {
     const tree = planTree(content)
     const chapterOf = (id: string) => [tree.byId.get(id), ...tree.ancestorsOf(id)].find((node) => node?.kind === "chapter")?.id
     const titleOf = (id: string) => `“${tree.byId.get(id)?.title ?? "item removido"}”`
@@ -56,7 +56,7 @@ export function impactsOf(content: PlanContent, chapterId: string, entries: Read
     for (const row of told) note(row.chapterId, row.reason)
 
     return tree.childrenOf(null).flatMap((chapter): ChapterImpact[] => {
-        if (chapter.id === chapterId || isLived(content, chapter.id)) return []
+        if (chapter.id === chapterId || isLived(content, chapter.id, lived)) return []
         const shared = [...new Set(tree.subtreeOf(chapter.id).flatMap(entriesOf))].filter((id) => entries.has(id))
         const why = [...(reasons.get(chapter.id) ?? [])]
         return why.length || shared.length ? [{ chapterId: chapter.id, title: chapter.title, prepared: chapter.brief.length > 0, reasons: why, entries: shared }] : []

@@ -29,18 +29,20 @@ export function EntryKindChip({ entry, color }: { entry: Pick<JournalEntryDto, "
     return <RarityChip color={color}>{JOURNAL_ENTRY_KIND_LABELS[entry.kind]}</RarityChip>
 }
 
-/** Estado da entrada só para o mestre: rascunho, versão publicada, alterações pendentes e quem vê. */
-export function MasterBadges({ entry }: { entry: JournalEntryDto }) {
+/** Só para o mestre: quem vê a entrada, se ela já aconteceu e o que ainda não chegou aos jogadores. */
+export function MasterBadges({ entry }: { entry: Pick<JournalEntryDto, "master"> }) {
     const master = entry.master
     if (!master) return null
+    const { mode, memberIds } = master.visibility
     return (
         <span className="flex flex-wrap items-center gap-1" data-testid="journal-master-badges">
-            {master.published ? <RarityChip color={rarityColors.uncommon}>Publicada v{master.version}</RarityChip> : <RarityChip color={rarityColors.common}>Rascunho</RarityChip>}
-            {master.published && master.dirty && <RarityChip color={rarityColors.legendary}>Alterações não publicadas</RarityChip>}
-            <RarityChip color={rarityColors.rare}>
-                {JOURNAL_VISIBILITY_LABELS[master.visibility.mode]}
-                {master.visibility.mode === "members" ? ` (${master.visibility.memberIds.length})` : ""}
+            <RarityChip color={mode === "master" ? rarityColors.common : rarityColors.rare}>
+                {JOURNAL_VISIBILITY_LABELS[mode]}
+                {mode === "members" ? ` (${memberIds.length})` : ""}
             </RarityChip>
+            {master.happened && <RarityChip color={rarityColors.uncommon}>Já aconteceu</RarityChip>}
+            {master.pending && <RarityChip color={rarityColors.legendary}>Jogadores ainda leem o texto anterior</RarityChip>}
+            {master.portraitFailed && <RarityChip color={rarityColors.legendary}>Retrato não chegou aos jogadores: salve de novo</RarityChip>}
         </span>
     )
 }

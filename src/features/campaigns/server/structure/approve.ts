@@ -16,6 +16,7 @@ import { approvalList, arcColor } from "../../structure/preview"
 import { effective, updated, type Clause, type StructureContent } from "../../structure/types"
 import { loadRecords, recordOf } from "../analysis/records"
 import { createEntryIn, ownerTransaction, updateEntryIn } from "../journal/entries"
+import { settleChanges, type EntryChange } from "../journal/publication"
 import { notifyJournal } from "../journal/realtime"
 import type { JournalViewer } from "../journal/visibility"
 import { contentOf, storePlan } from "../plan/plan"
@@ -25,13 +26,15 @@ import { snapshot } from "../plan/versions"
 import { structureConflict } from "./access"
 import { loadItems, settleItem, writeItem, type StoredItem } from "./items"
 import { auditStructure, notifyStructure } from "./realtime"
-import { blankSheet, inputOf, linked, linksIn, longText, plain, sheetInput, textOf, type Resolve } from "./sheets"
+import { blankSheet, inputOf, linked, linksIn, longText, plain, readersInput, sheetInput, textOf, type Resolve } from "./sheets"
+import { hasHappened, type LivedEntries } from "../../plan/view"
+import { livedEntries } from "../plan/facts"
 
 /**
- * Aprovação (DND-128): as fichas viram rascunhos do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
+ * Aprovação (DND-128): as fichas viram entradas do diário só do mestre, e a história e o roteiro entram no plano. As fichas vão
  * em lotes, primeiro criadas e depois ligadas entre si; o plano muda numa transação só. Tudo é ensaiado antes da primeira gravação,
  * cada lote confere se os itens ainda são os que o mestre confirmou, e a auditoria entra na transação do lote. Repetir continua de
- * onde parou.
+ * onde parou. Numa entrada que os jogadores já veem, a aprovação vale na hora, sem o que é só do mestre (DND-153).
  */
 const BATCH = 10
 type Viewer = JournalViewer
@@ -73,15 +76,19 @@ async function placeSheet(viewer: Viewer, item: StoredItem, records: Awaited<Ret
     return { entryId: id, revision: 1, linked: false }
 }
 
-async function linkSheet(viewer: Viewer, item: StoredItem, resolve: Resolve, session: ClientSession) {
+async function linkSheet(viewer: Viewer, item: StoredItem, resolve: Resolve, session: ClientSession): Promise<EntryChange | null> {
     const applied = { entryId: item.applied!.entryId, revision: item.applied!.revision }
     const doc = await entryDoc(viewer.campaignId, applied.entryId, session)
-    if (!doc) return writeItem(viewer.campaignId, { ...item, applied: { ...applied, linked: true } }, session)
+    if (!doc) {
+        await writeItem(viewer.campaignId, { ...item, applied: { ...applied, linked: true } }, session)
+        return null
+    }
     const base = inputOf(doc)
     const input = sheetInput(item, effective(item), base, resolve)
     const changed = JSON.stringify(input) !== JSON.stringify(journalEntryInputSchema.parse(base))
-    if (changed) await updateEntryIn(viewer, session, applied.entryId, doc.revision, input)
+    const change = changed ? await updateEntryIn(viewer, session, applied.entryId, doc.revision, input, { review: sheetInput(item, effective(item), readersInput(doc), resolve, null, true), history: doc.revision > 1 || doc.operation !== `structure:${item.id}` }) : null
     await writeItem(viewer.campaignId, { ...item, applied: { ...applied, revision: doc.revision + Number(changed), linked: true } }, session)
+    return change && { id: applied.entryId, ...change }
 }
 
 /**
@@ -96,12 +103,14 @@ export async function linkApproved(campaignId: string, userId: string, operation
         const done = await ownerTransaction(campaignId, userId, async (viewer, session) => {
             const items = await loadItems(viewer.campaignId, session)
             const waiting = items.filter((item) => item.applied && !item.applied.linked).slice(0, BATCH)
-            if (!waiting.length) return 0
+            const changes: EntryChange[] = []
+            if (!waiting.length) return { viewer, taken: 0, changes }
             const resolve = await resolver(viewer.campaignId, items, session)
             let kept = 0
             for (const item of waiting) {
                 try {
-                    await linkSheet(viewer, item, resolve, session)
+                    const change = await linkSheet(viewer, item, resolve, session)
+                    if (change) changes.push(change)
                 } catch (error) {
                     if (!(error instanceof DomainError) || error.status !== 400) throw error
                     if (item.applied!.relink) {
@@ -115,10 +124,11 @@ export async function linkApproved(campaignId: string, userId: string, operation
                 }
             }
             await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "completar-fichas", operation, items: waiting.length, refused: waiting.filter((item) => refused.has(item.id)).length, unlinked: kept }, session)
-            return waiting.length
+            return { viewer, taken: waiting.length, changes }
         })
-        count += done
-        if (done < BATCH) return { count, refused }
+        await settleRead(done.viewer, done.changes)
+        count += done.taken
+        if (done.taken < BATCH) return { count, refused }
     }
 }
 
@@ -173,9 +183,9 @@ function indexOf(plan: PlanContent, item: StoredItem, parentId: string | null, o
     return at < 0 ? null : at
 }
 
-const isLived = (plan: PlanContent, node: PlanNode) => Boolean(node.entryId) || plan.currentNodeId === node.id
+const isLived = (plan: PlanContent, node: PlanNode, lived: LivedEntries) => hasHappened(node, lived) || plan.currentNodeId === node.id
 
-export function planWith(before: PlanContent, chosen: readonly StoredItem[], items: readonly StoredItem[], resolve: Resolve): PlanContent {
+export function planWith(before: PlanContent, chosen: readonly StoredItem[], items: readonly StoredItem[], resolve: Resolve, lived: LivedEntries): PlanContent {
     let plan = before
     const run = (...commands: PlanCommand[]) => {
         plan = applyPlan(plan, commands)
@@ -230,7 +240,7 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
     // Alternativa de um marco aprovado antes, cujo destino só entrou agora. O que já foi vivido não muda nem por tabela.
     for (const item of items.filter((row) => row.kind === "milestone" && row.status === "approved" && !chosen.includes(row))) {
         const node = plan.nodes.find((row) => row.id === item.id)
-        if (node && isLived(plan, node)) continue
+        if (node && isLived(plan, node, lived)) continue
         const targets = new Map(effective(item).choices.map((choice) => [choice.id, choice.target]))
         const choices = node?.milestone?.choices.map((choice) => {
             const target = targets.get(choice.id)
@@ -242,15 +252,15 @@ export function planWith(before: PlanContent, chosen: readonly StoredItem[], ite
 }
 
 /** O que já aconteceu, ou está acontecendo, não muda por sugestão. */
-function refuseLived(plan: PlanContent, item: StoredItem) {
+function refuseLived(plan: PlanContent, item: StoredItem, lived: LivedEntries) {
     const node = plan.nodes.find((row) => row.id === item.id)
-    if (node && isLived(plan, node)) throw new DomainError(409, `“${node.title}” já faz parte da história vivida e não muda mais. Dispense a atualização.`, "PLAN_LIVED")
+    if (node && isLived(plan, node, lived)) throw new DomainError(409, `“${node.title}” já faz parte da história vivida e não muda mais. Dispense a atualização.`, "PLAN_LIVED")
 }
 
-function changedPlan(before: PlanContent, chosen: readonly StoredItem[], items: readonly StoredItem[], resolve: Resolve): PlanContent {
-    for (const item of chosen) if (item.update) refuseLived(before, item)
+function changedPlan(before: PlanContent, chosen: readonly StoredItem[], items: readonly StoredItem[], resolve: Resolve, lived: LivedEntries): PlanContent {
+    for (const item of chosen) if (item.update) refuseLived(before, item, lived)
     try {
-        return planWith(before, chosen, items, resolve)
+        return planWith(before, chosen, items, resolve, lived)
     } catch (error) {
         if (error instanceof PlanError) throw new DomainError(400, error.message, error.code)
         throw error
@@ -291,7 +301,8 @@ async function rehearse(viewer: Viewer, chosen: readonly StoredItem[], items: re
         if (item.update) updateInput(item, doc, resolve)
         else sheetInput({ ...item, applied: { entryId: entryId! } }, effective(item), doc ? inputOf(doc) : newSheet(item, recordOf(records, item.target)), resolve)
     }
-    changedPlan(contentOf(await planOf(viewer.campaignId, session)), chosen.filter((item) => !isSheet(item.kind)), items, resolve)
+    const plan = contentOf(await planOf(viewer.campaignId, session))
+    changedPlan(plan, chosen.filter((item) => !isSheet(item.kind)), items, resolve, await livedEntries(viewer.campaignId, plan, session))
 }
 
 const idsOf = (items: readonly StoredItem[]) => new Set(items.map((item) => item.id))
@@ -351,13 +362,19 @@ export async function approveItems(campaignId: string, userId: string, revision:
     }
 }
 
-function updateInput(item: StoredItem, doc: JournalEntryDoc | null, resolve: Resolve) {
+function updateInput(item: StoredItem, doc: JournalEntryDoc | null, resolve: Resolve, forReaders = false) {
     const previous = effective(item)
     if (!doc) throw new DomainError(409, `A ficha “${previous.title}” não existe mais. Dispense a atualização.`, "NOT_FOUND")
-    const base = inputOf(doc)
+    const base = forReaders ? readersInput(doc) : inputOf(doc)
     const next = updated(item)
     // O nome só acompanha se o mestre não o trocou no diário.
-    return sheetInput(item, next, { ...base, title: base.title === previous.title ? next.title : base.title }, resolve, previous)
+    return sheetInput(item, next, { ...base, title: base.title === previous.title ? next.title : base.title }, resolve, previous, forReaders)
+}
+
+/** Retratos e avisos do que mudou para os jogadores, depois do commit. O mestre é avisado uma vez, no fim da aprovação. */
+async function settleRead(viewer: Viewer, changes: readonly EntryChange[]) {
+    const read = changes.filter((change) => change.audience.kind !== "owner" || change.dropped)
+    if (read.length) await settleChanges(viewer, read)
 }
 
 /** Atualização sugerida de uma ficha já aprovada. */
@@ -366,19 +383,22 @@ async function updateSheets(campaignId: string, userId: string, approval: Approv
         const items = await loadItems(viewer.campaignId, session)
         requireConfirmed(approval, items)
         const chosen = items.filter((item) => approval.marks.has(item.id) && item.status === "approved" && item.update && item.applied)
-        if (!chosen.length) return []
+        const changes: EntryChange[] = []
+        if (!chosen.length) return { viewer, ids: [], changes }
         const resolve = await resolver(viewer.campaignId, items, session)
         for (const item of chosen) {
             const doc = await entryDoc(viewer.campaignId, item.applied!.entryId, session)
             const input = updateInput(item, doc, resolve)
-            await updateEntryIn(viewer, session, item.applied!.entryId, doc!.revision, input)
+            const { entryId } = item.applied!
+            changes.push({ id: entryId, ...(await updateEntryIn(viewer, session, entryId, doc!.revision, input, { review: updateInput(item, doc, resolve, true) })) })
             await writeItem(viewer.campaignId, { ...approved(item), applied: { ...item.applied!, revision: doc!.revision + 1 } }, session)
         }
         await auditStructure(userId, viewer.campaignId, "ATUALIZAR", { action: "aprovar", operation: approval.id, step: "atualizacoes", items: chosen.length }, session)
-        return chosen.map((item) => item.id)
+        return { viewer, ids: chosen.map((item) => item.id), changes }
     })
-    for (const id of done) approval.marks.delete(id)
-    return done.length > 0
+    for (const id of done.ids) approval.marks.delete(id)
+    await settleRead(done.viewer, done.changes)
+    return done.ids.length > 0
 }
 
 async function approvePlan(campaignId: string, userId: string, approval: Approval) {
@@ -388,7 +408,7 @@ async function approvePlan(campaignId: string, userId: string, approval: Approva
         const chosen = items.filter((item) => approval.marks.has(item.id) && !isSheet(item.kind) && (item.status === "pending" || item.update))
         const doc = await planOf(viewer.campaignId, session)
         const before = contentOf(doc)
-        const after = changedPlan(before, chosen, items, await resolver(viewer.campaignId, items, session))
+        const after = changedPlan(before, chosen, items, await resolver(viewer.campaignId, items, session), await livedEntries(viewer.campaignId, before, session))
         if (JSON.stringify(after) !== JSON.stringify(before)) {
             await checkReferences(viewer.campaignId, before, after, session)
             const lastVersion = before.nodes.length || before.story ? await snapshot(viewer, (doc?.lastVersion ?? 0) + 1, "auto", before, session) : (doc?.lastVersion ?? 0)
