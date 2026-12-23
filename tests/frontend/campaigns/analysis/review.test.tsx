@@ -44,8 +44,10 @@ const proposal = (over: Partial<WikiProposal> = {}): WikiProposal => ({
 })
 const recap = (id: string, over: Partial<AnalysisItem> = {}): AnalysisItem => ({ id, group: "recap", section: "decision", nature: "ocorreu", content: { text: `Decisão ${id}` }, evidence: [], review: review(), ...over })
 const wiki = (over: Partial<WikiProposal> = {}, r = review({ alerts: ["divergent"] })): AnalysisItem => ({ id: "w", group: "wiki", section: "entry", nature: "ocorreu", content: {}, evidence: [], proposal: proposal(over), review: r })
-const show = (items: AnalysisItem[], over: Partial<SessionAnalysis> = {}, editable = true) =>
-    render(<AnalysisReview c={c} analysis={{ recordingId: "s", startedAt: 0, owner: true, status: "review", published: 0, revision: 9, items, ...over }} editable={editable} command={{ pending: false, send: state.command }} />)
+const page = (items: AnalysisItem[], over: Partial<SessionAnalysis> = {}, editable = true) => (
+    <AnalysisReview c={c} analysis={{ recordingId: "s", startedAt: 0, owner: true, status: "review", published: 0, revision: 9, items, ...over }} editable={editable} command={{ pending: false, send: state.command }} />
+)
+const show = (...args: Parameters<typeof page>) => render(page(...args))
 const card = (id: string) => within(screen.getByTestId(`review-item-${id}`))
 
 beforeEach(() => {
@@ -256,6 +258,21 @@ describe("corrigir o que já entrou na campanha", () => {
         expect(state.review).not.toHaveBeenCalled()
         fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Retirar" }))
         expect(state.review.mock.calls[0]![0]).toEqual({ kind: "withdraw", item: "w", revision: 2 })
+    })
+
+    it("o item em correção continua na tela, com o formulário aberto, mesmo voltando a pendente", () => {
+        const { rerender } = show([wiki({}, review({ status: "approved", written: true }))])
+        fireEvent.click(screen.getByRole("radio", { name: "Aprovados" }))
+        state.review.mockImplementation((_command, done) => {
+            rerender(page([wiki({}, review({ status: "pending", written: true, revision: 3 }))]))
+            done?.()
+        })
+        fireEvent.click(card("w").getByRole("button", { name: "Corrigir" }))
+        expect(state.review.mock.calls[0]![0]).toEqual({ kind: "reopen", items: [{ id: "w", revision: 2 }] })
+        expect(card("w").getAllByRole("textbox").length).toBeGreaterThan(0)
+        // Trocar de filtro volta a mostrar só o que o filtro pede.
+        fireEvent.click(screen.getByRole("radio", { name: "Rejeitados" }))
+        expect(screen.queryByTestId("review-item-w")).toBeNull()
     })
 
     it("trecho que o mestre mudou no diário não é trocado sem ele escolher", () => {

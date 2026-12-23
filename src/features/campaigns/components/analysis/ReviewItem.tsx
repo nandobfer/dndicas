@@ -34,7 +34,7 @@ export function editableFields(item: AnalysisItem): Field[] {
 }
 const sectionLabels: Record<string, string> = { ...recapSections, ...analysisSections, objective: "Calculado com os dados da mesa", narrative: "Sugerido pela IA" }
 
-export function ReviewItem({ c, analysis: a, item, label, editable, review, picked, onPick, onShare }: { /** Ausente: o item não entra na aprovação em conjunto. */ onPick?: (on: boolean) => void; c: Campaign; analysis: SessionAnalysis; item: AnalysisItem; label: string; editable: boolean; review: Review; picked: boolean; onShare: () => void }) {
+export function ReviewItem({ c, analysis: a, item, label, editable, review, picked, onPick, onShare, onCorrect }: { /** Ausente: o item não entra na aprovação em conjunto. */ onPick?: (on: boolean) => void; c: Campaign; analysis: SessionAnalysis; item: AnalysisItem; label: string; editable: boolean; review: Review; picked: boolean; onShare: () => void; onCorrect: () => void }) {
     const [editing, setEditing] = useState(false)
     const [withdrawing, setWithdrawing] = useState(false)
     const { status, revision, visibility, machine, written } = item.review!
@@ -87,7 +87,10 @@ export function ReviewItem({ c, analysis: a, item, label, editable, review, pick
                         </Button>
                     )}
                     {status !== "pending" && (
-                        <Button size="sm" variant="outline" disabled={review.pending} onClick={() => review.send({ kind: "reopen", ...many }, () => setEditing(!!written))}>
+                        <Button size="sm" variant="outline" disabled={review.pending} onClick={() => {
+                            if (written) onCorrect()
+                            review.send({ kind: "reopen", ...many }, () => setEditing(!!written))
+                        }}>
                             {written ? "Corrigir" : "Reabrir"}
                         </Button>
                     )}

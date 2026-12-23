@@ -34,10 +34,12 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
     const [group, setGroup] = useState<ReviewGroup | "all">("all")
     const [flagged, setFlagged] = useState(false)
     const [picked, setPicked] = useState<string[]>([])
+    // O item em correção volta a pendente: segue na tela até o mestre trocar de filtro.
+    const [held, setHeld] = useState<string[]>([])
     const [batch, setBatch] = useState<AnalysisItem[] | null>(null)
     const [sharing, setSharing] = useState<AnalysisItem[] | null>(null)
     const items = a.items.filter((item) => item.review)
-    const list = REVIEW_GROUPS.flatMap((g) => items.filter((item) => reviewGroupOf(item) === g)).filter((item) => (status === "all" || item.review!.status === status) && (group === "all" ? status !== "pending" || item.group !== "outside" : reviewGroupOf(item) === group) && (!flagged || item.review!.alerts.length > 0))
+    const list = REVIEW_GROUPS.flatMap((g) => items.filter((item) => reviewGroupOf(item) === g)).filter((item) => (status === "all" || item.review!.status === status || held.includes(item.id)) && (group === "all" ? status !== "pending" || item.group !== "outside" : reviewGroupOf(item) === group) && (!flagged || item.review!.alerts.length > 0))
     // Só age sobre o que está na tela: o item que saiu do filtro não segue escolhido às escondidas.
     const pickable = list.filter(isPicked)
     const chosen = pickable.filter((item) => picked.includes(item.id))
@@ -50,7 +52,10 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
             <Publication analysis={a} editable={editable} command={command} />
             <AnalysisHistory c={c} analysis={a} />
             <GlassCard className="space-y-3 p-4">
-                <OptionTabs aria-label="Situação" className="flex-wrap sm:w-fit" options={statusFilters} value={status} onChange={setStatus} />
+                <OptionTabs aria-label="Situação" className="flex-wrap sm:w-fit" options={statusFilters} value={status} onChange={(value) => {
+                    setStatus(value)
+                    setHeld([])
+                }} />
                 <OptionTabs<ReviewGroup | "all">
                     aria-label="Tipo de item"
                     className="flex-wrap sm:w-fit"
@@ -98,6 +103,7 @@ export function AnalysisReview({ c, analysis: a, editable, command }: { c: Campa
                                 picked={picked.includes(item.id)}
                                 onPick={isPicked(item) ? (on) => setPicked(on ? [...picked, item.id] : picked.filter((id) => id !== item.id)) : undefined}
                                 onShare={() => setSharing([item])}
+                                onCorrect={() => setHeld([...held, item.id])}
                             />
                         </li>
                     ))}
