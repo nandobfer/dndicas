@@ -35,15 +35,18 @@ export function lightFields(items: Source[], tree: ReturnType<typeof spatialInde
         ]
     })
 }
+/** Campos de visão dos tokens que enxergam por `member`; com visão compartilhada, os de todo o grupo. */
+export function observerFields(items: Source[], tree: ReturnType<typeof spatialIndex>, unit: number, member: string, shared: boolean) {
+    return items.filter((t) => eligible(t, member, shared)).map((t) => observerField(t, tree, unit))
+}
+export function observerField(t: Pick<Source, "position" | "rotation" | "sight">, tree: ReturnType<typeof spatialIndex>, unit: number) {
+    const s = t.sight ?? normal
+    return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
+}
 export function perception(items: Source[], segments: Segment[], grid: Grid, ambient: Ambient, member: string, owner = false) {
     const tree = spatialIndex(segments),
         unit = grid.size / grid.distance
-    const observers = items
-        .filter((t) => eligible(t, member, ambient.shared))
-        .map((t) => {
-            const s = t.sight ?? normal
-            return { ...field(t.position, s.range * unit, t.rotation + s.direction, s.angle, tree), dark: s.dark * unit }
-        })
+    const observers = observerFields(items, tree, unit, member, ambient.shared)
     const lights = lightFields(items, tree, unit)
     const base = ambientBase(ambient),
         tone = rgb(ambient.color)

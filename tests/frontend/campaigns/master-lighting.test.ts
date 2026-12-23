@@ -8,7 +8,7 @@ import { newToken, type View } from "@/features/campaigns/tokens/schema"
 import { masterFloor, masterTile } from "@/features/campaigns/vision/master-light"
 import { perception } from "@/features/campaigns/vision/perception"
 import { mountVision } from "@/features/campaigns/vision/renderer"
-import { maskRaw } from "@/features/campaigns/server/vision-raster"
+import { maskRaw } from "@/features/campaigns/vision/raster"
 import { daylight, normal, type Ambient, type Light } from "@/features/campaigns/vision/schema"
 
 const grid = { ...initialGrid, size: 50, distance: 5, enabled: true, opacity: 1 }
